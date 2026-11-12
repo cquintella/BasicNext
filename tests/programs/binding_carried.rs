@@ -191,15 +191,26 @@ fn binding_carried_an_oversized_descriptor_stops_both_backends() {
     assert_refused_on_both_backends(&directory, &bn_ir::binding::MAX_BINDING_BYTES.to_string());
 }
 
-/// A descriptor that never ends (a link to `/dev/zero`) is refused at the
-/// ceiling, not read until memory runs out.
+/// A descriptor that never ends (a link to `/dev/zero`) or never answers (a
+/// FIFO with no writer) is refused before it is opened: it is not a regular
+/// file. A bounded read alone would cover `/dev/zero` but not the FIFO, whose
+/// open waits for a writer.
 #[cfg(unix)]
 #[test]
 fn binding_carried_an_endless_descriptor_stops_both_backends() {
+    let not_a_file = bn_catalog::text("modules", "binding.error.not_a_file");
     let directory = program_with_library("binding-endless");
     std::os::unix::fs::symlink("/dev/zero", descriptor_path(&directory))
         .expect("link the descriptor to an endless file");
-    assert_refused_on_both_backends(&directory, &bn_ir::binding::MAX_BINDING_BYTES.to_string());
+    assert_refused_on_both_backends(&directory, not_a_file);
+
+    let directory = program_with_library("binding-fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(descriptor_path(&directory))
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success(), "mkfifo failed");
+    assert_refused_on_both_backends(&directory, not_a_file);
 }
 
 #[test]
