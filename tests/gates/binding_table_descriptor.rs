@@ -20,7 +20,9 @@
 //!   are counted-handle exports of the library.
 
 use crate::binding_table::{Export, exports, production_sources, split_top_level};
-use bn_ir::binding::{AbiType, BindingTable, MemberBinding, Receiver, ResultConvention};
+use bn_ir::binding::{
+    AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -291,62 +293,12 @@ fn problems(sources: &Sources) -> Vec<String> {
         if let Some((class, _)) = member.split_once('.') {
             native_classes.insert(class.to_owned());
         }
-        let is_constructor = member.ends_with(&format!(".{CONSTRUCTOR}"));
-        let receiver = if declaration.is_static || is_constructor {
-            Receiver::Static
-        } else {
-            Receiver::Instance
-        };
-        if native.receiver != receiver {
-            found.push(format!(
-                "{member}: receiver {:?}, declared {receiver:?}",
-                native.receiver
-            ));
-        }
-        let words = native
-            .parameters
-            .iter()
-            .map(|value| value.word())
-            .collect::<Vec<_>>();
-        let implied = declaration
-            .parameters
-            .iter()
-            .map(|written| type_word(written))
-            .collect::<Vec<_>>();
-        if words != implied {
-            found.push(format!(
-                "{member}: parameters {words:?}, declared {implied:?}"
-            ));
-        }
-        let result = result_word(native.result);
-        let implied_result = result_word_of(member, declaration);
-        let fallible_constructor = is_constructor && result == "handle|error";
-        if result != implied_result && !fallible_constructor {
-            found.push(format!(
-                "{member}: result {result}, declared {implied_result}"
-            ));
-        }
-        let Some(export) = sources
-            .exports
-            .iter()
-            .find(|export| export.name == native.symbol)
-        else {
-            found.push(format!(
-                "{member}: {} is not an export of {LIBRARY}",
-                native.symbol
-            ));
-            continue;
-        };
-        let (parameters, returned) = expansion(&words, native.receiver, &result);
-        if export.parameters != parameters || export.result != returned {
-            found.push(format!(
-                "{member}: {} is ({}) -> {:?}, the record expands to ({}) -> {returned:?}",
-                native.symbol,
-                export.parameters.join(", "),
-                export.result,
-                parameters.join(", ")
-            ));
-        }
+        found.extend(native_problems(
+            member,
+            declaration,
+            native,
+            &sources.exports,
+        ));
     }
     for class in &native_classes {
         match table.handle(class) {
@@ -359,6 +311,69 @@ fn problems(sources: &Sources) -> Vec<String> {
                 }
             }
         }
+    }
+    found
+}
+
+/// How one native record disagrees with its declaration and its export.
+fn native_problems(
+    member: &str,
+    declaration: &Declared,
+    native: &NativeBinding,
+    exports: &[Export],
+) -> Vec<String> {
+    let mut found = Vec::new();
+    let is_constructor = member.ends_with(&format!(".{CONSTRUCTOR}"));
+    let receiver = if declaration.is_static || is_constructor {
+        Receiver::Static
+    } else {
+        Receiver::Instance
+    };
+    if native.receiver != receiver {
+        found.push(format!(
+            "{member}: receiver {:?}, declared {receiver:?}",
+            native.receiver
+        ));
+    }
+    let words = native
+        .parameters
+        .iter()
+        .map(|value| value.word())
+        .collect::<Vec<_>>();
+    let implied = declaration
+        .parameters
+        .iter()
+        .map(|written| type_word(written))
+        .collect::<Vec<_>>();
+    if words != implied {
+        found.push(format!(
+            "{member}: parameters {words:?}, declared {implied:?}"
+        ));
+    }
+    let result = result_word(native.result);
+    let implied_result = result_word_of(member, declaration);
+    let fallible_constructor = is_constructor && result == "handle|error";
+    if result != implied_result && !fallible_constructor {
+        found.push(format!(
+            "{member}: result {result}, declared {implied_result}"
+        ));
+    }
+    let Some(export) = exports.iter().find(|export| export.name == native.symbol) else {
+        found.push(format!(
+            "{member}: {} is not an export of {LIBRARY}",
+            native.symbol
+        ));
+        return found;
+    };
+    let (parameters, returned) = expansion(&words, native.receiver, &result);
+    if export.parameters != parameters || export.result != returned {
+        found.push(format!(
+            "{member}: {} is ({}) -> {:?}, the record expands to ({}) -> {returned:?}",
+            native.symbol,
+            export.parameters.join(", "),
+            export.result,
+            parameters.join(", ")
+        ));
     }
     found
 }
