@@ -29,6 +29,8 @@ const FIELD_SEPARATOR: char = '\t';
 const COMMENT_PREFIX: char = '#';
 /// The parameter list of a function with no parameters.
 const NO_PARAMETERS: &str = "-";
+/// The result of a function that returns nothing.
+const VOID_RESULT: &str = "void";
 /// Separates parameter types.
 const PARAMETER_SEPARATOR: char = ',';
 /// Joins a result type and the `error` alternative (`string|error`).
@@ -37,12 +39,12 @@ const ERROR_ALTERNATIVE: &str = "|error";
 const MEMBER_SEPARATOR: char = '.';
 
 /// The record words, each with its field count (the word included).
-const RECORD_BINDING: (&str, usize) = ("binding", 2);
-const RECORD_ARCHIVE: (&str, usize) = ("archive", 2);
-const RECORD_LINK: (&str, usize) = ("link", 4);
-const RECORD_HANDLE: (&str, usize) = ("handle", 4);
-const RECORD_NATIVE: (&str, usize) = ("native", 6);
-const RECORD_BODY: (&str, usize) = ("body", 2);
+const RECORD_BINDING: RecordShape = ("binding", 2);
+const RECORD_ARCHIVE: RecordShape = ("archive", 2);
+const RECORD_LINK: RecordShape = ("link", 4);
+const RECORD_HANDLE: RecordShape = ("handle", 4);
+const RECORD_NATIVE: RecordShape = ("native", 6);
+const RECORD_BODY: RecordShape = ("body", 2);
 
 /// The type of one value crossing the C ABI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,10 +92,16 @@ impl AbiType {
     /// The descriptor word of this type.
     #[must_use]
     pub fn word(self) -> &'static str {
-        Self::WORDS
-            .iter()
-            .find(|(_, abi_type)| *abi_type == self)
-            .map_or_else(|| Self::WORDS[0].0, |(name, _)| name)
+        match self {
+            Self::Int32 => Self::WORDS[0].0,
+            Self::Int64 => Self::WORDS[1].0,
+            Self::Float64 => Self::WORDS[2].0,
+            Self::Boolean => Self::WORDS[3].0,
+            Self::String => Self::WORDS[4].0,
+            Self::Bytes => Self::WORDS[5].0,
+            Self::Handle => Self::WORDS[6].0,
+            Self::Callback => Self::WORDS[7].0,
+        }
     }
 }
 
@@ -390,11 +398,25 @@ impl BindingTable {
     ///
     /// A [`BindingError`] naming the first faulty line.
     pub fn parse(text: &str) -> Result<Self, BindingError> {
-        let _ = text;
-        Err(BindingError {
-            line: 0,
-            reason: BindingErrorReason::MissingVersion,
-        })
+        if text.len() > MAX_BINDING_BYTES {
+            return Err(BindingError {
+                line: 0,
+                reason: BindingErrorReason::TooLarge { bytes: text.len() },
+            });
+        }
+        let mut reader = Reader::default();
+        for (index, line) in text.lines().enumerate() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.trim().is_empty() || line.starts_with(COMMENT_PREFIX) {
+                continue;
+            }
+            let fields = line.split(FIELD_SEPARATOR).collect::<Vec<_>>();
+            reader.record(&fields).map_err(|reason| BindingError {
+                line: index + 1,
+                reason,
+            })?;
+        }
+        reader.finish()
     }
 
     /// The binding of `member` (`Class.Member`), if the library binds it.
@@ -408,6 +430,220 @@ impl BindingTable {
     pub fn handle(&self, class: &str) -> Option<&HandleBinding> {
         self.handles.get(class)
     }
+}
+
+/// The state of a descriptor being read: the table so far, and whether the
+/// version record has been seen.
+#[derive(Default)]
+struct Reader {
+    table: BindingTable,
+    versioned: bool,
+    has_archive: bool,
+}
+
+type RecordResult = Result<(), BindingErrorReason>;
+/// A record word and its field count, the word included.
+type RecordShape = (&'static str, usize);
+/// Reads the fields of one record into the table.
+type RecordReader = fn(&mut Reader, &[&str]) -> RecordResult;
+
+impl Reader {
+    fn record(&mut self, fields: &[&str]) -> RecordResult {
+        let word = fields.first().copied().unwrap_or_default();
+        if !self.versioned {
+            if word != RECORD_BINDING.0 {
+                return Err(BindingErrorReason::MissingVersion);
+            }
+            check_field_count(fields, RECORD_BINDING)?;
+            return self.version(fields[1]);
+        }
+        let records: [(RecordShape, RecordReader); 5] = [
+            (RECORD_ARCHIVE, Self::archive),
+            (RECORD_LINK, Self::link),
+            (RECORD_HANDLE, Self::handle),
+            (RECORD_NATIVE, Self::native),
+            (RECORD_BODY, Self::body),
+        ];
+        let Some((record, read)) = records.iter().find(|((name, _), _)| *name == word) else {
+            return Err(BindingErrorReason::UnknownRecord {
+                record: word.to_owned(),
+            });
+        };
+        check_field_count(fields, *record)?;
+        read(self, fields)
+    }
+
+    fn version(&mut self, found: &str) -> RecordResult {
+        match found.parse::<u32>() {
+            Ok(version) if version == BINDING_FORMAT_VERSION => {
+                self.table.version = version;
+                self.versioned = true;
+                Ok(())
+            }
+            _ => Err(BindingErrorReason::UnsupportedVersion {
+                found: found.to_owned(),
+            }),
+        }
+    }
+
+    fn archive(&mut self, fields: &[&str]) -> RecordResult {
+        if self.has_archive {
+            return Err(BindingErrorReason::DuplicateArchive);
+        }
+        self.table.archive = identifier(fields[1], WordCategory::Archive)?;
+        self.has_archive = true;
+        Ok(())
+    }
+
+    fn link(&mut self, fields: &[&str]) -> RecordResult {
+        let platform = Platform::from_word(fields[1])
+            .ok_or_else(|| unknown_word(fields[1], WordCategory::Platform))?;
+        let kind = LinkKind::from_word(fields[2])
+            .ok_or_else(|| unknown_word(fields[2], WordCategory::LinkKind))?;
+        let name = identifier(fields[3], WordCategory::Symbol)?;
+        self.table.link.push(LinkRequirement {
+            platform,
+            kind,
+            name,
+        });
+        Ok(())
+    }
+
+    fn handle(&mut self, fields: &[&str]) -> RecordResult {
+        let class = identifier(fields[1], WordCategory::Class)?;
+        let retain = identifier(fields[2], WordCategory::Symbol)?;
+        let release = identifier(fields[3], WordCategory::Symbol)?;
+        if self.table.handles.contains_key(&class) {
+            return Err(BindingErrorReason::DuplicateHandle { name: class });
+        }
+        self.table
+            .handles
+            .insert(class, HandleBinding { retain, release });
+        Ok(())
+    }
+
+    fn native(&mut self, fields: &[&str]) -> RecordResult {
+        let member = member_name(fields[1])?;
+        let symbol = identifier(fields[2], WordCategory::Symbol)?;
+        let receiver = Receiver::from_word(fields[3])
+            .ok_or_else(|| unknown_word(fields[3], WordCategory::Receiver))?;
+        let parameters = parameters(fields[4])?;
+        let result = result_convention(fields[5])?;
+        self.insert_member(
+            member,
+            MemberBinding::Native(NativeBinding {
+                symbol,
+                parameters,
+                result,
+                receiver,
+            }),
+        )
+    }
+
+    fn body(&mut self, fields: &[&str]) -> RecordResult {
+        let member = member_name(fields[1])?;
+        self.insert_member(member, MemberBinding::Body)
+    }
+
+    fn insert_member(&mut self, member: String, binding: MemberBinding) -> RecordResult {
+        if self.table.members.contains_key(&member) {
+            return Err(BindingErrorReason::DuplicateMember { name: member });
+        }
+        self.table.members.insert(member, binding);
+        Ok(())
+    }
+
+    fn finish(self) -> Result<BindingTable, BindingError> {
+        let reason = if !self.versioned {
+            BindingErrorReason::MissingVersion
+        } else if !self.has_archive {
+            BindingErrorReason::MissingArchive
+        } else {
+            return Ok(self.table);
+        };
+        Err(BindingError { line: 0, reason })
+    }
+}
+
+fn check_field_count(fields: &[&str], (record, expected): RecordShape) -> RecordResult {
+    if fields.len() == expected {
+        Ok(())
+    } else {
+        Err(BindingErrorReason::FieldCount {
+            record: record.to_owned(),
+            expected,
+            found: fields.len(),
+        })
+    }
+}
+
+fn unknown_word(word: &str, category: WordCategory) -> BindingErrorReason {
+    BindingErrorReason::UnknownWord {
+        word: word.to_owned(),
+        category,
+    }
+}
+
+/// An ASCII identifier (`[A-Za-z_][A-Za-z0-9_]*`): a C symbol, a class or
+/// an archive name.
+fn is_identifier(name: &str) -> bool {
+    let mut characters = name.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+fn identifier(name: &str, category: WordCategory) -> Result<String, BindingErrorReason> {
+    if is_identifier(name) {
+        Ok(name.to_owned())
+    } else {
+        Err(BindingErrorReason::InvalidName {
+            name: name.to_owned(),
+            category,
+        })
+    }
+}
+
+/// `Class.Member` or a free function's name.
+fn member_name(name: &str) -> Result<String, BindingErrorReason> {
+    let valid = match name.split_once(MEMBER_SEPARATOR) {
+        Some((class, member)) => is_identifier(class) && is_identifier(member),
+        None => is_identifier(name),
+    };
+    if valid {
+        Ok(name.to_owned())
+    } else {
+        Err(BindingErrorReason::InvalidName {
+            name: name.to_owned(),
+            category: WordCategory::Member,
+        })
+    }
+}
+
+fn parameters(field: &str) -> Result<Vec<AbiType>, BindingErrorReason> {
+    if field == NO_PARAMETERS {
+        return Ok(Vec::new());
+    }
+    field
+        .split(PARAMETER_SEPARATOR)
+        .map(|word| AbiType::from_word(word).ok_or_else(|| unknown_word(word, WordCategory::Type)))
+        .collect()
+}
+
+fn result_convention(field: &str) -> Result<ResultConvention, BindingErrorReason> {
+    let (base, fallible) = match field.strip_suffix(ERROR_ALTERNATIVE) {
+        Some(base) => (base, true),
+        None => (field, false),
+    };
+    let convention = match (base == VOID_RESULT, AbiType::from_word(base), fallible) {
+        (true, _, false) => Some(ResultConvention::Void),
+        (true, _, true) => Some(ResultConvention::VoidOrError),
+        (false, Some(value), false) => Some(ResultConvention::Value(value)),
+        (false, Some(value), true) => Some(ResultConvention::ValueOrError(value)),
+        (false, None, _) => None,
+    };
+    convention.ok_or_else(|| unknown_word(field, WordCategory::Result))
 }
 
 #[cfg(test)]
