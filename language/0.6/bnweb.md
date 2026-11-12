@@ -145,6 +145,37 @@ the approved Rust callback bridge at its verified boundary.
 Transport-to-BN callback projection waits for the `BNDispatch` integration. Start, dispatch, overload, graceful
 stop, cleanup, and idempotent close have explicit time and queue bounds.
 
+### Server options (0.6.15)
+
+Decided (BDFL decision, 2026-11-12): `Web.ServerOptions` carries the
+eighteen limits a server runs with (connections, backlog, pending work,
+workers, header, target and body sizes, the read, keep-alive, total and
+drain times, the rate limit and the proxy trust). `Server.Start` and
+`Server.StartTLS` use the defaults of the build.
+
+* `NEW Web.ServerOptions(...)` stores the values it is given and cannot
+  fail: a constructor declares no `OR Error`, so it does not check them.
+* `Web.ServerOptions.New(...)` checks the values and returns an `Error`
+  with `Code = Web.INVALID_ARGUMENT` when one is zero, negative or above
+  the bound of the build.
+* `Server.StartWithOptions` and `Server.StartTLSWithOptions` check the
+  options they receive the same way before they bind, and return the same
+  `Error` without starting.
+
+A program with options outside the bounds therefore goes on, with an
+`Error` value it can test; it is not stopped.
+
+```basic
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS VOID
+    LET options AS Web.ServerOptions OR Error = Web.ServerOptions.New(0, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    IF options IS Error THEN
+        PRINT options.Code = Web.INVALID_ARGUMENT
+    END IF
+END FUNCTION
+```
+
 ### Parallel handlers and server sessions (0.6.5)
 
 Decided (BDFL decision, 2026-10-10): a server runs its handlers in

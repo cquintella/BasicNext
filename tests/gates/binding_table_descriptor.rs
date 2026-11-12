@@ -12,8 +12,8 @@
 //!   declaration implies (`INTEGER` is `i64`, `BOOLEAN` is `bool`, a
 //!   `HOST.Net` value is `endpoint`, `cidr` or `address`, a `FUNCTION` is
 //!   `callback`, any object is `handle`; `T OR Error` is `t|error`; a
-//!   `CONSTRUCTOR` is static and returns its `handle`, or `handle|error` when
-//!   it can fail: `NEW` yields no `Error`, so the failure stops the program);
+//!   `CONSTRUCTOR` is static and returns its `handle`: `NEW` yields no `Error`,
+//!   so a constructor cannot fail);
 //! - its symbol is an export of `libraries/bn_web` whose Rust signature is
 //!   the expansion of the record in the C ABI convention of this gate;
 //! - every class with a `native` record has a `handle` record whose hooks
@@ -352,8 +352,7 @@ fn native_problems(
     }
     let result = result_word(native.result);
     let implied_result = result_word_of(member, declaration);
-    let fallible_constructor = is_constructor && result == "handle|error";
-    if result != implied_result && !fallible_constructor {
+    if result != implied_result {
         found.push(format!(
             "{member}: result {result}, declared {implied_result}"
         ));

@@ -517,3 +517,24 @@ fn native_binding_argument_count_adds_the_receiver_of_an_instance_member() {
     assert_eq!(binding(Receiver::Instance).argument_count(), 3);
     assert_eq!(binding(Receiver::Static).argument_count(), 2);
 }
+
+/// A constructor cannot fail (`NEW` yields no `Error`): its only result
+/// word is `handle`.
+#[test]
+fn binding_refuses_a_constructor_that_can_fail() {
+    let error = parse_error(
+        "binding\t1\narchive\tbn_web\nnative\tOptions.CONSTRUCTOR\tbn_web_options_new\tstatic\ti64\thandle|error\n",
+    );
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::UnknownWord {
+            word: "handle|error".to_owned(),
+            category: WordCategory::Result,
+        }
+    );
+    let accepted = BindingTable::parse(
+        "binding\t1\narchive\tbn_web\nnative\tOptions.CONSTRUCTOR\tbn_web_options_new\tstatic\ti64\thandle\n",
+    );
+    assert!(accepted.is_ok(), "{accepted:?}");
+}

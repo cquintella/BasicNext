@@ -98,6 +98,8 @@ mod web_error_fields;
 mod web_narrowed_handles;
 #[path = "programs/web_refused_connection.rs"]
 mod web_refused_connection;
+#[path = "programs/web_server_options.rs"]
+mod web_server_options;
 #[path = "programs/web_static_policy.rs"]
 mod web_static_policy;
 #[path = "programs/web_string_results.rs"]
