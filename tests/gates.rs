@@ -14,6 +14,8 @@
 mod migration_target;
 mod support;
 
+#[path = "gates/binding_table.rs"]
+mod binding_table;
 #[path = "gates/bni_performance.rs"]
 mod bni_performance;
 #[path = "gates/callee_names.rs"]
