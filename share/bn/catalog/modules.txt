@@ -29,3 +29,27 @@ operation.fs_move = HOST.FileSystem.Move
 ir.callee_unresolved = callee `{name}` names no function or library member
 # The prefix of a HOST capability member: `HOST.<capability>.<member>`.
 callee.host_prefix = HOST.
+
+# Library binding descriptor (bn_ir binding, DEC-59): the reasons a
+# `<Module>.binding` file is refused, each with its line.
+binding.error.too_large = the descriptor has {bytes} bytes; the limit is {limit}
+binding.error.missing_version = the first record must be `binding<TAB>{version}`
+binding.error.unsupported_version = descriptor format version `{found}` is not {version}
+binding.error.unknown_record = `{record}` is not a descriptor record
+binding.error.field_count = record `{record}` needs {expected} fields, found {found}
+binding.error.unknown_word = `{word}` is not a {category}
+binding.error.invalid_name = `{name}` is not a valid {category}
+binding.error.duplicate_member = member `{name}` has more than one record
+binding.error.duplicate_handle = class `{name}` has more than one handle record
+binding.error.duplicate_archive = the descriptor names more than one archive
+binding.error.missing_archive = the descriptor names no archive
+binding.error.line = line {line}: {reason}
+binding.category.type = parameter type
+binding.category.result = result convention
+binding.category.receiver = receiver
+binding.category.platform = platform
+binding.category.link_kind = link kind
+binding.category.symbol = native symbol
+binding.category.member = member name
+binding.category.class = class name
+binding.category.archive = archive name

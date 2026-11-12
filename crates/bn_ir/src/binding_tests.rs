@@ -1,0 +1,489 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The descriptor reader (DEC-59): every record kind, and every way a
+//! descriptor is refused, with the line of the fault.
+
+use super::{
+    AbiType, BindingError, BindingErrorReason, BindingTable, HandleBinding, LinkKind,
+    LinkRequirement, MAX_BINDING_BYTES, MemberBinding, NativeBinding, Platform, Receiver,
+    ResultConvention, WordCategory,
+};
+
+const FULL: &str = "\
+# BNWeb binding descriptor (test copy)
+binding\t1
+
+archive\tbn_web
+link\tmacos\tframework\tSecurity
+link\twindows\tlibrary\tcrypt32
+handle\tClient\tbn_web_client_retain\tbn_web_client_release
+native\tClient.New\tbn_web_client_create\tstatic\thandle\thandle|error
+native\tClient.Close\tbn_web_client_close\tself\t-\tvoid|error
+native\tResponse.SetHeader\tbn_web_response_set_header\tself\tstring,string\tvoid|error
+native\tResponse.Status\tbn_web_response_status\tself\t-\ti64
+native\tScraper.Text\tbn_web_scraper_text\tself\tstring\tstring|error
+native\tServer.Route\tbn_web_server_route\tself\tstring,string,callback\tvoid|error
+native\tServer.Stop\tbn_web_server_stop\tself\t-\tvoid
+body\tClient.Download
+";
+
+fn parse_error(text: &str) -> BindingError {
+    BindingTable::parse(text).expect_err("the descriptor is refused")
+}
+
+fn native(
+    symbol: &str,
+    receiver: Receiver,
+    parameters: &[AbiType],
+    result: ResultConvention,
+) -> MemberBinding {
+    MemberBinding::Native(NativeBinding {
+        symbol: symbol.to_owned(),
+        parameters: parameters.to_vec(),
+        result,
+        receiver,
+    })
+}
+
+#[test]
+fn binding_reads_every_record_kind() {
+    let table = BindingTable::parse(FULL).expect("a well-formed descriptor");
+    assert_eq!(table.version, 1);
+    assert_eq!(table.archive, "bn_web");
+    assert_eq!(
+        table.link,
+        [
+            LinkRequirement {
+                platform: Platform::MacOs,
+                kind: LinkKind::Framework,
+                name: "Security".to_owned(),
+            },
+            LinkRequirement {
+                platform: Platform::Windows,
+                kind: LinkKind::Library,
+                name: "crypt32".to_owned(),
+            },
+        ]
+    );
+    assert_eq!(
+        table.handle("Client"),
+        Some(&HandleBinding {
+            retain: "bn_web_client_retain".to_owned(),
+            release: "bn_web_client_release".to_owned(),
+        })
+    );
+    assert_eq!(table.handle("Response"), None);
+    assert_eq!(
+        table.member("Client.New"),
+        Some(&native(
+            "bn_web_client_create",
+            Receiver::Static,
+            &[AbiType::Handle],
+            ResultConvention::ValueOrError(AbiType::Handle),
+        ))
+    );
+    assert_eq!(
+        table.member("Client.Close"),
+        Some(&native(
+            "bn_web_client_close",
+            Receiver::Instance,
+            &[],
+            ResultConvention::VoidOrError,
+        ))
+    );
+    assert_eq!(
+        table.member("Response.SetHeader"),
+        Some(&native(
+            "bn_web_response_set_header",
+            Receiver::Instance,
+            &[AbiType::String, AbiType::String],
+            ResultConvention::VoidOrError,
+        ))
+    );
+    assert_eq!(
+        table.member("Response.Status"),
+        Some(&native(
+            "bn_web_response_status",
+            Receiver::Instance,
+            &[],
+            ResultConvention::Value(AbiType::Int64),
+        ))
+    );
+    assert_eq!(
+        table.member("Scraper.Text"),
+        Some(&native(
+            "bn_web_scraper_text",
+            Receiver::Instance,
+            &[AbiType::String],
+            ResultConvention::ValueOrError(AbiType::String),
+        ))
+    );
+    assert_eq!(
+        table.member("Server.Route"),
+        Some(&native(
+            "bn_web_server_route",
+            Receiver::Instance,
+            &[AbiType::String, AbiType::String, AbiType::Callback],
+            ResultConvention::VoidOrError,
+        ))
+    );
+    assert_eq!(
+        table.member("Server.Stop"),
+        Some(&native(
+            "bn_web_server_stop",
+            Receiver::Instance,
+            &[],
+            ResultConvention::Void,
+        ))
+    );
+    assert_eq!(table.member("Client.Download"), Some(&MemberBinding::Body));
+    assert_eq!(table.member("Client.Missing"), None);
+    assert_eq!(table.members.len(), 8);
+}
+
+#[test]
+fn binding_reads_every_type_word() {
+    for (word, expected) in [
+        ("i32", AbiType::Int32),
+        ("i64", AbiType::Int64),
+        ("f64", AbiType::Float64),
+        ("bool", AbiType::Boolean),
+        ("string", AbiType::String),
+        ("bytes", AbiType::Bytes),
+        ("handle", AbiType::Handle),
+        ("callback", AbiType::Callback),
+    ] {
+        assert_eq!(AbiType::from_word(word), Some(expected), "{word}");
+        assert_eq!(expected.word(), word);
+    }
+    assert_eq!(AbiType::from_word("I64"), None, "words are case-sensitive");
+}
+
+#[test]
+fn binding_accepts_crlf_line_endings_and_a_free_function() {
+    let text =
+        "binding\t1\r\narchive\tbn_web\r\nnative\tVersion\tbn_web_version\tstatic\t-\tstring\r\n";
+    let table = BindingTable::parse(text).expect("CRLF is a line ending");
+    assert_eq!(
+        table.member("Version"),
+        Some(&native(
+            "bn_web_version",
+            Receiver::Static,
+            &[],
+            ResultConvention::Value(AbiType::String),
+        ))
+    );
+}
+
+#[test]
+fn binding_refuses_a_text_above_the_ceiling() {
+    let mut text = String::from("binding\t1\narchive\tbn_web\n");
+    while text.len() <= MAX_BINDING_BYTES {
+        text.push_str("# padding padding padding padding padding padding padding\n");
+    }
+    let error = parse_error(&text);
+    assert_eq!(error.line, 0);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::TooLarge { bytes: text.len() }
+    );
+}
+
+#[test]
+fn binding_refuses_a_missing_or_late_version() {
+    assert_eq!(parse_error("").reason, BindingErrorReason::MissingVersion);
+    assert_eq!(
+        parse_error("# only a comment\n\n").reason,
+        BindingErrorReason::MissingVersion
+    );
+    let late = parse_error("# header\narchive\tbn_web\nbinding\t1\n");
+    assert_eq!(late.line, 2);
+    assert_eq!(late.reason, BindingErrorReason::MissingVersion);
+}
+
+#[test]
+fn binding_refuses_another_format_version() {
+    for found in ["2", "0", "one", "-1", "99999999999999999999"] {
+        let error = parse_error(&format!("binding\t{found}\narchive\tbn_web\n"));
+        assert_eq!(error.line, 1);
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::UnsupportedVersion {
+                found: found.to_owned()
+            }
+        );
+    }
+}
+
+#[test]
+fn binding_refuses_a_second_version_record() {
+    let error = parse_error("binding\t1\narchive\tbn_web\nbinding\t1\n");
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::UnknownRecord {
+            record: "binding".to_owned()
+        }
+    );
+}
+
+#[test]
+fn binding_refuses_an_unknown_record() {
+    let error = parse_error("binding\t1\narchive\tbn_web\nNative\tA.B\tsym\tself\t-\tvoid\n");
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::UnknownRecord {
+            record: "Native".to_owned()
+        }
+    );
+}
+
+#[test]
+fn binding_refuses_a_wrong_field_count() {
+    for (line, record, expected, found) in [
+        ("archive", "archive", 2, 1),
+        ("archive\tbn_web\textra", "archive", 2, 3),
+        ("link\tmacos\tframework", "link", 4, 3),
+        ("handle\tClient\tretain", "handle", 4, 3),
+        ("native\tA.B\tsym\tself\t-", "native", 6, 5),
+        ("native\tA.B\tsym\tself\t-\tvoid\tmore", "native", 6, 7),
+        ("body", "body", 2, 1),
+        (
+            "native  A.B  sym  self  -  void",
+            "native  A.B  sym  self  -  void",
+            0,
+            0,
+        ),
+    ] {
+        let text = format!("binding\t1\narchive\tbn_web\n{line}\n");
+        let error = parse_error(&text);
+        assert_eq!(error.line, 3, "{line}");
+        let expected_reason = if expected == 0 {
+            BindingErrorReason::UnknownRecord {
+                record: record.to_owned(),
+            }
+        } else {
+            BindingErrorReason::FieldCount {
+                record: record.to_owned(),
+                expected,
+                found,
+            }
+        };
+        assert_eq!(error.reason, expected_reason, "{line}");
+    }
+    let header = parse_error("binding\n");
+    assert_eq!(header.line, 1);
+    assert_eq!(
+        header.reason,
+        BindingErrorReason::FieldCount {
+            record: "binding".to_owned(),
+            expected: 2,
+            found: 1,
+        }
+    );
+}
+
+#[test]
+fn binding_refuses_an_unknown_word() {
+    for (field, word, category) in [
+        (
+            "native\tA.B\tsym\tself\ti65\tvoid",
+            "i65",
+            WordCategory::Type,
+        ),
+        (
+            "native\tA.B\tsym\tself\tstring,,i64\tvoid",
+            "",
+            WordCategory::Type,
+        ),
+        (
+            "native\tA.B\tsym\tself\t-\tstring|Error",
+            "string|Error",
+            WordCategory::Result,
+        ),
+        (
+            "native\tA.B\tsym\tself\t-\terror",
+            "error",
+            WordCategory::Result,
+        ),
+        (
+            "native\tA.B\tsym\tself\t-\tcallback|error|error",
+            "callback|error|error",
+            WordCategory::Result,
+        ),
+        (
+            "native\tA.B\tsym\tthis\t-\tvoid",
+            "this",
+            WordCategory::Receiver,
+        ),
+        ("link\tbeos\tlibrary\tm", "beos", WordCategory::Platform),
+        ("link\tlinux\tbundle\tm", "bundle", WordCategory::LinkKind),
+    ] {
+        let error = parse_error(&format!("binding\t1\narchive\tbn_web\n{field}\n"));
+        assert_eq!(error.line, 3, "{field}");
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::UnknownWord {
+                word: word.to_owned(),
+                category,
+            },
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn binding_refuses_an_invalid_name() {
+    for (field, name, category) in [
+        (
+            "native\tA.B\t1sym\tself\t-\tvoid",
+            "1sym",
+            WordCategory::Symbol,
+        ),
+        (
+            "native\tA.B\tbn web\tself\t-\tvoid",
+            "bn web",
+            WordCategory::Symbol,
+        ),
+        (
+            "native\tA.B.C\tsym\tself\t-\tvoid",
+            "A.B.C",
+            WordCategory::Member,
+        ),
+        ("native\t.B\tsym\tself\t-\tvoid", ".B", WordCategory::Member),
+        ("body\tA.\t", "A.", WordCategory::Member),
+        ("handle\tA.B\tretain\trelease", "A.B", WordCategory::Class),
+        (
+            "handle\tClient\tretain()\trelease",
+            "retain()",
+            WordCategory::Symbol,
+        ),
+        ("link\tlinux\tlibrary\t", "", WordCategory::Symbol),
+    ] {
+        let error = parse_error(&format!("binding\t1\narchive\tbn_web\n{field}\n"));
+        assert_eq!(error.line, 3, "{field}");
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::InvalidName {
+                name: name.to_owned(),
+                category,
+            },
+            "{field}"
+        );
+    }
+    let archive = parse_error("binding\t1\narchive\tbn-web\n");
+    assert_eq!(archive.line, 2);
+    assert_eq!(
+        archive.reason,
+        BindingErrorReason::InvalidName {
+            name: "bn-web".to_owned(),
+            category: WordCategory::Archive,
+        }
+    );
+}
+
+#[test]
+fn binding_refuses_duplicates() {
+    let member =
+        parse_error("binding\t1\narchive\tbn_web\nnative\tA.B\tsym\tself\t-\tvoid\nbody\tA.B\n");
+    assert_eq!(member.line, 4);
+    assert_eq!(
+        member.reason,
+        BindingErrorReason::DuplicateMember {
+            name: "A.B".to_owned()
+        }
+    );
+    let handle =
+        parse_error("binding\t1\narchive\tbn_web\nhandle\tA\tr\tl\n# again\nhandle\tA\tr2\tl2\n");
+    assert_eq!(handle.line, 5);
+    assert_eq!(
+        handle.reason,
+        BindingErrorReason::DuplicateHandle {
+            name: "A".to_owned()
+        }
+    );
+    let archive = parse_error("binding\t1\narchive\tbn_web\narchive\tbn_web\n");
+    assert_eq!(archive.line, 3);
+    assert_eq!(archive.reason, BindingErrorReason::DuplicateArchive);
+}
+
+#[test]
+fn binding_refuses_a_descriptor_with_no_archive() {
+    let error = parse_error("binding\t1\nbody\tA.B\n");
+    assert_eq!(error.line, 0);
+    assert_eq!(error.reason, BindingErrorReason::MissingArchive);
+}
+
+#[test]
+fn binding_never_panics_on_hostile_lines() {
+    let hostile = [
+        "\t",
+        "\t\t\t\t\t\t\t\t",
+        "native\t\t\t\t\t",
+        "native\tA.B\tsym\tself\t-\t|error",
+        "native\tA.B\tsym\tself\t,\tvoid",
+        "link\t\t\t",
+        "handle\t\t\t",
+        "\u{feff}binding\t1",
+        "\u{0}",
+        "é\tü",
+        "native\tÁ.B\tsym\tself\t-\tvoid",
+        "binding\t1\t",
+    ];
+    for line in hostile {
+        for text in [
+            line.to_owned(),
+            format!("binding\t1\n{line}\n"),
+            format!("binding\t1\narchive\tbn_web\n{line}"),
+        ] {
+            let _ = BindingTable::parse(&text);
+        }
+    }
+}
+
+#[test]
+fn binding_errors_render_from_the_catalog() {
+    let reasons = [
+        BindingErrorReason::TooLarge { bytes: 7 },
+        BindingErrorReason::MissingVersion,
+        BindingErrorReason::UnsupportedVersion {
+            found: "2".to_owned(),
+        },
+        BindingErrorReason::UnknownRecord {
+            record: "x".to_owned(),
+        },
+        BindingErrorReason::FieldCount {
+            record: "x".to_owned(),
+            expected: 2,
+            found: 1,
+        },
+        BindingErrorReason::UnknownWord {
+            word: "x".to_owned(),
+            category: WordCategory::Type,
+        },
+        BindingErrorReason::InvalidName {
+            name: "x".to_owned(),
+            category: WordCategory::Archive,
+        },
+        BindingErrorReason::DuplicateMember {
+            name: "x".to_owned(),
+        },
+        BindingErrorReason::DuplicateHandle {
+            name: "x".to_owned(),
+        },
+        BindingErrorReason::DuplicateArchive,
+        BindingErrorReason::MissingArchive,
+    ];
+    for reason in reasons {
+        let rendered = BindingError { line: 12, reason }.to_string();
+        assert!(rendered.contains("12"), "{rendered}");
+        assert!(
+            !rendered.contains('{'),
+            "every placeholder is filled: {rendered}"
+        );
+    }
+}
