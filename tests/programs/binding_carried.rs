@@ -64,10 +64,15 @@ fn descriptor_path(directory: &TestDir) -> std::path::PathBuf {
 
 fn lowered(entry: &Path) -> Module {
     let mut session = FrontendSession::default();
-    prepare(entry, &mut session, &Default::default(), &[])
-        .unwrap_or_else(|error| panic!("the program lowers: {:?}", error.diagnostic()))
-        .validated
-        .into_module()
+    prepare(
+        entry,
+        &mut session,
+        &std::collections::BTreeMap::default(),
+        &[],
+    )
+    .unwrap_or_else(|error| panic!("the program lowers: {:?}", error.diagnostic()))
+    .validated
+    .into_module()
 }
 
 /// The resolved callee of the first call whose spelling ends with `suffix`.
