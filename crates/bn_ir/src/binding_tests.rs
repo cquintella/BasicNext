@@ -538,3 +538,19 @@ fn binding_refuses_a_constructor_that_can_fail() {
     );
     assert!(accepted.is_ok(), "{accepted:?}");
 }
+
+/// A constructor makes the object: it has no receiver.
+#[test]
+fn binding_refuses_a_constructor_with_a_receiver() {
+    let error = parse_error(
+        "binding\t1\narchive\tbn_web\nnative\tOptions.CONSTRUCTOR\tbn_web_options_new\tself\ti64\thandle\n",
+    );
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::UnknownWord {
+            word: "self".to_owned(),
+            category: WordCategory::Receiver,
+        }
+    );
+}

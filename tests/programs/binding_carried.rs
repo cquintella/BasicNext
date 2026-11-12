@@ -224,3 +224,33 @@ fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
     fs::create_dir(descriptor_path(&directory)).expect("plant a directory");
     assert_refused_on_both_backends(&directory, "BNWeb.binding");
 }
+
+/// A descriptor form the native emitter has no marshaling for (here an
+/// `endpoint|error` result) is refused by `bnc` at the call, naming the
+/// member, instead of being emitted as invalid LLVM.
+#[test]
+fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
+    let directory = program_with_library("binding-unlowered");
+    let shipped = fs::read_to_string("modules/bn/BNWeb.binding").expect("read the descriptor");
+    let planted = shipped.replace(
+        "\tbn_web_response_set_status\tself\ti64\tvoid|error",
+        "\tbn_web_response_set_status\tself\ti64\tendpoint|error",
+    );
+    assert_ne!(planted, shipped, "the SetStatus record was planted");
+    fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
+    let entry = directory.join("main.bn");
+    let artifact = directory.join("program");
+    let mut command = bnc();
+    command.arg(&entry).arg("-o").arg(&artifact);
+    let mut output = run(command.current_dir(directory.path()), None, TOOL_TIMEOUT)
+        .unwrap_or_else(|error| panic!("run bnc: {error}"));
+    output.accept_expected_status();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("TARGET_UNSUPPORTED_OP"), "{stderr}");
+    assert!(
+        stderr.contains("BNWeb calls: Response.SetStatus"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("main.bn:5:"), "{stderr}");
+}

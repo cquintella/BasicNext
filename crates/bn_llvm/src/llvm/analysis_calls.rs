@@ -849,9 +849,19 @@ pub(crate) fn call_instruction_supported(
             bnlog_arguments_supported(module, bnlog_method(module, name), arguments, values)
         }
         Some(name) if native_call::native_binding(module, name).is_some() => {
-            native_call::native_binding(module, name).is_some_and(|binding| {
+            let lowered = native_call::native_binding(module, name).is_some_and(|binding| {
                 native_call::call_arity_matches(name, binding, arguments.len())
-            })
+                    && native_call::lowering_supported(binding)
+            });
+            if !lowered {
+                return Err(unsupported_instruction(
+                    module,
+                    function,
+                    instruction,
+                    &unsupported_call_detail(module, name),
+                ));
+            }
+            true
         }
         Some("TimeZone.Parse") => {
             arguments.len() == 1

@@ -60,6 +60,41 @@ pub(crate) fn call_arity_matches(
     argument_count == expected
 }
 
+/// Whether this emitter lowers the parameter and result forms of `binding`.
+/// Each admitted form is one a library member drives end to end on `bnc`;
+/// the others (`i32`, `f64` and `bytes` parameters; `i32`, `f64`, `bytes`,
+/// `address`, `callback`, `endpoint` and `cidr` values, and the fallible
+/// forms of those and of `i64`) have no proven marshaling yet, so the call
+/// is refused at its span instead of being emitted.
+#[must_use]
+pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
+    let parameters = binding.parameters.iter().all(|parameter| {
+        matches!(
+            parameter,
+            AbiType::Int64
+                | AbiType::Boolean
+                | AbiType::Handle
+                | AbiType::String
+                | AbiType::Address
+                | AbiType::Callback
+                | AbiType::Endpoint
+                | AbiType::Cidr
+        )
+    });
+    let result = match binding.result {
+        ResultConvention::Void | ResultConvention::VoidOrError => true,
+        ResultConvention::Value(value) => matches!(
+            value,
+            AbiType::Int64 | AbiType::Boolean | AbiType::Handle | AbiType::String
+        ),
+        ResultConvention::ValueOrError(value) => matches!(
+            value,
+            AbiType::Boolean | AbiType::Handle | AbiType::String | AbiType::Address
+        ),
+    };
+    parameters && result
+}
+
 /// The C ABI external function signature derived from a [`NativeBinding`].
 #[must_use]
 pub(crate) fn external_signature(binding: &NativeBinding) -> ExternalSignature {
@@ -535,6 +570,63 @@ mod tests {
         assert!(is_constructor_call("#3.Widget.CONSTRUCTOR"));
         assert!(call_arity_matches("#3.Widget.CONSTRUCTOR", &binding, 2));
         assert!(!call_arity_matches("#3.Widget.CONSTRUCTOR", &binding, 1));
+    }
+
+    #[test]
+    fn native_lowering_refuses_the_forms_it_has_no_marshaling_for() {
+        let with = |parameters: Vec<AbiType>, result| NativeBinding {
+            symbol: "bn_test_member".into(),
+            parameters,
+            result,
+            receiver: Receiver::Instance,
+        };
+        for parameter in [AbiType::Int32, AbiType::Float64, AbiType::Bytes] {
+            let binding = with(vec![parameter], ResultConvention::VoidOrError);
+            assert!(!lowering_supported(&binding), "{parameter:?} parameter");
+        }
+        for value in [
+            AbiType::Int32,
+            AbiType::Float64,
+            AbiType::Bytes,
+            AbiType::Address,
+            AbiType::Callback,
+            AbiType::Endpoint,
+            AbiType::Cidr,
+        ] {
+            let binding = with(vec![], ResultConvention::Value(value));
+            assert!(!lowering_supported(&binding), "{value:?} value");
+        }
+        for value in [
+            AbiType::Int32,
+            AbiType::Int64,
+            AbiType::Float64,
+            AbiType::Bytes,
+            AbiType::Callback,
+            AbiType::Endpoint,
+            AbiType::Cidr,
+        ] {
+            let binding = with(vec![], ResultConvention::ValueOrError(value));
+            assert!(!lowering_supported(&binding), "{value:?} OR Error");
+        }
+    }
+
+    /// Every record of the shipped `BNWeb` descriptor is a form this emitter
+    /// lowers: the refusal above never hides a member that runs today.
+    #[test]
+    fn native_lowering_admits_every_bnweb_record() {
+        let text = include_str!("../../../../modules/bn/BNWeb.binding");
+        let table = BindingTable::parse(text).expect("BNWeb descriptor");
+        let refused = table
+            .members
+            .iter()
+            .filter_map(|(member, binding)| match binding {
+                MemberBinding::Native(native) if !lowering_supported(native) => {
+                    Some(member.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(refused.is_empty(), "{refused:?}");
     }
 
     #[test]
