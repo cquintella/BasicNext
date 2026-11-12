@@ -33,8 +33,19 @@ const LISTED: &str = "libraries/bn_stdlib/src";
 /// `path<TAB>symbol<TAB>rule` for each listed export.
 const ALLOW: &str = "tests/binding_abi.allow";
 
-/// The attribute that exports a symbol.
-const EXPORT_ATTRIBUTE: &str = "#[unsafe(no_mangle)]";
+/// The attributes that export a symbol.
+const EXPORT_ATTRIBUTES: [&str; 4] = [
+    "#[unsafe(no_mangle)]",
+    "#[unsafe(export_name",
+    "#[no_mangle]",
+    "#[export_name",
+];
+/// The keyword that starts a function.
+const FN_KEYWORD: &str = "fn ";
+/// The one ABI an export may use (`extern "C-unwind"` does not match).
+const C_ABI: &str = "extern \"C\" ";
+/// The name an unreadable export is reported under.
+const UNPAIRED: &str = "<unpaired export attribute>";
 /// The words that start an exported function.
 const EXTERN_FN: &str = "extern \"C\" fn";
 
@@ -72,14 +83,17 @@ enum Rule {
     OutParameter,
     /// A macro template whose types are macro variables.
     Template,
+    /// An export that is not an `extern "C"` function.
+    Abi,
 }
 
 impl Rule {
-    const WORDS: [(&'static str, Self); 4] = [
+    const WORDS: [(&'static str, Self); 5] = [
         ("parameter", Self::Parameter),
         ("result", Self::Result),
         ("out-parameter", Self::OutParameter),
         ("template", Self::Template),
+        ("abi", Self::Abi),
     ];
 
     fn word(self) -> &'static str {
@@ -97,6 +111,21 @@ pub(crate) struct Export {
     pub(crate) name: String,
     pub(crate) parameters: Vec<String>,
     pub(crate) result: String,
+    /// Whether it is an `extern "C"` function.
+    pub(crate) c_abi: bool,
+}
+
+impl Export {
+    /// An export attribute paired with no function the gate can read: it
+    /// fails as [`Rule::Abi`], so no export hides from the scan.
+    fn unpaired() -> Self {
+        Self {
+            name: UNPAIRED.to_owned(),
+            parameters: Vec::new(),
+            result: String::new(),
+            c_abi: false,
+        }
+    }
 }
 
 fn squeeze(text: &str) -> String {
@@ -156,21 +185,45 @@ fn parameter_type(parameter: &str) -> String {
         .to_owned()
 }
 
-/// Every exported function of a source text.
+/// The first export attribute in `text`: its offset and its length.
+fn next_export_attribute(text: &str) -> Option<(usize, usize)> {
+    EXPORT_ATTRIBUTES
+        .iter()
+        .filter_map(|attribute| text.find(attribute).map(|at| (at, attribute.len())))
+        .min()
+}
+
+/// The offset of the first `fn` keyword in `text`.
+fn fn_keyword(text: &str) -> Option<usize> {
+    text.match_indices(FN_KEYWORD)
+        .map(|(at, _)| at)
+        .find(|&at| at == 0 || text[..at].ends_with(char::is_whitespace))
+}
+
+/// Every exported function of a source text: each export attribute paired
+/// with the function it marks, whatever its ABI (a non-C ABI breaks
+/// [`Rule::Abi`]).
 pub(crate) fn exports(source: &str) -> Vec<Export> {
     let mut found = Vec::new();
     let mut rest = source;
-    while let Some(attribute) = rest.find(EXPORT_ATTRIBUTE) {
-        rest = &rest[attribute + EXPORT_ATTRIBUTE.len()..];
-        let Some(start) = rest.find(EXTERN_FN) else {
-            break;
+    while let Some((attribute, length)) = next_export_attribute(rest) {
+        rest = &rest[attribute + length..];
+        let Some(start) = fn_keyword(rest).filter(|&start| !rest[..start].contains([';', '{']))
+        else {
+            // The marked item is no function (a `static`, say): report it
+            // and scan on, never pairing the attribute with a later function.
+            found.push(Export::unpaired());
+            continue;
         };
-        let item = &rest[start + EXTERN_FN.len()..];
+        let c_abi = rest[..start].contains(C_ABI);
+        let item = &rest[start + FN_KEYWORD.len()..];
         let Some(open) = item.find('(') else {
+            found.push(Export::unpaired());
             break;
         };
         let name = item[..open].trim().to_owned();
         let Some((parameters, after)) = balanced(item, open) else {
+            found.push(Export::unpaired());
             break;
         };
         let end = after.find(['{', ';']).unwrap_or(after.len());
@@ -185,6 +238,7 @@ pub(crate) fn exports(source: &str) -> Vec<Export> {
                 .map(|parameter| parameter_type(parameter))
                 .collect(),
             result,
+            c_abi,
         });
         rest = after;
     }
@@ -209,6 +263,9 @@ fn is_callback(written: &str) -> bool {
 
 /// The first rule `export` breaks, if any.
 fn broken_rule(export: &Export) -> Option<Rule> {
+    if !export.c_abi {
+        return Some(Rule::Abi);
+    }
     let written = export.parameters.iter().chain([&export.result]);
     if written.into_iter().any(|text| text.contains('$')) {
         return Some(Rule::Template);
@@ -432,4 +489,39 @@ fn binding_table_bn_stdlib_exports_outside_the_convention_are_listed() {
         unlisted.join("\n"),
         stale.join("\n")
     );
+}
+
+#[test]
+fn binding_table_convention_refuses_every_export_that_is_not_extern_c() {
+    for planted in [
+        "#[unsafe(export_name = \"a_named\")]\npub extern \"C\" fn a_named(flag: bool) -> i32 { 0 }",
+        "#[unsafe(no_mangle)]\npub extern \"C-unwind\" fn a_unwind(handle: u64) -> i32 { 0 }",
+        "#[unsafe(no_mangle)]\npub extern fn a_bare(handle: u64) -> i32 { 0 }",
+        "#[unsafe(no_mangle)]\npub extern \"system\" fn a_system(handle: u64) -> i32 { 0 }",
+        "#[no_mangle]\npub unsafe extern \"C-unwind\" fn a_old(handle: u64) {}",
+    ] {
+        let found = exports(planted);
+        let rules = found.iter().map(broken_rule).collect::<Vec<_>>();
+        let expected = if planted.contains("a_named") {
+            Some(Rule::Parameter)
+        } else {
+            Some(Rule::Abi)
+        };
+        assert_eq!(rules, [expected], "{planted}");
+    }
+}
+
+#[test]
+fn binding_table_convention_counts_an_export_it_cannot_read() {
+    let skipped = "#[unsafe(no_mangle)]\npub static A_TABLE: [u8; 0] = [];\n#[unsafe(no_mangle)]\npub extern \"C\" fn a_after(h: u64) {}\n";
+    let found = exports(skipped);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(broken_rule(&found[0]), Some(Rule::Abi));
+    assert_eq!(found[1].name, "a_after");
+    let next = "#[unsafe(no_mangle)]\npub extern \"C-unwind\" fn a_skip(h: u64) {}\n#[unsafe(no_mangle)]\npub extern \"C\" fn a_kept(h: u64) {}\n";
+    let names = exports(next)
+        .into_iter()
+        .map(|export| export.name)
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["a_skip", "a_kept"]);
 }

@@ -161,6 +161,8 @@
     "bn::test/gates::binding_table_descriptor::binding_table_type_words_cover_the_reader",
     "bn::test/programs::out_slot_loop::out_slot_loop_does_not_grow_the_stack",
     "bn::test/programs::web_duplicate_header::duplicate_header_gives_the_first_value_on_both_backends",
+    "bn::test/gates::binding_table::binding_table_convention_refuses_every_export_that_is_not_extern_c",
+    "bn::test/gates::binding_table::binding_table_convention_counts_an_export_it_cannot_read",
     "bn::test/programs::net_quota::exhausting_socket_quota_fails_client_connect_with_web_limit_on_both_backends",
     "bn::test/programs::net_quota::exhausting_socket_quota_fails_server_start_with_web_limit",
     "bn::test/test_support::inventory_tests::completed_manifest_with_missing_targets_is_rejected",
