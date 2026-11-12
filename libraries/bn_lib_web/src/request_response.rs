@@ -238,14 +238,10 @@ impl WebProvider {
                             span,
                         ));
                     };
-                    Ok(response
-                        .headers
-                        .iter()
-                        .find(|(header, _)| header.eq_ignore_ascii_case(key))
-                        .map_or_else(
-                            || failed(name, &WebFailure::HeaderNotFound(key.to_string())),
-                            |(_, value)| Value::String(shared_string(value.as_str())),
-                        ))
+                    Ok(response.header(key).map_or_else(
+                        || failed(name, &WebFailure::HeaderNotFound(key.to_string())),
+                        |value| Value::String(shared_string(value)),
+                    ))
                 }
                 "SetCookie" | "SetCookieWithPolicy" => {
                     let with_policy = method == "SetCookieWithPolicy";

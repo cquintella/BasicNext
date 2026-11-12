@@ -88,6 +88,8 @@ mod web_cookie_set_errors;
 mod web_crypto_bytes;
 #[path = "programs/web_default_cookie_policy.rs"]
 mod web_default_cookie_policy;
+#[path = "programs/web_duplicate_header.rs"]
+mod web_duplicate_header;
 #[path = "programs/web_egress_policy_bounds.rs"]
 mod web_egress_policy_bounds;
 #[path = "programs/web_error_fields.rs"]
