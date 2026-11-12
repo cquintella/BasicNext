@@ -53,7 +53,7 @@ impl Executor<'_, '_> {
             // A standard module's members are supplied by its provider; the
             // data it declares (a STRUCT default, a STATIC initializer) is
             // lowered and resolves to a function instead.
-            Some(bn_ir::callee::Callee::Library { module, member }) => {
+            Some(bn_ir::callee::Callee::Library { module, member, .. }) => {
                 let Some(library) = self.module.standard_library_of(*module) else {
                     return Err(not_found());
                 };

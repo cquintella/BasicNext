@@ -55,7 +55,7 @@ mod tests {
     use crate::{BasicBlock, BlockId, Function, FunctionKind, Module, Terminator};
     use bn_source::{Position, Revision, SourceId, Span};
     use bn_types::Type;
-    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     fn test_span() -> Span {
         let position = Position {
@@ -89,6 +89,7 @@ mod tests {
             bncompress_providers: HashSet::new(),
             bnsqlite_providers: HashSet::new(),
             bnffi_providers: HashSet::new(),
+            library_bindings: HashMap::new(),
             filesystem_import: None,
             clock_import: None,
             random_import: None,

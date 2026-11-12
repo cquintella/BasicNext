@@ -292,7 +292,7 @@ pub(crate) fn assignment_types_compatible(actual: &Type, expected: &Type) -> boo
 mod tests {
     use super::*;
     use crate::Module;
-    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     fn make_test_module() -> Module {
         Module {
@@ -312,6 +312,7 @@ mod tests {
             bncompress_providers: HashSet::new(),
             bnsqlite_providers: HashSet::new(),
             bnffi_providers: HashSet::new(),
+            library_bindings: HashMap::new(),
             filesystem_import: None,
             clock_import: None,
             random_import: None,

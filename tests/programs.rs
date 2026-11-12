@@ -24,6 +24,8 @@ fn migrated_programs_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("programs");
 }
 
+#[path = "programs/binding_carried.rs"]
+mod binding_carried;
 #[path = "programs/bnmath_angles.rs"]
 mod bnmath_angles;
 #[path = "programs/cli_snapshots.rs"]

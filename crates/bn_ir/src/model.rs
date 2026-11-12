@@ -131,6 +131,9 @@ pub struct Module {
     pub bncompress_providers: HashSet<ModuleId>,
     pub bnsqlite_providers: HashSet<ModuleId>,
     pub bnffi_providers: HashSet<ModuleId>,
+    /// The binding descriptor of each library module that ships one
+    /// (`<Module>.binding` beside its `.bn`, DEC-59), read by the frontend.
+    pub library_bindings: HashMap<ModuleId, std::sync::Arc<crate::binding::BindingTable>>,
     pub filesystem_import: Option<Span>,
     pub clock_import: Option<Span>,
     pub random_import: Option<Span>,

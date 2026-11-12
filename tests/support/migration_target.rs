@@ -44,6 +44,7 @@ pub fn assert_matches_ledger(target: &str) {
     }
     #[cfg(not(unix))]
     for unix_only in [
+        "bn::test/programs::binding_carried::binding_carried_an_endless_descriptor_stops_both_backends",
         "bn::test/execute::host_exec::host_exec_e11_signal_termination_negative_return_code",
         "bn::test/programs::compress_policy::bncompress_never_writes_through_a_symlink_on_both_backends",
         "bn::test/programs::fs_directories_policy::directory_operations_obey_every_policy_on_both_backends",

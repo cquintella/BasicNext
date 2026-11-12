@@ -334,6 +334,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         bncompress_providers: HashSet::new(),
         bnsqlite_providers: HashSet::new(),
         bnffi_providers: HashSet::new(),
+        library_bindings: HashMap::new(),
         filesystem_import: filesystem_import_span(program),
         clock_import: clock_import_span(program),
         random_import: random_import_span(program),
@@ -608,6 +609,7 @@ fn lower_graph_unvalidated(
                     .then_some(ir_module_id(loaded.id))
             })
             .collect(),
+        library_bindings: HashMap::new(),
         filesystem_import,
         clock_import,
         random_import,

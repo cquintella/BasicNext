@@ -43,7 +43,14 @@ pub enum Callee {
     /// `@super:<function>`: that function, with no dynamic dispatch.
     Super(FunctionId),
     /// A member a standard library's provider serves.
-    Library { module: ModuleId, member: String },
+    Library {
+        module: ModuleId,
+        member: String,
+        /// How the library binds the member, from its descriptor (DEC-59);
+        /// `None` for a library that ships no descriptor or a member it does
+        /// not list.
+        binding: Option<crate::binding::MemberBinding>,
+    },
     /// A member of a HOST capability.
     Host { capability: String, member: String },
     /// A method of a class or interface the module declares no function for
@@ -157,6 +164,7 @@ fn resolve(module: &Module, functions: &HashMap<String, FunctionId>, name: &str)
         return Callee::Library {
             module: ModuleId(module_id),
             member: member.to_owned(),
+            binding: None,
         };
     }
     if let Some(rest) = name.strip_prefix(bn_catalog::text("modules", "callee.host_prefix"))
@@ -323,7 +331,8 @@ mod tests {
             table.callee("#3.MEAN"),
             Some(&Callee::Library {
                 module: ModuleId(3),
-                member: "MEAN".into()
+                member: "MEAN".into(),
+                binding: None,
             })
         );
         assert_eq!(
