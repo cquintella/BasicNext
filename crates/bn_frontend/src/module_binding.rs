@@ -4,12 +4,12 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The binding descriptor a standard library module ships beside its `.bn`
-//! (`BNWeb.bn` → `BNWeb.binding`, DEC-59). It is read here, once per loaded
+//! (`BNWeb.bn` → `BNWeb.binding`). It is read here, once per loaded
 //! module, so `bni` and `bnc` see the same table wherever they found the
 //! module. The file is input: it is read only when it is a regular file, and
 //! never past `MAX_BINDING_BYTES`.
 
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,10 +40,15 @@ pub(crate) fn read_descriptor(
         path: path.clone(),
         detail,
     };
-    // Checked before opening: opening a FIFO would wait for a writer, and a
-    // device such as /dev/zero never ends.
-    match fs::metadata(&path) {
+    // Absent only when no entry is there: a link to nothing is a descriptor
+    // that cannot be read.
+    match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failure(error.to_string())),
+        Ok(_) => {}
+    }
+    // Checked before opening for a plain message; the open checks again.
+    match fs::metadata(&path) {
         Err(error) => return Err(failure(error.to_string())),
         Ok(metadata) if !metadata.is_file() => {
             return Err(failure(not_a_file()));
@@ -62,9 +67,15 @@ fn not_a_file() -> String {
 
 /// The file's text, read to at most one byte past the ceiling.
 fn bounded_text(path: &Path) -> Result<String, String> {
-    let file = File::open(path).map_err(|error| error.to_string())?;
-    // The file was checked by path; the opened handle is checked again, so a
-    // swap between the two checks cannot make it read a device.
+    // The open never waits (a FIFO swapped in after the path check would
+    // wait for a writer), and the type is read from the opened handle, so no
+    // swap makes it read a FIFO or a device. A regular file reads the same
+    // with `O_NONBLOCK`.
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path).map_err(|error| error.to_string())?;
     let is_file = file
         .metadata()
         .map_err(|error| error.to_string())?
@@ -89,3 +100,7 @@ fn bounded_text(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes)
         .map_err(|_| bn_catalog::text("modules", "binding.error.not_utf8").to_owned())
 }
+
+#[cfg(all(test, unix))]
+#[path = "module_binding_tests.rs"]
+mod tests;
