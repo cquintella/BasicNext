@@ -120,10 +120,8 @@ fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool 
             name,
             "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
         )
-    } else if module.bnweb_providers.contains(&id) {
-        // One list: a `BNWeb` class is an integer handle exactly when it is
-        // a counted handle (its retain and release symbols).
-        crate::arc_ops::library_ownership::is_web_handle(name)
+    } else if let Some(table) = module.library_bindings.get(&id) {
+        table.handle(name).is_some()
     } else {
         false
     }

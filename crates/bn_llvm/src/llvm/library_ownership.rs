@@ -20,7 +20,6 @@ enum ProviderKind {
     Data,
     Sqlite,
     Compress,
-    Web,
 }
 
 /// Whether `ty` is a counted library handle, a `KeyPair`, or an alternative
@@ -71,29 +70,23 @@ fn provider_of(module: &Module, module_id: ModuleId) -> Option<ProviderKind> {
         Some(ProviderKind::Sqlite)
     } else if module.bncompress_providers.contains(&module_id) {
         Some(ProviderKind::Compress)
-    } else if module.bnweb_providers.contains(&module_id) {
-        Some(ProviderKind::Web)
     } else {
         None
     }
 }
 
-fn provider_and_name<'a>(module: &Module, ty: &'a Type) -> Option<(ProviderKind, &'a str)> {
+fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
     match ty {
         Type::ImportedNamed {
             module: id, name, ..
-        } => {
-            let provider = provider_of(module, ModuleId::from(*id))?;
-            Some((provider, name.as_str()))
         }
-        // A field of a library STRUCT is `Named("#<id>.PublicKey")`. The
-        // layout qualifier rewrites the module's own types in place, so the
-        // walk of a `KeyPair` never sees `ImportedNamed`.
-        Type::Named(qualified) => {
+        | Type::ImportedTypeName {
+            module: id, name, ..
+        } => Some((ModuleId::from(*id), name.as_str())),
+        Type::Named(qualified) | Type::TypeName(qualified) => {
             let (id_text, name) = qualified.strip_prefix('#')?.split_once('.')?;
             let id = id_text.parse::<u32>().ok()?;
-            let provider = provider_of(module, ModuleId(id))?;
-            Some((provider, name))
+            Some((ModuleId(id), name))
         }
         _ => None,
     }
@@ -139,77 +132,35 @@ fn symbols_of(provider: ProviderKind, name: &str) -> Option<(&'static str, &'sta
             "bn_rt_compress_bytes_release",
         )),
         (ProviderKind::Compress, "ZipArchive") => Some(("bn_rt_zip_retain", "bn_rt_zip_release")),
-        (ProviderKind::Web, "Client") => {
-            Some(("bn_rt_web_client_retain", "bn_rt_web_client_release"))
-        }
-        (ProviderKind::Web, "ClientReply") => Some((
-            "bn_rt_web_client_reply_retain",
-            "bn_rt_web_client_reply_release",
-        )),
-        (ProviderKind::Web, "Headers") => {
-            Some(("bn_rt_web_headers_retain", "bn_rt_web_headers_release"))
-        }
-        (ProviderKind::Web, "Query") => Some(("bn_rt_web_query_retain", "bn_rt_web_query_release")),
-        (ProviderKind::Web, "Fields") => {
-            Some(("bn_rt_web_fields_retain", "bn_rt_web_fields_release"))
-        }
-        (ProviderKind::Web, "Form") => Some(("bn_rt_web_form_retain", "bn_rt_web_form_release")),
-        (ProviderKind::Web, "Response") => {
-            Some(("bn_rt_web_response_retain", "bn_rt_web_response_release"))
-        }
-        (ProviderKind::Web, "Request") => {
-            Some(("bn_rt_web_request_retain", "bn_rt_web_request_release"))
-        }
-        (ProviderKind::Web, "Server") => {
-            Some(("bn_rt_web_server_retain", "bn_rt_web_server_release"))
-        }
-        (ProviderKind::Web, "ServerOptions") => Some((
-            "bn_rt_web_server_options_retain",
-            "bn_rt_web_server_options_release",
-        )),
-        (ProviderKind::Web, "CookieJar") => Some((
-            "bn_rt_web_cookie_jar_retain",
-            "bn_rt_web_cookie_jar_release",
-        )),
-        (ProviderKind::Web, "SessionStore") => Some((
-            "bn_rt_web_session_store_retain",
-            "bn_rt_web_session_store_release",
-        )),
-        (ProviderKind::Web, "Scraper") => {
-            Some(("bn_rt_web_scraper_retain", "bn_rt_web_scraper_release"))
-        }
-        (ProviderKind::Web, "ACL") => Some(("bn_rt_web_acl_retain", "bn_rt_web_acl_release")),
-        (ProviderKind::Web, "EgressPolicy") => Some((
-            "bn_rt_web_egress_policy_retain",
-            "bn_rt_web_egress_policy_release",
-        )),
-        (ProviderKind::Web, "TLSConfig") => Some((
-            "bn_rt_web_tls_config_retain",
-            "bn_rt_web_tls_config_release",
-        )),
         _ => None,
     }
 }
 
 /// The retain and release symbols of a counted handle, or of the handle
 /// member of `T OR Error`.
-fn handle_symbols(module: &Module, ty: &Type) -> Option<(&'static str, &'static str)> {
+fn handle_symbols<'a>(module: &'a Module, ty: &Type) -> Option<(&'a str, &'a str)> {
     match ty {
         Type::Alternative(members) => members
             .iter()
             .find_map(|member| handle_symbols(module, member)),
         other => {
-            let (provider, name) = provider_and_name(module, other)?;
+            let (module_id, name) = module_and_name(other)?;
+            if let Some(table) = module.library_bindings.get(&module_id)
+                && let Some(handle) = table.handle(name)
+            {
+                return Some((handle.retain.as_str(), handle.release.as_str()));
+            }
+            let provider = provider_of(module, module_id)?;
             symbols_of(provider, name)
         }
     }
 }
 
 fn is_keypair(module: &Module, ty: &Type) -> bool {
-    matches!(
-        provider_and_name(module, ty),
-        Some((ProviderKind::Crypto, "KeyPair"))
-    )
+    let Some((module_id, name)) = module_and_name(ty) else {
+        return false;
+    };
+    name == "KeyPair" && module.bncrypto_providers.contains(&module_id)
 }
 
 /// The `KeyPair` member of a `KeyPair OR Error` alternative.
@@ -230,6 +181,12 @@ fn emit_handle(
     symbol: &str,
     state: &mut crate::EmissionState,
 ) {
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: symbol.to_string(),
+        ret: LlvmType::I32,
+        params: vec![LlvmType::I64],
+        variadic: false,
+    });
     let tag = fresh(state, "libown");
     let handle = if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
         let union = crate::layout::handle_result_ty();
@@ -353,9 +310,112 @@ fn emit_keypair_alternative(
     state.control_flow.label(text, done);
 }
 
-/// Whether a `BNWeb` class is a counted handle: the one list of the web
-/// classes whose values are `u64` handles, read by the ownership emission and
-/// by the representation of `T OR Error` (`helpers::is_integer_handle_type`).
-pub(crate) fn is_web_handle(name: &str) -> bool {
-    symbols_of(ProviderKind::Web, name).is_some()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bn_ir::binding::{BindingTable, HandleBinding};
+    use std::sync::Arc;
+
+    fn sample_module() -> (Module, ModuleId) {
+        let mut module = Module::default();
+        let web_id = ModuleId(42);
+        let mut table = BindingTable {
+            version: 1,
+            archive: "bn_web".to_string(),
+            ..Default::default()
+        };
+        table.handles.insert(
+            "Client".to_string(),
+            HandleBinding {
+                retain: "bn_rt_web_client_retain".to_string(),
+                release: "bn_rt_web_client_release".to_string(),
+            },
+        );
+        module.library_bindings.insert(web_id, Arc::new(table));
+        (module, web_id)
+    }
+
+    fn test_state() -> crate::EmissionState {
+        crate::EmissionState {
+            print_count: 0,
+            input_cleanup_count: 0,
+            continuation_count: 0,
+            control_flow: crate::control_flow::EmittedControlFlow::default(),
+            md_temp: 0,
+            needs_numeric_overflow_trap: false,
+            needs_bn_rt_trap: false,
+            span: crate::traps::unknown_span(),
+            is_start: false,
+            synchronize_prints: false,
+            return_llvm: LlvmType::Void,
+            next_synthetic_value: 0,
+        }
+    }
+
+    #[test]
+    fn descriptor_handle_holds_counted_library() {
+        let (module, web_id) = sample_module();
+        let client_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Client".to_string(),
+        };
+        assert!(holds_counted_library(&module, &client_ty));
+
+        let alt_ty = Type::Alternative(vec![client_ty, Type::Named("Error".to_string())]);
+        assert!(holds_counted_library(&module, &alt_ty));
+
+        let other_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Unknown".to_string(),
+        };
+        assert!(!holds_counted_library(&module, &other_ty));
+    }
+
+    #[test]
+    fn descriptor_handle_retains_and_releases() {
+        let (module, web_id) = sample_module();
+        let client_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Client".to_string(),
+        };
+
+        let mut text = crate::ir::LlvmModule::new();
+        let mut state = test_state();
+        let operand = LlvmOperand::reg("handle_ptr");
+
+        assert!(emit_if_counted(
+            &mut text,
+            &module,
+            Ownership::Retain,
+            &client_ty,
+            &operand,
+            &mut state
+        ));
+        assert!(emit_if_counted(
+            &mut text,
+            &module,
+            Ownership::Release,
+            &client_ty,
+            &operand,
+            &mut state
+        ));
+
+        let rendered = text.to_string();
+        assert!(
+            rendered.contains("declare i32 @bn_rt_web_client_retain(i64)"),
+            "declares retain: {rendered}"
+        );
+        assert!(
+            rendered.contains("declare i32 @bn_rt_web_client_release(i64)"),
+            "declares release: {rendered}"
+        );
+        assert!(
+            rendered.contains("call i32 @bn_rt_web_client_retain("),
+            "calls retain: {rendered}"
+        );
+        assert!(
+            rendered.contains("call i32 @bn_rt_web_client_release("),
+            "calls release: {rendered}"
+        );
+    }
 }
