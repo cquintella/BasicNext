@@ -361,7 +361,7 @@ pub(crate) fn declare_web_abi(text: &mut crate::ir::LlvmModule) {
         Signature {
             name: "bn_web_acl_check",
             ret: T::I32,
-            params: vec![T::I64, T::Ptr],
+            params: vec![T::I64, T::Ptr, T::Ptr],
             variadic: false,
         },
         Signature {
@@ -373,7 +373,13 @@ pub(crate) fn declare_web_abi(text: &mut crate::ir::LlvmModule) {
         Signature {
             name: "bn_web_client_create",
             ret: T::I64,
-            params: vec![T::I64],
+            params: vec![],
+            variadic: false,
+        },
+        Signature {
+            name: "bn_web_client_new",
+            ret: T::I32,
+            params: vec![T::I64, T::Ptr],
             variadic: false,
         },
         Signature {

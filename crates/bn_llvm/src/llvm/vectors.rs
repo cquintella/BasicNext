@@ -195,7 +195,7 @@ pub(crate) fn emit_allocate(
                 ("bn_web_scraper_create", vec![html_arg])
             }
             "ACL" => ("bn_web_acl_create", vec![]),
-            "Client" => ("bn_web_client_create", vec![(T::I64, O::int(0))]),
+            "Client" => ("bn_web_client_create", vec![]),
             "ClientReply" => ("bn_web_client_reply_create", vec![]),
             "Headers" => ("bn_web_headers_create", vec![]),
             "Query" => ("bn_web_query_create", vec![]),

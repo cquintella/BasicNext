@@ -49,12 +49,21 @@ pub(crate) fn lower_bnweb_call(
 
         "client_new" => {
             let logger = super::log_emission::logger_handle(text, dest, arguments[0], analysis);
-            let handle = format!("webh{dest}");
+            let slot = format!("webout{dest}");
+            text.assign(&slot, I::alloca(T::I64));
+            text.emit(I::store(T::I64, O::int(0), O::reg(&slot)));
+            let rc = format!("webrc{dest}");
             text.assign(
-                &handle,
-                I::call(T::I64, "bn_web_client_create", vec![logger]),
+                &rc,
+                I::call(
+                    T::I32,
+                    "bn_web_client_new",
+                    vec![logger, (T::Ptr, O::reg(&slot))],
+                ),
             );
-            emit_handle_result(text, destination, &O::int(0), &O::reg(&handle));
+            let handle = format!("webh{dest}");
+            text.assign(&handle, I::load(T::I64, O::reg(&slot)));
+            emit_handle_result(text, destination, &O::reg(&rc), &O::reg(&handle));
         }
 
         "response_set_status" => {
@@ -637,8 +646,16 @@ pub(crate) fn lower_bnweb_call(
         "acl_check" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let addr_op = net_payload_ptr(text, arguments[1]);
-            let call = I::call(T::I32, "bn_web_acl_check", vec![h0, (T::Ptr, addr_op)]);
-            text.assign(format!("webret{dest}"), call);
+            let slot = format!("webflagout{dest}");
+            text.assign(&slot, I::alloca(T::I32));
+            text.emit(I::store(T::I32, O::int(0), O::reg(&slot)));
+            let call = I::call(
+                T::I32,
+                "bn_web_acl_check",
+                vec![h0, (T::Ptr, addr_op), (T::Ptr, O::reg(&slot))],
+            );
+            text.assign(format!("webrc{dest}"), call);
+            text.assign(format!("webret{dest}"), I::load(T::I32, O::reg(&slot)));
             text.assign(
                 format!("webpay{dest}"),
                 I::cast(
@@ -651,7 +668,7 @@ pub(crate) fn lower_bnweb_call(
             emit_handle_result(
                 text,
                 destination,
-                &O::int(0),
+                &O::reg(format!("webrc{dest}")),
                 &O::reg(format!("webpay{dest}")),
             );
         }

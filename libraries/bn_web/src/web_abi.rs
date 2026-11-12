@@ -1652,19 +1652,21 @@ pub extern "C" fn bn_web_acl_deny(handle: u64, net_str_ptr: *const c_char, prefi
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_acl_check(handle: u64, addr_ptr: *const c_char) -> i32 {
-    let Some(host_address) = string_text(addr_ptr) else {
-        return 0;
-    };
-    let Ok(parsed) = host_address.parse::<IpAddr>() else {
-        return 0;
-    };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(acl) = guard.acls.get(&handle) else {
-        return 0;
-    };
-    i32::from(acl.check(parsed))
+pub extern "C" fn bn_web_acl_check(handle: u64, addr_ptr: *const c_char, out: *mut i32) -> i32 {
+    let allowed = string_text(addr_ptr)
+        .and_then(|text| text.parse::<IpAddr>().ok())
+        .is_some_and(|parsed| {
+            table()
+                .lock_table()
+                .acls
+                .get(&handle)
+                .is_some_and(|acl| acl.check(parsed))
+        });
+    if !out.is_null() {
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { *out = i32::from(allowed) };
+    }
+    BN_WEB_OK
 }
 
 // ---- EgressPolicy C ABI --------------------------------------------------
@@ -1716,12 +1718,20 @@ pub extern "C" fn bn_web_egress_policy_new(
 // ---- Client C ABI --------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_create(logger: u64) -> u64 {
+pub extern "C" fn bn_web_client_create() -> u64 {
+    alloc_handle()
+}
+
+/// `Client.New(logger)`: a client whose requests the logger records. It
+/// cannot fail; the status keeps the `T OR Error` convention.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_new(logger: u64, out_handle: *mut u64) -> i32 {
     let handle = alloc_handle();
     if logger != 0 {
         table().lock_table().clients.insert(handle, logger);
     }
-    handle
+    client_values::write_u64(out_handle, handle);
+    BN_WEB_OK
 }
 
 fn header_blob(headers: &[(String, String)]) -> String {

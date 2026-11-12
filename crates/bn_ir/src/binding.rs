@@ -66,10 +66,19 @@ pub enum AbiType {
     Handle,
     /// A Basic Next function the library calls back (`extern "C" fn`).
     Callback,
+    /// A `HOST.Net` endpoint: its address as a borrowed string, then its
+    /// port as `i32`.
+    Endpoint,
+    /// A `HOST.Net` CIDR block: its network as a borrowed string, then its
+    /// prefix length as `i32`.
+    Cidr,
+    /// A `HOST.Net` address, as text: borrowed as a parameter, owned by the
+    /// caller as a result.
+    Address,
 }
 
 impl AbiType {
-    const WORDS: [(&'static str, Self); 8] = [
+    const WORDS: [(&'static str, Self); 11] = [
         ("i32", Self::Int32),
         ("i64", Self::Int64),
         ("f64", Self::Float64),
@@ -78,6 +87,9 @@ impl AbiType {
         ("bytes", Self::Bytes),
         ("handle", Self::Handle),
         ("callback", Self::Callback),
+        ("endpoint", Self::Endpoint),
+        ("cidr", Self::Cidr),
+        ("address", Self::Address),
     ];
 
     /// The type a descriptor word names.
@@ -101,6 +113,9 @@ impl AbiType {
             Self::Bytes => Self::WORDS[5].0,
             Self::Handle => Self::WORDS[6].0,
             Self::Callback => Self::WORDS[7].0,
+            Self::Endpoint => Self::WORDS[8].0,
+            Self::Cidr => Self::WORDS[9].0,
+            Self::Address => Self::WORDS[10].0,
         }
     }
 }

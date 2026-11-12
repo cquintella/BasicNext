@@ -115,8 +115,8 @@ fn a_planted_name_fails_in_web_surface() {
 
 /// The interpreter provider of `BNWeb`.
 const BNI_PROVIDER: &str = "libraries/bn_lib_web/src";
-/// The native name map of `BNWeb` (`"Class.Member" => Some(op)`).
-const BNC_NAME_MAP: &str = "crates/bn_llvm/src/llvm/web_helpers.rs";
+/// The binding descriptor of `BNWeb`: `bnc` serves its `native` records.
+const BNC_DESCRIPTOR: &str = "modules/bn/BNWeb.binding";
 /// Accepted gaps: `Class.Member<TAB>backend<TAB>reason`.
 const ALLOW: &str = "tests/web_surface.allow";
 /// The two backends, as the allow file names them.
@@ -280,22 +280,16 @@ pub(crate) fn bni_members(sources: &[String], classes: &BTreeSet<String>) -> BTr
     served
 }
 
-/// `Class.Member` the native name map lowers.
-pub(crate) fn bnc_members(map: &str) -> BTreeSet<String> {
-    let pieces = map.split('"').collect::<Vec<_>>();
-    (1..pieces.len())
-        .step_by(2)
-        .filter(|&index| {
-            pieces
-                .get(index + 1)
-                .is_some_and(|after| after.trim_start().starts_with("=> Some("))
-        })
-        .map(|index| pieces[index])
-        .filter(|name| {
-            name.split_once('.')
-                .is_some_and(|(class, member)| is_identifier(class) && is_identifier(member))
-        })
-        .map(str::to_owned)
+/// `Class.Member` the descriptor serves with a native symbol.
+pub(crate) fn bnc_members(descriptor: &str) -> BTreeSet<String> {
+    let table = bn_ir::binding::BindingTable::parse(descriptor).unwrap_or_else(|error| {
+        panic!("{BNC_DESCRIPTOR}: line {}: {:?}", error.line, error.reason)
+    });
+    table
+        .members
+        .iter()
+        .filter(|(_, binding)| matches!(binding, bn_ir::binding::MemberBinding::Native(_)))
+        .map(|(member, _)| member.clone())
         .collect()
 }
 
@@ -366,7 +360,7 @@ fn every_declared_bnweb_member_is_served_by_both_backends() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
     let bni = bni_members(&provider_sources(), &classes_of(&declared));
-    let bnc = bnc_members(&fs::read_to_string(BNC_NAME_MAP).expect("read the native name map"));
+    let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
     let allow = fs::read_to_string(ALLOW).expect("read the BNWeb surface allow file");
     let report = surface_report(&declared, [&bni, &bnc], &allow);
     assert!(report.is_empty(), "{}", report.join("\n"));
@@ -381,7 +375,9 @@ fn a_planted_declaration_and_a_served_allow_entry_fail() {
             .to_owned(),
     ];
     let bni = bni_members(&provider, &classes_of(&declared));
-    let bnc = bnc_members("match rest {\n    \"Client.Get\" => Some(\"client_get\"),\n}\n");
+    let bnc = bnc_members(
+        "binding\t1\narchive\tbn_web\nnative\tClient.Get\tbn_web_client_get\tself\tstring\ti64\n",
+    );
     assert_eq!(
         surface_report(&declared, [&bni, &bnc], ""),
         [
@@ -435,7 +431,7 @@ fn every_served_client_member_is_called_by_the_tour() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
     let bni = bni_members(&provider_sources(), &classes_of(&declared));
-    let bnc = bnc_members(&fs::read_to_string(BNC_NAME_MAP).expect("read the native name map"));
+    let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
     let served = bni
         .union(&bnc)
         .filter(|member| declared.contains(*member))
