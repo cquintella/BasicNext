@@ -13,7 +13,7 @@ use std::fmt::{self, Write as _};
 use std::collections::BTreeSet;
 
 use super::{
-    abi::Signature,
+    abi::{ExternalSignature, Signature},
     debug::MdRef,
     emit::InstSink,
     function::LlvmFunction,
@@ -49,6 +49,8 @@ enum Piece {
     Label(String),
     /// A declared function.
     Declaration(Signature),
+    /// A declared external function whose signature is dynamic.
+    ExternalDeclaration(ExternalSignature),
     /// A global variable or constant.
     Global(LlvmGlobal),
     /// A whole function built with the typed builder.
@@ -81,6 +83,7 @@ impl fmt::Display for Piece {
             Self::Instruction(entry) => writeln!(f, "{entry}"),
             Self::Label(name) => writeln!(f, "{name}:"),
             Self::Declaration(signature) => writeln!(f, "{signature}"),
+            Self::ExternalDeclaration(signature) => writeln!(f, "{signature}"),
             Self::Global(global) => writeln!(f, "{global}"),
             Self::Function(function) => write!(f, "{function}"),
             Self::FunctionStart(function) => writeln!(f, "{}", function.header()),
@@ -160,11 +163,24 @@ impl LlvmModule {
     pub(crate) fn declare(&mut self, signature: Signature) {
         if self.pieces.iter().any(|p| match p {
             Piece::Declaration(s) => s.name == signature.name,
+            Piece::ExternalDeclaration(s) => s.name == signature.name,
             _ => false,
         }) {
             return;
         }
         self.append(Piece::Declaration(signature));
+    }
+
+    /// Declares an external function with a dynamic signature if not already declared.
+    pub(crate) fn declare_external(&mut self, signature: ExternalSignature) {
+        if self.pieces.iter().any(|p| match p {
+            Piece::Declaration(s) => s.name == signature.name,
+            Piece::ExternalDeclaration(s) => s.name == signature.name,
+            _ => false,
+        }) {
+            return;
+        }
+        self.append(Piece::ExternalDeclaration(signature));
     }
 
     /// Defines a global.
@@ -259,6 +275,7 @@ impl LlvmModule {
                     }
                 }
                 Piece::Declaration(_)
+                | Piece::ExternalDeclaration(_)
                 | Piece::Global(_)
                 | Piece::FunctionStart(_)
                 | Piece::FunctionEnd

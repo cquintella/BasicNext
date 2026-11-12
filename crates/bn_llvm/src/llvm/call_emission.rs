@@ -40,6 +40,10 @@ pub(crate) fn lower_call_instruction(
         lower_indirect_call(text, *destination, *callee, arguments, analysis);
         return Ok(());
     }
+    if let Some(binding) = analysis.native_binding(*callee) {
+        native_call::lower_native_call(text, *destination, binding, arguments, analysis);
+        return Ok(());
+    }
     match analysis
         .functions
         .get(callee)

@@ -179,6 +179,16 @@ pub(crate) struct LoweringAnalysis<'a> {
     intrinsics: BTreeSet<crate::ir::Intrinsic>,
 }
 
+impl<'a> LoweringAnalysis<'a> {
+    pub(crate) fn native_binding(
+        &self,
+        callee: ValueId,
+    ) -> Option<&'a bn_ir::binding::NativeBinding> {
+        let name = self.functions.get(&callee)?;
+        native_call::native_binding(self.module, name)
+    }
+}
+
 struct BlockState {
     constants: HashMap<ValueId, ConstantValue>,
     bindings: HashMap<SymbolId, ConstantValue>,
@@ -906,6 +916,8 @@ mod ffi_calls;
 use ffi_calls::{bnffi_method, bnffi_type_code, is_bnffi_type, lower_bnffi_call};
 #[path = "llvm/call_emission.rs"]
 mod call_emission;
+#[path = "llvm/native_call.rs"]
+mod native_call;
 use call_emission::lower_call_instruction;
 #[path = "llvm/dispatch_emission.rs"]
 mod dispatch_emission;

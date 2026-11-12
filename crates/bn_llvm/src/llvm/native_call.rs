@@ -1,0 +1,768 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Generic lowering of standard-library native calls from their descriptor
+//! bindings into C ABI declarations, argument/result marshaling, and error
+//! construction.
+
+#![allow(clippy::wildcard_imports)]
+use super::host_results::{emit_handle_result, emit_status_result, emit_void_result};
+use super::*;
+use crate::helpers::extend_to_i64;
+use crate::ir::{
+    CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
+    LlvmType as T,
+};
+use crate::layout::{handle_result_ty, llvm_type};
+use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
+
+/// Resolves a callee name to its [`NativeBinding`] from the module's loaded
+/// library descriptors. Returns `None` if the callee is not a library member
+/// or the library ships no native binding for it.
+#[must_use]
+pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a NativeBinding> {
+    let rest = name.strip_prefix('#')?;
+    let (module_id, member) = rest.split_once('.')?;
+    let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
+    module.standard_library_of(module_id)?;
+    match module.library_bindings.get(&module_id)?.member(member)? {
+        MemberBinding::Native(binding) => Some(binding),
+        MemberBinding::Body => None,
+    }
+}
+
+/// The C ABI external function signature derived from a [`NativeBinding`].
+#[must_use]
+pub(crate) fn external_signature(binding: &NativeBinding) -> ExternalSignature {
+    let mut params = Vec::new();
+    if binding.receiver == Receiver::Instance {
+        params.push(T::I64);
+    }
+    for param in &binding.parameters {
+        match param {
+            AbiType::Int32 | AbiType::Boolean => params.push(T::I32),
+            AbiType::Int64 | AbiType::Handle => params.push(T::I64),
+            AbiType::Float64 => params.push(T::Double),
+            AbiType::String | AbiType::Address | AbiType::Callback => params.push(T::Ptr),
+            AbiType::Bytes => {
+                params.push(T::Ptr);
+                params.push(T::I64);
+            }
+            AbiType::Endpoint | AbiType::Cidr => {
+                params.push(T::Ptr);
+                params.push(T::I32);
+            }
+        }
+    }
+    let ret = match binding.result {
+        ResultConvention::Void => T::Void,
+        ResultConvention::VoidOrError => T::I32,
+        ResultConvention::Value(ty) => match ty {
+            AbiType::Int32 | AbiType::Boolean => T::I32,
+            AbiType::Int64 | AbiType::Handle => T::I64,
+            AbiType::Float64 => T::Double,
+            AbiType::String | AbiType::Address | AbiType::Callback => T::Ptr,
+            AbiType::Bytes => T::Ptr,
+            AbiType::Endpoint => T::struct_of([T::Ptr, T::I32]),
+            AbiType::Cidr => T::struct_of([T::Ptr, T::I32]),
+        },
+        ResultConvention::ValueOrError(_) => {
+            params.push(T::Ptr);
+            T::I32
+        }
+    };
+    ExternalSignature {
+        name: binding.symbol.clone(),
+        ret,
+        params,
+        variadic: false,
+    }
+}
+
+/// Lowers a native library member call into its declaration, argument marshaling,
+/// C ABI invocation, result marshaling and `Error` construction.
+pub(crate) fn lower_native_call(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    binding: &NativeBinding,
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+) {
+    let sig = external_signature(binding);
+    text.declare_external(sig);
+
+    let dest = destination.0;
+    let mut call_args = Vec::new();
+    let mut arg_idx = 0;
+
+    if binding.receiver == Receiver::Instance && !arguments.is_empty() {
+        let recv_val = arguments[arg_idx];
+        arg_idx += 1;
+        call_args.push((
+            T::I64,
+            extract_handle(text, dest, "recv", recv_val, analysis),
+        ));
+    }
+
+    for (p_idx, param) in binding.parameters.iter().enumerate() {
+        if arg_idx >= arguments.len() {
+            break;
+        }
+        let val_id = arguments[arg_idx];
+        arg_idx += 1;
+        match param {
+            AbiType::Handle => {
+                let tag = format!("arg{p_idx}");
+                call_args.push((T::I64, extract_handle(text, dest, &tag, val_id, analysis)));
+            }
+            AbiType::Int32 => {
+                let val = extract_int32(text, dest, p_idx, val_id, analysis);
+                call_args.push((T::I32, val));
+            }
+            AbiType::Int64 => {
+                let val = extract_int64(text, val_id, analysis);
+                call_args.push((T::I64, val));
+            }
+            AbiType::Float64 => {
+                call_args.push((T::Double, O::reg(format!("v{}", val_id.0))));
+            }
+            AbiType::Boolean => {
+                let reg_name = format!("nbflag{dest}_{p_idx}");
+                let own = O::reg(format!("v{}", val_id.0));
+                text.assign(&reg_name, I::cast(CastOp::ZExt, T::I1, own, T::I32));
+                call_args.push((T::I32, O::reg(reg_name)));
+            }
+            AbiType::String => {
+                call_args.push((T::Ptr, O::reg(format!("v{}", val_id.0))));
+            }
+            AbiType::Address => {
+                let addr_ptr = extract_address_ptr(text, dest, p_idx, val_id, analysis);
+                call_args.push((T::Ptr, addr_ptr));
+            }
+            AbiType::Callback => {
+                call_args.push((T::Ptr, O::reg(format!("v{}", val_id.0))));
+            }
+            AbiType::Bytes => {
+                let (ptr, len) = extract_bytes_parts(text, dest, p_idx, val_id, analysis);
+                call_args.push((T::Ptr, ptr));
+                call_args.push((T::I64, len));
+            }
+            AbiType::Endpoint => {
+                let (addr, port) = extract_endpoint_parts(text, dest, p_idx, val_id, analysis);
+                call_args.push((T::Ptr, addr));
+                call_args.push((T::I32, port));
+            }
+            AbiType::Cidr => {
+                let (net, pfx) = extract_cidr_parts(text, dest, p_idx, val_id);
+                call_args.push((T::Ptr, net));
+                call_args.push((T::I32, pfx));
+            }
+        }
+    }
+
+    match binding.result {
+        ResultConvention::Void => {
+            text.emit(I::call(T::Void, &binding.symbol, call_args));
+        }
+        ResultConvention::VoidOrError => {
+            let rc_reg = format!("nbrc{dest}");
+            text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            emit_void_result(text, destination, &O::reg(rc_reg));
+        }
+        ResultConvention::Value(ty) => match ty {
+            AbiType::Int32 => {
+                let call = I::call(T::I32, &binding.symbol, call_args);
+                text.assign(format!("v{dest}"), call);
+            }
+            AbiType::Int64 => {
+                let call = I::call(T::I64, &binding.symbol, call_args);
+                assign_integer_result(text, dest, call, destination, analysis);
+            }
+            AbiType::Float64 => {
+                text.assign(
+                    format!("v{dest}"),
+                    I::call(T::Double, &binding.symbol, call_args),
+                );
+            }
+            AbiType::Boolean => {
+                let rc_reg = format!("nbrc{dest}");
+                text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+                text.assign(
+                    format!("v{dest}"),
+                    I::icmp(ICmpCond::Ne, T::I32, O::reg(rc_reg), O::int(0)),
+                );
+            }
+            AbiType::String | AbiType::Address | AbiType::Callback | AbiType::Bytes => {
+                text.assign(
+                    format!("v{dest}"),
+                    I::call(T::Ptr, &binding.symbol, call_args),
+                );
+            }
+            AbiType::Handle => {
+                let h_reg = format!("nbh{dest}");
+                text.assign(&h_reg, I::call(T::I64, &binding.symbol, call_args));
+                text.assign(
+                    format!("v{dest}"),
+                    I::cast(CastOp::IntToPtr, T::I64, O::reg(h_reg), T::Ptr),
+                );
+            }
+            AbiType::Endpoint | AbiType::Cidr => {
+                text.assign(
+                    format!("v{dest}"),
+                    I::call(T::Ptr, &binding.symbol, call_args),
+                );
+            }
+        },
+        ResultConvention::ValueOrError(ty) => {
+            let (slot_ty, init_op) = match ty {
+                AbiType::Int32 | AbiType::Boolean => (T::I32, O::int(0)),
+                AbiType::Int64 | AbiType::Handle => (T::I64, O::int(0)),
+                AbiType::Float64 => (T::Double, O::float(0.0)),
+                AbiType::String | AbiType::Address | AbiType::Callback | AbiType::Bytes => {
+                    (T::Ptr, O::null())
+                }
+                AbiType::Endpoint | AbiType::Cidr => (T::I64, O::int(0)),
+            };
+            let slot = format!("nbout{dest}");
+            text.entry_alloca(&slot, slot_ty.clone());
+            text.emit(I::store(slot_ty.clone(), init_op, O::reg(&slot)));
+            call_args.push((T::Ptr, O::reg(&slot)));
+            let rc_reg = format!("nbrc{dest}");
+            text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            let val_reg = format!("nbval{dest}");
+            text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
+
+            match ty {
+                AbiType::Handle => {
+                    emit_handle_result(text, destination, &O::reg(&rc_reg), &O::reg(&val_reg));
+                }
+                AbiType::String | AbiType::Address => {
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::reg(&val_reg),
+                        &O::int(0),
+                    );
+                }
+                AbiType::Boolean => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::ZExt, T::I32, O::reg(&val_reg), T::I64),
+                    );
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::null(),
+                        &O::reg(&pay_reg),
+                    );
+                }
+                AbiType::Int64 => {
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::null(),
+                        &O::reg(&val_reg),
+                    );
+                }
+                AbiType::Int32 => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::SExt, T::I32, O::reg(&val_reg), T::I64),
+                    );
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::null(),
+                        &O::reg(&pay_reg),
+                    );
+                }
+                AbiType::Float64 => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::BitCast, T::Double, O::reg(&val_reg), T::I64),
+                    );
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::null(),
+                        &O::reg(&pay_reg),
+                    );
+                }
+                _ => {
+                    emit_status_result(
+                        text,
+                        destination,
+                        &O::reg(&rc_reg),
+                        None,
+                        &O::null(),
+                        &O::reg(&val_reg),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn assign_integer_result(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    call: I,
+    destination: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) {
+    if analysis.values.get(&destination).and_then(llvm_type) == Some(T::I32) {
+        let wide = format!("nbwide{dest}");
+        text.assign(&wide, call);
+        text.assign(
+            format!("v{dest}"),
+            I::cast(CastOp::Trunc, T::I64, O::reg(wide), T::I32),
+        );
+    } else {
+        text.assign(format!("v{dest}"), call);
+    }
+}
+
+fn extract_handle(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    tag: &str,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> O {
+    let reg_name = format!("nbh{dest}_{tag}");
+    let own = O::reg(format!("v{}", val_id.0));
+    let inst = if matches!(analysis.values.get(&val_id), Some(Type::Alternative(_))) {
+        I::extract(handle_result_ty(), own, 2)
+    } else if analysis.values.get(&val_id).and_then(llvm_type) == Some(T::I64) {
+        return own;
+    } else {
+        I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64)
+    };
+    text.assign(&reg_name, inst);
+    O::reg(reg_name)
+}
+
+fn extract_int32(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    idx: usize,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> O {
+    let own = O::reg(format!("v{}", val_id.0));
+    let ty = analysis.values.get(&val_id);
+    if ty.and_then(llvm_type) == Some(T::I32) {
+        own
+    } else {
+        let reg = format!("nbi32_{dest}_{idx}");
+        text.assign(&reg, I::cast(CastOp::Trunc, T::I64, own, T::I32));
+        O::reg(reg)
+    }
+}
+
+fn extract_int64(
+    text: &mut crate::ir::LlvmModule,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> O {
+    let ty = analysis
+        .values
+        .get(&val_id)
+        .unwrap_or(&Type::Integer(IntegerType::Int64));
+    extend_to_i64(text, val_id, ty)
+}
+
+fn extract_address_ptr(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    idx: usize,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> O {
+    let ty = analysis.values.get(&val_id).and_then(llvm_type);
+    if ty == Some(handle_result_ty())
+        || matches!(
+            analysis.values.get(&val_id),
+            Some(Type::Alternative(_) | Type::Named(_) | Type::ImportedNamed { .. })
+        )
+    {
+        let reg = format!("nbaddrpay{dest}_{idx}");
+        text.assign(
+            &reg,
+            I::extract(handle_result_ty(), O::reg(format!("v{}", val_id.0)), 1),
+        );
+        O::reg(reg)
+    } else {
+        O::reg(format!("v{}", val_id.0))
+    }
+}
+
+fn extract_endpoint_parts(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    idx: usize,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> (O, O) {
+    let ty = analysis
+        .values
+        .get(&val_id)
+        .and_then(llvm_type)
+        .unwrap_or_else(crate::layout::vector_ty);
+    let first = usize::from(ty != crate::layout::vector_ty());
+    let address = format!("nbepaddr{dest}_{idx}");
+    let port = format!("nbepport{dest}_{idx}");
+    text.assign(
+        address.clone(),
+        I::extract(ty.clone(), O::reg(format!("v{}", val_id.0)), first),
+    );
+    text.assign(
+        port.clone(),
+        I::extract(ty, O::reg(format!("v{}", val_id.0)), first + 1),
+    );
+    (O::reg(address), O::reg(port))
+}
+
+fn extract_cidr_parts(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    idx: usize,
+    val_id: ValueId,
+) -> (O, O) {
+    let temp_ptr = format!("nbcidrp{dest}_{idx}");
+    text.assign(
+        temp_ptr.clone(),
+        I::extract(handle_result_ty(), O::reg(format!("v{}", val_id.0)), 1),
+    );
+    let temp_pfx64 = format!("nbcidrpfx64{dest}_{idx}");
+    text.assign(
+        temp_pfx64.clone(),
+        I::extract(handle_result_ty(), O::reg(format!("v{}", val_id.0)), 2),
+    );
+    let temp_pfx32 = format!("nbcidrpfx32{dest}_{idx}");
+    text.assign(
+        temp_pfx32.clone(),
+        I::cast(CastOp::Trunc, T::I64, O::reg(temp_pfx64), T::I32),
+    );
+    (O::reg(temp_ptr), O::reg(temp_pfx32))
+}
+
+fn extract_bytes_parts(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    idx: usize,
+    val_id: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> (O, O) {
+    let ty = analysis
+        .values
+        .get(&val_id)
+        .and_then(llvm_type)
+        .unwrap_or_else(crate::layout::vector_ty);
+    let ptr_reg = format!("nbbytesptr{dest}_{idx}");
+    let len_reg = format!("nbbyteslen{dest}_{idx}");
+    text.assign(
+        ptr_reg.clone(),
+        I::extract(ty.clone(), O::reg(format!("v{}", val_id.0)), 0),
+    );
+    text.assign(
+        len_reg.clone(),
+        I::extract(ty, O::reg(format!("v{}", val_id.0)), 1),
+    );
+    (O::reg(ptr_reg), O::reg(len_reg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bn_ir::binding::BindingTable;
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAnalysis<'_> {
+        LoweringAnalysis {
+            module,
+            values,
+            symbols: HashMap::new(),
+            functions: HashMap::new(),
+            strings: Vec::new(),
+            input_count: 0,
+            released_symbols: HashSet::new(),
+            owned_struct_results: HashSet::new(),
+            uses_string_concat: false,
+            uses_bn_rt: true,
+            uses_arc: false,
+            uses_bn_rt_math: false,
+            uses_float_print: false,
+            uses_string_ops: false,
+            uses_temporal_print: false,
+            uses_heap: false,
+            multi_defs: HashSet::new(),
+            intrinsics: std::collections::BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn native_binding_resolves_from_module_descriptors() {
+        let mut module = Module::default();
+        let module_id = bn_ir::ModuleId(1);
+        module.bnweb_providers.insert(module_id);
+
+        let mut members = BTreeMap::new();
+        members.insert(
+            "Widget.DoWork".into(),
+            MemberBinding::Native(NativeBinding {
+                symbol: "bn_test_widget_do_work".into(),
+                parameters: vec![AbiType::Int32],
+                result: ResultConvention::Void,
+                receiver: Receiver::Instance,
+            }),
+        );
+        let table = BindingTable {
+            version: 1,
+            archive: "libbntest.a".into(),
+            link: Vec::new(),
+            handles: BTreeMap::new(),
+            members,
+        };
+        module
+            .library_bindings
+            .insert(module_id, std::sync::Arc::new(table));
+
+        let binding = native_binding(&module, "#1.Widget.DoWork");
+        assert!(binding.is_some());
+        let b = binding.unwrap();
+        assert_eq!(b.symbol, "bn_test_widget_do_work");
+        assert_eq!(b.receiver, Receiver::Instance);
+        assert_eq!(b.parameters, vec![AbiType::Int32]);
+        assert_eq!(b.result, ResultConvention::Void);
+
+        assert!(native_binding(&module, "#1.Widget.Missing").is_none());
+        assert!(native_binding(&module, "#99.Widget.DoWork").is_none());
+        assert!(native_binding(&module, "PlainFunction").is_none());
+    }
+
+    #[test]
+    fn lower_native_call_void_infallible() {
+        let module = Module::default();
+        let mut values = HashMap::new();
+        values.insert(ValueId(1), Type::Integer(IntegerType::Int32));
+        values.insert(ValueId(2), Type::Named("STRING".into()));
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_void_call".into(),
+            parameters: vec![AbiType::Int32, AbiType::String],
+            result: ResultConvention::Void,
+            receiver: Receiver::Static,
+        };
+
+        lower_native_call(
+            &mut text,
+            ValueId(3),
+            &binding,
+            &[ValueId(1), ValueId(2)],
+            &analysis,
+        );
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare void @test_void_call(i32, ptr)"));
+        assert!(rendered.contains("call void @test_void_call(i32 %v1, ptr %v2)"));
+    }
+
+    #[test]
+    fn lower_native_call_instance_receiver() {
+        let module = Module::default();
+        let mut values = HashMap::new();
+        values.insert(ValueId(10), Type::Named("Widget".into()));
+        values.insert(ValueId(11), Type::Integer(IntegerType::Int64));
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_instance_call".into(),
+            parameters: vec![AbiType::Int64],
+            result: ResultConvention::VoidOrError,
+            receiver: Receiver::Instance,
+        };
+
+        lower_native_call(
+            &mut text,
+            ValueId(12),
+            &binding,
+            &[ValueId(10), ValueId(11)],
+            &analysis,
+        );
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i32 @test_instance_call(i64, i64)"));
+        assert!(rendered.contains("%nbh12_recv = ptrtoint ptr %v10 to i64"));
+        assert!(rendered.contains("call i32 @test_instance_call(i64 %nbh12_recv, i64 %v11)"));
+        assert!(rendered.contains("call ptr @bn_rt_error_take"));
+    }
+
+    #[test]
+    fn lower_native_call_value_or_error_handle() {
+        let module = Module::default();
+        let mut values = HashMap::new();
+        values.insert(ValueId(20), Type::Named("STRING".into()));
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_create_handle".into(),
+            parameters: vec![AbiType::String],
+            result: ResultConvention::ValueOrError(AbiType::Handle),
+            receiver: Receiver::Static,
+        };
+
+        lower_native_call(&mut text, ValueId(21), &binding, &[ValueId(20)], &analysis);
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i32 @test_create_handle(ptr, ptr)"));
+        assert!(rendered.contains("%nbout21 = alloca i64"));
+        assert!(rendered.contains("store i64 0, ptr %nbout21"));
+        assert!(rendered.contains("call i32 @test_create_handle(ptr %v20, ptr %nbout21)"));
+        assert!(rendered.contains("%nbval21 = load i64, ptr %nbout21"));
+    }
+
+    #[test]
+    fn lower_native_call_value_or_error_string() {
+        let module = Module::default();
+        let mut values = HashMap::new();
+        values.insert(ValueId(30), Type::Integer(IntegerType::Int64));
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_read_string".into(),
+            parameters: vec![AbiType::Int64],
+            result: ResultConvention::ValueOrError(AbiType::String),
+            receiver: Receiver::Static,
+        };
+
+        lower_native_call(&mut text, ValueId(31), &binding, &[ValueId(30)], &analysis);
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i32 @test_read_string(i64, ptr)"));
+        assert!(rendered.contains("%nbout31 = alloca ptr"));
+        assert!(rendered.contains("store ptr null, ptr %nbout31"));
+        assert!(rendered.contains("call i32 @test_read_string(i64 %v30, ptr %nbout31)"));
+        assert!(rendered.contains("%nbval31 = load ptr, ptr %nbout31"));
+    }
+
+    #[test]
+    fn lower_native_call_value_or_error_boolean() {
+        let module = Module::default();
+        let analysis = test_analysis(&module, HashMap::new());
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_check_flag".into(),
+            parameters: vec![],
+            result: ResultConvention::ValueOrError(AbiType::Boolean),
+            receiver: Receiver::Static,
+        };
+
+        lower_native_call(&mut text, ValueId(40), &binding, &[], &analysis);
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i32 @test_check_flag(ptr)"));
+        assert!(rendered.contains("%nbout40 = alloca i32"));
+        assert!(rendered.contains("store i32 0, ptr %nbout40"));
+        assert!(rendered.contains("call i32 @test_check_flag(ptr %nbout40)"));
+        assert!(rendered.contains("%nbval40 = load i32, ptr %nbout40"));
+        assert!(rendered.contains("%nbpay40 = zext i32 %nbval40 to i64"));
+    }
+
+    #[test]
+    fn lower_native_call_infallible_scalar_and_boolean() {
+        let module = Module::default();
+        let mut values = HashMap::new();
+        values.insert(ValueId(50), Type::Named("Widget".into()));
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "test_is_active".into(),
+            parameters: vec![],
+            result: ResultConvention::Value(AbiType::Boolean),
+            receiver: Receiver::Instance,
+        };
+
+        lower_native_call(&mut text, ValueId(51), &binding, &[ValueId(50)], &analysis);
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i32 @test_is_active(i64)"));
+        assert!(rendered.contains("%nbrc51 = call i32 @test_is_active(i64 %nbh51_recv)"));
+        assert!(rendered.contains("%v51 = icmp ne i32 %nbrc51, 0"));
+    }
+
+    #[test]
+    fn lower_native_call_no_branch_on_library_or_member_name() {
+        let mut module = Module::default();
+        let module_id = bn_ir::ModuleId(42);
+        module.bnweb_providers.insert(module_id);
+
+        let mut members = BTreeMap::new();
+        members.insert(
+            "Superposition.Collapse".into(),
+            MemberBinding::Native(NativeBinding {
+                symbol: "quantum_superposition_collapse".into(),
+                parameters: vec![AbiType::Float64, AbiType::Boolean],
+                result: ResultConvention::Value(AbiType::Int64),
+                receiver: Receiver::Static,
+            }),
+        );
+        let table = BindingTable {
+            version: 1,
+            archive: "libquantum.a".into(),
+            link: Vec::new(),
+            handles: BTreeMap::new(),
+            members,
+        };
+        module
+            .library_bindings
+            .insert(module_id, std::sync::Arc::new(table));
+
+        let binding = native_binding(&module, "#42.Superposition.Collapse")
+            .expect("arbitrary library member resolved without name branching");
+
+        let mut values = HashMap::new();
+        values.insert(ValueId(100), Type::Float(FloatType::Float64));
+        values.insert(ValueId(101), Type::Boolean);
+        let analysis = test_analysis(&module, values);
+
+        let mut text = crate::ir::LlvmModule::new();
+        lower_native_call(
+            &mut text,
+            ValueId(102),
+            binding,
+            &[ValueId(100), ValueId(101)],
+            &analysis,
+        );
+
+        let rendered = text.render();
+        assert!(rendered.contains("declare i64 @quantum_superposition_collapse(double, i32)"));
+        assert!(
+            rendered.contains(
+                "call i64 @quantum_superposition_collapse(double %v100, i32 %nbflag102_1)"
+            )
+        );
+    }
+}

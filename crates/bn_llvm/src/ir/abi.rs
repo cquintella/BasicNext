@@ -98,6 +98,32 @@ impl fmt::Display for Signature {
     }
 }
 
+/// An external function signature whose symbol name is dynamic (e.g. read
+/// from a library's binding descriptor).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalSignature {
+    pub name: String,
+    pub ret: LlvmType,
+    pub params: Vec<LlvmType>,
+    pub variadic: bool,
+}
+
+impl fmt::Display for ExternalSignature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut params: Vec<String> = self.params.iter().map(ToString::to_string).collect();
+        if self.variadic {
+            params.push("...".into());
+        }
+        write!(
+            f,
+            "declare {} @{}({})",
+            self.ret,
+            self.name,
+            params.join(", ")
+        )
+    }
+}
+
 /// Anything the module can declare, independent of its arity, so
 /// signatures of different `N` can be listed together.
 pub trait Declaration {

@@ -19,7 +19,7 @@ pub(crate) mod operands;
 pub mod types;
 
 pub(crate) use abi::{AbiType, Intrinsic, RuntimeFn, VariadicFn, write_declarations};
-pub use abi::{Declaration, Signature};
+pub use abi::{Declaration, ExternalSignature, Signature};
 pub use block::BasicBlock;
 pub(crate) use debug::{DebugFormat, DebugMetadata, MdRef};
 pub(crate) use emit::InstSink;
