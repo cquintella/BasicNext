@@ -253,6 +253,7 @@
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::tests::coordinator_runtime_failure_is_reported",
     "bn_interpret_driver::lib/bn_interpret_driver::options::tests::ffi_path_is_repeatable_and_ordered_in_interpreter",
     "bn_lib_ffi::lib/bn_lib_ffi::tests::temp_array_guard_releases_allocated_records_on_partial_failure",
+    "bn_llvm::lib/bn_llvm::ir::module::tests::an_entry_alloca_lands_in_the_entry_block_and_keeps_positions",
     "bn_llvm::lib/bn_llvm::ffi_calls::tests::ffi_type_codes_match_runtime_abi_contract",
     "bn_llvm::lib/bn_llvm::functions::tests::a_synthetic_value_is_above_every_defined_value",
     "bn_lsp::lib/bn_lsp::tests::completion_lists_class_and_variable_members_after_a_dot",
