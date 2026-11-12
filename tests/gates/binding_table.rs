@@ -104,7 +104,7 @@ fn squeeze(text: &str) -> String {
 }
 
 /// Splits `text` at the commas outside any bracket.
-fn split_top_level(text: &str) -> Vec<String> {
+pub(crate) fn split_top_level(text: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0_i32;
     let mut current = String::new();

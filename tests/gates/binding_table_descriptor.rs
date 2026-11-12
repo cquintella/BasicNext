@@ -12,13 +12,14 @@
 //!   declaration implies (`INTEGER` is `i64`, `BOOLEAN` is `bool`, a
 //!   `HOST.Net` value is `endpoint`, `cidr` or `address`, a `FUNCTION` is
 //!   `callback`, any object is `handle`; `T OR Error` is `t|error`; a
-//!   `CONSTRUCTOR` is static and returns its `handle`);
+//!   `CONSTRUCTOR` is static and returns its `handle`, or `handle|error` when
+//!   it can fail: `NEW` yields no `Error`, so the failure stops the program);
 //! - its symbol is an export of `libraries/bn_web` whose Rust signature is
 //!   the expansion of the record in the C ABI convention of this gate;
 //! - every class with a `native` record has a `handle` record whose hooks
 //!   are counted-handle exports of the library.
 
-use crate::binding_table::{Export, exports, production_sources};
+use crate::binding_table::{Export, exports, production_sources, split_top_level};
 use bn_ir::binding::{AbiType, BindingTable, MemberBinding, Receiver, ResultConvention};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -75,14 +76,12 @@ fn declared_members(module: &str) -> BTreeMap<String, Declared> {
         let Some((inside, tail)) = after.rsplit_once(')') else {
             continue;
         };
-        let parameters = inside
-            .split(',')
-            .map(str::trim)
-            .filter(|parameter| !parameter.is_empty())
+        let parameters = split_top_level(inside)
+            .iter()
             .map(|parameter| {
                 parameter
                     .split_once(" AS ")
-                    .map_or(parameter, |(_, written)| written)
+                    .map_or(parameter.as_str(), |(_, written)| written)
                     .trim()
                     .to_owned()
             })
@@ -113,7 +112,7 @@ fn type_word(written: &str) -> &'static str {
         "Net.Endpoint" => "endpoint",
         "Net.CIDR" => "cidr",
         "Net.Address" => "address",
-        "FUNCTION" => "callback",
+        _ if written.starts_with("FUNCTION") => "callback",
         _ => "handle",
     }
 }
@@ -321,7 +320,8 @@ fn problems(sources: &Sources) -> Vec<String> {
         }
         let result = result_word(native.result);
         let implied_result = result_word_of(member, declaration);
-        if result != implied_result {
+        let fallible_constructor = is_constructor && result == "handle|error";
+        if result != implied_result && !fallible_constructor {
             found.push(format!(
                 "{member}: result {result}, declared {implied_result}"
             ));
