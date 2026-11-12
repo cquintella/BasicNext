@@ -364,6 +364,7 @@ pub extern "C" fn bn_web_response_set_cookie(
 ) -> i32 {
     set_response_cookie(
         handle,
+        "Response.SetCookie",
         name,
         val,
         domain,
@@ -387,6 +388,7 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
 ) -> i32 {
     set_response_cookie(
         handle,
+        "Response.SetCookieWithPolicy",
         name,
         val,
         domain,
@@ -409,6 +411,7 @@ fn cookie_policy(
 /// `Response.SetCookie` with the default policy or the one its arguments name.
 fn set_response_cookie(
     handle: u64,
+    operation: &str,
     name: *const c_char,
     val: *const c_char,
     domain: *const c_char,
@@ -418,7 +421,7 @@ fn set_response_cookie(
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
-            "Response.SetCookie",
+            operation,
             &WebFailure::InvalidArgument("invalid cookie name or value".into()),
         );
     };
@@ -427,29 +430,26 @@ fn set_response_cookie(
     let options = match policy {
         Ok(opt) => opt,
         Err(err) => {
-            return record_failure("Response.SetCookie", &err);
+            return record_failure(operation, &err);
         }
     };
     let max_age = match crate::web_state::cookie_max_age(max_age_ms.into()) {
         Ok(age) => (!age.is_zero()).then_some(age),
-        Err(err) => return record_failure("Response.SetCookie", &err),
+        Err(err) => return record_failure(operation, &err),
     };
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
-        return record_failure(
-            "Response.SetCookie",
-            &WebFailure::Closed("response closed".into()),
-        );
+        return record_failure(operation, &WebFailure::Closed("response closed".into()));
     };
     if response.is_committed() {
-        return record_failure("Response.SetCookie", &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(operation, &WebFailure::ResponseCommittedOrClosed);
     }
     match response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.SetCookie", &err),
+        Err(err) => record_failure(operation, &err),
     }
 }
 
@@ -1363,6 +1363,7 @@ pub extern "C" fn bn_web_cookie_jar_set(
 ) -> i32 {
     set_jar_cookie(
         handle,
+        "CookieJar.Set",
         name,
         val,
         domain,
@@ -1386,6 +1387,7 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
 ) -> i32 {
     set_jar_cookie(
         handle,
+        "CookieJar.SetWithPolicy",
         name,
         val,
         domain,
@@ -1398,6 +1400,7 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
 /// `CookieJar.Set` with the default policy or the one its arguments name.
 fn set_jar_cookie(
     handle: u64,
+    operation: &str,
     name: *const c_char,
     val: *const c_char,
     domain: *const c_char,
@@ -1407,7 +1410,7 @@ fn set_jar_cookie(
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
-            "CookieJar.Set",
+            operation,
             &WebFailure::InvalidArgument("invalid cookie name or val".into()),
         );
     };
@@ -1415,17 +1418,17 @@ fn set_jar_cookie(
     let path_str = string_text(path).unwrap_or_default();
     let options = match policy {
         Ok(opt) => opt,
-        Err(err) => return record_failure("CookieJar.Set", &err),
+        Err(err) => return record_failure(operation, &err),
     };
-    let duration = std::time::Duration::from_millis(u64::try_from(max_age_ms.max(0)).unwrap_or(0));
+    let duration = match crate::web_state::cookie_max_age(max_age_ms.into()) {
+        Ok(age) => age,
+        Err(err) => return record_failure(operation, &err),
+    };
 
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(jar) = guard.cookie_jars.get_mut(&handle) else {
-        return record_failure(
-            "CookieJar.Set",
-            &WebFailure::Closed("cookie jar closed".into()),
-        );
+        return record_failure(operation, &WebFailure::Closed("cookie jar closed".into()));
     };
     match jar.set_with_options(
         &name_str,
@@ -1436,7 +1439,7 @@ fn set_jar_cookie(
         options,
     ) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("CookieJar.Set", &err),
+        Err(err) => record_failure(operation, &err),
     }
 }
 
