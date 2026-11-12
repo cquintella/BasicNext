@@ -76,9 +76,6 @@ pub(crate) fn emit_preamble(
     if uses_bn_rt {
         write_declarations(text, runtime_abi::BN_RT_DECLARATIONS);
     }
-    if !module.bnweb_providers.is_empty() {
-        crate::web_ops::declare_web_abi(text);
-    }
     if functions
         .iter()
         .any(|(_, analysis)| analysis.uses_bn_rt_math)

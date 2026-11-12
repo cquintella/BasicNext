@@ -164,6 +164,18 @@ pub struct NativeBinding {
     pub receiver: Receiver,
 }
 
+impl NativeBinding {
+    /// The arguments a call passes: the declared parameters, plus the
+    /// receiver's handle for an instance member.
+    #[must_use]
+    pub fn argument_count(&self) -> usize {
+        match self.receiver {
+            Receiver::Instance => self.parameters.len() + 1,
+            Receiver::Static => self.parameters.len(),
+        }
+    }
+}
+
 /// The hooks that count the references of one class's handles.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HandleBinding {

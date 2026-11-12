@@ -1,6 +1,7 @@
 # llvm texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
+call.provider_member.unsupported = {provider} calls: {member}
 call.user_function.unsupported = calls to user-defined function '{name}' are unavailable in the LLVM backend; function calls are not supported by this build target yet (use 'bni run' or inline the call)
 is.unsupported = IS {test} on a value of type '{value}' has no LLVM lowering yet (use 'bni run')
 type.pointer_to_void = POINTER TO VOID
@@ -12,7 +13,6 @@ msg.host_env = HOST.Env
 msg.date_must_be_yyyy_mm_dd = DATE must be YYYY-MM-DD
 msg.time_must_be_hh_mm_ss_mmm = TIME must be HH:MM:SS.mmm
 msg.invalid_rfc_3339_timestamp = invalid RFC 3339 TIMESTAMP
-msg.validated_bnweb_method = validated BNWeb method
 msg.validated_timestamp_argument = validated timestamp argument
 msg.a_positive_element_count = a positive element count
 msg.integer_vector_element = integer vector element
@@ -40,7 +40,4 @@ msg.validated_value_type = validated value type
 msg.validated_power_operand = validated power operand
 msg.validated_exit_code_type = validated exit code type
 msg.fits_usize_3 = fits usize
-msg.unhandled_bnweb_resource_allocation = unhandled BNWeb resource allocation
 msg.vector_field_store_on_non_vector_type = vector field store on non-vector type
-msg.int_type = int type
-msg.unsupported_bnweb_method = unsupported BNWeb method in lowering: {other}

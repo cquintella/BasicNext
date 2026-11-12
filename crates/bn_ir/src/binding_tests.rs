@@ -505,3 +505,15 @@ fn binding_errors_echo_a_word_tamed() {
     .to_string();
     assert!(long.len() < 1_000, "{} bytes", long.len());
 }
+
+#[test]
+fn native_binding_argument_count_adds_the_receiver_of_an_instance_member() {
+    let binding = |receiver| NativeBinding {
+        symbol: "bn_test_member".to_owned(),
+        parameters: vec![AbiType::String, AbiType::Int32],
+        result: ResultConvention::Void,
+        receiver,
+    };
+    assert_eq!(binding(Receiver::Instance).argument_count(), 3);
+    assert_eq!(binding(Receiver::Static).argument_count(), 2);
+}

@@ -41,6 +41,13 @@ pub(crate) fn lower_call_instruction(
         return Ok(());
     }
     if let Some(binding) = analysis.native_binding(*callee) {
+        let is_constructor = analysis
+            .functions
+            .get(callee)
+            .is_some_and(|name| native_call::is_constructor_call(name));
+        if is_constructor {
+            return Ok(());
+        }
         native_call::lower_native_call(text, *destination, binding, arguments, analysis);
         return Ok(());
     }
@@ -272,16 +279,6 @@ pub(crate) fn lower_call_instruction(
             module,
             *destination,
             bnlog_method(module, name).expect("validated BNLog method"),
-            arguments,
-            analysis,
-        ),
-        name if bnweb_method(module, name).is_some() => lower_bnweb_call(
-            text,
-            module,
-            *destination,
-            bnweb_method(module, name).unwrap_or_else(|| {
-                panic!("{}", bn_catalog::text("llvm", "msg.validated_bnweb_method"))
-            }),
             arguments,
             analysis,
         ),

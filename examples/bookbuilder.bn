@@ -1,0 +1,2494 @@
+// bookbuilder.bn — builds and packages the Basic Next book (EPUB 3 and HTML).
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Reads Markdown chapters of the Basic Next book, converts them to XHTML 5,
+// and packages publications:
+//   - EPUB 3 digital publication with generated cover, metadata, NCX fallback,
+//     styling, and images (using BNCompress.ZipArchive and BNCrypto.SHA256).
+//   - Standalone single-page HTML document (BasicNext_Book.html).
+//   - Book inspection & code snippet validation mode (--check).
+//   - Remote download option from GitHub (--github / --download).
+//
+// Usage:
+//   bni run examples/bookbuilder.bn -- [options] [bookDir] [outputDir] [version]
+//
+// Options:
+//   --help, -h             Show usage information
+//   --github [url]         Download book sources from GitHub
+//   --download [url]       Alias for --github
+//   --book, -b <dir>       Path to Markdown sources (auto-detected if omitted)
+//   --out, -o <dir>        Output directory (default: .)
+//   --version, -v <ver>    Book version (auto-detected from Cargo.toml if omitted)
+//   --epub                 Generate EPUB 3 publication
+//   --html                 Generate standalone single-page HTML
+//   --all                  Generate both EPUB 3 and HTML (default)
+//   --check                Validate chapter files and scan code snippets
+
+IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Clock AS Clock
+IMPORT HOST.Exec AS Exec
+IMPORT BNCompress AS Compress
+IMPORT BNCrypto AS Crypto
+IMPORT BNString AS S
+
+CONST DEFAULT_BOOK_DIR AS STRING = "docs/book/en"
+CONST DEFAULT_OUTPUT_DIR AS STRING = "."
+CONST DEFAULT_GITHUB_REPO AS STRING = "https://github.com/cquintella/basicnext-book"
+CONST VERSION_FILE AS STRING = "Cargo.toml"
+CONST LOGO_FILE AS STRING = "logo.png"
+CONST BOOK_AUTHOR AS STRING = "Carlos Alvaro Quintella"
+CONST BOOK_AUTHOR_SORT AS STRING = "Quintella, Carlos Alvaro"
+CONST BOOK_PUBLISHER AS STRING = "Basic Next Project (basicnext.org)"
+CONST BOOK_RIGHTS AS STRING = "Copyright Carlos Alvaro Quintella. Distributed under the Mozilla Public License 2.0."
+CONST REPOSITORY_URL AS STRING = "https://github.com/cquintella/BasicNext/blob/main/docs/book/"
+CONST OUTPUT_PREFIX AS STRING = "basic-next-book-en-"
+CONST CONTENT_DIR AS STRING = "OEBPS/"
+CONST BN_KEYWORDS AS STRING = "|AND|AS|ASYNC|AWAIT|CLASS|CONST|CONSTRUCTOR|CONTINUE|DESTRUCTOR|DIV|EACH|ELSE|END|EXIT|EXPORT|EXTENDS|FOR|FUNCTION|HOST|IF|IMPLEMENTS|IMPORT|IN|INPUT|INTERFACE|IS|LEN|LET|NEW|NOT|OR|OVERRIDE|PARALLEL|PRINT|PRIVATE|PROTECTED|PUBLIC|RELEASE|REPEAT|RETURN|SELF|SHL|SHR|SIZEOF|STATIC|STEP|STOP|STRUCT|SUPER|SYSTEM|THEN|TO|UNTIL|WEAK|WHILE|XOR|"
+CONST BN_TYPES AS STRING = "|BOOLEAN|BYTE|DATE|FLOAT|FLOAT32|FLOAT64|INT8|INT16|INT32|INT64|INTEGER|POINTER|STRING|TIME|TIMESTAMP|TIMEZONE|UINT16|UINT32|UINT64|VOID|Error|"
+CONST BN_LITERALS AS STRING = "|TRUE|FALSE|NULL|NA|EOF|NAN|INF|"
+CONST ROLE_PREFACE AS STRING = "preface"
+CONST ROLE_CHAPTER AS STRING = "chapter"
+CONST ROLE_APPENDICES AS STRING = "appendices"
+CONST ROLE_APPENDIX AS STRING = "appendix"
+CONST TEXT_PIECE AS INTEGER = 512
+
+// ---------------------------------------------------------------------------
+// STRING is a sequence of Unicode scalars: LEN, s[i], FOR EACH, ASC, CHAR,
+// TOLOWER and TOUPPER. There is no slice and no method on STRING, so a
+// slice or a search is a loop over those operations.
+// ---------------------------------------------------------------------------
+
+// CHAR is the language's newline. A string literal cannot hold one.
+FUNCTION LineFeed() AS STRING
+    LET lineFeed AS STRING OR Error = CHAR(10)
+    IF lineFeed IS Error THEN
+        RETURN ""
+    END IF
+    RETURN lineFeed
+END FUNCTION
+
+FUNCTION CodeOf(ch AS STRING) AS INTEGER
+    LET code AS INTEGER OR Error = ASC(ch)
+    IF code IS Error THEN
+        RETURN -1
+    END IF
+    RETURN code
+END FUNCTION
+
+FUNCTION IsDigit(ch AS STRING) AS BOOLEAN
+    LET code AS INTEGER = CodeOf(ch)
+    RETURN code >= 48 AND code <= 57
+END FUNCTION
+
+FUNCTION IsAsciiLetter(ch AS STRING) AS BOOLEAN
+    LET code AS INTEGER = CodeOf(ch)
+    RETURN (code >= 65 AND code <= 90) OR (code >= 97 AND code <= 122)
+END FUNCTION
+
+FUNCTION IsWordChar(ch AS STRING) AS BOOLEAN
+    RETURN IsAsciiLetter(ch) OR IsDigit(ch) OR ch = "_" OR CodeOf(ch) > 127
+END FUNCTION
+
+FUNCTION IsSpace(ch AS STRING) AS BOOLEAN
+    LET code AS INTEGER = CodeOf(ch)
+    RETURN code = 32 OR code = 9 OR code = 13 OR code = 10
+END FUNCTION
+
+FUNCTION IsAsciiPunctuation(ch AS STRING) AS BOOLEAN
+    LET code AS INTEGER = CodeOf(ch)
+    RETURN (code >= 33 AND code <= 47) OR (code >= 58 AND code <= 64) OR (code >= 91 AND code <= 96) OR (code >= 123 AND code <= 126)
+END FUNCTION
+
+FUNCTION Mid(text AS STRING, start AS INTEGER, count AS INTEGER) AS STRING
+    LET result AS STRING = ""
+    LET finish AS INTEGER = start + count
+    IF finish > LEN(text) THEN finish = LEN(text)
+    LET index AS INTEGER = start
+    IF index < 0 THEN index = 0
+    WHILE index < finish
+        result += text[index]
+        index += 1
+    END WHILE
+    RETURN result
+END FUNCTION
+
+FUNCTION FromIndex(text AS STRING, start AS INTEGER) AS STRING
+    RETURN Mid(text, start, LEN(text) - start)
+END FUNCTION
+
+FUNCTION MatchesAt(text AS STRING, needle AS STRING, at AS INTEGER) AS BOOLEAN
+    IF at < 0 OR at + LEN(needle) > LEN(text) THEN
+        RETURN FALSE
+    END IF
+    FOR offset = 0 TO LEN(needle) - 1
+        IF text[at + offset] <> needle[offset] THEN
+            RETURN FALSE
+        END IF
+    END FOR
+    RETURN TRUE
+END FUNCTION
+
+FUNCTION StartsWith(text AS STRING, prefix AS STRING) AS BOOLEAN
+    RETURN MatchesAt(text, prefix, 0)
+END FUNCTION
+
+FUNCTION EndsWith(text AS STRING, suffix AS STRING) AS BOOLEAN
+    RETURN MatchesAt(text, suffix, LEN(text) - LEN(suffix))
+END FUNCTION
+
+FUNCTION IndexOfFrom(text AS STRING, needle AS STRING, from AS INTEGER) AS INTEGER
+    LET at AS INTEGER = from
+    WHILE at + LEN(needle) <= LEN(text)
+        IF MatchesAt(text, needle, at) THEN
+            RETURN at
+        END IF
+        at += 1
+    END WHILE
+    RETURN -1
+END FUNCTION
+
+FUNCTION IndexOf(text AS STRING, needle AS STRING) AS INTEGER
+    RETURN IndexOfFrom(text, needle, 0)
+END FUNCTION
+
+FUNCTION LastIndexOf(text AS STRING, needle AS STRING) AS INTEGER
+    LET at AS INTEGER = LEN(text) - LEN(needle)
+    WHILE at >= 0
+        IF MatchesAt(text, needle, at) THEN
+            RETURN at
+        END IF
+        at -= 1
+    END WHILE
+    RETURN -1
+END FUNCTION
+
+FUNCTION TrimLeft(text AS STRING) AS STRING
+    LET start AS INTEGER = 0
+    WHILE start < LEN(text) AND IsSpace(text[start])
+        start += 1
+    END WHILE
+    RETURN FromIndex(text, start)
+END FUNCTION
+
+FUNCTION TrimRight(text AS STRING) AS STRING
+    LET finish AS INTEGER = LEN(text)
+    WHILE finish > 0 AND IsSpace(text[finish - 1])
+        finish -= 1
+    END WHILE
+    RETURN Mid(text, 0, finish)
+END FUNCTION
+
+FUNCTION Trim(text AS STRING) AS STRING
+    RETURN TrimRight(TrimLeft(text))
+END FUNCTION
+
+FUNCTION IsBlank(text AS STRING) AS BOOLEAN
+    RETURN LEN(Trim(text)) = 0
+END FUNCTION
+
+FUNCTION Repeat(text AS STRING, times AS INTEGER) AS STRING
+    LET result AS STRING = ""
+    FOR counter = 1 TO times
+        result += text
+    END FOR
+    RETURN result
+END FUNCTION
+
+FUNCTION ReplaceAll(text AS STRING, needle AS STRING, replacement AS STRING) AS STRING
+    LET result AS STRING = ""
+    LET at AS INTEGER = 0
+    WHILE at < LEN(text)
+        IF MatchesAt(text, needle, at) THEN
+            result += replacement
+            at += LEN(needle)
+        ELSE
+            result += text[at]
+            at += 1
+        END IF
+    END WHILE
+    RETURN result
+END FUNCTION
+
+FUNCTION Indentation(line AS STRING) AS INTEGER
+    LET width AS INTEGER = 0
+    LET at AS INTEGER = 0
+    WHILE at < LEN(line)
+        IF line[at] = " " THEN
+            width += 1
+        ELSE IF CodeOf(line[at]) = 9 THEN
+            width += 4
+        ELSE
+            RETURN width
+        END IF
+        at += 1
+    END WHILE
+    RETURN width
+END FUNCTION
+
+FUNCTION RemoveIndentation(line AS STRING, width AS INTEGER) AS STRING
+    LET removed AS INTEGER = 0
+    LET at AS INTEGER = 0
+    WHILE at < LEN(line) AND removed < width
+        IF line[at] = " " THEN
+            removed += 1
+        ELSE IF CodeOf(line[at]) = 9 THEN
+            removed += 4
+        ELSE
+            RETURN FromIndex(line, at)
+        END IF
+        at += 1
+    END WHILE
+    RETURN FromIndex(line, at)
+END FUNCTION
+
+FUNCTION DigitsValue(text AS STRING, start AS INTEGER, count AS INTEGER) AS INTEGER
+    LET value AS INTEGER = 0
+    FOR at = start TO start + count - 1
+        value = value * 10 + (CodeOf(text[at]) - 48)
+    END FOR
+    RETURN value
+END FUNCTION
+
+FUNCTION EscapeXml(text AS STRING) AS STRING
+    LET result AS STRING = ""
+    FOR EACH ch IN text
+        IF ch = "&" THEN
+            result += "&amp;"
+        ELSE IF ch = "<" THEN
+            result += "&lt;"
+        ELSE IF ch = ">" THEN
+            result += "&gt;"
+        ELSE IF ch = "\"" THEN
+            result += "&quot;"
+        ELSE
+            result += ch
+        END IF
+    END FOR
+    RETURN result
+END FUNCTION
+
+FUNCTION BaseName(path AS STRING) AS STRING
+    RETURN FromIndex(path, LastIndexOf(path, "/") + 1)
+END FUNCTION
+
+FUNCTION WithoutExtension(fileName AS STRING) AS STRING
+    LET dot AS INTEGER = LastIndexOf(fileName, ".")
+    IF dot <= 0 THEN
+        RETURN fileName
+    END IF
+    RETURN Mid(fileName, 0, dot)
+END FUNCTION
+
+FUNCTION ManifestId(fileName AS STRING) AS STRING
+    LET result AS STRING = "item-"
+    FOR EACH ch IN TOLOWER(fileName)
+        IF IsAsciiLetter(ch) OR IsDigit(ch) THEN
+            result += ch
+        ELSE
+            result += "-"
+        END IF
+    END FOR
+    RETURN result
+END FUNCTION
+
+FUNCTION MediaTypeOf(fileName AS STRING) AS STRING
+    LET lower AS STRING = TOLOWER(fileName)
+    IF EndsWith(lower, ".png") THEN RETURN "image/png"
+    IF EndsWith(lower, ".jpg") OR EndsWith(lower, ".jpeg") THEN RETURN "image/jpeg"
+    IF EndsWith(lower, ".gif") THEN RETURN "image/gif"
+    IF EndsWith(lower, ".webp") THEN RETURN "image/webp"
+    IF EndsWith(lower, ".svg") THEN RETURN "image/svg+xml"
+    IF EndsWith(lower, ".css") THEN RETURN "text/css"
+    IF EndsWith(lower, ".ncx") THEN RETURN "application/x-dtbncx+xml"
+    RETURN "application/xhtml+xml"
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Collections. Pointer regions of class objects are not allowed (NEW T[n]
+// needs a primitive element type), so lists of objects are linked.
+// ---------------------------------------------------------------------------
+
+CLASS StringNode
+    PUBLIC value AS STRING = ""
+    PUBLIC following AS StringNode OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR(value AS STRING)
+        SELF.value = value
+    END FUNCTION
+END CLASS
+
+// Linked list of strings. Get remembers the last visited node, so the
+// usual sequential scans (index 0, 1, 2, ...) cost O(1) per step.
+CLASS StringList
+    PRIVATE head AS StringNode OR NULL = NULL
+    PRIVATE tail AS StringNode OR NULL = NULL
+    PRIVATE cursor AS StringNode OR NULL = NULL
+    PRIVATE cursorIndex AS INTEGER = 0
+    PRIVATE used AS INTEGER = 0
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    // Drop the chain one node at a time. Releasing `head` directly would
+    // release each `following` from inside the previous node's destructor,
+    // and a chapter is deeper than the call stack.
+    PUBLIC FUNCTION DESTRUCTOR()
+        SELF.tail = NULL
+        SELF.cursor = NULL
+        LET node AS StringNode OR NULL = SELF.head
+        SELF.head = NULL
+        WHILE node IS StringNode
+            LET next AS StringNode OR NULL = node.following
+            node.following = NULL
+            node = next
+        END WHILE
+    END FUNCTION
+
+    PUBLIC FUNCTION Count() AS INTEGER
+        RETURN SELF.used
+    END FUNCTION
+
+    PRIVATE FUNCTION Rewind() AS VOID
+        SELF.cursor = SELF.head
+        SELF.cursorIndex = 0
+    END FUNCTION
+
+    PUBLIC FUNCTION Get(index AS INTEGER) AS STRING
+        IF index < SELF.cursorIndex THEN
+            SELF.Rewind()
+        END IF
+        LET node AS StringNode OR NULL = SELF.cursor
+        IF NOT (node IS StringNode) THEN
+            SELF.Rewind()
+            node = SELF.head
+        END IF
+        WHILE node IS StringNode
+            IF SELF.cursorIndex = index THEN
+                SELF.cursor = node
+                RETURN node.value
+            END IF
+            node = node.following
+            SELF.cursorIndex += 1
+        END WHILE
+        SELF.Rewind()
+        RETURN ""
+    END FUNCTION
+
+    PUBLIC FUNCTION Add(value AS STRING) AS VOID
+        LET node AS StringNode = NEW StringNode(value)
+        LET last AS StringNode OR NULL = SELF.tail
+        IF last IS StringNode THEN
+            last.following = node
+        ELSE
+            SELF.head = node
+        END IF
+        SELF.tail = node
+        SELF.used += 1
+    END FUNCTION
+
+    PUBLIC FUNCTION RemoveLast() AS VOID
+        IF SELF.used = 0 THEN
+            RETURN
+        END IF
+        SELF.used -= 1
+        SELF.Rewind()
+        IF SELF.used = 0 THEN
+            SELF.head = NULL
+            SELF.tail = NULL
+            RETURN
+        END IF
+        LET node AS StringNode OR NULL = SELF.head
+        FOR step_ = 1 TO SELF.used - 1
+            IF node IS StringNode THEN
+                node = node.following
+            END IF
+        END FOR
+        IF node IS StringNode THEN
+            node.following = NULL
+            SELF.tail = node
+        END IF
+    END FUNCTION
+
+    PUBLIC FUNCTION Contains(value AS STRING) AS BOOLEAN
+        FOR index = 0 TO SELF.used - 1
+            IF SELF.Get(index) = value THEN
+                RETURN TRUE
+            END IF
+        END FOR
+        RETURN FALSE
+    END FUNCTION
+
+    PUBLIC FUNCTION Join(separator AS STRING) AS STRING
+        LET result AS STRING = ""
+        FOR index = 0 TO SELF.used - 1
+            IF index > 0 THEN
+                result += separator
+            END IF
+            result += SELF.Get(index)
+        END FOR
+        RETURN result
+    END FUNCTION
+END CLASS
+
+// BNString.Tokenizer is the standard split. An empty separator is refused.
+FUNCTION SplitOn(text AS STRING, separator AS STRING) AS StringList
+    LET parts AS StringList = NEW StringList()
+    LET tokens AS S.Tokenizer OR NULL = S.Tokenizer.New(text, separator)
+    IF tokens IS NULL THEN
+        parts.Add(text)
+        RETURN parts
+    END IF
+    LET finished AS BOOLEAN = FALSE
+    WHILE NOT finished
+        LET part AS STRING OR EOF = tokens.Next()
+        IF part IS STRING THEN
+            parts.Add(part)
+        ELSE
+            finished = TRUE
+        END IF
+    END WHILE
+    RETURN parts
+END FUNCTION
+
+FUNCTION NormalizePath(path AS STRING) AS STRING
+    LET segments AS StringList = SplitOn(path, "/")
+    LET kept AS StringList = NEW StringList()
+    FOR index = 0 TO segments.Count() - 1
+        LET segment AS STRING = segments.Get(index)
+        IF segment = ".." AND kept.Count() > 0 AND kept.Get(kept.Count() - 1) <> ".." THEN
+            kept.RemoveLast()
+        ELSE IF segment <> "." AND (segment <> "" OR index = 0) THEN
+            kept.Add(segment)
+        END IF
+    END FOR
+    RETURN kept.Join("/")
+END FUNCTION
+
+// Documents are STRING. `+` copies its left operand, so a page is stored
+// in pieces and joined once, when BNCompress.AddText asks for it.
+// ---------------------------------------------------------------------------
+
+CLASS Text
+    PRIVATE chunks AS StringList = NEW StringList()
+    PRIVATE piece AS STRING = ""
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Add(text AS STRING) AS VOID
+        SELF.piece += text
+        IF LEN(SELF.piece) >= TEXT_PIECE THEN
+            SELF.chunks.Add(SELF.piece)
+            SELF.piece = ""
+        END IF
+    END FUNCTION
+
+    PUBLIC FUNCTION Line(text AS STRING) AS VOID
+        SELF.Add(text + LineFeed())
+    END FUNCTION
+
+    PUBLIC FUNCTION Content() AS STRING
+        LET all AS STRING = ""
+        FOR index = 0 TO SELF.chunks.Count() - 1
+            all += SELF.chunks.Get(index)
+        END FOR
+        RETURN all + SELF.piece
+    END FUNCTION
+END CLASS
+
+FUNCTION AddDeflated(archive AS Compress.ZipArchive, name AS STRING, content AS Text) AS VOID OR Error
+    RETURN archive.AddText(name, content.Content())
+END FUNCTION
+
+// One ReadAll, then a slice per line. Mid copies each line once.
+FUNCTION ReadTextLines(path AS STRING) AS StringList OR Error
+    LET opened AS FS.File OR Error = FS.Open(path, FS.READ)
+    IF opened IS Error THEN
+        RETURN opened
+    END IF
+    LET whole AS STRING OR Error = opened.ReadAll()
+    LET closed AS VOID OR Error = opened.Close()
+    IF whole IS Error THEN
+        RETURN whole
+    END IF
+    IF closed IS Error THEN
+        RETURN closed
+    END IF
+    LET lines AS StringList = NEW StringList()
+    LET start AS INTEGER = 0
+    LET at AS INTEGER = 0
+    LET feed AS STRING = LineFeed()
+    WHILE at < LEN(whole)
+        LET ch AS STRING = whole[at]
+        IF ch = feed OR CodeOf(ch) = 13 THEN
+            lines.Add(TrimRight(Mid(whole, start, at - start)))
+            IF CodeOf(ch) = 13 AND at + 1 < LEN(whole) AND whole[at + 1] = feed THEN
+                at += 1
+            END IF
+            start = at + 1
+        END IF
+        at += 1
+    END WHILE
+    IF start < LEN(whole) THEN
+        lines.Add(TrimRight(Mid(whole, start, LEN(whole) - start)))
+    END IF
+    RETURN lines
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Book model: resources, headings, parts and link rewriting.
+// ---------------------------------------------------------------------------
+
+CLASS ResourceRegistry
+    PUBLIC sources AS StringList = NEW StringList()
+    PUBLIC packaged AS StringList = NEW StringList()
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    // Returns the path inside OEBPS/ under which the file will be packaged.
+    PUBLIC FUNCTION Register(sourcePath AS STRING) AS STRING
+        FOR index = 0 TO SELF.sources.Count() - 1
+            IF SELF.sources.Get(index) = sourcePath THEN
+                RETURN SELF.packaged.Get(index)
+            END IF
+        END FOR
+        LET name AS STRING = "images/" + BaseName(sourcePath)
+        IF SELF.packaged.Contains(name) THEN
+            name = "images/r" + (SELF.sources.Count() AS STRING) + "-" + BaseName(sourcePath)
+        END IF
+        SELF.sources.Add(sourcePath)
+        SELF.packaged.Add(name)
+        RETURN name
+    END FUNCTION
+END CLASS
+
+FUNCTION PlainText(markdown AS STRING) AS STRING
+    LET result AS STRING = ""
+    LET at AS INTEGER = 0
+    WHILE at < LEN(markdown)
+        LET ch AS STRING = markdown[at]
+        IF ch = "]" AND MatchesAt(markdown, "](", at) THEN
+            LET close AS INTEGER = IndexOfFrom(markdown, ")", at)
+            IF close < 0 THEN close = LEN(markdown) - 1
+            at = close + 1
+        ELSE IF ch = "\\" AND at + 1 < LEN(markdown) THEN
+            result += markdown[at + 1]
+            at += 2
+        ELSE
+            IF ch <> "`" AND ch <> "*" AND ch <> "[" AND ch <> "!" THEN
+                result += ch
+            END IF
+            at += 1
+        END IF
+    END WHILE
+    RETURN Trim(result)
+END FUNCTION
+
+// GitHub-compatible heading anchor: lowercase, punctuation removed,
+// spaces become hyphens.
+FUNCTION Slugify(plain AS STRING) AS STRING
+    LET slug AS STRING = ""
+    FOR EACH ch IN TOLOWER(plain)
+        IF ch = " " THEN
+            slug += "-"
+        ELSE IF IsWordChar(ch) OR ch = "-" THEN
+            slug += ch
+        END IF
+    END FOR
+    IF slug = "" THEN
+        RETURN "section"
+    END IF
+    RETURN slug
+END FUNCTION
+
+CLASS HeadingCollector
+    PUBLIC title AS STRING = ""
+    PUBLIC sectionIds AS StringList = NEW StringList()
+    PUBLIC sectionTitles AS StringList = NEW StringList()
+    PRIVATE usedIds AS StringList = NEW StringList()
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Register(level AS INTEGER, markdown AS STRING) AS STRING
+        LET plain AS STRING = PlainText(markdown)
+        LET base AS STRING = Slugify(plain)
+        LET id AS STRING = base
+        LET suffix AS INTEGER = 1
+        WHILE SELF.usedIds.Contains(id)
+            id = base + "-" + (suffix AS STRING)
+            suffix += 1
+        END WHILE
+        SELF.usedIds.Add(id)
+        IF level = 1 AND SELF.title = "" THEN
+            SELF.title = plain
+        ELSE IF level = 2 THEN
+            SELF.sectionIds.Add(id)
+            SELF.sectionTitles.Add(plain)
+        END IF
+        RETURN id
+    END FUNCTION
+END CLASS
+
+CLASS BookPart
+    PUBLIC sourceName AS STRING = ""
+    PUBLIC xhtmlName AS STRING = ""
+    PUBLIC label AS STRING = ""
+    PUBLIC role AS STRING = ""
+    PUBLIC headings AS HeadingCollector = NEW HeadingCollector()
+    PUBLIC page AS Text = NEW Text()
+    PUBLIC bodyHtml AS Text = NEW Text()
+    PUBLIC following AS BookPart OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR(sourceName AS STRING, label AS STRING, role AS STRING)
+        SELF.sourceName = sourceName
+        SELF.xhtmlName = WithoutExtension(sourceName) + ".xhtml"
+        SELF.label = label
+        SELF.role = role
+    END FUNCTION
+
+    PUBLIC FUNCTION Title() AS STRING
+        IF SELF.headings.title <> "" THEN
+            RETURN SELF.headings.title
+        END IF
+        RETURN SELF.label
+    END FUNCTION
+END CLASS
+
+CLASS PartList
+    PUBLIC first AS BookPart OR NULL = NULL
+    PRIVATE last AS BookPart OR NULL = NULL
+    PUBLIC names AS StringList = NEW StringList()
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Add(part AS BookPart) AS VOID
+        IF SELF.names.Contains(part.sourceName) THEN
+            RETURN
+        END IF
+        LET tail AS BookPart OR NULL = SELF.last
+        IF tail IS BookPart THEN
+            tail.following = part
+        ELSE
+            SELF.first = part
+        END IF
+        SELF.last = part
+        SELF.names.Add(part.sourceName)
+    END FUNCTION
+
+    PUBLIC FUNCTION FirstWithRole(role AS STRING) AS BookPart OR NULL
+        LET node AS BookPart OR NULL = SELF.first
+        WHILE node IS BookPart
+            IF node.role = role THEN
+                RETURN node
+            END IF
+            node = node.following
+        END WHILE
+        RETURN NULL
+    END FUNCTION
+END CLASS
+
+CLASS LinkRewriter
+    PRIVATE bookDir AS STRING = ""
+    PRIVATE bookFiles AS StringList = NEW StringList()
+    PRIVATE resources AS ResourceRegistry = NEW ResourceRegistry()
+
+    PUBLIC FUNCTION CONSTRUCTOR(bookDir AS STRING, bookFiles AS StringList, resources AS ResourceRegistry)
+        SELF.bookDir = bookDir
+        SELF.bookFiles = bookFiles
+        SELF.resources = resources
+    END FUNCTION
+
+    PUBLIC FUNCTION Link(url AS STRING) AS STRING
+        IF IsExternal(url) OR StartsWith(url, "#") THEN
+            RETURN url
+        END IF
+        LET hash AS INTEGER = IndexOf(url, "#")
+        LET path AS STRING = url
+        LET fragment AS STRING = ""
+        IF hash >= 0 THEN
+            path = Mid(url, 0, hash)
+            fragment = FromIndex(url, hash)
+        END IF
+        IF path = "toc.md" THEN
+            RETURN "nav.xhtml" + fragment
+        END IF
+        IF SELF.bookFiles.Contains(path) THEN
+            RETURN WithoutExtension(path) + ".xhtml" + fragment
+        END IF
+        RETURN REPOSITORY_URL + NormalizePath("en/" + path) + fragment
+    END FUNCTION
+
+    // Returns the packaged path, or "" when the image cannot be packaged
+    // (remote images are not allowed inside the book).
+    PUBLIC FUNCTION Image(url AS STRING) AS STRING
+        IF IsExternal(url) THEN
+            RETURN ""
+        END IF
+        LET sourcePath AS STRING = NormalizePath(SELF.bookDir + "/" + url)
+        LET exists AS BOOLEAN OR Error = FS.Exists(sourcePath)
+        IF exists IS Error THEN
+            RETURN ""
+        ELSE IF NOT exists THEN
+            RETURN ""
+        END IF
+        RETURN SELF.resources.Register(sourcePath)
+    END FUNCTION
+END CLASS
+
+FUNCTION IsExternal(url AS STRING) AS BOOLEAN
+    RETURN StartsWith(url, "http://") OR StartsWith(url, "https://") OR StartsWith(url, "mailto:")
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Inline Markdown: code spans, links, images, emphasis, autolinks, escapes.
+// ---------------------------------------------------------------------------
+
+STRUCT LinkMatch
+    found AS BOOLEAN
+    label AS STRING
+    url AS STRING
+    finish AS INTEGER
+END STRUCT
+
+FUNCTION MatchingClose(text AS STRING, openAt AS INTEGER, opener AS STRING, closer AS STRING) AS INTEGER
+    LET depth AS INTEGER = 0
+    LET at AS INTEGER = openAt
+    WHILE at < LEN(text)
+        IF text[at] = "\\" THEN
+            at += 1
+        ELSE IF text[at] = opener THEN
+            depth += 1
+        ELSE IF text[at] = closer THEN
+            depth -= 1
+            IF depth = 0 THEN
+                RETURN at
+            END IF
+        END IF
+        at += 1
+    END WHILE
+    RETURN -1
+END FUNCTION
+
+FUNCTION MatchLink(text AS STRING, openAt AS INTEGER) AS LinkMatch
+    LET none AS LinkMatch = [FALSE, "", "", openAt]
+    LET closeLabel AS INTEGER = MatchingClose(text, openAt, "[", "]")
+    IF closeLabel < 0 OR closeLabel + 1 >= LEN(text) THEN
+        RETURN none
+    END IF
+    IF text[closeLabel + 1] <> "(" THEN
+        RETURN none
+    END IF
+    LET closeUrl AS INTEGER = MatchingClose(text, closeLabel + 1, "(", ")")
+    IF closeUrl < 0 THEN
+        RETURN none
+    END IF
+    LET target AS STRING = Trim(Mid(text, closeLabel + 2, closeUrl - closeLabel - 2))
+    LET space AS INTEGER = IndexOf(target, " ")
+    IF space > 0 THEN
+        target = Mid(target, 0, space)
+    END IF
+    IF StartsWith(target, "<") AND EndsWith(target, ">") THEN
+        target = Mid(target, 1, LEN(target) - 2)
+    END IF
+    LET found AS LinkMatch = [TRUE, Mid(text, openAt + 1, closeLabel - openAt - 1), target, closeUrl + 1]
+    RETURN found
+END FUNCTION
+
+FUNCTION RunLength(text AS STRING, at AS INTEGER) AS INTEGER
+    LET count AS INTEGER = 0
+    WHILE at + count < LEN(text) AND text[at + count] = text[at]
+        count += 1
+    END WHILE
+    RETURN count
+END FUNCTION
+
+FUNCTION CodeSpanEnd(text AS STRING, at AS INTEGER, ticks AS INTEGER) AS INTEGER
+    LET fence AS STRING = Repeat("`", ticks)
+    LET candidate AS INTEGER = IndexOfFrom(text, fence, at + ticks)
+    WHILE candidate >= 0
+        IF RunLength(text, candidate) = ticks THEN
+            RETURN candidate
+        END IF
+        candidate = IndexOfFrom(text, fence, candidate + RunLength(text, candidate))
+    END WHILE
+    RETURN -1
+END FUNCTION
+
+FUNCTION CodeSpan(content AS STRING) AS STRING
+    LET code AS STRING = content
+    IF LEN(code) >= 2 AND StartsWith(code, " ") AND EndsWith(code, " ") AND NOT IsBlank(code) THEN
+        code = Mid(code, 1, LEN(code) - 2)
+    END IF
+    RETURN "<code>" + EscapeXml(code) + "</code>"
+END FUNCTION
+
+FUNCTION EmphasisEnd(text AS STRING, at AS INTEGER, marker AS STRING) AS INTEGER
+    LET width AS INTEGER = LEN(marker)
+    IF at + width >= LEN(text) OR IsSpace(text[at + width]) THEN
+        RETURN -1
+    END IF
+    IF marker[0] = "_" AND at > 0 AND IsWordChar(text[at - 1]) THEN
+        RETURN -1
+    END IF
+    LET candidate AS INTEGER = IndexOfFrom(text, marker, at + width + 1)
+    WHILE candidate >= 0
+        LET closesAfterText AS BOOLEAN = NOT IsSpace(text[candidate - 1])
+        LET exactRun AS BOOLEAN = RunLength(text, candidate) = width OR width = 2
+        LET boundaryOk AS BOOLEAN = TRUE
+        IF marker[0] = "_" AND candidate + width < LEN(text) THEN
+            boundaryOk = NOT IsWordChar(text[candidate + width])
+        END IF
+        IF closesAfterText AND exactRun AND boundaryOk THEN
+            RETURN candidate
+        END IF
+        candidate = IndexOfFrom(text, marker, candidate + 1)
+    END WHILE
+    RETURN -1
+END FUNCTION
+
+FUNCTION WrapEmphasis(inner AS STRING, width AS INTEGER) AS STRING
+    IF width = 1 THEN
+        RETURN "<em>" + inner + "</em>"
+    ELSE IF width = 2 THEN
+        RETURN "<strong>" + inner + "</strong>"
+    END IF
+    RETURN "<strong><em>" + inner + "</em></strong>"
+END FUNCTION
+
+FUNCTION ImageTag(found AS LinkMatch, links AS LinkRewriter) AS STRING
+    LET alt AS STRING = EscapeXml(PlainText(found.label))
+    LET source AS STRING = links.Image(found.url)
+    IF source = "" THEN
+        RETURN "<span class=\"missing-image\">" + alt + "</span>"
+    END IF
+    RETURN "<img src=\"" + EscapeXml(source) + "\" alt=\"" + alt + "\"/>"
+END FUNCTION
+
+FUNCTION AnchorTag(found AS LinkMatch, links AS LinkRewriter) AS STRING
+    LET href AS STRING = links.Link(found.url)
+    LET classes AS STRING = ""
+    IF IsExternal(href) THEN
+        classes = " class=\"external\""
+    END IF
+    RETURN "<a href=\"" + EscapeXml(href) + "\"" + classes + ">" + Inline(found.label, links) + "</a>"
+END FUNCTION
+
+FUNCTION Inline(text AS STRING, links AS LinkRewriter) AS STRING
+    LET html AS STRING = ""
+    LET at AS INTEGER = 0
+    WHILE at < LEN(text)
+        LET ch AS STRING = text[at]
+        LET consumed AS BOOLEAN = FALSE
+        IF ch = "\\" AND at + 1 < LEN(text) AND IsAsciiPunctuation(text[at + 1]) THEN
+            html += EscapeXml(text[at + 1])
+            at += 2
+            consumed = TRUE
+        ELSE IF ch = "`" THEN
+            LET ticks AS INTEGER = RunLength(text, at)
+            LET spanEnd AS INTEGER = CodeSpanEnd(text, at, ticks)
+            IF spanEnd >= 0 THEN
+                html += CodeSpan(Mid(text, at + ticks, spanEnd - at - ticks))
+                at = spanEnd + ticks
+            ELSE
+                html += Repeat("`", ticks)
+                at += ticks
+            END IF
+            consumed = TRUE
+        ELSE IF ch = "!" AND MatchesAt(text, "![", at) THEN
+            LET picture AS LinkMatch = MatchLink(text, at + 1)
+            IF picture.found THEN
+                html += ImageTag(picture, links)
+                at = picture.finish
+                consumed = TRUE
+            END IF
+        ELSE IF ch = "[" THEN
+            LET anchor AS LinkMatch = MatchLink(text, at)
+            IF anchor.found THEN
+                html += AnchorTag(anchor, links)
+                at = anchor.finish
+                consumed = TRUE
+            END IF
+        ELSE IF ch = "<" THEN
+            LET autolinkEnd AS INTEGER = IndexOfFrom(text, ">", at)
+            IF autolinkEnd > at AND IsExternal(Mid(text, at + 1, autolinkEnd - at - 1)) THEN
+                LET address AS STRING = EscapeXml(Mid(text, at + 1, autolinkEnd - at - 1))
+                html += "<a href=\"" + address + "\" class=\"external\">" + address + "</a>"
+                at = autolinkEnd + 1
+                consumed = TRUE
+            END IF
+        ELSE IF ch = "*" OR ch = "_" THEN
+            LET width AS INTEGER = RunLength(text, at)
+            IF width > 3 THEN width = 3
+            LET marker AS STRING = Repeat(ch, width)
+            LET closing AS INTEGER = EmphasisEnd(text, at, marker)
+            IF closing > 0 THEN
+                html += WrapEmphasis(Inline(Mid(text, at + width, closing - at - width), links), width)
+                at = closing + width
+            ELSE
+                html += marker
+                at += width
+            END IF
+            consumed = TRUE
+        END IF
+        IF NOT consumed THEN
+            html += EscapeXml(ch)
+            at += 1
+        END IF
+    END WHILE
+    RETURN html
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Basic Next syntax highlighting for fenced code blocks.
+// ---------------------------------------------------------------------------
+
+FUNCTION IsHighlightedLanguage(language AS STRING) AS BOOLEAN
+    LET lower AS STRING = TOLOWER(language)
+    RETURN lower = "basic" OR lower = "basicnext" OR lower = "bn"
+END FUNCTION
+
+FUNCTION Span(cssClass AS STRING, text AS STRING) AS STRING
+    RETURN "<span class=\"" + cssClass + "\">" + EscapeXml(text) + "</span>"
+END FUNCTION
+
+FUNCTION WordClass(word AS STRING) AS STRING
+    LET key AS STRING = "|" + word + "|"
+    IF IndexOf(BN_KEYWORDS, key) >= 0 THEN RETURN "k"
+    IF IndexOf(BN_TYPES, key) >= 0 THEN RETURN "t"
+    IF IndexOf(BN_LITERALS, key) >= 0 THEN RETURN "l"
+    RETURN ""
+END FUNCTION
+
+FUNCTION StringLiteralEnd(line AS STRING, at AS INTEGER) AS INTEGER
+    LET cursor AS INTEGER = at + 1
+    WHILE cursor < LEN(line)
+        IF line[cursor] = "\\" THEN
+            cursor += 2
+        ELSE IF line[cursor] = "\"" THEN
+            RETURN cursor + 1
+        ELSE
+            cursor += 1
+        END IF
+    END WHILE
+    RETURN LEN(line)
+END FUNCTION
+
+FUNCTION HighlightBasicLine(line AS STRING) AS STRING
+    LET html AS STRING = ""
+    LET at AS INTEGER = 0
+    WHILE at < LEN(line)
+        LET ch AS STRING = line[at]
+        IF MatchesAt(line, "//", at) THEN
+            html += Span("c", FromIndex(line, at))
+            at = LEN(line)
+        ELSE IF ch = "\"" THEN
+            LET literalEnd AS INTEGER = StringLiteralEnd(line, at)
+            html += Span("s", Mid(line, at, literalEnd - at))
+            at = literalEnd
+        ELSE IF IsDigit(ch) THEN
+            LET numberEnd AS INTEGER = at
+            WHILE numberEnd < LEN(line) AND (IsWordChar(line[numberEnd]) OR line[numberEnd] = ".")
+                numberEnd += 1
+            END WHILE
+            html += Span("n", Mid(line, at, numberEnd - at))
+            at = numberEnd
+        ELSE IF IsAsciiLetter(ch) OR ch = "_" THEN
+            LET wordEnd AS INTEGER = at
+            WHILE wordEnd < LEN(line) AND (IsAsciiLetter(line[wordEnd]) OR IsDigit(line[wordEnd]) OR line[wordEnd] = "_")
+                wordEnd += 1
+            END WHILE
+            LET word AS STRING = Mid(line, at, wordEnd - at)
+            LET cssClass AS STRING = WordClass(word)
+            IF cssClass = "" THEN
+                html += EscapeXml(word)
+            ELSE
+                html += Span(cssClass, word)
+            END IF
+            at = wordEnd
+        ELSE
+            html += EscapeXml(ch)
+            at += 1
+        END IF
+    END WHILE
+    RETURN html
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Block Markdown: headings, paragraphs, fenced code, lists, block quotes,
+// callouts, GFM tables and thematic breaks. The HTML is a Text: pieces of
+// STRING, joined once per page.
+// ---------------------------------------------------------------------------
+
+FUNCTION IsFence(line AS STRING) AS BOOLEAN
+    LET trimmed AS STRING = TrimLeft(line)
+    RETURN StartsWith(trimmed, "```") OR StartsWith(trimmed, "~~~")
+END FUNCTION
+
+FUNCTION HeadingLevel(line AS STRING) AS INTEGER
+    IF Indentation(line) > 3 THEN
+        RETURN 0
+    END IF
+    LET trimmed AS STRING = TrimLeft(line)
+    LET level AS INTEGER = 0
+    WHILE level < LEN(trimmed) AND trimmed[level] = "#"
+        level += 1
+    END WHILE
+    IF level < 1 OR level > 6 THEN
+        RETURN 0
+    END IF
+    IF level < LEN(trimmed) AND trimmed[level] <> " " THEN
+        RETURN 0
+    END IF
+    RETURN level
+END FUNCTION
+
+FUNCTION IsThematicBreak(line AS STRING) AS BOOLEAN
+    LET compact AS STRING = ReplaceAll(Trim(line), " ", "")
+    IF LEN(compact) < 3 THEN
+        RETURN FALSE
+    END IF
+    LET mark AS STRING = compact[0]
+    IF mark <> "-" AND mark <> "*" AND mark <> "_" THEN
+        RETURN FALSE
+    END IF
+    RETURN RunLength(compact, 0) = LEN(compact)
+END FUNCTION
+
+FUNCTION IsQuote(line AS STRING) AS BOOLEAN
+    RETURN StartsWith(TrimLeft(line), ">")
+END FUNCTION
+
+// Length of the list marker including the following space, or 0.
+FUNCTION ListMarkerWidth(line AS STRING) AS INTEGER
+    LET trimmed AS STRING = TrimLeft(line)
+    IF LEN(trimmed) >= 2 AND (trimmed[0] = "-" OR trimmed[0] = "*" OR trimmed[0] = "+") AND trimmed[1] = " " THEN
+        RETURN 2
+    END IF
+    LET digits AS INTEGER = 0
+    WHILE digits < LEN(trimmed) AND IsDigit(trimmed[digits])
+        digits += 1
+    END WHILE
+    IF digits = 0 OR digits > 9 OR digits + 1 >= LEN(trimmed) THEN
+        RETURN 0
+    END IF
+    IF (trimmed[digits] = "." OR trimmed[digits] = ")") AND trimmed[digits + 1] = " " THEN
+        RETURN digits + 2
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION IsListItem(line AS STRING) AS BOOLEAN
+    RETURN ListMarkerWidth(line) > 0 AND NOT IsThematicBreak(line)
+END FUNCTION
+
+FUNCTION IsOrderedItem(line AS STRING) AS BOOLEAN
+    RETURN IsListItem(line) AND IsDigit(TrimLeft(line)[0])
+END FUNCTION
+
+FUNCTION IsTableRow(line AS STRING) AS BOOLEAN
+    RETURN StartsWith(Trim(line), "|")
+END FUNCTION
+
+FUNCTION IsTableDelimiter(line AS STRING) AS BOOLEAN
+    LET trimmed AS STRING = Trim(line)
+    IF NOT StartsWith(trimmed, "|") OR IndexOf(trimmed, "-") < 0 THEN
+        RETURN FALSE
+    END IF
+    FOR EACH ch IN trimmed
+        IF ch <> "|" AND ch <> "-" AND ch <> ":" AND ch <> " " THEN
+            RETURN FALSE
+        END IF
+    END FOR
+    RETURN TRUE
+END FUNCTION
+
+// Splits a GFM table row on "|" outside code spans and escapes.
+FUNCTION TableCells(line AS STRING) AS StringList
+    LET row AS STRING = Trim(line)
+    IF StartsWith(row, "|") THEN row = FromIndex(row, 1)
+    IF EndsWith(row, "|") AND NOT EndsWith(row, "\\|") THEN row = Mid(row, 0, LEN(row) - 1)
+    LET cells AS StringList = NEW StringList()
+    LET current AS STRING = ""
+    LET inCode AS BOOLEAN = FALSE
+    LET at AS INTEGER = 0
+    WHILE at < LEN(row)
+        LET ch AS STRING = row[at]
+        IF ch = "\\" AND at + 1 < LEN(row) AND row[at + 1] = "|" THEN
+            current += "|"
+            at += 2
+        ELSE
+            IF ch = "`" THEN
+                inCode = NOT inCode
+            END IF
+            IF ch = "|" AND NOT inCode THEN
+                cells.Add(Trim(current))
+                current = ""
+            ELSE
+                current += ch
+            END IF
+            at += 1
+        END IF
+    END WHILE
+    cells.Add(Trim(current))
+    RETURN cells
+END FUNCTION
+
+FUNCTION AlignmentClass(delimiterCell AS STRING) AS STRING
+    LET left AS BOOLEAN = StartsWith(delimiterCell, ":")
+    LET right AS BOOLEAN = EndsWith(delimiterCell, ":")
+    IF left AND right THEN RETURN " class=\"align-center\""
+    IF right THEN RETURN " class=\"align-right\""
+    RETURN ""
+END FUNCTION
+
+FUNCTION CalloutKind(firstLine AS STRING) AS STRING
+    LET lower AS STRING = TOLOWER(Trim(firstLine))
+    IF StartsWith(lower, "**note") OR StartsWith(lower, "[!note]") THEN RETURN "note"
+    IF StartsWith(lower, "**tip") OR StartsWith(lower, "[!tip]") THEN RETURN "tip"
+    IF StartsWith(lower, "**warning") OR StartsWith(lower, "**caution") OR StartsWith(lower, "[!warning]") THEN RETURN "warning"
+    IF StartsWith(lower, "**important") OR StartsWith(lower, "[!important]") THEN RETURN "important"
+    IF StartsWith(lower, "**draft") THEN RETURN "draft"
+    RETURN ""
+END FUNCTION
+
+FUNCTION StartsBlock(line AS STRING) AS BOOLEAN
+    RETURN IsFence(line) OR HeadingLevel(line) > 0 OR IsThematicBreak(line) OR IsQuote(line) OR IsListItem(line) OR IsTableRow(line)
+END FUNCTION
+
+CLASS MarkdownConverter
+    PRIVATE lines AS StringList = NEW StringList()
+    PRIVATE position AS INTEGER = 0
+    PRIVATE links AS LinkRewriter = NEW LinkRewriter("", NEW StringList(), NEW ResourceRegistry())
+    PRIVATE headings AS HeadingCollector = NEW HeadingCollector()
+    PRIVATE out AS Text = NEW Text()
+    PRIVATE tight AS BOOLEAN = FALSE
+
+    PUBLIC FUNCTION CONSTRUCTOR(lines AS StringList, links AS LinkRewriter, headings AS HeadingCollector, out AS Text, tight AS BOOLEAN)
+        SELF.lines = lines
+        SELF.links = links
+        SELF.headings = headings
+        SELF.out = out
+        SELF.tight = tight
+    END FUNCTION
+
+    PUBLIC FUNCTION Convert() AS VOID
+        WHILE SELF.HasLine()
+            SELF.ConvertBlock()
+        END WHILE
+    END FUNCTION
+
+    PRIVATE FUNCTION HasLine() AS BOOLEAN
+        RETURN SELF.position < SELF.lines.Count()
+    END FUNCTION
+
+    PRIVATE FUNCTION Current() AS STRING
+        RETURN SELF.lines.Get(SELF.position)
+    END FUNCTION
+
+    PRIVATE FUNCTION Emit(html AS STRING) AS VOID
+        SELF.out.Line(html)
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertNested(blockLines AS StringList, tightBlock AS BOOLEAN) AS VOID
+        LET nested AS MarkdownConverter = NEW MarkdownConverter(blockLines, SELF.links, SELF.headings, SELF.out, tightBlock)
+        nested.Convert()
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertBlock() AS VOID
+        LET line AS STRING = SELF.Current()
+        IF IsBlank(line) THEN
+            SELF.position += 1
+        ELSE IF IsFence(line) THEN
+            SELF.ConvertCodeBlock()
+        ELSE IF HeadingLevel(line) > 0 THEN
+            SELF.ConvertHeading()
+        ELSE IF IsThematicBreak(line) THEN
+            SELF.Emit("<hr/>")
+            SELF.position += 1
+        ELSE IF IsQuote(line) THEN
+            SELF.ConvertQuote()
+        ELSE IF IsListItem(line) THEN
+            SELF.ConvertList(Indentation(line))
+        ELSE IF IsTableRow(line) AND SELF.position + 1 < SELF.lines.Count() AND IsTableDelimiter(SELF.lines.Get(SELF.position + 1)) THEN
+            SELF.ConvertTable()
+        ELSE
+            SELF.ConvertParagraph()
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertHeading() AS VOID
+        LET line AS STRING = Trim(SELF.Current())
+        LET level AS INTEGER = HeadingLevel(line)
+        LET text AS STRING = Trim(FromIndex(line, level))
+        WHILE EndsWith(text, "#")
+            text = TrimRight(Mid(text, 0, LEN(text) - 1))
+        END WHILE
+        LET id AS STRING = SELF.headings.Register(level, text)
+        LET tag AS STRING = "h" + (level AS STRING)
+        SELF.Emit("<" + tag + " id=\"" + EscapeXml(id) + "\">" + Inline(text, SELF.links) + "</" + tag + ">")
+        SELF.position += 1
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertParagraph() AS VOID
+        LET text AS STRING = Trim(SELF.Current())
+        SELF.position += 1
+        WHILE SELF.HasLine() AND NOT IsBlank(SELF.Current()) AND NOT StartsBlock(SELF.Current())
+            text += " " + Trim(SELF.Current())
+            SELF.position += 1
+        END WHILE
+        IF SELF.tight THEN
+            SELF.Emit(Inline(text, SELF.links))
+        ELSE
+            SELF.Emit("<p>" + Inline(text, SELF.links) + "</p>")
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertCodeBlock() AS VOID
+        LET opening AS STRING = SELF.Current()
+        LET indent AS INTEGER = Indentation(opening)
+        LET trimmed AS STRING = TrimLeft(opening)
+        LET fence AS STRING = Repeat(trimmed[0], RunLength(trimmed, 0))
+        LET language AS STRING = Trim(FromIndex(trimmed, LEN(fence)))
+        LET highlight AS BOOLEAN = IsHighlightedLanguage(language)
+        LET classes AS STRING = ""
+        IF language <> "" THEN
+            classes = " class=\"language-" + EscapeXml(TOLOWER(language)) + "\""
+        END IF
+        SELF.out.Add("<pre" + classes + "><code" + classes + ">")
+        SELF.position += 1
+        LET firstLine AS BOOLEAN = TRUE
+        WHILE SELF.HasLine() AND NOT StartsWith(TrimLeft(SELF.Current()), fence)
+            IF NOT firstLine THEN
+                SELF.out.Add(LineFeed())
+            END IF
+            LET codeLine AS STRING = RemoveIndentation(SELF.Current(), indent)
+            IF highlight THEN
+                SELF.out.Add(HighlightBasicLine(codeLine))
+            ELSE
+                SELF.out.Add(EscapeXml(codeLine))
+            END IF
+            firstLine = FALSE
+            SELF.position += 1
+        END WHILE
+        SELF.position += 1
+        SELF.Emit("</code></pre>")
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertQuote() AS VOID
+        LET quoted AS StringList = NEW StringList()
+        WHILE SELF.HasLine() AND IsQuote(SELF.Current())
+            LET content AS STRING = FromIndex(TrimLeft(SELF.Current()), 1)
+            IF StartsWith(content, " ") THEN
+                content = FromIndex(content, 1)
+            END IF
+            quoted.Add(content)
+            SELF.position += 1
+        END WHILE
+        LET kind AS STRING = CalloutKind(quoted.Get(0))
+        IF kind = "" THEN
+            SELF.Emit("<blockquote>")
+            SELF.ConvertNested(quoted, FALSE)
+            SELF.Emit("</blockquote>")
+        ELSE
+            SELF.Emit("<div class=\"callout " + kind + "\">")
+            SELF.ConvertNested(quoted, FALSE)
+            SELF.Emit("</div>")
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertTable() AS VOID
+        LET header AS StringList = TableCells(SELF.Current())
+        LET alignment AS StringList = TableCells(SELF.lines.Get(SELF.position + 1))
+        SELF.position += 2
+        SELF.Emit("<div class=\"table-wrap\"><table>")
+        SELF.Emit("<thead>")
+        SELF.EmitRow(header, alignment, "th")
+        SELF.Emit("</thead>")
+        SELF.Emit("<tbody>")
+        WHILE SELF.HasLine() AND IsTableRow(SELF.Current())
+            SELF.EmitRow(TableCells(SELF.Current()), alignment, "td")
+            SELF.position += 1
+        END WHILE
+        SELF.Emit("</tbody>")
+        SELF.Emit("</table></div>")
+    END FUNCTION
+
+    PRIVATE FUNCTION EmitRow(cells AS StringList, alignment AS StringList, tag AS STRING) AS VOID
+        LET row AS STRING = "<tr>"
+        FOR column = 0 TO alignment.Count() - 1
+            LET cell AS STRING = ""
+            IF column < cells.Count() THEN
+                cell = cells.Get(column)
+            END IF
+            row += "<" + tag + AlignmentClass(alignment.Get(column)) + ">" + Inline(cell, SELF.links) + "</" + tag + ">"
+        END FOR
+        SELF.Emit(row + "</tr>")
+    END FUNCTION
+
+    PRIVATE FUNCTION NextNonBlank(from AS INTEGER) AS INTEGER
+        LET at AS INTEGER = from
+        WHILE at < SELF.lines.Count() AND IsBlank(SELF.lines.Get(at))
+            at += 1
+        END WHILE
+        RETURN at
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertList(markerIndent AS INTEGER) AS VOID
+        LET ordered AS BOOLEAN = IsOrderedItem(SELF.Current())
+        LET listTag AS STRING = "ul"
+        LET opening AS STRING = "<ul>"
+        IF ordered THEN
+            listTag = "ol"
+            LET first AS INTEGER = DigitsValue(TrimLeft(SELF.Current()), 0, ListMarkerWidth(SELF.Current()) - 2)
+            opening = "<ol>"
+            IF first <> 1 THEN
+                opening = "<ol start=\"" + (first AS STRING) + "\">"
+            END IF
+        END IF
+        SELF.Emit(opening)
+        LET continuing AS BOOLEAN = TRUE
+        WHILE continuing
+            SELF.ConvertListItem(markerIndent)
+            LET upcoming AS INTEGER = SELF.NextNonBlank(SELF.position)
+            continuing = FALSE
+            IF upcoming < SELF.lines.Count() THEN
+                LET candidate AS STRING = SELF.lines.Get(upcoming)
+                IF IsListItem(candidate) AND Indentation(candidate) <= markerIndent + 1 AND Indentation(candidate) >= markerIndent AND IsOrderedItem(candidate) = ordered THEN
+                    SELF.position = upcoming
+                    continuing = TRUE
+                END IF
+            END IF
+        END WHILE
+        SELF.Emit("</" + listTag + ">")
+    END FUNCTION
+
+    PRIVATE FUNCTION ConvertListItem(markerIndent AS INTEGER) AS VOID
+        LET line AS STRING = SELF.Current()
+        LET contentIndent AS INTEGER = Indentation(line) + ListMarkerWidth(line)
+        LET itemLines AS StringList = NEW StringList()
+        itemLines.Add(TrimLeft(FromIndex(TrimLeft(line), ListMarkerWidth(line))))
+        SELF.position += 1
+        LET loose AS BOOLEAN = FALSE
+        LET inFence AS BOOLEAN = FALSE
+        LET gathering AS BOOLEAN = TRUE
+        WHILE gathering AND SELF.HasLine()
+            LET next AS STRING = SELF.Current()
+            IF IsBlank(next) THEN
+                LET resume AS INTEGER = SELF.NextNonBlank(SELF.position)
+                IF resume < SELF.lines.Count() AND Indentation(SELF.lines.Get(resume)) >= contentIndent THEN
+                    itemLines.Add("")
+                    IF NOT inFence AND NOT IsListItem(SELF.lines.Get(resume)) THEN
+                        loose = TRUE
+                    END IF
+                    SELF.position += 1
+                ELSE
+                    gathering = FALSE
+                END IF
+            ELSE IF inFence OR Indentation(next) >= contentIndent THEN
+                IF IsFence(next) THEN
+                    inFence = NOT inFence
+                END IF
+                itemLines.Add(RemoveIndentation(next, contentIndent))
+                SELF.position += 1
+            ELSE IF IsListItem(next) THEN
+                IF Indentation(next) > markerIndent + 1 THEN
+                    itemLines.Add(RemoveIndentation(next, markerIndent + 2))
+                    SELF.position += 1
+                ELSE
+                    gathering = FALSE
+                END IF
+            ELSE IF NOT StartsBlock(next) THEN
+                itemLines.Add(Trim(next))
+                SELF.position += 1
+            ELSE
+                gathering = FALSE
+            END IF
+        END WHILE
+        SELF.out.Add("<li>")
+        SELF.ConvertNested(itemLines, NOT loose)
+        SELF.Emit("</li>")
+    END FUNCTION
+END CLASS
+
+// ---------------------------------------------------------------------------
+// Table of contents (toc.md) → ordered book parts.
+// ---------------------------------------------------------------------------
+
+STRUCT TocLink
+    found AS BOOLEAN
+    target AS STRING
+    label AS STRING
+END STRUCT
+
+FUNCTION FirstMarkdownLink(text AS STRING) AS TocLink
+    LET none AS TocLink = [FALSE, "", ""]
+    LET open AS INTEGER = IndexOf(text, "[")
+    WHILE open >= 0
+        LET found AS LinkMatch = MatchLink(text, open)
+        IF found.found AND EndsWith(found.url, ".md") AND NOT IsExternal(found.url) THEN
+            LET result AS TocLink = [TRUE, found.url, PlainText(text)]
+            RETURN result
+        END IF
+        open = IndexOfFrom(text, "[", open + 1)
+    END WHILE
+    RETURN none
+END FUNCTION
+
+CLASS BookOutline
+    PUBLIC title AS STRING = "The Basic Next Programming Language"
+    PUBLIC parts AS PartList = NEW PartList()
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION ReadOutline(tocLines AS StringList) AS BookOutline
+    LET outline AS BookOutline = NEW BookOutline()
+    LET inAppendices AS BOOLEAN = FALSE
+    FOR index = 0 TO tocLines.Count() - 1
+        LET line AS STRING = tocLines.Get(index)
+        IF HeadingLevel(line) = 1 THEN
+            outline.title = PlainText(FromIndex(Trim(line), 2))
+        ELSE IF HeadingLevel(line) = 2 OR HeadingLevel(line) = 3 THEN
+            LET level AS INTEGER = HeadingLevel(line)
+            LET entry AS TocLink = FirstMarkdownLink(FromIndex(Trim(line), level + 1))
+            IF entry.found THEN
+                LET role AS STRING = ROLE_CHAPTER
+                IF level = 2 AND StartsWith(TOLOWER(entry.label), "preface") THEN
+                    role = ROLE_PREFACE
+                ELSE IF level = 2 AND StartsWith(TOLOWER(entry.label), "appendi") THEN
+                    role = ROLE_APPENDICES
+                    inAppendices = TRUE
+                END IF
+                outline.parts.Add(NEW BookPart(entry.target, entry.label, role))
+            END IF
+        ELSE IF inAppendices AND IsListItem(line) THEN
+            LET appendix AS TocLink = FirstMarkdownLink(FromIndex(TrimLeft(line), ListMarkerWidth(line)))
+            IF appendix.found THEN
+                outline.parts.Add(NEW BookPart(appendix.target, appendix.label, ROLE_APPENDIX))
+            END IF
+        END IF
+    END FOR
+    RETURN outline
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// XHTML documents.
+// ---------------------------------------------------------------------------
+
+FUNCTION XmlDeclaration() AS STRING
+    RETURN "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+END FUNCTION
+
+FUNCTION OpenXhtml(out AS Text, title AS STRING, bodyType AS STRING) AS VOID
+    out.Line(XmlDeclaration())
+    out.Line("<!DOCTYPE html>")
+    out.Line("<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\" lang=\"en\" xml:lang=\"en\">")
+    out.Line("<head>")
+    out.Line("<meta charset=\"UTF-8\"/>")
+    out.Line("<title>" + EscapeXml(title) + "</title>")
+    out.Line("<link rel=\"stylesheet\" type=\"text/css\" href=\"css/book.css\"/>")
+    out.Line("</head>")
+    out.Line("<body epub:type=\"" + bodyType + "\">")
+END FUNCTION
+
+FUNCTION CloseXhtml(out AS Text) AS VOID
+    out.Line("</body>")
+    out.Line("</html>")
+END FUNCTION
+
+FUNCTION MatterOf(role AS STRING) AS STRING
+    IF role = ROLE_PREFACE THEN RETURN "frontmatter"
+    IF role = ROLE_CHAPTER THEN RETURN "bodymatter"
+    RETURN "backmatter"
+END FUNCTION
+
+FUNCTION SectionTypeOf(role AS STRING) AS STRING
+    IF role = ROLE_PREFACE THEN RETURN "preface"
+    IF role = ROLE_CHAPTER THEN RETURN "chapter"
+    RETURN "appendix"
+END FUNCTION
+
+FUNCTION RenderPart(part AS BookPart, lines AS StringList, links AS LinkRewriter) AS VOID
+    LET body AS Text = NEW Text()
+    LET converter AS MarkdownConverter = NEW MarkdownConverter(lines, links, part.headings, body, FALSE)
+    converter.Convert()
+    part.bodyHtml = body
+    LET sectionType AS STRING = SectionTypeOf(part.role)
+    OpenXhtml(part.page, part.Title(), MatterOf(part.role))
+    part.page.Line("<section epub:type=\"" + sectionType + "\" role=\"doc-" + sectionType + "\" class=\"" + part.role + "\">")
+    part.page.Add(body.Content())
+    part.page.Line("</section>")
+    CloseXhtml(part.page)
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Cover: an SVG with the official logo, title, author, version and date.
+// ---------------------------------------------------------------------------
+
+CLASS CoverFacts
+    PUBLIC title AS STRING = ""
+    PUBLIC author AS STRING = ""
+    PUBLIC version AS STRING = ""
+    PUBLIC generated AS STRING = ""
+
+    PUBLIC FUNCTION CONSTRUCTOR(title AS STRING, author AS STRING, version AS STRING, generated AS STRING)
+        SELF.title = title
+        SELF.author = author
+        SELF.version = version
+        SELF.generated = generated
+    END FUNCTION
+END CLASS
+
+// Splits a title into two lines at the space nearest to its middle.
+FUNCTION TitleLines(title AS STRING) AS StringList
+    LET lines AS StringList = NEW StringList()
+    LET best AS INTEGER = -1
+    FOR at = 0 TO LEN(title) - 1
+        IF title[at] = " " THEN
+            LET distance AS INTEGER = at - LEN(title) DIV 2
+            IF distance < 0 THEN distance = -distance
+            LET bestDistance AS INTEGER = best - LEN(title) DIV 2
+            IF bestDistance < 0 THEN bestDistance = -bestDistance
+            IF best < 0 OR distance < bestDistance THEN
+                best = at
+            END IF
+        END IF
+    END FOR
+    IF LEN(title) < 22 OR best < 0 THEN
+        lines.Add(title)
+    ELSE
+        lines.Add(Mid(title, 0, best))
+        lines.Add(FromIndex(title, best + 1))
+    END IF
+    RETURN lines
+END FUNCTION
+
+FUNCTION SvgText(out AS Text, y AS INTEGER, size AS INTEGER, fill AS STRING, family AS STRING, weight AS STRING, text AS STRING) AS VOID
+    out.Line("<text x=\"600\" y=\"" + (y AS STRING) + "\" text-anchor=\"middle\" font-family=\"" + family + "\" font-size=\"" + (size AS STRING) + "\" font-weight=\"" + weight + "\" fill=\"" + fill + "\">" + EscapeXml(text) + "</text>")
+END FUNCTION
+
+// logoHref is relative to the file that holds this SVG.
+FUNCTION RenderCoverSvg(out AS Text, facts AS CoverFacts, logoHref AS STRING) AS VOID
+    LET serif AS STRING = "Georgia, 'Times New Roman', serif"
+    LET sans AS STRING = "'Helvetica Neue', Arial, sans-serif"
+    out.Line("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" viewBox=\"0 0 1200 1800\" width=\"100%\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\">")
+    out.Line("<title>" + EscapeXml(facts.title) + "</title>")
+    out.Line("<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#0b1d36\"/><stop offset=\"1\" stop-color=\"#16426e\"/></linearGradient></defs>")
+    out.Line("<rect width=\"1200\" height=\"1800\" fill=\"url(#bg)\"/>")
+    out.Line("<rect x=\"60\" y=\"60\" width=\"1080\" height=\"1680\" fill=\"none\" stroke=\"#f2b632\" stroke-width=\"4\" rx=\"24\"/>")
+    out.Line("<circle cx=\"600\" cy=\"560\" r=\"330\" fill=\"#ffffff\"/>")
+    out.Line("<image x=\"330\" y=\"290\" width=\"540\" height=\"540\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"" + logoHref + "\"/>")
+    LET titleLines AS StringList = TitleLines(facts.title)
+    LET y AS INTEGER = 1060
+    FOR index = 0 TO titleLines.Count() - 1
+        SvgText(out, y, 84, "#ffffff", serif, "bold", titleLines.Get(index))
+        y += 104
+    END FOR
+    out.Line("<rect x=\"450\" y=\"" + ((y - 40) AS STRING) + "\" width=\"300\" height=\"6\" fill=\"#f2b632\"/>")
+    SvgText(out, y + 70, 50, "#e8eef6", serif, "normal", facts.author)
+    SvgText(out, 1530, 46, "#f2b632", sans, "bold", "Version " + facts.version)
+    SvgText(out, 1600, 30, "#b9c7d8", sans, "normal", "Generated " + facts.generated)
+    SvgText(out, 1660, 28, "#b9c7d8", sans, "normal", "basicnext.org")
+    out.Line("</svg>")
+END FUNCTION
+
+FUNCTION RenderCoverPage(out AS Text, facts AS CoverFacts) AS VOID
+    OpenXhtml(out, "Cover", "cover")
+    out.Line("<section epub:type=\"cover\" class=\"cover\">")
+    RenderCoverSvg(out, facts, "images/logo.png")
+    out.Line("</section>")
+    CloseXhtml(out)
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Navigation: EPUB 3 nav.xhtml (toc + landmarks) and EPUB 2 toc.ncx.
+// ---------------------------------------------------------------------------
+
+FUNCTION NavItem(out AS Text, part AS BookPart) AS VOID
+    out.Add("<li><a href=\"" + part.xhtmlName + "\">" + EscapeXml(part.label) + "</a>")
+    IF part.role <> ROLE_APPENDICES AND part.headings.sectionIds.Count() > 0 THEN
+        out.Line("<ol>")
+        FOR index = 0 TO part.headings.sectionIds.Count() - 1
+            out.Line("<li><a href=\"" + part.xhtmlName + "#" + EscapeXml(part.headings.sectionIds.Get(index)) + "\">" + EscapeXml(part.headings.sectionTitles.Get(index)) + "</a></li>")
+        END FOR
+        out.Add("</ol>")
+    END IF
+END FUNCTION
+
+FUNCTION RenderNav(out AS Text, outline AS BookOutline) AS VOID
+    OpenXhtml(out, "Contents", "frontmatter")
+    out.Line("<nav epub:type=\"toc\" id=\"toc\" role=\"doc-toc\">")
+    out.Line("<h1>Contents</h1>")
+    out.Line("<ol class=\"toc\">")
+    LET inAppendices AS BOOLEAN = FALSE
+    LET appendicesSeen AS BOOLEAN = FALSE
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        IF node.role = ROLE_APPENDICES THEN
+            appendicesSeen = TRUE
+        END IF
+        IF node.role = ROLE_APPENDIX AND appendicesSeen THEN
+            IF NOT inAppendices THEN
+                out.Line("<ol>")
+                inAppendices = TRUE
+            END IF
+            NavItem(out, node)
+            out.Line("</li>")
+        ELSE
+            NavItem(out, node)
+            IF node.role <> ROLE_APPENDICES THEN
+                out.Line("</li>")
+            END IF
+        END IF
+        node = node.following
+    END WHILE
+    IF inAppendices THEN
+        out.Line("</ol>")
+    END IF
+    IF appendicesSeen THEN
+        out.Line("</li>")
+    END IF
+    out.Line("</ol>")
+    out.Line("</nav>")
+    out.Line("<nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"hidden\">")
+    out.Line("<h2>Landmarks</h2>")
+    out.Line("<ol>")
+    out.Line("<li><a epub:type=\"cover\" href=\"cover.xhtml\">Cover</a></li>")
+    out.Line("<li><a epub:type=\"toc\" href=\"nav.xhtml\">Contents</a></li>")
+    LandmarkFor(out, outline.parts, ROLE_PREFACE, "preface", "Preface")
+    LandmarkFor(out, outline.parts, ROLE_CHAPTER, "bodymatter", "Start of Content")
+    LandmarkFor(out, outline.parts, ROLE_APPENDICES, "backmatter", "Appendices")
+    out.Line("</ol>")
+    out.Line("</nav>")
+    CloseXhtml(out)
+END FUNCTION
+
+FUNCTION LandmarkFor(out AS Text, parts AS PartList, role AS STRING, landmark AS STRING, label AS STRING) AS VOID
+    LET part AS BookPart OR NULL = parts.FirstWithRole(role)
+    IF part IS BookPart THEN
+        out.Line("<li><a epub:type=\"" + landmark + "\" href=\"" + part.xhtmlName + "\">" + label + "</a></li>")
+    END IF
+END FUNCTION
+
+CLASS NcxWriter
+    PRIVATE out AS Text = NEW Text()
+    PRIVATE playOrder AS INTEGER = 0
+
+    PUBLIC FUNCTION CONSTRUCTOR(out AS Text)
+        SELF.out = out
+    END FUNCTION
+
+    PUBLIC FUNCTION OpenPoint(label AS STRING, href AS STRING) AS VOID
+        SELF.playOrder += 1
+        SELF.out.Line("<navPoint id=\"np-" + (SELF.playOrder AS STRING) + "\" playOrder=\"" + (SELF.playOrder AS STRING) + "\">")
+        SELF.out.Line("<navLabel><text>" + EscapeXml(label) + "</text></navLabel>")
+        SELF.out.Line("<content src=\"" + EscapeXml(href) + "\"/>")
+    END FUNCTION
+
+    PUBLIC FUNCTION ClosePoint() AS VOID
+        SELF.out.Line("</navPoint>")
+    END FUNCTION
+
+    PUBLIC FUNCTION Point(label AS STRING, href AS STRING) AS VOID
+        SELF.OpenPoint(label, href)
+        SELF.ClosePoint()
+    END FUNCTION
+END CLASS
+
+FUNCTION RenderNcx(out AS Text, outline AS BookOutline, identifier AS STRING) AS VOID
+    out.Line(XmlDeclaration())
+    out.Line("<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\" xml:lang=\"en\">")
+    out.Line("<head>")
+    out.Line("<meta name=\"dtb:uid\" content=\"" + identifier + "\"/>")
+    out.Line("<meta name=\"dtb:depth\" content=\"2\"/>")
+    out.Line("<meta name=\"dtb:totalPageCount\" content=\"0\"/>")
+    out.Line("<meta name=\"dtb:maxPageNumber\" content=\"0\"/>")
+    out.Line("</head>")
+    out.Line("<docTitle><text>" + EscapeXml(outline.title) + "</text></docTitle>")
+    out.Line("<navMap>")
+    LET points AS NcxWriter = NEW NcxWriter(out)
+    points.Point("Cover", "cover.xhtml")
+    LET appendicesOpen AS BOOLEAN = FALSE
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        IF node.role = ROLE_APPENDICES THEN
+            points.OpenPoint(node.label, node.xhtmlName)
+            appendicesOpen = TRUE
+        ELSE IF node.role = ROLE_APPENDIX THEN
+            points.Point(node.label, node.xhtmlName)
+        ELSE
+            points.Point(node.label, node.xhtmlName)
+            IF node.role = ROLE_PREFACE THEN
+                points.Point("Contents", "nav.xhtml")
+            END IF
+        END IF
+        node = node.following
+    END WHILE
+    IF appendicesOpen THEN
+        points.ClosePoint()
+    END IF
+    out.Line("</navMap>")
+    out.Line("</ncx>")
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Package document (content.opf) and container.xml.
+// ---------------------------------------------------------------------------
+
+CLASS PackageFacts
+    PUBLIC identifier AS STRING = ""
+    PUBLIC title AS STRING = ""
+    PUBLIC version AS STRING = ""
+    PUBLIC generatedDate AS STRING = ""
+    PUBLIC modified AS STRING = ""
+
+    PUBLIC FUNCTION CONSTRUCTOR(identifier AS STRING, title AS STRING, version AS STRING, generatedDate AS STRING, modified AS STRING)
+        SELF.identifier = identifier
+        SELF.title = title
+        SELF.version = version
+        SELF.generatedDate = generatedDate
+        SELF.modified = modified
+    END FUNCTION
+END CLASS
+
+FUNCTION ManifestItem(out AS Text, href AS STRING, properties AS STRING) AS VOID
+    LET extra AS STRING = ""
+    IF properties <> "" THEN
+        extra = " properties=\"" + properties + "\""
+    END IF
+    out.Line("<item id=\"" + ManifestId(href) + "\" href=\"" + EscapeXml(href) + "\" media-type=\"" + MediaTypeOf(href) + "\"" + extra + "/>")
+END FUNCTION
+
+FUNCTION SpineItem(out AS Text, href AS STRING) AS VOID
+    out.Line("<itemref idref=\"" + ManifestId(href) + "\"/>")
+END FUNCTION
+
+FUNCTION RenderMetadata(out AS Text, facts AS PackageFacts) AS VOID
+    out.Line("<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">")
+    out.Line("<dc:identifier id=\"book-id\">" + facts.identifier + "</dc:identifier>")
+    out.Line("<dc:title id=\"title\">" + EscapeXml(facts.title) + "</dc:title>")
+    out.Line("<meta refines=\"#title\" property=\"title-type\">main</meta>")
+    out.Line("<dc:title id=\"edition\">Version " + EscapeXml(facts.version) + "</dc:title>")
+    out.Line("<meta refines=\"#edition\" property=\"title-type\">edition</meta>")
+    out.Line("<dc:creator id=\"author\">" + EscapeXml(BOOK_AUTHOR) + "</dc:creator>")
+    out.Line("<meta refines=\"#author\" property=\"role\" scheme=\"marc:relators\">aut</meta>")
+    out.Line("<meta refines=\"#author\" property=\"file-as\">" + EscapeXml(BOOK_AUTHOR_SORT) + "</meta>")
+    out.Line("<dc:language>en</dc:language>")
+    out.Line("<dc:date>" + facts.generatedDate + "</dc:date>")
+    out.Line("<dc:publisher>" + EscapeXml(BOOK_PUBLISHER) + "</dc:publisher>")
+    out.Line("<dc:rights>" + EscapeXml(BOOK_RIGHTS) + "</dc:rights>")
+    out.Line("<dc:subject>Programming languages</dc:subject>")
+    out.Line("<dc:subject>Basic Next</dc:subject>")
+    out.Line("<dc:description>The official tutorial of the Basic Next programming language, edition for version " + EscapeXml(facts.version) + ".</dc:description>")
+    out.Line("<meta property=\"dcterms:modified\">" + facts.modified + "</meta>")
+    out.Line("<meta property=\"schema:version\">" + EscapeXml(facts.version) + "</meta>")
+    out.Line("<meta property=\"schema:accessMode\">textual</meta>")
+    out.Line("<meta property=\"schema:accessMode\">visual</meta>")
+    out.Line("<meta property=\"schema:accessModeSufficient\">textual</meta>")
+    out.Line("<meta property=\"schema:accessibilityFeature\">structuralNavigation</meta>")
+    out.Line("<meta property=\"schema:accessibilityFeature\">tableOfContents</meta>")
+    out.Line("<meta property=\"schema:accessibilityHazard\">none</meta>")
+    out.Line("<meta property=\"schema:accessibilitySummary\">Reflowable text with semantic headings, navigable table of contents and text alternatives for images.</meta>")
+    out.Line("<meta name=\"cover\" content=\"" + ManifestId("images/cover.svg") + "\"/>")
+    out.Line("</metadata>")
+END FUNCTION
+
+FUNCTION RenderPackage(out AS Text, facts AS PackageFacts, outline AS BookOutline, resources AS ResourceRegistry) AS VOID
+    out.Line(XmlDeclaration())
+    out.Line("<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"book-id\" xml:lang=\"en\" prefix=\"schema: http://schema.org/\">")
+    RenderMetadata(out, facts)
+    out.Line("<manifest>")
+    ManifestItem(out, "toc.ncx", "")
+    ManifestItem(out, "nav.xhtml", "nav")
+    ManifestItem(out, "cover.xhtml", "svg")
+    ManifestItem(out, "css/book.css", "")
+    ManifestItem(out, "images/cover.svg", "cover-image")
+    ManifestItem(out, "images/logo.png", "")
+    FOR index = 0 TO resources.packaged.Count() - 1
+        ManifestItem(out, resources.packaged.Get(index), "")
+    END FOR
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        ManifestItem(out, node.xhtmlName, "")
+        node = node.following
+    END WHILE
+    out.Line("</manifest>")
+    out.Line("<spine toc=\"" + ManifestId("toc.ncx") + "\">")
+    SpineItem(out, "cover.xhtml")
+    LET contentsPlaced AS BOOLEAN = FALSE
+    LET entry AS BookPart OR NULL = outline.parts.first
+    WHILE entry IS BookPart
+        IF NOT contentsPlaced AND entry.role <> ROLE_PREFACE THEN
+            SpineItem(out, "nav.xhtml")
+            contentsPlaced = TRUE
+        END IF
+        SpineItem(out, entry.xhtmlName)
+        entry = entry.following
+    END WHILE
+    IF NOT contentsPlaced THEN
+        SpineItem(out, "nav.xhtml")
+    END IF
+    out.Line("</spine>")
+    out.Line("</package>")
+END FUNCTION
+
+FUNCTION RenderContainer(out AS Text) AS VOID
+    out.Line(XmlDeclaration())
+    out.Line("<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">")
+    out.Line("<rootfiles>")
+    out.Line("<rootfile full-path=\"" + CONTENT_DIR + "content.opf\" media-type=\"application/oebps-package+xml\"/>")
+    out.Line("</rootfiles>")
+    out.Line("</container>")
+END FUNCTION
+
+// Name-based UUID (RFC 9562 version 8 layout): the first 128 bits of
+// SHA-256(seed), with the version and variant nibbles fixed, so every
+// build of one edition keeps the same identifier.
+FUNCTION StableUuid(seed AS STRING) AS STRING
+    LET hex AS STRING = Crypto.SHA256(seed)
+    LET variantDigit AS STRING = "89ab"[CodeOf(hex[16]) % 4]
+    RETURN "urn:uuid:" + Mid(hex, 0, 8) + "-" + Mid(hex, 8, 4) + "-8" + Mid(hex, 13, 3) + "-" + variantDigit + Mid(hex, 17, 3) + "-" + Mid(hex, 20, 12)
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Stylesheet.
+// ---------------------------------------------------------------------------
+
+FUNCTION RenderCss(out AS Text) AS VOID
+    out.Line("@charset \"UTF-8\";")
+    out.Line("/* Basic Next book — EPUB stylesheet. Generic font stacks only. */")
+    out.Line("html { font-size: 100%; }")
+    out.Line("body { font-family: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, serif; line-height: 1.55; color: #1d232b; margin: 0 4%; text-align: left; hyphens: auto; -epub-hyphens: auto; widows: 2; orphans: 2; }")
+    out.Line("h1, h2, h3, h4, h5, h6 { font-family: 'Helvetica Neue', 'Segoe UI', Arial, sans-serif; color: #12355b; line-height: 1.25; page-break-after: avoid; break-after: avoid; hyphens: none; -epub-hyphens: none; }")
+    out.Line("h1 { font-size: 1.9em; margin: 1.2em 0 0.8em 0; padding-bottom: 0.3em; border-bottom: 3px solid #f2b632; }")
+    out.Line("h2 { font-size: 1.45em; margin: 1.6em 0 0.6em 0; padding-bottom: 0.15em; border-bottom: 1px solid #d5dde7; }")
+    out.Line("h3 { font-size: 1.2em; margin: 1.3em 0 0.5em 0; }")
+    out.Line("h4, h5, h6 { font-size: 1.05em; margin: 1.1em 0 0.4em 0; }")
+    out.Line("section.chapter > h1:first-child, section.appendix > h1:first-child, section.appendices > h1:first-child, section.preface > h1:first-child { margin-top: 0.5em; }")
+    out.Line("p { margin: 0 0 0.85em 0; }")
+    out.Line("a { color: #1d5fa8; text-decoration: none; }")
+    out.Line("a.external { text-decoration: underline; text-decoration-color: #9bb8da; }")
+    out.Line("strong { font-weight: bold; color: #0f2440; }")
+    out.Line("code, pre, kbd, samp { font-family: 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace; }")
+    out.Line("code { font-size: 0.88em; background-color: #eef2f7; padding: 0.05em 0.25em; border-radius: 3px; hyphens: none; -epub-hyphens: none; }")
+    out.Line("pre { font-size: 0.8em; line-height: 1.4; background-color: #f6f8fb; border: 1px solid #d5dde7; border-left: 4px solid #12355b; border-radius: 4px; padding: 0.7em 0.9em; margin: 0.6em 0 1.1em 0; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: break-word; page-break-inside: avoid; break-inside: avoid; }")
+    out.Line("pre code { font-size: 1em; background: none; padding: 0; border-radius: 0; }")
+    out.Line("pre.language-sh, pre.language-shell, pre.language-text { border-left-color: #6b7a8c; }")
+    out.Line("pre .k { color: #8a1f63; font-weight: bold; }")
+    out.Line("pre .t { color: #1d5fa8; font-weight: bold; }")
+    out.Line("pre .l { color: #9a5b00; }")
+    out.Line("pre .s { color: #2c7a2c; }")
+    out.Line("pre .n { color: #9a5b00; }")
+    out.Line("pre .c { color: #6b7a8c; font-style: italic; }")
+    out.Line("ul, ol { margin: 0 0 0.9em 0; padding-left: 1.6em; }")
+    out.Line("li { margin: 0.2em 0; }")
+    out.Line("li > ul, li > ol { margin-bottom: 0.2em; }")
+    out.Line("blockquote { margin: 1em 0; padding: 0.4em 1em; border-left: 4px solid #c7d3e1; color: #3a4654; font-style: italic; }")
+    out.Line("blockquote p:last-child, div.callout p:last-child { margin-bottom: 0; }")
+    out.Line("div.callout { margin: 1em 0; padding: 0.6em 0.9em; border-radius: 4px; border-left: 5px solid #1d5fa8; background-color: #edf4fc; page-break-inside: avoid; break-inside: avoid; }")
+    out.Line("div.callout.tip { border-left-color: #2c7a2c; background-color: #eef8ee; }")
+    out.Line("div.callout.warning { border-left-color: #b8461b; background-color: #fdf0ea; }")
+    out.Line("div.callout.important { border-left-color: #8a1f63; background-color: #f9eef5; }")
+    out.Line("div.callout.draft { border-left-color: #9a5b00; background-color: #fdf6e6; }")
+    out.Line("div.table-wrap { margin: 0.8em 0 1.2em 0; overflow-x: auto; }")
+    out.Line("table { border-collapse: collapse; width: 100%; font-size: 0.86em; line-height: 1.4; page-break-inside: auto; }")
+    out.Line("th, td { border: 1px solid #d5dde7; padding: 0.35em 0.55em; vertical-align: top; text-align: left; }")
+    out.Line("thead th { background-color: #12355b; color: #ffffff; font-family: 'Helvetica Neue', Arial, sans-serif; }")
+    out.Line("thead th code { color: #12355b; }")
+    out.Line("tbody tr:nth-child(even) td { background-color: #f6f8fb; }")
+    out.Line(".align-center { text-align: center; }")
+    out.Line(".align-right { text-align: right; }")
+    out.Line("hr { border: none; border-top: 1px solid #d5dde7; margin: 1.6em 15%; }")
+    out.Line("img { max-width: 100%; height: auto; }")
+    out.Line(".missing-image { font-style: italic; color: #6b7a8c; }")
+    out.Line("section.cover { margin: 0; padding: 0; text-align: center; height: 100vh; }")
+    out.Line("section.cover svg { display: block; margin: 0 auto; max-height: 100vh; }")
+    out.Line("body[epub|type~='cover'] { margin: 0; }")
+    out.Line("nav#toc ol { list-style-type: none; padding-left: 0; }")
+    out.Line("nav#toc > ol > li { margin: 0.55em 0; font-weight: bold; font-family: 'Helvetica Neue', Arial, sans-serif; }")
+    out.Line("nav#toc ol ol { padding-left: 1.3em; font-weight: normal; font-family: Georgia, serif; font-size: 0.95em; }")
+    out.Line("nav#landmarks { display: none; }")
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Program.
+// ---------------------------------------------------------------------------
+
+FUNCTION ArgumentOr(index AS INTEGER, fallback AS STRING) AS STRING
+    IF LEN(HOST.Args) > index THEN
+        IF HOST.Args[index] <> "" THEN
+            RETURN HOST.Args[index]
+        END IF
+    END IF
+    RETURN fallback
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// File & Path resolution helpers using HOST.FileSystem
+// ---------------------------------------------------------------------------
+
+FUNCTION FileExists(path AS STRING) AS BOOLEAN
+    LET exists AS BOOLEAN OR Error = FS.Exists(path)
+    IF exists IS BOOLEAN THEN
+        RETURN exists
+    END IF
+    RETURN FALSE
+END FUNCTION
+
+FUNCTION ResolveLogoFile() AS STRING
+    IF FileExists("logo.png") THEN RETURN "logo.png"
+    IF FileExists("../logo.png") THEN RETURN "../logo.png"
+    IF FileExists("docs/logos/logo.png") THEN RETURN "docs/logos/logo.png"
+    IF FileExists("../docs/logos/logo.png") THEN RETURN "../docs/logos/logo.png"
+    IF FileExists("../../docs/logos/logo.png") THEN RETURN "../../docs/logos/logo.png"
+    RETURN "logo.png"
+END FUNCTION
+
+FUNCTION ResolveVersionFile() AS STRING
+    IF FileExists("Cargo.toml") THEN RETURN "Cargo.toml"
+    IF FileExists("../Cargo.toml") THEN RETURN "../Cargo.toml"
+    IF FileExists("../../Cargo.toml") THEN RETURN "../../Cargo.toml"
+    RETURN "Cargo.toml"
+END FUNCTION
+
+FUNCTION ResolveBookDir(candidate AS STRING) AS STRING
+    IF candidate <> "" THEN
+        IF FileExists(candidate + "/toc.md") THEN RETURN candidate
+        IF FileExists(candidate + "/en/toc.md") THEN RETURN candidate + "/en"
+        IF FileExists(candidate + "/basicnext-book-main/en/toc.md") THEN RETURN candidate + "/basicnext-book-main/en"
+        IF FileExists(candidate + "/basicnext-book-main/toc.md") THEN RETURN candidate + "/basicnext-book-main"
+    END IF
+    IF FileExists("docs/book/en/toc.md") THEN RETURN "docs/book/en"
+    IF FileExists("../docs/book/en/toc.md") THEN RETURN "../docs/book/en"
+    IF FileExists("../../docs/book/en/toc.md") THEN RETURN "../../docs/book/en"
+    IF FileExists("docs/book/toc.md") THEN RETURN "docs/book"
+    IF FileExists("../docs/book/toc.md") THEN RETURN "../docs/book"
+    RETURN candidate
+END FUNCTION
+
+FUNCTION EnsureDirectory(path AS STRING) AS VOID OR Error
+    IF path = "" OR path = "." THEN
+        RETURN
+    END IF
+    LET isDir AS BOOLEAN OR Error = FS.IsDirectory(path)
+    IF isDir IS BOOLEAN AND isDir THEN
+        RETURN
+    END IF
+    LET created AS VOID OR Error = FS.CreateDirectory(path)
+    IF created IS Error AND created.Code <> FS.ALREADY_EXISTS THEN
+        RETURN created
+    END IF
+    RETURN
+END FUNCTION
+
+// Reads the first `version = "x.y.z"` line of Cargo.toml.
+FUNCTION WorkspaceVersion(cargoPath AS STRING) AS STRING OR Error
+    LET lines AS StringList OR Error = ReadTextLines(cargoPath)
+    IF lines IS Error THEN
+        RETURN lines
+    END IF
+    FOR index = 0 TO lines.Count() - 1
+        LET line AS STRING = Trim(lines.Get(index))
+        IF StartsWith(line, "version") AND IndexOf(line, "\"") > 0 THEN
+            LET open AS INTEGER = IndexOf(line, "\"")
+            LET close AS INTEGER = IndexOfFrom(line, "\"", open + 1)
+            IF close > open THEN
+                RETURN Mid(line, open + 1, close - open - 1)
+            END IF
+        END IF
+    END FOR
+    RETURN "unknown"
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// GitHub Download using HOST.Exec and BNCompress
+// ---------------------------------------------------------------------------
+
+FUNCTION DownloadFromGitHub(repoUrl AS STRING, targetDir AS STRING) AS VOID OR Error
+    PRINT "Fetching book sources from GitHub: ", repoUrl
+    LET dirEnsured AS VOID OR Error = EnsureDirectory(targetDir)
+    IF dirEnsured IS Error THEN
+        // If parent fails, attempt git/curl anyway
+    END IF
+
+    // 1. Try git clone
+    LET gitArgs AS STRING[5]
+    gitArgs[0] = "clone"
+    gitArgs[1] = "--depth"
+    gitArgs[2] = "1"
+    gitArgs[3] = repoUrl
+    gitArgs[4] = targetDir
+    LET gitResult AS Exec.Result OR Error = Exec.Run("git", gitArgs)
+    IF gitResult IS Exec.Result AND gitResult.ReturnCode = 0 THEN
+        PRINT "Successfully cloned repository into ", targetDir
+        RETURN
+    END IF
+
+    // 2. Fallback: curl zip archive
+    PRINT "git clone not available or failed; attempting curl archive download..."
+    LET zipFile AS STRING = targetDir + ".zip"
+    LET archiveUrl AS STRING = repoUrl + "/archive/refs/heads/main.zip"
+    LET curlArgs AS STRING[4]
+    curlArgs[0] = "-fsSL"
+    curlArgs[1] = archiveUrl
+    curlArgs[2] = "-o"
+    curlArgs[3] = zipFile
+    LET curlResult AS Exec.Result OR Error = Exec.Run("curl", curlArgs)
+    IF curlResult IS Exec.Result AND curlResult.ReturnCode = 0 THEN
+        PRINT "Downloaded archive. Extracting with BNCompress..."
+        LET zipArchive AS Compress.ZipArchive OR Error = Compress.ZipArchive.Open(zipFile)
+        IF zipArchive IS Compress.ZipArchive THEN
+            LET extracted AS VOID OR Error = zipArchive.ExtractAll(targetDir)
+            zipArchive.Close()
+            FS.DeleteFile(zipFile)
+            IF extracted IS Error THEN
+                RETURN extracted
+            END IF
+            PRINT "Extracted archive into ", targetDir
+            RETURN
+        ELSE IF zipArchive IS Error THEN
+            RETURN zipArchive
+        END IF
+    END IF
+    PRINT "Warning: Could not download repository automatically."
+    RETURN
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Inspection and Snippet Validation
+// ---------------------------------------------------------------------------
+
+FUNCTION CheckBook(outline AS BookOutline, bookDir AS STRING) AS VOID
+    PRINT "--- Validating Book Outline and Code Snippets ---"
+    LET totalParts AS INTEGER = 0
+    LET totalSnippets AS INTEGER = 0
+    LET runnableSnippets AS INTEGER = 0
+    LET missingFiles AS INTEGER = 0
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        totalParts += 1
+        LET fullPath AS STRING = bookDir + "/" + node.sourceName
+        LET lines AS StringList OR Error = ReadTextLines(fullPath)
+        IF lines IS Error THEN
+            PRINT "  [ERROR] Cannot read: ", node.sourceName
+            missingFiles += 1
+        ELSE
+            LET i AS INTEGER = 0
+            WHILE i < lines.Count()
+                LET line AS STRING = Trim(lines.Get(i))
+                IF StartsWith(line, "```basic") OR StartsWith(line, "```bn") THEN
+                    totalSnippets += 1
+                    LET isRunnable AS BOOLEAN = FALSE
+                    LET j AS INTEGER = i + 1
+                    WHILE j < lines.Count() AND NOT StartsWith(Trim(lines.Get(j)), "```")
+                        LET codeLine AS STRING = Trim(lines.Get(j))
+                        IF StartsWith(codeLine, "PACKAGE ") OR StartsWith(codeLine, "IMPORT ") OR StartsWith(codeLine, "FUNCTION Start") THEN
+                            isRunnable = TRUE
+                        END IF
+                        j += 1
+                    END WHILE
+                    IF isRunnable THEN
+                        runnableSnippets += 1
+                    END IF
+                    i = j
+                END IF
+                i += 1
+            END WHILE
+        END IF
+        node = node.following
+    END WHILE
+
+    PRINT "Inspection Report:"
+    PRINT "  Total sections/chapters in TOC: ", totalParts
+    IF missingFiles > 0 THEN
+        PRINT "  Missing chapters: ", missingFiles
+    ELSE
+        PRINT "  All chapter files present and readable: YES"
+    END IF
+    PRINT "  Total Basic Next code blocks: ", totalSnippets
+    PRINT "  Runnable snippets (Start/PACKAGE/IMPORT): ", runnableSnippets
+    PRINT "  Fragment snippets: ", totalSnippets - runnableSnippets
+    PRINT "-------------------------------------------------"
+END FUNCTION
+
+FUNCTION Report(step AS STRING, failure AS Error) AS INTEGER
+    PRINT "error: ", step, ": ", failure.Message
+    RETURN 1
+END FUNCTION
+
+FUNCTION RenderParts(outline AS BookOutline, bookDir AS STRING, links AS LinkRewriter) AS VOID OR Error
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        LET lines AS StringList OR Error = ReadTextLines(bookDir + "/" + node.sourceName)
+        IF lines IS Error THEN
+            RETURN lines
+        END IF
+        RenderPart(node, lines, links)
+        PRINT "  converted ", node.sourceName, " -> ", node.xhtmlName
+        node = node.following
+    END WHILE
+    RETURN
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// Single-Page HTML Output
+// ---------------------------------------------------------------------------
+
+FUNCTION WriteHtml(path AS STRING, outline AS BookOutline, cover AS CoverFacts) AS VOID OR Error
+    LET doc AS Text = NEW Text()
+    doc.Line("<!DOCTYPE html>")
+    doc.Line("<html lang=\"en\" xmlns=\"http://www.w3.org/1999/xhtml\">")
+    doc.Line("<head>")
+    doc.Line("  <meta charset=\"utf-8\" />")
+    doc.Line("  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />")
+    doc.Line("  <meta name=\"generator\" content=\"Basic Next bookbuilder\" />")
+    doc.Line("  <meta name=\"author\" content=\"" + EscapeXml(cover.author) + "\" />")
+    doc.Line("  <title>" + EscapeXml(outline.title) + "</title>")
+    doc.Line("  <style>")
+    RenderCss(doc)
+    doc.Line("  body { max-width: 52em; margin: 2em auto; padding: 0 1.5em; line-height: 1.6; }")
+    doc.Line("  header.book-header { text-align: center; border-bottom: 2px solid #eaecef; padding-bottom: 2.5em; margin-bottom: 3em; }")
+    doc.Line("  header.book-header h1 { font-size: 2.6em; margin-bottom: 0.2em; font-family: 'Helvetica Neue', Arial, sans-serif; }")
+    doc.Line("  header.book-header .author { font-size: 1.25em; color: #444; margin-bottom: 0.3em; }")
+    doc.Line("  header.book-header .version { font-size: 0.95em; color: #6a737d; }")
+    doc.Line("  nav.book-toc { background: #f6f8fa; border: 1px solid #d1d5da; border-radius: 8px; padding: 1.5em 2.5em; margin-bottom: 3.5em; }")
+    doc.Line("  nav.book-toc h2 { margin-top: 0; font-size: 1.5em; border-bottom: 1px solid #e1e4e8; padding-bottom: 0.4em; }")
+    doc.Line("  nav.book-toc ol { list-style-type: decimal; padding-left: 1.2em; }")
+    doc.Line("  nav.book-toc li { margin: 0.4em 0; }")
+    doc.Line("  section.book-part { border-top: 2px solid #eaecef; padding-top: 3em; margin-top: 4em; }")
+    doc.Line("  section.book-part:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }")
+    doc.Line("  </style>")
+    doc.Line("</head>")
+    doc.Line("<body>")
+    doc.Line("  <header class=\"book-header\">")
+    doc.Line("    <h1>" + EscapeXml(outline.title) + "</h1>")
+    doc.Line("    <p class=\"author\">" + EscapeXml(cover.author) + "</p>")
+    doc.Line("    <p class=\"version\">Version " + EscapeXml(cover.version) + " &bull; " + EscapeXml(cover.generated) + "</p>")
+    doc.Line("  </header>")
+
+    doc.Line("  <nav class=\"book-toc\" id=\"table-of-contents\">")
+    doc.Line("    <h2>Table of Contents</h2>")
+    doc.Line("    <ol>")
+    LET partNode AS BookPart OR NULL = outline.parts.first
+    WHILE partNode IS BookPart
+        doc.Line("      <li><a href=\"#" + WithoutExtension(partNode.xhtmlName) + "\">" + EscapeXml(partNode.Title()) + "</a></li>")
+        partNode = partNode.following
+    END WHILE
+    doc.Line("    </ol>")
+    doc.Line("  </nav>")
+
+    doc.Line("  <main>")
+    LET renderNode AS BookPart OR NULL = outline.parts.first
+    WHILE renderNode IS BookPart
+        LET partId AS STRING = WithoutExtension(renderNode.xhtmlName)
+        doc.Line("    <section class=\"book-part\" id=\"" + partId + "\">")
+        doc.Add(renderNode.bodyHtml.Content())
+        doc.Line("    </section>")
+        renderNode = renderNode.following
+    END WHILE
+    doc.Line("  </main>")
+    doc.Line("</body>")
+    doc.Line("</html>")
+
+    LET htmlFile AS FS.File OR Error = FS.Open(path, FS.WRITE)
+    IF htmlFile IS Error THEN
+        RETURN htmlFile
+    END IF
+    LET writeRes AS VOID OR Error = htmlFile.Write(doc.Content())
+    IF writeRes IS Error THEN
+        htmlFile.Close()
+        RETURN writeRes
+    END IF
+    RETURN htmlFile.Close()
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// EPUB Packaging
+// ---------------------------------------------------------------------------
+
+FUNCTION WriteEpub(path AS STRING, outline AS BookOutline, facts AS PackageFacts, cover AS CoverFacts, resources AS ResourceRegistry, logoFile AS STRING) AS VOID OR Error
+    LET created AS Compress.ZipArchive OR Error = Compress.ZipArchive.Create(path)
+    IF created IS Error THEN
+        RETURN created
+    END IF
+    LET archive AS Compress.ZipArchive = created
+    LET mimetype AS VOID OR Error = archive.AddStoredText("mimetype", "application/epub+zip")
+    IF mimetype IS Error THEN
+        RETURN mimetype
+    END IF
+    LET container AS Text = NEW Text()
+    RenderContainer(container)
+    LET packageDocument AS Text = NEW Text()
+    RenderPackage(packageDocument, facts, outline, resources)
+    LET ncx AS Text = NEW Text()
+    RenderNcx(ncx, outline, facts.identifier)
+    LET nav AS Text = NEW Text()
+    RenderNav(nav, outline)
+    LET coverPage AS Text = NEW Text()
+    RenderCoverPage(coverPage, cover)
+    LET coverImage AS Text = NEW Text()
+    coverImage.Line(XmlDeclaration())
+    RenderCoverSvg(coverImage, cover, "logo.png")
+    LET css AS Text = NEW Text()
+    RenderCss(css)
+    LET steps AS VOID OR Error = AddAll(archive, container, packageDocument, ncx, nav, coverPage, coverImage, css, logoFile)
+    IF steps IS Error THEN
+        RETURN steps
+    END IF
+    LET images AS VOID OR Error = AddResources(archive, resources)
+    IF images IS Error THEN
+        RETURN images
+    END IF
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        LET added AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + node.xhtmlName, node.page)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+        node = node.following
+    END WHILE
+    RETURN archive.Close()
+END FUNCTION
+
+FUNCTION AddAll(archive AS Compress.ZipArchive, container AS Text, packageDocument AS Text, ncx AS Text, nav AS Text, coverPage AS Text, coverImage AS Text, css AS Text, logoFile AS STRING) AS VOID OR Error
+    LET containerAdded AS VOID OR Error = AddDeflated(archive, "META-INF/container.xml", container)
+    IF containerAdded IS Error THEN
+        RETURN containerAdded
+    END IF
+    LET packageAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "content.opf", packageDocument)
+    IF packageAdded IS Error THEN
+        RETURN packageAdded
+    END IF
+    LET ncxAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "toc.ncx", ncx)
+    IF ncxAdded IS Error THEN
+        RETURN ncxAdded
+    END IF
+    LET navAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "nav.xhtml", nav)
+    IF navAdded IS Error THEN
+        RETURN navAdded
+    END IF
+    LET coverAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "cover.xhtml", coverPage)
+    IF coverAdded IS Error THEN
+        RETURN coverAdded
+    END IF
+    LET coverImageAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "images/cover.svg", coverImage)
+    IF coverImageAdded IS Error THEN
+        RETURN coverImageAdded
+    END IF
+    LET cssAdded AS VOID OR Error = AddDeflated(archive, CONTENT_DIR + "css/book.css", css)
+    IF cssAdded IS Error THEN
+        RETURN cssAdded
+    END IF
+    RETURN archive.AddFile(CONTENT_DIR + "images/logo.png", logoFile)
+END FUNCTION
+
+FUNCTION AddResources(archive AS Compress.ZipArchive, resources AS ResourceRegistry) AS VOID OR Error
+    FOR index = 0 TO resources.sources.Count() - 1
+        LET added AS VOID OR Error = archive.AddFile(CONTENT_DIR + resources.packaged.Get(index), resources.sources.Get(index))
+        IF added IS Error THEN
+            RETURN added
+        END IF
+    END FOR
+    RETURN
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// CLI Argument Parsing & Program Start
+// ---------------------------------------------------------------------------
+
+CLASS CliOptions
+    PUBLIC bookDir AS STRING = ""
+    PUBLIC outputDir AS STRING = DEFAULT_OUTPUT_DIR
+    PUBLIC version AS STRING = ""
+    PUBLIC buildEpub AS BOOLEAN = FALSE
+    PUBLIC buildHtml AS BOOLEAN = FALSE
+    PUBLIC checkOnly AS BOOLEAN = FALSE
+    PUBLIC downloadGitHub AS BOOLEAN = FALSE
+    PUBLIC githubUrl AS STRING = DEFAULT_GITHUB_REPO
+    PUBLIC showHelp AS BOOLEAN = FALSE
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION PrintHelp() AS VOID
+    PRINT "Basic Next Bookbuilder — package, convert, and validate the Basic Next book"
+    PRINT ""
+    PRINT "Usage: bni run examples/bookbuilder.bn -- [options] [bookDir] [outputDir] [version]"
+    PRINT ""
+    PRINT "Options:"
+    PRINT "  --help, -h             Show this help message"
+    PRINT "  --github [url]         Download book sources from GitHub"
+    PRINT "  --download [url]       Alias for --github"
+    PRINT "  --book, -b <dir>       Path to Markdown sources (auto-detected if omitted)"
+    PRINT "  --out, -o <dir>        Output directory for artifacts (default: .)"
+    PRINT "  --version, -v <ver>    Specify book version (default: from Cargo.toml)"
+    PRINT "  --epub                 Generate EPUB 3 publication"
+    PRINT "  --html                 Generate standalone single-page HTML"
+    PRINT "  --all                  Generate both EPUB 3 and HTML (default)"
+    PRINT "  --check                Validate chapter files and scan code snippets"
+    PRINT ""
+    PRINT "Defaults:"
+    PRINT "  Source directory: probes docs/book/en, ../docs/book/en, ../../docs/book/en"
+    PRINT "  Output directory: current working directory (.)"
+    PRINT "  Version: workspace version from Cargo.toml"
+END FUNCTION
+
+FUNCTION ParseArguments() AS CliOptions
+    LET opts AS CliOptions = NEW CliOptions()
+    LET positionalCount AS INTEGER = 0
+    LET index AS INTEGER = 1
+    WHILE index < LEN(HOST.Args)
+        LET arg AS STRING = HOST.Args[index]
+        IF arg = "--help" OR arg = "-h" THEN
+            opts.showHelp = TRUE
+            RETURN opts
+        ELSE IF arg = "--check" OR arg = "--validate" THEN
+            opts.checkOnly = TRUE
+        ELSE IF arg = "--epub" THEN
+            opts.buildEpub = TRUE
+        ELSE IF arg = "--html" THEN
+            opts.buildHtml = TRUE
+        ELSE IF arg = "--all" THEN
+            opts.buildEpub = TRUE
+            opts.buildHtml = TRUE
+        ELSE IF arg = "--github" OR arg = "--download" THEN
+            opts.downloadGitHub = TRUE
+            IF index + 1 < LEN(HOST.Args) AND NOT StartsWith(HOST.Args[index + 1], "-") THEN
+                index += 1
+                opts.githubUrl = HOST.Args[index]
+            END IF
+        ELSE IF (arg = "--book" OR arg = "-b") AND index + 1 < LEN(HOST.Args) THEN
+            index += 1
+            opts.bookDir = HOST.Args[index]
+        ELSE IF (arg = "--out" OR arg = "-o") AND index + 1 < LEN(HOST.Args) THEN
+            index += 1
+            opts.outputDir = HOST.Args[index]
+        ELSE IF (arg = "--version" OR arg = "-v") AND index + 1 < LEN(HOST.Args) THEN
+            index += 1
+            opts.version = HOST.Args[index]
+        ELSE IF NOT StartsWith(arg, "-") THEN
+            positionalCount += 1
+            IF positionalCount = 1 THEN
+                opts.bookDir = arg
+            ELSE IF positionalCount = 2 THEN
+                opts.outputDir = arg
+            ELSE IF positionalCount = 3 THEN
+                opts.version = arg
+            END IF
+        END IF
+        index += 1
+    END WHILE
+
+    IF NOT opts.buildEpub AND NOT opts.buildHtml AND NOT opts.checkOnly THEN
+        opts.buildEpub = TRUE
+        opts.buildHtml = TRUE
+    END IF
+    RETURN opts
+END FUNCTION
+
+FUNCTION Start() AS INTEGER
+    LET opts AS CliOptions = ParseArguments()
+    IF opts.showHelp THEN
+        PrintHelp()
+        RETURN 0
+    END IF
+
+    IF opts.downloadGitHub THEN
+        LET targetDownloadDir AS STRING = "./book-src"
+        IF opts.bookDir <> "" THEN
+            targetDownloadDir = opts.bookDir
+        END IF
+        LET downloadRes AS VOID OR Error = DownloadFromGitHub(opts.githubUrl, targetDownloadDir)
+        IF downloadRes IS Error THEN
+            RETURN Report("downloading from GitHub", downloadRes)
+        END IF
+        opts.bookDir = targetDownloadDir
+    END IF
+
+    LET bookDir AS STRING = ResolveBookDir(opts.bookDir)
+    IF NOT FileExists(bookDir + "/toc.md") THEN
+        PRINT "error: cannot find toc.md in '", bookDir, "'. Use --book or --github."
+        RETURN 1
+    END IF
+
+    LET outputDir AS STRING = opts.outputDir
+    LET ensuredOut AS VOID OR Error = EnsureDirectory(outputDir)
+    IF ensuredOut IS Error THEN
+        RETURN Report("creating output directory " + outputDir, ensuredOut)
+    END IF
+
+    LET version AS STRING = opts.version
+    IF version = "" THEN
+        LET versionFile AS STRING = ResolveVersionFile()
+        LET detected AS STRING OR Error = WorkspaceVersion(versionFile)
+        IF detected IS STRING THEN
+            version = detected
+        ELSE
+            version = "unknown"
+        END IF
+    END IF
+
+    LET logoFile AS STRING = ResolveLogoFile()
+    LET logoExists AS BOOLEAN = FileExists(logoFile)
+    IF NOT logoExists AND opts.buildEpub THEN
+        PRINT "warning: logo file not found (tried '", logoFile, "'); EPUB cover image may be missing"
+    END IF
+
+    LET now AS STRING = Timestamp.Format(Clock.Now())
+    LET generatedDate AS STRING = Mid(now, 0, 10)
+    LET modified AS STRING = Mid(now, 0, 19) + "Z"
+
+    LET tocLines AS StringList OR Error = ReadTextLines(bookDir + "/toc.md")
+    IF tocLines IS Error THEN
+        RETURN Report("reading toc.md", tocLines)
+    END IF
+    LET outline AS BookOutline = ReadOutline(tocLines)
+
+    IF opts.checkOnly THEN
+        CheckBook(outline, bookDir)
+        RETURN 0
+    END IF
+
+    PRINT "Basic Next Bookbuilder — packaging book version ", version
+    PRINT "  Source directory: ", bookDir
+    PRINT "  Output directory: ", outputDir
+
+    LET resources AS ResourceRegistry = NEW ResourceRegistry()
+    LET links AS LinkRewriter = NEW LinkRewriter(bookDir, outline.parts.names, resources)
+    LET rendered AS VOID OR Error = RenderParts(outline, bookDir, links)
+    IF rendered IS Error THEN
+        RETURN Report("converting chapters", rendered)
+    END IF
+
+    LET facts AS PackageFacts = NEW PackageFacts(StableUuid("basic-next-book-en-" + version), outline.title, version, generatedDate, modified)
+    LET cover AS CoverFacts = NEW CoverFacts(outline.title, BOOK_AUTHOR, version, generatedDate)
+
+    IF opts.buildEpub THEN
+        LET epubPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + ".epub"
+        LET writtenEpub AS VOID OR Error = WriteEpub(epubPath, outline, facts, cover, resources, logoFile)
+        IF writtenEpub IS Error THEN
+            RETURN Report("writing " + epubPath, writtenEpub)
+        END IF
+        PRINT "wrote ", epubPath
+    END IF
+
+    IF opts.buildHtml THEN
+        LET htmlPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + ".html"
+        LET writtenHtml AS VOID OR Error = WriteHtml(htmlPath, outline, cover)
+        IF writtenHtml IS Error THEN
+            RETURN Report("writing " + htmlPath, writtenHtml)
+        END IF
+        PRINT "wrote ", htmlPath
+    END IF
+
+    PRINT "Book build complete."
+    RETURN 0
+END FUNCTION

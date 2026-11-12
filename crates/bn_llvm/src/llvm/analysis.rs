@@ -13,7 +13,7 @@ pub(crate) fn analyze_function<'a>(
     module: &'a Module,
     function: &'a Function,
     module_functions: &std::collections::HashSet<&str>,
-) -> Result<LoweringAnalysis<'a>, String> {
+) -> Result<LoweringAnalysis<'a>, LoweringError> {
     let mut values = HashMap::<ValueId, Type>::new();
     let mut symbols = HashMap::new();
     let mut functions = HashMap::new();
@@ -119,7 +119,7 @@ pub(crate) fn analyze_function<'a>(
                         if bnlog_method(module, name).is_some() {
                             uses_bn_rt = true;
                         }
-                        if bnweb_method(module, name).is_some() {
+                        if native_call::native_binding(module, name).is_some() {
                             uses_bn_rt = true;
                         }
                         if bnmath_method(module, name).is_some()

@@ -13,7 +13,7 @@ pub(crate) fn call_instruction_supported(
     functions: &HashMap<ValueId, &str>,
     strings: &[(ValueId, String)],
     module_functions: &std::collections::HashSet<&str>,
-) -> Result<bool, String> {
+) -> Result<bool, LoweringError> {
     Ok(match functions.get(callee).copied() {
         Some(bn_ir::names::FOR_CONDITION) => for_condition_supported(arguments, values),
         Some(bn_ir::names::FOR_FITS) => for_fits_supported(arguments, values),
@@ -848,8 +848,10 @@ pub(crate) fn call_instruction_supported(
         Some(name) if bnlog_method(module, name).is_some() => {
             bnlog_arguments_supported(module, bnlog_method(module, name), arguments, values)
         }
-        Some(name) if bnweb_method(module, name).is_some() => {
-            bnweb_arguments_supported(module, bnweb_method(module, name), arguments, values)
+        Some(name) if native_call::native_binding(module, name).is_some() => {
+            native_call::native_binding(module, name).is_some_and(|binding| {
+                native_call::call_arity_matches(name, binding, arguments.len())
+            })
         }
         Some("TimeZone.Parse") => {
             arguments.len() == 1

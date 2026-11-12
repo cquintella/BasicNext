@@ -111,6 +111,9 @@ pub(crate) struct LlvmModule {
     entry_pending: bool,
     /// Allocas asked for while `entry_pending`.
     early_allocas: Vec<InstructionEntry>,
+    /// Declarations made while a function was open, written after every
+    /// piece (`add_declaration`).
+    late_declarations: Vec<Piece>,
 }
 
 impl LlvmModule {
@@ -161,26 +164,46 @@ impl LlvmModule {
 
     /// Declares a function if not already declared.
     pub(crate) fn declare(&mut self, signature: Signature) {
-        if self.pieces.iter().any(|p| match p {
-            Piece::Declaration(s) => s.name == signature.name,
-            Piece::ExternalDeclaration(s) => s.name == signature.name,
-            _ => false,
-        }) {
+        if self.is_declared(signature.name) {
             return;
         }
-        self.append(Piece::Declaration(signature));
+        self.add_declaration(Piece::Declaration(signature));
     }
 
     /// Declares an external function with a dynamic signature if not already declared.
     pub(crate) fn declare_external(&mut self, signature: ExternalSignature) {
-        if self.pieces.iter().any(|p| match p {
-            Piece::Declaration(s) => s.name == signature.name,
-            Piece::ExternalDeclaration(s) => s.name == signature.name,
-            _ => false,
-        }) {
+        if self.is_declared(&signature.name) {
             return;
         }
-        self.append(Piece::ExternalDeclaration(signature));
+        self.add_declaration(Piece::ExternalDeclaration(signature));
+    }
+
+    fn is_declared(&self, name: &str) -> bool {
+        self.pieces
+            .iter()
+            .chain(&self.late_declarations)
+            .any(|piece| match piece {
+                Piece::Declaration(signature) => signature.name == name,
+                Piece::ExternalDeclaration(signature) => signature.name == name,
+                _ => false,
+            })
+    }
+
+    /// Outside a function a declaration stands where it is made. Inside one
+    /// it waits in `late_declarations`, written after every piece: a
+    /// `declare` is valid anywhere at module level, and inserting it among
+    /// the pieces would move the positions `position` handed out (a
+    /// deferred `phi` would land before its label).
+    fn add_declaration(&mut self, declaration: Piece) {
+        if self.function_open() {
+            self.late_declarations.push(declaration);
+        } else {
+            self.append(declaration);
+        }
+    }
+
+    const fn function_open(&self) -> bool {
+        self.entry_pending || self.entry_slot.is_some()
     }
 
     /// Defines a global.
@@ -334,6 +357,9 @@ impl LlvmModule {
                 }
             }
         }
+        for declaration in &self.late_declarations {
+            let _ = write!(out, "{declaration}");
+        }
         out
     }
 
@@ -348,6 +374,7 @@ impl fmt::Display for LlvmModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.pieces
             .iter()
+            .chain(&self.late_declarations)
             .try_for_each(|piece| write!(f, "{piece}"))
     }
 }
@@ -369,7 +396,9 @@ impl InstSink for LlvmModule {
 #[cfg(test)]
 mod tests {
     use super::LlvmModule;
-    use crate::ir::{InstSink as _, LlvmFunction, LlvmInst, LlvmOperand, LlvmType};
+    use crate::ir::{
+        ExternalSignature, InstSink as _, LlvmFunction, LlvmInst, LlvmOperand, LlvmType,
+    };
 
     /// A slot asked for inside a loop block is reserved at the top of the
     /// entry block, and a position taken before it still holds.
@@ -415,5 +444,33 @@ mod tests {
         let typed = LlvmInst::store(LlvmType::I32, LlvmOperand::int(1), LlvmOperand::reg("s"));
         module.emit(typed);
         assert!(module.render().ends_with("  store i32 1, ptr %s\n"));
+    }
+
+    /// A symbol declared while a function is written goes after the module's
+    /// pieces, so a deferred `phi` stays at the position taken before it.
+    #[test]
+    fn a_declaration_inside_a_function_keeps_a_deferred_phi_after_its_label() {
+        let mut module = LlvmModule::new();
+        module.begin_function(LlvmFunction::new_definition("f", LlvmType::Void, vec![]));
+        module.label("b0");
+        module.label("b1");
+        let position = module.position();
+        let external = || ExternalSignature {
+            name: "bn_test_member".into(),
+            ret: LlvmType::I32,
+            params: vec![LlvmType::Ptr],
+            variadic: false,
+        };
+        module.declare_external(external());
+        module.declare_external(external());
+        module.emit(LlvmInst::Ret { val: None });
+        let phi = LlvmInst::Phi {
+            ty: LlvmType::I32,
+            incoming: vec![(LlvmOperand::int(1), "b0".into())],
+        };
+        module.insert_assign(position, "x", phi);
+        module.end_function();
+        let expected = "define void @f() {\nb0:\nb1:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\ndeclare i32 @bn_test_member(ptr)\n";
+        assert_eq!(module.render(), expected);
     }
 }

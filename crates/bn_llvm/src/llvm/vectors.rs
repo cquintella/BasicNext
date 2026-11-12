@@ -11,6 +11,7 @@
     clippy::too_many_arguments
 )]
 use super::*;
+use super::{arc_ops::library_ownership, native_call};
 use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
@@ -175,46 +176,12 @@ pub(crate) fn emit_allocate(
         text.assign(format!("v{dest}"), pointer);
         return;
     }
-    if is_bnweb_resource_type(module, ty) {
-        let Type::ImportedNamed { name, .. } = ty else {
-            unreachable!()
-        };
-        let (symbol, args) = match name.as_str() {
-            "Response" => ("bn_web_response_create", vec![]),
-            "Request" => ("bn_web_request_create", vec![]),
-            "Server" => ("bn_web_server_create", vec![]),
-            "ServerOptions" => ("bn_web_server_options_create", vec![]),
-            "CookieJar" => ("bn_web_cookie_jar_create", vec![]),
-            "SessionStore" => ("bn_web_session_store_create", vec![]),
-            "Scraper" => {
-                let html_arg = if let Some(arg) = arguments.first() {
-                    (T::Ptr, O::reg(format!("v{}", arg.0)))
-                } else {
-                    (T::Ptr, O::null())
-                };
-                ("bn_web_scraper_create", vec![html_arg])
-            }
-            "ACL" => ("bn_web_acl_create", vec![]),
-            "Client" => ("bn_web_client_create", vec![]),
-            "ClientReply" => ("bn_web_client_reply_create", vec![]),
-            "Headers" => ("bn_web_headers_create", vec![]),
-            "Query" => ("bn_web_query_create", vec![]),
-            "Fields" => ("bn_web_fields_create", vec![]),
-            "Form" => ("bn_web_form_create", vec![]),
-            _ => unreachable!(
-                "{}",
-                bn_catalog::text("llvm", "msg.unhandled_bnweb_resource_allocation")
-            ),
-        };
-        let call = I::call(T::I64, symbol, args);
-        text.assign(format!("webh{dest}"), call);
-        let pointer = I::cast(
-            CastOp::IntToPtr,
-            T::I64,
-            O::reg(format!("webh{dest}")),
-            T::Ptr,
-        );
-        text.assign(format!("v{dest}"), pointer);
+    if let Some((module_id, name)) = library_ownership::module_and_name(ty)
+        && let Some(table) = module.library_bindings.get(&module_id)
+        && let Some(bn_ir::binding::MemberBinding::Native(binding)) =
+            table.member(&bn_ir::names::constructor_name(name))
+    {
+        native_call::lower_native_call(text, destination, binding, arguments, analysis);
         return;
     }
     if is_bnffi_type(module, ty) {

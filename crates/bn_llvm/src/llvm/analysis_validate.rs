@@ -13,7 +13,7 @@ pub(crate) fn validate_instruction(
     strings: &[(ValueId, String)],
     module_functions: &std::collections::HashSet<&str>,
     intrinsics: &mut BTreeSet<crate::ir::Intrinsic>,
-) -> Result<(), String> {
+) -> Result<(), LoweringError> {
     let supported = match instruction {
         // Explicit ownership (proposal arc-shared-core-0.6.5) is lowered only
         // once the native backend executes it.

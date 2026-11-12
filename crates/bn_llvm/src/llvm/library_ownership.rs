@@ -75,7 +75,7 @@ fn provider_of(module: &Module, module_id: ModuleId) -> Option<ProviderKind> {
     }
 }
 
-fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
+pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
     match ty {
         Type::ImportedNamed {
             module: id, name, ..

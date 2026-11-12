@@ -33,6 +33,33 @@ pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a N
     }
 }
 
+/// Whether `name` is the constructor call that follows `NEW`. A native
+/// constructor's symbol runs at the object's `Allocate`
+/// (`vectors::emit_allocate`), which owns the handle it returns; the call
+/// passes the new object first, then the constructor's arguments, and
+/// lowers to nothing.
+#[must_use]
+pub(crate) fn is_constructor_call(name: &str) -> bool {
+    bn_ir::names::classify(name) == Some(bn_ir::names::EmittedNameKind::Constructor)
+}
+
+/// Whether a call to the member `name` passes the arguments `binding`
+/// declares: the new object plus the parameters for the constructor call,
+/// [`NativeBinding::argument_count`] for any other member.
+#[must_use]
+pub(crate) fn call_arity_matches(
+    name: &str,
+    binding: &NativeBinding,
+    argument_count: usize,
+) -> bool {
+    let expected = if is_constructor_call(name) {
+        binding.parameters.len() + 1
+    } else {
+        binding.argument_count()
+    };
+    argument_count == expected
+}
+
 /// The C ABI external function signature derived from a [`NativeBinding`].
 #[must_use]
 pub(crate) fn external_signature(binding: &NativeBinding) -> ExternalSignature {
@@ -492,6 +519,31 @@ mod tests {
     use super::*;
     use bn_ir::binding::BindingTable;
     use std::collections::{BTreeMap, HashMap, HashSet};
+
+    fn static_binding(parameters: Vec<AbiType>) -> NativeBinding {
+        NativeBinding {
+            symbol: "bn_test_widget_create".into(),
+            parameters,
+            result: ResultConvention::Value(AbiType::Handle),
+            receiver: Receiver::Static,
+        }
+    }
+
+    #[test]
+    fn native_constructor_call_passes_the_new_object_first() {
+        let binding = static_binding(vec![AbiType::String]);
+        assert!(is_constructor_call("#3.Widget.CONSTRUCTOR"));
+        assert!(call_arity_matches("#3.Widget.CONSTRUCTOR", &binding, 2));
+        assert!(!call_arity_matches("#3.Widget.CONSTRUCTOR", &binding, 1));
+    }
+
+    #[test]
+    fn native_static_member_call_passes_only_its_parameters() {
+        let binding = static_binding(vec![AbiType::String]);
+        assert!(!is_constructor_call("#3.Widget.Open"));
+        assert!(call_arity_matches("#3.Widget.Open", &binding, 1));
+        assert!(!call_arity_matches("#3.Widget.Open", &binding, 2));
+    }
 
     fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAnalysis<'_> {
         LoweringAnalysis {

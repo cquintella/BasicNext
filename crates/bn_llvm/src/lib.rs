@@ -389,10 +389,11 @@ pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), D
             start.span,
         ));
     }
-    analyze_reachable(module, start).map_err(|message| {
-        let (code, message) = support_diagnostic(&message);
+    analyze_reachable(module, start).map_err(|error| {
+        let (code, message) = support_diagnostic(error.message());
         let id = DiagId::from_code(code).unwrap_or(DiagId::TARGET_UNSUPPORTED_LLVM);
-        support_fact(id, target, message, start.span)
+        let span = error.span().unwrap_or(start.span);
+        support_fact(id, target, message, span)
     })?;
     Ok(())
 }
@@ -991,12 +992,6 @@ use host_results::{
     declare_error_abi, emit_buffer_bound, emit_endpoint_result, emit_handle_result,
     emit_status_result, emit_void_call_result, emit_void_result,
 };
-#[path = "llvm/web_helpers.rs"]
-mod web_helpers;
-#[path = "llvm/web_ops.rs"]
-mod web_ops;
-pub(crate) use web_helpers::{bnweb_arguments_supported, bnweb_method, is_bnweb_resource_type};
-pub(crate) use web_ops::lower_bnweb_call;
 #[path = "llvm/math.rs"]
 mod math;
 use math::{bnmath_call_supported, bnmath_method, lower_bnmath_call};
@@ -1037,6 +1032,9 @@ use load_emission::lower_load;
 #[path = "llvm/constant_fold.rs"]
 mod constant_fold;
 use constant_fold::{fold_binary, fold_cast, fold_unary, typed_constant};
+#[path = "llvm/lowering_error.rs"]
+mod lowering_error;
+use lowering_error::LoweringError;
 #[path = "llvm/helpers.rs"]
 mod helpers;
 #[path = "llvm/platform_stdio.rs"]

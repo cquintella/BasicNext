@@ -60,7 +60,7 @@ pub(crate) fn function_return_llvm(ty: &Type) -> Option<T> {
 pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
-) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, String> {
+) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, LoweringError> {
     let module_functions = module
         .functions
         .iter()

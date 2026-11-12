@@ -35,13 +35,22 @@ pub enum EmittedNameKind {
 /// Suffixes (after the last `.`) that name a synthesised function. Backends
 /// may match these and nothing else.
 pub(crate) const SYNTHESISED_SUFFIXES: &[(&str, EmittedNameKind)] = &[
-    ("CONSTRUCTOR", EmittedNameKind::Constructor),
+    (CONSTRUCTOR_SUFFIX, EmittedNameKind::Constructor),
     ("DESTRUCTOR", EmittedNameKind::Destructor),
     ("$fields", EmittedNameKind::FieldInit),
     ("$init", EmittedNameKind::Init),
     ("$default", EmittedNameKind::Default),
     ("$release", EmittedNameKind::ReleaseFields),
 ];
+
+/// Suffix of a class constructor (`<Class>.CONSTRUCTOR`).
+pub const CONSTRUCTOR_SUFFIX: &str = "CONSTRUCTOR";
+
+/// The emitted name of `class`'s constructor (`<Class>.CONSTRUCTOR`).
+#[must_use]
+pub fn constructor_name(class: &str) -> String {
+    format!("{class}.{CONSTRUCTOR_SUFFIX}")
+}
 
 /// Name of the entry function.
 pub const ENTRY: &str = "Start";
@@ -202,7 +211,16 @@ pub fn is_bncompress_counted_handle(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{EmittedNameKind, classify};
+    use super::{EmittedNameKind, classify, constructor_name};
+
+    #[test]
+    fn constructor_name_classifies_as_a_constructor() {
+        assert_eq!(constructor_name("Counter"), "Counter.CONSTRUCTOR");
+        assert_eq!(
+            classify(&constructor_name("Counter")),
+            Some(EmittedNameKind::Constructor)
+        );
+    }
 
     #[test]
     fn documented_shapes_classify() {

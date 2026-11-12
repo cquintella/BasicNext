@@ -586,6 +586,13 @@ pub(crate) fn float_constant(value: f64, ty: &Type) -> crate::ir::LlvmOperand {
 
 pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     if let Some(provider) = provider_name(module, name) {
+        if let Some((_, member)) = name.strip_prefix('#').and_then(|r| r.split_once('.')) {
+            return bn_catalog::fill(
+                "llvm",
+                "call.provider_member.unsupported",
+                &[("provider", &provider), ("member", &member)],
+            );
+        }
         return format!("{provider} calls");
     }
     if name.starts_with(HOST_PREFIX) {
@@ -651,7 +658,7 @@ pub(crate) fn unsupported_instruction(
     function: &Function,
     instruction: &Instruction,
     detail: &str,
-) -> String {
+) -> LoweringError {
     let span = instruction.span();
     let source_name = module.source_name.as_deref().unwrap_or("<unknown source>");
     let code = if detail.starts_with("unsupported HOST") {
@@ -668,10 +675,11 @@ pub(crate) fn unsupported_instruction(
     } else {
         "TARGET_UNSUPPORTED_OP"
     };
-    format!(
+    let message = format!(
         "{code}: {source_name}:{}:{}: {detail} in FUNCTION {}",
         span.start.line, span.start.column, function.name
-    )
+    );
+    LoweringError::at(message, span)
 }
 
 pub(crate) fn parse_integer(value: &str) -> Option<i128> {

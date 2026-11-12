@@ -2528,3 +2528,28 @@ END FUNCTION
     }
     let _ = server.join();
 }
+
+/// A `BNWeb` member the descriptor does not serve is refused by `bnc` at the
+/// call, not at the enclosing `FUNCTION`, and the message names the member.
+#[test]
+fn web_unserved_member_is_refused_at_its_call_on_bnc() {
+    let path = "tests/host/web_unserved_member.bn";
+    let compile = bnc().args(["--no-log", path]).output().expect("run bnc");
+    assert_eq!(compile.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&compile.stderr);
+    assert!(
+        stderr.contains("TARGET_UNSUPPORTED_OP"),
+        "expected TARGET_UNSUPPORTED_OP, got: {stderr}"
+    );
+    assert!(
+        stderr.contains("BNWeb calls: Client.NewUnverified"),
+        "expected the member name, got: {stderr}"
+    );
+    assert!(
+        stderr.lines().any(|line| {
+            let line = line.trim_start().replace('\\', "/");
+            line.starts_with("-->") && line.ends_with("tests/host/web_unserved_member.bn:14:45")
+        }),
+        "expected the call's span, got: {stderr}"
+    );
+}

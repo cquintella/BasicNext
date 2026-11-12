@@ -540,7 +540,25 @@
     "fixture::tests/grammar/valid/for-variable-sibling-loops.bn",
     "fixture::tests/grammar/valid/mixed-case-reserved-spellings.bn",
     "fixture::tests/grammar/valid/parameter-reference-component-assignment.bn",
-    "fixture::tests/grammar/valid/struct-literal-vector-elements.bn"
+    "fixture::tests/grammar/valid/struct-literal-vector-elements.bn",
+    "bn_ir::lib/bn_ir::names::tests::constructor_name_classifies_as_a_constructor",
+    "bn_ir::lib/bn_ir::binding::tests::native_binding_argument_count_adds_the_receiver_of_an_instance_member",
+    "bn_llvm::lib/bn_llvm::ir::module::tests::a_declaration_inside_a_function_keeps_a_deferred_phi_after_its_label",
+    "bn_llvm::lib/bn_llvm::arc_ops::library_ownership::tests::descriptor_handle_holds_counted_library",
+    "bn_llvm::lib/bn_llvm::arc_ops::library_ownership::tests::descriptor_handle_retains_and_releases",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_infallible_scalar_and_boolean",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_instance_receiver",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_no_branch_on_library_or_member_name",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_value_or_error_boolean",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_value_or_error_handle",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_value_or_error_string",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_void_infallible",
+    "bn_llvm::lib/bn_llvm::native_call::tests::native_binding_resolves_from_module_descriptors",
+    "bn_llvm::lib/bn_llvm::native_call::tests::native_constructor_call_passes_the_new_object_first",
+    "bn_llvm::lib/bn_llvm::native_call::tests::native_static_member_call_passes_only_its_parameters",
+    "bn_llvm::lib/bn_llvm::lowering_error::tests::lowering_error_from_a_message_has_no_span",
+    "bn_llvm::lib/bn_llvm::lowering_error::tests::lowering_error_keeps_the_instruction_span",
+    "bn::test/programs::parity::web_unserved_member_is_refused_at_its_call_on_bnc"
   ],
   "matrices": [
     {
