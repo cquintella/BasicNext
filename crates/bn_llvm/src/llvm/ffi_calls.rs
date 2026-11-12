@@ -180,7 +180,7 @@ pub(super) fn lower_bnffi_call(
             }
             "ReadString" => {
                 let (ty_h, op_h) = handle(text, 0, "ffis");
-                text.assign(format!("ffiout{dest}"), I::alloca(T::Ptr));
+                text.entry_alloca(format!("ffiout{dest}"), T::Ptr);
                 let args = vec![(ty_h, op_h), (T::Ptr, r("ffiout"))];
                 let rc = I::call(T::I32, "bn_rt_ffi_handle_read_string", args);
                 text.assign(format!("ffirc{dest}"), rc);

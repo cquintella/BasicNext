@@ -66,6 +66,8 @@ mod math_expressions;
 mod narrowing;
 #[path = "programs/net_quota.rs"]
 mod net_quota;
+#[path = "programs/out_slot_loop.rs"]
+mod out_slot_loop;
 #[path = "programs/parity.rs"]
 mod parity;
 #[path = "programs/parity_regressions.rs"]

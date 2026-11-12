@@ -354,7 +354,7 @@ pub(crate) fn string_or_error_call(
     mut args: Vec<(T, O)>,
 ) {
     let slot = format!("weboutstr{dest}");
-    text.assign(&slot, I::alloca(T::Ptr));
+    text.entry_alloca(&slot, T::Ptr);
     text.emit(I::store(T::Ptr, O::null(), O::reg(&slot)));
     args.push((T::Ptr, O::reg(&slot)));
     text.assign(format!("webrc{dest}"), I::call(T::I32, symbol, args));

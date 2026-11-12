@@ -28,12 +28,12 @@ pub(crate) fn lower_dispatch_emission(
                 .expect("validated async task target");
             let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
             text.assign(format!("dispatchqueue{d}"), queue);
-            text.assign(format!("dispatchticket{d}"), I::alloca(T::I64));
+            text.entry_alloca(format!("dispatchticket{d}"), T::I64);
             let (arg_ptr, arg_count) = if arguments.is_empty() {
                 (O::null(), 0)
             } else {
                 let block = T::Array(arguments.len() * 16, Box::new(T::I8));
-                text.assign(format!("dispatchargs{d}"), I::alloca(block.clone()));
+                text.entry_alloca(format!("dispatchargs{d}"), block.clone());
                 let zero = vec![(T::I64, O::int(0)), (T::I64, O::int(0))];
                 text.assign(
                     format!("dispatchargbase{d}"),
@@ -166,11 +166,8 @@ pub(crate) fn lower_dispatch_emission(
                 .expect("validated timeout type");
             let timeout = extend_to_i64(text, *timeout, timeout_ty);
             let result = T::Array(32, Box::new(T::I8));
-            text.assign(format!("dispatchresult{d}"), I::alloca(result));
-            text.assign(
-                format!("dispatcherror{d}"),
-                I::alloca(T::Array(24, Box::new(T::I8))),
-            );
+            text.entry_alloca(format!("dispatchresult{d}"), result);
+            text.entry_alloca(format!("dispatcherror{d}"), T::Array(24, Box::new(T::I8)));
             let args = vec![
                 (T::I64, r("ticket")),
                 (T::I64, timeout),

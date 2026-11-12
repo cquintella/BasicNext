@@ -31,7 +31,7 @@ fn emit_new_frame_call(
 ) {
     let dest = destination.0;
     let out = O::reg(format!("{prefix}out{dest}"));
-    text.assign(format!("{prefix}out{dest}"), I::alloca(T::I64));
+    text.entry_alloca(format!("{prefix}out{dest}"), T::I64);
     args.push((T::Ptr, out.clone()));
     text.assign(format!("{prefix}rc{dest}"), I::call(T::I32, symbol, args));
     text.assign(format!("{prefix}value{dest}"), I::load(T::I64, out));
@@ -71,8 +71,8 @@ pub(crate) fn lower_bndata_reduce(
     let dest = destination.0;
     let r = |name: &str| O::reg(format!("dfred{name}{dest}"));
     emit_handle_operand(text, analysis, format!("dfredhandle{dest}"), arguments[0]);
-    text.assign(format!("dfredout{dest}"), I::alloca(T::Double));
-    text.assign(format!("dfredna{dest}"), I::alloca(T::I8));
+    text.entry_alloca(format!("dfredout{dest}"), T::Double);
+    text.entry_alloca(format!("dfredna{dest}"), T::I8);
     text.emit(I::store(T::I8, O::int(0), r("na")));
     let args = vec![
         (T::I64, r("handle")),

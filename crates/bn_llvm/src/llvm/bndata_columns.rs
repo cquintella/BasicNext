@@ -81,7 +81,7 @@ pub(crate) fn lower_bndata_count(
     let continuation = take_continuation(block_id, state);
     let r = |name: &str| O::reg(format!("dfcount_{name}{dest}"));
     emit_handle_operand(text, analysis, format!("dfcount_handle{dest}"), *receiver);
-    text.assign(format!("dfcount_out{dest}"), I::alloca(T::I32));
+    text.entry_alloca(format!("dfcount_out{dest}"), T::I32);
     let args = vec![(T::I64, r("handle")), (T::Ptr, r("out"))];
     text.assign(format!("dfcount_rc{dest}"), I::call(T::I32, symbol, args));
     let ok = I::icmp(ICmpCond::Eq, T::I32, r("rc"), O::int(0));
@@ -247,8 +247,8 @@ pub(crate) fn lower_bndata_status_call(
         v(name)
     };
     emit_handle_operand(text, analysis, format!("dfgethandle{dest}"), receiver);
-    text.assign(format!("dfgetout{dest}"), I::alloca(T::I64));
-    text.assign(format!("dfgetna{dest}"), I::alloca(T::I8));
+    text.entry_alloca(format!("dfgetout{dest}"), T::I64);
+    text.entry_alloca(format!("dfgetna{dest}"), T::I8);
     text.emit(I::store(T::I64, O::int(0), r("out")));
     text.emit(I::store(T::I8, O::int(0), r("na")));
     let args = vec![

@@ -49,7 +49,7 @@ pub(crate) fn lower_bndata_slice(
         );
         args.push((T::I32, bound));
     }
-    text.assign(format!("dfsliceout{dest}"), I::alloca(T::I64));
+    text.entry_alloca(format!("dfsliceout{dest}"), T::I64);
     args.push((T::Ptr, r("sliceout")));
     text.assign(
         format!("dfsrc{dest}"),
@@ -83,7 +83,7 @@ pub(crate) fn lower_bndata_count_na(
         format!("dfcountnahandle{dest}"),
         arguments[0],
     );
-    text.assign(format!("dfcountnaout{dest}"), I::alloca(T::I64));
+    text.entry_alloca(format!("dfcountnaout{dest}"), T::I64);
     text.emit(I::store(T::I64, O::int(0), r("out")));
     let args = vec![
         (T::I64, r("handle")),

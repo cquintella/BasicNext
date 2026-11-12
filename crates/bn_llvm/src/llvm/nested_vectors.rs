@@ -152,10 +152,7 @@ impl Nest<'_> {
     ) {
         let storage = self.storage();
         let base = O::reg(format!("vecdefault{destination}"));
-        text.assign(
-            format!("vecdefault{destination}"),
-            I::alloca(storage.clone()),
-        );
+        text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
         text.emit(I::store(
             storage.clone(),
             O::zero_initializer(),

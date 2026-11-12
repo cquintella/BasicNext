@@ -54,7 +54,7 @@ pub(crate) fn lower_sqlite_call(
     // A call that writes a new handle through its last argument.
     let new_handle =
         |text: &mut crate::ir::LlvmModule, symbol: &str, mut args: Vec<(T, O)>, value: &str| {
-            text.assign(format!("sqliteout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("sqliteout{dest}"), T::I64);
             args.push((T::Ptr, r("out")));
             text.assign(format!("sqliterc{dest}"), I::call(T::I32, symbol, args));
             text.assign(format!("sqlite{value}{dest}"), I::load(T::I64, r("out")));

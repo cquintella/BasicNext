@@ -148,7 +148,7 @@ pub(crate) fn emit_allocate(
         // `NEW FS.File()` is a file that was never opened (host.md): a runtime
         // handle whose methods, Close aside, return `Error(FS.CLOSED)`.
         let union = handle_result_ty();
-        text.assign(format!("fsnewout{dest}"), I::alloca(T::I64));
+        text.entry_alloca(format!("fsnewout{dest}"), T::I64);
         text.emit(I::store(T::I64, O::int(0), r("fsnewout")));
         let call = I::call(T::I32, "bn_rt_file_new", vec![(T::Ptr, r("fsnewout"))]);
         text.assign(format!("fsnewrc{dest}"), call);
@@ -162,7 +162,7 @@ pub(crate) fn emit_allocate(
         return;
     }
     if is_bndata_dataframe_type(module, ty) {
-        text.assign(format!("dfout{dest}"), I::alloca(T::I64));
+        text.entry_alloca(format!("dfout{dest}"), T::I64);
         let args = vec![
             (T::Ptr, O::null()),
             (T::I32, O::int(0)),
@@ -692,7 +692,7 @@ pub(crate) fn emit_vector_storage(
     };
     let array = array.clone();
     let storage = O::reg(format!("vstore{slot}"));
-    text.assign(format!("vstore{slot}"), I::alloca(array.clone()));
+    text.entry_alloca(format!("vstore{slot}"), array.clone());
     text.emit(I::store(
         array.clone(),
         O::zero_initializer(),
@@ -712,7 +712,7 @@ pub(crate) fn emit_vector_storage(
             Box::new(T::I8),
         );
         let struct_data = format!("vstructdata{slot}");
-        text.assign(struct_data.clone(), I::alloca(array_bytes.clone()));
+        text.entry_alloca(struct_data.clone(), array_bytes.clone());
         text.emit(I::store(
             array_bytes,
             O::zero_initializer(),
@@ -747,7 +747,7 @@ pub(crate) fn emit_vector_storage(
     let fat = O::reg(format!("vinitlen{slot}"));
     text.emit(I::store(vector_ty(), fat, O::reg(format!("s{slot}"))));
     if references {
-        text.assign(format!("vprev{slot}"), I::alloca(array));
+        text.entry_alloca(format!("vprev{slot}"), array);
     }
 }
 

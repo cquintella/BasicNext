@@ -67,7 +67,7 @@ pub(super) fn try_lower_encoding_call(
         "ToText" => {
             emit_handle_index(text, analysis, &format!("cryh{dest}"), arguments[0]);
             let slot = O::reg(format!("cryout{dest}"));
-            text.assign(format!("cryout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cryout{dest}"), T::Ptr);
             text.emit(I::store(T::Ptr, O::null(), slot.clone()));
             let args = vec![(T::I64, O::reg(format!("cryh{dest}"))), (T::Ptr, slot)];
             text.assign(

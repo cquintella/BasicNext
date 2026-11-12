@@ -882,7 +882,7 @@ pub(super) fn lower_status_call(
         return;
     }
     let slot = O::reg(format!("cryout{dest}"));
-    text.assign(format!("cryout{dest}"), I::alloca(T::I64));
+    text.entry_alloca(format!("cryout{dest}"), T::I64);
     args.push((T::Ptr, slot.clone()));
     text.assign(format!("cryrc{dest}"), I::call(T::I32, symbol, args));
     text.assign(format!("cryhandle{dest}"), I::load(T::I64, slot));

@@ -290,7 +290,7 @@ pub(crate) fn lower_scalar_instruction(
                 let index = O::int(i64::try_from(index).expect("vector length fits i64"));
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
-            text.assign(format!("vecdefault{dest}"), I::alloca(array.clone()));
+            text.entry_alloca(format!("vecdefault{dest}"), array.clone());
             if let Some(owner) = struct_owner(module, element) {
                 let bytes = class_instance_bytes(module, &owner);
                 let total_bytes = (len as u64).saturating_mul(bytes);
@@ -301,7 +301,7 @@ pub(crate) fn lower_scalar_instruction(
                     Box::new(T::I8),
                 );
                 let struct_data = format!("vecdefstructdata{dest}");
-                text.assign(struct_data.clone(), I::alloca(struct_bytes.clone()));
+                text.entry_alloca(struct_data.clone(), struct_bytes.clone());
                 text.emit(I::store(
                     struct_bytes,
                     O::zero_initializer(),

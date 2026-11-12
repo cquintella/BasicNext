@@ -70,7 +70,7 @@ pub(super) fn try_lower_csprng_call(
                 args.push((T::I64, op));
             }
             let slot = O::reg(format!("cryout{dest}"));
-            text.assign(format!("cryout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cryout{dest}"), T::I64);
             text.emit(I::store(T::I64, O::int(0), slot.clone()));
             args.push((T::Ptr, slot));
             text.assign(
@@ -105,7 +105,7 @@ pub(super) fn try_lower_csprng_call(
                 O::reg(slot)
             };
             let slot = O::reg(format!("cryout{dest}"));
-            text.assign(format!("cryout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cryout{dest}"), T::Ptr);
             text.emit(I::store(T::Ptr, O::null(), slot.clone()));
             let args = vec![(T::I64, arg_op), (T::Ptr, slot)];
             text.assign(
@@ -128,7 +128,7 @@ pub(super) fn try_lower_csprng_call(
         }
         "RandomPassword" => {
             let slot = O::reg(format!("cryout{dest}"));
-            text.assign(format!("cryout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cryout{dest}"), T::Ptr);
             text.emit(I::store(T::Ptr, O::null(), slot.clone()));
             let args = vec![(T::Ptr, v(arguments[0])), (T::Ptr, slot)];
             text.assign(

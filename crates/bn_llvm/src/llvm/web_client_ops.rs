@@ -119,7 +119,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -159,7 +159,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -203,7 +203,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "headers_new" => {
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -282,7 +282,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "query_new" => {
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(T::I32, "bn_web_query_new", vec![(T::Ptr, O::reg(&out_reg))]);
             text.assign(&rc_reg, call);
@@ -334,7 +334,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "fields_new" => {
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -390,7 +390,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "form_new" => {
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(T::I32, "bn_web_form_new", vec![(T::Ptr, O::reg(&out_reg))]);
             text.assign(&rc_reg, call);
@@ -445,7 +445,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i2 = web_int64(text, arguments[2], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -478,7 +478,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h2 = web_handle(text, dest, 2, arguments[2], analysis);
             let i3 = web_int64(text, arguments[3], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -506,7 +506,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h2 = web_handle(text, dest, 2, arguments[2], analysis);
             let i3 = web_int64(text, arguments[3], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -535,7 +535,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h3 = web_handle(text, dest, 3, arguments[3], analysis);
             let i4 = web_int64(text, arguments[4], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -568,7 +568,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i4 = web_int64(text, arguments[4], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -602,7 +602,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h4 = web_handle(text, dest, 4, arguments[4], analysis);
             let i5 = web_int64(text, arguments[5], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -637,7 +637,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h2 = web_handle(text, dest, 2, arguments[2], analysis);
             let i4 = web_int64(text, arguments[4], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -674,7 +674,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h4 = web_handle(text, dest, 4, arguments[4], analysis);
             let i5 = web_int64(text, arguments[5], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -713,7 +713,7 @@ pub(crate) fn lower_bnweb_client_call(
             };
             let i3 = web_int64(text, arguments[3], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -753,7 +753,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h3 = web_handle(text, dest, 3, arguments[3], analysis);
             let i4 = web_int64(text, arguments[4], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,
@@ -782,7 +782,7 @@ pub(crate) fn lower_bnweb_client_call(
             let h5 = web_handle(text, dest, 5, arguments[5], analysis);
             let i6 = web_int64(text, arguments[6], analysis);
             let out_reg = format!("webout{dest}");
-            text.assign(&out_reg, I::alloca(T::I64));
+            text.entry_alloca(&out_reg, T::I64);
             let rc_reg = format!("webrc{dest}");
             let call = I::call(
                 T::I32,

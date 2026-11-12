@@ -246,7 +246,7 @@ pub(crate) fn lower_call_instruction(
                 I::extract(union, v(arguments[0]), 2),
             );
             flag(text, format!("csvheader{dest}"), arguments[1]);
-            text.assign(format!("csvout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("csvout{dest}"), T::I64);
             let args = vec![
                 (T::I64, r("file")),
                 (T::I8, r("header")),

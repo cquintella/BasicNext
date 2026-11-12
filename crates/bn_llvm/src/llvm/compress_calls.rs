@@ -34,7 +34,7 @@ pub(super) fn lower_bncompress_call(
             );
         }
         "FromHex" => {
-            text.assign(format!("cmpout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cmpout{dest}"), T::I64);
             let args = vec![(T::Ptr, v(arguments[0])), (T::Ptr, r("cmpout"))];
             text.assign(
                 format!("cmprc{dest}"),
@@ -61,7 +61,7 @@ pub(super) fn lower_bncompress_call(
         }
         "ToText" => {
             emit_handle_index(text, analysis, &format!("cmph{dest}"), arguments[0]);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cmpout{dest}"), T::Ptr);
             let args = vec![(T::I64, cmph()), (T::Ptr, r("cmpout"))];
             text.assign(
                 format!("cmprc{dest}"),
@@ -79,7 +79,7 @@ pub(super) fn lower_bncompress_call(
         }
         "Deflate" | "Inflate" | "Gzip" | "Gunzip" => {
             emit_handle_index(text, analysis, &format!("cmph{dest}"), arguments[0]);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cmpout{dest}"), T::I64);
             let symbol = format!("bn_rt_compress_{}", member.to_ascii_lowercase());
             let args = vec![(T::I64, cmph()), (T::Ptr, r("cmpout"))];
             text.assign(format!("cmprc{dest}"), I::call(T::I32, &symbol, args));
@@ -87,7 +87,7 @@ pub(super) fn lower_bncompress_call(
             emit_handle_result(text, destination, &r("cmprc"), &r("cmphandle"));
         }
         "DeflateText" | "GzipText" => {
-            text.assign(format!("cmpout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cmpout{dest}"), T::I64);
             let symbol = if member == "DeflateText" {
                 "bn_rt_compress_deflate_text"
             } else {
@@ -100,7 +100,7 @@ pub(super) fn lower_bncompress_call(
         }
         "InflateText" | "GunzipText" => {
             emit_handle_index(text, analysis, &format!("cmph{dest}"), arguments[0]);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cmpout{dest}"), T::Ptr);
             let symbol = if member == "InflateText" {
                 "bn_rt_compress_inflate_text"
             } else {
@@ -119,7 +119,7 @@ pub(super) fn lower_bncompress_call(
             );
         }
         "Create" | "Open" => {
-            text.assign(format!("cmpout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cmpout{dest}"), T::I64);
             let symbol = if member == "Create" {
                 "bn_rt_zip_create"
             } else {
@@ -187,7 +187,7 @@ pub(super) fn lower_bncompress_call(
         }
         "ExtractText" => {
             emit_handle_index(text, analysis, &format!("cmph{dest}"), arguments[0]);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cmpout{dest}"), T::Ptr);
             let args = vec![
                 (T::I64, cmph()),
                 (T::Ptr, v(arguments[1])),
@@ -209,7 +209,7 @@ pub(super) fn lower_bncompress_call(
         }
         "ExtractBytes" => {
             emit_handle_index(text, analysis, &format!("cmph{dest}"), arguments[0]);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("cmpout{dest}"), T::I64);
             let args = vec![
                 (T::I64, cmph()),
                 (T::Ptr, v(arguments[1])),
@@ -239,7 +239,7 @@ pub(super) fn lower_bncompress_call(
                 .get(&arguments[1])
                 .expect("entry index type");
             let index = helpers::extend_to_i64(text, arguments[1], arg_ty);
-            text.assign(format!("cmpout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("cmpout{dest}"), T::Ptr);
             let args = vec![(T::I64, cmph()), (T::I64, index), (T::Ptr, r("cmpout"))];
             text.assign(
                 format!("cmprc{dest}"),

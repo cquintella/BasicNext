@@ -207,7 +207,7 @@ fn lower_table_call(
         ("jsonst", T::I32)
     };
     if !matches!(out, Out::Status) {
-        text.assign(format!("{slot}{dest}"), I::alloca(slot_ty.clone()));
+        text.entry_alloca(format!("{slot}{dest}"), slot_ty.clone());
         args.push((T::Ptr, O::reg(format!("{slot}{dest}"))));
     }
     let (value, ret) = match out {

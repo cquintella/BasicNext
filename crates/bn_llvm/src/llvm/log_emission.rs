@@ -159,7 +159,7 @@ pub(crate) fn lower_bnlog_call(
         (T::I64, extend_to_i64(text, value, ty))
     };
     if method == "logger_new" {
-        text.assign(format!("logout{dest}"), I::alloca(T::I64));
+        text.entry_alloca(format!("logout{dest}"), T::I64);
         let args = vec![v(0), v(1), v(2), (T::Ptr, r("out"))];
         let call = I::call(T::I32, "bn_rt_log_logger_new", args);
         text.assign(format!("logrc{dest}"), call);

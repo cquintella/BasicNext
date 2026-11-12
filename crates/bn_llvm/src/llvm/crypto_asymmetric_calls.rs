@@ -181,7 +181,7 @@ pub(super) fn emit_string_status(
 ) {
     let dest = destination.0;
     let slot = O::reg(format!("cryout{dest}"));
-    text.assign(format!("cryout{dest}"), I::alloca(T::Ptr));
+    text.entry_alloca(format!("cryout{dest}"), T::Ptr);
     text.emit(I::store(T::Ptr, O::null(), slot.clone()));
     args.push((T::Ptr, slot));
     text.assign(format!("cryrc{dest}"), I::call(T::I32, symbol, args));
