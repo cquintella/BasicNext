@@ -1185,17 +1185,111 @@ pub extern "C" fn bn_web_server_close(handle: u64, timeout_ms: i64) -> i32 {
 
 // ---- ServerOptions C ABI -------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_options_create() -> u64 {
+/// The options the eighteen values give, each negative value read as 0.
+/// No bound admits 0 (`ServerOptions::validate`), so a negative value stays
+/// outside the bounds and is reported wherever the options are checked:
+/// `ServerOptions.New` and `Server.Start*WithOptions` (bnweb.md, "Server
+/// options").
+fn stored_server_options(
+    active_connections: i64,
+    backlog: i64,
+    pending_work: i64,
+    worker_count: i64,
+    max_header_bytes: i64,
+    max_header_fields: i64,
+    max_target_bytes: i64,
+    max_body_bytes: i64,
+    tls_handshake_ms: i64,
+    header_read_ms: i64,
+    body_read_ms: i64,
+    idle_keep_alive_ms: i64,
+    connection_total_ms: i64,
+    stop_drain_ms: i64,
+    rate_limit_burst: i64,
+    rate_limit_refill_per_second: i64,
+    rate_limit_key_capacity: i64,
+    trusted_proxy: i32,
+) -> crate::web::ServerOptions {
+    let count = |value: i64| usize::try_from(value).unwrap_or(0);
+    let millis = |value: i64| u64::try_from(value).unwrap_or(0);
+    crate::web::ServerOptions {
+        active_connections: count(active_connections),
+        backlog: count(backlog),
+        pending_work: count(pending_work),
+        worker_count: count(worker_count),
+        max_header_bytes: count(max_header_bytes),
+        max_header_fields: count(max_header_fields),
+        max_target_bytes: count(max_target_bytes),
+        max_body_bytes: count(max_body_bytes),
+        trusted_proxy: trusted_proxy != BN_FALSE,
+        tls_handshake_ms: millis(tls_handshake_ms),
+        header_read_ms: millis(header_read_ms),
+        body_read_ms: millis(body_read_ms),
+        idle_keep_alive_ms: millis(idle_keep_alive_ms),
+        connection_total_ms: millis(connection_total_ms),
+        stop_drain_ms: millis(stop_drain_ms),
+        rate_limit_burst: count(rate_limit_burst),
+        rate_limit_refill_per_second: count(rate_limit_refill_per_second),
+        rate_limit_key_capacity: count(rate_limit_key_capacity),
+    }
+}
+
+/// A live handle for `options`.
+fn server_options_handle(options: crate::web::ServerOptions) -> u64 {
     let handle = alloc_handle();
     let wrapper = table();
     let mut guard = wrapper.lock_table();
-    guard
-        .server_options
-        .insert(handle, crate::web::ServerOptions::default());
+    guard.server_options.insert(handle, options);
     handle
 }
 
+/// `NEW ServerOptions(...)`: stores the values and cannot fail; they are
+/// checked by `ServerOptions.New` and `Server.Start*WithOptions`.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_server_options_store(
+    active_connections: i64,
+    backlog: i64,
+    pending_work: i64,
+    worker_count: i64,
+    max_header_bytes: i64,
+    max_header_fields: i64,
+    max_target_bytes: i64,
+    max_body_bytes: i64,
+    tls_handshake_ms: i64,
+    header_read_ms: i64,
+    body_read_ms: i64,
+    idle_keep_alive_ms: i64,
+    connection_total_ms: i64,
+    stop_drain_ms: i64,
+    rate_limit_burst: i64,
+    rate_limit_refill_per_second: i64,
+    rate_limit_key_capacity: i64,
+    trusted_proxy: i32,
+) -> u64 {
+    server_options_handle(stored_server_options(
+        active_connections,
+        backlog,
+        pending_work,
+        worker_count,
+        max_header_bytes,
+        max_header_fields,
+        max_target_bytes,
+        max_body_bytes,
+        tls_handshake_ms,
+        header_read_ms,
+        body_read_ms,
+        idle_keep_alive_ms,
+        connection_total_ms,
+        stop_drain_ms,
+        rate_limit_burst,
+        rate_limit_refill_per_second,
+        rate_limit_key_capacity,
+        trusted_proxy,
+    ))
+}
+
+/// `ServerOptions.New(...)`: the options when every value is inside the
+/// bounds of the build, otherwise `Web.INVALID_ARGUMENT`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_options_new(
     active_connections: i64,
@@ -1218,76 +1312,7 @@ pub extern "C" fn bn_web_server_options_new(
     trusted_proxy: i32,
     out_handle: *mut u64,
 ) -> i32 {
-    let non_neg = |val: i64| usize::try_from(val).ok();
-    let non_neg_u64 = |val: i64| u64::try_from(val).ok();
-    let Some(options) = (|| {
-        Some(crate::web::ServerOptions {
-            active_connections: non_neg(active_connections)?,
-            backlog: non_neg(backlog)?,
-            pending_work: non_neg(pending_work)?,
-            worker_count: non_neg(worker_count)?,
-            max_header_bytes: non_neg(max_header_bytes)?,
-            max_header_fields: non_neg(max_header_fields)?,
-            max_target_bytes: non_neg(max_target_bytes)?,
-            max_body_bytes: non_neg(max_body_bytes)?,
-            trusted_proxy: trusted_proxy != BN_FALSE,
-            tls_handshake_ms: non_neg_u64(tls_handshake_ms)?,
-            header_read_ms: non_neg_u64(header_read_ms)?,
-            body_read_ms: non_neg_u64(body_read_ms)?,
-            idle_keep_alive_ms: non_neg_u64(idle_keep_alive_ms)?,
-            connection_total_ms: non_neg_u64(connection_total_ms)?,
-            stop_drain_ms: non_neg_u64(stop_drain_ms)?,
-            rate_limit_burst: non_neg(rate_limit_burst)?,
-            rate_limit_refill_per_second: non_neg(rate_limit_refill_per_second)?,
-            rate_limit_key_capacity: non_neg(rate_limit_key_capacity)?,
-        })
-    })() else {
-        return record_failure(
-            "ServerOptions.New",
-            &WebFailure::InvalidArgument(
-                bn_catalog::text("web", "server.options_non_negative").into(),
-            ),
-        );
-    };
-
-    if let Err(err) = options.validate() {
-        return record_failure("ServerOptions.New", &err);
-    }
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.server_options.insert(handle, options);
-    if !out_handle.is_null() {
-        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
-        unsafe { *out_handle = handle };
-    }
-    BN_WEB_OK
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_options_init(
-    handle: u64,
-    active_connections: i64,
-    backlog: i64,
-    pending_work: i64,
-    worker_count: i64,
-    max_header_bytes: i64,
-    max_header_fields: i64,
-    max_target_bytes: i64,
-    max_body_bytes: i64,
-    tls_handshake_ms: i64,
-    header_read_ms: i64,
-    body_read_ms: i64,
-    idle_keep_alive_ms: i64,
-    connection_total_ms: i64,
-    stop_drain_ms: i64,
-    rate_limit_burst: i64,
-    rate_limit_refill_per_second: i64,
-    rate_limit_key_capacity: i64,
-    trusted_proxy: i32,
-) -> i32 {
-    let mut out = 0u64;
-    let res = bn_web_server_options_new(
+    let options = stored_server_options(
         active_connections,
         backlog,
         pending_work,
@@ -1306,16 +1331,16 @@ pub extern "C" fn bn_web_server_options_init(
         rate_limit_refill_per_second,
         rate_limit_key_capacity,
         trusted_proxy,
-        &raw mut out,
     );
-    if res == BN_WEB_OK {
-        let wrapper = table();
-        let mut guard = wrapper.lock_table();
-        if let Some(opts) = guard.server_options.remove(&out) {
-            guard.server_options.insert(handle, opts);
-        }
+    if let Err(err) = options.validate() {
+        return record_failure("ServerOptions.New", &err);
     }
-    res
+    let handle = server_options_handle(options);
+    if !out_handle.is_null() {
+        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
+        unsafe { *out_handle = handle };
+    }
+    BN_WEB_OK
 }
 
 // ---- TLSConfig C ABI -----------------------------------------------------

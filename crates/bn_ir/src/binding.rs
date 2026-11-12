@@ -589,6 +589,13 @@ impl Reader {
             .ok_or_else(|| unknown_word(fields[3], WordCategory::Receiver))?;
         let parameters = parameters(fields[4])?;
         let result = result_convention(fields[5])?;
+        // `NEW` yields no `Error`, so a constructor cannot fail: its only
+        // result is the new object's handle.
+        let constructor =
+            crate::names::classify(&member) == Some(crate::names::EmittedNameKind::Constructor);
+        if constructor && result != ResultConvention::Value(AbiType::Handle) {
+            return Err(unknown_word(fields[5], WordCategory::Result));
+        }
         self.insert_member(
             member,
             MemberBinding::Native(NativeBinding {

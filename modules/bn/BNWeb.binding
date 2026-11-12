@@ -132,7 +132,7 @@ native	Server.StartWithOptions	bn_web_server_start_with_options	self	endpoint,ha
 native	Server.Static	bn_web_server_static	self	string,string	void|error
 native	Server.Stop	bn_web_server_stop	self	i64	void|error
 native	Server.UseSessions	bn_web_server_use_sessions	self	i64,i64	void|error
-native	ServerOptions.CONSTRUCTOR	bn_web_server_options_new	static	i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,bool	handle|error
+native	ServerOptions.CONSTRUCTOR	bn_web_server_options_store	static	i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,bool	handle
 native	ServerOptions.New	bn_web_server_options_new	static	i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,bool	handle|error
 native	SessionStore.Create	bn_web_session_store_create	self	string	string|error
 native	SessionStore.Get	bn_web_session_store_get	self	string	string|error
