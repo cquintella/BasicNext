@@ -14,7 +14,7 @@ use super::{
 
 pub(super) fn write_u64(out: *mut u64, value: u64) {
     if !out.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
         unsafe { *out = value };
     }
 }

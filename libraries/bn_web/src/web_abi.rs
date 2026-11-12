@@ -13,6 +13,15 @@
 //! Provides `bn_web_*` symbols linked when native executables use `BNWeb`.
 //! Handles are thread/task isolated through `bn_core_copy`. Error reports
 //! are recorded for `bn_rt_error_take` via `bn_rt_error_set_report`.
+//!
+//! # Safety contract
+//!
+//! The exports are called from emitted code, never from Rust. Each takes as
+//! a precondition of its C ABI that a string argument is a STRING payload or
+//! null (checked by `string_text`, never guessed), and that a non-null
+//! out-parameter points at a writable slot of its type, which `bnc` reserves
+//! at function entry and initialises before the call. A failed call leaves
+//! the slot as the caller set it.
 
 use std::collections::HashMap;
 use std::ffi::c_char;
@@ -63,7 +72,7 @@ pub(crate) fn c_string(text: &str) -> *mut c_char {
 /// the slot as the caller set it; a null slot allocates nothing.
 pub(crate) fn write_string(out: *mut *mut c_char, text: &str) -> i32 {
     if !out.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
         unsafe { *out = c_string(text) };
     }
     BN_WEB_OK
@@ -1249,7 +1258,7 @@ pub extern "C" fn bn_web_server_options_new(
     let mut guard = wrapper.lock_table();
     guard.server_options.insert(handle, options);
     if !out_handle.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
         unsafe { *out_handle = handle };
     }
     BN_WEB_OK
@@ -1330,7 +1339,7 @@ pub extern "C" fn bn_web_tls_from_pem(
             let mut guard = wrapper.lock_table();
             guard.tls_configs.insert(handle, Arc::new(config));
             if !out_handle.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };
             }
             BN_WEB_OK
@@ -1501,7 +1510,7 @@ pub extern "C" fn bn_web_session_store_new(
             let mut guard = wrapper.lock_table();
             guard.session_stores.insert(handle, store);
             if !out_handle.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };
             }
             BN_WEB_OK
@@ -1663,7 +1672,7 @@ pub extern "C" fn bn_web_acl_check(handle: u64, addr_ptr: *const c_char, out: *m
                 .is_some_and(|acl| acl.check(parsed))
         });
     if !out.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
         unsafe { *out = i32::from(allowed) };
     }
     BN_WEB_OK
@@ -1706,7 +1715,7 @@ pub extern "C" fn bn_web_egress_policy_new(
             let mut guard = wrapper.lock_table();
             guard.egress_policies.insert(handle, policy);
             if !out_handle.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };
             }
             BN_WEB_OK
@@ -1864,7 +1873,7 @@ fn client_request(
             let resp_handle = alloc_handle();
             wrapper.lock_table().responses.insert(resp_handle, response);
             if !out_resp_handle.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_resp_handle = resp_handle };
             }
             BN_WEB_OK
