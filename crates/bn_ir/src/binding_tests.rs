@@ -487,3 +487,21 @@ fn binding_errors_render_from_the_catalog() {
         );
     }
 }
+
+/// A word echoed in a refusal cannot drive the terminal or flood it: control
+/// characters are escaped, and a long word is cut.
+#[test]
+fn binding_errors_echo_a_word_tamed() {
+    let hostile = BindingErrorReason::UnknownWord {
+        word: "\u{1b}[31mRED\u{1b}[0m".to_owned(),
+        category: WordCategory::Type,
+    }
+    .to_string();
+    assert!(!hostile.contains('\u{1b}'), "{hostile:?}");
+    assert!(hostile.contains("\\u{1b}[31mRED"), "{hostile:?}");
+    let long = BindingErrorReason::UnknownRecord {
+        record: "x".repeat(100_000),
+    }
+    .to_string();
+    assert!(long.len() < 1_000, "{} bytes", long.len());
+}

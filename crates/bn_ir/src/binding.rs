@@ -318,6 +318,29 @@ pub struct BindingError {
     pub reason: BindingErrorReason,
 }
 
+/// The most characters of a descriptor word a refusal repeats.
+const MAX_ECHOED_CHARS: usize = 64;
+/// Marks a word cut at `MAX_ECHOED_CHARS`.
+const CUT_MARK: char = '\u{2026}';
+
+/// A word of the descriptor as a refusal repeats it: control characters
+/// escaped, so the text cannot drive a terminal, and cut to
+/// `MAX_ECHOED_CHARS`, so a huge field does not flood the output.
+fn echoed(word: &str) -> String {
+    let mut shown = String::new();
+    for character in word.chars().take(MAX_ECHOED_CHARS) {
+        if character.is_control() {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    if word.chars().nth(MAX_ECHOED_CHARS).is_some() {
+        shown.push(CUT_MARK);
+    }
+    shown
+}
+
 impl fmt::Display for BindingErrorReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let version = BINDING_FORMAT_VERSION;
@@ -335,12 +358,12 @@ impl fmt::Display for BindingErrorReason {
             Self::UnsupportedVersion { found } => bn_catalog::fill(
                 "modules",
                 "binding.error.unsupported_version",
-                &[("found", found), ("version", &version)],
+                &[("found", &echoed(found)), ("version", &version)],
             ),
             Self::UnknownRecord { record } => bn_catalog::fill(
                 "modules",
                 "binding.error.unknown_record",
-                &[("record", record)],
+                &[("record", &echoed(record))],
             ),
             Self::FieldCount {
                 record,
@@ -349,13 +372,17 @@ impl fmt::Display for BindingErrorReason {
             } => bn_catalog::fill(
                 "modules",
                 "binding.error.field_count",
-                &[("record", record), ("expected", expected), ("found", found)],
+                &[
+                    ("record", &echoed(record)),
+                    ("expected", expected),
+                    ("found", found),
+                ],
             ),
             Self::UnknownWord { word, category } => bn_catalog::fill(
                 "modules",
                 "binding.error.unknown_word",
                 &[
-                    ("word", word),
+                    ("word", &echoed(word)),
                     (
                         "category",
                         &bn_catalog::text("modules", category.catalog_key()),
@@ -366,7 +393,7 @@ impl fmt::Display for BindingErrorReason {
                 "modules",
                 "binding.error.invalid_name",
                 &[
-                    ("name", name),
+                    ("name", &echoed(name)),
                     (
                         "category",
                         &bn_catalog::text("modules", category.catalog_key()),
@@ -376,12 +403,12 @@ impl fmt::Display for BindingErrorReason {
             Self::DuplicateMember { name } => bn_catalog::fill(
                 "modules",
                 "binding.error.duplicate_member",
-                &[("name", name)],
+                &[("name", &echoed(name))],
             ),
             Self::DuplicateHandle { name } => bn_catalog::fill(
                 "modules",
                 "binding.error.duplicate_handle",
-                &[("name", name)],
+                &[("name", &echoed(name))],
             ),
             Self::DuplicateArchive => {
                 bn_catalog::text("modules", "binding.error.duplicate_archive").to_owned()
