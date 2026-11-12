@@ -609,7 +609,14 @@ fn lower_graph_unvalidated(
                     .then_some(ir_module_id(loaded.id))
             })
             .collect(),
-        library_bindings: HashMap::new(),
+        library_bindings: graph
+            .modules
+            .iter()
+            .filter_map(|loaded| {
+                let table = loaded.binding.as_ref()?;
+                Some((ir_module_id(loaded.id), std::sync::Arc::clone(table)))
+            })
+            .collect(),
         filesystem_import,
         clock_import,
         random_import,

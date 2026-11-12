@@ -306,10 +306,10 @@ impl fmt::Display for BindingErrorReason {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let version = BINDING_FORMAT_VERSION;
         let text = match self {
-            Self::TooLarge { bytes } => bn_catalog::fill(
+            Self::TooLarge { .. } => bn_catalog::fill(
                 "modules",
                 "binding.error.too_large",
-                &[("bytes", bytes), ("limit", &MAX_BINDING_BYTES)],
+                &[("limit", &MAX_BINDING_BYTES)],
             ),
             Self::MissingVersion => bn_catalog::fill(
                 "modules",
@@ -379,7 +379,12 @@ impl fmt::Display for BindingErrorReason {
 }
 
 impl fmt::Display for BindingError {
+    /// `line N: reason`, or the reason alone for a fault of the whole file
+    /// (line 0).
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            return self.reason.fmt(formatter);
+        }
         let text = bn_catalog::fill(
             "modules",
             "binding.error.line",

@@ -66,6 +66,7 @@ mod schema {
     pub(super) const TARGET_SUPPORT: &[ArgumentSpec] = &[text("target"), text("detail")];
     pub(super) const DETAIL: &[ArgumentSpec] = &[text("detail")];
     pub(super) const PATH: &[ArgumentSpec] = &[text("path")];
+    pub(super) const PATH_DETAIL: &[ArgumentSpec] = &[text("path"), text("detail")];
 }
 
 /// Declares the registry once: the `const DiagId::NAME` handles and the
@@ -114,6 +115,7 @@ diagnostic_registry! {
     INVALID_IR { code: "INVALID_IR", fluent: "invalid-ir", severity: Error, schema: DETAIL },
     IR_LOWERING { code: "IR_LOWERING", fluent: "ir-lowering", severity: Error, schema: DETAIL },
     MODULE_NOT_FOUND { code: "MODULE_NOT_FOUND", fluent: "module-not-found", severity: Error, schema: PATH },
+    BINDING_INVALID { fluent: "binding-invalid", severity: Error, schema: PATH_DETAIL },
     BNC { code: "BNC", fluent: "bnc", severity: Error, schema: DETAIL },
     BNC_ENGINE { code: "BNC_ENGINE", fluent: "bnc-engine", severity: Error, schema: DETAIL },
     DOUBLE_RELEASE { code: "DOUBLE_RELEASE", fluent: "double-release", severity: Error, schema: DETAIL },

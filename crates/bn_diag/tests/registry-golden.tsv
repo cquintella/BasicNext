@@ -4,6 +4,7 @@ ALLOCATION_TOO_LARGE	ALLOCATION_TOO_LARGE	Error	detail:Text
 ASYNC_RETURN_TYPE	ASYNC_RETURN_TYPE	Error	message:Text
 ASYNC_TARGET	ASYNC_TARGET	Error	message:Text
 AWAIT_TIMEOUT	AWAIT_TIMEOUT	Error	message:Text
+BINDING_INVALID	binding-invalid	Error	path:Text,detail:Text
 BNC	bnc	Error	detail:Text
 BNC_ENGINE	bnc-engine	Error	detail:Text
 BUILD_EMISSION_FAILED	BUILD_EMISSION_FAILED	Error	message:Text

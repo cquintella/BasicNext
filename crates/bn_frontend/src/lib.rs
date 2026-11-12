@@ -18,6 +18,7 @@ mod host_spec;
 pub use host_spec::{host_member_names, host_operation_names};
 pub mod keyword_registry;
 pub mod lexer;
+mod module_binding;
 pub mod module_graph;
 pub mod parser;
 pub mod prepare;

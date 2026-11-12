@@ -161,10 +161,15 @@ fn resolve(module: &Module, functions: &HashMap<String, FunctionId>, name: &str)
         && let Ok(module_id) = module_id.parse::<u32>()
         && module.standard_library_of(ModuleId(module_id)).is_some()
     {
+        let binding = module
+            .library_bindings
+            .get(&ModuleId(module_id))
+            .and_then(|table| table.member(member))
+            .cloned();
         return Callee::Library {
             module: ModuleId(module_id),
             member: member.to_owned(),
-            binding: None,
+            binding,
         };
     }
     if let Some(rest) = name.strip_prefix(bn_catalog::text("modules", "callee.host_prefix"))

@@ -90,6 +90,9 @@ pub struct LoadedModule {
     /// export `E` of module `M` (0.5.2 I1) instead of a nested module.
     pub export_selectors: Vec<Option<String>>,
     pub standard_module: Option<StandardModule>,
+    /// The binding descriptor beside a standard library module (DEC-59);
+    /// `None` when the library ships none.
+    pub binding: Option<std::sync::Arc<bn_ir::binding::BindingTable>>,
     /// The import root that resolved this module; `None` for the entry file
     /// and for an unresolved import that fell back to the entry directory.
     pub root: Option<ModuleRoot>,
@@ -376,6 +379,11 @@ impl Loader<'_> {
         })?);
         self.states.insert(path.clone(), State::Loaded(id));
         let standard_module = standard_module(&path);
+        let binding = match standard_module {
+            Some(_) => crate::module_binding::read_descriptor(&path)
+                .map_err(|failure| binding_invalid(&failure, importer))?,
+            None => None,
+        };
         self.modules.push(LoadedModule {
             id,
             path,
@@ -384,6 +392,7 @@ impl Loader<'_> {
             imports,
             export_selectors,
             standard_module,
+            binding,
             root,
         });
         Ok(id)
@@ -926,4 +935,39 @@ fn default_span() -> Span {
         column: 1,
     };
     Span { start, end: start }
+}
+
+/// `BINDING_INVALID` at the import that loaded the library.
+fn binding_invalid(
+    failure: &crate::module_binding::DescriptorFailure,
+    importer: Option<(&SourceFile, Span)>,
+) -> ModuleError {
+    let path = failure.path.display().to_string();
+    let (source, span) = importer.map_or_else(
+        || (SourceFile::new(path.clone(), ""), default_span()),
+        |(source, span)| {
+            (
+                SourceFile::new(source.name.clone(), source.text.clone()),
+                span,
+            )
+        },
+    );
+    ModuleError {
+        source: Box::new(source),
+        diagnostic: Box::new(
+            Diagnostic::structured(
+                crate::diagnostic::DiagId::BINDING_INVALID,
+                vec![
+                    ("path".into(), path.into()),
+                    ("detail".into(), failure.detail.clone().into()),
+                ],
+                vec![crate::diagnostic::Label {
+                    span,
+                    style: crate::diagnostic::LabelStyle::Primary,
+                    text: None,
+                }],
+            )
+            .expect("binding-invalid diagnostic schema is registered"),
+        ),
+    }
 }
