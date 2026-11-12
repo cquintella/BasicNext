@@ -46,7 +46,7 @@ pub enum Callee {
     Library {
         module: ModuleId,
         member: String,
-        /// How the library binds the member, from its descriptor (DEC-59);
+        /// How the library binds the member, from its descriptor;
         /// `None` for a library that ships no descriptor or a member it does
         /// not list.
         binding: Option<crate::binding::MemberBinding>,

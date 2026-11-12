@@ -90,7 +90,7 @@ pub struct LoadedModule {
     /// export `E` of module `M` (0.5.2 I1) instead of a nested module.
     pub export_selectors: Vec<Option<String>>,
     pub standard_module: Option<StandardModule>,
-    /// The binding descriptor beside a standard library module (DEC-59);
+    /// The binding descriptor beside a standard library module;
     /// `None` when the library ships none.
     pub binding: Option<std::sync::Arc<bn_ir::binding::BindingTable>>,
     /// The import root that resolved this module; `None` for the entry file

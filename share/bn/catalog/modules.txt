@@ -30,7 +30,7 @@ ir.callee_unresolved = callee `{name}` names no function or library member
 # The prefix of a HOST capability member: `HOST.<capability>.<member>`.
 callee.host_prefix = HOST.
 
-# Library binding descriptor (bn_ir binding, DEC-59): the reasons a
+# Library binding descriptor (bn_ir binding): the reasons a
 # `<Module>.binding` file is refused, each with its line.
 binding.error.too_large = the descriptor is larger than {limit} bytes
 binding.error.missing_version = the first record must be `binding<TAB>{version}`

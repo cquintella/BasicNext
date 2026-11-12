@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The descriptor reader (DEC-59): every record kind, and every way a
+//! The descriptor reader: every record kind, and every way a
 //! descriptor is refused, with the line of the fault.
 
 use super::{
