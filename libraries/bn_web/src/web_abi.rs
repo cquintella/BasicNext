@@ -20,6 +20,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 use crate::web_error::WebFailure;
+use crate::web_state::CookieOptions;
 
 // SAFETY: the foreign signature matches the C or system function this module calls.
 unsafe extern "C" {
@@ -361,16 +362,14 @@ pub extern "C" fn bn_web_response_set_cookie(
     path: *const c_char,
     max_age_ms: i64,
 ) -> i32 {
-    bn_web_response_set_cookie_with_policy(
+    set_response_cookie(
         handle,
         name,
         val,
         domain,
         path,
         max_age_ms,
-        BN_FALSE,
-        BN_FALSE,
-        std::ptr::null(),
+        Ok(CookieOptions::default()),
     )
 }
 
@@ -386,6 +385,37 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
     http_only: i32,
     same_site: *const c_char,
 ) -> i32 {
+    set_response_cookie(
+        handle,
+        name,
+        val,
+        domain,
+        path,
+        max_age_ms,
+        cookie_policy(secure, http_only, same_site),
+    )
+}
+
+/// The policy a `WithPolicy` export names; a null `same_site` is `Lax`.
+fn cookie_policy(
+    secure: i32,
+    http_only: i32,
+    same_site: *const c_char,
+) -> Result<CookieOptions, WebFailure> {
+    let same_site_str = string_text(same_site).unwrap_or_else(|| "Lax".to_string());
+    CookieOptions::from_policy(secure != BN_FALSE, http_only != BN_FALSE, &same_site_str)
+}
+
+/// `Response.SetCookie` with the default policy or the one its arguments name.
+fn set_response_cookie(
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+    domain: *const c_char,
+    path: *const c_char,
+    max_age_ms: i64,
+    policy: Result<CookieOptions, WebFailure>,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
             "Response.SetCookie",
@@ -394,13 +424,7 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
     };
     let domain_str = string_text(domain).unwrap_or_default();
     let path_str = string_text(path).unwrap_or_default();
-    let same_site_str = string_text(same_site).unwrap_or_else(|| "Lax".to_string());
-
-    let options = match crate::web_state::CookieOptions::from_policy(
-        secure != BN_FALSE,
-        http_only != BN_FALSE,
-        &same_site_str,
-    ) {
+    let options = match policy {
         Ok(opt) => opt,
         Err(err) => {
             return record_failure("Response.SetCookie", &err);
@@ -1337,16 +1361,14 @@ pub extern "C" fn bn_web_cookie_jar_set(
     path: *const c_char,
     max_age_ms: i64,
 ) -> i32 {
-    bn_web_cookie_jar_set_with_policy(
+    set_jar_cookie(
         handle,
         name,
         val,
         domain,
         path,
         max_age_ms,
-        BN_FALSE,
-        BN_FALSE,
-        std::ptr::null(),
+        Ok(CookieOptions::default()),
     )
 }
 
@@ -1362,6 +1384,27 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
     http_only: i32,
     same_site: *const c_char,
 ) -> i32 {
+    set_jar_cookie(
+        handle,
+        name,
+        val,
+        domain,
+        path,
+        max_age_ms,
+        cookie_policy(secure, http_only, same_site),
+    )
+}
+
+/// `CookieJar.Set` with the default policy or the one its arguments name.
+fn set_jar_cookie(
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+    domain: *const c_char,
+    path: *const c_char,
+    max_age_ms: i64,
+    policy: Result<CookieOptions, WebFailure>,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
             "CookieJar.Set",
@@ -1370,13 +1413,7 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
     };
     let domain_str = string_text(domain).unwrap_or_default();
     let path_str = string_text(path).unwrap_or_default();
-    let same_site_str = string_text(same_site).unwrap_or_else(|| "Lax".into());
-
-    let options = match crate::web_state::CookieOptions::from_policy(
-        secure != BN_FALSE,
-        http_only != BN_FALSE,
-        &same_site_str,
-    ) {
+    let options = match policy {
         Ok(opt) => opt,
         Err(err) => return record_failure("CookieJar.Set", &err),
     };
@@ -1835,6 +1872,10 @@ mod client_bodies;
 mod client_transfer;
 #[path = "web_abi/client_values.rs"]
 mod client_values;
+
+#[cfg(test)]
+#[path = "web_abi/cookie_policy_tests.rs"]
+mod cookie_policy_tests;
 
 #[cfg(test)]
 mod string_contract_tests {

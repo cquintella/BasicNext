@@ -82,6 +82,8 @@ mod struct_vector_literals;
 mod web_client_tour;
 #[path = "programs/web_crypto_bytes.rs"]
 mod web_crypto_bytes;
+#[path = "programs/web_default_cookie_policy.rs"]
+mod web_default_cookie_policy;
 #[path = "programs/web_egress_policy_bounds.rs"]
 mod web_egress_policy_bounds;
 #[path = "programs/web_error_fields.rs"]

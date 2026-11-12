@@ -1,0 +1,22 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Response.SetCookie applies the default policy (Secure, HttpOnly,
+// SameSite=Lax): a response that did not arrive over TLS refuses it with
+// INVALID_ARGUMENT, on both backends.
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS INTEGER
+    LET res AS Web.Response = NEW Web.Response()
+    LET cookie AS VOID OR Error = res.SetCookie("sid", "1", "example.com", "/", 60000)
+    IF cookie IS Error THEN
+        PRINT cookie.Code = Web.INVALID_ARGUMENT, cookie.Operation
+    ELSE
+        PRINT "set without the default policy"
+    END IF
+    LET header AS STRING OR Error = res.Header("Set-Cookie")
+    PRINT "header set", header IS STRING
+    RETURN 0
+END FUNCTION
