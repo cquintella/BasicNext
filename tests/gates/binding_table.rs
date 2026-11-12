@@ -93,10 +93,10 @@ impl Rule {
 /// One exported function as written: its name (a macro variable in a
 /// template), its parameter types and its result type (`""` for none).
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Export {
-    name: String,
-    parameters: Vec<String>,
-    result: String,
+pub(crate) struct Export {
+    pub(crate) name: String,
+    pub(crate) parameters: Vec<String>,
+    pub(crate) result: String,
 }
 
 fn squeeze(text: &str) -> String {
@@ -157,7 +157,7 @@ fn parameter_type(parameter: &str) -> String {
 }
 
 /// Every exported function of a source text.
-fn exports(source: &str) -> Vec<Export> {
+pub(crate) fn exports(source: &str) -> Vec<Export> {
     let mut found = Vec::new();
     let mut rest = source;
     while let Some(attribute) = rest.find(EXPORT_ATTRIBUTE) {
@@ -240,7 +240,7 @@ fn broken_rule(export: &Export) -> Option<Rule> {
     }
 }
 
-fn production_sources(directory: &Path, files: &mut Vec<PathBuf>) {
+pub(crate) fn production_sources(directory: &Path, files: &mut Vec<PathBuf>) {
     let mut entries = fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("{}: {error}", directory.display()))
         .map(|entry| entry.expect("directory entry").path())
