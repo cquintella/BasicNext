@@ -92,3 +92,5 @@ mod web_narrowed_handles;
 mod web_refused_connection;
 #[path = "programs/web_static_policy.rs"]
 mod web_static_policy;
+#[path = "programs/web_string_results.rs"]
+mod web_string_results;

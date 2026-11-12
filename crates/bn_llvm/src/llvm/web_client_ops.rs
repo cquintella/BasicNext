@@ -57,15 +57,12 @@ pub(crate) fn lower_bnweb_client_call(
 
         "client_reply_header" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_client_reply_header",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -79,15 +76,7 @@ pub(crate) fn lower_bnweb_client_call(
         "client_reply_header_name" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_client_reply_header_name",
-                vec![h0, i1, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_client_reply_header_name", vec![h0, i1]);
             emit_status_result(
                 text,
                 destination,
@@ -101,15 +90,7 @@ pub(crate) fn lower_bnweb_client_call(
         "client_reply_header_value" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_client_reply_header_value",
-                vec![h0, i1, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_client_reply_header_value", vec![h0, i1]);
             emit_status_result(
                 text,
                 destination,
@@ -123,15 +104,7 @@ pub(crate) fn lower_bnweb_client_call(
         "client_reply_body_text" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_client_reply_body_text",
-                vec![h0, i1, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_client_reply_body_text", vec![h0, i1]);
             emit_status_result(
                 text,
                 destination,
@@ -166,15 +139,12 @@ pub(crate) fn lower_bnweb_client_call(
         "client_reply_body_decoded_text" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_client_reply_body_decoded_text",
-                vec![h0, i1, (T::Ptr, O::reg(&st_reg))],
+                vec![h0, i1],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -208,15 +178,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "client_reply_peer_address" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_client_reply_peer_address",
-                vec![h0, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_client_reply_peer_address", vec![h0]);
             emit_status_result(
                 text,
                 destination,
@@ -290,15 +252,12 @@ pub(crate) fn lower_bnweb_client_call(
 
         "headers_get" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_headers_get",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -350,15 +309,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "query_encode" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_query_encode",
-                vec![h0, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_query_encode", vec![h0]);
             emit_status_result(
                 text,
                 destination,
@@ -414,15 +365,7 @@ pub(crate) fn lower_bnweb_client_call(
 
         "fields_encode" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_fields_encode",
-                vec![h0, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_fields_encode", vec![h0]);
             emit_status_result(
                 text,
                 destination,

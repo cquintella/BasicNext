@@ -57,10 +57,23 @@ pub(crate) fn c_string(text: &str) -> *mut c_char {
     c_string_from_bytes(text.as_bytes())
 }
 
+/// Writes the value of a `STRING OR Error` export through its out-parameter
+/// and returns the success status. A failure returns its status and leaves
+/// the slot as the caller set it; a null slot allocates nothing.
+pub(crate) fn write_string(out: *mut *mut c_char, text: &str) -> i32 {
+    if !out.is_null() {
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { *out = c_string(text) };
+    }
+    BN_WEB_OK
+}
+
 // ---- Error Recording -----------------------------------------------------
 
 pub(crate) const BN_WEB_OK: i32 = 0;
 pub(crate) const BN_WEB_FAILED: i32 = 1;
+/// A boolean crosses the C ABI as `i32`: this value is false, any other is true.
+pub(crate) const BN_FALSE: i32 = 0;
 
 pub(crate) fn record_failure(operation: &str, failure: &WebFailure) -> i32 {
     let mut parts = operation.rsplit('.');
@@ -313,51 +326,29 @@ pub extern "C" fn bn_web_response_set_header(
 pub extern "C" fn bn_web_response_header(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Response.Header",
-                    &WebFailure::InvalidArgument("invalid header name".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Response.Header",
+            &WebFailure::InvalidArgument("invalid header name".into()),
+        );
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(response) = guard.responses.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Response.Header",
-                    &WebFailure::Closed("response closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Response.Header",
+            &WebFailure::Closed("response closed".into()),
+        );
     };
     if let Some(val) = response.header(&name_str) {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_status = BN_WEB_OK };
-        }
-        c_string(val)
+        write_string(out, val)
     } else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Response.Header",
-                    &WebFailure::HeaderNotFound("response header is not present".into()),
-                );
-            };
-        }
-        std::ptr::null_mut()
+        record_failure(
+            "Response.Header",
+            &WebFailure::HeaderNotFound("response header is not present".into()),
+        )
     }
 }
 
@@ -377,8 +368,8 @@ pub extern "C" fn bn_web_response_set_cookie(
         domain,
         path,
         max_age_ms,
-        false,
-        false,
+        BN_FALSE,
+        BN_FALSE,
         std::ptr::null(),
     )
 }
@@ -391,8 +382,8 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
     domain: *const c_char,
     path: *const c_char,
     max_age_ms: i64,
-    secure: bool,
-    http_only: bool,
+    secure: i32,
+    http_only: i32,
     same_site: *const c_char,
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
@@ -405,13 +396,16 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
     let path_str = string_text(path).unwrap_or_default();
     let same_site_str = string_text(same_site).unwrap_or_else(|| "Lax".to_string());
 
-    let options =
-        match crate::web_state::CookieOptions::from_policy(secure, http_only, &same_site_str) {
-            Ok(opt) => opt,
-            Err(err) => {
-                return record_failure("Response.SetCookie", &err);
-            }
-        };
+    let options = match crate::web_state::CookieOptions::from_policy(
+        secure != BN_FALSE,
+        http_only != BN_FALSE,
+        &same_site_str,
+    ) {
+        Ok(opt) => opt,
+        Err(err) => {
+            return record_failure("Response.SetCookie", &err);
+        }
+    };
     let max_age = match crate::web_state::cookie_max_age(max_age_ms.into()) {
         Ok(age) => (!age.is_zero()).then_some(age),
         Err(err) => return record_failure("Response.SetCookie", &err),
@@ -572,51 +566,25 @@ pub extern "C" fn bn_web_request_target(handle: u64) -> *mut c_char {
 pub extern "C" fn bn_web_request_header(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Header",
-                    &WebFailure::InvalidArgument("invalid header name".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Header",
+            &WebFailure::InvalidArgument("invalid header name".into()),
+        );
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Header",
-                    &WebFailure::Closed("request closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Header",
+            &WebFailure::Closed("request closed".into()),
+        );
     };
     match request.header(&name_str) {
-        Ok(vals) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe { *out_status = BN_WEB_OK };
-            }
-            c_string(vals.get(0).unwrap_or(""))
-        }
-        Err(err) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe {
-                    *out_status = record_failure("Request.Header", &err);
-                };
-            }
-            std::ptr::null_mut()
-        }
+        Ok(vals) => write_string(out, vals.get(0).unwrap_or("")),
+        Err(err) => record_failure("Request.Header", &err),
     }
 }
 
@@ -624,48 +592,26 @@ pub extern "C" fn bn_web_request_header(
 pub extern "C" fn bn_web_request_param(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Param",
-                    &WebFailure::InvalidArgument("invalid param name".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Param",
+            &WebFailure::InvalidArgument("invalid param name".into()),
+        );
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Param",
-                    &WebFailure::Closed("request closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Param",
+            &WebFailure::Closed("request closed".into()),
+        );
     };
     if let Some(val) = request.param(&name_str) {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_status = BN_WEB_OK };
-        }
-        c_string(val)
+        write_string(out, val)
     } else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure("Request.Param", &WebFailure::RouteParameterNotFound);
-            };
-        }
-        std::ptr::null_mut()
+        record_failure("Request.Param", &WebFailure::RouteParameterNotFound)
     }
 }
 
@@ -673,86 +619,39 @@ pub extern "C" fn bn_web_request_param(
 pub extern "C" fn bn_web_request_cookie(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Cookie",
-                    &WebFailure::InvalidArgument("invalid cookie name".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Cookie",
+            &WebFailure::InvalidArgument("invalid cookie name".into()),
+        );
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Request.Cookie",
-                    &WebFailure::Closed("request closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Request.Cookie",
+            &WebFailure::Closed("request closed".into()),
+        );
     };
     if let Some(val) = request.cookie(&name_str) {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_status = BN_WEB_OK };
-        }
-        c_string(val)
+        write_string(out, val)
     } else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure("Request.Cookie", &WebFailure::RequestCookieNotFound);
-            };
-        }
-        std::ptr::null_mut()
+        record_failure("Request.Cookie", &WebFailure::RequestCookieNotFound)
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_body(
-    handle: u64,
-    max_bytes: i64,
-    out_status: *mut i32,
-) -> *mut c_char {
+pub extern "C" fn bn_web_request_body(handle: u64, max_bytes: i64, out: *mut *mut c_char) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status =
-                    record_failure("Request.Body", &WebFailure::Closed("request closed".into()));
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure("Request.Body", &WebFailure::Closed("request closed".into()));
     };
     match request.body(i128::from(max_bytes)) {
-        Ok(text) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe { *out_status = BN_WEB_OK };
-            }
-            c_string(text)
-        }
-        Err(err) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe {
-                    *out_status = record_failure("Request.Body", &err);
-                };
-            }
-            std::ptr::null_mut()
-        }
+        Ok(text) => write_string(out, text),
+        Err(err) => record_failure("Request.Body", &err),
     }
 }
 
@@ -1283,7 +1182,7 @@ pub extern "C" fn bn_web_server_options_new(
     rate_limit_burst: i64,
     rate_limit_refill_per_second: i64,
     rate_limit_key_capacity: i64,
-    trusted_proxy: bool,
+    trusted_proxy: i32,
     out_handle: *mut u64,
 ) -> i32 {
     let non_neg = |val: i64| usize::try_from(val).ok();
@@ -1298,7 +1197,7 @@ pub extern "C" fn bn_web_server_options_new(
             max_header_fields: non_neg(max_header_fields)?,
             max_target_bytes: non_neg(max_target_bytes)?,
             max_body_bytes: non_neg(max_body_bytes)?,
-            trusted_proxy,
+            trusted_proxy: trusted_proxy != BN_FALSE,
             tls_handshake_ms: non_neg_u64(tls_handshake_ms)?,
             header_read_ms: non_neg_u64(header_read_ms)?,
             body_read_ms: non_neg_u64(body_read_ms)?,
@@ -1352,7 +1251,7 @@ pub extern "C" fn bn_web_server_options_init(
     rate_limit_burst: i64,
     rate_limit_refill_per_second: i64,
     rate_limit_key_capacity: i64,
-    trusted_proxy: bool,
+    trusted_proxy: i32,
 ) -> i32 {
     let mut out = 0u64;
     let res = bn_web_server_options_new(
@@ -1445,8 +1344,8 @@ pub extern "C" fn bn_web_cookie_jar_set(
         domain,
         path,
         max_age_ms,
-        false,
-        false,
+        BN_FALSE,
+        BN_FALSE,
         std::ptr::null(),
     )
 }
@@ -1459,8 +1358,8 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
     domain: *const c_char,
     path: *const c_char,
     max_age_ms: i64,
-    secure: bool,
-    http_only: bool,
+    secure: i32,
+    http_only: i32,
     same_site: *const c_char,
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
@@ -1473,11 +1372,14 @@ pub extern "C" fn bn_web_cookie_jar_set_with_policy(
     let path_str = string_text(path).unwrap_or_default();
     let same_site_str = string_text(same_site).unwrap_or_else(|| "Lax".into());
 
-    let options =
-        match crate::web_state::CookieOptions::from_policy(secure, http_only, &same_site_str) {
-            Ok(opt) => opt,
-            Err(err) => return record_failure("CookieJar.Set", &err),
-        };
+    let options = match crate::web_state::CookieOptions::from_policy(
+        secure != BN_FALSE,
+        http_only != BN_FALSE,
+        &same_site_str,
+    ) {
+        Ok(opt) => opt,
+        Err(err) => return record_failure("CookieJar.Set", &err),
+    };
     let duration = std::time::Duration::from_millis(u64::try_from(max_age_ms.max(0)).unwrap_or(0));
 
     let wrapper = table();
@@ -1507,50 +1409,28 @@ pub extern "C" fn bn_web_cookie_jar_get(
     name: *const c_char,
     domain: *const c_char,
     path: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let (Some(name_str), Some(domain_str), Some(path_str)) =
         (string_text(name), string_text(domain), string_text(path))
     else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "CookieJar.Get",
-                    &WebFailure::InvalidArgument("invalid argument".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "CookieJar.Get",
+            &WebFailure::InvalidArgument("invalid argument".into()),
+        );
     };
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(jar) = guard.cookie_jars.get_mut(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "CookieJar.Get",
-                    &WebFailure::Closed("cookie jar closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "CookieJar.Get",
+            &WebFailure::Closed("cookie jar closed".into()),
+        );
     };
     if let Some(val) = jar.get(&name_str, &domain_str, &path_str) {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_status = BN_WEB_OK };
-        }
-        c_string(&val)
+        write_string(out, &val)
     } else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure("CookieJar.Get", &WebFailure::CookieNotFound);
-            };
-        }
-        std::ptr::null_mut()
+        record_failure("CookieJar.Get", &WebFailure::CookieNotFound)
     }
 }
 
@@ -1594,51 +1474,25 @@ pub extern "C" fn bn_web_session_store_new(
 pub extern "C" fn bn_web_session_store_create(
     handle: u64,
     val: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(val_str) = string_text(val) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "SessionStore.Create",
-                    &WebFailure::InvalidArgument("invalid val".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "SessionStore.Create",
+            &WebFailure::InvalidArgument("invalid val".into()),
+        );
     };
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(store) = guard.session_stores.get_mut(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "SessionStore.Create",
-                    &WebFailure::Closed("session store closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "SessionStore.Create",
+            &WebFailure::Closed("session store closed".into()),
+        );
     };
     match store.create(&val_str) {
-        Ok(sid) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe { *out_status = BN_WEB_OK };
-            }
-            c_string(&sid)
-        }
-        Err(err) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe {
-                    *out_status = record_failure("SessionStore.Create", &err);
-                };
-            }
-            std::ptr::null_mut()
-        }
+        Ok(sid) => write_string(out, &sid),
+        Err(err) => record_failure("SessionStore.Create", &err),
     }
 }
 
@@ -1646,48 +1500,26 @@ pub extern "C" fn bn_web_session_store_create(
 pub extern "C" fn bn_web_session_store_get(
     handle: u64,
     id: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(id_str) = string_text(id) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "SessionStore.Get",
-                    &WebFailure::InvalidArgument("invalid id".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "SessionStore.Get",
+            &WebFailure::InvalidArgument("invalid id".into()),
+        );
     };
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(store) = guard.session_stores.get_mut(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "SessionStore.Get",
-                    &WebFailure::Closed("session store closed".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "SessionStore.Get",
+            &WebFailure::Closed("session store closed".into()),
+        );
     };
     if let Some(val) = store.get(&id_str) {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_status = BN_WEB_OK };
-        }
-        c_string(&val)
+        write_string(out, &val)
     } else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure("SessionStore.Get", &WebFailure::SessionNotFound);
-            };
-        }
-        std::ptr::null_mut()
+        record_failure("SessionStore.Get", &WebFailure::SessionNotFound)
     }
 }
 
@@ -1709,49 +1541,22 @@ pub extern "C" fn bn_web_scraper_create(html: *const c_char) -> u64 {
 pub extern "C" fn bn_web_scraper_text(
     handle: u64,
     selector: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(sel_str) = string_text(selector) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status = record_failure(
-                    "Scraper.Text",
-                    &WebFailure::InvalidArgument("invalid selector".into()),
-                );
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure(
+            "Scraper.Text",
+            &WebFailure::InvalidArgument("invalid selector".into()),
+        );
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(scraper) = guard.scrapers.get(&handle) else {
-        if !out_status.is_null() {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe {
-                *out_status =
-                    record_failure("Scraper.Text", &WebFailure::Closed("scraper closed".into()));
-            };
-        }
-        return std::ptr::null_mut();
+        return record_failure("Scraper.Text", &WebFailure::Closed("scraper closed".into()));
     };
     match scraper.text(&sel_str) {
-        Ok(text) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe { *out_status = BN_WEB_OK };
-            }
-            c_string(&text)
-        }
-        Err(err) => {
-            if !out_status.is_null() {
-                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-                unsafe {
-                    *out_status = record_failure("Scraper.Text", &err);
-                };
-            }
-            std::ptr::null_mut()
-        }
+        Ok(text) => write_string(out, &text),
+        Err(err) => record_failure("Scraper.Text", &err),
     }
 }
 
@@ -2119,7 +1924,7 @@ mod server_abi_tests {
                 10,
                 10,
                 100,
-                false,
+                BN_FALSE,
                 &raw mut opt_handle,
             ),
             BN_WEB_OK

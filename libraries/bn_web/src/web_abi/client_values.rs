@@ -7,17 +7,10 @@
 
 use super::{
     BN_WEB_FAILED, BN_WEB_OK, WebFailure, alloc_handle, c_char, c_string, record_failure,
-    string_text, table,
+    string_text, table, write_string,
 };
 
 // ---- ClientReply C ABI ---------------------------------------------------
-
-fn write_status(out_status: *mut i32, status: i32) {
-    if !out_status.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-        unsafe { *out_status = status };
-    }
-}
 
 pub(super) fn write_u64(out: *mut u64, value: u64) {
     if !out.is_null() {
@@ -88,33 +81,26 @@ pub extern "C" fn bn_web_client_reply_connect_ms(handle: u64) -> i64 {
 pub extern "C" fn bn_web_client_reply_header(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        write_status(out_status, BN_WEB_FAILED);
-        record_failure(
+        return record_failure(
             "ClientReply.Header",
             &WebFailure::InvalidArgument("invalid_name".into()),
         );
-        return std::ptr::null_mut();
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        record_failure(
+        return record_failure(
             "ClientReply.Header",
             &WebFailure::InvalidArgument("invalid_reply".into()),
         );
-        return std::ptr::null_mut();
     };
     if let Some(val) = reply.header(&name_str) {
-        write_status(out_status, BN_WEB_OK);
-        c_string(val)
+        write_string(out, val)
     } else {
-        write_status(out_status, BN_WEB_FAILED);
-        record_failure("ClientReply.Header", &WebFailure::HeaderNotFound(name_str));
-        std::ptr::null_mut()
+        record_failure("ClientReply.Header", &WebFailure::HeaderNotFound(name_str))
     }
 }
 
@@ -132,28 +118,24 @@ pub extern "C" fn bn_web_client_reply_header_count(handle: u64) -> i64 {
 pub extern "C" fn bn_web_client_reply_header_name(
     handle: u64,
     index: i64,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     let idx = usize::try_from(index).unwrap_or(usize::MAX);
     if let Some(name) = reply.header_name(idx) {
-        write_status(out_status, BN_WEB_OK);
-        c_string(name)
+        write_string(out, name)
     } else {
-        write_status(out_status, BN_WEB_FAILED);
         record_failure(
             "ClientReply.HeaderName",
             &WebFailure::IndexOutOfRange {
                 index: i128::from(index),
                 count: reply.header_count(),
             },
-        );
-        std::ptr::null_mut()
+        )
     }
 }
 
@@ -161,28 +143,24 @@ pub extern "C" fn bn_web_client_reply_header_name(
 pub extern "C" fn bn_web_client_reply_header_value(
     handle: u64,
     index: i64,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     let idx = usize::try_from(index).unwrap_or(usize::MAX);
     if let Some(val) = reply.header_value(idx) {
-        write_status(out_status, BN_WEB_OK);
-        c_string(val)
+        write_string(out, val)
     } else {
-        write_status(out_status, BN_WEB_FAILED);
         record_failure(
             "ClientReply.HeaderValue",
             &WebFailure::IndexOutOfRange {
                 index: i128::from(index),
                 count: reply.header_count(),
             },
-        );
-        std::ptr::null_mut()
+        )
     }
 }
 
@@ -190,27 +168,19 @@ pub extern "C" fn bn_web_client_reply_header_value(
 pub extern "C" fn bn_web_client_reply_body_text(
     handle: u64,
     maximum: i64,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let reply = {
         let guard = wrapper.lock_table();
         let Some(r) = guard.client_replies.get(&handle) else {
-            write_status(out_status, BN_WEB_FAILED);
-            return std::ptr::null_mut();
+            return BN_WEB_FAILED;
         };
         r.clone()
     };
     match reply.body_text(maximum) {
-        Ok(text) => {
-            write_status(out_status, BN_WEB_OK);
-            c_string(&text)
-        }
-        Err(err) => {
-            write_status(out_status, BN_WEB_FAILED);
-            record_failure("ClientReply.BodyText", &err);
-            std::ptr::null_mut()
-        }
+        Ok(text) => write_string(out, &text),
+        Err(err) => record_failure("ClientReply.BodyText", &err),
     }
 }
 
@@ -245,27 +215,19 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
 pub extern "C" fn bn_web_client_reply_body_decoded_text(
     handle: u64,
     maximum: i64,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let reply = {
         let guard = wrapper.lock_table();
         let Some(r) = guard.client_replies.get(&handle) else {
-            write_status(out_status, BN_WEB_FAILED);
-            return std::ptr::null_mut();
+            return BN_WEB_FAILED;
         };
         r.clone()
     };
     match reply.body_decoded_text(maximum) {
-        Ok(text) => {
-            write_status(out_status, BN_WEB_OK);
-            c_string(&text)
-        }
-        Err(err) => {
-            write_status(out_status, BN_WEB_FAILED);
-            record_failure("ClientReply.BodyDecodedText", &err);
-            std::ptr::null_mut()
-        }
+        Ok(text) => write_string(out, &text),
+        Err(err) => record_failure("ClientReply.BodyDecodedText", &err),
     }
 }
 
@@ -297,26 +259,19 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_peer_address(
-    handle: u64,
-    out_status: *mut i32,
-) -> *mut c_char {
+pub extern "C" fn bn_web_client_reply_peer_address(handle: u64, out: *mut *mut c_char) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     if let Some(addr) = reply.peer_address() {
-        write_status(out_status, BN_WEB_OK);
-        c_string(&addr.to_string())
+        write_string(out, &addr.to_string())
     } else {
-        write_status(out_status, BN_WEB_FAILED);
         record_failure(
             "ClientReply.PeerAddress",
             &WebFailure::NotFound("peer_address_not_found".into()),
-        );
-        std::ptr::null_mut()
+        )
     }
 }
 
@@ -393,25 +348,20 @@ pub extern "C" fn bn_web_headers_count(handle: u64) -> i64 {
 pub extern "C" fn bn_web_headers_get(
     handle: u64,
     name: *const c_char,
-    out_status: *mut i32,
-) -> *mut c_char {
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(name_str) = string_text(name) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(headers) = guard.headers.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     if let Some(val) = headers.get(&name_str) {
-        write_status(out_status, BN_WEB_OK);
-        c_string(val)
+        write_string(out, val)
     } else {
-        write_status(out_status, BN_WEB_FAILED);
-        record_failure("Headers.Get", &WebFailure::HeaderNotFound(name_str));
-        std::ptr::null_mut()
+        record_failure("Headers.Get", &WebFailure::HeaderNotFound(name_str))
     }
 }
 
@@ -455,16 +405,14 @@ pub extern "C" fn bn_web_query_add(handle: u64, name: *const c_char, val: *const
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_encode(handle: u64, out_status: *mut i32) -> *mut c_char {
+pub extern "C" fn bn_web_query_encode(handle: u64, out: *mut *mut c_char) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(query) = guard.queries.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     let enc = query.encode();
-    write_status(out_status, BN_WEB_OK);
-    c_string(&enc)
+    write_string(out, &enc)
 }
 
 // ---- Fields C ABI --------------------------------------------------------
@@ -507,16 +455,14 @@ pub extern "C" fn bn_web_fields_add(handle: u64, name: *const c_char, val: *cons
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_encode(handle: u64, out_status: *mut i32) -> *mut c_char {
+pub extern "C" fn bn_web_fields_encode(handle: u64, out: *mut *mut c_char) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(fields) = guard.fields.get(&handle) else {
-        write_status(out_status, BN_WEB_FAILED);
-        return std::ptr::null_mut();
+        return BN_WEB_FAILED;
     };
     let enc = fields.encode();
-    write_status(out_status, BN_WEB_OK);
-    c_string(&enc)
+    write_string(out, &enc)
 }
 
 // ---- Form C ABI ----------------------------------------------------------

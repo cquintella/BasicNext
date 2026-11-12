@@ -39,7 +39,7 @@ pub(crate) fn lower_bnweb_call(
                 for arg in arguments.iter().take(18).skip(1) {
                     args.push(web_int64(text, *arg, analysis));
                 }
-                let b18 = (T::I1, O::reg(format!("v{}", arguments[18].0)));
+                let b18 = bool_arg(text, dest, arguments, 18);
                 args.push(b18);
                 let rc_reg = format!("webrc{dest}");
                 let call = I::call(T::I32, "bn_web_server_options_init", args);
@@ -95,15 +95,12 @@ pub(crate) fn lower_bnweb_call(
 
         "response_header" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_response_header",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -148,8 +145,8 @@ pub(crate) fn lower_bnweb_call(
                     ptr_arg(arguments, 3),
                     ptr_arg(arguments, 4),
                     i5,
-                    bool_arg(arguments, 6),
-                    bool_arg(arguments, 7),
+                    bool_arg(text, dest, arguments, 6),
+                    bool_arg(text, dest, arguments, 7),
                     ptr_arg(arguments, 8),
                 ],
             );
@@ -231,15 +228,12 @@ pub(crate) fn lower_bnweb_call(
 
         "request_header" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_request_header",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -252,15 +246,12 @@ pub(crate) fn lower_bnweb_call(
 
         "request_param" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_request_param",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -273,15 +264,12 @@ pub(crate) fn lower_bnweb_call(
 
         "request_cookie" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_request_cookie",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -295,15 +283,7 @@ pub(crate) fn lower_bnweb_call(
         "request_body" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
             let i1 = web_int64(text, arguments[1], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
-                "bn_web_request_body",
-                vec![h0, i1, (T::Ptr, O::reg(&st_reg))],
-            );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
+            string_or_error_call(text, dest, "bn_web_request_body", vec![h0, i1]);
             emit_status_result(
                 text,
                 destination,
@@ -506,8 +486,8 @@ pub(crate) fn lower_bnweb_call(
                     ptr_arg(arguments, 3),
                     ptr_arg(arguments, 4),
                     i5,
-                    bool_arg(arguments, 6),
-                    bool_arg(arguments, 7),
+                    bool_arg(text, dest, arguments, 6),
+                    bool_arg(text, dest, arguments, 7),
                     ptr_arg(arguments, 8),
                 ],
             );
@@ -517,21 +497,17 @@ pub(crate) fn lower_bnweb_call(
 
         "cookie_jar_get" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_cookie_jar_get",
                 vec![
                     h0,
                     ptr_arg(arguments, 1),
                     ptr_arg(arguments, 2),
                     ptr_arg(arguments, 3),
-                    (T::Ptr, O::reg(&st_reg)),
                 ],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -580,15 +556,12 @@ pub(crate) fn lower_bnweb_call(
 
         "session_store_create" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_session_store_create",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -601,15 +574,12 @@ pub(crate) fn lower_bnweb_call(
 
         "session_store_get" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_session_store_get",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -622,15 +592,12 @@ pub(crate) fn lower_bnweb_call(
 
         "scraper_text" => {
             let h0 = web_handle(text, dest, 0, arguments[0], analysis);
-            let st_reg = format!("weboutst{dest}");
-            text.assign(&st_reg, I::alloca(T::I32));
-            let call = I::call(
-                T::Ptr,
+            string_or_error_call(
+                text,
+                dest,
                 "bn_web_scraper_text",
-                vec![h0, ptr_arg(arguments, 1), (T::Ptr, O::reg(&st_reg))],
+                vec![h0, ptr_arg(arguments, 1)],
             );
-            text.assign(format!("webstr{dest}"), call);
-            text.assign(format!("webrc{dest}"), I::load(T::I32, O::reg(&st_reg)));
             emit_status_result(
                 text,
                 destination,
@@ -722,7 +689,7 @@ pub(crate) fn lower_bnweb_call(
             for arg in arguments.iter().take(17) {
                 args.push(web_int64(text, *arg, analysis));
             }
-            let b17 = (T::I1, O::reg(format!("v{}", arguments[17].0)));
+            let b17 = bool_arg(text, dest, arguments, 17);
             args.push(b17);
             let out_reg = format!("webout{dest}");
             text.assign(&out_reg, I::alloca(T::I64));

@@ -331,9 +331,34 @@ pub(crate) fn ptr_arg(arguments: &[ValueId], idx: usize) -> (T, O) {
     (T::Ptr, O::reg(format!("v{}", arguments[idx].0)))
 }
 
-#[inline]
-pub(crate) fn bool_arg(arguments: &[ValueId], idx: usize) -> (T, O) {
-    (T::I1, O::reg(format!("v{}", arguments[idx].0)))
+/// A `BOOLEAN` argument widened to the `i32` (0 or 1) a library export takes.
+pub(crate) fn bool_arg(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    arguments: &[ValueId],
+    idx: usize,
+) -> (T, O) {
+    let reg_name = format!("webflag{dest}_{idx}");
+    let own = O::reg(format!("v{}", arguments[idx].0));
+    text.assign(&reg_name, I::cast(CastOp::ZExt, T::I1, own, T::I32));
+    (T::I32, O::reg(reg_name))
+}
+
+/// Calls a `STRING OR Error` export: `args` without the out-parameter. The
+/// status lands in `webrc<dest>` and the string in `webstr<dest>`; the slot
+/// starts null, so a failure that leaves it untouched reads null.
+pub(crate) fn string_or_error_call(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    symbol: &str,
+    mut args: Vec<(T, O)>,
+) {
+    let slot = format!("weboutstr{dest}");
+    text.assign(&slot, I::alloca(T::Ptr));
+    text.emit(I::store(T::Ptr, O::null(), O::reg(&slot)));
+    args.push((T::Ptr, O::reg(&slot)));
+    text.assign(format!("webrc{dest}"), I::call(T::I32, symbol, args));
+    text.assign(format!("webstr{dest}"), I::load(T::Ptr, O::reg(&slot)));
 }
 
 /// Helper extracting address and port operands from an Endpoint argument.

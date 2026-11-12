@@ -55,12 +55,12 @@ pub enum AbiType {
     Int64,
     /// `f64`.
     Float64,
-    /// `bool` (one byte, 0 or 1).
+    /// A boolean, crossing as `i32`: 0 is false, any other value true.
     Boolean,
     /// A NUL-terminated UTF-8 string: borrowed as a parameter, owned by the
     /// caller as a result.
     String,
-    /// A byte region: pointer and length.
+    /// A byte region: a pointer followed by its `i64` length.
     Bytes,
     /// A counted handle (`u64`) of one of the library's classes.
     Handle,
@@ -114,7 +114,8 @@ pub enum ResultConvention {
     Value(AbiType),
     /// `VOID OR Error`: an `i32` status, 0 on success.
     VoidOrError,
-    /// `T OR Error`: an `i32` status, and the value through an out-parameter.
+    /// `T OR Error`: an `i32` status, 0 on success, and the value through the
+    /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
 }
 

@@ -150,6 +150,7 @@
     "bn::test/gates::binding_table::binding_table_allow_list_reports_unlisted_and_stale_lines",
     "bn::test/gates::binding_table::binding_table_bn_web_exports_follow_the_convention",
     "bn::test/gates::binding_table::binding_table_bn_stdlib_exports_outside_the_convention_are_listed",
+    "bn::test/programs::web_string_results::string_results_cross_the_c_abi_alike_on_both_backends",
     "bn::test/programs::net_quota::exhausting_socket_quota_fails_client_connect_with_web_limit_on_both_backends",
     "bn::test/programs::net_quota::exhausting_socket_quota_fails_server_start_with_web_limit",
     "bn::test/test_support::inventory_tests::completed_manifest_with_missing_targets_is_rejected",
