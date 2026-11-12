@@ -355,7 +355,7 @@ fn binding_refuses_an_invalid_name() {
             WordCategory::Member,
         ),
         ("native\t.B\tsym\tself\t-\tvoid", ".B", WordCategory::Member),
-        ("body\tA.\t", "A.", WordCategory::Member),
+        ("body\tA.", "A.", WordCategory::Member),
         ("handle\tA.B\tretain\trelease", "A.B", WordCategory::Class),
         (
             "handle\tClient\tretain()\trelease",
