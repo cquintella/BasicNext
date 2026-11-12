@@ -332,7 +332,7 @@ fn violations(directory: &str) -> (Vec<String>, usize) {
             if let Some(rule) = broken_rule(&export) {
                 found.push(format!(
                     "{}\t{}\t{}",
-                    file.display(),
+                    file.to_string_lossy().replace('\\', "/"),
                     export.name,
                     rule.word()
                 ));
