@@ -531,6 +531,7 @@ fn analyze_modules_with_warnings_mode(
             module_constants.clone(),
             bnmath_modules,
             standard_modules,
+            library_capabilities(graph),
             module.id == graph.root,
             module.standard_module.is_some(),
             module.standard_module.is_some(),
@@ -558,6 +559,24 @@ fn analyze_modules_with_warnings_mode(
     Ok(ModuleAnalysis { models, warnings })
 }
 
+/// The `HOST` capabilities each library served by its descriptor writes
+/// through (`uses`), by the module name a program imports. Known before a
+/// module is analyzed, so its import warnings see them.
+fn library_capabilities(graph: &ModuleGraph) -> HashMap<String, Vec<String>> {
+    graph
+        .modules
+        .iter()
+        .filter(|loaded| {
+            loaded.standard_module == Some(crate::module_graph::StandardModule::Library)
+        })
+        .filter_map(|loaded| {
+            let table = loaded.binding.as_ref()?;
+            let name = loaded.path.file_stem()?.to_str()?;
+            Some((name.to_owned(), table.uses.clone()))
+        })
+        .collect()
+}
+
 fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGraph) {
     let find_std = |std| {
         graph
@@ -576,11 +595,6 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
         model
             .counted_library_classes
             .extend(table.handles.keys().map(|class| (loaded.id, class.clone())));
-        if let Some(name) = loaded.path.file_stem().and_then(|name| name.to_str()) {
-            model
-                .library_capabilities
-                .insert(name.to_owned(), table.uses.clone());
-        }
     }
     model.bncrypto_modules = find_std(crate::module_graph::StandardModule::BNCrypto);
     model.bnjson_modules = find_std(crate::module_graph::StandardModule::BNJson);
