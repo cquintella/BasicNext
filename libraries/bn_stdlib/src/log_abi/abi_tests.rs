@@ -423,3 +423,93 @@ fn a_recording_host_receives_the_line_and_a_denied_file_stays_on_its_report() {
     assert_eq!(other.code, bn_abi::BN_OK, "the other report");
     bn_abi::bn_report_clear(&raw mut report);
 }
+
+/// A previous report must not replace this call once `adopt` runs.
+fn seed_old_report(ctx: *const bn_abi::bn_ctx) {
+    let operation = std::ffi::CString::new("old-op").unwrap();
+    let message = std::ffi::CString::new("old-msg").unwrap();
+    let cause = std::ffi::CString::new("old-cause").unwrap();
+    assert_eq!(
+        bn_abi::bn_report_set(
+            ctx,
+            bn_core_log::codes::IO_FAILED,
+            operation.as_ptr(),
+            message.as_ptr(),
+            cause.as_ptr(),
+        ),
+        bn_abi::BN_OK
+    );
+    crate::set_error_report(
+        bn_core_log::codes::CLOSED,
+        "stale-op",
+        "stale-msg",
+        "stale-cause",
+    );
+}
+
+fn adopt_new(ctx: *const bn_abi::bn_ctx) -> (i32, String, String, String) {
+    crate::bn_abi_adopt_report(ctx);
+    crate::take_error_report()
+}
+
+#[test]
+fn an_overlong_format_does_not_adopt_an_older_report() {
+    let ctx = program_ctx();
+    seed_old_report(ctx);
+    let format_text = "x".repeat(bn_abi::MAX_REPORT_TEXT_BYTES + 1);
+    let expected = LogFailure::InvalidFormat(format_text.clone());
+    let label = bn_string("app");
+    let format = bn_string(&format_text);
+    let destination = bn_string("CONSOLE");
+    let mut logger = 0_u64;
+    let status = bn_rt_log_logger_new(ctx, label, format, destination, &raw mut logger);
+    free_bn_string(label);
+    free_bn_string(format);
+    free_bn_string(destination);
+    assert_eq!(status, expected.code());
+    let (code, operation, message, cause) = adopt_new(ctx);
+    assert_eq!(code, expected.code());
+    assert_eq!(operation, bn_core_log::Operation::New.name());
+    assert_eq!(message, expected.message());
+    assert_eq!(cause, expected.cause());
+    assert_ne!(message, "old-msg");
+}
+
+#[test]
+fn a_format_with_an_interior_nul_keeps_its_message() {
+    let ctx = program_ctx();
+    seed_old_report(ctx);
+    let format_text = "JSO\0N";
+    let expected = LogFailure::InvalidFormat(format_text.to_owned());
+    let label = bn_string("app");
+    let format = crate::string::c_string_from_bytes(format_text.as_bytes());
+    let destination = bn_string("CONSOLE");
+    let mut logger = 0_u64;
+    let status = bn_rt_log_logger_new(ctx, label, format, destination, &raw mut logger);
+    free_bn_string(label);
+    free_bn_string(format);
+    free_bn_string(destination);
+    assert_eq!(status, expected.code());
+    let (code, operation, message, cause) = adopt_new(ctx);
+    assert_eq!(code, expected.code());
+    assert_eq!(operation, bn_core_log::Operation::New.name());
+    assert_eq!(message, expected.message());
+    assert!(message.contains('\0'));
+    assert_eq!(cause, expected.cause());
+}
+
+#[test]
+fn a_c_string_stops_at_the_report_bound() {
+    assert_eq!(super::c_string(std::ptr::null()), "");
+    let mut kept = vec![b'G', b'E', b'T', 0];
+    assert_eq!(super::c_string(kept.as_mut_ptr().cast()), "GET");
+    let mut exact = vec![b'Z'; bn_abi::MAX_REPORT_TEXT_BYTES];
+    exact.push(0);
+    assert_eq!(
+        super::c_string(exact.as_mut_ptr().cast()).len(),
+        bn_abi::MAX_REPORT_TEXT_BYTES
+    );
+    let mut raw = vec![b'M'; bn_abi::MAX_REPORT_TEXT_BYTES + 1];
+    raw.push(0);
+    assert_eq!(super::c_string(raw.as_mut_ptr().cast()), "");
+}
