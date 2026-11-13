@@ -10,6 +10,9 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[build-dependencies]
+bn_catalog_build = { path = "../../crates/bn_catalog_build" }
+
 [dependencies]
 bn_catalog = { path = "../../crates/bn_catalog" }
 bn_core_text = { path = "../../crates/bn_core_text" }

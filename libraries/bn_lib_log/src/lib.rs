@@ -220,8 +220,7 @@ fn logger_call(
         }
         Some(Operation::Flush) => logger.flush(sink, integer_argument(arguments, 1, span)?),
         Some(Operation::Close) => logger.close(sink, integer_argument(arguments, 1, span)?),
-        Some(Operation::New) | None => Err(LogFailure::Unavailable(bn_catalog::text(
-            "bnlog",
+        Some(Operation::New) | None => Err(LogFailure::Unavailable(bn_core_log::catalog::text(
             "error.unavailable.cause",
         ))),
     })
@@ -254,7 +253,7 @@ fn record_argument<'a>(
         Some(Value::Record { record }) => Ok(record),
         _ => Err(type_mismatch(
             "STRUCT",
-            bn_catalog::text("bnlog", "context.non_struct"),
+            bn_core_log::catalog::text("context.non_struct"),
             operation,
             span,
         )),

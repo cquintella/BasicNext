@@ -33,7 +33,7 @@ fn failed(operation: &str, failure: &LogFailure) -> i32 {
 }
 
 fn operation(key: &str) -> &'static str {
-    bn_catalog::text("bnlog", key)
+    bn_core_log::catalog::text(key)
 }
 
 /// Where compiled programs write: stdout through libc and files under the

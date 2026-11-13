@@ -3396,3 +3396,10 @@ libraries/bn_web/src/web/static_files.rs	prose	text/css; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/html; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/plain; charset=utf-8
 libraries/bn_stdlib/src/crypto_file.rs	identifier	BNCrypto.EncryptFile
+crates/bn_catalog_build/src/lib.rs	identifier	OUT_DIR
+crates/bn_catalog_build/src/lib.rs	prose	    ({:?}, include_str!({:?})),
+crates/bn_catalog_build/src/lib.rs	prose	    /// `{key}`\\n    pub const {name}: &str = {value:?};
+crates/bn_catalog_build/src/lib.rs	prose	/// Every `(domain, key, value)`, sorted by domain and key.\\npub const ENTRIES: &[(&str, &str, &str)] = &[\\n
+crates/bn_catalog_build/src/lib.rs	prose	/// The entries of the catalog file `{domain}.txt`.\\npub mod {domain} {{
+crates/bn_catalog_build/src/lib.rs	prose	/// `(domain, contents)` of every catalog file.\\npub const FILES: &[(&str, &str)] = &[\\n
+crates/bn_catalog_build/src/lib.rs	prose	{}: a catalog file name is a lower-case identifier

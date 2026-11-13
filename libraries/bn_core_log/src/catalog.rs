@@ -3,24 +3,42 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNLog` contract names and texts, read from `share/bn/catalog/bnlog.txt`
-//! (one `key = value` per line). Code refers to a key; the value lives only
-//! in the data file.
+//! `BNLog` contract names and texts, from this library's own catalog
+//! (`catalog/bnlog.txt`, one `key = value` per line), generated at build
+//! time with the core's generator. Code refers to a key; the value lives
+//! only in the data file.
 
-/// The value of `key`. A missing key is a defect of this crate, caught by
-/// `every_used_key_is_in_the_data_file`.
-pub(crate) fn text(key: &str) -> &'static str {
-    bn_catalog::text("bnlog", key)
+/// The generated constants (one per entry) and entry table.
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
+}
+
+/// The domain of this catalog.
+const DOMAIN: &str = "bnlog";
+
+/// The value of `key`.
+///
+/// # Panics
+///
+/// When the catalog has no such entry: a defect of the caller, caught by
+/// `every_used_key_is_in_the_data_file` and `tests/gates/catalog_keys.rs`.
+#[must_use]
+pub fn text(key: &str) -> &'static str {
+    let index = generated::ENTRIES
+        .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(DOMAIN, key)))
+        .unwrap_or_else(|_| panic!("{DOMAIN}:{key}"));
+    generated::ENTRIES[index].2
 }
 
 /// The text of `key` with each `{name}` replaced by its value.
-pub(crate) fn fill(key: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
-    bn_catalog::fill("bnlog", key, values)
+#[must_use]
+pub fn fill(key: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
+    bn_catalog::format(text(key), values)
 }
 
 /// The whitespace-separated words of `key`.
-pub(crate) fn words(key: &str) -> impl Iterator<Item = &'static str> {
-    bn_catalog::words("bnlog", key)
+pub fn words(key: &str) -> impl Iterator<Item = &'static str> {
+    text(key).split_whitespace()
 }
 
 /// Every key the crate reads; `catalog_keys_match_the_data_file` checks the
@@ -90,9 +108,9 @@ mod tests {
     fn catalog_keys_match_the_data_file() {
         let mut expected = KEYS.to_vec();
         expected.sort_unstable();
-        let source = bn_catalog::FILES
+        let source = super::generated::FILES
             .iter()
-            .find(|(domain, _)| *domain == "bnlog")
+            .find(|(domain, _)| *domain == super::DOMAIN)
             .map(|(_, contents)| *contents)
             .unwrap_or_default();
         let mut found: Vec<&str> = bn_catalog::parse(source)

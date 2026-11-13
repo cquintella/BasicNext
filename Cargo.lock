@@ -264,6 +264,7 @@ name = "bn_core_log"
 version = "0.6.14"
 dependencies = [
  "bn_catalog",
+ "bn_catalog_build",
  "bn_core_text",
  "bn_host_env",
  "bn_types",

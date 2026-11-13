@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-mod catalog;
+pub mod catalog;
 pub mod codes;
 pub mod error;
 pub use error::LogFailure;
