@@ -611,7 +611,7 @@ pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     }
     *current_mut() = next;
     // The slot exists before user code. `allows` still reads the live policy.
-    let _ = crate::abi_host::bn_abi_program_context();
+    let _ = crate::host_abi::bn_abi_program_context();
     POLICY_OK
 }
 

@@ -12,7 +12,7 @@
 mod host;
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char};
+use std::ffi::c_char;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -24,21 +24,35 @@ use bn_core_log::{
 
 pub(crate) const BN_LOG_OK: i32 = 0;
 
-fn report_text(text: &str) -> std::ffi::CString {
-    std::ffi::CString::new(text).unwrap_or_default()
+/// Drops the previous call's report. A `bn_report_set` that writes nothing
+/// then leaves code `0`, so adopt does not copy that older failure.
+fn begin_call(ctx: *const bn_ctx) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` is non-null. The caller keeps its report alive for this call.
+    let report = unsafe { (*ctx).report };
+    bn_abi::bn_report_clear(report);
+}
+
+fn report_text(text: &str) -> Option<std::ffi::CString> {
+    std::ffi::CString::new(text).ok()
 }
 
 fn failed(ctx: *const bn_ctx, operation: &str, failure: &LogFailure) -> i32 {
-    let operation_text = report_text(operation);
-    let message = report_text(&failure.message());
-    let cause = report_text(&failure.cause());
-    let _status = bn_abi::bn_report_set(
-        ctx,
-        failure.code(),
-        operation_text.as_ptr(),
-        message.as_ptr(),
-        cause.as_ptr(),
-    );
+    if let (Some(operation_text), Some(message), Some(cause)) = (
+        report_text(operation),
+        report_text(&failure.message()),
+        report_text(&failure.cause()),
+    ) {
+        let _status = bn_abi::bn_report_set(
+            ctx,
+            failure.code(),
+            operation_text.as_ptr(),
+            message.as_ptr(),
+            cause.as_ptr(),
+        );
+    }
     crate::set_error_report(
         failure.code(),
         operation,
@@ -103,15 +117,30 @@ fn with_logger(
     result.map_or_else(|failure| failed(ctx, operation, &failure), |()| BN_LOG_OK)
 }
 
-/// A NUL-terminated C string; a null pointer reads as `""`.
+/// A NUL-terminated C string; a null pointer or a text with no terminator
+/// inside the report bound reads as `""`.
 fn c_string(pointer: *const c_char) -> String {
     if pointer.is_null() {
         return String::new();
     }
-    // SAFETY: the caller passes a CString pointer that stays alive for this read.
-    unsafe { CStr::from_ptr(pointer) }
-        .to_string_lossy()
-        .into_owned()
+    let bytes = pointer.cast::<u8>();
+    let mut owned = Vec::new();
+    for index in 0..=bn_abi::MAX_REPORT_TEXT_BYTES {
+        let byte = read_c_byte(bytes, index);
+        if byte == 0 {
+            return String::from_utf8_lossy(&owned).into_owned();
+        }
+        owned.push(byte);
+    }
+    String::new()
+}
+
+/// One byte at `index`. `index` is at most `MAX_REPORT_TEXT_BYTES`.
+fn read_c_byte(bytes: *const u8, index: usize) -> u8 {
+    // SAFETY: the caller passes a non-null string and an index inside the bound.
+    let at = unsafe { bytes.add(index) };
+    // SAFETY: one byte at that index. The scan does not read any further.
+    unsafe { at.read() }
 }
 
 /// Header pairs from `name\nvalue\n` lines. A trailing name without a value is dropped.
@@ -191,6 +220,7 @@ pub extern "C" fn bn_rt_log_logger_new(
     destination: *const c_char,
     out: *mut u64,
 ) -> i32 {
+    begin_call(ctx);
     let op = Operation::New.name();
     if out.is_null() {
         return failed(ctx, op, &LogFailure::InvalidHandle);
@@ -234,6 +264,7 @@ pub extern "C" fn bn_rt_log_logger_write(
     detail: *const c_char,
     code: i64,
 ) -> i32 {
+    begin_call(ctx);
     let Some(level) = Level::from_i64(level) else {
         return failed(
             ctx,
@@ -319,6 +350,7 @@ pub extern "C" fn bn_rt_log_logger_access(
     referrer: *const c_char,
     agent: *const c_char,
 ) -> i32 {
+    begin_call(ctx);
     let request = apache_fields(
         remote, method, path, protocol, status, bytes, referrer, agent,
     );
@@ -345,6 +377,7 @@ pub extern "C" fn bn_rt_log_client_access(
     duration_ms: i64,
     headers: *const c_char,
 ) -> i32 {
+    begin_call(ctx);
     let headers = header_pairs(&c_string(headers));
     let header_refs: Vec<(&str, &str)> = headers
         .iter()
@@ -371,6 +404,7 @@ pub extern "C" fn bn_rt_log_client_access(
 /// `Logger.SetLevel`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_set_level(ctx: *const bn_ctx, handle: u64, minimum: i64) -> i32 {
+    begin_call(ctx);
     with_logger(ctx, handle, Operation::SetLevel.name(), |logger| {
         logger.set_level(i128::from(minimum))
     })
@@ -388,6 +422,7 @@ pub extern "C" fn bn_rt_log_logger_set_defaults(
     detail: *const c_char,
     code: i64,
 ) -> i32 {
+    begin_call(ctx);
     let defaults = event_fields(service, request_id, route, user, detail, code);
     with_logger(ctx, handle, Operation::SetDefaults.name(), |logger| {
         logger.set_event_defaults(defaults)
@@ -409,6 +444,7 @@ pub extern "C" fn bn_rt_log_logger_set_access_defaults(
     referrer: *const c_char,
     agent: *const c_char,
 ) -> i32 {
+    begin_call(ctx);
     let defaults = apache_fields(
         remote, method, path, protocol, status, bytes, referrer, agent,
     );
@@ -420,6 +456,7 @@ pub extern "C" fn bn_rt_log_logger_set_access_defaults(
 /// `Logger.Flush`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
+    begin_call(ctx);
     let operation = Operation::Flush.name();
     let sink = match require_sink(ctx, operation) {
         Ok(sink) => sink,
@@ -433,6 +470,7 @@ pub extern "C" fn bn_rt_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeou
 /// `Logger.Close`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
+    begin_call(ctx);
     let operation = Operation::Close.name();
     let sink = match require_sink(ctx, operation) {
         Ok(sink) => sink,
@@ -447,6 +485,7 @@ pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeou
 /// the error case of `Logger OR Error`, which holds no logger.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i32 {
+    begin_call(ctx);
     if handle == 0 {
         return BN_LOG_OK;
     }
@@ -468,6 +507,7 @@ pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i3
 /// received). Handle 0 holds no logger.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_delete(ctx: *const bn_ctx, handle: u64) -> i32 {
+    begin_call(ctx);
     if handle == 0 {
         return BN_LOG_OK;
     }
