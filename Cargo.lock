@@ -186,6 +186,13 @@ dependencies = [
 [[package]]
 name = "bn_catalog"
 version = "0.6.14"
+dependencies = [
+ "bn_catalog_build",
+]
+
+[[package]]
+name = "bn_catalog_build"
+version = "0.6.14"
 
 [[package]]
 name = "bn_cli"

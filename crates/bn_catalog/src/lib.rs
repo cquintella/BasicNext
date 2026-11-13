@@ -14,11 +14,9 @@
 
 #![expect(clippy::panic, clippy::string_slice, reason = "DEC-55 tier 3")]
 
-mod entry_format;
-
 use std::fmt::Display;
 
-pub use entry_format::{const_name, escape};
+pub use bn_catalog_build::{const_name, escape};
 
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
@@ -31,7 +29,7 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// embedded file, so this only fails on text that did not come from it.
 #[must_use]
 pub fn parse(contents: &str) -> Vec<(&str, String)> {
-    entry_format::parse(contents).unwrap_or_else(|error| panic!("{error}"))
+    bn_catalog_build::parse(contents).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The text of `key` in `domain`.

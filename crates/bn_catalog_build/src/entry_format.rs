@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The catalog file format, shared by the build script (which generates one
+//! The catalog file format, shared by every catalog build (which generates one
 //! constant per entry), the crate (which looks entries up by key) and the
 //! migration tool (`scripts/catalog-migrate`, which writes entries).
 //!
@@ -18,7 +18,7 @@
 /// # Errors
 ///
 /// A line without ` = `, or a value with an unknown escape, names the line.
-pub(crate) fn parse(contents: &str) -> Result<Vec<(&str, String)>, String> {
+pub fn parse(contents: &str) -> Result<Vec<(&str, String)>, String> {
     let mut entries = Vec::new();
     for line in contents.lines() {
         let line = line.trim_end();

@@ -7,6 +7,12 @@ description = "Basic Next text catalog: user-visible texts and contract names, r
 license.workspace = true
 publish = false
 
+[dependencies]
+bn_catalog_build = { path = "../bn_catalog_build" }
+
+[build-dependencies]
+bn_catalog_build = { path = "../bn_catalog_build" }
+
 [lib]
 path = "src/lib.rs"
 
