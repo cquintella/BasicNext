@@ -116,7 +116,7 @@ fn abi_c_library() -> Box<dyn bn_interp::provider::Provider> {
     };
     match bn_interp::native_provider::NativeProvider::load(
         bn_stdlib::abi_c_library_name(),
-        "BNAbiC.binding",
+        bn_stdlib::abi_c_binding_path(),
         &table,
         bn_stdlib::abi_c_thunk,
         bn_stdlib::struct_layout,
@@ -136,9 +136,10 @@ impl bn_interp::provider::Provider for ProbeUnloaded {
         _arguments: Vec<bn_value::Value>,
         span: bn_source::Span,
     ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+        let name = bn_stdlib::abi_c_library_name();
         Err(bn_interp::runtime_error(
             bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
-            format!("{} provider unavailable", bn_stdlib::abi_c_library_name()),
+            bn_catalog::fill("modules", "msg.provider_unavailable", &[("name", &name)]),
             span,
         ))
     }
@@ -154,9 +155,10 @@ impl bn_interp::provider::Provider for Unloaded {
         _arguments: Vec<bn_value::Value>,
         span: bn_source::Span,
     ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+        let name = bn_stdlib::log_library_name();
         Err(bn_interp::runtime_error(
             bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
-            format!("{} provider unavailable", bn_stdlib::log_library_name()),
+            bn_catalog::fill("modules", "msg.provider_unavailable", &[("name", &name)]),
             span,
         ))
     }

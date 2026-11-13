@@ -29,6 +29,10 @@ pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
 /// The fields of one generated C struct, in declaration order.
 pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
 
+fn library_call() -> &'static str {
+    bn_catalog::text("modules", "op.library_call")
+}
+
 /// One library served through thunks.
 #[derive(Debug)]
 pub struct NativeProvider {
@@ -321,14 +325,14 @@ fn int_argument(value: &Value) -> Result<Argument, Diagnostic> {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
     let Ok(narrow) = i64::try_from(*number) else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
@@ -340,7 +344,7 @@ fn string_argument(value: &Value, marshalled: &mut Marshalled) -> Result<Argumen
         return Err(crate::type_mismatch(
             "STRING",
             "non-string",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
@@ -361,7 +365,7 @@ fn handle_argument(value: &Value) -> Result<Argument, Diagnostic> {
         return Err(crate::type_mismatch(
             "handle",
             "non-handle",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
@@ -378,15 +382,15 @@ fn struct_argument(
         return Err(crate::type_mismatch(
             name,
             "non-struct",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
     let Some(layout) = fields(name) else {
         return Err(crate::type_mismatch(
             name,
-            "unknown struct",
-            "library call",
+            bn_catalog::text("modules", "msg.unknown_struct"),
+            library_call(),
             call_span(),
         ));
     };
@@ -394,7 +398,7 @@ fn struct_argument(
         return Err(crate::type_mismatch(
             layout.len(),
             record.len(),
-            "library call",
+            library_call(),
             call_span(),
         ));
     }
@@ -407,7 +411,7 @@ fn struct_argument(
         return Err(crate::type_mismatch(
             name,
             "struct",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
@@ -436,7 +440,7 @@ fn string_word(field: &Value, marshalled: &mut Marshalled) -> Result<u64, Diagno
         return Err(crate::type_mismatch(
             "STRING",
             "non-string",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
@@ -452,7 +456,7 @@ fn string_word(field: &Value, marshalled: &mut Marshalled) -> Result<u64, Diagno
     u64::try_from(pointer as usize).map_err(|_| {
         crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
-            "library call",
+            library_call(),
             call_span(),
         )
     })
@@ -463,14 +467,14 @@ fn int_word(field: &Value) -> Result<u64, Diagnostic> {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
-            "library call",
+            library_call(),
             call_span(),
         ));
     };
     let narrow = i64::try_from(*number).map_err(|_| {
         crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
-            "library call",
+            library_call(),
             call_span(),
         )
     })?;

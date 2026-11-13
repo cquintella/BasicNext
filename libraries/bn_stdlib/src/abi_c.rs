@@ -19,7 +19,13 @@ const BINDING: &str = include_str!("../fixtures/abi_c.binding");
 /// The module name a program imports.
 #[must_use]
 pub fn abi_c_library_name() -> &'static str {
-    "BNAbiC"
+    bn_catalog::text("modules", "module.abi_c")
+}
+
+/// The descriptor path a host reports when the probe thunk does not match.
+#[must_use]
+pub fn abi_c_binding_path() -> &'static str {
+    bn_catalog::text("modules", "binding.abi_c")
 }
 
 /// The descriptor the probe provider loads.

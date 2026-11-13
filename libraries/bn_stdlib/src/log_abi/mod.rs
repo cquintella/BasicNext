@@ -630,7 +630,7 @@ fn header_blob(headers: &[(&str, &str)]) -> String {
 /// The library name a host registers. The core does not spell it.
 #[must_use]
 pub fn log_library_name() -> &'static str {
-    "BNLog"
+    bn_catalog::text("modules", "module.log")
 }
 
 /// The descriptor path a host reports when a thunk does not match.

@@ -2576,11 +2576,6 @@ libraries/bn_lib_json/src/lib.rs	prose	non-FLOAT value
 libraries/bn_lib_json/src/lib.rs	prose	non-INTEGER value
 libraries/bn_lib_json/src/lib.rs	prose	non-STRING value
 libraries/bn_lib_json/src/lib.rs	prose	out-of-range value
-libraries/bn_lib_log/src/lib.rs	identifier	BNLog
-libraries/bn_lib_log/src/lib.rs	identifier	BNLog.Logger
-libraries/bn_lib_log/src/lib.rs	prose	BNLog.Logger is invalid
-libraries/bn_lib_log/src/lib.rs	prose	non-BNLog.Logger value
-libraries/bn_lib_log/src/lib.rs	prose	non-STRING value
 libraries/bn_lib_math/src/lib.rs	identifier	BNMath
 libraries/bn_lib_math/src/lib.rs	identifier	BNMath.VAL
 libraries/bn_lib_math/src/lib.rs	prose	BNMath function
@@ -2625,8 +2620,6 @@ libraries/bn_lib_sqlite/src/lib.rs	prose	non-STRING SQL query
 libraries/bn_lib_sqlite/src/lib.rs	prose	non-STRING SQL query
 libraries/bn_lib_sqlite/src/lib.rs	prose	SQL statement contains interior NUL byte
 libraries/bn_lib_sqlite/src/lib.rs	prose	SQL statement contains interior NUL byte
-libraries/bn_lib_web/src/access_log.rs	prose	BNLog provider unavailable
-libraries/bn_lib_web/src/access_log.rs	prose	BNLog provider unavailable
 libraries/bn_lib_web/src/lib.rs	identifier	BNLog.Logger
 libraries/bn_lib_web/src/lib.rs	identifier	BNLog.Logger
 libraries/bn_lib_web/src/lib.rs	identifier	BNWeb
