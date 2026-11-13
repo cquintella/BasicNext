@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Calls to `BNCrypto` members. `Bytes` and keys travel as `bn_rt` table
-// indices (`i64`), as BNLog resources do.
+// indices (`i64`), as other counted library handles do.
 #![allow(clippy::wildcard_imports)]
 #[path = "crypto_aead_calls.rs"]
 mod crypto_aead_calls;

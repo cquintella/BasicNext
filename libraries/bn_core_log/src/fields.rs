@@ -39,7 +39,7 @@ pub(crate) fn check_values(fields: &FieldMap) -> Result<(), LogFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bn_types::error_codes::log;
+    use crate::codes as log;
 
     #[test]
     fn a_value_past_the_bound_is_refused() {

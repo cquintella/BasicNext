@@ -43,7 +43,7 @@ pub trait CoreContext {
     ) -> Result<Value, Diagnostic>;
 
     /// Calls another library through the same contract a BN program uses
-    /// (`BNLog` `Logger.Log` from `BNWeb`'s access log).
+    /// (one library writing through another's logger).
     ///
     /// # Errors
     ///
@@ -75,8 +75,8 @@ pub trait CoreContext {
     /// Propagates the heap's allocation diagnostic.
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic>;
 
-    /// `NEW <class>()` on another library (`BNWeb` creating `BNLog` `Fields`
-    /// for its access log). `None` = no such provider or class.
+    /// `NEW <class>()` on another library (one library creating a value of
+    /// another for its own work). `None` = no such provider or class.
     fn library_allocate(
         &mut self,
         library: &'static str,
@@ -101,6 +101,15 @@ pub trait CoreContext {
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.
+/// The two hooks of a descriptor `handle` record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandleHook {
+    /// One more binding holds the handle.
+    Retain,
+    /// One binding fewer holds it; the last release destroys it.
+    Release,
+}
+
 pub trait Provider: Send {
     /// Serves `member` — the callee with its `#<module>.` prefix removed
     /// (`MEAN`, `DataFrame.RowCount`) — for this provider's module.
@@ -138,7 +147,7 @@ pub trait Provider: Send {
     }
 
     /// One more binding holds a handle this library owns (a copy of a counted
-    /// handle, `BNLog.Logger`). `None` = not this provider's value.
+    /// handle). `None` = not this provider's value.
     ///
     /// # Errors
     ///
@@ -147,11 +156,12 @@ pub trait Provider: Send {
         None
     }
 
-    /// Runs the counted-handle hook `symbol` (a `handle` record of this
-    /// library's binding descriptor) on the library handle `id`.
+    /// Runs `hook` on the library handle `id`: the hook a `handle` record of
+    /// this library's binding descriptor names `symbol`. A library may count
+    /// by the symbol (the native function itself) or by the hook.
     /// `Some(false)` = this library no longer holds `id`; `None` = this
-    /// library serves no hook `symbol`.
-    fn handle_hook(&mut self, _symbol: &str, _id: u64) -> Option<bool> {
+    /// library serves no such hook.
+    fn handle_hook(&mut self, _hook: HandleHook, _symbol: &str, _id: u64) -> Option<bool> {
         None
     }
 

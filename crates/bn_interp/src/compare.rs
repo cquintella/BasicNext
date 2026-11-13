@@ -141,9 +141,6 @@ fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) ->
         Value::DataFrame(_) => {
             test == "DataFrame" || (test.ends_with(".DataFrame") && !test.starts_with('#'))
         }
-        Value::LogFields(_) => test == "BNLog.Fields" || test == "Fields",
-        Value::LogEntry(_) => test == "BNLog.Entry" || test == "Entry",
-        Value::LogLogger(_) => test == "BNLog.Logger" || test == "Logger",
         Value::Json(_) => test == "BNJson.Json" || test == "Json",
         Value::CryptoBytes(_) => {
             test == bn_catalog::text("modules", "type.crypto_bytes")
@@ -258,24 +255,6 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
                 || (name.starts_with("Net.")
                     && record.type_name().as_ref() == format!("HOST.{name}"))
         }
-        (
-            Value::LogFields(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Fields" || name == "Fields" || name.ends_with(".Fields"),
-        (
-            Value::LogEntry(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Entry" || name == "Entry" || name.ends_with(".Entry"),
-        (
-            Value::LogLogger(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Logger" || name == "Logger" || name.ends_with(".Logger"),
         (
             Value::Json(_),
             Type::Named(name)

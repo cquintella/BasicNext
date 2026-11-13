@@ -25,6 +25,10 @@ use crate::{
     },
 };
 
+/// The archive a library descriptor names when its native code is in the
+/// standard library archive (`archive bn_stdlib`).
+const STDLIB_ARCHIVE: &str = "bn_stdlib";
+
 fn uses_bn_stdlib(llvm: &str) -> bool {
     [
         "@bn_rt_crypto_",
@@ -33,7 +37,6 @@ fn uses_bn_stdlib(llvm: &str) -> bool {
         "@bn_rt_json_",
         "@bn_rt_dataframe_",
         "@bn_rt_dispatch_",
-        "@bn_rt_log_",
         "@bn_rt_math_",
         "@bn_web_",
     ]
@@ -196,6 +199,7 @@ pub(crate) fn product_path(options: &Options) -> Option<std::path::PathBuf> {
 #[allow(clippy::too_many_lines)] // External tool command construction stays auditable here.
 pub(crate) fn emit_build_output(
     llvm: String,
+    library_archives: &std::collections::BTreeSet<String>,
     options: &Options,
     build_options: BuildOptions,
     process_log: &mut ProcessLog,
@@ -277,8 +281,10 @@ pub(crate) fn emit_build_output(
             };
             static_libs.push(bn_web.display().to_string());
         }
-        if llvm.contains("@bn_rt_") || uses_bn_stdlib(&llvm) {
-            let runtime_archive = if uses_bn_stdlib(&llvm) {
+        // A library served by its descriptor names its archive (`archive`).
+        let stdlib = uses_bn_stdlib(&llvm) || library_archives.contains(STDLIB_ARCHIVE);
+        if llvm.contains("@bn_rt_") || stdlib {
+            let runtime_archive = if stdlib {
                 configured_bn_stdlib_lib()
             } else {
                 configured_bn_rt_lib()

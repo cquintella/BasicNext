@@ -10,12 +10,7 @@
 
 use super::*;
 
-/// The two hooks of a descriptor `handle` record.
-#[derive(Clone, Copy)]
-pub(crate) enum HandleHook {
-    Retain,
-    Release,
-}
+pub(crate) use crate::provider::HandleHook;
 
 impl Executor<'_, '_> {
     /// Runs `hook` on the library handle `id` of class `kind` of library
@@ -53,7 +48,7 @@ impl Executor<'_, '_> {
             HandleHook::Release => binding.release.as_str(),
         };
         let library = self.libraries.get_mut(provider).ok_or_else(unbound)?;
-        match library.handle_hook(symbol, id) {
+        match library.handle_hook(hook, symbol, id) {
             Some(true) => Ok(()),
             Some(false) => Err(runtime_error(
                 match hook {

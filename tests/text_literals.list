@@ -1258,12 +1258,6 @@ crates/bn_interp/src/compare.rs	identifier	BNDispatch.Ticket
 crates/bn_interp/src/compare.rs	identifier	BNDispatch.Ticket
 crates/bn_interp/src/compare.rs	identifier	BNJson.Json
 crates/bn_interp/src/compare.rs	identifier	BNJson.Json
-crates/bn_interp/src/compare.rs	identifier	BNLog.Entry
-crates/bn_interp/src/compare.rs	identifier	BNLog.Entry
-crates/bn_interp/src/compare.rs	identifier	BNLog.Fields
-crates/bn_interp/src/compare.rs	identifier	BNLog.Fields
-crates/bn_interp/src/compare.rs	identifier	BNLog.Logger
-crates/bn_interp/src/compare.rs	identifier	BNLog.Logger
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
@@ -1438,9 +1432,6 @@ crates/bn_interp/src/numeric.rs	prose	ordered comparison operator
 crates/bn_interp/src/render.rs	identifier	BNCrypto.Bytes
 crates/bn_interp/src/render.rs	identifier	BNDispatch.Queue
 crates/bn_interp/src/render.rs	identifier	BNJson.Json
-crates/bn_interp/src/render.rs	identifier	BNLog.Entry
-crates/bn_interp/src/render.rs	identifier	BNLog.Fields
-crates/bn_interp/src/render.rs	identifier	BNLog.Logger
 crates/bn_interp/src/render.rs	identifier	HOST.Args
 crates/bn_interp/src/render.rs	identifier	HOST.Console
 crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPListener
@@ -1977,14 +1968,6 @@ crates/bn_lsp/src/lib.rs	prose	invalid initialize params: {error}
 crates/bn_lsp/src/lib.rs	prose	invalid open document URI: {error}
 crates/bn_lsp/src/lib.rs	prose	invalid reference params: {error}
 crates/bn_lsp/src/lib.rs	prose	method not implemented
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNCrypto
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNData
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNDispatch
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNJson
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNLog
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNMath
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNSqlite
-crates/bn_lsp/src/lsp/completion.rs	identifier	BNWeb
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
@@ -2146,7 +2129,7 @@ crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Total (ms)
 crates/bn_types/src/error_codes.rs	identifier	ACCESS_DENIED
 crates/bn_types/src/error_codes.rs	identifier	ADDRESS_IN_USE
-crates/bn_types/src/error_codes.rs	identifier	CAPABILITY_REQUIRED
+libraries/bn_core_log/src/codes.rs	identifier	CAPABILITY_REQUIRED
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_FAILED
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_LIMIT
 crates/bn_types/src/error_codes.rs	identifier	CONNECTION_CLOSED
@@ -2156,7 +2139,7 @@ crates/bn_types/src/error_codes.rs	identifier	EGRESS_DENIED
 crates/bn_types/src/error_codes.rs	identifier	FILE_NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	HTTP_FAILED
 crates/bn_types/src/error_codes.rs	identifier	INTERNAL_ERROR
-crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
+libraries/bn_core_log/src/codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
@@ -2170,7 +2153,7 @@ crates/bn_types/src/error_codes.rs	identifier	INVALID_STATE
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
-crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
+libraries/bn_core_log/src/codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED

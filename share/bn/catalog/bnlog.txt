@@ -78,5 +78,4 @@ capability.filesystem = HOST.FileSystem
 error.apache_level.message = cannot write a level record to an APACHE logger
 error.capability.cause = the destination needs IMPORT {capability}
 error.unavailable.cause = the BNLog member is not supplied by this runtime
-error.released.message = BNLog.Logger was already deleted
 context.non_struct = non-STRUCT value

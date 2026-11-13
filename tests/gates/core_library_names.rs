@@ -46,7 +46,8 @@ fn production_files(directory: &Path, found: &mut Vec<PathBuf>) {
                 production_files(&path, found);
             }
         } else if name == "Cargo.toml"
-            || (name.ends_with(".rs") && !name.ends_with("tests.rs") && name != "tests.rs")
+            || (path.extension().is_some_and(|extension| extension == "rs")
+                && !name.ends_with("tests.rs"))
         {
             found.push(path);
         }

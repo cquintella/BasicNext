@@ -197,8 +197,8 @@ impl<'a> Executor<'a, '_> {
         self.library_allocate_in(library, class, span)
     }
 
-    /// `NEW <class>()` on a named seam library (cross-library use, e.g. `BNWeb`
-    /// creating `BNLog` `Fields` for its access log).
+    /// `NEW <class>()` on a named seam library (cross-library use: one library
+    /// creating a value of another for its own work).
     pub(crate) fn library_allocate_in(
         &mut self,
         library: &str,

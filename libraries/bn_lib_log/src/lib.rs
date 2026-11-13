@@ -31,6 +31,32 @@ use bn_interp::{integer_pub as integer, runtime_error_pub as runtime_error, type
 
 pub const NAME: &str = "BNLog";
 
+/// The class of a logger, as the program names it; its handle record in
+/// `BNLog.binding` is the class after the module name.
+const LOGGER_TYPE: &str = "BNLog.Logger";
+
+/// The library handle of logger `id`, counted through the descriptor's hooks.
+fn logger_value(id: u64) -> Value {
+    let kind = LOGGER_TYPE
+        .strip_prefix(NAME)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .unwrap_or(LOGGER_TYPE);
+    Value::LibraryHandle {
+        provider: bn_value::shared_string(NAME),
+        kind: bn_value::shared_string(kind),
+        id,
+    }
+}
+
+/// The logger id `value` holds, when it is a `BNLog` handle.
+#[must_use]
+pub fn logger_id(value: &Value) -> Option<u64> {
+    match value {
+        Value::LibraryHandle { provider, id, .. } if provider.as_ref() == NAME => Some(*id),
+        _ => None,
+    }
+}
+
 /// The member the `BNWeb` provider writes its access records through: an
 /// access record with fields beyond `Log.Apache` (`request_id`), as
 /// alternating key and value texts. A `$` name cannot be written in BN.
@@ -70,15 +96,15 @@ impl Provider for LogProvider {
         if Operation::of_name(&operation) == Some(Operation::New) {
             return Ok(self.new_logger(core, &arguments));
         }
-        let Some(Value::LogLogger(id)) = arguments.first() else {
+        let Some(id) = arguments.first().and_then(logger_id) else {
             return Err(type_mismatch(
-                "BNLog.Logger",
+                LOGGER_TYPE,
                 "non-BNLog.Logger value",
                 &operation,
                 span,
             ));
         };
-        let Some(logger) = self.loggers.get(id).cloned() else {
+        let Some(logger) = self.loggers.get(&id).cloned() else {
             return Err(invalid_logger(span));
         };
         let sink = CoreSink(std::cell::RefCell::new(core));
@@ -91,39 +117,30 @@ impl Provider for LogProvider {
         None
     }
 
-    fn retain(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::LogLogger(id) = value else {
-            return None;
+    /// A copy holds the logger once more; the end of a binding holds it once
+    /// less, and the last one destroys it, which closes its destination
+    /// (records are already written when received). Counted here for the
+    /// descriptor's `handle Logger` hooks.
+    fn handle_hook(
+        &mut self,
+        hook: bn_interp::provider::HandleHook,
+        _symbol: &str,
+        id: u64,
+    ) -> Option<bool> {
+        let Some(holders) = self.holders.get_mut(&id) else {
+            return Some(false);
         };
-        Some(match self.holders.get_mut(id) {
-            Some(holders) => {
-                *holders += 1;
-                Ok(())
+        match hook {
+            bn_interp::provider::HandleHook::Retain => *holders += 1,
+            bn_interp::provider::HandleHook::Release => {
+                *holders -= 1;
+                if *holders == 0 {
+                    self.holders.remove(&id);
+                    self.loggers.remove(&id);
+                }
             }
-            None => Err(invalid_logger(span)),
-        })
-    }
-
-    /// One binding fewer holds the logger; the last one destroys it, which
-    /// closes its destination (records are already written when received).
-    fn release(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::LogLogger(id) = value else {
-            return None;
-        };
-        Some(if let Some(holders) = self.holders.get_mut(id) {
-            *holders -= 1;
-            if *holders == 0 {
-                self.holders.remove(id);
-                self.loggers.remove(id);
-            }
-            Ok(())
-        } else {
-            Err(runtime_error(
-                bn_diag::DiagId::DOUBLE_RELEASE,
-                bn_catalog::text("bnlog", "error.released.message"),
-                span,
-            ))
-        })
+        }
+        Some(true)
     }
 }
 
@@ -156,7 +173,7 @@ impl LogProvider {
                 self.loggers
                     .insert(id, std::sync::Arc::new(std::sync::Mutex::new(logger)));
                 self.holders.insert(id, 1);
-                Value::LogLogger(id)
+                logger_value(id)
             }
             Err(failure) => failed(operation, &failure),
         }
@@ -337,7 +354,7 @@ mod tests {
     #[test]
     fn module_constants_match_the_runtime_codes() {
         let module = include_str!("../../../modules/bn/BNLog.bn");
-        for (name, value) in bn_types::error_codes::log::ALL {
+        for (name, value) in bn_core_log::codes::ALL {
             let line = format!("EXPORT CONST {name} AS INTEGER = {value}");
             assert!(module.contains(&line), "BNLog.bn lacks `{line}`");
         }
@@ -346,10 +363,8 @@ mod tests {
 
 #[cfg(test)]
 mod lifetime_tests {
-    use super::LogProvider;
+    use super::{LogProvider, logger_id, logger_value};
     use bn_interp::provider::Provider;
-    use bn_source::Span;
-    use bn_value::Value;
 
     struct NoSink;
 
@@ -385,39 +400,14 @@ mod lifetime_tests {
             .loggers
             .insert(1, std::sync::Arc::new(std::sync::Mutex::new(logger)));
         provider.holders.insert(1, 1);
-        let value = Value::LogLogger(1);
-        let position = bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        };
-        let span = Span {
-            start: position,
-            end: position,
-        };
-        assert!(
-            provider
-                .retain(&value, span)
-                .is_some_and(|result| result.is_ok())
-        );
-        assert!(
-            provider
-                .release(&value, span)
-                .is_some_and(|result| result.is_ok())
-        );
+        let retain = bn_interp::provider::HandleHook::Retain;
+        let release = bn_interp::provider::HandleHook::Release;
+        assert_eq!(provider.handle_hook(retain, "", 1), Some(true));
+        assert_eq!(provider.handle_hook(release, "", 1), Some(true));
         assert!(provider.loggers.contains_key(&1));
-        assert!(
-            provider
-                .release(&value, span)
-                .is_some_and(|result| result.is_ok())
-        );
+        assert_eq!(provider.handle_hook(release, "", 1), Some(true));
         assert!(!provider.loggers.contains_key(&1));
-        assert!(
-            provider
-                .retain(&value, span)
-                .is_some_and(|result| result.is_err())
-        );
+        assert_eq!(provider.handle_hook(retain, "", 1), Some(false));
+        assert_eq!(logger_id(&logger_value(1)), Some(1));
     }
 }

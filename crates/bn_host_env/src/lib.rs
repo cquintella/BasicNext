@@ -86,8 +86,8 @@ fn check_policy(policy: &Policy, operation: &'static str) -> Result<(), Failure>
 }
 
 /// The machine's host name, as `uname` (Unix) or `COMPUTERNAME` (Windows)
-/// gives it; `None` where the platform has none. `BNLog` writes it as the
-/// SYSLOG `HOSTNAME`. It is not a `HOST.Env` read, so no policy applies.
+/// gives it; `None` where the platform has none. A logging library writes it as
+/// the SYSLOG `HOSTNAME`. It is not a `HOST.Env` read, so no policy applies.
 #[must_use]
 pub fn host_name() -> Option<String> {
     #[cfg(all(unix, not(target_os = "wasi")))]

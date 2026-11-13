@@ -375,8 +375,8 @@ fn check_timeout(timeout_ms: i128) -> Result<(), LogFailure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codes as log;
     use crate::records::{Apache, Event};
-    use bn_types::error_codes::log;
     use std::cell::RefCell;
 
     struct Capture {

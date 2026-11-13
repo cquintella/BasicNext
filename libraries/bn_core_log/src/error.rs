@@ -5,7 +5,7 @@
 
 //! `BNLog` `Error` descriptions (`language/0.6/bnlog.md` "Errors").
 
-use bn_types::error_codes::log;
+use crate::codes as log;
 
 /// Why a `BNLog` operation failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,7 +114,7 @@ impl LogFailure {
 #[cfg(test)]
 mod tests {
     use super::LogFailure;
-    use bn_types::error_codes::log;
+    use crate::codes as log;
 
     #[test]
     fn an_unknown_format_names_it_from_the_catalog() {

@@ -126,7 +126,12 @@ impl Provider for WebProvider {
 
     /// A `BNWeb` library handle is counted in the table of `bn_web`, through
     /// the hook its descriptor names: the function `bnc` calls.
-    fn handle_hook(&mut self, symbol: &str, id: u64) -> Option<bool> {
+    fn handle_hook(
+        &mut self,
+        _hook: bn_interp::provider::HandleHook,
+        symbol: &str,
+        id: u64,
+    ) -> Option<bool> {
         bn_web::counted_handle_hook(symbol, id)
     }
 
@@ -371,7 +376,7 @@ impl WebProvider {
                     require_arity(name, arguments, 1, span)?;
                     if !matches!(
                         arguments.first(),
-                        Some(Value::Object { .. } | Value::LogLogger(_))
+                        Some(Value::Object { .. } | Value::LibraryHandle { .. })
                     ) {
                         return Err(type_mismatch(
                             "BNLog.Logger",
@@ -381,10 +386,10 @@ impl WebProvider {
                         ));
                     }
                     let object = core.allocate_object("BNWeb.Client", span)?;
-                    if let (Value::Object { handle, .. }, Some(Value::LogLogger(logger_id))) =
-                        (&object, arguments.first())
+                    if let (Value::Object { handle, .. }, Some(logger_id)) =
+                        (&object, arguments.first().and_then(bn_lib_log::logger_id))
                     {
-                        self.clients.insert(*handle, *logger_id);
+                        self.clients.insert(*handle, logger_id);
                     }
                     Ok(object)
                 }
@@ -1104,7 +1109,7 @@ impl WebProvider {
                 require_arity(name, arguments, 1, span)?;
                 if !matches!(
                     arguments.first(),
-                    Some(Value::Object { .. } | Value::LogLogger(_))
+                    Some(Value::Object { .. } | Value::LibraryHandle { .. })
                 ) {
                     return Err(type_mismatch(
                         "BNLog.Logger",
@@ -1117,10 +1122,10 @@ impl WebProvider {
                 if let Value::Object { handle, .. } = object {
                     let server_state =
                         std::sync::Arc::new(std::sync::Mutex::new(crate::web::ServerState::new()));
-                    if let Some(Value::LogLogger(logger_id)) = arguments.first() {
-                        self.loggers.insert(handle, *logger_id);
+                    if let Some(logger_id) = arguments.first().and_then(bn_lib_log::logger_id) {
+                        self.loggers.insert(handle, logger_id);
                         if let Ok(Some(logger)) =
-                            with_log_provider(core, |log| log.core_logger(*logger_id))
+                            with_log_provider(core, |log| log.core_logger(logger_id))
                         {
                             let sink = std::sync::Arc::new(InterpLogSink {
                                 host: core.host().clone(),

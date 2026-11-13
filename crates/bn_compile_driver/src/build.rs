@@ -285,7 +285,15 @@ fn build_inner(
             if options.emit != Some(bn_cli::options::Emit::Llvm) {
                 process_log.event(LogLevel::Info, "link", "start", "write artifact");
             }
-            emit_build_output(llvm, options, build_options, process_log)
+            // The archives the descriptors of the libraries in use name.
+            let ir = module.as_module();
+            let library_archives = ir
+                .library_modules
+                .keys()
+                .filter_map(|id| ir.library_bindings.get(id))
+                .map(|table| table.archive.clone())
+                .collect();
+            emit_build_output(llvm, &library_archives, options, build_options, process_log)
         }
         Err(message) => {
             process_log.event(

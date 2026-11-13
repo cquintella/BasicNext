@@ -6,16 +6,8 @@ use lsp_types::CompletionItemKind;
 
 use bn_frontend::token::{TokenKind, reserved_words};
 
-const STANDARD_MODULES: &[&str] = &[
-    "BNCrypto",
-    "BNData",
-    "BNDispatch",
-    "BNJson",
-    "BNLog",
-    "BNMath",
-    "BNSqlite",
-    "BNWeb",
-];
+/// The extension of a module source file.
+const MODULE_EXTENSION: &str = "bn";
 
 #[allow(
     clippy::implicit_hasher,
@@ -37,7 +29,9 @@ pub fn completion_items(
         if import_context(&before) {
             add_filtered(
                 &mut items,
-                STANDARD_MODULES.iter().copied(),
+                standard_module_names(&source.name, workspace_root)
+                    .iter()
+                    .map(String::as_str),
                 CompletionItemKind::MODULE,
                 "standard module",
                 &prefix,
@@ -338,9 +332,6 @@ fn module_exports(
     let Some(name) = path.split('.').next() else {
         return Vec::new();
     };
-    if !STANDARD_MODULES.contains(&name) {
-        return Vec::new();
-    }
     if let Some(document) = documents.values().find(|document| {
         document
             .name
@@ -359,27 +350,59 @@ fn module_exports(
     export_names(&SourceFile::new(path.display().to_string(), text))
 }
 
+/// The `modules/bn` folders a document can import from, nearest first.
+fn standard_roots(document_uri: &str, workspace_root: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = workspace_root {
+        roots.push(root.join("modules/bn"));
+    }
+    if let Some(path) = file_path(document_uri) {
+        let mut dir = path.parent();
+        while let Some(current) = dir {
+            roots.push(current.join("modules/bn"));
+            dir = current.parent();
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.join("modules/bn"));
+        roots.push(cwd.join("basicnext/modules/bn"));
+    }
+    roots
+}
+
+/// The standard modules a document can import: every module source of the
+/// first `modules/bn` folder found, by name. The editor knows no library by
+/// name.
+fn standard_module_names(document_uri: &str, workspace_root: Option<&Path>) -> Vec<String> {
+    let Some(entries) = standard_roots(document_uri, workspace_root)
+        .into_iter()
+        .find_map(|root| std::fs::read_dir(root).ok())
+    else {
+        return Vec::new();
+    };
+    let mut names = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == MODULE_EXTENSION))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
 fn find_standard_module(
     name: &str,
     document_uri: &str,
     workspace_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    let file = format!("{name}.bn");
-    let mut candidates = Vec::new();
+    let file = format!("{name}.{MODULE_EXTENSION}");
+    let mut candidates = standard_roots(document_uri, workspace_root)
+        .into_iter()
+        .map(|root| root.join(&file))
+        .collect::<Vec<_>>();
+    // Beside `<workspace>/modules/bn`, the workspace root itself.
     if let Some(root) = workspace_root {
-        candidates.push(root.join("modules/bn").join(&file));
-        candidates.push(root.join(&file));
-    }
-    if let Some(path) = file_path(document_uri) {
-        let mut dir = path.parent();
-        while let Some(current) = dir {
-            candidates.push(current.join("modules/bn").join(&file));
-            dir = current.parent();
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("modules/bn").join(&file));
-        candidates.push(cwd.join("basicnext/modules/bn").join(&file));
+        candidates.insert(1, root.join(&file));
     }
     candidates.into_iter().find(|path| path.is_file())
 }

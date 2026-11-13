@@ -154,10 +154,7 @@ fn file_transport_reports_policy_denial_after_intermediate_symlink_swap() {
     let logger = file_logger(&live.join("events.jsonl"));
     std::fs::rename(&live, &parked).unwrap();
     std::os::unix::fs::symlink(&outside, &live).unwrap();
-    assert_eq!(
-        info(logger, "denied"),
-        bn_types::error_codes::log::IO_FAILED
-    );
+    assert_eq!(info(logger, "denied"), bn_core_log::codes::IO_FAILED);
     assert!(!outside.join("events.jsonl").exists());
     std::fs::remove_file(live).unwrap();
     std::fs::remove_dir_all(base).unwrap();
@@ -184,7 +181,7 @@ fn the_last_release_destroys_a_logger() {
     assert_eq!(bn_rt_log_logger_delete(logger), BN_LOG_OK);
     assert_eq!(
         info(logger, "destroyed"),
-        bn_types::error_codes::log::INVALID_ARGUMENT
+        bn_core_log::codes::INVALID_ARGUMENT
     );
     // Handle 0 is the error case of `Logger OR Error`: nothing to count.
     assert_eq!(bn_rt_log_logger_retain(0), BN_LOG_OK);
