@@ -513,3 +513,31 @@ fn a_c_string_stops_at_the_report_bound() {
     raw.push(0);
     assert_eq!(super::c_string(raw.as_mut_ptr().cast()), "");
 }
+
+#[test]
+fn log_panic_is_unavailable_on_the_call_report() {
+    let source = include_str!("mod.rs");
+    assert_eq!(
+        source.matches("guard(ctx").count(),
+        12,
+        "a log export does not catch a panic"
+    );
+    let ctx = program_ctx();
+    assert!(!ctx.is_null(), "the call has a context");
+    let status = bn_rt_log_panic_probe(ctx);
+    assert_eq!(
+        status,
+        bn_core_log::codes::UNAVAILABLE,
+        "the export returns UNAVAILABLE"
+    );
+    // SAFETY: `program_ctx` points at this thread's slot and its report.
+    let report = unsafe { (*ctx).report };
+    assert!(!report.is_null(), "the call has a report");
+    // SAFETY: the report belongs to that slot and stays alive for this call.
+    let code = unsafe { (*report).code };
+    assert_eq!(
+        code,
+        bn_core_log::codes::UNAVAILABLE,
+        "the report records UNAVAILABLE"
+    );
+}

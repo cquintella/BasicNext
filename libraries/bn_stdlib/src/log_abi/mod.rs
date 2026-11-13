@@ -620,6 +620,15 @@ pub fn log_binding_text() -> &'static str {
     include_str!("../../../../modules/bn/BNLog.binding")
 }
 
+/// The panic a test raises inside an export. Production exports catch the
+/// same way; this one only exists so the test can raise it.
+#[cfg(test)]
+#[allow(clippy::panic, reason = "the probe is the panic an export must catch")]
+pub extern "C" fn bn_rt_log_panic_probe(ctx: *const bn_ctx) -> i32 {
+    begin_call(ctx);
+    panic!("log export");
+}
+
 #[cfg(test)]
 #[path = "abi_tests.rs"]
 mod tests;
