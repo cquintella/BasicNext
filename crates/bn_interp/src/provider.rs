@@ -9,6 +9,7 @@
 //! [`CoreContext`]; the provider owns its own resources and never sees the
 //! `Executor`.
 
+use std::io::Write;
 use std::{collections::HashMap, sync::Arc};
 
 use bn_diag::Diagnostic;
@@ -101,6 +102,28 @@ pub trait CoreContext {
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.
+/// The host a retain or release hook may use. The policy is the program's ceiling.
+pub struct HookHost<'a> {
+    /// Where a hook's context writes.
+    pub output: &'a mut dyn Write,
+    /// The policy ceiling of the program.
+    pub policy: bn_rt::Policy,
+    /// The program imported `HOST.Console`.
+    pub console: bool,
+    /// The program imported `HOST.FileSystem`.
+    pub filesystem: bool,
+}
+
+impl std::fmt::Debug for HookHost<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HookHost")
+            .field("console", &self.console)
+            .field("filesystem", &self.filesystem)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The two hooks of a descriptor `handle` record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HandleHook {
@@ -163,6 +186,20 @@ pub trait Provider: Send {
     /// library serves no such hook.
     fn handle_hook(&mut self, _hook: HandleHook, _symbol: &str, _id: u64) -> Option<bool> {
         None
+    }
+
+    /// As [`Self::handle_hook`], with the program's output and policy. A hook
+    /// that only counts ignores `host`. `Some(false)` means the library no
+    /// longer holds `id`.
+    fn handle_hook_hosted(
+        &mut self,
+        hook: HandleHook,
+        symbol: &str,
+        id: u64,
+        host: HookHost<'_>,
+    ) -> Option<bool> {
+        let _ = host;
+        self.handle_hook(hook, symbol, id)
     }
 
     /// Releases every resource still held (program end, worker teardown).

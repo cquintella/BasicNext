@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The `BNLog.Logger` state and its operations (bnlog.md, "API (0.6.5)"),
-//! shared by `bni` (`bn_lib_log`), `bnc` (`bn_rt`) and the `BNWeb` access
+//! shared by `bni` and `bnc` through the log ABI, and by the `BNWeb` access
 //! log. What differs per caller (clock, console, how a file is opened under
 //! the host policy) comes through a [`LogSink`].
 

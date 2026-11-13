@@ -86,15 +86,15 @@ path. Each maps to a feature of `bn_interpret_driver`:
 | --- | --- |
 | `lib-math` | `BNMath` |
 | `lib-json` | `BNJson` |
-| `lib-log` | `BNLog` |
 | `lib-data` | `BNData` |
 | `lib-dispatch` | `BNDispatch` |
 | `lib-web` | `BNWeb` |
 | `lib-crypto` | `BNCrypto` |
 | `lib-sqlite` | `BNSqlite` |
 
-`bni --no-default-features` is language + HOST only (no LLVM; that stays in
-`bnc`).
+`BNLog` is registered through the library ABI and has no feature.
+`bni --no-default-features` is language, HOST and `BNLog` (no LLVM; that stays
+in `bnc`).
 
 ## Dependencies
 

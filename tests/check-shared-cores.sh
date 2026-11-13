@@ -59,7 +59,7 @@ done < <(rg -l '^\s*[^/]*"BN_(FS_POLICY|EXEC_POLICY|EXEC_CAPTURE_LIMIT|EXEC_TIME
 # (e) The filesystem decision has one implementation: no OpenOptions in the
 # interpreter core or its providers.
 fs_check_dirs=()
-for d in crates/bn_interp/src crates/bn_host_fs/src crates/bn_lib_log/src libraries/bn_lib_log/src; do
+for d in crates/bn_interp/src crates/bn_host_fs/src; do
   [[ -d $d ]] && fs_check_dirs+=("$d")
 done
 if ((${#fs_check_dirs[@]} > 0)); then

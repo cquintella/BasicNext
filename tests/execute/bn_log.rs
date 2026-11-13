@@ -62,3 +62,20 @@ END FUNCTION
     let (_, output) = run(bounded, "").expect("execute BNLog value bound");
     assert_eq!(output, "1\n");
 }
+
+/// A logger created inside an `ASYNC` task writes its record. The task's copy
+/// owns the logger; the record is on the file when the task returns.
+#[test]
+fn a_logger_created_inside_a_task_appends_a_record() {
+    let path = unique_temp("bnlog-task.jsonl");
+    let source = format!(
+        "IMPORT BNLog AS Log\nIMPORT BNDispatch AS Dispatch\nIMPORT HOST.FileSystem AS FS\nASYNC FUNCTION Work() AS VOID\nLET made AS Log.Logger OR Error = Log.Logger.New(\"task\", \"JSON\", \"{}\")\nIF made IS Error THEN\nPRINT made.Code\nELSE\nLET logger AS Log.Logger = made\nLET event AS Log.Event\nevent.detail = \"from-task\"\nLET wrote AS VOID OR Error = logger.Info(\"inside\", event)\nPRINT wrote IS Error\nEND IF\nEND FUNCTION\nFUNCTION Start() AS VOID\nLET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()\nIF queue IS Error THEN\nPRINT \"queue\"\nELSE\nLET ticket AS Dispatch.Ticket OR Error = ASYNC queue Work()\nIF ticket IS Error THEN\nPRINT \"ticket\"\nELSE\nLET result AS VOID OR Error = AWAIT ticket(1000)\nPRINT result IS Error\nEND IF\nEND IF\nEND FUNCTION\n",
+        bn_path(&path)
+    );
+    let (_, output) = run(&source, "").expect("execute a task logger");
+    let contents = fs::read_to_string(&path).unwrap_or_default();
+    let _ = fs::remove_file(&path);
+    assert_eq!(output, "FALSE\nFALSE\n", "{contents}");
+    assert!(contents.contains("\"message\":\"inside\""), "{contents}");
+    assert!(contents.contains("\"detail\":\"from-task\""), "{contents}");
+}

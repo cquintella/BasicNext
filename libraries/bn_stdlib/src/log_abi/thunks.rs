@@ -48,3 +48,13 @@ fn done_string(status: i32, text: *mut c_char) -> Result<Value, Failure> {
 }
 
 include!(concat!(env!("OUT_DIR"), "/log_thunks.rs"));
+
+/// The fields of a struct the log descriptor names, in declaration order.
+#[must_use]
+pub fn struct_layout(name: &str) -> Option<&'static [FieldKind]> {
+    match name {
+        "Event" => Some(log_event_fields()),
+        "Apache" => Some(log_apache_fields()),
+        _ => None,
+    }
+}

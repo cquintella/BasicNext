@@ -67,7 +67,11 @@ mod log_abi;
 
 pub use log_abi::thunks::{
     LogEvent, handle_result_thunk, library_thunk, log_apache_fields, log_event_fields,
-    string_result_thunk,
+    string_result_thunk, struct_layout,
+};
+pub use log_abi::{
+    client_access, log_binding_path, log_binding_text, log_library_name, server_access,
+    shared_logger,
 };
 mod math;
 mod math_abi;

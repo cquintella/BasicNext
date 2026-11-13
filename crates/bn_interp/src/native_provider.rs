@@ -21,7 +21,7 @@ use bn_source::{Position, Revision, SourceId, Span};
 use bn_value::{Value, shared_string};
 
 use crate::LibraryCall;
-use crate::provider::{CoreContext, Provider};
+use crate::provider::{CoreContext, HookHost, Provider};
 
 /// Finds the thunk of one native symbol.
 pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
@@ -34,6 +34,7 @@ pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
 pub struct NativeProvider {
     library: String,
     members: HashMap<String, Member>,
+    hooks: HashMap<String, &'static Entry>,
     fields: FieldLookup,
 }
 
@@ -80,6 +81,7 @@ impl NativeProvider {
         fields: FieldLookup,
     ) -> Result<Self, Diagnostic> {
         let mut members = HashMap::new();
+        let mut hooks = HashMap::new();
         for (name, binding) in &table.members {
             let MemberBinding::Native(native) = binding else {
                 continue;
@@ -94,13 +96,16 @@ impl NativeProvider {
                 },
             );
         }
-        for hooks in table.handles.values() {
-            let _retain = hook(path, &hooks.retain, thunks)?;
-            let _release = hook(path, &hooks.release, thunks)?;
+        for recorded in table.handles.values() {
+            let retain = hook(path, &recorded.retain, thunks)?;
+            let release = hook(path, &recorded.release, thunks)?;
+            hooks.insert(recorded.retain.clone(), retain);
+            hooks.insert(recorded.release.clone(), release);
         }
         Ok(Self {
             library: library.to_owned(),
             members,
+            hooks,
             fields,
         })
     }
@@ -125,8 +130,13 @@ impl NativeProvider {
             ));
         };
         let marshalled = marshal(ready.entry, arguments, self.fields)?;
-        let mut frame =
-            LibraryCall::new(host.output, host.policy, 0, host.console, host.filesystem);
+        let mut frame = LibraryCall::new(
+            host.output,
+            host.policy,
+            bn_rt::timestamp_ms(),
+            host.console,
+            host.filesystem,
+        );
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report();
         Ok(finish(outcome, report, &self.library, &ready.handle_class))
@@ -154,6 +164,25 @@ impl Provider for NativeProvider {
             member,
             &arguments,
         )
+    }
+
+    fn handle_hook_hosted(
+        &mut self,
+        _hook: crate::provider::HandleHook,
+        symbol: &str,
+        id: u64,
+        host: HookHost<'_>,
+    ) -> Option<bool> {
+        let entry = *self.hooks.get(symbol)?;
+        let mut frame = LibraryCall::new(
+            host.output,
+            host.policy,
+            bn_rt::timestamp_ms(),
+            host.console,
+            host.filesystem,
+        );
+        let outcome = frame.with_context(|ctx| entry.call(ctx, &[Argument::Handle(id)]));
+        Some(outcome.is_ok())
     }
 }
 

@@ -385,15 +385,9 @@ impl ServerState {
         let (Some(logger), Some(sink)) = (&self.logger, &self.log_sink) else {
             return;
         };
-        let mut fields = bn_core_log::FieldMap::new();
-        fields.insert("http.method".into(), method.to_string());
-        fields.insert("http.path".into(), path.to_string());
-        fields.insert("http.status".into(), status.to_string());
-        if let Some(request_id) = request_id {
-            fields.insert("request_id".into(), request_id.to_string());
-        }
         if let Ok(logger) = logger.lock() {
-            let _ = logger.write_access(sink.as_ref(), &fields);
+            let _ =
+                bn_stdlib::server_access(&logger, sink.as_ref(), method, path, status, request_id);
         }
     }
     /// Runs every handler as a task of `queue` (before `Start`).

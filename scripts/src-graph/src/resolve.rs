@@ -152,7 +152,6 @@ fn check_architecture_rule(caller_crate: &str, callee_crate: &str) -> Option<&'s
         "bn_host_net",
         "bn_lib_math",
         "bn_lib_json",
-        "bn_lib_log",
         "bn_lib_data",
         "bn_lib_dispatch",
         "bn_lib_web",

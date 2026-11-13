@@ -264,7 +264,7 @@ fn with_web_provider<R>(
     result.ok_or_else(|| "BNWeb provider unavailable".to_string())
 }
 
-use access_log::{InterpLogSink, with_log_provider};
+use access_log::{InterpLogSink, logger_id};
 
 fn bn_server_handler(
     module: Module,
@@ -387,7 +387,7 @@ impl WebProvider {
                     }
                     let object = core.allocate_object("BNWeb.Client", span)?;
                     if let (Value::Object { handle, .. }, Some(logger_id)) =
-                        (&object, arguments.first().and_then(bn_lib_log::logger_id))
+                        (&object, arguments.first().and_then(logger_id))
                     {
                         self.clients.insert(*handle, logger_id);
                     }
@@ -1122,11 +1122,9 @@ impl WebProvider {
                 if let Value::Object { handle, .. } = object {
                     let server_state =
                         std::sync::Arc::new(std::sync::Mutex::new(crate::web::ServerState::new()));
-                    if let Some(logger_id) = arguments.first().and_then(bn_lib_log::logger_id) {
+                    if let Some(logger_id) = arguments.first().and_then(logger_id) {
                         self.loggers.insert(handle, logger_id);
-                        if let Ok(Some(logger)) =
-                            with_log_provider(core, |log| log.core_logger(logger_id))
-                        {
+                        if let Some(logger) = bn_stdlib::shared_logger(logger_id) {
                             let sink = std::sync::Arc::new(InterpLogSink {
                                 host: core.host().clone(),
                             });

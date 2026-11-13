@@ -9,33 +9,16 @@
 use super::*;
 use std::io::Write;
 
-pub(super) fn write_client_access(
-    logger: &bn_core_log::Logger,
-    sink: &InterpLogSink,
-    method: &str,
-    url: &str,
-    status: i64,
-    bytes: i64,
-    duration_ms: i64,
-    headers: &[(&str, &str)],
-) {
-    let fields = bn_core_log::http_client_access(method, url, status, bytes, duration_ms, headers);
-    let _ = logger.write_access(sink, &fields);
-}
-
-pub(super) fn with_log_provider<R>(
-    core: &mut dyn CoreContext,
-    edit: impl FnOnce(&mut bn_lib_log::LogProvider) -> R,
-) -> Result<R, String> {
-    let mut provider = core
-        .library_take(bn_lib_log::NAME)
-        .ok_or_else(|| "BNLog provider unavailable".to_string())?;
-    let result = provider
-        .as_any_mut()
-        .and_then(|any| any.downcast_mut::<bn_lib_log::LogProvider>())
-        .map(edit);
-    core.library_insert(bn_lib_log::NAME, provider);
-    result.ok_or_else(|| "BNLog provider unavailable".to_string())
+/// The logger id `value` holds, when it is this copy's log-library handle.
+pub(super) fn logger_id(value: &Value) -> Option<u64> {
+    match value {
+        Value::LibraryHandle { provider, id, .. }
+            if provider.as_ref() == bn_stdlib::log_library_name() =>
+        {
+            Some(*id)
+        }
+        _ => None,
+    }
 }
 
 #[derive(Clone)]

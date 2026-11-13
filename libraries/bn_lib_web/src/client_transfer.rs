@@ -485,34 +485,36 @@ impl WebProvider {
         url: &str,
         access: &crate::web::ClientAccess,
     ) {
-        let Some(logger) = self.clients.get(&client_handle).copied().and_then(|id| {
-            with_log_provider(core, |log| log.core_logger(id))
-                .ok()
-                .flatten()
-        }) else {
+        let Some(id) = self.clients.get(&client_handle).copied() else {
             return;
         };
-        let Ok(logger) = logger.lock() else {
-            return;
-        };
-        let sink = InterpLogSink {
-            host: core.host().clone(),
-        };
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
         let headers = access
             .headers
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect::<Vec<_>>();
-        access_log::write_client_access(
-            &logger,
-            &sink,
-            method,
-            url,
-            access.status,
-            access.bytes,
-            access.duration_ms,
-            &headers,
+        let mut frame = bn_interp::LibraryCall::new(
+            core.output(),
+            policy,
+            bn_rt::timestamp_ms(),
+            console,
+            filesystem,
         );
+        frame.with_context(|ctx| {
+            let _ = bn_stdlib::client_access(
+                ctx,
+                id,
+                method,
+                url,
+                access.status,
+                access.bytes,
+                access.duration_ms,
+                &headers,
+            );
+        });
     }
 }
 

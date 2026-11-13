@@ -44,11 +44,32 @@ impl Executor<'_, '_> {
             .and_then(|(_, table)| table.handle(kind))
             .ok_or_else(unbound)?;
         let symbol = match hook {
-            HandleHook::Retain => binding.retain.as_str(),
-            HandleHook::Release => binding.release.as_str(),
+            HandleHook::Retain => binding.retain.clone(),
+            HandleHook::Release => binding.release.clone(),
         };
-        let library = self.libraries.get_mut(provider).ok_or_else(unbound)?;
-        match library.handle_hook(hook, symbol, id) {
+        let policy = self.host.policy().clone();
+        let console = self.module.console_import.is_some();
+        let filesystem = self.module.filesystem_import.is_some();
+        let name = self
+            .libraries
+            .keys()
+            .find(|key| **key == provider)
+            .copied()
+            .ok_or_else(&unbound)?;
+        let mut library = self.libraries.remove(name).ok_or_else(&unbound)?;
+        let answered = library.handle_hook_hosted(
+            hook,
+            &symbol,
+            id,
+            crate::provider::HookHost {
+                output: self.output,
+                policy,
+                console,
+                filesystem,
+            },
+        );
+        self.libraries.insert(name, library);
+        match answered {
             Some(true) => Ok(()),
             Some(false) => Err(runtime_error(
                 match hook {

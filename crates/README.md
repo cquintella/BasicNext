@@ -97,10 +97,6 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 * **Propósito**: Manipulação, análise sintática e serialização de documentos JSON (`BNJson`).
 * **Componentes principais**: DOM estruturado para objetos e arrays, serialização determinística, parser com suporte a UTF-8 e mapeamento para tipos de domínio (companion pattern).
 
-### bn_lib_log
-* **Propósito**: Subsistema de logging estruturado de alto desempenho (`BNLog`).
-* **Componentes principais**: Canais de saída independentes (console e arquivo), controle de severidade (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`), formatação textual estruturada ou em envelopes JSON.
-
 ### bn_lib_math
 * **Propósito**: Funções matemáticas e constantes numéricas (`BNMath`).
 * **Componentes principais**: Operações escalares e trigonométricas avançadas, álgebra de vetores de ponto flutuante, manipulação de matrizes e geradores de números pseudoaleatórios.

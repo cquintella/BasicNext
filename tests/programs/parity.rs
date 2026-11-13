@@ -1098,6 +1098,100 @@ fn log_errors_match_across_backends() {
     native_matches_interpreter(path);
 }
 
+/// A logger created inside an `ASYNC` task writes the same record on both
+/// backends. The task's copy owns the logger.
+#[test]
+fn a_task_logger_matches_on_both_backends() {
+    let modules = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("modules/bn");
+    let module_path = modules.to_str().expect("module path");
+    for backend in ["bni", "bnc"] {
+        let log_path = std::env::temp_dir().join(format!(
+            "basicnext-task-log-{}-{}.jsonl",
+            std::process::id(),
+            backend
+        ));
+        let _ = fs::remove_file(&log_path);
+        let log = log_path.display().to_string().replace('\\', "\\\\");
+        let source_path = std::env::temp_dir().join(format!(
+            "basicnext-task-log-{}-{}.bn",
+            std::process::id(),
+            backend
+        ));
+        fs::write(
+            &source_path,
+            format!(
+                "IMPORT BNLog AS Log\nIMPORT BNDispatch AS Dispatch\n\
+                 IMPORT HOST.FileSystem AS FS\nASYNC FUNCTION Work() AS VOID\n\
+                 LET made AS Log.Logger OR Error = Log.Logger.New(\"task\", \"JSON\", \"{log}\")\n\
+                 IF made IS Error THEN\nPRINT made.Code\nELSE\n\
+                 LET logger AS Log.Logger = made\nLET event AS Log.Event\n\
+                 event.detail = \"from-task\"\n\
+                 LET wrote AS VOID OR Error = logger.Info(\"inside\", event)\n\
+                 PRINT wrote IS Error\nEND IF\nEND FUNCTION\nFUNCTION Start() AS VOID\n\
+                 LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()\n\
+                 IF queue IS Error THEN\nPRINT \"queue\"\nELSE\n\
+                 LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Work()\n\
+                 IF ticket IS Error THEN\nPRINT \"ticket\"\nELSE\n\
+                 LET result AS VOID OR Error = AWAIT ticket(1000)\n\
+                 PRINT result IS Error\nEND IF\nEND IF\nEND FUNCTION\n"
+            ),
+        )
+        .expect("write task logger");
+        let source = source_path.to_str().expect("source path");
+        let (stdout, stderr, status) = if backend == "bni" {
+            let output = bni()
+                .args(["run", "--module-path", module_path, source])
+                .output()
+                .expect("run task logger");
+            (output.stdout, output.stderr, output.status.code())
+        } else {
+            let binary =
+                std::env::temp_dir().join(format!("basicnext-task-log-bin-{}", std::process::id()));
+            let _ = fs::remove_file(&binary);
+            let built = bnc()
+                .args([
+                    "--module-path",
+                    module_path,
+                    source,
+                    "-o",
+                    binary.to_str().expect("binary path"),
+                ])
+                .output()
+                .expect("compile task logger");
+            assert_eq!(
+                built.status.code(),
+                Some(0),
+                "build failed: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let output = Command::new(&binary)
+                .output()
+                .expect("run compiled task logger");
+            let _ = fs::remove_file(&binary);
+            (output.stdout, output.stderr, output.status.code())
+        };
+        let text = String::from_utf8_lossy(&stdout);
+        assert_eq!(
+            status,
+            Some(0),
+            "{backend} stdout {text} stderr {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        assert_eq!(text, "FALSE\nFALSE\n", "{backend}");
+        let record = fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(
+            record.contains("\"message\":\"inside\""),
+            "{backend} log {record}"
+        );
+        assert!(
+            record.contains("\"detail\":\"from-task\""),
+            "{backend} log {record}"
+        );
+        let _ = fs::remove_file(&log_path);
+        let _ = fs::remove_file(&source_path);
+    }
+}
+
 /// `BNData` failures carry the shared `bn_rt::data_error` report on both
 /// backends; bndata.md "Errors".
 #[test]

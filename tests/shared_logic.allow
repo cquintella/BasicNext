@@ -25,4 +25,5 @@ literal	HOST.Net.UDPSocket.Receive	Net operation name or message in bn_host_net 
 literal	HOST.Net.UDPSocket.SendTo	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core
 literal	cannot write output: {error}	console write failure text in bn_interp and bn_rt; leaves with the console core
 literal	datagram exceeds the buffer	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core
+literal	msg.string_size_fits_address_space	catalog key of the string allocator, also named by the library marshaller; leaves when that diagnostic is built in one place
 literal	write exceeds the buffer	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core

@@ -19,7 +19,6 @@ bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_core_log = { path = "../bn_core_log" }
 bn_lib_dispatch = { path = "../bn_lib_dispatch" }
 bn_lib_crypto = { path = "../bn_lib_crypto" }
-bn_lib_log = { path = "../bn_lib_log" }
 bn_web = { path = "../bn_web" }
 rustls = { version = "0.23.43", default-features = false, features = ["ring", "std"] }
 bn_diag = { path = "../../crates/bn_diag" }

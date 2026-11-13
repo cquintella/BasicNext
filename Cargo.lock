@@ -427,7 +427,6 @@ dependencies = [
  "bn_lib_dispatch",
  "bn_lib_ffi",
  "bn_lib_json",
- "bn_lib_log",
  "bn_lib_math",
  "bn_lib_sqlite",
  "bn_lib_web",
@@ -435,6 +434,7 @@ dependencies = [
  "bn_rt",
  "bn_runtime_instrumentation",
  "bn_source",
+ "bn_stdlib",
  "bn_types",
  "bn_value",
  "serde_json",
@@ -534,20 +534,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bn_lib_log"
-version = "0.6.14"
-dependencies = [
- "bn_catalog",
- "bn_core_log",
- "bn_diag",
- "bn_interp",
- "bn_rt",
- "bn_source",
- "bn_types",
- "bn_value",
-]
-
-[[package]]
 name = "bn_lib_math"
 version = "0.6.14"
 dependencies = [
@@ -589,7 +575,6 @@ dependencies = [
  "bn_ir",
  "bn_lib_crypto",
  "bn_lib_dispatch",
- "bn_lib_log",
  "bn_limits",
  "bn_rt",
  "bn_runtime",

@@ -11,7 +11,6 @@ publish = false
 default = []
 lib-math = ["dep:bn_lib_math"]
 lib-json = ["dep:bn_lib_json"]
-lib-log = ["dep:bn_lib_log"]
 lib-data = ["dep:bn_lib_data"]
 lib-dispatch = ["dep:bn_lib_dispatch"]
 lib-web = ["dep:bn_lib_web"]
@@ -42,8 +41,8 @@ bn_lib_compress = { path = "../../libraries/bn_lib_compress", optional = true }
 bn_lib_data = { path = "../../libraries/bn_lib_data", optional = true }
 bn_lib_dispatch = { path = "../../libraries/bn_lib_dispatch", optional = true }
 bn_lib_json = { path = "../../libraries/bn_lib_json", optional = true }
-bn_lib_log = { path = "../../libraries/bn_lib_log", optional = true }
 bn_lib_math = { path = "../../libraries/bn_lib_math", optional = true }
+bn_stdlib = { path = "../../libraries/bn_stdlib", default-features = false }
 bn_lib_sqlite = { path = "../../libraries/bn_lib_sqlite", optional = true }
 bn_lib_ffi = { path = "../../libraries/bn_lib_ffi", optional = true }
 bn_lib_web = { path = "../../libraries/bn_lib_web", optional = true }

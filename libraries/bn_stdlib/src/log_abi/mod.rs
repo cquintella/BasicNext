@@ -16,8 +16,8 @@ pub(crate) mod thunks;
 
 use std::collections::HashMap;
 use std::ffi::c_char;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use bn_abi::bn_ctx;
 use bn_core_log::{
@@ -73,12 +73,16 @@ fn require_sink(ctx: *const bn_ctx, operation: &str) -> Result<host::HostSink, i
     host::sink(ctx).ok_or_else(|| failed(ctx, operation, &LogFailure::InvalidHandle))
 }
 
+/// One logger and how many bindings hold it. The `Arc` is what another
+/// library on another thread writes through (`BNWeb` access log).
+type HeldLogger = (Arc<Mutex<Logger>>, usize);
+
 /// The loggers of the module copy that runs on this thread
 /// (`bn_core_copy`): a task's close their destinations when the task ends.
 struct Registry {
     next: AtomicU64,
     /// Each logger with the number of bindings that hold it.
-    loggers: Mutex<HashMap<u64, (Logger, usize)>>,
+    loggers: Mutex<HashMap<u64, HeldLogger>>,
 }
 
 impl Default for Registry {
@@ -94,7 +98,7 @@ fn registry() -> std::sync::Arc<Registry> {
     bn_core_copy::table::<Registry>()
 }
 
-fn with_loggers<T>(body: impl FnOnce(&mut HashMap<u64, (Logger, usize)>) -> T) -> T {
+fn with_loggers<T>(body: impl FnOnce(&mut HashMap<u64, HeldLogger>) -> T) -> T {
     body(
         &mut registry()
             .loggers
@@ -112,10 +116,13 @@ fn with_logger(
     body: impl FnOnce(&mut Logger) -> Result<(), LogFailure>,
 ) -> i32 {
     let result = with_loggers(|loggers| {
-        loggers
-            .get_mut(&handle)
-            .ok_or(LogFailure::InvalidHandle)
-            .and_then(|(logger, _)| body(logger))
+        let Some((logger, _)) = loggers.get(&handle) else {
+            return Err(LogFailure::InvalidHandle);
+        };
+        let mut guard = logger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        body(&mut guard)
     });
     result.map_or_else(|failure| failed(ctx, operation, &failure), |()| BN_LOG_OK)
 }
@@ -222,7 +229,9 @@ pub extern "C" fn bn_rt_log_logger_new(
     match opened {
         Ok(logger) => {
             let handle = registry().next.fetch_add(1, Ordering::Relaxed);
-            with_loggers(|loggers| loggers.insert(handle, (logger, 1)));
+            with_loggers(|loggers| {
+                loggers.insert(handle, (Arc::new(Mutex::new(logger)), 1));
+            });
             // SAFETY: `out` was checked non-null; emitted code passes a
             // writable `i64` slot.
             unsafe { out.write(handle) };
@@ -508,10 +517,107 @@ pub extern "C" fn bn_rt_log_logger_delete(ctx: *const bn_ctx, handle: u64) -> i3
             None
         }
     });
-    if let Some(mut logger) = destroyed {
-        let _ = logger.close(&sink, TIMEOUT_MAX_MS);
+    if let Some(logger) = destroyed {
+        let mut guard = logger
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = guard.close(&sink, TIMEOUT_MAX_MS);
     }
     BN_LOG_OK
+}
+
+/// The logger behind `handle` on this thread's copy, shared with the caller.
+#[must_use]
+pub fn shared_logger(handle: u64) -> Option<Arc<Mutex<Logger>>> {
+    with_loggers(|loggers| loggers.get(&handle).map(|(logger, _)| Arc::clone(logger)))
+}
+
+/// One client access record through [`bn_rt_log_client_access`].
+#[allow(clippy::too_many_arguments)]
+pub fn client_access(
+    ctx: &bn_ctx,
+    handle: u64,
+    method: &str,
+    url: &str,
+    status: i64,
+    bytes: i64,
+    duration_ms: i64,
+    headers: &[(&str, &str)],
+) -> i32 {
+    let Ok(method) = std::ffi::CString::new(method) else {
+        return BN_LOG_OK;
+    };
+    let Ok(url) = std::ffi::CString::new(url) else {
+        return BN_LOG_OK;
+    };
+    let Ok(headers) = std::ffi::CString::new(header_blob(headers)) else {
+        return BN_LOG_OK;
+    };
+    bn_rt_log_client_access(
+        ctx,
+        handle,
+        method.as_ptr(),
+        url.as_ptr(),
+        status,
+        bytes,
+        duration_ms,
+        headers.as_ptr(),
+    )
+}
+
+/// One server access record: the fields `BNWeb` writes for a served request.
+///
+/// # Errors
+///
+/// The logger refused the record.
+pub fn server_access(
+    logger: &Logger,
+    sink: &dyn bn_core_log::LogSink,
+    method: &str,
+    path: &str,
+    status: u16,
+    request_id: Option<&str>,
+) -> Result<(), LogFailure> {
+    let mut fields = FieldMap::new();
+    fields.insert("http.method".to_owned(), method.to_owned());
+    fields.insert("http.path".to_owned(), path.to_owned());
+    fields.insert("http.status".to_owned(), status.to_string());
+    if let Some(request_id) = request_id {
+        fields.insert("request_id".to_owned(), request_id.to_owned());
+    }
+    logger.write_access(sink, &fields)
+}
+
+fn header_blob(headers: &[(&str, &str)]) -> String {
+    let mut blob = String::new();
+    for (name, value) in headers {
+        if name.contains(['\n', '\r', '\0']) || value.contains(['\n', '\r', '\0']) {
+            continue;
+        }
+        blob.push_str(name);
+        blob.push('\n');
+        blob.push_str(value);
+        blob.push('\n');
+    }
+    blob
+}
+
+/// The library name a host registers. The core does not spell it.
+#[must_use]
+pub fn log_library_name() -> &'static str {
+    "BNLog"
+}
+
+/// The descriptor path a host reports when a thunk does not match.
+#[must_use]
+pub fn log_binding_path() -> &'static str {
+    "modules/bn/BNLog.binding"
+}
+
+/// The descriptor this library's thunks were generated from.
+#[must_use]
+pub fn log_binding_text() -> &'static str {
+    include_str!("../../../../modules/bn/BNLog.binding")
 }
 
 #[cfg(test)]
