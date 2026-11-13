@@ -1,0 +1,6 @@
+# Crossing fixture for generated thunks. Not a library module.
+binding	1
+abi	0
+archive	bn_stdlib
+native	Echo.Run	bn_stdlib_fixture_echo	static	string	string|error
+native	Echo.Make	bn_stdlib_fixture_handle	static	string	handle|error

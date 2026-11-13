@@ -696,6 +696,7 @@ dependencies = [
  "bn_core_math",
  "bn_core_sqlite",
  "bn_core_text",
+ "bn_ir",
  "bn_limits",
  "bn_rt",
  "bn_types",

@@ -4,11 +4,13 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Stable C ABI for `BNLog` loggers used by compiled programs (bnlog.md,
-//! "API (0.6.5)"). The logger is the shared core (`bn_core_log`); a record's
-//! STRUCT arrives as its fields, in declaration order. A failure records its
-//! `Error` and returns its code.
+//! "API (0.6.5)"). The logger is the shared core (`bn_core_log`). A thunk
+//! receives a `STRUCT` as one pointer and passes that struct's fields, in
+//! declaration order, to the export. A failure records its `Error` and
+//! returns its code.
 #![allow(unsafe_code)]
 
+mod fixture;
 mod host;
 pub(crate) mod thunks;
 

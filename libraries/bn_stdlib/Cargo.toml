@@ -20,6 +20,9 @@ sqlite = ["dep:bn_core_sqlite"]
 json = ["dep:bn_core_json", "dep:serde_json"]
 ffi = ["dep:libffi", "dep:libloading"]
 
+[build-dependencies]
+bn_ir = { path = "../../crates/bn_ir" }
+
 [dependencies]
 bn_abi = { path = "../../crates/bn_abi" }
 bn_catalog = { path = "../../crates/bn_catalog" }

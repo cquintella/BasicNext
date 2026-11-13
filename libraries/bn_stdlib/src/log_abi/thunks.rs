@@ -3,56 +3,48 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Thunks for the log exports. The generator replaces this stub.
+//! Thunks generated from the log descriptor. Each one calls the export the
+//! descriptor names. A `STRUCT` arrives as one pointer.
+
+#![allow(
+    unsafe_code,
+    reason = "a thunk reads the STRUCT pointer the caller passed for this call"
+)]
 
 use std::ffi::c_char;
 
-use bn_abi::thunk::{Entry, FieldKind};
+use bn_abi::BN_NULL_ARGUMENT;
+use bn_abi::bn_ctx;
+use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Value, Word};
 
-/// The C layout of `Event`. The generator fills the fields.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct LogEvent {
-    /// `service`.
-    pub service: *const c_char,
-    /// `request_id`.
-    pub request_id: *const c_char,
-    /// `route`.
-    pub route: *const c_char,
-    /// `user`.
-    pub user: *const c_char,
-    /// `detail`.
-    pub detail: *const c_char,
-    /// `code`.
-    pub code: i64,
+fn rejected() -> Result<Value, Failure> {
+    Err(Failure {
+        status: BN_NULL_ARGUMENT,
+    })
 }
 
-/// No thunk is registered until the generator runs.
-#[must_use]
-pub fn library_thunk(_symbol: &str) -> Option<&'static Entry> {
-    None
+fn done(status: i32) -> Result<Value, Failure> {
+    if status == 0 {
+        Ok(Value::None)
+    } else {
+        Err(Failure { status })
+    }
 }
 
-/// No string-result thunk until the generator runs.
-#[must_use]
-pub fn string_result_thunk() -> Option<&'static Entry> {
-    None
+fn done_handle(status: i32, handle: u64) -> Result<Value, Failure> {
+    if status == 0 {
+        Ok(Value::Handle(handle))
+    } else {
+        Err(Failure { status })
+    }
 }
 
-/// No handle-result thunk until the generator runs.
-#[must_use]
-pub fn handle_result_thunk() -> Option<&'static Entry> {
-    None
+fn done_string(status: i32, text: *mut c_char) -> Result<Value, Failure> {
+    if status == 0 {
+        Ok(Value::String(text))
+    } else {
+        Err(Failure { status })
+    }
 }
 
-/// Fields of `Event`, filled by the generator.
-#[must_use]
-pub fn log_event_fields() -> &'static [FieldKind] {
-    &[]
-}
-
-/// Fields of `Apache`, filled by the generator.
-#[must_use]
-pub fn log_apache_fields() -> &'static [FieldKind] {
-    &[]
-}
+include!(concat!(env!("OUT_DIR"), "/log_thunks.rs"));
