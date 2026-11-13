@@ -62,9 +62,19 @@ pub(crate) fn read_descriptor(
         Ok(_) => {}
     }
     let text = bounded_text(&path).map_err(failure)?;
-    BindingTable::parse(&text)
-        .map(|table| Some(Arc::new(table)))
-        .map_err(|error| failure(error.to_string()))
+    let table = BindingTable::parse(&text).map_err(|error| failure(error.to_string()))?;
+    if let Some(needed) = table.abi
+        && needed > bn_abi::ABI_VERSION
+    {
+        let needed_text = needed.to_string();
+        let host_text = bn_abi::ABI_VERSION.to_string();
+        return Err(failure(bn_catalog::fill(
+            "modules",
+            "binding.error.abi_too_new",
+            &[("needed", &needed_text), ("host", &host_text)],
+        )));
+    }
+    Ok(Some(Arc::new(table)))
 }
 
 fn not_a_file() -> String {

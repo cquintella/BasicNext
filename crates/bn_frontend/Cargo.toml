@@ -16,6 +16,7 @@ frontend-host-spec-path = []
 workspace = true
 
 [dependencies]
+bn_abi = { path = "../bn_abi" }
 bn_catalog = { path = "../bn_catalog" }
 bn_diag = { path = "../bn_diag" }
 bn_ir = { path = "../bn_ir" }

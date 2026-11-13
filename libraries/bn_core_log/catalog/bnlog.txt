@@ -79,5 +79,3 @@ allows.console = Console
 allows.filesystem = FileSystem
 error.apache_level.message = cannot write a level record to an APACHE logger
 error.capability.cause = the destination needs IMPORT {capability}
-error.unavailable.cause = the BNLog member is not supplied by this runtime
-context.non_struct = non-STRUCT value
