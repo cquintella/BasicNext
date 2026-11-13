@@ -85,24 +85,6 @@ fn check_policy(policy: &Policy, operation: &'static str) -> Result<(), Failure>
     Ok(())
 }
 
-/// The machine's host name, as `uname` (Unix) or `COMPUTERNAME` (Windows)
-/// gives it; `None` where the platform has none. A logging library writes it as
-/// the SYSLOG `HOSTNAME`. It is not a `HOST.Env` read, so no policy applies.
-#[must_use]
-pub fn host_name() -> Option<String> {
-    #[cfg(all(unix, not(target_os = "wasi")))]
-    let name = rustix::system::uname()
-        .nodename()
-        .to_str()
-        .ok()
-        .map(str::to_owned);
-    #[cfg(windows)]
-    let name = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(any(windows, all(unix, not(target_os = "wasi")))))]
-    let name: Option<String> = None;
-    name.filter(|name| !name.is_empty())
-}
-
 /// Reads the value of an environment variable.
 ///
 /// Checked in order:

@@ -32,6 +32,23 @@ pub use records::{Apache, Event, http_client_access};
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 const RECORD_TOO_LONG: &str = "serialized log record exceeds 64 KiB";
 
+/// The machine's host name, as `uname` (Unix) or `COMPUTERNAME` (Windows)
+/// gives it; empty where the platform has none. A log record writes it as
+/// the SYSLOG `HOSTNAME`. It is not a `HOST.Env` read, so no policy applies.
+fn machine_host() -> String {
+    #[cfg(all(unix, not(target_os = "wasi")))]
+    let name = rustix::system::uname()
+        .nodename()
+        .to_str()
+        .ok()
+        .map(str::to_owned);
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").ok();
+    #[cfg(not(any(windows, all(unix, not(target_os = "wasi")))))]
+    let name: Option<String> = None;
+    name.filter(|name| !name.is_empty()).unwrap_or_default()
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Level {
     Error = 0,
@@ -160,7 +177,7 @@ impl Record {
             level,
             message: message.to_owned(),
             fields,
-            host: bn_host_env::host_name().unwrap_or_default(),
+            host: machine_host(),
             process: std::process::id(),
         }
     }
