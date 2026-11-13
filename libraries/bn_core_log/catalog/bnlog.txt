@@ -57,6 +57,7 @@ event.detail = detail
 event.code = code
 
 # Contract names of the operations (Error.Operation).
+op.logger.panic = BNLog
 op.logger.new = BNLog.Logger.New
 op.logger.access = BNLog.Logger.Access
 op.logger.set_level = BNLog.Logger.SetLevel
@@ -79,3 +80,4 @@ allows.console = Console
 allows.filesystem = FileSystem
 error.apache_level.message = cannot write a level record to an APACHE logger
 error.capability.cause = the destination needs IMPORT {capability}
+error.panic.cause = the export panicked

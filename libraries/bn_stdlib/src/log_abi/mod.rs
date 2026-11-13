@@ -27,6 +27,20 @@ use bn_core_log::{
 
 pub(crate) const BN_LOG_OK: i32 = 0;
 
+/// Runs one export. A panic is recorded on this call's report as
+/// `UNAVAILABLE` and does not leave the export.
+fn guard(context: *const bn_ctx, body: impl FnOnce() -> i32) -> i32 {
+    begin_call(context);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(status) => status,
+        Err(_) => failed(
+            context,
+            operation("op.logger.panic"),
+            &LogFailure::Unavailable(operation("error.panic.cause")),
+        ),
+    }
+}
+
 /// Drops the previous call's report. A `bn_report_set` that writes nothing
 /// then leaves code `0`, so adopt does not copy that older failure.
 fn begin_call(ctx: *const bn_ctx) {
@@ -210,35 +224,36 @@ pub extern "C" fn bn_rt_log_logger_new(
     destination: *const c_char,
     out: *mut u64,
 ) -> i32 {
-    begin_call(ctx);
-    let op = Operation::New.name();
-    if out.is_null() {
-        return failed(ctx, op, &LogFailure::InvalidHandle);
-    }
-    let sink = match require_sink(ctx, op) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    let opened = Logger::open(
-        &text(label),
-        &text(format),
-        &text(destination),
-        host::imports(&sink),
-        &sink,
-    );
-    match opened {
-        Ok(logger) => {
-            let handle = registry().next.fetch_add(1, Ordering::Relaxed);
-            with_loggers(|loggers| {
-                loggers.insert(handle, (Arc::new(Mutex::new(logger)), 1));
-            });
-            // SAFETY: `out` was checked non-null; emitted code passes a
-            // writable `i64` slot.
-            unsafe { out.write(handle) };
-            BN_LOG_OK
+    guard(ctx, || {
+        let op = Operation::New.name();
+        if out.is_null() {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
         }
-        Err(failure) => failed(ctx, op, &failure),
-    }
+        let sink = match require_sink(ctx, op) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        let opened = Logger::open(
+            &text(label),
+            &text(format),
+            &text(destination),
+            host::imports(&sink),
+            &sink,
+        );
+        match opened {
+            Ok(logger) => {
+                let handle = registry().next.fetch_add(1, Ordering::Relaxed);
+                with_loggers(|loggers| {
+                    loggers.insert(handle, (Arc::new(Mutex::new(logger)), 1));
+                });
+                // SAFETY: `out` was checked non-null; emitted code passes a
+                // writable `i64` slot.
+                unsafe { out.write(handle) };
+                BN_LOG_OK
+            }
+            Err(failure) => failed(ctx, op, &failure),
+        }
+    })
 }
 
 /// `Logger.Error` … `Logger.Silly`: one record at `level` (`0..6`).
@@ -256,28 +271,29 @@ pub extern "C" fn bn_rt_log_logger_write(
     detail: *const c_char,
     code: i64,
 ) -> i32 {
-    begin_call(ctx);
-    let Some(level) = Level::from_i64(level) else {
-        return failed(
-            ctx,
-            operation("op.logger.info"),
-            &LogFailure::OutOfRange {
-                what: operation("what.level"),
-                value: i128::from(level),
-                min: Level::Error as i128,
-                max: Level::Silly as i128,
-            },
-        );
-    };
-    let event = event_fields(service, request_id, route, user, detail, code);
-    let message = text(message);
-    let operation = level.operation();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    with_logger(ctx, handle, operation, |logger| {
-        logger.write_event(&sink, level, &message, &event)
+    guard(ctx, || {
+        let Some(level) = Level::from_i64(level) else {
+            return failed(
+                ctx,
+                operation("op.logger.info"),
+                &LogFailure::OutOfRange {
+                    what: operation("what.level"),
+                    value: i128::from(level),
+                    min: Level::Error as i128,
+                    max: Level::Silly as i128,
+                },
+            );
+        };
+        let event = event_fields(service, request_id, route, user, detail, code);
+        let message = text(message);
+        let operation = level.operation();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        with_logger(ctx, handle, operation, |logger| {
+            logger.write_event(&sink, level, &message, &event)
+        })
     })
 }
 
@@ -342,17 +358,18 @@ pub extern "C" fn bn_rt_log_logger_access(
     referrer: *const c_char,
     agent: *const c_char,
 ) -> i32 {
-    begin_call(ctx);
-    let request = apache_fields(
-        remote, method, path, protocol, status, bytes, referrer, agent,
-    );
-    let operation = Operation::Access.name();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    with_logger(ctx, handle, operation, |logger| {
-        logger.write_access(&sink, &request)
+    guard(ctx, || {
+        let request = apache_fields(
+            remote, method, path, protocol, status, bytes, referrer, agent,
+        );
+        let operation = Operation::Access.name();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        with_logger(ctx, handle, operation, |logger| {
+            logger.write_access(&sink, &request)
+        })
     })
 }
 
@@ -369,36 +386,38 @@ pub extern "C" fn bn_rt_log_client_access(
     duration_ms: i64,
     headers: *const c_char,
 ) -> i32 {
-    begin_call(ctx);
-    let headers = header_pairs(&c_string(headers));
-    let header_refs: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let operation = Operation::Access.name();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    let fields = http_client_access(
-        &c_string(method),
-        &c_string(url),
-        status,
-        bytes,
-        duration_ms,
-        &header_refs,
-    );
-    with_logger(ctx, handle, operation, |logger| {
-        logger.write_access(&sink, &fields)
+    guard(ctx, || {
+        let headers = header_pairs(&c_string(headers));
+        let header_refs: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let operation = Operation::Access.name();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        let fields = http_client_access(
+            &c_string(method),
+            &c_string(url),
+            status,
+            bytes,
+            duration_ms,
+            &header_refs,
+        );
+        with_logger(ctx, handle, operation, |logger| {
+            logger.write_access(&sink, &fields)
+        })
     })
 }
 
 /// `Logger.SetLevel`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_set_level(ctx: *const bn_ctx, handle: u64, minimum: i64) -> i32 {
-    begin_call(ctx);
-    with_logger(ctx, handle, Operation::SetLevel.name(), |logger| {
-        logger.set_level(i128::from(minimum))
+    guard(ctx, || {
+        with_logger(ctx, handle, Operation::SetLevel.name(), |logger| {
+            logger.set_level(i128::from(minimum))
+        })
     })
 }
 
@@ -414,10 +433,11 @@ pub extern "C" fn bn_rt_log_logger_set_defaults(
     detail: *const c_char,
     code: i64,
 ) -> i32 {
-    begin_call(ctx);
-    let defaults = event_fields(service, request_id, route, user, detail, code);
-    with_logger(ctx, handle, Operation::SetDefaults.name(), |logger| {
-        logger.set_event_defaults(defaults)
+    guard(ctx, || {
+        let defaults = event_fields(service, request_id, route, user, detail, code);
+        with_logger(ctx, handle, Operation::SetDefaults.name(), |logger| {
+            logger.set_event_defaults(defaults)
+        })
     })
 }
 
@@ -436,40 +456,43 @@ pub extern "C" fn bn_rt_log_logger_set_access_defaults(
     referrer: *const c_char,
     agent: *const c_char,
 ) -> i32 {
-    begin_call(ctx);
-    let defaults = apache_fields(
-        remote, method, path, protocol, status, bytes, referrer, agent,
-    );
-    with_logger(ctx, handle, Operation::SetAccessDefaults.name(), |logger| {
-        logger.set_access_defaults(defaults)
+    guard(ctx, || {
+        let defaults = apache_fields(
+            remote, method, path, protocol, status, bytes, referrer, agent,
+        );
+        with_logger(ctx, handle, Operation::SetAccessDefaults.name(), |logger| {
+            logger.set_access_defaults(defaults)
+        })
     })
 }
 
 /// `Logger.Flush`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
-    begin_call(ctx);
-    let operation = Operation::Flush.name();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    with_logger(ctx, handle, operation, |logger| {
-        logger.flush(&sink, i128::from(timeout_ms))
+    guard(ctx, || {
+        let operation = Operation::Flush.name();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        with_logger(ctx, handle, operation, |logger| {
+            logger.flush(&sink, i128::from(timeout_ms))
+        })
     })
 }
 
 /// `Logger.Close`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
-    begin_call(ctx);
-    let operation = Operation::Close.name();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    with_logger(ctx, handle, operation, |logger| {
-        logger.close(&sink, i128::from(timeout_ms))
+    guard(ctx, || {
+        let operation = Operation::Close.name();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        with_logger(ctx, handle, operation, |logger| {
+            logger.close(&sink, i128::from(timeout_ms))
+        })
     })
 }
 
@@ -477,21 +500,22 @@ pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeou
 /// the error case of `Logger OR Error`, which holds no logger.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i32 {
-    begin_call(ctx);
-    if handle == 0 {
-        return BN_LOG_OK;
-    }
-    let held = with_loggers(|loggers| {
-        loggers
-            .get_mut(&handle)
-            .map(|(_, holders)| *holders += 1)
-            .is_some()
-    });
-    if held {
-        BN_LOG_OK
-    } else {
-        failed(ctx, Operation::Close.name(), &LogFailure::InvalidHandle)
-    }
+    guard(ctx, || {
+        if handle == 0 {
+            return BN_LOG_OK;
+        }
+        let held = with_loggers(|loggers| {
+            loggers
+                .get_mut(&handle)
+                .map(|(_, holders)| *holders += 1)
+                .is_some()
+        });
+        if held {
+            BN_LOG_OK
+        } else {
+            failed(ctx, Operation::Close.name(), &LogFailure::InvalidHandle)
+        }
+    })
 }
 
 /// One binding fewer holds the logger behind `handle`; the last one destroys
@@ -499,31 +523,32 @@ pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i3
 /// received). Handle 0 holds no logger.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_delete(ctx: *const bn_ctx, handle: u64) -> i32 {
-    begin_call(ctx);
-    if handle == 0 {
-        return BN_LOG_OK;
-    }
-    let operation = Operation::Close.name();
-    let sink = match require_sink(ctx, operation) {
-        Ok(sink) => sink,
-        Err(status) => return status,
-    };
-    let destroyed = with_loggers(|loggers| {
-        let (_, holders) = loggers.get_mut(&handle)?;
-        *holders -= 1;
-        if *holders == 0 {
-            loggers.remove(&handle).map(|(logger, _)| logger)
-        } else {
-            None
+    guard(ctx, || {
+        if handle == 0 {
+            return BN_LOG_OK;
         }
-    });
-    if let Some(logger) = destroyed {
-        let mut guard = logger
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = guard.close(&sink, TIMEOUT_MAX_MS);
-    }
-    BN_LOG_OK
+        let operation = Operation::Close.name();
+        let sink = match require_sink(ctx, operation) {
+            Ok(sink) => sink,
+            Err(status) => return status,
+        };
+        let destroyed = with_loggers(|loggers| {
+            let (_, holders) = loggers.get_mut(&handle)?;
+            *holders -= 1;
+            if *holders == 0 {
+                loggers.remove(&handle).map(|(logger, _)| logger)
+            } else {
+                None
+            }
+        });
+        if let Some(logger) = destroyed {
+            let mut locked = logger
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = locked.close(&sink, TIMEOUT_MAX_MS);
+        }
+        BN_LOG_OK
+    })
 }
 
 /// The logger behind `handle` on this thread's copy, shared with the caller.
@@ -625,8 +650,9 @@ pub fn log_binding_text() -> &'static str {
 #[cfg(test)]
 #[allow(clippy::panic, reason = "the probe is the panic an export must catch")]
 pub extern "C" fn bn_rt_log_panic_probe(ctx: *const bn_ctx) -> i32 {
-    begin_call(ctx);
-    panic!("log export");
+    guard(ctx, || {
+        panic!("log export");
+    })
 }
 
 #[cfg(test)]
