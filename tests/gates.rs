@@ -24,6 +24,8 @@ mod bni_performance;
 mod callee_names;
 #[path = "gates/catalog_keys.rs"]
 mod catalog_keys;
+#[path = "gates/core_library_names.rs"]
+mod core_library_names;
 #[path = "gates/crypto_surface.rs"]
 mod crypto_surface;
 #[path = "gates/dependency_gate.rs"]
