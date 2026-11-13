@@ -5,6 +5,15 @@
 
 //! The generic native provider: one thunk per descriptor record.
 
+#![allow(
+    clippy::panic,
+    reason = "a test helper stops with the value that was missing"
+)]
+#![allow(
+    clippy::manual_let_else,
+    reason = "the match is the assertion that load was refused"
+)]
+
 use std::path::PathBuf;
 
 use bn_abi::thunk::{Entry, FieldKind};

@@ -162,6 +162,18 @@ impl<'a> LibraryCall<'a> {
         (host.timestamp_ms)(host_context)
     }
 
+    /// The context of this call, with its host and report pointers current.
+    pub fn with_context<T>(&mut self, body: impl FnOnce(&bn_ctx) -> T) -> T {
+        self.prepare();
+        body(&self.ctx)
+    }
+
+    /// The report the last call wrote, or an empty report.
+    #[must_use]
+    pub fn report(&self) -> bn_report {
+        self.report
+    }
+
     /// Whether this call grants `name`. An unknown name is refused.
     #[must_use]
     pub fn allows(&mut self, name: &str) -> bool {

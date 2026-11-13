@@ -6,14 +6,22 @@
 //! A library provider that calls thunks generated from a binding descriptor.
 //! The context is built for the call. A `STRUCT` is one pointer.
 
+use std::collections::HashMap;
 use std::io::Write;
 
-use bn_abi::thunk::{Entry, FieldKind};
+use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Word};
+use bn_abi::{bn_report, bounded_text};
 use bn_diag::Diagnostic;
-use bn_ir::binding::BindingTable;
+use bn_ir::binding::{
+    AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
+};
 use bn_rt::Policy;
+use bn_rt::string::{bn_rt_str_release, c_string_from_bytes, string_text};
 use bn_source::{Position, Revision, SourceId, Span};
-use bn_value::Value;
+use bn_value::{Value, shared_string};
+
+use crate::LibraryCall;
+use crate::provider::{CoreContext, Provider};
 
 /// Finds the thunk of one native symbol.
 pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
@@ -22,7 +30,18 @@ pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
 pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
 
 /// One library served through thunks.
-pub struct NativeProvider;
+#[derive(Debug)]
+pub struct NativeProvider {
+    library: String,
+    members: HashMap<String, Member>,
+    fields: FieldLookup,
+}
+
+#[derive(Debug)]
+struct Member {
+    entry: &'static Entry,
+    handle_class: String,
+}
 
 /// The host of one call: where the context writes and which policy it carries.
 pub struct CallHost<'a> {
@@ -36,6 +55,16 @@ pub struct CallHost<'a> {
     pub filesystem: bool,
 }
 
+impl std::fmt::Debug for CallHost<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CallHost")
+            .field("console", &self.console)
+            .field("filesystem", &self.filesystem)
+            .finish_non_exhaustive()
+    }
+}
+
 impl NativeProvider {
     /// Checks every native and handle symbol against `thunks`.
     ///
@@ -44,13 +73,36 @@ impl NativeProvider {
     /// Returns `BINDING_INVALID` when a symbol has no thunk, or the thunk's
     /// parameter list differs from the record.
     pub fn load(
-        _library: &str,
+        library: &str,
         path: &str,
-        _table: &BindingTable,
-        _thunks: ThunkLookup,
-        _fields: FieldLookup,
+        table: &BindingTable,
+        thunks: ThunkLookup,
+        fields: FieldLookup,
     ) -> Result<Self, Diagnostic> {
-        Err(refused(path, "stub"))
+        let mut members = HashMap::new();
+        for (name, binding) in &table.members {
+            let MemberBinding::Native(native) = binding else {
+                continue;
+            };
+            let entry = ready(path, native, thunks, fields)?;
+            let handle_class = class_of(library, name);
+            members.insert(
+                name.clone(),
+                Member {
+                    entry,
+                    handle_class,
+                },
+            );
+        }
+        for hooks in table.handles.values() {
+            let _retain = hook(path, &hooks.retain, thunks)?;
+            let _release = hook(path, &hooks.release, thunks)?;
+        }
+        Ok(Self {
+            library: library.to_owned(),
+            members,
+            fields,
+        })
     }
 
     /// Marshals `arguments`, builds the context, and calls the member's thunk.
@@ -61,15 +113,400 @@ impl NativeProvider {
     /// A failing thunk is `Ok` of `Value::Error` carrying that call's report.
     pub fn invoke(
         &self,
-        _host: CallHost<'_>,
-        _member: &str,
-        _arguments: &[Value],
+        host: CallHost<'_>,
+        member: &str,
+        arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
-        Err(refused("", "stub"))
+        let Some(ready) = self.members.get(member) else {
+            return Err(crate::runtime_error(
+                bn_diag::DiagId::FUNCTION_NOT_FOUND,
+                member,
+                call_span(),
+            ));
+        };
+        let marshalled = marshal(ready.entry, arguments, self.fields)?;
+        let mut frame =
+            LibraryCall::new(host.output, host.policy, 0, host.console, host.filesystem);
+        let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
+        let report = frame.report();
+        Ok(finish(outcome, report, &self.library, &ready.handle_class))
     }
 }
 
-fn refused(path: &str, detail: &str) -> Diagnostic {
+impl Provider for NativeProvider {
+    fn call(
+        &mut self,
+        core: &mut dyn CoreContext,
+        member: &str,
+        arguments: Vec<Value>,
+        _span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        self.invoke(
+            CallHost {
+                output: core.output(),
+                policy,
+                console,
+                filesystem,
+            },
+            member,
+            &arguments,
+        )
+    }
+}
+
+fn ready(
+    path: &str,
+    native: &NativeBinding,
+    thunks: ThunkLookup,
+    fields: FieldLookup,
+) -> Result<&'static Entry, Diagnostic> {
+    let Some(entry) = thunks(&native.symbol) else {
+        return Err(missing(path, &native.symbol));
+    };
+    if !entry.context_first() || entry.parameters().len() != declared(native).len() {
+        return Err(shape(path, &native.symbol));
+    }
+    let declared = declared(native);
+    for (word, abi) in entry.parameters().iter().zip(declared.iter().copied()) {
+        if !word_matches(word, abi, fields) || entry.result() != result_shape(native.result) {
+            return Err(shape(path, &native.symbol));
+        }
+    }
+    if result_shape(native.result) != entry.result() {
+        return Err(shape(path, &native.symbol));
+    }
+    Ok(entry)
+}
+
+fn declared(native: &NativeBinding) -> Vec<AbiType> {
+    let mut types = Vec::new();
+    if native.receiver == Receiver::Instance {
+        types.push(AbiType::Handle);
+    }
+    types.extend(native.parameters.iter().copied());
+    types
+}
+
+fn result_shape(result: ResultConvention) -> ResultShape {
+    match result {
+        ResultConvention::VoidOrError => ResultShape::VoidOrError,
+        ResultConvention::ValueOrError(AbiType::String) => ResultShape::StringOrError,
+        ResultConvention::ValueOrError(AbiType::Handle) => ResultShape::HandleOrError,
+        ResultConvention::Void | ResultConvention::Value(_) | ResultConvention::ValueOrError(_) => {
+            ResultShape::Status
+        }
+    }
+}
+
+fn hook(path: &str, symbol: &str, thunks: ThunkLookup) -> Result<&'static Entry, Diagnostic> {
+    let Some(entry) = thunks(symbol) else {
+        return Err(missing(path, symbol));
+    };
+    let parameters = entry.parameters();
+    let handle = matches!(parameters.first(), Some(Word::Handle));
+    if entry.context_first()
+        && parameters.len() == 1
+        && handle
+        && entry.result() == ResultShape::Status
+    {
+        Ok(entry)
+    } else {
+        Err(shape(path, symbol))
+    }
+}
+
+fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
+    match (word, abi) {
+        (Word::Int64, AbiType::Int64)
+        | (Word::String, AbiType::String)
+        | (Word::Handle, AbiType::Handle) => true,
+        (Word::Struct(name), AbiType::Struct) => fields(name).is_some(),
+        _ => false,
+    }
+}
+
+fn class_of(library: &str, member: &str) -> String {
+    member
+        .split_once('.')
+        .map_or_else(|| library.to_owned(), |(class, _rest)| class.to_owned())
+}
+
+struct Marshalled {
+    arguments: Vec<Argument>,
+    records: Vec<Vec<u64>>,
+    held: Vec<*mut std::ffi::c_char>,
+}
+
+impl Drop for Marshalled {
+    fn drop(&mut self) {
+        for pointer in &self.held {
+            let _ = bn_rt_str_release(*pointer);
+        }
+    }
+}
+
+fn marshal(
+    entry: &Entry,
+    arguments: &[Value],
+    fields: FieldLookup,
+) -> Result<Marshalled, Diagnostic> {
+    if arguments.len() != entry.parameters().len() {
+        return Err(crate::type_mismatch(
+            entry.parameters().len(),
+            arguments.len(),
+            entry.symbol(),
+            call_span(),
+        ));
+    }
+    let mut marshalled = Marshalled {
+        arguments: Vec::new(),
+        records: Vec::new(),
+        held: Vec::new(),
+    };
+    for (word, value) in entry.parameters().iter().zip(arguments.iter()) {
+        let argument = one_argument(word, value, fields, &mut marshalled)?;
+        marshalled.arguments.push(argument);
+    }
+    Ok(marshalled)
+}
+
+fn one_argument(
+    word: &Word,
+    value: &Value,
+    fields: FieldLookup,
+    marshalled: &mut Marshalled,
+) -> Result<Argument, Diagnostic> {
+    match word {
+        Word::Int64 => int_argument(value),
+        Word::String => string_argument(value, marshalled),
+        Word::Handle => handle_argument(value),
+        Word::Struct(name) => struct_argument(name, value, fields, marshalled),
+    }
+}
+
+fn int_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    let Value::Integer(number, _) = value else {
+        return Err(crate::type_mismatch(
+            "INT64",
+            "non-integer",
+            "library call",
+            call_span(),
+        ));
+    };
+    let Ok(narrow) = i64::try_from(*number) else {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            "library call",
+            call_span(),
+        ));
+    };
+    Ok(Argument::Int64(narrow))
+}
+
+fn string_argument(value: &Value, marshalled: &mut Marshalled) -> Result<Argument, Diagnostic> {
+    let Value::String(text) = value else {
+        return Err(crate::type_mismatch(
+            "STRING",
+            "non-string",
+            "library call",
+            call_span(),
+        ));
+    };
+    let pointer = c_string_from_bytes(text.as_bytes());
+    if pointer.is_null() {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            bn_catalog::text("string", "msg.string_size_fits_address_space"),
+            call_span(),
+        ));
+    }
+    marshalled.held.push(pointer);
+    Ok(Argument::String(pointer))
+}
+
+fn handle_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    let Value::LibraryHandle { id, .. } = value else {
+        return Err(crate::type_mismatch(
+            "handle",
+            "non-handle",
+            "library call",
+            call_span(),
+        ));
+    };
+    Ok(Argument::Handle(*id))
+}
+
+fn struct_argument(
+    name: &str,
+    value: &Value,
+    fields: FieldLookup,
+    marshalled: &mut Marshalled,
+) -> Result<Argument, Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            name,
+            "non-struct",
+            "library call",
+            call_span(),
+        ));
+    };
+    let Some(layout) = fields(name) else {
+        return Err(crate::type_mismatch(
+            name,
+            "unknown struct",
+            "library call",
+            call_span(),
+        ));
+    };
+    if record.len() != layout.len() || !struct_slots_fit() {
+        return Err(crate::type_mismatch(
+            layout.len(),
+            record.len(),
+            "library call",
+            call_span(),
+        ));
+    }
+    let mut words = Vec::with_capacity(layout.len());
+    for (kind, field) in layout.iter().zip(record.iter()) {
+        words.push(struct_word(*kind, field, marshalled)?);
+    }
+    marshalled.records.push(words);
+    let Some(stored) = marshalled.records.last() else {
+        return Err(crate::type_mismatch(
+            name,
+            "struct",
+            "library call",
+            call_span(),
+        ));
+    };
+    Ok(Argument::Struct(stored.as_ptr().cast::<()>()))
+}
+
+fn struct_slots_fit() -> bool {
+    size_of::<*const std::ffi::c_char>() == size_of::<u64>()
+        && align_of::<*const std::ffi::c_char>() <= align_of::<u64>()
+        && size_of::<i64>() == size_of::<u64>()
+}
+
+fn struct_word(
+    kind: FieldKind,
+    field: &Value,
+    marshalled: &mut Marshalled,
+) -> Result<u64, Diagnostic> {
+    match kind {
+        FieldKind::String => string_word(field, marshalled),
+        FieldKind::Int64 => int_word(field),
+    }
+}
+
+fn string_word(field: &Value, marshalled: &mut Marshalled) -> Result<u64, Diagnostic> {
+    let Value::String(text) = field else {
+        return Err(crate::type_mismatch(
+            "STRING",
+            "non-string",
+            "library call",
+            call_span(),
+        ));
+    };
+    let pointer = c_string_from_bytes(text.as_bytes());
+    if pointer.is_null() {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            bn_catalog::text("string", "msg.string_size_fits_address_space"),
+            call_span(),
+        ));
+    }
+    marshalled.held.push(pointer);
+    u64::try_from(pointer as usize).map_err(|_| {
+        crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            "library call",
+            call_span(),
+        )
+    })
+}
+
+fn int_word(field: &Value) -> Result<u64, Diagnostic> {
+    let Value::Integer(number, _) = field else {
+        return Err(crate::type_mismatch(
+            "INT64",
+            "non-integer",
+            "library call",
+            call_span(),
+        ));
+    };
+    let narrow = i64::try_from(*number).map_err(|_| {
+        crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            "library call",
+            call_span(),
+        )
+    })?;
+    Ok(u64::from_ne_bytes(narrow.to_ne_bytes()))
+}
+
+fn finish(
+    outcome: Result<bn_abi::thunk::Value, Failure>,
+    report: bn_report,
+    library: &str,
+    handle_class: &str,
+) -> Value {
+    match outcome {
+        Ok(bn_abi::thunk::Value::None) => Value::Null,
+        Ok(bn_abi::thunk::Value::String(pointer)) => {
+            let text = string_text(pointer).unwrap_or_default();
+            let _ = bn_rt_str_release(pointer);
+            Value::String(shared_string(text))
+        }
+        Ok(bn_abi::thunk::Value::Handle(id)) => Value::LibraryHandle {
+            provider: shared_string(library),
+            kind: shared_string(handle_class),
+            id,
+        },
+        Err(failure) => error_value(report, failure.status),
+    }
+}
+
+fn error_value(report: bn_report, status: i32) -> Value {
+    let code = if report.code == 0 {
+        status
+    } else {
+        report.code
+    };
+    Value::error_report(
+        code,
+        &bounded_text(report.operation).unwrap_or_default(),
+        bounded_text(report.message).unwrap_or_default(),
+        bounded_text(report.cause).unwrap_or_default(),
+    )
+}
+
+fn missing(path: &str, symbol: &str) -> Diagnostic {
+    invalid(
+        path,
+        bn_catalog::fill(
+            "modules",
+            "binding.error.missing_thunk",
+            &[("symbol", &symbol)],
+        ),
+    )
+}
+
+fn shape(path: &str, symbol: &str) -> Diagnostic {
+    invalid(
+        path,
+        bn_catalog::fill(
+            "modules",
+            "binding.error.thunk_shape",
+            &[("symbol", &symbol)],
+        ),
+    )
+}
+
+fn invalid(path: &str, detail: String) -> Diagnostic {
     let span = call_span();
     match Diagnostic::structured(
         bn_diag::DiagId::BINDING_INVALID,
