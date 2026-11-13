@@ -123,7 +123,6 @@ pub struct Module {
     pub interfaces: BTreeSet<String>,
     pub bndata_providers: HashSet<ModuleId>,
     pub bnmath_providers: HashSet<ModuleId>,
-    pub bnlog_providers: HashSet<ModuleId>,
     pub bnjson_providers: HashSet<ModuleId>,
     pub bnweb_providers: HashSet<ModuleId>,
     pub bndispatch_providers: HashSet<ModuleId>,
@@ -131,6 +130,9 @@ pub struct Module {
     pub bncompress_providers: HashSet<ModuleId>,
     pub bnsqlite_providers: HashSet<ModuleId>,
     pub bnffi_providers: HashSet<ModuleId>,
+    /// Each library module served only through its binding descriptor, with
+    /// the name its provider is registered under (the module's name).
+    pub library_modules: HashMap<ModuleId, String>,
     /// The binding descriptor of each library module that ships one
     /// (`<Module>.binding` beside its `.bn`), read by the frontend.
     pub library_bindings: HashMap<ModuleId, std::sync::Arc<crate::binding::BindingTable>>,
@@ -141,7 +143,6 @@ pub struct Module {
     pub network_import: Option<Span>,
     pub exec_import: Option<Span>,
     pub env_import: Option<Span>,
-    pub bnlog_import: Option<Span>,
     pub bnweb_import: Option<Span>,
     pub bncompress_import: Option<Span>,
     pub bnsqlite_import: Option<Span>,
@@ -640,11 +641,13 @@ impl Module {
     /// provides, if any. The interpreter routes `#<id>.<member>` callees to the
     /// library provider registered under this name.
     #[must_use]
-    pub fn standard_library_of(&self, id: ModuleId) -> Option<&'static str> {
+    pub fn standard_library_of(&self, id: ModuleId) -> Option<&str> {
+        if let Some(name) = self.library_modules.get(&id) {
+            return Some(name.as_str());
+        }
         [
             (&self.bnmath_providers, "BNMath"),
             (&self.bndata_providers, "BNData"),
-            (&self.bnlog_providers, "BNLog"),
             (&self.bnjson_providers, "BNJson"),
             (&self.bnweb_providers, "BNWeb"),
             (&self.bndispatch_providers, "BNDispatch"),

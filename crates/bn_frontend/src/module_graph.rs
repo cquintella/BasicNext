@@ -25,7 +25,6 @@ pub use crate::types::ModuleId;
 pub enum StandardModule {
     BNData,
     BNMath,
-    BNLog,
     BNWeb,
     BNJson,
     BNDispatch,
@@ -33,6 +32,9 @@ pub enum StandardModule {
     BNCompress,
     BNSqlite,
     BNFfi,
+    /// A library module of the standard root served only through its
+    /// binding descriptor: the core knows it by no name.
+    Library,
 }
 
 /// Where an effective import root came from. Logged per root and per resolved
@@ -501,7 +503,6 @@ fn standard_module(path: &Path) -> Option<StandardModule> {
     match path.file_name().and_then(|name| name.to_str()) {
         Some("BNData.bn") if in_bn => Some(StandardModule::BNData),
         Some("BNMath.bn") if in_bn => Some(StandardModule::BNMath),
-        Some("BNLog.bn") if in_bn => Some(StandardModule::BNLog),
         Some("BNWeb.bn") if in_bn => Some(StandardModule::BNWeb),
         Some("BNJson.bn") if in_bn => Some(StandardModule::BNJson),
         Some("BNDispatch.bn") if in_bn => Some(StandardModule::BNDispatch),
@@ -511,6 +512,9 @@ fn standard_module(path: &Path) -> Option<StandardModule> {
         }
         Some("BNSqlite.bn") if in_bn => Some(StandardModule::BNSqlite),
         Some("BNFfi.bn") if in_bn => Some(StandardModule::BNFfi),
+        Some(_) if in_bn && crate::module_binding::has_descriptor(path) => {
+            Some(StandardModule::Library)
+        }
         _ => None,
     }
 }

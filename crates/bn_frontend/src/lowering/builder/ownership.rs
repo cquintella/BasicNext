@@ -41,12 +41,13 @@ impl Builder<'_> {
             // it (host.md). The count is a runtime table, not `bn_rt_arc_retain`.
             Type::Named(name) if bn_ir::names::is_counted_host_handle(name) => true,
             Type::Named(name) => declared(name),
-            // A `BNLog.Logger` is a counted handle: a copy retains it and the
-            // end of its last binding destroys it, which closes its
-            // destination.
+            // A class its library's binding descriptor counts (`handle`): a
+            // copy retains it and the end of its last binding releases it.
             Type::ImportedNamed { module, name }
-                if self.model.bnlog_modules.contains(module)
-                    && name == bn_ir::names::BNLOG_COUNTED_CLASS =>
+                if self
+                    .model
+                    .counted_library_classes
+                    .contains(&(*module, name.clone())) =>
             {
                 true
             }

@@ -7,7 +7,7 @@
 )]
 use super::*;
 
-impl Executor<'_, '_> {
+impl<'a> Executor<'a, '_> {
     pub(crate) fn call_named(
         &mut self,
         name: &str,
@@ -54,7 +54,8 @@ impl Executor<'_, '_> {
             // data it declares (a STRUCT default, a STATIC initializer) is
             // lowered and resolves to a function instead.
             Some(bn_ir::callee::Callee::Library { module, member, .. }) => {
-                let Some(library) = self.module.standard_library_of(*module) else {
+                let program: &'a Module = self.module;
+                let Some(library) = program.standard_library_of(*module) else {
                     return Err(not_found());
                 };
                 return self.call_library(library, member, arguments, span);
@@ -97,13 +98,13 @@ impl Executor<'_, '_> {
 
     pub(crate) fn call_library(
         &mut self,
-        library: &'static str,
+        library: &str,
         member: &str,
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
         // Take the provider out so it can borrow the core mutably during the call.
-        let Some(mut provider) = self.libraries.remove(library) else {
+        let Some((key, mut provider)) = self.libraries.remove_entry(library) else {
             return Err(runtime_error(
                 bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
                 format!("{library} provider unavailable"),
@@ -111,7 +112,7 @@ impl Executor<'_, '_> {
             ));
         };
         let result = provider.call(self, member, arguments, span);
-        self.libraries.insert(library, provider);
+        self.libraries.insert(key, provider);
         result
     }
 
@@ -200,13 +201,13 @@ impl Executor<'_, '_> {
     /// creating `BNLog` `Fields` for its access log).
     pub(crate) fn library_allocate_in(
         &mut self,
-        library: &'static str,
+        library: &str,
         class: &str,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let mut provider = self.libraries.remove(library)?;
+        let (key, mut provider) = self.libraries.remove_entry(library)?;
         let result = provider.allocate(class, span);
-        self.libraries.insert(library, provider);
+        self.libraries.insert(key, provider);
         result
     }
 

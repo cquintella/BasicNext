@@ -106,9 +106,13 @@ pub struct SemanticModel {
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
     pub bnmath_modules: HashSet<ModuleId>,
-    /// The `BNLog` modules this module imports: their `Logger` is a counted
-    /// handle (ARC), released when its last binding ends.
-    pub bnlog_modules: HashSet<ModuleId>,
+    /// The classes a library module served through its binding descriptor
+    /// counts (its `handle` records): a copy retains one, the end of the
+    /// last binding releases it.
+    pub counted_library_classes: HashSet<(ModuleId, String)>,
+    /// The `HOST` capabilities each such library writes through, by the
+    /// module name a program imports (its `uses` records).
+    pub library_capabilities: HashMap<String, Vec<String>>,
     /// The `BNCrypto` modules this module imports: their handles and the
     /// `KeyPair` record are counted, released when the last binding ends.
     pub bncrypto_modules: HashSet<ModuleId>,
@@ -562,7 +566,22 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
             .filter_map(|loaded| (loaded.standard_module == Some(std)).then_some(loaded.id))
             .collect()
     };
-    model.bnlog_modules = find_std(crate::module_graph::StandardModule::BNLog);
+    for loaded in &graph.modules {
+        if loaded.standard_module != Some(crate::module_graph::StandardModule::Library) {
+            continue;
+        }
+        let Some(table) = loaded.binding.as_ref() else {
+            continue;
+        };
+        model
+            .counted_library_classes
+            .extend(table.handles.keys().map(|class| (loaded.id, class.clone())));
+        if let Some(name) = loaded.path.file_stem().and_then(|name| name.to_str()) {
+            model
+                .library_capabilities
+                .insert(name.to_owned(), table.uses.clone());
+        }
+    }
     model.bncrypto_modules = find_std(crate::module_graph::StandardModule::BNCrypto);
     model.bnjson_modules = find_std(crate::module_graph::StandardModule::BNJson);
     model.bndata_modules = find_std(crate::module_graph::StandardModule::BNData);

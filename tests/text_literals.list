@@ -519,8 +519,6 @@ crates/bn_frontend/src/lexer.rs	prose	unterminated string literal
 crates/bn_frontend/src/lexer.rs	prose	valid BN character sequence
 crates/bn_frontend/src/lowering.rs	identifier	BNFfi
 crates/bn_frontend/src/lowering.rs	identifier	BNFfi
-crates/bn_frontend/src/lowering.rs	identifier	BNLog
-crates/bn_frontend/src/lowering.rs	identifier	BNLog
 crates/bn_frontend/src/lowering.rs	identifier	BNSqlite
 crates/bn_frontend/src/lowering.rs	identifier	BNSqlite
 crates/bn_frontend/src/lowering.rs	identifier	BNWeb
@@ -618,7 +616,6 @@ crates/bn_frontend/src/module_graph.rs	identifier	BNData.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNDispatch.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNFfi.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNJson.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNLog.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNMath.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNSqlite.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BNWeb.bn
@@ -939,7 +936,6 @@ crates/bn_frontend/src/semantic/helpers2.rs	prose	non-VOID FUNCTION return
 crates/bn_frontend/src/semantic/helpers2.rs	prose	return value
 crates/bn_frontend/src/semantic/helpers2.rs	prose	unique alternative type
 crates/bn_frontend/src/semantic/helpers2.rs	prose	{} needs an explicit argument mapping ({} arguments)
-crates/bn_frontend/src/semantic/module_analysis.rs	identifier	BNLog
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	'{interface}' is not an INTERFACE
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	PUBLIC instance FUNCTION {method} matching {interface}
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	interface implementation
@@ -1517,7 +1513,6 @@ crates/bn_ir/src/model.rs	identifier	BNData
 crates/bn_ir/src/model.rs	identifier	BNDispatch
 crates/bn_ir/src/model.rs	identifier	BNFfi
 crates/bn_ir/src/model.rs	identifier	BNJson
-crates/bn_ir/src/model.rs	identifier	BNLog
 crates/bn_ir/src/model.rs	identifier	BNMath
 crates/bn_ir/src/model.rs	identifier	BNSqlite
 crates/bn_ir/src/model.rs	identifier	BNWeb

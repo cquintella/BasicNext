@@ -45,6 +45,7 @@ const RECORD_LINK: RecordShape = ("link", 4);
 const RECORD_HANDLE: RecordShape = ("handle", 4);
 const RECORD_NATIVE: RecordShape = ("native", 6);
 const RECORD_BODY: RecordShape = ("body", 2);
+const RECORD_USES: RecordShape = ("uses", 2);
 
 /// The type of one value crossing the C ABI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -260,6 +261,9 @@ pub struct BindingTable {
     pub handles: BTreeMap<String, HandleBinding>,
     /// `Class.Member` (or a free function's name) → its binding.
     pub members: BTreeMap<String, MemberBinding>,
+    /// The `HOST` capabilities the library writes through (`Console`), so
+    /// a program's import of one is used even with no member access.
+    pub uses: Vec<String>,
 }
 
 /// Why a descriptor was refused.
@@ -310,6 +314,7 @@ pub enum WordCategory {
     Member,
     Class,
     Archive,
+    Capability,
 }
 
 impl WordCategory {
@@ -324,6 +329,7 @@ impl WordCategory {
             Self::Member => "binding.category.member",
             Self::Class => "binding.category.class",
             Self::Archive => "binding.category.archive",
+            Self::Capability => "binding.category.capability",
         }
     }
 }
@@ -523,12 +529,13 @@ impl Reader {
             check_field_count(fields, RECORD_BINDING)?;
             return self.version(fields[1]);
         }
-        let records: [(RecordShape, RecordReader); 5] = [
+        let records: [(RecordShape, RecordReader); 6] = [
             (RECORD_ARCHIVE, Self::archive),
             (RECORD_LINK, Self::link),
             (RECORD_HANDLE, Self::handle),
             (RECORD_NATIVE, Self::native),
             (RECORD_BODY, Self::body),
+            (RECORD_USES, Self::uses),
         ];
         let Some((record, read)) = records.iter().find(|((name, _), _)| *name == word) else {
             return Err(BindingErrorReason::UnknownRecord {
@@ -585,6 +592,12 @@ impl Reader {
         self.table
             .handles
             .insert(class, HandleBinding { retain, release });
+        Ok(())
+    }
+
+    fn uses(&mut self, fields: &[&str]) -> RecordResult {
+        let capability = identifier(fields[1], WordCategory::Capability)?;
+        self.table.uses.push(capability);
         Ok(())
     }
 

@@ -120,7 +120,8 @@ pub(crate) fn analyze_with_modules_mode(
         layouts: analyzer.layouts,
         class_model: analyzer.class_model,
         bnmath_modules: analyzer.bnmath_modules,
-        bnlog_modules: HashSet::new(),
+        counted_library_classes: HashSet::new(),
+        library_capabilities: HashMap::new(),
         bncrypto_modules: HashSet::new(),
         bnjson_modules: HashSet::new(),
         bndata_modules: HashSet::new(),
@@ -177,10 +178,18 @@ fn unused_import_warnings(
         .iter()
         .filter_map(|expression| expression.symbol_id)
         .collect::<HashSet<_>>();
-    let imports_bnlog = program
+    // The capabilities the imported libraries write through (`uses`).
+    let library_uses = program
         .items
         .iter()
-        .any(|item| matches!(item, Item::Import { path, .. } if *path == ["BNLog"]));
+        .filter_map(|item| match item {
+            Item::Import { path, .. } if path.len() == 1 => {
+                model.library_capabilities.get(&path[0])
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect::<HashSet<_>>();
     let imports_bnweb = program
         .items
         .iter()
@@ -195,7 +204,7 @@ fn unused_import_warnings(
             else {
                 return None;
             };
-            let grants_capability = (imports_bnlog && grants_bnlog(path))
+            let grants_capability = grants_library_capability(path, &library_uses)
                 || (imports_bnweb
                     && matches!(path.as_slice(), [host, cap] if host == bn_catalog::text("frontend", "msg.host_3") && cap == "FileSystem"));
             if type_alias_uses.contains(alias) || grants_capability {
@@ -221,14 +230,13 @@ fn unused_import_warnings(
         .collect()
 }
 
-/// `BNLog` writes through capabilities the program imports (bnlog.md:
-/// "Programs import every module or host capability they use directly"):
-/// `AddFile` needs `HOST.FileSystem`, `AddConsole` needs `HOST.Console`
-/// (`bn_lib_log`). Such an import is used even with no member access, and
+/// An imported library writes through the `HOST` capabilities its binding
+/// descriptor names (`uses`), and a program imports every capability it
+/// uses directly: such an import is used even with no member access, and
 /// removing it would break the program.
-fn grants_bnlog(path: &[String]) -> bool {
+fn grants_library_capability(path: &[String], library_uses: &HashSet<&String>) -> bool {
     matches!(path, [host, capability] if host == bn_catalog::text("frontend", "msg.host_3")
-        && matches!(capability.as_str(), "FileSystem" | "Console"))
+        && library_uses.contains(capability))
 }
 
 fn unused_binding_warnings(program: &Program, model: &SemanticModel) -> Vec<Diagnostic> {

@@ -33,13 +33,17 @@ pub(super) fn is_arc_type(module: &Module, ty: &Type) -> bool {
         // the count lives in a runtime table.
         Type::Named(name) if crate::names::is_counted_host_handle(name) => true,
         Type::Named(name) => is_declared(module, name),
-        // A `BNLog.Logger`, counted `BNCrypto`, `BNJson`, `BNData`, `BNSqlite`
-        // and `BNCompress` handles carry a count (the same rule lowering applies).
+        // A class a library's binding descriptor counts (`handle`), and the
+        // counted `BNCrypto`, `BNJson`, `BNData`, `BNSqlite` and `BNCompress`
+        // handles, carry a count (the same rule lowering applies).
         Type::ImportedNamed { module: id, name }
             if module.standard_library_of((*id).into()).is_some() =>
         {
-            (module.bnlog_providers.contains(&(*id).into())
-                && name == crate::names::BNLOG_COUNTED_CLASS)
+            (module.library_modules.contains_key(&(*id).into())
+                && module
+                    .library_bindings
+                    .get(&(*id).into())
+                    .is_some_and(|table| table.handle(name).is_some()))
                 || (module.bncrypto_providers.contains(&(*id).into())
                     && (crate::names::is_bncrypto_counted_handle(name)
                         || crate::names::is_bncrypto_counted_record(name)))

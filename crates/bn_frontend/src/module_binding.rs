@@ -27,6 +27,12 @@ pub(crate) struct DescriptorFailure {
 }
 
 /// The descriptor beside `module`, if the library ships one.
+/// Whether an entry stands where the descriptor of `module` would be (a
+/// link counts: [`read_descriptor`] refuses it with a diagnostic).
+pub(crate) fn has_descriptor(module: &Path) -> bool {
+    fs::symlink_metadata(module.with_extension(BINDING_EXTENSION)).is_ok()
+}
+
 ///
 /// # Errors
 ///

@@ -580,3 +580,22 @@ fn binding_reads_a_struct_parameter_and_refuses_a_struct_result() {
         );
     }
 }
+
+/// A library names the `HOST` capabilities it writes through (`uses`), so a
+/// program's import of one is used even with no member access.
+#[test]
+fn binding_reads_the_capabilities_a_library_uses() {
+    let table =
+        BindingTable::parse("binding\t1\narchive\tbn_stdlib\nuses\tConsole\nuses\tFileSystem\n")
+            .expect("descriptor");
+    assert_eq!(table.uses, ["Console", "FileSystem"]);
+    let error = parse_error("binding\t1\narchive\tbn_stdlib\nuses\tHOST.Console\n");
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::InvalidName {
+            name: "HOST.Console".to_owned(),
+            category: WordCategory::Capability,
+        }
+    );
+}

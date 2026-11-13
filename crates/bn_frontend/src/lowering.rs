@@ -326,7 +326,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         interfaces: lowered_interfaces(program, ""),
         bndata_providers: HashSet::new(),
         bnmath_providers: HashSet::new(),
-        bnlog_providers: HashSet::new(),
+        library_modules: HashMap::new(),
         bnjson_providers: HashSet::new(),
         bnweb_providers: HashSet::new(),
         bndispatch_providers: HashSet::new(),
@@ -342,7 +342,6 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         network_import: network_import_span(program),
         exec_import: exec_import_span(program),
         env_import: env_import_span(program),
-        bnlog_import: standard_import_span(program, "BNLog"),
         bnweb_import: standard_import_span(program, "BNWeb"),
         bncompress_import: standard_import_span(
             program,
@@ -498,10 +497,6 @@ fn lower_graph_unvalidated(
         .modules
         .iter()
         .find_map(|module| env_import_span(&module.program));
-    let bnlog_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNLog"));
     let bnweb_import = graph
         .modules
         .iter()
@@ -545,12 +540,13 @@ fn lower_graph_unvalidated(
                     .then_some(ir_module_id(loaded.id))
             })
             .collect(),
-        bnlog_providers: graph
+        library_modules: graph
             .modules
             .iter()
+            .filter(|loaded| loaded.standard_module == Some(StandardModule::Library))
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNLog))
-                    .then_some(ir_module_id(loaded.id))
+                let name = loaded.path.file_stem()?.to_str()?;
+                Some((ir_module_id(loaded.id), name.to_owned()))
             })
             .collect(),
         bnjson_providers: graph
@@ -624,7 +620,6 @@ fn lower_graph_unvalidated(
         network_import,
         exec_import,
         env_import,
-        bnlog_import,
         bnweb_import,
         bncompress_import,
         bnsqlite_import,

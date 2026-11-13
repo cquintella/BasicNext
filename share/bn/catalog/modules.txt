@@ -55,3 +55,4 @@ binding.category.symbol = native symbol
 binding.category.member = member name
 binding.category.class = class name
 binding.category.archive = archive name
+binding.category.capability = HOST capability name

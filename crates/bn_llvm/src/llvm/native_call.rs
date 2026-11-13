@@ -766,6 +766,7 @@ mod tests {
             link: Vec::new(),
             handles: BTreeMap::new(),
             members,
+            uses: Vec::new(),
         };
         module
             .library_bindings
@@ -963,6 +964,7 @@ mod tests {
             link: Vec::new(),
             handles: BTreeMap::new(),
             members,
+            uses: Vec::new(),
         };
         module
             .library_bindings

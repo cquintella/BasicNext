@@ -1,7 +1,7 @@
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
 
-impl Executor<'_, '_> {
+impl<'a> Executor<'a, '_> {
     /// The module's callees, resolved on the first call (`bn_ir::callee`).
     pub(crate) fn callees(&self) -> &std::rc::Rc<bn_ir::callee::CalleeTable> {
         self.callees
@@ -43,12 +43,11 @@ impl Executor<'_, '_> {
 
     /// Splits a library type into (library name, class): `#3.Json` →
     /// (`"BNJson"`, `"Json"`) when the IR says module 3 provides `BNJson`.
-    pub(crate) fn library_type<'n>(&self, name: &'n str) -> Option<(&'static str, &'n str)> {
+    pub(crate) fn library_type<'n>(&self, name: &'n str) -> Option<(&'a str, &'n str)> {
         let rest = name.strip_prefix(bn_ir::names::MODULE_PREFIX)?;
         let (module, member) = rest.split_once('.')?;
-        let library = self
-            .module
-            .standard_library_of(ModuleId(module.parse().ok()?))?;
+        let program: &'a Module = self.module;
+        let library = program.standard_library_of(ModuleId(module.parse().ok()?))?;
         Some((library, member))
     }
 
