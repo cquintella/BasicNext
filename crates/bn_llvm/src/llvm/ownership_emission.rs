@@ -515,8 +515,6 @@ fn release_call(module: &Module, ty: &Type) -> Option<(&'static str, &'static st
     } else if is_bnffi_type(module, ty) {
         ("ffi", "bn_rt_ffi_release", Rc::Dropped)
     } else {
-        bnlog_resource_kind(module, ty)?;
-        let symbol = bnlog_release_symbol();
-        ("log", symbol, Rc::Named)
+        return None;
     })
 }

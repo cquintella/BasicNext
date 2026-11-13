@@ -554,3 +554,29 @@ fn binding_refuses_a_constructor_with_a_receiver() {
         }
     );
 }
+
+/// A `STRUCT` argument crosses as its fields (`struct`); a result is never
+/// one, in either convention.
+#[test]
+fn binding_reads_a_struct_parameter_and_refuses_a_struct_result() {
+    assert_eq!(AbiType::from_word("struct"), Some(AbiType::Struct));
+    assert_eq!(AbiType::Struct.word(), "struct");
+    let accepted = BindingTable::parse(
+        "binding\t1\narchive\tbn_stdlib\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring,struct\tvoid|error\n",
+    );
+    assert!(accepted.is_ok(), "{accepted:?}");
+    for result in ["struct", "struct|error"] {
+        let error = parse_error(&format!(
+            "binding\t1\narchive\tbn_stdlib\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring\t{result}\n"
+        ));
+        assert_eq!(error.line, 3, "{result}");
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::UnknownWord {
+                word: result.to_owned(),
+                category: WordCategory::Result,
+            },
+            "{result}"
+        );
+    }
+}

@@ -113,8 +113,6 @@ fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool 
         matches!(name, "Bytes" | "ZipArchive")
     } else if module.bnjson_providers.contains(&id) {
         name == "Json"
-    } else if module.bnlog_providers.contains(&id) {
-        name == "Logger"
     } else if module.bndispatch_providers.contains(&id) {
         matches!(
             name,

@@ -344,17 +344,6 @@ signatures! {
     JSON_STRINGIFY = "bn_rt_json_stringify"(I64, Ptr) -> Ptr;
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
-    LOG_CLIENT_ACCESS = "bn_rt_log_client_access"(I64, Ptr, Ptr, I64, I64, I64, Ptr) -> I32;
-    LOG_LOGGER_ACCESS = "bn_rt_log_logger_access"(I64, Ptr, Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr) -> I32;
-    LOG_LOGGER_CLOSE = "bn_rt_log_logger_close"(I64, I64) -> I32;
-    LOG_LOGGER_DELETE = "bn_rt_log_logger_delete"(I64) -> I32;
-    LOG_LOGGER_FLUSH = "bn_rt_log_logger_flush"(I64, I64) -> I32;
-    LOG_LOGGER_NEW = "bn_rt_log_logger_new"(Ptr, Ptr, Ptr, Ptr) -> I32;
-    LOG_LOGGER_RETAIN = "bn_rt_log_logger_retain"(I64) -> I32;
-    LOG_LOGGER_SET_ACCESS_DEFAULTS = "bn_rt_log_logger_set_access_defaults"(I64, Ptr, Ptr, Ptr, Ptr, I64, I64, Ptr, Ptr) -> I32;
-    LOG_LOGGER_SET_DEFAULTS = "bn_rt_log_logger_set_defaults"(I64, Ptr, Ptr, Ptr, Ptr, Ptr, I64) -> I32;
-    LOG_LOGGER_SET_LEVEL = "bn_rt_log_logger_set_level"(I64, I64) -> I32;
-    LOG_LOGGER_WRITE = "bn_rt_log_logger_write"(I64, I64, Ptr, Ptr, Ptr, Ptr, Ptr, Ptr, I64) -> I32;
     MALLOC = "malloc"(I64) -> Ptr;
     MATH_ACOS = "bn_rt_math_acos"(Double) -> Double;
     MATH_ASIN = "bn_rt_math_asin"(Double) -> Double;
@@ -580,9 +569,7 @@ declarations! {
     FILE_READ_BYTES FILE_WRITE_BYTES FS_EXISTS FS_DELETE_FILE FS_GET_CURRENT_DIRECTORY
     FS_SET_CURRENT_DIRECTORY FS_CREATE_DIRECTORY FS_REMOVE_DIRECTORY FS_IS_DIRECTORY FS_OPEN_NEW
     FS_COPY FS_MOVE DATAFRAME_READ_CSV
-    DATAFRAME_WRITE_CSV LOG_CLIENT_ACCESS LOG_LOGGER_NEW LOG_LOGGER_WRITE LOG_LOGGER_ACCESS LOG_LOGGER_SET_LEVEL
-    LOG_LOGGER_SET_DEFAULTS LOG_LOGGER_SET_ACCESS_DEFAULTS LOG_LOGGER_FLUSH LOG_LOGGER_CLOSE
-    LOG_LOGGER_DELETE LOG_LOGGER_RETAIN STACK_CHECK VECTOR_NEST CLOCK_NOW CLOCK_TIMER
+    DATAFRAME_WRITE_CSV STACK_CHECK VECTOR_NEST CLOCK_NOW CLOCK_TIMER
     RANDOM_SEED RANDOM_NEXT CONSOLE_CLS CONSOLE_BEEP CONSOLE_PRINT_AT CONSOLE_NUM_COLS
     CONSOLE_NUM_ROWS STR_ASC STR_CONCAT STR_TO_LOWER STR_TO_UPPER PRINT_STR TEXT_INT TEXT_UINT TEXT_FLOAT
     TEXT_FLOAT32 CRYPTO_SHA256 CRYPTO_SHA512 CRYPTO_BYTES_FROM_TEXT CRYPTO_BYTES_FROM_HEX

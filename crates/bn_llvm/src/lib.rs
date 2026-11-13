@@ -899,11 +899,6 @@ mod bndata_convert;
 use bndata_convert::{
     lower_bndata_convert, lower_bndata_count_na, lower_bndata_fill_na, lower_bndata_slice,
 };
-#[path = "llvm/log_emission.rs"]
-mod log_emission;
-use log_emission::{
-    bnlog_arguments_supported, bnlog_release_symbol, bnlog_resource_kind, lower_bnlog_call,
-};
 #[cfg(feature = "sqlite")]
 #[path = "llvm/sqlite_ops.rs"]
 mod sqlite_ops;
@@ -956,9 +951,9 @@ use binary::emit_runtime_binary;
 #[path = "llvm/runtime.rs"]
 mod runtime;
 use runtime::{
-    bn_rt_call_supported, bndata_dataframe_method, bnlog_method, emit_checked_i32,
-    emit_checked_i32_eq_zero, extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call,
-    lower_bn_rt_call, take_continuation, value_reg,
+    bn_rt_call_supported, bndata_dataframe_method, emit_checked_i32, emit_checked_i32_eq_zero,
+    extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call, lower_bn_rt_call,
+    take_continuation, value_reg,
 };
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;

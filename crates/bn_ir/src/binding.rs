@@ -75,10 +75,14 @@ pub enum AbiType {
     /// A `HOST.Net` address, as text: borrowed as a parameter, owned by the
     /// caller as a result.
     Address,
+    /// A `STRUCT` argument, as its fields in declaration order, each by its
+    /// own type (`STRING` as a borrowed string, an integer as `i64`). A
+    /// parameter only: no result is a `STRUCT`.
+    Struct,
 }
 
 impl AbiType {
-    const WORDS: [(&'static str, Self); 11] = [
+    const WORDS: [(&'static str, Self); 12] = [
         ("i32", Self::Int32),
         ("i64", Self::Int64),
         ("f64", Self::Float64),
@@ -90,6 +94,7 @@ impl AbiType {
         ("endpoint", Self::Endpoint),
         ("cidr", Self::Cidr),
         ("address", Self::Address),
+        ("struct", Self::Struct),
     ];
 
     /// The type a descriptor word names.
@@ -116,6 +121,7 @@ impl AbiType {
             Self::Endpoint => Self::WORDS[8].0,
             Self::Cidr => Self::WORDS[9].0,
             Self::Address => Self::WORDS[10].0,
+            Self::Struct => Self::WORDS[11].0,
         }
     }
 }
@@ -597,6 +603,14 @@ impl Reader {
             return Err(unknown_word(fields[3], WordCategory::Receiver));
         }
         if constructor && result != ResultConvention::Value(AbiType::Handle) {
+            return Err(unknown_word(fields[5], WordCategory::Result));
+        }
+        // A `STRUCT` crosses as its fields: there is no value to return.
+        if matches!(
+            result,
+            ResultConvention::Value(AbiType::Struct)
+                | ResultConvention::ValueOrError(AbiType::Struct)
+        ) {
             return Err(unknown_word(fields[5], WordCategory::Result));
         }
         self.insert_member(

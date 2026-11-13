@@ -133,29 +133,6 @@ pub(crate) fn is_bndata_function(name: &str) -> bool {
     matches!(name.rsplit('.').next(), Some("ReadCSV" | "WriteCSV"))
 }
 
-pub(crate) fn bnlog_method(module: &Module, name: &str) -> Option<&'static str> {
-    let (module_id, rest) = name.strip_prefix('#')?.split_once('.')?;
-    let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
-    if !module.bnlog_providers.contains(&module_id) {
-        return None;
-    }
-    // Provider-backed members have no lowered body; they are named by the
-    // library contract (bnlog.md, "API (0.6.5)").
-    if let Some(method) = crate::log_emission::level_method(rest) {
-        return Some(method);
-    }
-    match rest {
-        "Logger.New" => Some("logger_new"),
-        "Logger.Access" => Some("logger_access"),
-        "Logger.SetLevel" => Some("logger_set_level"),
-        "Logger.SetDefaults" => Some("logger_set_defaults"),
-        "Logger.SetAccessDefaults" => Some("logger_set_access_defaults"),
-        "Logger.Flush" => Some("logger_flush"),
-        "Logger.Close" => Some("logger_close"),
-        _ => None,
-    }
-}
-
 pub(crate) fn bndata_dataframe_method(name: &str) -> Option<&'static str> {
     match name.rsplit('.').next()? {
         "CONSTRUCTOR" => Some("constructor"),

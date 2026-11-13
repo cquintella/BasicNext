@@ -15,7 +15,7 @@ use crate::ir::{
     CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
     LlvmType as T,
 };
-use crate::layout::{handle_result_ty, llvm_type};
+use crate::layout::{class_layout_fields, field_byte_offset, handle_result_ty, llvm_type};
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
 
 /// Resolves a callee name to its [`NativeBinding`] from the module's loaded
@@ -79,6 +79,7 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
                 | AbiType::Callback
                 | AbiType::Endpoint
                 | AbiType::Cidr
+                | AbiType::Struct
         )
     });
     let result = match binding.result {
@@ -95,52 +96,127 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
     parameters && result
 }
 
-/// The C ABI external function signature derived from a [`NativeBinding`].
-#[must_use]
-pub(crate) fn external_signature(binding: &NativeBinding) -> ExternalSignature {
-    let mut params = Vec::new();
-    if binding.receiver == Receiver::Instance {
-        params.push(T::I64);
-    }
-    for param in &binding.parameters {
-        match param {
-            AbiType::Int32 | AbiType::Boolean => params.push(T::I32),
-            AbiType::Int64 | AbiType::Handle => params.push(T::I64),
-            AbiType::Float64 => params.push(T::Double),
-            AbiType::String | AbiType::Address | AbiType::Callback => params.push(T::Ptr),
-            AbiType::Bytes => {
-                params.push(T::Ptr);
-                params.push(T::I64);
-            }
-            AbiType::Endpoint | AbiType::Cidr => {
-                params.push(T::Ptr);
-                params.push(T::I32);
-            }
-        }
-    }
-    let ret = match binding.result {
+/// The C return type of `binding`'s symbol: the value of an infallible call,
+/// the `i32` status of a fallible one.
+fn return_type(binding: &NativeBinding) -> T {
+    match binding.result {
         ResultConvention::Void => T::Void,
-        ResultConvention::VoidOrError => T::I32,
+        ResultConvention::VoidOrError | ResultConvention::ValueOrError(_) => T::I32,
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 | AbiType::Boolean => T::I32,
             AbiType::Int64 | AbiType::Handle => T::I64,
             AbiType::Float64 => T::Double,
-            AbiType::String | AbiType::Address | AbiType::Callback => T::Ptr,
-            AbiType::Bytes => T::Ptr,
-            AbiType::Endpoint => T::struct_of([T::Ptr, T::I32]),
-            AbiType::Cidr => T::struct_of([T::Ptr, T::I32]),
+            AbiType::String
+            | AbiType::Address
+            | AbiType::Callback
+            | AbiType::Bytes
+            | AbiType::Struct => T::Ptr,
+            AbiType::Endpoint | AbiType::Cidr => T::struct_of([T::Ptr, T::I32]),
         },
-        ResultConvention::ValueOrError(_) => {
-            params.push(T::Ptr);
-            T::I32
-        }
-    };
+    }
+}
+
+/// The external declaration of `binding`'s symbol, from the C arguments this
+/// call passes (a `struct` parameter is as many as its fields) and the
+/// out-parameter of a `T OR Error` result.
+fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> ExternalSignature {
+    let mut params: Vec<T> = call_args.iter().map(|(ty, _)| ty.clone()).collect();
+    if matches!(binding.result, ResultConvention::ValueOrError(_)) {
+        params.push(T::Ptr);
+    }
     ExternalSignature {
         name: binding.symbol.clone(),
-        ret,
+        ret: return_type(binding),
         params,
         variadic: false,
     }
+}
+
+/// Whether every `struct` parameter of `binding` receives a `STRUCT` whose
+/// fields this emitter passes: `STRING` and integer fields.
+#[must_use]
+pub(crate) fn struct_arguments_supported(
+    module: &Module,
+    binding: &NativeBinding,
+    arguments: &[ValueId],
+    values: &HashMap<ValueId, Type>,
+) -> bool {
+    let offset = usize::from(binding.receiver == Receiver::Instance);
+    binding
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| **parameter == AbiType::Struct)
+        .all(|(index, _)| {
+            let Some(Type::ImportedNamed {
+                module: module_id,
+                name,
+            }) = arguments
+                .get(index + offset)
+                .and_then(|value| values.get(value))
+            else {
+                return false;
+            };
+            let fields = class_layout_fields(module, &format!("#{}.{name}", module_id.0));
+            !fields.is_empty()
+                && fields.iter().all(|field| {
+                    field.ty == Type::String
+                        || llvm_type(&field.ty).is_some_and(|ty| ty.is_integer())
+                })
+        })
+}
+
+/// The fields of the `STRUCT` `value`, in declaration order, as the C ABI
+/// takes them: a `STRING` as `ptr`, an integer widened to `i64`.
+/// [`struct_arguments_supported`] admitted the type before lowering.
+fn struct_fields(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    parameter: usize,
+    value: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) -> Vec<(T, O)> {
+    let Some(Type::ImportedNamed {
+        module: module_id,
+        name,
+    }) = analysis.values.get(&value)
+    else {
+        return Vec::new();
+    };
+    let module = analysis.module;
+    let owner = format!("#{}.{name}", module_id.0);
+    let mut fields = Vec::new();
+    for (index, field) in class_layout_fields(module, &owner).into_iter().enumerate() {
+        let Some(offset) = field_byte_offset(module, &field.reference) else {
+            continue;
+        };
+        let at = vec![(T::I32, O::uint(u64::from(offset)))];
+        let pointer = format!("nbfieldptr{dest}_{parameter}_{index}");
+        let loaded = format!("nbfield{dest}_{parameter}_{index}");
+        text.assign(&pointer, I::gep(T::I8, O::reg(format!("v{}", value.0)), at));
+        if field.ty == Type::String {
+            text.assign(&loaded, I::load(T::Ptr, O::reg(pointer)));
+            fields.push((T::Ptr, O::reg(loaded)));
+        } else {
+            let Some(field_ty) = llvm_type(&field.ty) else {
+                continue;
+            };
+            text.assign(&loaded, I::load(field_ty.clone(), O::reg(pointer)));
+            if field_ty == T::I64 {
+                fields.push((T::I64, O::reg(loaded)));
+            } else {
+                let wide = format!("nbfieldwide{dest}_{parameter}_{index}");
+                let extend = if crate::helpers::is_unsigned(&field.ty) {
+                    CastOp::ZExt
+                } else {
+                    CastOp::SExt
+                };
+                text.assign(&wide, I::cast(extend, field_ty, O::reg(loaded), T::I64));
+                fields.push((T::I64, O::reg(wide)));
+            }
+        }
+    }
+    fields
 }
 
 /// Lowers a native library member call into its declaration, argument marshaling,
@@ -152,9 +228,6 @@ pub(crate) fn lower_native_call(
     arguments: &[ValueId],
     analysis: &LoweringAnalysis<'_>,
 ) {
-    let sig = external_signature(binding);
-    text.declare_external(sig);
-
     let dest = destination.0;
     let mut call_args = Vec::new();
     let mut arg_idx = 0;
@@ -221,8 +294,13 @@ pub(crate) fn lower_native_call(
                 call_args.push((T::Ptr, net));
                 call_args.push((T::I32, pfx));
             }
+            AbiType::Struct => {
+                let fields = struct_fields(text, dest, p_idx, val_id, analysis);
+                call_args.extend(fields);
+            }
         }
     }
+    text.declare_external(external_signature(binding, &call_args));
 
     match binding.result {
         ResultConvention::Void => {
@@ -256,7 +334,11 @@ pub(crate) fn lower_native_call(
                     I::icmp(ICmpCond::Ne, T::I32, O::reg(rc_reg), O::int(0)),
                 );
             }
-            AbiType::String | AbiType::Address | AbiType::Callback | AbiType::Bytes => {
+            AbiType::String
+            | AbiType::Address
+            | AbiType::Callback
+            | AbiType::Bytes
+            | AbiType::Struct => {
                 text.assign(
                     format!("v{dest}"),
                     I::call(T::Ptr, &binding.symbol, call_args),
@@ -282,9 +364,11 @@ pub(crate) fn lower_native_call(
                 AbiType::Int32 | AbiType::Boolean => (T::I32, O::int(0)),
                 AbiType::Int64 | AbiType::Handle => (T::I64, O::int(0)),
                 AbiType::Float64 => (T::Double, O::float(0.0)),
-                AbiType::String | AbiType::Address | AbiType::Callback | AbiType::Bytes => {
-                    (T::Ptr, O::null())
-                }
+                AbiType::String
+                | AbiType::Address
+                | AbiType::Callback
+                | AbiType::Bytes
+                | AbiType::Struct => (T::Ptr, O::null()),
                 AbiType::Endpoint | AbiType::Cidr => (T::I64, O::int(0)),
             };
             let slot = format!("nbout{dest}");

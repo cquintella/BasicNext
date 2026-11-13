@@ -116,9 +116,6 @@ pub(crate) fn analyze_function<'a>(
                         if is_bndata_dataframe_call(module, name) {
                             uses_bn_rt = true;
                         }
-                        if bnlog_method(module, name).is_some() {
-                            uses_bn_rt = true;
-                        }
                         if native_call::native_binding(module, name).is_some() {
                             uses_bn_rt = true;
                         }

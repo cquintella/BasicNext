@@ -250,6 +250,50 @@ pub extern "C" fn bn_rt_log_logger_write(
     })
 }
 
+/// One export per level member (`Logger.Info` → `bn_rt_log_logger_info`),
+/// so its binding record names the member's symbol and the core passes no
+/// level: the `Event` argument crosses as its fields, in declaration order.
+macro_rules! level_exports {
+    ($(($symbol:ident, $level:expr)),+ $(,)?) => {
+        $(
+            #[allow(clippy::too_many_arguments)]
+            #[unsafe(no_mangle)]
+            pub extern "C" fn $symbol(
+                handle: u64,
+                message: *const c_char,
+                service: *const c_char,
+                request_id: *const c_char,
+                route: *const c_char,
+                user: *const c_char,
+                detail: *const c_char,
+                code: i64,
+            ) -> i32 {
+                bn_rt_log_logger_write(
+                    handle,
+                    $level as i64,
+                    message,
+                    service,
+                    request_id,
+                    route,
+                    user,
+                    detail,
+                    code,
+                )
+            }
+        )+
+    };
+}
+
+level_exports!(
+    (bn_rt_log_logger_error, Level::Error),
+    (bn_rt_log_logger_warn, Level::Warn),
+    (bn_rt_log_logger_info, Level::Info),
+    (bn_rt_log_logger_http, Level::Http),
+    (bn_rt_log_logger_verbose, Level::Verbose),
+    (bn_rt_log_logger_debug, Level::Debug),
+    (bn_rt_log_logger_silly, Level::Silly),
+);
+
 /// `Logger.Access`: one access record.
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]

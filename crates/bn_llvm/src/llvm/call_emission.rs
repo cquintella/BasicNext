@@ -274,14 +274,6 @@ pub(crate) fn lower_call_instruction(
                 &O::reg(format!("csvvalue{dest}")),
             );
         }
-        name if bnlog_method(module, name).is_some() => lower_bnlog_call(
-            text,
-            module,
-            *destination,
-            bnlog_method(module, name).expect("validated BNLog method"),
-            arguments,
-            analysis,
-        ),
         name if bnmath_method(module, name).is_some() => {
             lower_bnmath_call(
                 text,

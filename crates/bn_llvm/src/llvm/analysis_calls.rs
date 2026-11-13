@@ -845,13 +845,11 @@ pub(crate) fn call_instruction_supported(
             (name.ends_with("ReadCSV") && arguments.len() == 3)
                 || (name.ends_with("WriteCSV") && arguments.len() == 4)
         }
-        Some(name) if bnlog_method(module, name).is_some() => {
-            bnlog_arguments_supported(module, bnlog_method(module, name), arguments, values)
-        }
         Some(name) if native_call::native_binding(module, name).is_some() => {
             let lowered = native_call::native_binding(module, name).is_some_and(|binding| {
                 native_call::call_arity_matches(name, binding, arguments.len())
                     && native_call::lowering_supported(binding)
+                    && native_call::struct_arguments_supported(module, binding, arguments, values)
             });
             if !lowered {
                 return Err(unsupported_instruction(

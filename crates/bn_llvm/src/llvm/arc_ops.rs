@@ -140,14 +140,7 @@ pub(crate) fn emit_ownership(
             ],
         ));
     };
-    if crate::log_emission::holds_counted_logger(module, ty) {
-        let symbol = match op {
-            Ownership::Retain => crate::log_emission::bnlog_retain_symbol(),
-            Ownership::Release => bnlog_release_symbol(),
-        };
-        let tag = fresh(state, "logown");
-        crate::log_emission::emit_logger_ownership(text, ty, operand, &tag, symbol);
-    } else if library_ownership::emit_if_counted(text, module, op, ty, operand, state) {
+    if library_ownership::emit_if_counted(text, module, op, ty, operand, state) {
         // A counted library handle is an i64 in a pointer slot, not an object.
     } else if is_fs_file(ty) {
         // Before the object path: a file aggregate is not an ARC pointer.
@@ -521,7 +514,6 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 /// (the shapes `emit_ownership` handles).
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
-        || crate::log_emission::holds_counted_logger(module, ty)
         || nullable_object(module, ty)
         || general_alternative(ty).is_some() && object_class(module, ty).is_some()
         || is_region_type(ty)

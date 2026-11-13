@@ -139,7 +139,6 @@ pub(crate) fn lower_value_emission(
             let file_handle = matches!(ty, Type::Named(name) if name == "FS.File");
             if !matches!(ty, Type::Pointer { .. })
                 && !is_bndata_dataframe_type(module, ty)
-                && bnlog_resource_kind(module, ty).is_none()
                 && !helpers::is_integer_handle_type(module, ty)
                 && !file_handle
                 && !is_bnffi_type(module, ty)
