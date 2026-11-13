@@ -184,6 +184,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_abi"
+version = "0.6.14"
+
+[[package]]
 name = "bn_catalog"
 version = "0.6.14"
 dependencies = [
