@@ -32,6 +32,7 @@ mod compare;
 mod frame_storage;
 mod helpers;
 mod library_call;
+pub mod native_provider;
 mod numeric;
 pub mod provider;
 mod render;

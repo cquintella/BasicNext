@@ -402,6 +402,7 @@ dependencies = [
  "bn_runtime",
  "bn_runtime_instrumentation",
  "bn_source",
+ "bn_stdlib",
  "bn_types",
  "bn_value",
 ]
