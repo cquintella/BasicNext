@@ -1,0 +1,5 @@
+# C conformance probe. Not a standard library.
+binding	1
+abi	0
+archive	bn_stdlib
+native	Probe.Write	bn_abi_c_probe_write	static	-	void|error

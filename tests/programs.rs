@@ -24,6 +24,8 @@ fn migrated_programs_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("programs");
 }
 
+#[path = "programs/abi_c_library.rs"]
+mod abi_c_library;
 #[path = "programs/abi_version.rs"]
 mod abi_version;
 #[path = "programs/binding_carried.rs"]
