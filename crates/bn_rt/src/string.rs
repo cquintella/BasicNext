@@ -7,8 +7,12 @@
 //!
 //! Every non-null STRING payload is preceded by a 16-byte header. Callers
 //! read it directly: nothing guesses whether the header exists.
-//! `[ ref_count: AtomicU64 ][ len: u64 ][ bytes... ][ 0 ]`
-//! The value pointer is `base + 16`. `len` excludes the trailing NUL.
+//! `[ ref_count: AtomicU64 ][ len: u64 ][ bytes... ]`
+//! The value pointer is `base + 16`. A STRING is `len` bytes of UTF-8 and is
+//! delimited by `len`, not by a terminator: it may contain U+0000 (0.6.md,
+//! "`STRING`"), and every reader takes exactly `len` bytes. The allocator writes
+//! one 0 byte after the payload as a guard; it is not part of the value and
+//! no reader may rely on it.
 //! `ref_count == u64::MAX` is immortal (a static literal).
 
 use std::ffi::{CStr, c_char};
