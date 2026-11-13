@@ -10,6 +10,7 @@
 //! [`bn_report_set`] is copied; the library's pointers are not kept.
 
 mod report;
+mod text;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;

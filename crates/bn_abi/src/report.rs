@@ -3,14 +3,36 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Call-scoped error report. The body is the activity's implementation.
+//! Call-scoped error report. The strings live in a table keyed by the report
+//! address, so a library that overwrites its own buffer cannot change them.
 
-use std::os::raw::c_char;
+use std::collections::HashMap;
+use std::ffi::{CString, c_char};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
-use crate::{BN_OK, bn_ctx, bn_report};
+use crate::text::copy_terminated;
+use crate::{BN_NULL_ARGUMENT, BN_OK, bn_ctx, bn_report};
+
+struct OwnedReport {
+    operation: CString,
+    message: CString,
+    cause: CString,
+}
+
+fn texts() -> std::sync::MutexGuard<'static, HashMap<usize, OwnedReport>> {
+    static TEXTS: LazyLock<Mutex<HashMap<usize, OwnedReport>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    TEXTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Records `code` and the three texts on the report `ctx` points at.
-#[allow(unsafe_code, reason = "C ABI export of bn_report_set")]
+/// A null context or report writes nothing. A text without a terminator
+/// inside the bound writes nothing.
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI: the host passes the context and the report strings"
+)]
 #[must_use]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_report_set(
@@ -20,11 +42,69 @@ pub extern "C" fn bn_report_set(
     message: *const c_char,
     cause: *const c_char,
 ) -> i32 {
-    let _ = (ctx, code, operation, message, cause);
+    if ctx.is_null() {
+        return BN_NULL_ARGUMENT;
+    }
+    // SAFETY: `ctx` is non-null and the host keeps it alive for this call.
+    let report = unsafe { (*ctx).report };
+    if report.is_null() {
+        return BN_NULL_ARGUMENT;
+    }
+    let operation = match copy_terminated(operation) {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    let message = match copy_terminated(message) {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    let cause = match copy_terminated(cause) {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    let owned = OwnedReport {
+        operation,
+        message,
+        cause,
+    };
+    // Pointers are taken before the move. Moving a `CString` keeps its buffer.
+    store(report, code, &owned);
+    drop(texts().insert(key(report), owned));
     BN_OK
 }
 
-/// Drops the texts of `report` and leaves it empty. A second call is a no-op.
+/// Drops the texts of `report` and leaves it empty. A null pointer and a
+/// second call are no-ops.
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "the host passes the report it owns"
+)]
 pub fn bn_report_clear(report: *mut bn_report) {
-    let _ = report;
+    if report.is_null() {
+        return;
+    }
+    // SAFETY: `report` is non-null. The host calls clear before the report goes away.
+    let slot = unsafe { &mut *report };
+    *slot = bn_report::empty();
+    drop(texts().remove(&key(report)));
+}
+
+fn key(report: *mut bn_report) -> usize {
+    report.addr()
+}
+
+/// Writes `owned` into `report`. The buffers stay valid after `owned` is moved
+/// into the table.
+#[allow(
+    unsafe_code,
+    reason = "stores the copied pointers into the host report"
+)]
+fn store(report: *mut bn_report, code: i32, owned: &OwnedReport) {
+    // SAFETY: `bn_report_set` checked that `report` is non-null.
+    let slot = unsafe { &mut *report };
+    slot.code = code;
+    slot.operation = owned.operation.as_ptr().cast_mut();
+    slot.message = owned.message.as_ptr().cast_mut();
+    slot.cause = owned.cause.as_ptr().cast_mut();
 }
