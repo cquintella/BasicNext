@@ -84,3 +84,51 @@ fn the_core_names_no_library_that_left_it() {
         problems.join("\n")
     );
 }
+
+/// The data the core ships (`share/bn/`).
+const CORE_DATA: &str = "share/bn";
+
+/// Every file under `directory`.
+fn data_files(directory: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            data_files(&path, found);
+        } else {
+            found.push(path);
+        }
+    }
+}
+
+/// A library that left the core takes its data with it: no catalog,
+/// diagnostic or other file the core ships is named for it.
+#[test]
+fn the_core_ships_no_data_of_a_library_that_left_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    data_files(&root.join(CORE_DATA), &mut files);
+    files.sort();
+    let problems = files
+        .iter()
+        .filter_map(|file| {
+            let name = file.file_name()?.to_string_lossy().into_owned();
+            let (library, word) = LIBRARIES.iter().find_map(|(library, words)| {
+                words
+                    .iter()
+                    .find(|word| name.contains(**word))
+                    .map(|word| (library, word))
+            })?;
+            let shown = file.strip_prefix(root).unwrap_or(file).display();
+            Some(format!("{shown}: belongs to {library} (`{word}`)"))
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        problems.is_empty(),
+        "{} file(s) of the core belong to a library that left it:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}

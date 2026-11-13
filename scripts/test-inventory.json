@@ -566,6 +566,7 @@
     "bn_web::rlib/bn_web::web_abi::counted_hook_tests::a_descriptor_hook_counts_the_handle_bnc_counts",
     "bn_web::rlib/bn_web::web_abi::counted_hook_tests::every_descriptor_handle_hook_is_served",
     "bn::test/gates::core_library_names::the_core_names_no_library_that_left_it",
+    "bn::test/gates::core_library_names::the_core_ships_no_data_of_a_library_that_left_it",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_struct_parameter_and_refuses_a_struct_result",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_the_capabilities_a_library_uses",
     "bn_llvm::lib/bn_llvm::native_call::tests::native_lowering_refuses_the_forms_it_has_no_marshaling_for",
