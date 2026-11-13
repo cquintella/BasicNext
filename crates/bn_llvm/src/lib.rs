@@ -912,6 +912,8 @@ mod ffi_calls;
 use ffi_calls::{bnffi_method, bnffi_type_code, is_bnffi_type, lower_bnffi_call};
 #[path = "llvm/call_emission.rs"]
 mod call_emission;
+#[path = "llvm/native_args.rs"]
+mod native_args;
 #[path = "llvm/native_call.rs"]
 mod native_call;
 use call_emission::lower_call_instruction;

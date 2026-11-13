@@ -8,10 +8,11 @@
 //! knowing the member. Every `#[unsafe(no_mangle)] extern "C" fn` follows it:
 //!
 //! - an input is `i32`, `i64`, `f64`, a counted handle (`u64`), a borrowed
-//!   NUL-terminated string (`*const c_char`), a region (`*const u8`,
-//!   `*const i64` or `*const f64` followed by its `i64` length), or a
-//!   callback (`extern "C" fn` of such inputs, returning nothing); a
-//!   boolean crosses as `i32` (0 or 1), never as `bool`;
+//!   NUL-terminated string (`*const c_char`), the call's context
+//!   (`*const bn_ctx`), a region (`*const u8`, `*const i64` or `*const f64`
+//!   followed by its `i64` length), or a callback (`extern "C" fn` of such
+//!   inputs, returning nothing); a boolean crosses as `i32` (0 or 1), never
+//!   as `bool`;
 //! - a call that cannot fail returns nothing, `i32`, `i64`, `f64`, `u64` or
 //!   an owned string (`*mut c_char`);
 //! - a call that can fail (`VOID OR Error`, `T OR Error`) returns an `i32`
@@ -50,7 +51,7 @@ const UNPAIRED: &str = "<unpaired export attribute>";
 const EXTERN_FN: &str = "extern \"C\" fn";
 
 /// Inputs that cross as one value.
-const SCALAR_INPUTS: [&str; 5] = ["i32", "i64", "f64", "u64", "*const c_char"];
+const SCALAR_INPUTS: [&str; 6] = ["i32", "i64", "f64", "u64", "*const c_char", "*const bn_ctx"];
 /// Inputs that start a region and need an `i64` length next.
 const REGION_INPUTS: [&str; 3] = ["*const u8", "*const i64", "*const f64"];
 /// The length that follows a region.
@@ -68,7 +69,7 @@ const OUT_PARAMETERS: [&str; 5] = [
     "*mut *mut c_char",
 ];
 /// Inputs a callback receives.
-const CALLBACK_INPUTS: [&str; 5] = SCALAR_INPUTS;
+const CALLBACK_INPUTS: [&str; 6] = SCALAR_INPUTS;
 
 /// The rule an export breaks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]

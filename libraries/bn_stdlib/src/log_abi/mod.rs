@@ -117,30 +117,10 @@ fn with_logger(
     result.map_or_else(|failure| failed(ctx, operation, &failure), |()| BN_LOG_OK)
 }
 
-/// A NUL-terminated C string; a null pointer or a text with no terminator
-/// inside the report bound reads as `""`.
+/// A NUL-terminated C string; a null pointer, a text with no terminator
+/// inside the report bound, or text that is not UTF-8 reads as `""`.
 fn c_string(pointer: *const c_char) -> String {
-    if pointer.is_null() {
-        return String::new();
-    }
-    let bytes = pointer.cast::<u8>();
-    let mut owned = Vec::new();
-    for index in 0..=bn_abi::MAX_REPORT_TEXT_BYTES {
-        let byte = read_c_byte(bytes, index);
-        if byte == 0 {
-            return String::from_utf8_lossy(&owned).into_owned();
-        }
-        owned.push(byte);
-    }
-    String::new()
-}
-
-/// One byte at `index`. `index` is at most `MAX_REPORT_TEXT_BYTES`.
-fn read_c_byte(bytes: *const u8, index: usize) -> u8 {
-    // SAFETY: the caller passes a non-null string and an index inside the bound.
-    let at = unsafe { bytes.add(index) };
-    // SAFETY: one byte at that index. The scan does not read any further.
-    unsafe { at.read() }
+    bn_abi::bounded_text(pointer).unwrap_or_default()
 }
 
 /// Header pairs from `name\nvalue\n` lines. A trailing name without a value is dropped.

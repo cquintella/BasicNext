@@ -17,11 +17,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
-use bn_abi::{BN_OK, MAX_REPORT_TEXT_BYTES, bn_ctx, bn_host_v1, bn_report};
+use bn_abi::{BN_OK, bn_ctx, bn_host_v1, bn_report};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
-/// The longest capability name or path a host callback will read.
-const HOST_TEXT_MAX_BYTES: usize = MAX_REPORT_TEXT_BYTES;
 /// The most bytes one console or file write accepts.
 const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 /// A host callback refused the operation.
@@ -236,41 +234,8 @@ fn transfer_count(length: i64) -> Option<usize> {
     (count <= HOST_TRANSFER_MAX_BYTES).then_some(count)
 }
 
-#[allow(unsafe_code, reason = "a C string has no safe bounded read")]
-fn host_text(text: *const c_char) -> Option<String> {
-    if text.is_null() {
-        return Some(String::new());
-    }
-    let bytes = text.cast::<u8>();
-    let mut owned = Vec::new();
-    for index in 0..=HOST_TEXT_MAX_BYTES {
-        // SAFETY: `index` stays inside the bound this function documents.
-        let at = unsafe { bytes.add(index) };
-        // SAFETY: one byte at that index. The scan does not read any further.
-        let byte = unsafe { at.read() };
-        if byte == 0 {
-            return String::from_utf8(owned).ok();
-        }
-        if index == HOST_TEXT_MAX_BYTES {
-            return None;
-        }
-        owned.push(byte);
-    }
-    None
-}
-
-#[allow(unsafe_code, reason = "reads the byte span the host callback received")]
-fn read_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
-    if count == 0 {
-        return &[];
-    }
-    // SAFETY: `count` is non-zero and at most `HOST_TRANSFER_MAX_BYTES`. The
-    // caller rejected a null pointer for a non-zero count.
-    unsafe { std::slice::from_raw_parts(bytes, count) }
-}
-
 extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
-    let Some(name) = host_text(capability) else {
+    let Some(name) = bn_abi::bounded_text(capability) else {
         return HOST_REFUSED;
     };
     let frame = frame(host);
@@ -289,7 +254,7 @@ extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) ->
     if bytes.is_null() && count > 0 {
         return HOST_REFUSED;
     }
-    let slice = read_bytes(bytes, count);
+    let slice = bn_abi::bounded_bytes(bytes, count);
     frame(host)
         .output
         .write_all(slice)
@@ -300,12 +265,15 @@ extern "C" fn console_flush(host: *mut c_void) -> i32 {
     frame(host).output.flush().map_or(HOST_REFUSED, |()| BN_OK)
 }
 
-#[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
+#[allow(
+    unsafe_code,
+    reason = "writes this call's file handle into the caller's slot"
+)]
 extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
         return HOST_REFUSED;
     }
-    let Some(text) = host_text(path) else {
+    let Some(text) = bn_abi::bounded_text(path) else {
         frame(host).last_error = Some(io::Error::from(io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     };
@@ -344,7 +312,7 @@ extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length:
     if bytes.is_null() && count > 0 {
         return HOST_REFUSED;
     }
-    let slice = read_bytes(bytes, count);
+    let slice = bn_abi::bounded_bytes(bytes, count);
     let frame = frame(host);
     let Some(opened) = frame.files.get_mut(&file) else {
         return HOST_REFUSED;

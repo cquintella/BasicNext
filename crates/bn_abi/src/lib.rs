@@ -14,6 +14,7 @@ mod text;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;
+pub use text::{bounded_bytes, bounded_text};
 
 use std::ffi::c_void;
 use std::os::raw::c_char;

@@ -576,7 +576,24 @@
     "bn_llvm::lib/bn_llvm::native_call::tests::native_lowering_admits_every_bnweb_record",
     "bn_ir::lib/bn_ir::binding::tests::binding_refuses_a_constructor_with_a_receiver",
     "bn::test/programs::binding_carried::binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc",
-    "bn::test/programs::web_server_members::web_server_members_run_alike_on_both_backends"
+    "bn::test/programs::web_server_members::web_server_members_run_alike_on_both_backends",
+    "bn_abi::tests/context::a_nested_report_does_not_overwrite_the_outer_one",
+    "bn_abi::tests/context::a_null_context_or_report_is_refused",
+    "bn_abi::tests/context::a_recording_host_is_reached_through_the_context",
+    "bn_abi::tests/context::a_text_at_the_bound_is_copied",
+    "bn_abi::tests/context::c_records_keep_declaration_order",
+    "bn_abi::tests/context::context_and_host_match_the_c_record",
+    "bn_abi::tests/context::replacing_a_report_drops_the_previous_text",
+    "bn_abi::tests/context::the_library_keeps_no_pointer_after_the_call",
+    "bn_abi::tests/context::unterminated_text_is_refused_and_writes_nothing",
+    "bn_interp::lib/bn_interp::library_call::tests::a_narrowed_policy_keeps_console_bytes_and_refuses_files",
+    "bn_llvm::lib/bn_llvm::native_call::tests::lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report",
+    "bn_rt::rlib/bn_rt::host_abi::tests::adopt_report_reads_this_context_and_ignores_another",
+    "bn_rt::rlib/bn_rt::host_abi::tests::program_context_allows_console_and_refuses_an_unknown_name",
+    "bn_stdlib::rlib/bn_stdlib::log_abi::tests::a_c_string_stops_at_the_report_bound",
+    "bn_stdlib::rlib/bn_stdlib::log_abi::tests::a_format_with_an_interior_nul_keeps_its_message",
+    "bn_stdlib::rlib/bn_stdlib::log_abi::tests::a_recording_host_receives_the_line_and_a_denied_file_stays_on_its_report",
+    "bn_stdlib::rlib/bn_stdlib::log_abi::tests::an_overlong_format_does_not_adopt_an_older_report"
   ],
   "matrices": [
     {

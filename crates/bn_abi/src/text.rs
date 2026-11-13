@@ -44,3 +44,41 @@ fn read_byte(bytes: *const u8, index: usize) -> u8 {
 fn c_string(bytes: Vec<u8>) -> Result<CString, i32> {
     CString::new(bytes).map_err(|_error| BN_TEXT_UNTERMINATED)
 }
+
+/// A NUL-terminated host string. A null pointer is empty. No terminator
+/// inside [`MAX_REPORT_TEXT_BYTES`], or text that is not UTF-8, is `None`.
+#[must_use]
+pub fn bounded_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return Some(String::new());
+    }
+    let bytes = text.cast::<u8>();
+    let mut owned = Vec::new();
+    for index in 0..=MAX_REPORT_TEXT_BYTES {
+        let byte = read_byte(bytes, index);
+        if byte == 0 {
+            return String::from_utf8(owned).ok();
+        }
+        if index == MAX_REPORT_TEXT_BYTES {
+            return None;
+        }
+        owned.push(byte);
+    }
+    None
+}
+
+/// The `count` bytes at `bytes`. A zero count is empty and does not read.
+#[must_use]
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "reads the byte span the caller already bounded"
+)]
+pub fn bounded_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
+    if count == 0 {
+        return &[];
+    }
+    // SAFETY: `count` is non-zero. The caller rejected a null pointer and
+    // capped `count` before this read.
+    unsafe { std::slice::from_raw_parts(bytes, count) }
+}
