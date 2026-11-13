@@ -86,6 +86,9 @@ extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *
     let Some(text) = bn_abi::bounded_text(path) else {
         return HOST_REFUSED;
     };
+    if !allows(POLICY_FILESYSTEM) {
+        return HOST_REFUSED;
+    }
     let opened = crate::policy::open_path(Path::new(&text), crate::secure_fs::OpenMode::Append);
     let Ok(opened) = opened else {
         return HOST_REFUSED;
