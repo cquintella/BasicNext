@@ -569,6 +569,7 @@
     "bn::test/gates::core_library_names::the_core_ships_no_data_of_a_library_that_left_it",
     "bn_core_log::lib/bn_core_log::codes::tests::the_codes_are_the_module_exports",
     "bn_interpret_driver::lib/bn_interpret_driver::libraries::tests::a_composed_library_is_registered",
+    "bn::test/frontend::semantic::a_library_s_capabilities_are_used_imports",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_struct_parameter_and_refuses_a_struct_result",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_the_capabilities_a_library_uses",
     "bn_llvm::lib/bn_llvm::native_call::tests::native_lowering_refuses_the_forms_it_has_no_marshaling_for",

@@ -1151,3 +1151,19 @@ fn imported_module_diagnostics_use_that_modules_source_and_spelling() {
             .source_id
     );
 }
+
+/// The `HOST` capabilities a library writes through (`uses` in its binding
+/// descriptor) count as used imports of a program that imports the library.
+#[test]
+fn a_library_s_capabilities_are_used_imports() {
+    let graph = load(Path::new("tests/modules/bnlog-capabilities/main.bn"))
+        .expect("load BNLog with its capabilities");
+    let analysis = analyze_modules_with_warnings(&graph).expect("valid program");
+    let unused = analysis
+        .warnings
+        .iter()
+        .filter(|warning| warning.diagnostic.code == "UNUSED_IMPORT")
+        .map(|warning| warning.diagnostic.message.clone())
+        .collect::<Vec<_>>();
+    assert!(unused.is_empty(), "{unused:?}");
+}
