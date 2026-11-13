@@ -307,6 +307,51 @@ mod tests {
     }
 
     #[test]
+    fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
+        let _guard = crate::policy::reset_for_tests();
+        let path =
+            std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));
+        let text = CString::new(path.to_string_lossy().as_bytes()).expect("path");
+        assert_eq!(
+            crate::policy::bn_rt_policy_init(
+                crate::policy::POLICY_VERSION,
+                crate::policy::POLICY_ALL
+            ),
+            crate::policy::POLICY_OK
+        );
+        let mut handle = 0u64;
+        assert_eq!(
+            super::program_file_open(std::ptr::null_mut(), text.as_ptr(), &raw mut handle),
+            BN_OK,
+            "the filesystem bit still opens"
+        );
+        assert!(path.exists(), "the granted open creates the file");
+        assert_eq!(
+            super::program_file_close(std::ptr::null_mut(), handle),
+            BN_OK
+        );
+        std::fs::remove_file(&path).expect("remove the granted file");
+
+        assert_eq!(
+            crate::policy::bn_rt_policy_init(
+                crate::policy::POLICY_VERSION,
+                crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
+            ),
+            crate::policy::POLICY_OK
+        );
+        let status = super::program_file_open(std::ptr::null_mut(), text.as_ptr(), &raw mut handle);
+        let created = path.exists();
+        if created {
+            let _ = std::fs::remove_file(&path);
+        }
+        assert_ne!(
+            status, BN_OK,
+            "a ceiling without FileSystem refuses the open"
+        );
+        assert!(!created, "the refused open does not create the file");
+    }
+
+    #[test]
     fn program_context_allows_console_and_refuses_an_unknown_name() {
         let _guard = crate::policy::reset_for_tests();
         let ctx = super::bn_abi_program_context();

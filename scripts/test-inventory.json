@@ -152,6 +152,7 @@
     "bn_interp::native_provider_refuses_a_missing_thunk_at_load",
     "bn_interp::native_provider_refuses_a_thunk_whose_types_differ",
     "bn_stdlib::log_panic_is_unavailable_on_the_call_report",
+    "bn_rt::file_open_refuses_when_filesystem_is_outside_the_ceiling",
     "bn::test/gates::binding_table::binding_table_convention_accepts_every_shape_it_names",
     "bn::test/gates::binding_table::binding_table_convention_refuses_a_status_slot_beside_a_string_result",
     "bn::test/gates::binding_table::binding_table_convention_refuses_a_bool",
