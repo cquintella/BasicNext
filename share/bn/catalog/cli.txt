@@ -31,6 +31,7 @@ msg.bn_stdlib_lib = BN_STDLIB_LIB
 msg.bn_web_lib = BN_WEB_LIB
 msg.cargo_target_dir = CARGO_TARGET_DIR
 msg.libbn_stdlib_a_not_found_build_the_bn = libbn_stdlib.a not found; build the bn_stdlib library (cargo build -p bn_stdlib) or set BN_STDLIB_LIB
+msg.libbn_abi_c_a_not_found = libbn_abi_c.a not found; build the bn_stdlib library (cargo build -p bn_stdlib)
 msg.libbn_web_a_not_found_build_the_bn = libbn_web.a not found; build the bn_web library (cargo build -p bn_web) or set BN_WEB_LIB
 
 msg.bn_stdlib_lib_not_a_file = BN_STDLIB_LIB is not a file: {path}

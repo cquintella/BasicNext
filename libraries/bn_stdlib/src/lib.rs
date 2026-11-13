@@ -30,6 +30,7 @@ pub use bn_rt::*;
 pub mod compress_abi;
 pub mod counted;
 pub use counted::{Counted, Release};
+mod abi_c;
 pub mod crypto;
 pub mod crypto_abi;
 pub mod crypto_asymmetric;
@@ -65,6 +66,7 @@ mod ffi_tests;
 pub(crate) mod json_abi;
 mod log_abi;
 
+pub use abi_c::{abi_c_binding_text, abi_c_library_name, abi_c_thunk};
 pub use log_abi::thunks::{
     LogEvent, handle_result_thunk, library_thunk, log_apache_fields, log_event_fields,
     string_result_thunk, struct_layout,
