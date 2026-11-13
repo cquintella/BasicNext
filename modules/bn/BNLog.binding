@@ -2,6 +2,7 @@
 # native library. One record per line, fields separated by one tab.
 # A toolchain artifact read by bni and bnc; not part of the language.
 binding	1
+abi	0
 archive	bn_stdlib
 uses	Console
 uses	FileSystem

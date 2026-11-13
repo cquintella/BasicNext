@@ -21,6 +21,7 @@ json = ["dep:bn_core_json", "dep:serde_json"]
 ffi = ["dep:libffi", "dep:libloading"]
 
 [dependencies]
+bn_abi = { path = "../../crates/bn_abi" }
 bn_catalog = { path = "../../crates/bn_catalog" }
 bn_core_compress = { path = "../bn_core_compress" }
 bn_core_copy = { path = "../../crates/bn_core_copy" }

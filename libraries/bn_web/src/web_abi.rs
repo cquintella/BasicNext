@@ -24,7 +24,7 @@
 //! the slot as the caller set it.
 
 use std::collections::HashMap;
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
@@ -39,7 +39,9 @@ unsafe extern "C" {
         message: *const c_char,
         cause: *const c_char,
     );
+    fn bn_abi_program_context() -> *const c_void;
     fn bn_rt_log_client_access(
+        ctx: *const c_void,
         handle: u64,
         method: *const c_char,
         url: *const c_char,
@@ -1826,10 +1828,13 @@ fn log_client_access(logger: u64, method: &str, url: &str, access: &crate::web::
     let Ok(headers) = std::ffi::CString::new(header_blob(&access.headers)) else {
         return;
     };
+    // SAFETY: the context pointer is the program slot, valid for this call.
+    let ctx = unsafe { bn_abi_program_context() };
     // SAFETY: the three pointers address the CString buffers above, which outlive this call.
     // `logger` is the handle `Client.New` stored.
     unsafe {
         bn_rt_log_client_access(
+            ctx,
             logger,
             method.as_ptr(),
             url.as_ptr(),

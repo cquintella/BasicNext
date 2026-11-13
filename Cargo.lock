@@ -679,6 +679,7 @@ dependencies = [
  "argon2",
  "blake2",
  "blake3",
+ "bn_abi",
  "bn_catalog",
  "bn_core_compress",
  "bn_core_copy",

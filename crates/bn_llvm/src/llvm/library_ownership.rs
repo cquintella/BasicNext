@@ -44,12 +44,12 @@ pub(super) fn emit_if_counted(
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
 ) -> bool {
-    if let Some((retain, release)) = handle_symbols(module, ty) {
+    if let Some((retain, release, context)) = handle_symbols(module, ty) {
         let symbol = match op {
             Ownership::Retain => retain,
             Ownership::Release => release,
         };
-        emit_handle(text, ty, operand, symbol, state);
+        emit_handle(text, ty, operand, symbol, context, state);
         return true;
     }
     if let Some(record) = keypair_member(module, ty) {
@@ -138,7 +138,7 @@ fn symbols_of(provider: ProviderKind, name: &str) -> Option<(&'static str, &'sta
 
 /// The retain and release symbols of a counted handle, or of the handle
 /// member of `T OR Error`.
-fn handle_symbols<'a>(module: &'a Module, ty: &Type) -> Option<(&'a str, &'a str)> {
+fn handle_symbols<'a>(module: &'a Module, ty: &Type) -> Option<(&'a str, &'a str, bool)> {
     match ty {
         Type::Alternative(members) => members
             .iter()
@@ -148,10 +148,14 @@ fn handle_symbols<'a>(module: &'a Module, ty: &Type) -> Option<(&'a str, &'a str
             if let Some(table) = module.library_bindings.get(&module_id)
                 && let Some(handle) = table.handle(name)
             {
-                return Some((handle.retain.as_str(), handle.release.as_str()));
+                return Some((
+                    handle.retain.as_str(),
+                    handle.release.as_str(),
+                    table.abi == Some(0),
+                ));
             }
             let provider = provider_of(module, module_id)?;
-            symbols_of(provider, name)
+            symbols_of(provider, name).map(|(retain, release)| (retain, release, false))
         }
     }
 }
@@ -179,12 +183,22 @@ fn emit_handle(
     ty: &Type,
     operand: &LlvmOperand,
     symbol: &str,
+    context: bool,
     state: &mut crate::EmissionState,
 ) {
+    let mut params = Vec::new();
+    let mut args = Vec::new();
+    if context {
+        let reg = fresh(state, "libctx");
+        let (pointer, value) = crate::native_call::emit_program_context(text, &reg);
+        params.push(pointer.clone());
+        args.push((pointer, value));
+    }
+    params.push(LlvmType::I64);
     text.declare_external(crate::ir::abi::ExternalSignature {
         name: symbol.to_string(),
         ret: LlvmType::I32,
-        params: vec![LlvmType::I64],
+        params,
         variadic: false,
     });
     let tag = fresh(state, "libown");
@@ -220,9 +234,10 @@ fn emit_handle(
         );
         LlvmOperand::reg(format!("{tag}handle"))
     };
+    args.push((LlvmType::I64, handle));
     text.assign(
         format!("{tag}rc"),
-        LlvmInst::call(LlvmType::I32, symbol, vec![(LlvmType::I64, handle)]),
+        LlvmInst::call(LlvmType::I32, symbol, args),
     );
 }
 

@@ -476,6 +476,7 @@ fn binding_errors_render_from_the_catalog() {
             name: "x".to_owned(),
         },
         BindingErrorReason::DuplicateArchive,
+        BindingErrorReason::DuplicateAbi,
         BindingErrorReason::MissingArchive,
     ];
     for reason in reasons {

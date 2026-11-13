@@ -78,6 +78,8 @@ pub(crate) const KEYS: &[&str] = &[
     "destination.null",
     "capability.console",
     "capability.filesystem",
+    "allows.console",
+    "allows.filesystem",
     "event.service",
     "event.request_id",
     "event.route",

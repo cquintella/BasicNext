@@ -42,6 +42,7 @@ binding.error.invalid_name = `{name}` is not a valid {category}
 binding.error.duplicate_member = member `{name}` has more than one record
 binding.error.duplicate_handle = class `{name}` has more than one handle record
 binding.error.duplicate_archive = the descriptor names more than one archive
+binding.error.duplicate_abi = the descriptor names more than one abi version
 binding.error.missing_archive = the descriptor names no archive
 binding.error.line = line {line}: {reason}
 binding.error.not_a_file = it is not a regular file

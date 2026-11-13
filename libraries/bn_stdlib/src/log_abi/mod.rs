@@ -9,20 +9,36 @@
 //! `Error` and returns its code.
 #![allow(unsafe_code)]
 
+mod host;
+
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM, allows};
+use bn_abi::bn_ctx;
 use bn_core_log::{
-    Apache, Event, FieldMap, Imports, Level, LogFailure, Logger, Operation, TIMEOUT_MAX_MS,
+    Apache, Event, FieldMap, Level, LogFailure, Logger, Operation, TIMEOUT_MAX_MS,
     http_client_access,
 };
 
 pub(crate) const BN_LOG_OK: i32 = 0;
 
-fn failed(operation: &str, failure: &LogFailure) -> i32 {
+fn report_text(text: &str) -> std::ffi::CString {
+    std::ffi::CString::new(text).unwrap_or_default()
+}
+
+fn failed(ctx: *const bn_ctx, operation: &str, failure: &LogFailure) -> i32 {
+    let operation_text = report_text(operation);
+    let message = report_text(&failure.message());
+    let cause = report_text(&failure.cause());
+    let _status = bn_abi::bn_report_set(
+        ctx,
+        failure.code(),
+        operation_text.as_ptr(),
+        message.as_ptr(),
+        cause.as_ptr(),
+    );
     crate::set_error_report(
         failure.code(),
         operation,
@@ -36,25 +52,8 @@ fn operation(key: &str) -> &'static str {
     bn_core_log::catalog::text(key)
 }
 
-/// Where compiled programs write: stdout through libc and files under the
-/// runtime filesystem policy.
-struct RuntimeSink;
-
-impl bn_core_log::LogSink for RuntimeSink {
-    fn timestamp(&self) -> String {
-        crate::format_rfc3339(crate::timestamp_ms())
-    }
-    fn console(&self, line: &str) -> std::io::Result<()> {
-        super::libc_write_stdout(line.as_bytes())?;
-        super::libc_write_stdout(b"\n")
-    }
-    fn flush_console(&self) -> std::io::Result<()> {
-        super::libc_fflush()
-    }
-    fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
-        super::policy::open_path(path, super::secure_fs::OpenMode::Append)
-            .map(|file| -> Box<dyn std::io::Write> { Box::new(file) })
-    }
+fn require_sink(ctx: *const bn_ctx, operation: &str) -> Result<host::HostSink, i32> {
+    host::sink(ctx).ok_or_else(|| failed(ctx, operation, &LogFailure::InvalidHandle))
 }
 
 /// The loggers of the module copy that runs on this thread
@@ -90,6 +89,7 @@ fn with_loggers<T>(body: impl FnOnce(&mut HashMap<u64, (Logger, usize)>) -> T) -
 /// Runs `body` on the logger behind `handle`; an unknown handle is
 /// `InvalidHandle`.
 fn with_logger(
+    ctx: *const bn_ctx,
     handle: u64,
     operation: &str,
     body: impl FnOnce(&mut Logger) -> Result<(), LogFailure>,
@@ -100,7 +100,7 @@ fn with_logger(
             .ok_or(LogFailure::InvalidHandle)
             .and_then(|(logger, _)| body(logger))
     });
-    result.map_or_else(|failure| failed(operation, &failure), |()| BN_LOG_OK)
+    result.map_or_else(|failure| failed(ctx, operation, &failure), |()| BN_LOG_OK)
 }
 
 /// A NUL-terminated C string; a null pointer reads as `""`.
@@ -185,6 +185,7 @@ fn apache_fields(
 /// `Logger.New(label, format, destination)`: `out` receives the handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_new(
+    ctx: *const bn_ctx,
     label: *const c_char,
     format: *const c_char,
     destination: *const c_char,
@@ -192,18 +193,18 @@ pub extern "C" fn bn_rt_log_logger_new(
 ) -> i32 {
     let op = Operation::New.name();
     if out.is_null() {
-        return failed(op, &LogFailure::InvalidHandle);
+        return failed(ctx, op, &LogFailure::InvalidHandle);
     }
-    let imports = Imports {
-        console: allows(POLICY_CONSOLE),
-        filesystem: allows(POLICY_FILESYSTEM),
+    let sink = match require_sink(ctx, op) {
+        Ok(sink) => sink,
+        Err(status) => return status,
     };
     let opened = Logger::open(
         &text(label),
         &text(format),
         &text(destination),
-        imports,
-        &RuntimeSink,
+        host::imports(&sink),
+        &sink,
     );
     match opened {
         Ok(logger) => {
@@ -214,7 +215,7 @@ pub extern "C" fn bn_rt_log_logger_new(
             unsafe { out.write(handle) };
             BN_LOG_OK
         }
-        Err(failure) => failed(op, &failure),
+        Err(failure) => failed(ctx, op, &failure),
     }
 }
 
@@ -222,6 +223,7 @@ pub extern "C" fn bn_rt_log_logger_new(
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_write(
+    ctx: *const bn_ctx,
     handle: u64,
     level: i64,
     message: *const c_char,
@@ -234,6 +236,7 @@ pub extern "C" fn bn_rt_log_logger_write(
 ) -> i32 {
     let Some(level) = Level::from_i64(level) else {
         return failed(
+            ctx,
             operation("op.logger.info"),
             &LogFailure::OutOfRange {
                 what: operation("what.level"),
@@ -245,8 +248,13 @@ pub extern "C" fn bn_rt_log_logger_write(
     };
     let event = event_fields(service, request_id, route, user, detail, code);
     let message = text(message);
-    with_logger(handle, level.operation(), |logger| {
-        logger.write_event(&RuntimeSink, level, &message, &event)
+    let operation = level.operation();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
+    with_logger(ctx, handle, operation, |logger| {
+        logger.write_event(&sink, level, &message, &event)
     })
 }
 
@@ -259,6 +267,7 @@ macro_rules! level_exports {
             #[allow(clippy::too_many_arguments)]
             #[unsafe(no_mangle)]
             pub extern "C" fn $symbol(
+                ctx: *const bn_ctx,
                 handle: u64,
                 message: *const c_char,
                 service: *const c_char,
@@ -269,6 +278,7 @@ macro_rules! level_exports {
                 code: i64,
             ) -> i32 {
                 bn_rt_log_logger_write(
+                    ctx,
                     handle,
                     $level as i64,
                     message,
@@ -298,6 +308,7 @@ level_exports!(
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_access(
+    ctx: *const bn_ctx,
     handle: u64,
     remote: *const c_char,
     method: *const c_char,
@@ -311,8 +322,13 @@ pub extern "C" fn bn_rt_log_logger_access(
     let request = apache_fields(
         remote, method, path, protocol, status, bytes, referrer, agent,
     );
-    with_logger(handle, Operation::Access.name(), |logger| {
-        logger.write_access(&RuntimeSink, &request)
+    let operation = Operation::Access.name();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
+    with_logger(ctx, handle, operation, |logger| {
+        logger.write_access(&sink, &request)
     })
 }
 
@@ -320,6 +336,7 @@ pub extern "C" fn bn_rt_log_logger_access(
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_client_access(
+    ctx: *const bn_ctx,
     handle: u64,
     method: *const c_char,
     url: *const c_char,
@@ -333,6 +350,11 @@ pub extern "C" fn bn_rt_log_client_access(
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
+    let operation = Operation::Access.name();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
     let fields = http_client_access(
         &c_string(method),
         &c_string(url),
@@ -341,15 +363,15 @@ pub extern "C" fn bn_rt_log_client_access(
         duration_ms,
         &header_refs,
     );
-    with_logger(handle, Operation::Access.name(), |logger| {
-        logger.write_access(&RuntimeSink, &fields)
+    with_logger(ctx, handle, operation, |logger| {
+        logger.write_access(&sink, &fields)
     })
 }
 
 /// `Logger.SetLevel`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_set_level(handle: u64, minimum: i64) -> i32 {
-    with_logger(handle, Operation::SetLevel.name(), |logger| {
+pub extern "C" fn bn_rt_log_logger_set_level(ctx: *const bn_ctx, handle: u64, minimum: i64) -> i32 {
+    with_logger(ctx, handle, Operation::SetLevel.name(), |logger| {
         logger.set_level(i128::from(minimum))
     })
 }
@@ -357,6 +379,7 @@ pub extern "C" fn bn_rt_log_logger_set_level(handle: u64, minimum: i64) -> i32 {
 /// `Logger.SetDefaults`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_set_defaults(
+    ctx: *const bn_ctx,
     handle: u64,
     service: *const c_char,
     request_id: *const c_char,
@@ -366,7 +389,7 @@ pub extern "C" fn bn_rt_log_logger_set_defaults(
     code: i64,
 ) -> i32 {
     let defaults = event_fields(service, request_id, route, user, detail, code);
-    with_logger(handle, Operation::SetDefaults.name(), |logger| {
+    with_logger(ctx, handle, Operation::SetDefaults.name(), |logger| {
         logger.set_event_defaults(defaults)
     })
 }
@@ -375,6 +398,7 @@ pub extern "C" fn bn_rt_log_logger_set_defaults(
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_log_logger_set_access_defaults(
+    ctx: *const bn_ctx,
     handle: u64,
     remote: *const c_char,
     method: *const c_char,
@@ -388,31 +412,41 @@ pub extern "C" fn bn_rt_log_logger_set_access_defaults(
     let defaults = apache_fields(
         remote, method, path, protocol, status, bytes, referrer, agent,
     );
-    with_logger(handle, Operation::SetAccessDefaults.name(), |logger| {
+    with_logger(ctx, handle, Operation::SetAccessDefaults.name(), |logger| {
         logger.set_access_defaults(defaults)
     })
 }
 
 /// `Logger.Flush`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_flush(handle: u64, timeout_ms: i64) -> i32 {
-    with_logger(handle, Operation::Flush.name(), |logger| {
-        logger.flush(&RuntimeSink, i128::from(timeout_ms))
+pub extern "C" fn bn_rt_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
+    let operation = Operation::Flush.name();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
+    with_logger(ctx, handle, operation, |logger| {
+        logger.flush(&sink, i128::from(timeout_ms))
     })
 }
 
 /// `Logger.Close`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_close(handle: u64, timeout_ms: i64) -> i32 {
-    with_logger(handle, Operation::Close.name(), |logger| {
-        logger.close(&RuntimeSink, i128::from(timeout_ms))
+pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeout_ms: i64) -> i32 {
+    let operation = Operation::Close.name();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
+    with_logger(ctx, handle, operation, |logger| {
+        logger.close(&sink, i128::from(timeout_ms))
     })
 }
 
 /// One more binding holds the logger behind `handle` (a copy). Handle 0 is
 /// the error case of `Logger OR Error`, which holds no logger.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i32 {
     if handle == 0 {
         return BN_LOG_OK;
     }
@@ -425,7 +459,7 @@ pub extern "C" fn bn_rt_log_logger_retain(handle: u64) -> i32 {
     if held {
         BN_LOG_OK
     } else {
-        failed(Operation::Close.name(), &LogFailure::InvalidHandle)
+        failed(ctx, Operation::Close.name(), &LogFailure::InvalidHandle)
     }
 }
 
@@ -433,10 +467,15 @@ pub extern "C" fn bn_rt_log_logger_retain(handle: u64) -> i32 {
 /// it, flushing and closing its destination (records are written when
 /// received). Handle 0 holds no logger.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_delete(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_log_logger_delete(ctx: *const bn_ctx, handle: u64) -> i32 {
     if handle == 0 {
         return BN_LOG_OK;
     }
+    let operation = Operation::Close.name();
+    let sink = match require_sink(ctx, operation) {
+        Ok(sink) => sink,
+        Err(status) => return status,
+    };
     let destroyed = with_loggers(|loggers| {
         let (_, holders) = loggers.get_mut(&handle)?;
         *holders -= 1;
@@ -447,7 +486,7 @@ pub extern "C" fn bn_rt_log_logger_delete(handle: u64) -> i32 {
         }
     });
     if let Some(mut logger) = destroyed {
-        let _ = logger.close(&RuntimeSink, TIMEOUT_MAX_MS);
+        let _ = logger.close(&sink, TIMEOUT_MAX_MS);
     }
     BN_LOG_OK
 }

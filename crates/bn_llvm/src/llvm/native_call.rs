@@ -119,6 +119,30 @@ fn return_type(binding: &NativeBinding) -> T {
 /// The external declaration of `binding`'s symbol, from the C arguments this
 /// call passes (a `struct` parameter is as many as its fields) and the
 /// out-parameter of a `T OR Error` result.
+/// The symbol a compiled program calls to obtain the context it passes.
+const PROGRAM_CONTEXT: &str = "bn_abi_program_context";
+
+/// Whether `symbol` is a native or handle hook of a version-0 library ABI.
+#[must_use]
+pub(crate) fn symbol_takes_context(module: &Module, symbol: &str) -> bool {
+    module
+        .library_bindings
+        .values()
+        .any(|table| table.passes_context(symbol))
+}
+
+/// Loads the compiled program's context into `reg` and returns that pointer.
+pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) -> (T, O) {
+    text.declare_external(ExternalSignature {
+        name: PROGRAM_CONTEXT.to_string(),
+        ret: T::Ptr,
+        params: Vec::new(),
+        variadic: false,
+    });
+    text.assign(reg, I::call(T::Ptr, PROGRAM_CONTEXT, Vec::new()));
+    (T::Ptr, O::reg(reg))
+}
+
 fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> ExternalSignature {
     let mut params: Vec<T> = call_args.iter().map(|(ty, _)| ty.clone()).collect();
     if matches!(binding.result, ResultConvention::ValueOrError(_)) {
@@ -231,6 +255,11 @@ pub(crate) fn lower_native_call(
     let dest = destination.0;
     let mut call_args = Vec::new();
     let mut arg_idx = 0;
+
+    if symbol_takes_context(analysis.module, &binding.symbol) {
+        let reg = format!("abictx{dest}");
+        call_args.push(emit_program_context(text, &reg));
+    }
 
     if binding.receiver == Receiver::Instance && !arguments.is_empty() {
         let recv_val = arguments[arg_idx];
@@ -762,6 +791,7 @@ mod tests {
         );
         let table = BindingTable {
             version: 1,
+            abi: None,
             archive: "libbntest.a".into(),
             link: Vec::new(),
             handles: BTreeMap::new(),
@@ -960,6 +990,7 @@ mod tests {
         );
         let table = BindingTable {
             version: 1,
+            abi: None,
             archive: "libquantum.a".into(),
             link: Vec::new(),
             handles: BTreeMap::new(),

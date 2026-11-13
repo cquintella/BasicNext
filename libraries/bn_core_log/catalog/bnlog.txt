@@ -75,6 +75,8 @@ op.logger.silly = BNLog.Logger.Silly
 # Capabilities a destination needs (CAPABILITY_REQUIRED names them).
 capability.console = HOST.Console
 capability.filesystem = HOST.FileSystem
+allows.console = Console
+allows.filesystem = FileSystem
 error.apache_level.message = cannot write a level record to an APACHE logger
 error.capability.cause = the destination needs IMPORT {capability}
 error.unavailable.cause = the BNLog member is not supplied by this runtime

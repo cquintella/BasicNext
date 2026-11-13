@@ -2,6 +2,10 @@ use super::*;
 #[cfg(unix)]
 use std::ffi::CString;
 
+fn program_ctx() -> *const bn_abi::bn_ctx {
+    super::host::bn_abi_program_context()
+}
+
 fn bn_string(s: &str) -> *mut c_char {
     crate::string::c_string_from_bytes(s.as_bytes())
 }
@@ -25,7 +29,7 @@ fn a_file_logger_writes_json_records_and_releases_its_handle() {
     let message = bn_string("connected");
     let mut logger = 0;
     assert_eq!(
-        bn_rt_log_logger_new(label, json, path_text, &raw mut logger),
+        bn_rt_log_logger_new(program_ctx(), label, json, path_text, &raw mut logger),
         BN_LOG_OK
     );
     free_bn_string(path_text);
@@ -33,15 +37,35 @@ fn a_file_logger_writes_json_records_and_releases_its_handle() {
     free_bn_string(json);
     let null = std::ptr::null();
     assert_eq!(
-        bn_rt_log_logger_write(logger, 2, message, null, null, null, user, null, 0),
+        bn_rt_log_logger_write(
+            program_ctx(),
+            logger,
+            2,
+            message,
+            null,
+            null,
+            null,
+            user,
+            null,
+            0
+        ),
         BN_LOG_OK
     );
     free_bn_string(user);
     free_bn_string(message);
-    assert_eq!(bn_rt_log_logger_flush(logger, 1_000), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_close(logger, 1_000), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_close(logger, 1_000), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(logger), BN_LOG_OK);
+    assert_eq!(
+        bn_rt_log_logger_flush(program_ctx(), logger, 1_000),
+        BN_LOG_OK
+    );
+    assert_eq!(
+        bn_rt_log_logger_close(program_ctx(), logger, 1_000),
+        BN_LOG_OK
+    );
+    assert_eq!(
+        bn_rt_log_logger_close(program_ctx(), logger, 1_000),
+        BN_LOG_OK
+    );
+    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
     let contents = std::fs::read_to_string(&path).unwrap();
     assert!(contents.contains("\"message\":\"connected\""));
     assert!(contents.contains("\"user\":\"ana\""));
@@ -56,7 +80,7 @@ fn file_logger(path: &std::path::Path) -> u64 {
     let json = bn_string("JSON");
     let mut logger = 0;
     assert_eq!(
-        bn_rt_log_logger_new(label, json, path_text, &raw mut logger),
+        bn_rt_log_logger_new(program_ctx(), label, json, path_text, &raw mut logger),
         BN_LOG_OK
     );
     free_bn_string(path_text);
@@ -69,7 +93,18 @@ fn file_logger(path: &std::path::Path) -> u64 {
 fn info(logger: u64, message: &str) -> i32 {
     let message = bn_string(message);
     let null = std::ptr::null();
-    let res = bn_rt_log_logger_write(logger, 2, message, null, null, null, null, null, 0);
+    let res = bn_rt_log_logger_write(
+        program_ctx(),
+        logger,
+        2,
+        message,
+        null,
+        null,
+        null,
+        null,
+        null,
+        0,
+    );
     free_bn_string(message);
     res
 }
@@ -169,23 +204,23 @@ fn the_last_release_destroys_a_logger() {
     let null_dst = bn_string("NULL");
     let mut logger = 0;
     assert_eq!(
-        bn_rt_log_logger_new(label, json, null_dst, &raw mut logger),
+        bn_rt_log_logger_new(program_ctx(), label, json, null_dst, &raw mut logger),
         BN_LOG_OK
     );
     free_bn_string(label);
     free_bn_string(json);
     free_bn_string(null_dst);
-    assert_eq!(bn_rt_log_logger_retain(logger), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(logger), BN_LOG_OK);
+    assert_eq!(bn_rt_log_logger_retain(program_ctx(), logger), BN_LOG_OK);
+    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
     assert_eq!(info(logger, "still held"), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(logger), BN_LOG_OK);
+    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
     assert_eq!(
         info(logger, "destroyed"),
         bn_core_log::codes::INVALID_ARGUMENT
     );
     // Handle 0 is the error case of `Logger OR Error`: nothing to count.
-    assert_eq!(bn_rt_log_logger_retain(0), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(0), BN_LOG_OK);
+    assert_eq!(bn_rt_log_logger_retain(program_ctx(), 0), BN_LOG_OK);
+    assert_eq!(bn_rt_log_logger_delete(program_ctx(), 0), BN_LOG_OK);
 }
 
 /// A NUL-terminated text after 16 bytes that are no STRING header.
@@ -202,4 +237,189 @@ fn a_log_field_that_is_not_a_string_is_refused_not_guessed() {
     let foreign = ForeignText(bytes);
     let pointer = foreign.0[16..].as_ptr().cast::<std::ffi::c_char>();
     assert_eq!(super::text(pointer), "");
+}
+
+struct Recorded {
+    lines: std::sync::Mutex<Vec<Vec<u8>>>,
+    refuse_file: bool,
+}
+
+extern "C" fn recorded_allows(
+    _host: *mut std::ffi::c_void,
+    _capability: *const std::ffi::c_char,
+) -> i32 {
+    bn_abi::BN_OK
+}
+
+#[allow(
+    unsafe_code,
+    reason = "the host context is the Recorded this test allocated"
+)]
+extern "C" fn recorded_console_write(
+    host: *mut std::ffi::c_void,
+    bytes: *const u8,
+    length: i64,
+) -> i32 {
+    let Some(count) = usize::try_from(length).ok() else {
+        return 1;
+    };
+    if bytes.is_null() && count > 0 {
+        return 1;
+    }
+    // SAFETY: `host` is the Recorded pointer this test passed as host_context.
+    let recorded = unsafe { &*host.cast::<Recorded>() };
+    // SAFETY: `bytes` addresses `count` bytes, or the count is zero.
+    let slice = unsafe { std::slice::from_raw_parts(bytes, count) };
+    recorded
+        .lines
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(slice.to_vec());
+    bn_abi::BN_OK
+}
+
+extern "C" fn recorded_flush(_host: *mut std::ffi::c_void) -> i32 {
+    bn_abi::BN_OK
+}
+
+#[allow(
+    unsafe_code,
+    reason = "the host context is the Recorded this test allocated"
+)]
+extern "C" fn recorded_file_open(
+    host: *mut std::ffi::c_void,
+    _path: *const std::ffi::c_char,
+    file: *mut u64,
+) -> i32 {
+    // SAFETY: `host` is the Recorded pointer this test passed as host_context.
+    let recorded = unsafe { &*host.cast::<Recorded>() };
+    if recorded.refuse_file || file.is_null() {
+        return 1;
+    }
+    // SAFETY: `file` was checked non-null. The caller owns the slot.
+    unsafe { file.write(1) };
+    bn_abi::BN_OK
+}
+
+extern "C" fn recorded_file_write(
+    _host: *mut std::ffi::c_void,
+    _file: u64,
+    _bytes: *const u8,
+    _length: i64,
+) -> i32 {
+    bn_abi::BN_OK
+}
+
+extern "C" fn recorded_file_close(_host: *mut std::ffi::c_void, _file: u64) -> i32 {
+    bn_abi::BN_OK
+}
+
+extern "C" fn recorded_timestamp(_host: *mut std::ffi::c_void) -> i64 {
+    0
+}
+
+extern "C" fn recorded_invoke(
+    _host: *mut std::ffi::c_void,
+    _callback: u64,
+    _arguments: *const u64,
+    _count: i64,
+) -> i32 {
+    1
+}
+
+fn recorded_host() -> bn_abi::bn_host_v1 {
+    bn_abi::bn_host_v1::new(
+        recorded_allows,
+        recorded_console_write,
+        recorded_flush,
+        recorded_file_open,
+        recorded_file_write,
+        recorded_file_close,
+        recorded_timestamp,
+        recorded_invoke,
+    )
+}
+
+/// A console write lands in the host table this call passed, and a file the
+/// table refuses is `IO_FAILED` on that call's report only.
+#[test]
+fn a_recording_host_receives_the_line_and_a_denied_file_stays_on_its_report() {
+    let host = recorded_host();
+    let mut recorded = Recorded {
+        lines: std::sync::Mutex::new(Vec::new()),
+        refuse_file: false,
+    };
+    let mut report = bn_abi::bn_report::empty();
+    let other = bn_abi::bn_report::empty();
+    let ctx = bn_abi::bn_ctx::new(
+        &raw const host,
+        (&raw mut recorded).cast::<std::ffi::c_void>(),
+        &raw mut report,
+    );
+    let label = bn_string("app");
+    let json = bn_string("JSON");
+    let console = bn_string("CONSOLE");
+    let message = bn_string("recorded-line");
+    let mut logger = 0_u64;
+    assert_eq!(
+        bn_rt_log_logger_new(&raw const ctx, label, json, console, &raw mut logger),
+        BN_LOG_OK,
+        "console logger"
+    );
+    free_bn_string(label);
+    free_bn_string(json);
+    free_bn_string(console);
+    let null = std::ptr::null();
+    assert_eq!(
+        bn_rt_log_logger_write(
+            &raw const ctx,
+            logger,
+            2,
+            message,
+            null,
+            null,
+            null,
+            null,
+            null,
+            0,
+        ),
+        BN_LOG_OK,
+        "console write"
+    );
+    free_bn_string(message);
+    let lines = recorded
+        .lines
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let owned: Vec<u8> = lines.iter().flatten().copied().collect();
+    drop(lines);
+    let text = String::from_utf8_lossy(&owned);
+    assert!(text.contains("recorded-line"), "{text}");
+    assert_eq!(
+        bn_rt_log_logger_delete(&raw const ctx, logger),
+        BN_LOG_OK,
+        "release"
+    );
+
+    recorded.refuse_file = true;
+    let path = std::env::temp_dir().join(format!("bn-log-recording-deny-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let label = bn_string("app");
+    let json = bn_string("JSON");
+    let destination = bn_string(&path.to_string_lossy());
+    let status = bn_rt_log_logger_new(&raw const ctx, label, json, destination, &raw mut logger);
+    free_bn_string(label);
+    free_bn_string(json);
+    free_bn_string(destination);
+    let created = path.exists();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(status, bn_core_log::codes::IO_FAILED, "denied file");
+    assert!(!created, "a refused file destination was created");
+    assert_eq!(
+        report.code,
+        bn_core_log::codes::IO_FAILED,
+        "this call's report"
+    );
+    assert_eq!(other.code, bn_abi::BN_OK, "the other report");
+    bn_abi::bn_report_clear(&raw mut report);
 }

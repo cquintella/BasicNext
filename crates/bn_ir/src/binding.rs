@@ -40,6 +40,7 @@ const MEMBER_SEPARATOR: char = '.';
 
 /// The record words, each with its field count (the word included).
 const RECORD_BINDING: RecordShape = ("binding", 2);
+const RECORD_ABI: RecordShape = ("abi", 2);
 const RECORD_ARCHIVE: RecordShape = ("archive", 2);
 const RECORD_LINK: RecordShape = ("link", 4);
 const RECORD_HANDLE: RecordShape = ("handle", 4);
@@ -254,6 +255,10 @@ pub struct LinkRequirement {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BindingTable {
     pub version: u32,
+    /// The library ABI this descriptor calls. `Some(0)` passes a context
+    /// as the first argument of every native and handle hook. Absent means
+    /// the call has no context argument.
+    pub abi: Option<u32>,
     /// The native archive of the library (`bn_web`).
     pub archive: String,
     pub link: Vec<LinkRequirement>,
@@ -299,6 +304,7 @@ pub enum BindingErrorReason {
         name: String,
     },
     DuplicateArchive,
+    DuplicateAbi,
     MissingArchive,
 }
 
@@ -437,6 +443,9 @@ impl fmt::Display for BindingErrorReason {
             Self::DuplicateArchive => {
                 bn_catalog::text("modules", "binding.error.duplicate_archive").to_owned()
             }
+            Self::DuplicateAbi => {
+                bn_catalog::text("modules", "binding.error.duplicate_abi").to_owned()
+            }
             Self::MissingArchive => {
                 bn_catalog::text("modules", "binding.error.missing_archive").to_owned()
             }
@@ -502,6 +511,18 @@ impl BindingTable {
     pub fn handle(&self, class: &str) -> Option<&HandleBinding> {
         self.handles.get(class)
     }
+
+    /// Whether a call of `symbol` takes the library context as its first argument.
+    /// Only version 0 does. The symbol has to be one this descriptor names.
+    #[must_use]
+    pub fn passes_context(&self, symbol: &str) -> bool {
+        self.abi == Some(0)
+            && (self.handles.values().any(|handle| {
+                handle.retain == symbol || handle.release == symbol
+            }) || self.members.values().any(|member| {
+                matches!(member, MemberBinding::Native(native) if native.symbol == symbol)
+            }))
+    }
 }
 
 /// The state of a descriptor being read: the table so far, and whether the
@@ -529,7 +550,8 @@ impl Reader {
             check_field_count(fields, RECORD_BINDING)?;
             return self.version(fields[1]);
         }
-        let records: [(RecordShape, RecordReader); 6] = [
+        let records: [(RecordShape, RecordReader); 7] = [
+            (RECORD_ABI, Self::abi_version),
             (RECORD_ARCHIVE, Self::archive),
             (RECORD_LINK, Self::link),
             (RECORD_HANDLE, Self::handle),
@@ -555,6 +577,21 @@ impl Reader {
             }
             _ => Err(BindingErrorReason::UnsupportedVersion {
                 found: found.to_owned(),
+            }),
+        }
+    }
+
+    fn abi_version(&mut self, fields: &[&str]) -> RecordResult {
+        if self.table.abi.is_some() {
+            return Err(BindingErrorReason::DuplicateAbi);
+        }
+        match fields[1].parse::<u32>() {
+            Ok(version) => {
+                self.table.abi = Some(version);
+                Ok(())
+            }
+            Err(_) => Err(BindingErrorReason::UnsupportedVersion {
+                found: fields[1].to_owned(),
             }),
         }
     }
