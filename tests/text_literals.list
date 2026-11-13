@@ -2129,7 +2129,6 @@ crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Total (ms)
 crates/bn_types/src/error_codes.rs	identifier	ACCESS_DENIED
 crates/bn_types/src/error_codes.rs	identifier	ADDRESS_IN_USE
-libraries/bn_core_log/src/codes.rs	identifier	CAPABILITY_REQUIRED
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_FAILED
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_LIMIT
 crates/bn_types/src/error_codes.rs	identifier	CONNECTION_CLOSED
@@ -2139,7 +2138,6 @@ crates/bn_types/src/error_codes.rs	identifier	EGRESS_DENIED
 crates/bn_types/src/error_codes.rs	identifier	FILE_NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	HTTP_FAILED
 crates/bn_types/src/error_codes.rs	identifier	INTERNAL_ERROR
-libraries/bn_core_log/src/codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
@@ -2153,7 +2151,6 @@ crates/bn_types/src/error_codes.rs	identifier	INVALID_STATE
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
-libraries/bn_core_log/src/codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
@@ -3403,3 +3400,8 @@ crates/bn_catalog_build/src/lib.rs	prose	/// Every `(domain, key, value)`, sorte
 crates/bn_catalog_build/src/lib.rs	prose	/// The entries of the catalog file `{domain}.txt`.\\npub mod {domain} {{
 crates/bn_catalog_build/src/lib.rs	prose	/// `(domain, contents)` of every catalog file.\\npub const FILES: &[(&str, &str)] = &[\\n
 crates/bn_catalog_build/src/lib.rs	prose	{}: a catalog file name is a lower-case identifier
+crates/bn_catalog_build/src/lib.rs	identifier	OUT_DIR
+crates/bn_catalog_build/src/lib.rs	prose	/// Name and value of each constant, in module order.\\npub const ALL: &[(&str, i32)] = &[\\n{all}];
+crates/bn_catalog_build/src/lib.rs	prose	/// `{line}`\\npub const {name}: i32 = {value};
+crates/bn_catalog_build/src/lib.rs	prose	AS INTEGER =
+crates/bn_catalog_build/src/lib.rs	prose	EXPORT CONST

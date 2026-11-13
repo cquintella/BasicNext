@@ -4,25 +4,27 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `BNLog` `Error.Code` (`language/0.6/bnlog.md` "Errors"), as
-//! `modules/bn/BNLog.bn` exports them.
+//! `modules/bn/BNLog.bn` exports them: generated from the module at build
+//! time, so the module is their one source.
 
-pub const INVALID_ARGUMENT: i32 = 1;
-pub(crate) const DUPLICATE: i32 = 2;
-pub const LIMIT: i32 = 3;
-pub const CLOSED: i32 = 4;
-pub const IO_FAILED: i32 = 5;
-pub const CAPABILITY_REQUIRED: i32 = 6;
-pub const TIMEOUT: i32 = 7;
-pub const UNAVAILABLE: i32 = 8;
+include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 
-/// Name and value of each constant, as `modules/bn/BNLog.bn` exports them.
-pub const ALL: &[(&str, i32)] = &[
-    ("INVALID_ARGUMENT", INVALID_ARGUMENT),
-    ("DUPLICATE", DUPLICATE),
-    ("LIMIT", LIMIT),
-    ("CLOSED", CLOSED),
-    ("IO_FAILED", IO_FAILED),
-    ("CAPABILITY_REQUIRED", CAPABILITY_REQUIRED),
-    ("TIMEOUT", TIMEOUT),
-    ("UNAVAILABLE", UNAVAILABLE),
-];
+#[cfg(test)]
+mod tests {
+    /// The codes are exactly the integer constants `BNLog.bn` exports: one
+    /// source, nothing added or missing on either side.
+    #[test]
+    fn the_codes_are_the_module_exports() {
+        let module = include_str!("../../../modules/bn/BNLog.bn");
+        let exported: Vec<String> = module
+            .lines()
+            .filter(|line| line.starts_with("EXPORT CONST ") && line.contains(" AS INTEGER = "))
+            .map(str::to_owned)
+            .collect();
+        let generated: Vec<String> = super::ALL
+            .iter()
+            .map(|(name, value)| format!("EXPORT CONST {name} AS INTEGER = {value}"))
+            .collect();
+        assert_eq!(exported, generated);
+    }
+}

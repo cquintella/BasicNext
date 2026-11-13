@@ -125,3 +125,51 @@ fn domain(path: &Path) -> String {
     );
     stem.to_owned()
 }
+
+/// The file the module constants are written to, in `OUT_DIR`.
+pub const MODULE_CONSTANTS_FILE: &str = "module_constants.rs";
+
+/// The line form of an integer constant a module exports.
+const EXPORT_CONST: &str = "EXPORT CONST";
+const AS_INTEGER: &str = "AS INTEGER =";
+
+/// Generates, into `$OUT_DIR/module_constants.rs`, one `i32` constant per
+/// `EXPORT CONST <NAME> AS INTEGER = <value>` line of the library module
+/// `module`, in file order, and `ALL` (name, value): the module is the one
+/// source of the library's error codes, and the library's Rust code reads
+/// them from it.
+///
+/// # Panics
+///
+/// When the module cannot be read or a value is not an `i32`: the build
+/// fails with the line.
+pub fn generate_module_constants(module: &Path) {
+    println!("cargo:rerun-if-changed={}", module.display());
+    let source =
+        fs::read_to_string(module).unwrap_or_else(|error| panic!("{}: {error}", module.display()));
+    let mut out = String::new();
+    let mut all = String::new();
+    for line in source.lines() {
+        let Some((name, value)) = line
+            .strip_prefix(EXPORT_CONST)
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .and_then(|rest| rest.split_once(AS_INTEGER))
+        else {
+            continue;
+        };
+        let name = name.trim();
+        let value: i32 = value
+            .trim()
+            .parse()
+            .unwrap_or_else(|error| panic!("{}: `{line}`: {error}", module.display()));
+        let _ = writeln!(out, "/// `{line}`\npub const {name}: i32 = {value};");
+        let _ = writeln!(all, "    ({name:?}, {name}),");
+    }
+    let _ = writeln!(
+        out,
+        "/// Name and value of each constant, in module order.\npub const ALL: &[(&str, i32)] = &[\n{all}];"
+    );
+    let target =
+        PathBuf::from(std::env::var_os("OUT_DIR").expect("out dir")).join(MODULE_CONSTANTS_FILE);
+    fs::write(&target, out).unwrap_or_else(|error| panic!("{}: {error}", target.display()));
+}
