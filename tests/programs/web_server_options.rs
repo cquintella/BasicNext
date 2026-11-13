@@ -3,11 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNWeb.ServerOptions` on `bnc` (bnweb.md, "Server options"): `NEW` stores
+//! `BNWeb.ServerOptions` on `bni` and `bnc` (bnweb.md, "Server options"): `NEW` stores
 //! any values; `New` and `StartWithOptions` return `Web.INVALID_ARGUMENT` for
 //! a value outside the bounds, and the program goes on.
 
-use super::support::{TestDir, compile_native, run, workspace_root};
+use super::support::{TestDir, bni, compile_native, run, workspace_root};
 use std::process::Command;
 use std::time::Duration;
 
@@ -23,4 +23,17 @@ fn web_server_options_return_their_error_on_bnc() {
     let compiled = run(&mut Command::new(&artifact), None, PROCESS_TIMEOUT).expect("run artifact");
     assert_eq!(String::from_utf8_lossy(&compiled.stdout), EXPECTED, "bnc");
     assert_eq!(compiled.status.code(), Some(0), "bnc exit");
+}
+
+#[test]
+fn web_server_options_return_their_error_on_bni() {
+    let source = workspace_root().join(PROGRAM);
+    let interpreted = run(bni().arg("run").arg(&source), None, PROCESS_TIMEOUT).expect("run bni");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout),
+        EXPECTED,
+        "bni: {}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(interpreted.status.code(), Some(0), "bni exit");
 }

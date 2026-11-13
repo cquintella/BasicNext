@@ -561,6 +561,7 @@
     "bn::test/programs::parity::web_unserved_member_is_refused_at_its_call_on_bnc",
     "bn_ir::lib/bn_ir::binding::tests::binding_refuses_a_constructor_that_can_fail",
     "bn::test/programs::web_server_options::web_server_options_return_their_error_on_bnc",
+    "bn::test/programs::web_server_options::web_server_options_return_their_error_on_bni",
     "bn_llvm::lib/bn_llvm::native_call::tests::native_lowering_refuses_the_forms_it_has_no_marshaling_for",
     "bn_llvm::lib/bn_llvm::native_call::tests::native_lowering_admits_every_bnweb_record",
     "bn_ir::lib/bn_ir::binding::tests::binding_refuses_a_constructor_with_a_receiver",
