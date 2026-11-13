@@ -14,7 +14,6 @@ use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn emit(code: &mut String, args: std::fmt::Arguments<'_>) {
     code.write_fmt(args).expect("format thunk text");
@@ -168,36 +167,17 @@ fn compile_probe() {
             published.display()
         );
     }
-    let object = out.join("probe.o");
-    let compiled = Command::new("clang")
-        .args(["-Wall", "-Werror", "-c"])
-        .arg("-I")
-        .arg(&out)
-        .arg(manifest.join("abi_c/probe.c"))
-        .arg("-o")
-        .arg(&object)
-        .status()
-        .expect("run clang");
-    assert!(compiled.success(), "clang rejected the C probe");
     let archive_name = if cfg!(windows) {
         "bn_abi_c.lib"
     } else {
         "libbn_abi_c.a"
     };
-    let archive = out.join(archive_name);
-    if archive.is_file() {
-        fs::remove_file(&archive).expect("replace the C archive");
-    }
-    let archived = Command::new("ar")
-        .arg("rcs")
-        .arg(&archive)
-        .arg(&object)
-        .status()
-        .expect("run ar");
-    assert!(archived.success(), "ar rejected the C probe");
-    fs::copy(&archive, profile.join(archive_name)).expect("publish the C archive");
-    println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=bn_abi_c");
+    cc::Build::new()
+        .file(manifest.join("abi_c/probe.c"))
+        .include(&out)
+        .warnings(true)
+        .compile("bn_abi_c");
+    fs::copy(out.join(archive_name), profile.join(archive_name)).expect("publish the C archive");
 }
 
 fn render(
