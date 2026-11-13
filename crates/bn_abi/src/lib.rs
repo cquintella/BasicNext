@@ -9,9 +9,12 @@
 //! owns the context and the [`bn_report`] it points at. Text recorded with
 //! [`bn_report_set`] is copied; the library's pointers are not kept.
 
+mod machine;
 mod report;
 mod text;
 pub mod thunk;
+
+pub use machine::machine_host;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;

@@ -190,6 +190,7 @@ dependencies = [
  "bn_ir",
  "bn_rt",
  "bn_stdlib",
+ "rustix",
 ]
 
 [[package]]
@@ -272,11 +273,11 @@ dependencies = [
 name = "bn_core_log"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_text",
  "bn_types",
- "rustix",
 ]
 
 [[package]]
