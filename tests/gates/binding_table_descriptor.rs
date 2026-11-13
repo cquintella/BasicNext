@@ -37,6 +37,10 @@ const ARCHIVE: &str = "bn_web";
 const NATIVE_BACKEND: &str = "bnc";
 /// The macro that exports the retain and release hooks of a counted table.
 const COUNTED_MACRO: &str = "counted_abi!(";
+/// The macro that lists every counted table as `(table, retain, release)`.
+const COUNTED_LIST_MACRO: &str = "counted_abis!(\n";
+/// The end of a macro invocation at the start of a line.
+const INVOCATION_END: &str = "\n);";
 /// The member name of a constructor.
 const CONSTRUCTOR: &str = "CONSTRUCTOR";
 /// The alternative that makes a result fallible.
@@ -212,6 +216,19 @@ fn counted_hooks(sources: &[String]) -> BTreeSet<String> {
                 .filter(|name| !name.is_empty())
                 .collect::<Vec<_>>();
             hooks.extend(names.iter().skip(1).map(|name| (*name).to_owned()));
+        }
+        let mut rest = text.as_str();
+        while let Some(start) = rest.find(COUNTED_LIST_MACRO) {
+            rest = &rest[start + COUNTED_LIST_MACRO.len()..];
+            let end = rest.find(INVOCATION_END).unwrap_or(rest.len());
+            for tuple in rest[..end].split('(').skip(1) {
+                let names = tuple[..tuple.find(')').unwrap_or(tuple.len())]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .collect::<Vec<_>>();
+                hooks.extend(names.iter().skip(1).map(|name| (*name).to_owned()));
+            }
         }
     }
     hooks

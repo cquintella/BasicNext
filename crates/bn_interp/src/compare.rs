@@ -42,6 +42,19 @@ pub fn equals(left: &Value, right: &Value) -> bool {
             },
         ) => left_code == right_code && left_message == right_message,
         (Value::Object { handle: left, .. }, Value::Object { handle: right, .. }) => left == right,
+        // The same handle of the same library class: identity, as an object.
+        (
+            Value::LibraryHandle {
+                provider: left_provider,
+                kind: left_kind,
+                id: left,
+            },
+            Value::LibraryHandle {
+                provider: right_provider,
+                kind: right_kind,
+                id: right,
+            },
+        ) => left == right && left_kind == right_kind && left_provider == right_provider,
         (Value::Pointer { handle: left, .. }, Value::Pointer { handle: right, .. }) => {
             left == right
         }
@@ -174,6 +187,14 @@ fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) ->
         Value::TcpStream(_) => test == "HOST.Net.TCPStream",
         Value::TcpListener(_) => test == "HOST.Net.TCPListener",
         Value::UdpSocket(_) => test == "HOST.Net.UDPSocket",
+        // As an object of its class: the qualified or the short class name.
+        Value::LibraryHandle { provider, kind, .. } => {
+            test == kind.as_ref()
+                || test
+                    .strip_prefix(provider.as_ref())
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    == Some(kind.as_ref())
+        }
         Value::Object { class, .. } => {
             class.as_ref() == test
                 || class.rsplit('.').next() == Some(test)
@@ -201,7 +222,7 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
         | (Value::NotAvailable, Type::NotAvailable)
         | (Value::EndOfFile, Type::EndOfFile)
         | (
-            Value::Object { .. },
+            Value::Object { .. } | Value::LibraryHandle { .. },
             Type::Named(_)
             | Type::TypeName(_)
             | Type::ImportedNamed { .. }

@@ -99,3 +99,5 @@ msg.dataframe_index_cause = index is outside valid row/column bounds
 msg.integer_overflow_cause = integer overflow
 msg.mutable_binding = mutable binding
 msg.assignment_target = assignment target
+msg.library_handle_released = this library handle was already released
+msg.library_handle_unbound = no binding descriptor of a loaded library counts this handle

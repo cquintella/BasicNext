@@ -2,6 +2,7 @@
 use super::*;
 
 mod helpers;
+mod library_handle;
 pub use self::helpers::integer_from_count as integer_from_count_pub;
 pub use self::helpers::numeric_overflow;
 use self::helpers::{integer_from_count, integer_from_u64, lifecycle_dispatch, require_console};
@@ -300,9 +301,11 @@ fn cast(value: Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
             )),
         },
         Type::Named(_) | Type::ImportedNamed { .. } => match value {
-            Value::Object { .. } | Value::Record { .. } | Value::Handle { .. } | Value::Null => {
-                Ok(value)
-            }
+            Value::Object { .. }
+            | Value::LibraryHandle { .. }
+            | Value::Record { .. }
+            | Value::Handle { .. }
+            | Value::Null => Ok(value),
             _ => Err(super::type_mismatch(
                 "named value",
                 "incompatible value",
@@ -358,6 +361,7 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
         | (
             Value::Record { .. }
             | Value::Object { .. }
+            | Value::LibraryHandle { .. }
             | Value::TcpStream(_)
             | Value::TcpListener(_)
             | Value::UdpSocket(_)

@@ -10,7 +10,12 @@ impl Executor<'_, '_> {
             Value::File(_) => return self.host_release(&target, span),
             // A library class (`BNWeb`, `BNSqlite`) has no field layout.
             Value::Object { class, .. } => !self.module.field_layouts.contains_key(class.as_ref()),
-            Value::Pointer { .. } | Value::Vector(_) | Value::Record { .. } => false,
+            // A library handle is counted through its descriptor hooks, as any
+            // owned value.
+            Value::LibraryHandle { .. }
+            | Value::Pointer { .. }
+            | Value::Vector(_)
+            | Value::Record { .. } => false,
             _ => true,
         };
         if native && let Some(released) = self.release_from_library(&target, span) {

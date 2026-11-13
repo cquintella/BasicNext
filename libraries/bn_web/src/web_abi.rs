@@ -172,58 +172,89 @@ macro_rules! counted_abi {
     };
 }
 
-counted_abi!(servers, bn_rt_web_server_retain, bn_rt_web_server_release);
-counted_abi!(
-    server_options,
-    bn_rt_web_server_options_retain,
-    bn_rt_web_server_options_release
+/// Every counted handle class: its table and the retain and release hooks
+/// the descriptor names in its `handle` record. One list gives the C ABI
+/// exports `bnc` calls and [`COUNTED_HOOKS`], which `bni` looks up by the
+/// same symbols, so both backends count through the same functions.
+macro_rules! counted_abis {
+    ($(($table:ident, $retain_fn:ident, $release_fn:ident)),+ $(,)?) => {
+        $(counted_abi!($table, $retain_fn, $release_fn);)+
+
+        /// The counted-handle hooks by descriptor symbol.
+        pub(crate) const COUNTED_HOOKS: &[(&str, extern "C" fn(u64) -> i32)] = &[
+            $(
+                (stringify!($retain_fn), $retain_fn),
+                (stringify!($release_fn), $release_fn),
+            )+
+        ];
+    };
+}
+
+counted_abis!(
+    (servers, bn_rt_web_server_retain, bn_rt_web_server_release),
+    (
+        server_options,
+        bn_rt_web_server_options_retain,
+        bn_rt_web_server_options_release
+    ),
+    (
+        tls_configs,
+        bn_rt_web_tls_config_retain,
+        bn_rt_web_tls_config_release
+    ),
+    (
+        cookie_jars,
+        bn_rt_web_cookie_jar_retain,
+        bn_rt_web_cookie_jar_release
+    ),
+    (
+        session_stores,
+        bn_rt_web_session_store_retain,
+        bn_rt_web_session_store_release
+    ),
+    (
+        scrapers,
+        bn_rt_web_scraper_retain,
+        bn_rt_web_scraper_release
+    ),
+    (acls, bn_rt_web_acl_retain, bn_rt_web_acl_release),
+    (
+        egress_policies,
+        bn_rt_web_egress_policy_retain,
+        bn_rt_web_egress_policy_release
+    ),
+    (
+        responses,
+        bn_rt_web_response_retain,
+        bn_rt_web_response_release
+    ),
+    (
+        requests,
+        bn_rt_web_request_retain,
+        bn_rt_web_request_release
+    ),
+    (clients, bn_rt_web_client_retain, bn_rt_web_client_release),
+    (
+        client_replies,
+        bn_rt_web_client_reply_retain,
+        bn_rt_web_client_reply_release
+    ),
+    (headers, bn_rt_web_headers_retain, bn_rt_web_headers_release),
+    (queries, bn_rt_web_query_retain, bn_rt_web_query_release),
+    (fields, bn_rt_web_fields_retain, bn_rt_web_fields_release),
+    (forms, bn_rt_web_form_retain, bn_rt_web_form_release),
 );
-counted_abi!(
-    tls_configs,
-    bn_rt_web_tls_config_retain,
-    bn_rt_web_tls_config_release
-);
-counted_abi!(
-    cookie_jars,
-    bn_rt_web_cookie_jar_retain,
-    bn_rt_web_cookie_jar_release
-);
-counted_abi!(
-    session_stores,
-    bn_rt_web_session_store_retain,
-    bn_rt_web_session_store_release
-);
-counted_abi!(
-    scrapers,
-    bn_rt_web_scraper_retain,
-    bn_rt_web_scraper_release
-);
-counted_abi!(acls, bn_rt_web_acl_retain, bn_rt_web_acl_release);
-counted_abi!(
-    egress_policies,
-    bn_rt_web_egress_policy_retain,
-    bn_rt_web_egress_policy_release
-);
-counted_abi!(
-    responses,
-    bn_rt_web_response_retain,
-    bn_rt_web_response_release
-);
-counted_abi!(
-    requests,
-    bn_rt_web_request_retain,
-    bn_rt_web_request_release
-);
-counted_abi!(clients, bn_rt_web_client_retain, bn_rt_web_client_release);
-counted_abi!(
-    client_replies,
-    bn_rt_web_client_reply_retain,
-    bn_rt_web_client_reply_release
-);
-counted_abi!(headers, bn_rt_web_headers_retain, bn_rt_web_headers_release);
-counted_abi!(queries, bn_rt_web_query_retain, bn_rt_web_query_release);
-counted_abi!(fields, bn_rt_web_fields_retain, bn_rt_web_fields_release);
-counted_abi!(forms, bn_rt_web_form_retain, bn_rt_web_form_release);
+
+/// Runs the counted-handle hook named `symbol` in a descriptor `handle`
+/// record on `handle`: the same function `bnc` calls. `None` = no such hook;
+/// `Some(false)` = the table does not hold `handle`.
+#[must_use]
+pub fn counted_handle_hook(symbol: &str, handle: u64) -> Option<bool> {
+    COUNTED_HOOKS
+        .iter()
+        .find(|(name, _)| *name == symbol)
+        .map(|(_, hook)| hook(handle) == BN_WEB_OK)
+}
 
 pub(crate) struct WebTableWrapper(pub(crate) Mutex<WebTable>);
 
@@ -2049,5 +2080,67 @@ mod server_abi_tests {
             BN_WEB_OK
         );
         assert_eq!(bn_web_server_stop(tls_server, 1000), BN_WEB_OK);
+    }
+}
+
+#[cfg(test)]
+mod counted_hook_tests {
+    use super::*;
+
+    /// `bni` counts a handle through the same hook `bnc` calls: a retain
+    /// adds a holder, each release drops one, and a release past the last
+    /// is refused.
+    #[test]
+    fn a_descriptor_hook_counts_the_handle_bnc_counts() {
+        let handle = server_options_handle(crate::web::ServerOptions::default());
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_server_options_retain", handle),
+            Some(true)
+        );
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_server_options_release", handle),
+            Some(true)
+        );
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_server_options_release", handle),
+            Some(true)
+        );
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_server_options_release", handle),
+            Some(false)
+        );
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_server_options_retain", handle),
+            Some(false)
+        );
+        assert_eq!(
+            counted_handle_hook("bn_rt_web_unknown_retain", handle),
+            None
+        );
+    }
+
+    /// Every `handle` record of the shipped descriptor names two hooks of
+    /// this table.
+    #[test]
+    fn every_descriptor_handle_hook_is_served() {
+        let descriptor = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../modules/bn/BNWeb.binding"
+        ))
+        .expect("descriptor");
+        let mut records = 0;
+        for line in descriptor.lines() {
+            let fields: Vec<&str> = line.split('\t').collect();
+            if fields.first() == Some(&"handle") {
+                records += 1;
+                for symbol in &fields[2..] {
+                    assert!(
+                        COUNTED_HOOKS.iter().any(|(name, _)| name == symbol),
+                        "{symbol}"
+                    );
+                }
+            }
+        }
+        assert_eq!(COUNTED_HOOKS.len(), records * 2);
     }
 }

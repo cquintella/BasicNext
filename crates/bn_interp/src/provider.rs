@@ -147,6 +147,14 @@ pub trait Provider: Send {
         None
     }
 
+    /// Runs the counted-handle hook `symbol` (a `handle` record of this
+    /// library's binding descriptor) on the library handle `id`.
+    /// `Some(false)` = this library no longer holds `id`; `None` = this
+    /// library serves no hook `symbol`.
+    fn handle_hook(&mut self, _symbol: &str, _id: u64) -> Option<bool> {
+        None
+    }
+
     /// Releases every resource still held (program end, worker teardown).
     fn close_all(&mut self) {}
 

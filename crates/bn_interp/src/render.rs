@@ -66,6 +66,8 @@ pub fn render(value: &Value) -> String {
                 short.to_string()
             }
         }
+        // As an object of its class: the short class name.
+        Value::LibraryHandle { kind, .. } => kind.to_string(),
         Value::Pointer { .. } => "POINTER".into(),
         Value::File(_) => "FS.File".into(),
         Value::DataFrame(_) => "DataFrame".into(),

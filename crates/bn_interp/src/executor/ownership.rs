@@ -75,6 +75,13 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                provider,
+                kind,
+                *id,
+                super::library_handle::HandleHook::Retain,
+                span,
+            ),
             // `FS.File` is counted by `HOST.FileSystem`, not by a seam library.
             Value::File(_) => self.host_retain(value, span),
             // A counted library handle (`BNLog.Logger`) is counted by its library.
@@ -130,6 +137,13 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                &provider,
+                &kind,
+                id,
+                super::library_handle::HandleHook::Release,
+                span,
+            ),
             // A counted crypto value inside a record (`KeyPair`). A handle on
             // its own is released by `release_value` before it reaches here.
             Value::CryptoBytes(_)

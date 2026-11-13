@@ -124,6 +124,12 @@ impl Provider for WebProvider {
         self.web_call(core, &name, &arguments, span)
     }
 
+    /// A `BNWeb` library handle is counted in the table of `bn_web`, through
+    /// the hook its descriptor names: the function `bnc` calls.
+    fn handle_hook(&mut self, symbol: &str, id: u64) -> Option<bool> {
+        bn_web::counted_handle_hook(symbol, id)
+    }
+
     fn object_destroyed(&mut self, handle: Handle) {
         self.servers.remove(&handle);
         self.loggers.remove(&handle);

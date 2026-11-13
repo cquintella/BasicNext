@@ -166,6 +166,16 @@ pub enum Value {
     Date(i32),
     Time(u32),
     TimeZone(SharedString),
+    /// A counted handle of a library on the generic binding path: `provider`
+    /// is the library module (`BNWeb`), `kind` the class its binding
+    /// descriptor names in a `handle` record (`Server`), and `id` the
+    /// library's own handle. The core counts it through the descriptor's
+    /// retain and release hooks; it names no library.
+    LibraryHandle {
+        provider: SharedString,
+        kind: SharedString,
+        id: u64,
+    },
 }
 
 /// The `Operation` and `Cause` of an `Error`.
