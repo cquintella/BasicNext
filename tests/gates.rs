@@ -30,6 +30,8 @@ mod core_library_names;
 mod crypto_surface;
 #[path = "gates/dependency_gate.rs"]
 mod dependency_gate;
+#[path = "gates/library_sdk.rs"]
+mod library_sdk;
 #[path = "gates/migration_ledger.rs"]
 mod migration_ledger;
 #[path = "gates/no_python.rs"]
