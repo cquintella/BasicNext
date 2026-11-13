@@ -38,7 +38,7 @@ crates/bni/
 
 ```text
 src/main.rs
-  → bn_interpret_driver::cli::main(VERSION, args, Protocols { lsp, dap })
+  → bn_interpret_driver::cli::main(VERSION, args, Protocols { lsp, dap, libraries })
 ```
 
 `Protocols` is passed in because `bn_dap` depends on `bn_interpret_driver`;

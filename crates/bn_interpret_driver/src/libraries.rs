@@ -12,6 +12,17 @@ use std::path::PathBuf;
 
 use bn_interp::provider::Providers;
 
+/// How the binary adds the libraries it was built with to every execution:
+/// a `bni` assembled outside the core registers its libraries here, through
+/// `cli::Protocols::libraries`. Set once, before any command runs.
+static COMPOSITION: std::sync::OnceLock<fn(&mut Providers)> = std::sync::OnceLock::new();
+
+/// Records the binary's library registration. The first call wins: a
+/// process has one composition.
+pub(crate) fn compose(register: fn(&mut Providers)) {
+    let _ = COMPOSITION.set(register);
+}
+
 /// The libraries this build of `bn` ships.
 #[must_use]
 pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
@@ -71,5 +82,41 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
             std::sync::Arc::new(move || Box::new(bn_lib_ffi::FfiProvider::new(paths.clone()))),
         );
     }
+    if let Some(register) = COMPOSITION.get() {
+        register(&mut libraries);
+    }
     libraries
+}
+
+#[cfg(test)]
+mod tests {
+    use bn_interp::provider::{CoreContext, Provider, Providers};
+
+    /// A library this crate does not know.
+    struct Outside;
+
+    impl Provider for Outside {
+        fn call(
+            &mut self,
+            _core: &mut dyn CoreContext,
+            _member: &str,
+            _arguments: Vec<bn_value::Value>,
+            _span: bn_source::Span,
+        ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+            Ok(bn_value::Value::Null)
+        }
+    }
+
+    fn register_outside(libraries: &mut Providers) {
+        libraries.register("Outside", std::sync::Arc::new(|| Box::new(Outside)));
+    }
+
+    /// A binary built outside the core composes its libraries: the driver
+    /// registers them beside its own, for every command.
+    #[test]
+    fn a_composed_library_is_registered() {
+        super::compose(register_outside);
+        let libraries = super::default_libraries(&[]).instantiate();
+        assert!(libraries.contains_key("Outside"));
+    }
 }
