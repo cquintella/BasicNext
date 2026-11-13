@@ -11,6 +11,7 @@
 
 mod report;
 mod text;
+pub mod thunk;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;

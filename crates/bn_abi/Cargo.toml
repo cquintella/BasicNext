@@ -10,5 +10,10 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[dev-dependencies]
+bn_ir = { path = "../bn_ir" }
+bn_rt = { path = "../bn_rt" }
+bn_stdlib = { path = "../../libraries/bn_stdlib", default-features = false }
+
 [lints]
 workspace = true

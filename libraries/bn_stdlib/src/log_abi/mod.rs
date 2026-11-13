@@ -10,6 +10,7 @@
 #![allow(unsafe_code)]
 
 mod host;
+pub(crate) mod thunks;
 
 use std::collections::HashMap;
 use std::ffi::c_char;

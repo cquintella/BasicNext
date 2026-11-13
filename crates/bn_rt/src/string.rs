@@ -68,9 +68,8 @@ pub fn empty_string() -> *const c_char {
 static LIVE_STRINGS: AtomicU64 = AtomicU64::new(0);
 
 /// How many heap strings have not been freed yet. Test hook, not a HOST surface.
-#[cfg(test)]
 #[must_use]
-pub(crate) fn live_string_count() -> u64 {
+pub fn live_string_count() -> u64 {
     LIVE_STRINGS.load(Ordering::Acquire)
 }
 

@@ -64,6 +64,11 @@ mod ffi_tests;
 #[cfg(feature = "json")]
 pub(crate) mod json_abi;
 mod log_abi;
+
+pub use log_abi::thunks::{
+    LogEvent, handle_result_thunk, library_thunk, log_apache_fields, log_event_fields,
+    string_result_thunk,
+};
 mod math;
 mod math_abi;
 mod math_vector_abi;
