@@ -121,6 +121,8 @@ fn return_type(binding: &NativeBinding) -> T {
 /// out-parameter of a `T OR Error` result.
 /// The symbol a compiled program calls to obtain the context it passes.
 const PROGRAM_CONTEXT: &str = "bn_abi_program_context";
+/// Copies that call's report into the thread-local the compiled `Error` reads.
+const ADOPT_REPORT: &str = "bn_abi_adopt_report";
 
 /// Whether `symbol` is a native or handle hook of a version-0 library ABI.
 #[must_use]
@@ -141,6 +143,22 @@ pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) 
     });
     text.assign(reg, I::call(T::Ptr, PROGRAM_CONTEXT, Vec::new()));
     (T::Ptr, O::reg(reg))
+}
+
+/// After a context-taking call that can fail, copies `abictx{dest}`'s report
+/// before the compiled `Error` reads the thread-local.
+fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
+    text.declare_external(ExternalSignature {
+        name: ADOPT_REPORT.to_string(),
+        ret: T::Void,
+        params: vec![T::Ptr],
+        variadic: false,
+    });
+    text.emit(I::call(
+        T::Void,
+        ADOPT_REPORT,
+        vec![(T::Ptr, O::reg(format!("abictx{dest}")))],
+    ));
 }
 
 fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> ExternalSignature {
@@ -255,8 +273,9 @@ pub(crate) fn lower_native_call(
     let dest = destination.0;
     let mut call_args = Vec::new();
     let mut arg_idx = 0;
+    let takes_context = symbol_takes_context(analysis.module, &binding.symbol);
 
-    if symbol_takes_context(analysis.module, &binding.symbol) {
+    if takes_context {
         let reg = format!("abictx{dest}");
         call_args.push(emit_program_context(text, &reg));
     }
@@ -338,6 +357,9 @@ pub(crate) fn lower_native_call(
         ResultConvention::VoidOrError => {
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            if takes_context {
+                emit_adopt_report(text, dest);
+            }
             emit_void_result(text, destination, &O::reg(rc_reg));
         }
         ResultConvention::Value(ty) => match ty {
@@ -406,6 +428,9 @@ pub(crate) fn lower_native_call(
             call_args.push((T::Ptr, O::reg(&slot)));
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            if takes_context {
+                emit_adopt_report(text, dest);
+            }
             let val_reg = format!("nbval{dest}");
             text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
 
@@ -1025,5 +1050,50 @@ mod tests {
                 "call i64 @quantum_superposition_collapse(double %v100, i32 %nbflag102_1)"
             )
         );
+    }
+
+    #[test]
+    fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
+        let mut module = Module::default();
+        let module_id = bn_ir::ModuleId(7);
+        let mut members = BTreeMap::new();
+        members.insert(
+            "Desk.Mark".into(),
+            MemberBinding::Native(NativeBinding {
+                symbol: "desk_member".into(),
+                parameters: vec![],
+                result: ResultConvention::VoidOrError,
+                receiver: Receiver::Static,
+            }),
+        );
+        module.library_bindings.insert(
+            module_id,
+            std::sync::Arc::new(BindingTable {
+                version: 1,
+                abi: Some(0),
+                archive: "libdesk.a".into(),
+                link: Vec::new(),
+                handles: BTreeMap::new(),
+                members,
+                uses: Vec::new(),
+            }),
+        );
+        let analysis = test_analysis(&module, HashMap::new());
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            symbol: "desk_member".into(),
+            parameters: vec![],
+            result: ResultConvention::VoidOrError,
+            receiver: Receiver::Static,
+        };
+        lower_native_call(&mut text, ValueId(3), &binding, &[], &analysis);
+        let rendered = text.render();
+        assert!(rendered.contains("call ptr @bn_abi_program_context()"));
+        assert!(rendered.contains("call i32 @desk_member(ptr %abictx3)"));
+        let adopt = rendered
+            .find("call void @bn_abi_adopt_report(ptr %abictx3)")
+            .expect("adopt");
+        let take = rendered.find("call ptr @bn_rt_error_take").expect("take");
+        assert!(adopt < take);
     }
 }

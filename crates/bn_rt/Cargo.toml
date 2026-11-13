@@ -19,6 +19,7 @@ default = ["net"]
 net = ["dep:bn_core_net"]
 
 [dependencies]
+bn_abi = { path = "../bn_abi" }
 bn_catalog = { path = "../bn_catalog" }
 bn_core_copy = { path = "../bn_core_copy" } # handle tables of one module copy
 bn_core_fs = { path = "../bn_core_fs" }

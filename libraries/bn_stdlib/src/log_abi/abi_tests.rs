@@ -3,7 +3,7 @@ use super::*;
 use std::ffi::CString;
 
 fn program_ctx() -> *const bn_abi::bn_ctx {
-    super::host::bn_abi_program_context()
+    crate::bn_abi_program_context()
 }
 
 fn bn_string(s: &str) -> *mut c_char {

@@ -31,12 +31,14 @@ mod collections;
 mod compare;
 mod frame_storage;
 mod helpers;
+mod library_call;
 mod numeric;
 pub mod provider;
 mod render;
 pub mod session;
 mod temporal_ops;
 
+pub use library_call::LibraryCall;
 pub use session::{ArcInspection, ExecutionResult, InteractiveSession};
 
 // Helpers a provider (the `bn` crate's `libraries`/`hosts`) may use. They are the

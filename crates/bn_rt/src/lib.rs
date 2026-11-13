@@ -33,6 +33,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub mod abi_host;
 pub mod arc;
 pub mod arc_abi;
 pub mod civil;
@@ -60,6 +61,7 @@ pub mod text_abi;
 pub mod trap_abi;
 mod vector_abi;
 
+pub use abi_host::{bn_abi_adopt_report, bn_abi_program_context};
 pub use stack_abi::bn_rt_stack_check;
 pub use vector_abi::{Row, bn_rt_vector_nest};
 

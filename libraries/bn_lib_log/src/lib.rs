@@ -5,9 +5,8 @@
 
 //! `BNLog` — an external library module served through the provider seam
 //! (bnlog.md, "API (0.6.5)"). Owns the logger table; the logger itself is
-//! the shared core (`bn_core_log`). The console destination writes to the
-//! program output through [`CoreContext::output`]; a file goes through the
-//! host filesystem policy.
+//! the shared core (`bn_core_log`). Each call builds a library context whose
+//! host is the executor output and the `HostEnv` policy.
 
 #![allow(
     clippy::panic,
@@ -107,7 +106,8 @@ impl Provider for LogProvider {
         let Some(logger) = self.loggers.get(&id).cloned() else {
             return Err(invalid_logger(span));
         };
-        let sink = CoreSink(std::cell::RefCell::new(core));
+        let parts = call_parts(core);
+        let sink = library_sink(core, parts);
         let mut guard = logger.lock().map_err(|_| invalid_logger(span))?;
         let result = logger_call(&mut guard, &sink, &operation, member, &arguments, span)?;
         Ok(result.map_or_else(|failure| failed(&operation, &failure), |()| Value::Null))
@@ -161,11 +161,12 @@ impl LogProvider {
             Some(Value::String(text)) => text.to_string(),
             _ => String::new(),
         };
+        let parts = call_parts(core);
         let imports = Imports {
-            console: core.module().console_import.is_some(),
-            filesystem: core.module().filesystem_import.is_some(),
+            console: parts.console_import && parts.policy.allows(bn_rt::policy::POLICY_CONSOLE),
+            filesystem: parts.filesystem_import && parts.policy.allows(bn_rt::POLICY_FILESYSTEM),
         };
-        let sink = CoreSink(std::cell::RefCell::new(core));
+        let sink = library_sink(core, parts);
         match bn_core_log::Logger::open(&text(0), &text(1), &text(2), imports, &sink) {
             Ok(logger) => {
                 let id = self.next_logger;
@@ -324,27 +325,48 @@ fn failed(operation: &str, failure: &LogFailure) -> Value {
     )
 }
 
-/// Where a logger called by the program writes: the program output and the
-/// host filesystem policy of the interpreter.
-struct CoreSink<'a>(std::cell::RefCell<&'a mut dyn CoreContext>);
+struct CallParts {
+    policy: bn_rt::Policy,
+    console_import: bool,
+    filesystem_import: bool,
+}
+
+fn call_parts(core: &dyn CoreContext) -> CallParts {
+    CallParts {
+        policy: core.host().policy().clone(),
+        console_import: core.module().console_import.is_some(),
+        filesystem_import: core.module().filesystem_import.is_some(),
+    }
+}
+
+fn library_sink(core: &mut dyn CoreContext, parts: CallParts) -> CoreSink<'_> {
+    let timestamp = bn_rt::timestamp_ms();
+    CoreSink(std::cell::RefCell::new(bn_interp::LibraryCall::new(
+        core.output(),
+        parts.policy,
+        timestamp,
+        parts.console_import,
+        parts.filesystem_import,
+    )))
+}
+
+/// Where a logger called by the program writes: one library context for the call.
+struct CoreSink<'a>(std::cell::RefCell<bn_interp::LibraryCall<'a>>);
 
 impl bn_core_log::LogSink for CoreSink<'_> {
     fn timestamp(&self) -> String {
-        bn_rt::format_rfc3339(bn_rt::timestamp_ms())
+        bn_rt::format_rfc3339(self.0.borrow_mut().timestamp_ms())
     }
     fn console(&self, line: &str) -> std::io::Result<()> {
-        writeln!(self.0.borrow_mut().output(), "{line}")
+        let mut call = self.0.borrow_mut();
+        call.console(line.as_bytes())?;
+        call.console(b"\n")
     }
     fn flush_console(&self) -> std::io::Result<()> {
-        self.0.borrow_mut().output().flush()
+        self.0.borrow_mut().flush()
     }
     fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
-        self.0
-            .borrow()
-            .host()
-            .filesystem()
-            .open(path, bn_rt::secure_fs::OpenMode::Append)
-            .map(|file| -> Box<dyn std::io::Write> { Box::new(file) })
+        self.0.borrow_mut().open_append(path)
     }
 }
 
