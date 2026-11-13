@@ -170,7 +170,6 @@ diagnostic_registry! {
     INVALID_INPUT { code: "INVALID_INPUT", fluent: "INVALID_INPUT", severity: Error, schema: DETAIL },
     INVALID_LOOP_CONTROL { code: "INVALID_LOOP_CONTROL", fluent: "INVALID_LOOP_CONTROL", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_NUMERIC_CONVERSION { code: "INVALID_NUMERIC_CONVERSION", fluent: "INVALID_NUMERIC_CONVERSION", severity: Error, schema: LEGACY_MESSAGE },
-    INVALID_OPTIONS { code: "INVALID_OPTIONS", fluent: "INVALID_OPTIONS", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_OVERRIDE { code: "INVALID_OVERRIDE", fluent: "INVALID_OVERRIDE", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_POINTER_TYPE { code: "INVALID_POINTER_TYPE", fluent: "INVALID_POINTER_TYPE", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_RELEASE_TARGET { code: "INVALID_RELEASE_TARGET", fluent: "INVALID_RELEASE_TARGET", severity: Error, schema: LEGACY_MESSAGE },

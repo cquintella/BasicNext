@@ -24,7 +24,10 @@ pub fn integer(value: &Value, span: Span) -> Result<(i128, IntegerType), Diagnos
     Ok((*value, *kind))
 }
 
-pub(super) fn boolean(value: &Value, span: Span) -> Result<bool, Diagnostic> {
+/// # Errors
+///
+/// Returns `TYPE_MISMATCH` when the value is not a `BOOLEAN`.
+pub fn boolean(value: &Value, span: Span) -> Result<bool, Diagnostic> {
     let Value::Boolean(value) = value else {
         return Err(super::type_mismatch(
             "BOOLEAN",

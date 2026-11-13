@@ -148,7 +148,42 @@ impl Default for ServerOptions {
     }
 }
 
+/// The `INTEGER` parameters of `NEW ServerOptions(...)` and
+/// `ServerOptions.New(...)`, before the final `trustedProxy` (bnweb.md,
+/// "Server options").
+pub const SERVER_OPTION_INTEGERS: usize = 17;
+
 impl ServerOptions {
+    /// The options as declared, in parameter order; stores any values and
+    /// cannot fail. A negative value is stored as zero, which [`Self::validate`]
+    /// refuses like any other value outside the bounds. Both backends build
+    /// options here so they agree on what `NEW` stores.
+    #[must_use]
+    pub fn from_declared(values: &[i64; SERVER_OPTION_INTEGERS], trusted_proxy: bool) -> Self {
+        let count = |index: usize| usize::try_from(values[index]).unwrap_or(0);
+        let millis = |index: usize| u64::try_from(values[index]).unwrap_or(0);
+        Self {
+            active_connections: count(0),
+            backlog: count(1),
+            pending_work: count(2),
+            worker_count: count(3),
+            max_header_bytes: count(4),
+            max_header_fields: count(5),
+            max_target_bytes: count(6),
+            max_body_bytes: count(7),
+            trusted_proxy,
+            tls_handshake_ms: millis(8),
+            header_read_ms: millis(9),
+            body_read_ms: millis(10),
+            idle_keep_alive_ms: millis(11),
+            connection_total_ms: millis(12),
+            stop_drain_ms: millis(13),
+            rate_limit_burst: count(14),
+            rate_limit_refill_per_second: count(15),
+            rate_limit_key_capacity: count(16),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), WebFailure> {
         let limits = bn_limits::web_limits();
         if self.active_connections == 0

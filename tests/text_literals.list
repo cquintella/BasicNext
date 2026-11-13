@@ -254,8 +254,6 @@ crates/bn_diag/src/lib.rs	identifier	INVALID_LOOP_CONTROL
 crates/bn_diag/src/lib.rs	identifier	INVALID_LOOP_CONTROL
 crates/bn_diag/src/lib.rs	identifier	INVALID_NUMERIC_CONVERSION
 crates/bn_diag/src/lib.rs	identifier	INVALID_NUMERIC_CONVERSION
-crates/bn_diag/src/lib.rs	identifier	INVALID_OPTIONS
-crates/bn_diag/src/lib.rs	identifier	INVALID_OPTIONS
 crates/bn_diag/src/lib.rs	identifier	INVALID_OVERRIDE
 crates/bn_diag/src/lib.rs	identifier	INVALID_OVERRIDE
 crates/bn_diag/src/lib.rs	identifier	INVALID_POINTER_TYPE
@@ -2779,7 +2777,6 @@ libraries/bn_lib_web/src/lib.rs	prose	Scraper object
 libraries/bn_lib_web/src/lib.rs	prose	Scraper receiver
 libraries/bn_lib_web/src/lib.rs	prose	Scraper.Parse HTML
 libraries/bn_lib_web/src/lib.rs	prose	Scraper.Text selector
-libraries/bn_lib_web/src/lib.rs	prose	server option must be non-negative
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
@@ -2793,7 +2790,6 @@ libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
 libraries/bn_lib_web/src/lib.rs	prose	server state unavailable
-libraries/bn_lib_web/src/lib.rs	prose	server timeout must be non-negative
 libraries/bn_lib_web/src/lib.rs	prose	ServerOptions handle is not live
 libraries/bn_lib_web/src/lib.rs	prose	ServerOptions handle is not live
 libraries/bn_lib_web/src/lib.rs	prose	ServerOptions object
@@ -2817,7 +2813,6 @@ libraries/bn_lib_web/src/lib.rs	prose	STRING, STRING, STRING, STRING
 libraries/bn_lib_web/src/lib.rs	prose	TLSConfig constructor
 libraries/bn_lib_web/src/lib.rs	prose	TLSConfig object
 libraries/bn_lib_web/src/lib.rs	prose	TLSConfig receiver
-libraries/bn_lib_web/src/lib.rs	prose	trustedProxy must be BOOLEAN
 libraries/bn_lib_web/src/lib.rs	prose	valid IP address
 libraries/bn_lib_web/src/lib.rs	prose	value: STRING
 libraries/bn_lib_web/src/lib.rs	prose	value: STRING

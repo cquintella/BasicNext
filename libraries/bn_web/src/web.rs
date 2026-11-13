@@ -687,7 +687,8 @@ pub(crate) mod static_files;
 pub mod url;
 pub use client::{ClientAccess, RequestOutcome, Transfer, TransferOutcome};
 pub use server::{
-    ConnectionWork, ServerOptions, ServerState, ServerStats, ServerStatus, spawn_listener_thread,
+    ConnectionWork, SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus,
+    spawn_listener_thread,
 };
 pub use static_files::{
     StaticFileContent, StaticFileError, StaticFileOpener, StaticMount, StaticServeOutcome,

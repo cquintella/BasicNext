@@ -1210,28 +1210,28 @@ fn stored_server_options(
     rate_limit_key_capacity: i64,
     trusted_proxy: i32,
 ) -> crate::web::ServerOptions {
-    let count = |value: i64| usize::try_from(value).unwrap_or(0);
-    let millis = |value: i64| u64::try_from(value).unwrap_or(0);
-    crate::web::ServerOptions {
-        active_connections: count(active_connections),
-        backlog: count(backlog),
-        pending_work: count(pending_work),
-        worker_count: count(worker_count),
-        max_header_bytes: count(max_header_bytes),
-        max_header_fields: count(max_header_fields),
-        max_target_bytes: count(max_target_bytes),
-        max_body_bytes: count(max_body_bytes),
-        trusted_proxy: trusted_proxy != BN_FALSE,
-        tls_handshake_ms: millis(tls_handshake_ms),
-        header_read_ms: millis(header_read_ms),
-        body_read_ms: millis(body_read_ms),
-        idle_keep_alive_ms: millis(idle_keep_alive_ms),
-        connection_total_ms: millis(connection_total_ms),
-        stop_drain_ms: millis(stop_drain_ms),
-        rate_limit_burst: count(rate_limit_burst),
-        rate_limit_refill_per_second: count(rate_limit_refill_per_second),
-        rate_limit_key_capacity: count(rate_limit_key_capacity),
-    }
+    crate::web::ServerOptions::from_declared(
+        &[
+            active_connections,
+            backlog,
+            pending_work,
+            worker_count,
+            max_header_bytes,
+            max_header_fields,
+            max_target_bytes,
+            max_body_bytes,
+            tls_handshake_ms,
+            header_read_ms,
+            body_read_ms,
+            idle_keep_alive_ms,
+            connection_total_ms,
+            stop_drain_ms,
+            rate_limit_burst,
+            rate_limit_refill_per_second,
+            rate_limit_key_capacity,
+        ],
+        trusted_proxy != BN_FALSE,
+    )
 }
 
 /// A live handle for `options`.

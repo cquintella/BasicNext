@@ -45,9 +45,9 @@ use bn_value::{Value, shared_string};
 use bn_host_net::net_values::{address_value, net_endpoint, slots};
 use bn_interp::provider::{CoreContext, Provider};
 use bn_interp::{
-    HostEnv, integer_from_count_pub as integer_from_count, integer_pub as integer,
-    require_arity_pub as require_arity, run_isolated, runtime_error_pub as runtime_error,
-    type_mismatch,
+    HostEnv, boolean_pub as boolean, integer_from_count_pub as integer_from_count,
+    integer_pub as integer, require_arity_pub as require_arity, run_isolated,
+    runtime_error_pub as runtime_error, type_mismatch,
 };
 use bn_runtime::Handle;
 use bn_types::IntegerType;
@@ -1387,9 +1387,9 @@ impl WebProvider {
                         require_arity(name, arguments, 2, span)?;
                         crate::web::ServerOptions::default()
                     };
-                    options.validate().map_err(|message| {
-                        runtime_error(bn_diag::DiagId::INVALID_OPTIONS, message.message(), span)
-                    })?;
+                    if let Err(failure) = options.validate() {
+                        return Ok(failed(name, &failure));
+                    }
                     let endpoint = net_endpoint(&arguments[1], span)?;
                     let listener = match bn_host_net::net::TcpListener::bind_with_backlog(
                         endpoint,
@@ -1460,9 +1460,9 @@ impl WebProvider {
                         require_arity(name, arguments, 3, span)?;
                         crate::web::ServerOptions::default()
                     };
-                    options.validate().map_err(|message| {
-                        runtime_error(bn_diag::DiagId::INVALID_OPTIONS, message.message(), span)
-                    })?;
+                    if let Err(failure) = options.validate() {
+                        return Ok(failed(name, &failure));
+                    }
                     let endpoint = net_endpoint(&arguments[1], span)?;
                     let Value::Object {
                         handle: config_handle,
@@ -2246,62 +2246,32 @@ impl WebProvider {
                 ))
             }
         } else if name.contains(".ServerOptions.") {
+            // The values as declared; `from_declared` is shared with the C ABI
+            // so both backends store the same options (bnweb.md, "Server
+            // options").
+            // `require_arity` runs before `make_options`, so every argument is
+            // present; `Null` only stands in for the impossible missing one and
+            // is refused by `integer`/`boolean` as a type mismatch. An
+            // `INTEGER` always fits `i64`; a wider value would read as 0,
+            // which `validate` refuses like any value outside the bounds.
             let make_options = |offset: usize| -> Result<crate::web::ServerOptions, Diagnostic> {
-                let value = |index: usize| {
-                    usize::try_from(integer(&arguments[offset + index], span)?.0).map_err(|_| {
-                        runtime_error(
-                            bn_diag::DiagId::INVALID_OPTIONS,
-                            "server option must be non-negative",
-                            span,
-                        )
-                    })
-                };
-                let timeout = |index: usize| {
-                    u64::try_from(integer(&arguments[offset + index], span)?.0).map_err(|_| {
-                        runtime_error(
-                            bn_diag::DiagId::INVALID_OPTIONS,
-                            "server timeout must be non-negative",
-                            span,
-                        )
-                    })
-                };
-                let trusted_proxy = match arguments.get(offset + 17) {
-                    Some(Value::Boolean(value)) => *value,
-                    _ => {
-                        return Err(runtime_error(
-                            bn_diag::DiagId::INVALID_OPTIONS,
-                            "trustedProxy must be BOOLEAN",
-                            span,
-                        ));
-                    }
-                };
-                Ok(crate::web::ServerOptions {
-                    active_connections: value(0)?,
-                    backlog: value(1)?,
-                    pending_work: value(2)?,
-                    worker_count: value(3)?,
-                    max_header_bytes: value(4)?,
-                    max_header_fields: value(5)?,
-                    max_target_bytes: value(6)?,
-                    max_body_bytes: value(7)?,
+                let declared = |index: usize| arguments.get(offset + index).unwrap_or(&Value::Null);
+                let mut values = [0_i64; crate::web::SERVER_OPTION_INTEGERS];
+                for (index, slot) in values.iter_mut().enumerate() {
+                    *slot = i64::try_from(integer(declared(index), span)?.0).unwrap_or(0);
+                }
+                let trusted_proxy = boolean(declared(crate::web::SERVER_OPTION_INTEGERS), span)?;
+                Ok(crate::web::ServerOptions::from_declared(
+                    &values,
                     trusted_proxy,
-                    tls_handshake_ms: timeout(8)?,
-                    header_read_ms: timeout(9)?,
-                    body_read_ms: timeout(10)?,
-                    idle_keep_alive_ms: timeout(11)?,
-                    connection_total_ms: timeout(12)?,
-                    stop_drain_ms: timeout(13)?,
-                    rate_limit_burst: value(14)?,
-                    rate_limit_refill_per_second: value(15)?,
-                    rate_limit_key_capacity: value(16)?,
-                })
+                ))
             };
             if method == "New" {
                 require_arity(name, arguments, 18, span)?;
                 let options = make_options(0)?;
-                options.validate().map_err(|message| {
-                    runtime_error(bn_diag::DiagId::INVALID_OPTIONS, message.message(), span)
-                })?;
+                if let Err(failure) = options.validate() {
+                    return Ok(failed(name, &failure));
+                }
                 let object = core.allocate_object("BNWeb.ServerOptions", span)?;
                 if let Value::Object { handle, .. } = object {
                     self.server_options.insert(handle, options);
@@ -2317,11 +2287,10 @@ impl WebProvider {
                     ));
                 };
                 if method == "CONSTRUCTOR" {
+                    // A native constructor cannot fail: the values are stored
+                    // and checked where the options are used.
                     require_arity(name, arguments, 19, span)?;
                     let options = make_options(1)?;
-                    options.validate().map_err(|message| {
-                        runtime_error(bn_diag::DiagId::INVALID_OPTIONS, message.message(), span)
-                    })?;
                     self.server_options.insert(*handle, options);
                     Ok(Value::Null)
                 } else {

@@ -53,7 +53,8 @@ pub use {
     integer_from_i128_count as integer_from_i128_count_pub,
     is_not_available as is_not_available_pub,
     numeric::{
-        integer as integer_pub, number_as_float as number_as_float_pub, parse_val as parse_val_pub,
+        boolean as boolean_pub, integer as integer_pub, number_as_float as number_as_float_pub,
+        parse_val as parse_val_pub,
     },
     render::render as render_pub,
     runtime_error as runtime_error_pub,
