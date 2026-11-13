@@ -9,6 +9,7 @@ publish = false
 
 [features]
 default = []
+native-libraries = ["dep:bn_distribution"]
 lib-math = ["dep:bn_lib_math"]
 lib-json = ["dep:bn_lib_json"]
 lib-data = ["dep:bn_lib_data"]
@@ -42,7 +43,7 @@ bn_lib_data = { path = "../../libraries/bn_lib_data", optional = true }
 bn_lib_dispatch = { path = "../../libraries/bn_lib_dispatch", optional = true }
 bn_lib_json = { path = "../../libraries/bn_lib_json", optional = true }
 bn_lib_math = { path = "../../libraries/bn_lib_math", optional = true }
-bn_stdlib = { path = "../../libraries/bn_stdlib", default-features = false }
+bn_distribution = { path = "../../libraries/bn_distribution", optional = true }
 bn_lib_sqlite = { path = "../../libraries/bn_lib_sqlite", optional = true }
 bn_lib_ffi = { path = "../../libraries/bn_lib_ffi", optional = true }
 bn_lib_web = { path = "../../libraries/bn_lib_web", optional = true }

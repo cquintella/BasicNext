@@ -16,7 +16,8 @@ name = "bnr"
 path = "src/main.rs"
 
 [features]
-default = ["lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite", "lib-ffi"]
+default = ["native-libraries", "lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite", "lib-ffi"]
+native-libraries = ["bn_interpret_driver/native-libraries"]
 lib-math = ["bn_interpret_driver/lib-math"]
 lib-json = ["bn_interpret_driver/lib-json"]
 lib-data = ["bn_interpret_driver/lib-data"]
