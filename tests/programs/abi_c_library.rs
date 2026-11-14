@@ -158,3 +158,66 @@ fn a_c_library_prints_the_same_line_on_both_backends() {
     assert_eq!(interpreted, LINE.as_bytes(), "bni");
     assert_eq!(compiled, interpreted, "bni and bnc differ");
 }
+
+#[test]
+fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = program();
+    let root = directory.path();
+    let source = root.join("generic.c");
+    let object = root.join("generic.o");
+    let archive_dir = root.join("share/bn/lib");
+    fs::create_dir_all(&archive_dir).expect("create installed archive directory");
+    let archive_name = if cfg!(windows) {
+        "bn_generic_probe.lib"
+    } else {
+        "libbn_generic_probe.a"
+    };
+    let archive = archive_dir.join(archive_name);
+    let text = fs::read_to_string(probe_source()).expect("read real C probe");
+    fs::write(
+        &source,
+        text.replace("bn_abi_c_probe_write", "bn_generic_probe_write"),
+    )
+    .expect("write independently named probe");
+    compile_probe(&header, &source, &object);
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object)
+        .output()
+        .expect("create native archive");
+    assert!(
+        archived.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    let binding = binding_text()
+        .replace("archive\tbn_stdlib", "archive\tbn_generic_probe")
+        .replace("bn_abi_c_probe_write", "bn_generic_probe_write");
+    fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
+    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .env("BN_HOME", root)
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let output = run(&mut Command::new(artifact), None, TOOL_TIMEOUT).expect("run native program");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, LINE.as_bytes());
+}
