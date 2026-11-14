@@ -9,13 +9,17 @@
 //! loop of 100,000 scopes stays under a fixed resident ceiling.
 
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
+#[cfg(unix)]
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
+#[cfg(unix)]
 const SCOPES: u32 = 100_000;
+#[cfg(unix)]
 const PAYLOAD_BYTES: usize = 4096;
+#[cfg(unix)]
 const RESIDENT_CEILING_BYTES: i64 = 64 * 1024 * 1024;
 
 const KEPT_PROGRAM: &str = "tests/programs/library_handle_kept.bn";
@@ -103,6 +107,7 @@ fn a_compiled_loop_of_library_handles_keeps_memory_flat() {
     }
 }
 
+#[cfg(unix)]
 fn loop_program(imports: &str, body: &str, text: &str, expected: i64) -> String {
     format!(
         "{imports}\

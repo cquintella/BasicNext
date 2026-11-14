@@ -10,15 +10,19 @@
 //! hundred megabytes).
 
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
+#[cfg(unix)]
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(180);
+#[cfg(unix)]
 const SCOPES: u32 = 100_000;
+#[cfg(unix)]
 const PAYLOAD_BYTES: usize = 4096;
 /// A correct run stays near the runtime's baseline (a few megabytes). One
 /// kept buffer per scope is 400 MB; one kept key or hasher is about 100 MB.
+#[cfg(unix)]
 const RESIDENT_CEILING_BYTES: i64 = 64 * 1024 * 1024;
 
 const KEPT_PROGRAM: &str = "tests/programs/crypto_handle_kept.bn";
@@ -66,6 +70,7 @@ fn a_compiled_loop_of_crypto_handles_keeps_memory_flat() {
     }
 }
 
+#[cfg(unix)]
 fn crypto_cases() -> [(&'static str, String, i64, bool); 9] {
     let payload_len = i64::try_from(PAYLOAD_BYTES).expect("fits i64");
     [
@@ -161,6 +166,7 @@ fn crypto_cases() -> [(&'static str, String, i64, bool); 9] {
     ]
 }
 
+#[cfg(unix)]
 fn loop_program(body: &str, text: &str, expected: i64) -> String {
     format!(
         "IMPORT BNCrypto AS Crypto\n\
