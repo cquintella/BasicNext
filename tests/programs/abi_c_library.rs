@@ -221,3 +221,28 @@ fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
     );
     assert_eq!(output.stdout, LINE.as_bytes());
 }
+
+#[test]
+fn a_missing_descriptor_archive_reports_toolchain_unavailability() {
+    let directory = program();
+    let root = directory.path();
+    let binding = binding_text()
+        .replace("archive\tbn_stdlib", "archive\tbn_missing_archive")
+        .replace("bn_abi_c_probe_write", "bn_missing_archive_write");
+    fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
+    let result = run(
+        bnc()
+            .env("BN_HOME", root)
+            .env_remove("BN_MISSING_ARCHIVE_LIB")
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(root.join("program")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "missing archive must be refused");
+    assert!(stderr.contains("BUILD_TOOLCHAIN_UNAVAILABLE"), "{stderr}");
+    assert!(stderr.contains("bn_missing_archive"), "{stderr}");
+}
