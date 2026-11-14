@@ -74,7 +74,13 @@ CITED=(
 # scan runs.
 list_files() {
     if git -C "$root" rev-parse --show-prefix > /dev/null 2>&1; then
-        git -C "$root" ls-files -z -- ':!:.gitignore'
+        # The index also lists files deleted locally. Scan the working tree;
+        # unreadable live files still reach rg and fail closed there.
+        git -C "$root" ls-files -z -- ':!:.gitignore' | while IFS= read -r -d '' path; do
+            if [[ -f "$root/$path" ]]; then
+                printf '%s\0' "$path"
+            fi
+        done
     else
         (cd "$root" && find . -type f -not -path './.git/*' -not -path './target/*' \
             -not -path './fuzz/target/*' -not -path './fuzz/corpus/*' \
