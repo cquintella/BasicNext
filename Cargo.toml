@@ -90,7 +90,7 @@ bn_catalog = { path = "crates/bn_catalog" }
 bn_diag = { path = "crates/bn_diag" }
 bn_frontend = { path = "crates/bn_frontend" }
 bn_interp = { path = "crates/bn_interp" }
-bn_interpret_driver = { path = "crates/bn_interpret_driver", features = ["lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite"] }
+bn_interpret_driver = { path = "crates/bn_interpret_driver", features = ["native-libraries", "lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite"] }
 bn_ir = { path = "crates/bn_ir" }
 bn_lib_web = { path = "libraries/bn_lib_web" } # tests/runtime.rs drives the web callback directly
 bn_llvm = { path = "crates/bn_llvm" }
