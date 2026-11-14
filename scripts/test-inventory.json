@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/execute::bn_log::a_logger_created_inside_a_task_appends_a_record",
     "bn::test/codegen::migrated_codegen_tests_match_the_ledger",
     "bn::test/execute::language::debug_view_inside_a_hot_loop_shows_the_iteration_values",
     "bn::test/execute::language::timezone_conversion_and_dst_round_trip",
