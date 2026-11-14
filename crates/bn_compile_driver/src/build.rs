@@ -15,7 +15,7 @@ use bn_cli::{
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
 };
 use bn_llvm::{
-    CompiledPolicy, DebugInfo, Target as LlvmTarget, lower_validated_module_with_diagnostics,
+    CompiledPolicy, DebugInfo, Target as LlvmTarget, lower_validated_module_with_archives,
     validate_for,
 };
 use bn_source::SourceFile;
@@ -267,7 +267,7 @@ fn build_inner(
     });
     // Runtime traps print what `bni` prints: the same renderer, catalog,
     // and source; the text is rendered here, not in the program.
-    let result = match lower_validated_module_with_diagnostics(
+    let result = match lower_validated_module_with_archives(
         module,
         &policy,
         &|diagnostic| {
@@ -280,19 +280,11 @@ fn build_inner(
         },
         debug.as_ref(),
     ) {
-        Ok(llvm) => {
+        Ok((llvm, library_archives)) => {
             process_log.event(LogLevel::Info, "llvm_emit", "success", "LLVM emitted");
             if options.emit != Some(bn_cli::options::Emit::Llvm) {
                 process_log.event(LogLevel::Info, "link", "start", "write artifact");
             }
-            // The archives the descriptors of the libraries in use name.
-            let ir = module.as_module();
-            let library_archives = ir
-                .library_modules
-                .keys()
-                .filter_map(|id| ir.library_bindings.get(id))
-                .map(|table| table.archive.clone())
-                .collect();
             emit_build_output(llvm, &library_archives, options, build_options, process_log)
         }
         Err(message) => {

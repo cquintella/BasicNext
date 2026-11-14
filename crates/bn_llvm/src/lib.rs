@@ -305,6 +305,25 @@ pub fn lower_validated_module_with_diagnostics(
     render: &dyn Fn(&bn_diag::Diagnostic) -> String,
     debug: Option<&DebugInfo>,
 ) -> Result<String, String> {
+    lower_validated_module_with_archives(validated, policy, render, debug).map(|(llvm, _)| llvm)
+}
+
+/// Lowers validated IR and returns the descriptor archives actually referenced
+/// by emitted instructions, before the LLVM module is rendered.
+///
+/// # Errors
+///
+/// Returns a diagnostic when the validated module is outside target support.
+///
+/// # Panics
+///
+/// Panics if the validated module has no `Start` entry point.
+pub fn lower_validated_module_with_archives(
+    validated: &ValidatedModule,
+    policy: &CompiledPolicy,
+    render: &dyn Fn(&bn_diag::Diagnostic) -> String,
+    debug: Option<&DebugInfo>,
+) -> Result<(String, BTreeSet<String>), String> {
     validate_for(validated, Target::Native)
         .map_err(|error| format!("{}: {}", error.code, error.message))?;
     let module = validated.as_module();
@@ -339,10 +358,27 @@ pub fn lower_validated_module_with_diagnostics(
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
-    Ok(match debug {
+    let referenced = text.referenced_globals();
+    let archives = module
+        .library_bindings
+        .values()
+        .filter(|table| {
+            table.members.values().any(|member| match member {
+                bn_ir::binding::MemberBinding::Native(native) => {
+                    referenced.contains(&native.symbol)
+                }
+                bn_ir::binding::MemberBinding::Body => false,
+            }) || table.handles.values().any(|handle| {
+                referenced.contains(&handle.retain) || referenced.contains(&handle.release)
+            })
+        })
+        .map(|table| table.archive.clone())
+        .collect();
+    let llvm = match debug {
         Some(info) => attach_debug_info(&text, info),
         None => text.render(),
-    })
+    };
+    Ok((llvm, archives))
 }
 
 /// Checks LLVM target support after language validation and before emission.

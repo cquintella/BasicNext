@@ -85,25 +85,49 @@ pub(crate) fn configured_bn_abi_c_lib() -> Result<PathBuf, String> {
         .ok_or_else(|| bn_catalog::text("cli", "msg.libbn_abi_c_a_not_found").into())
 }
 
-pub(crate) fn configured_bn_web_lib() -> Result<PathBuf, String> {
-    if let Ok(path) = env::var(bn_catalog::text("cli", "msg.bn_web_lib")) {
+pub(crate) fn configured_library_archive(archive: &str) -> Result<PathBuf, String> {
+    // Do not let a malformed IR archive name escape the configured directory.
+    if archive.is_empty()
+        || !archive
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(bn_catalog::fill(
+            "cli",
+            "msg.native_archive_invalid",
+            &[("archive", &archive)],
+        ));
+    }
+    let setting = format!("{}_LIB", archive.to_ascii_uppercase());
+    if let Some(path) = env::var_os(&setting) {
         let path = PathBuf::from(path);
         if path.is_file() {
             return Ok(path);
         }
         return Err(bn_catalog::fill(
             "cli",
-            "msg.bn_web_lib_not_a_file",
-            &[("path", &path.display())],
+            "msg.native_archive_override_invalid",
+            &[("setting", &setting), ("path", &path.display())],
         ));
     }
     let file_name = if cfg!(windows) {
-        "bn_web.lib"
+        format!("{archive}.lib")
     } else {
-        "libbn_web.a"
+        format!("lib{archive}.a")
     };
-    find_static_lib(file_name)
-        .ok_or_else(|| bn_catalog::text("cli", "msg.libbn_web_a_not_found_build_the_bn").into())
+    if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
+        let path = PathBuf::from(home).join("share/bn/lib").join(&file_name);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    find_static_lib(&file_name).ok_or_else(|| {
+        bn_catalog::fill(
+            "cli",
+            "msg.native_archive_missing",
+            &[("archive", &archive), ("setting", &setting)],
+        )
+    })
 }
 
 pub(crate) fn toolchain_value(key: &str) -> Result<Option<String>, String> {

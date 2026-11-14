@@ -21,8 +21,8 @@ use bn_cli::{
 use crate::{
     options::BuildOptions,
     toolchain::{
-        configured_bn_abi_c_lib, configured_bn_rt_lib, configured_bn_stdlib_lib,
-        configured_bn_web_lib, configured_clang,
+        configured_bn_abi_c_lib, configured_bn_rt_lib, configured_bn_stdlib_lib, configured_clang,
+        configured_library_archive,
     },
 };
 
@@ -265,8 +265,11 @@ pub(crate) fn emit_build_output(
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
         let mut static_libs = Vec::new();
-        if llvm.contains("@bn_web_") {
-            let bn_web = match configured_bn_web_lib() {
+        for archive in library_archives
+            .iter()
+            .filter(|archive| archive.as_str() != STDLIB_ARCHIVE)
+        {
+            let path = match configured_library_archive(archive) {
                 Ok(path) => path,
                 Err(message) => {
                     eprintln!(
@@ -280,7 +283,7 @@ pub(crate) fn emit_build_output(
                     return tool_error();
                 }
             };
-            static_libs.push(bn_web.display().to_string());
+            static_libs.push(path.display().to_string());
         }
         // A library served by its descriptor names its archive (`archive`).
         let stdlib = uses_bn_stdlib(&llvm) || library_archives.contains(STDLIB_ARCHIVE);
