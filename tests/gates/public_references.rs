@@ -46,6 +46,30 @@ fn public_files_cite_no_private_material() {
 }
 
 #[test]
+fn the_scanner_checks_live_tracked_files_after_a_working_tree_deletion() {
+    let tree = super::support::TestDir::new("public-references-deletion").expect("scratch tree");
+    fs::write(tree.join("removed.md"), "Public documentation.\n").expect("removed file");
+    fs::write(tree.join("live.md"), format!("Known issue {}\n", 61)).expect("live file");
+    for arguments in [
+        vec!["init", "--quiet"],
+        vec!["add", "removed.md", "live.md"],
+    ] {
+        let output = Command::new("git")
+            .current_dir(tree.path())
+            .args(arguments)
+            .output()
+            .expect("prepare a real tracked tree");
+        assert!(output.status.success(), "{output:?}");
+    }
+    fs::remove_file(tree.join("removed.md")).expect("working tree deletion");
+    let found = findings_per_file(tree.path());
+    assert_eq!(
+        found.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["live.md"]
+    );
+}
+
+#[test]
 fn the_scanner_finds_each_private_shape_and_passes_plain_text() {
     let tree = super::support::TestDir::new("public-references").expect("scratch tree");
     // Built at run time, so this file holds none of the shapes it plants.
