@@ -737,22 +737,6 @@ END FUNCTION
     assert_eq!(error.code, "DOUBLE_RELEASE");
 }
 
-/// `IS` on a class of a BN-written standard module through its alias
-/// (`Str.Tokenizer`): the test uses the class identity its objects carry
-/// (`TRUE` was impossible before).
-#[test]
-fn is_names_an_imported_bn_class_through_its_alias() {
-    let source = r#"IMPORT BNString AS Str
-FUNCTION Start() AS VOID
-LET a AS Str.Tokenizer OR NULL = Str.Tokenizer.New("a&b", "&")
-LET b AS Str.Tokenizer OR NULL = NULL
-PRINT a IS NULL, a IS Str.Tokenizer, b IS NULL, b IS Str.Tokenizer
-END FUNCTION
-"#;
-    let (_, output) = run(source, "").expect("execute IS on an imported BN class");
-    assert_eq!(output, "FALSE TRUE TRUE FALSE\n");
-}
-
 #[test]
 fn a_destroyed_object_runs_its_destructors_then_releases_fields_derived_first() {
     // 0.6.md, "Zero strong → destructor": the destructor chain (most derived

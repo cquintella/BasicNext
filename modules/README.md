@@ -3,15 +3,18 @@
 Place project-owned Basic Next modules under this directory. Import paths are
 logical names, not filesystem paths.
 
-`bn/` contains all Basic Next standard-library source modules (`BNMath`,
-`BNData`, and future `BN*` modules). Every such module requires `IMPORT`.
+`bn/` contains the standard-library source modules still shipped by this
+repository (`BNMath`, `BNData`, and other `BN*` modules). Every such module requires `IMPORT`.
 Project code must not be placed there.
 
 ## BNString
 
-`bn/BNString.bn` is an official extras module: `CLASS String` + `CLASS Tokenizer`
+`BNString` is distributed by `bnstandardlibs` as a source-only extras module:
+`CLASS String` + `CLASS Tokenizer`
 over the primary `STRING` (Carlos 2026-09-12). Import as `IMPORT BNString AS S`.
 See `language/0.6/bnstring.md`.
+Install it into the configured home's `share/bn/modules/bn` directory. It needs
+no binding descriptor or native archive.
 
 ## Precompiled module objects
 
