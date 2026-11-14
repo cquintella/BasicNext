@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::parity::a_task_logger_matches_on_both_backends",
     "bn::test/execute::bn_log::a_logger_created_inside_a_task_appends_a_record",
     "bn::test/codegen::migrated_codegen_tests_match_the_ledger",
     "bn::test/execute::language::debug_view_inside_a_hot_loop_shows_the_iteration_values",
@@ -147,6 +148,7 @@
     "bn::test/programs::abi_c_library::a_c_library_prints_the_same_line_on_both_backends",
     "bn::test/programs::abi_c_library::a_descriptor_named_archive_is_linked_from_the_configured_home",
     "bn::test/programs::abi_c_library::a_missing_descriptor_archive_reports_toolchain_unavailability",
+    "bn::test/programs::abi_c_library::an_unused_library_import_does_not_require_its_native_archive",
     "bn::test/gates::library_sdk::library_sdk_log_core_links_only_against_the_abi",
     "bn_abi::thunk_registry_lists_each_bnlog_symbol_once",
     "bn_abi::thunk_string_and_handle_or_error_restore_the_live_count",

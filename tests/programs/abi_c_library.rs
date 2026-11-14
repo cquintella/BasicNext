@@ -246,3 +246,35 @@ fn a_missing_descriptor_archive_reports_toolchain_unavailability() {
     assert!(stderr.contains("BUILD_TOOLCHAIN_UNAVAILABLE"), "{stderr}");
     assert!(stderr.contains("bn_missing_archive"), "{stderr}");
 }
+
+#[test]
+fn an_unused_library_import_does_not_require_its_native_archive() {
+    let directory = TestDir::new("unused-library-archive").expect("test directory");
+    let source = directory.join("main.bn");
+    fs::write(
+        &source,
+        "IMPORT BNWeb AS Web\nFUNCTION Start() AS VOID\n    PRINT \"ok\"\nEND FUNCTION\n",
+    )
+    .expect("write source");
+    let artifact = directory.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let missing = directory.join("missing-web.lib");
+    let result = run(
+        bnc()
+            .env("BN_HOME", workspace_root())
+            .env("BN_WEB_LIB", missing)
+            .arg(&source)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = run(&mut Command::new(artifact), None, TOOL_TIMEOUT).expect("execute");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok\n");
+}
