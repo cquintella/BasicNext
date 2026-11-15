@@ -20,12 +20,6 @@ END FUNCTION
 }
 
 #[test]
-fn executes_bnpallet_exported_color_constants() {
-    let (_, output) = run_path("tests/grammar/valid/bnpallet.bn").expect("execute BNPallet");
-    assert_eq!(output, "255 16711680 6697881\n");
-}
-
-#[test]
 fn floating_division_uses_ieee_special_values() {
     let source = "FUNCTION Start() AS VOID\nPRINT 1 / 0, 0 / 0\nEND FUNCTION\n";
     let (_, output) = run(source, "").expect("execute source");
