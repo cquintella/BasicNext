@@ -1013,30 +1013,6 @@ fn stale_net_handles_stay_closed_across_backends() {
     native_matches_interpreter(path);
 }
 
-/// `BNJson` failures carry the shared `bn_core_json` report on both
-/// backends (bnjson.md "Errors"); `Parse` of invalid text is an `Error`,
-/// not a stop, and reads that succeed keep their value.
-#[test]
-fn json_errors_match_across_backends() {
-    let path = "tests/host/json_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNJson.Json.Parse cannot parse the text as JSON\n\
-         pardal\n\
-         TRUE BNJson.Json.GetString no member \"age\"\n\
-         TRUE member \"n\" is not of type STRING the value there is a number\n\
-         TRUE BNJson.Json.GetIntegerAt the index must be at least 0 and less than the array length 1\n\
-         1\n\
-         TRUE BNJson.Json.Length the document is a number, not an object or array\n\
-         TRUE BNJson.Json.SetString only an object accepts this operation\n\
-         TRUE the document is an object, not an array\n\
-         [1]\n"
-    );
-    native_matches_interpreter(path);
-}
-
 /// `BNDispatch` failures carry the shared `bn_rt::dispatch_error` report on
 /// both backends, and the synchronization classes are one implementation
 /// (`bn_rt::dispatch_sync`); bndispatch.md "Synchronization" and "Errors".
@@ -1482,21 +1458,6 @@ fn build_lowers_bnmath_float_vectors_matching_interpreter() {
 #[test]
 fn build_lowers_bndata_empty_frame_lifecycle_matching_interpreter() {
     native_matches_interpreter("tests/grammar/valid/bndata-import.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_parse_stringify_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bnjson-parse-stringify.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_dom_object_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bnjson-dom-object.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_companion_matching_interpreter() {
-    native_matches_interpreter("tests/modules/bnjson-companion/main.bn");
 }
 
 #[test]

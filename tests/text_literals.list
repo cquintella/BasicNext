@@ -2220,45 +2220,6 @@ libraries/bn_core_dispatch/src/lib.rs	prose	dispatch task panicked
 libraries/bn_core_dispatch/src/lib.rs	prose	output length in bytes
 libraries/bn_core_dispatch/src/lib.rs	prose	the system provides no entropy for ticket identifiers
 libraries/bn_core_dispatch/src/lib.rs	prose	the task failed
-libraries/bn_core_json/src/documents.rs	prose	object or array
-libraries/bn_core_json/src/error.rs	prose	a value lives in exactly one place
-libraries/bn_core_json/src/error.rs	prose	cannot move a document into itself
-libraries/bn_core_json/src/error.rs	prose	cannot parse the text as JSON
-libraries/bn_core_json/src/error.rs	prose	cannot stringify the document
-libraries/bn_core_json/src/error.rs	prose	cannot use the Json document
-libraries/bn_core_json/src/error.rs	prose	cannot write a non-finite FLOAT
-libraries/bn_core_json/src/error.rs	prose	cannot write the value
-libraries/bn_core_json/src/error.rs	prose	element {index} is not of type {expected}
-libraries/bn_core_json/src/error.rs	prose	JSON has no NaN or infinity
-libraries/bn_core_json/src/error.rs	prose	no element {index}
-libraries/bn_core_json/src/error.rs	prose	only an {expected} accepts this operation
-libraries/bn_core_json/src/error.rs	prose	the document is {} {found}, not an {expected}
-libraries/bn_core_json/src/error.rs	prose	the document was released
-libraries/bn_core_json/src/error.rs	prose	the document would nest deeper than {} levels
-libraries/bn_core_json/src/error.rs	prose	the index must be at least 0 and less than the array length {length}
-libraries/bn_core_json/src/error.rs	prose	the object has no member with that key
-libraries/bn_core_json/src/error.rs	prose	the operation is not provided
-libraries/bn_core_json/src/error.rs	prose	the value there is {} {found}
-libraries/bn_core_json/src/error.rs	prose	this build does not provide it
-libraries/bn_core_json/src/parse.rs	prose	a valid bounded JSON value
-libraries/bn_core_json/src/parse.rs	prose	duplicate JSON object key
-libraries/bn_core_json/src/parse.rs	prose	JSON input exceeds 8 MiB
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON number is not finite
-libraries/bn_core_json/src/parse.rs	prose	JSON output exceeds 8 MiB
-libraries/bn_core_json/src/parse.rs	prose	trailing JSON input
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress.Bytes
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress.Bytes
-libraries/bn_lib_compress/src/lib.rs	prose	BNCompress function
-libraries/bn_lib_compress/src/lib.rs	prose	BNCrypto.Bytes value
-libraries/bn_lib_compress/src/lib.rs	prose	non-Bytes value
-libraries/bn_lib_compress/src/lib.rs	prose	non-INTEGER value
-libraries/bn_lib_compress/src/lib.rs	prose	non-STRING value
-libraries/bn_lib_compress/src/lib.rs	prose	non-ZipArchive value
 libraries/bn_lib_data/src/lib.rs	identifier	BNData
 libraries/bn_lib_data/src/lib.rs	identifier	BNData
 libraries/bn_lib_data/src/lib.rs	prose	BNData function
@@ -2379,16 +2340,6 @@ libraries/bn_lib_ffi/src/lib.rs	prose	result object has no registered record
 libraries/bn_lib_ffi/src/lib.rs	prose	unrecognized argument record
 libraries/bn_lib_ffi/src/lib.rs	prose	unregistered array
 libraries/bn_lib_ffi/src/lib.rs	prose	unregistered array
-libraries/bn_lib_json/src/lib.rs	identifier	BNJson
-libraries/bn_lib_json/src/lib.rs	identifier	BNJson.Json
-libraries/bn_lib_json/src/lib.rs	prose	an INTEGER in range
-libraries/bn_lib_json/src/lib.rs	prose	BNJson.Json is invalid
-libraries/bn_lib_json/src/lib.rs	prose	non-BNJson.Json value
-libraries/bn_lib_json/src/lib.rs	prose	non-BOOLEAN value
-libraries/bn_lib_json/src/lib.rs	prose	non-FLOAT value
-libraries/bn_lib_json/src/lib.rs	prose	non-INTEGER value
-libraries/bn_lib_json/src/lib.rs	prose	non-STRING value
-libraries/bn_lib_json/src/lib.rs	prose	out-of-range value
 libraries/bn_lib_math/src/lib.rs	identifier	BNMath
 libraries/bn_lib_math/src/lib.rs	identifier	BNMath.VAL
 libraries/bn_lib_math/src/lib.rs	prose	BNMath function
@@ -2649,26 +2600,6 @@ libraries/bn_stdlib/src/ffi.rs	prose	ULong value {v} out of range for target C u
 libraries/bn_stdlib/src/ffi.rs	prose	unknown type code: {code}
 libraries/bn_stdlib/src/ffi.rs	prose	unsupported argument type
 libraries/bn_stdlib/src/ffi.rs	prose	unsupported result type
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.AppendJson
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.Clone
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetBoolean
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetBooleanAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetFloat
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetFloatAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetInteger
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetIntegerAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetJson
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetJsonAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetString
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.GetStringAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.Length
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.Parse
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.SetJson
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.SetJsonAt
-libraries/bn_stdlib/src/json_abi.rs	identifier	BNJson.Json.Stringify
 libraries/bn_stdlib/src/math_abi.rs	identifier	INDEX_OUT_OF_BOUNDS
 libraries/bn_stdlib/src/math_abi.rs	identifier	INDEX_OUT_OF_BOUNDS
 libraries/bn_stdlib/src/math_abi.rs	identifier	INDEX_OUT_OF_BOUNDS

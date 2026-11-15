@@ -931,8 +931,12 @@ use runtime::{
     extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call, lower_bn_rt_call,
     take_continuation, value_reg,
 };
+#[path = "llvm/compress_abi.rs"]
+mod compress_abi;
 #[path = "llvm/crypto_abi.rs"]
 mod crypto_abi;
+#[path = "llvm/json_abi.rs"]
+mod json_abi;
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]

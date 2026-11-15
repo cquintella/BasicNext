@@ -29,8 +29,6 @@ fn migrated_execute_tests_match_the_ledger() {
 
 #[path = "execute/bn_data.rs"]
 mod bn_data;
-#[path = "execute/bn_json.rs"]
-mod bn_json;
 #[path = "execute/bn_math.rs"]
 mod bn_math;
 #[path = "execute/bn_sqlite.rs"]

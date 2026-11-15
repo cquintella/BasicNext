@@ -48,11 +48,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
         bn_lib_math::NAME,
         std::sync::Arc::new(|| Box::new(bn_lib_math::MathProvider)),
     );
-    #[cfg(feature = "lib-json")]
-    libraries.register(
-        bn_lib_json::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_json::JsonProvider)),
-    );
     #[cfg(feature = "native-libraries")]
     bn_distribution::register(&mut libraries);
     #[cfg(feature = "lib-data")]
@@ -64,11 +59,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
     libraries.register(
         bn_lib_dispatch::NAME,
         std::sync::Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
-    );
-    #[cfg(feature = "lib-compress")]
-    libraries.register(
-        bn_lib_compress::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_compress::CompressProvider::default())),
     );
     #[cfg(feature = "lib-sqlite")]
     libraries.register(

@@ -72,16 +72,6 @@ libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_int8	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint16	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint32	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint8	parameter
-libraries/bn_stdlib/src/json_abi.rs	$name	template
-libraries/bn_stdlib/src/json_abi.rs	$name	template
-libraries/bn_stdlib/src/json_abi.rs	$name	template
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_float	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_float_at	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_integer	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_integer_at	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_string	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_get_string_at	result
-libraries/bn_stdlib/src/json_abi.rs	bn_rt_json_stringify	result
 libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_add_integer_start	parameter
 libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_column_name_owned	parameter
 libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_set_integer_cell	parameter

@@ -22,8 +22,6 @@ const CEILINGS: &[(&str, usize)] = &[
     ("libraries/bn_stdlib/src/dataframe_abi.rs", 1528),
     ("crates/bn_llvm/src/lib.rs", 1065),
     ("crates/bn_host_net/src/lib.rs", 1029),
-    // Entered when the gate reached every `libraries/*/src` (0.6.15).
-    ("libraries/bn_core_compress/src/lib.rs", 1012),
 ];
 
 fn rust_sources(directory: &Path, files: &mut Vec<String>) {

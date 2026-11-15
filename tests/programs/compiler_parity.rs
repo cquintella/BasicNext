@@ -810,7 +810,6 @@ fn nul_in_a_string_matches_on_both_backends() {
         case("input", "3\n", Vec::new(), Some(b"a\0b\n")),
         case("file_read_all", "all 4\n", file.clone(), None),
         case("file_read_line", "line 3\n", file, None),
-        case("json", "json 3\n", Vec::new(), None),
         case("sqlite", "sqlite 3\n", Vec::new(), None),
     ];
     if cfg!(unix) {

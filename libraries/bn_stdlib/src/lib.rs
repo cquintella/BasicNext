@@ -27,7 +27,6 @@ use std::ffi::c_char;
 
 pub use bn_rt::*;
 
-pub mod compress_abi;
 pub mod counted;
 pub use counted::{Counted, Release};
 mod abi_c;
@@ -47,8 +46,6 @@ pub(crate) mod ffi_abi;
 pub(crate) mod ffi_loader;
 #[cfg(all(test, feature = "ffi"))]
 mod ffi_tests;
-#[cfg(feature = "json")]
-pub(crate) mod json_abi;
 
 pub use abi_c::{
     abi_c_binding_path, abi_c_binding_text, abi_c_library_name, abi_c_struct_layout, abi_c_thunk,
@@ -62,7 +59,6 @@ pub(crate) mod sqlite_abi;
 pub(crate) mod sqlite_error;
 mod stats;
 
-pub use compress_abi::*;
 pub use dataframe::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, add_dataframe_column,

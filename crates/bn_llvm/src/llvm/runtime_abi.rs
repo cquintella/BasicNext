@@ -43,37 +43,6 @@ signatures! {
     CONSOLE_NUM_COLS = "bn_rt_console_num_cols"() -> I32;
     CONSOLE_NUM_ROWS = "bn_rt_console_num_rows"() -> I32;
     CONSOLE_PRINT_AT = "bn_rt_console_print_at"(I32, I32, Ptr) -> I32;
-    COMPRESS_DEFLATE = "bn_rt_compress_deflate"(I64, Ptr) -> I32;
-    COMPRESS_INFLATE = "bn_rt_compress_inflate"(I64, Ptr) -> I32;
-    COMPRESS_GZIP = "bn_rt_compress_gzip"(I64, Ptr) -> I32;
-    COMPRESS_GUNZIP = "bn_rt_compress_gunzip"(I64, Ptr) -> I32;
-    COMPRESS_DEFLATE_TEXT = "bn_rt_compress_deflate_text"(Ptr, Ptr) -> I32;
-    COMPRESS_INFLATE_TEXT = "bn_rt_compress_inflate_text"(I64, Ptr) -> I32;
-    COMPRESS_GZIP_TEXT = "bn_rt_compress_gzip_text"(Ptr, Ptr) -> I32;
-    COMPRESS_GUNZIP_TEXT = "bn_rt_compress_gunzip_text"(I64, Ptr) -> I32;
-    COMPRESS_BYTES_FROM_HEX = "bn_rt_compress_bytes_from_hex"(Ptr, Ptr) -> I32;
-    COMPRESS_BYTES_FROM_TEXT = "bn_rt_compress_bytes_from_text"(Ptr) -> I64;
-    COMPRESS_BYTES_LENGTH = "bn_rt_compress_bytes_length"(I64) -> I64;
-    COMPRESS_BYTES_RELEASE = "bn_rt_compress_bytes_release"(I64) -> I32;
-    COMPRESS_BYTES_RETAIN = "bn_rt_compress_bytes_retain"(I64) -> I32;
-    COMPRESS_BYTES_TO_HEX = "bn_rt_compress_bytes_to_hex"(I64) -> Ptr;
-    COMPRESS_BYTES_TO_TEXT = "bn_rt_compress_bytes_to_text"(I64, Ptr) -> I32;
-    ZIP_CREATE = "bn_rt_zip_create"(Ptr, Ptr) -> I32;
-    ZIP_OPEN = "bn_rt_zip_open"(Ptr, Ptr) -> I32;
-    ZIP_ADD_FILE = "bn_rt_zip_add_file"(I64, Ptr, Ptr) -> I32;
-    ZIP_ADD_TEXT = "bn_rt_zip_add_text"(I64, Ptr, Ptr) -> I32;
-    ZIP_ADD_STORED_TEXT = "bn_rt_zip_add_stored_text"(I64, Ptr, Ptr) -> I32;
-    ZIP_ADD_BYTES = "bn_rt_zip_add_bytes"(I64, Ptr, I64) -> I32;
-    ZIP_ADD_STORED_BYTES = "bn_rt_zip_add_stored_bytes"(I64, Ptr, I64) -> I32;
-    ZIP_EXTRACT_ALL = "bn_rt_zip_extract_all"(I64, Ptr) -> I32;
-    ZIP_EXTRACT_FILE = "bn_rt_zip_extract_file"(I64, Ptr, Ptr) -> I32;
-    ZIP_EXTRACT_TEXT = "bn_rt_zip_extract_text"(I64, Ptr, Ptr) -> I32;
-    ZIP_EXTRACT_BYTES = "bn_rt_zip_extract_bytes"(I64, Ptr, Ptr) -> I32;
-    ZIP_ENTRY_COUNT = "bn_rt_zip_entry_count"(I64) -> I64;
-    ZIP_ENTRY_NAME = "bn_rt_zip_entry_name"(I64, I64, Ptr) -> I32;
-    ZIP_CLOSE = "bn_rt_zip_close"(I64) -> I32;
-    ZIP_RETAIN = "bn_rt_zip_retain"(I64) -> I32;
-    ZIP_RELEASE = "bn_rt_zip_release"(I64) -> I32;
     DATAFRAME_ADD_BOOLEAN = "bn_rt_dataframe_add_boolean"(I64, Ptr, Ptr, I32) -> I32;
     DATAFRAME_ADD_FLOAT = "bn_rt_dataframe_add_float"(I64, Ptr, Ptr, I32) -> I32;
     DATAFRAME_ADD_INTEGER_START = "bn_rt_dataframe_add_integer_start"(I64, Ptr, I32) -> I32;
@@ -176,44 +145,6 @@ signatures! {
     FS_SET_CURRENT_DIRECTORY = "bn_rt_fs_set_current_directory"(Ptr) -> I32;
     FUNLOCKFILE = "funlockfile"(Ptr) -> Void;
     HOST_NUM_PROCS = "bn_rt_host_num_procs"(Ptr) -> I32;
-    JSON_APPEND_BOOLEAN = "bn_rt_json_append_boolean"(I64, I32) -> I32;
-    JSON_APPEND_FLOAT = "bn_rt_json_append_float"(I64, Double) -> I32;
-    JSON_APPEND_INTEGER = "bn_rt_json_append_integer"(I64, I64) -> I32;
-    JSON_APPEND_JSON = "bn_rt_json_append_json"(I64, I64) -> I32;
-    JSON_APPEND_NULL = "bn_rt_json_append_null"(I64) -> I32;
-    JSON_APPEND_STRING = "bn_rt_json_append_string"(I64, Ptr) -> I32;
-    JSON_ARRAY = "bn_rt_json_array"() -> I64;
-    JSON_CLONE = "bn_rt_json_clone"(I64, Ptr) -> I32;
-    JSON_GET_BOOLEAN = "bn_rt_json_get_boolean"(I64, Ptr, Ptr) -> I32;
-    JSON_GET_BOOLEAN_AT = "bn_rt_json_get_boolean_at"(I64, I64, Ptr) -> I32;
-    JSON_GET_FLOAT = "bn_rt_json_get_float"(I64, Ptr, Ptr) -> Double;
-    JSON_GET_FLOAT_AT = "bn_rt_json_get_float_at"(I64, I64, Ptr) -> Double;
-    JSON_GET_INTEGER = "bn_rt_json_get_integer"(I64, Ptr, Ptr) -> I64;
-    JSON_GET_INTEGER_AT = "bn_rt_json_get_integer_at"(I64, I64, Ptr) -> I64;
-    JSON_GET_JSON = "bn_rt_json_get_json"(I64, Ptr, Ptr) -> I32;
-    JSON_GET_JSON_AT = "bn_rt_json_get_json_at"(I64, I64, Ptr) -> I32;
-    JSON_GET_STRING = "bn_rt_json_get_string"(I64, Ptr, Ptr) -> Ptr;
-    JSON_GET_STRING_AT = "bn_rt_json_get_string_at"(I64, I64, Ptr) -> Ptr;
-    JSON_HAS = "bn_rt_json_has"(I64, Ptr) -> I32;
-    JSON_KIND = "bn_rt_json_kind"(I64) -> Ptr;
-    JSON_LENGTH = "bn_rt_json_length"(I64) -> I64;
-    JSON_OBJECT = "bn_rt_json_object"() -> I64;
-    JSON_PARSE = "bn_rt_json_parse"(Ptr, Ptr) -> I32;
-    JSON_RELEASE = "bn_rt_json_release"(I64) -> I32;
-    JSON_RETAIN = "bn_rt_json_retain"(I64) -> I32;
-    JSON_SET_BOOLEAN = "bn_rt_json_set_boolean"(I64, Ptr, I32) -> I32;
-    JSON_SET_BOOLEAN_AT = "bn_rt_json_set_boolean_at"(I64, I64, I32) -> I32;
-    JSON_SET_FLOAT = "bn_rt_json_set_float"(I64, Ptr, Double) -> I32;
-    JSON_SET_FLOAT_AT = "bn_rt_json_set_float_at"(I64, I64, Double) -> I32;
-    JSON_SET_INTEGER = "bn_rt_json_set_integer"(I64, Ptr, I64) -> I32;
-    JSON_SET_INTEGER_AT = "bn_rt_json_set_integer_at"(I64, I64, I64) -> I32;
-    JSON_SET_JSON = "bn_rt_json_set_json"(I64, Ptr, I64) -> I32;
-    JSON_SET_JSON_AT = "bn_rt_json_set_json_at"(I64, I64, I64) -> I32;
-    JSON_SET_NULL = "bn_rt_json_set_null"(I64, Ptr) -> I32;
-    JSON_SET_NULL_AT = "bn_rt_json_set_null_at"(I64, I64) -> I32;
-    JSON_SET_STRING = "bn_rt_json_set_string"(I64, Ptr, Ptr) -> I32;
-    JSON_SET_STRING_AT = "bn_rt_json_set_string_at"(I64, I64, Ptr) -> I32;
-    JSON_STRINGIFY = "bn_rt_json_stringify"(I64, Ptr) -> Ptr;
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
@@ -445,23 +376,9 @@ declarations! {
     RANDOM_SEED RANDOM_NEXT CONSOLE_CLS CONSOLE_BEEP CONSOLE_PRINT_AT CONSOLE_NUM_COLS
     CONSOLE_NUM_ROWS STR_ASC STR_CONCAT STR_TO_LOWER STR_TO_UPPER PRINT_STR TEXT_INT TEXT_UINT TEXT_FLOAT
     TEXT_FLOAT32
-    COMPRESS_DEFLATE COMPRESS_INFLATE COMPRESS_GZIP COMPRESS_GUNZIP COMPRESS_DEFLATE_TEXT
-    COMPRESS_INFLATE_TEXT COMPRESS_GZIP_TEXT COMPRESS_GUNZIP_TEXT COMPRESS_BYTES_FROM_HEX
-    COMPRESS_BYTES_FROM_TEXT COMPRESS_BYTES_LENGTH COMPRESS_BYTES_RELEASE COMPRESS_BYTES_RETAIN
-    COMPRESS_BYTES_TO_HEX COMPRESS_BYTES_TO_TEXT ZIP_CREATE ZIP_OPEN ZIP_ADD_FILE ZIP_ADD_TEXT
-    ZIP_ADD_STORED_TEXT ZIP_ADD_BYTES ZIP_ADD_STORED_BYTES ZIP_EXTRACT_ALL ZIP_EXTRACT_FILE
-    ZIP_EXTRACT_TEXT ZIP_EXTRACT_BYTES ZIP_ENTRY_COUNT ZIP_ENTRY_NAME ZIP_CLOSE ZIP_RETAIN
-    ZIP_RELEASE
     SQLITE_OPEN SQLITE_OPEN_READ_ONLY
     SQLITE_OPEN_EXISTING SQLITE_CLOSE SQLITE_RETAIN SQLITE_EXEC SQLITE_QUERY SQLITE_BEGIN SQLITE_COMMIT
-    SQLITE_ROLLBACK SQLITE_CHANGES SQLITE_LAST_INSERT_ROWID JSON_OBJECT JSON_PARSE
-    JSON_STRINGIFY JSON_SET_STRING JSON_GET_STRING JSON_RELEASE JSON_RETAIN JSON_ARRAY JSON_KIND JSON_HAS
-    JSON_LENGTH JSON_SET_INTEGER JSON_SET_BOOLEAN JSON_SET_NULL JSON_GET_INTEGER
-    JSON_GET_BOOLEAN JSON_SET_FLOAT JSON_GET_FLOAT JSON_SET_JSON JSON_GET_JSON JSON_CLONE
-    JSON_APPEND_STRING JSON_APPEND_INTEGER JSON_APPEND_FLOAT JSON_APPEND_BOOLEAN
-    JSON_APPEND_NULL JSON_APPEND_JSON JSON_GET_STRING_AT JSON_GET_INTEGER_AT JSON_GET_FLOAT_AT
-    JSON_GET_BOOLEAN_AT JSON_GET_JSON_AT JSON_SET_STRING_AT JSON_SET_INTEGER_AT
-    JSON_SET_FLOAT_AT JSON_SET_BOOLEAN_AT JSON_SET_NULL_AT JSON_SET_JSON_AT STR_CHAR_UTF8
+    SQLITE_ROLLBACK SQLITE_CHANGES SQLITE_LAST_INSERT_ROWID STR_CHAR_UTF8
     STR_RELEASE STR_RETAIN
     NET_ADDRESS_PARSE NET_ADDRESS_IS_IPV4 NET_ADDRESS_IS_IPV6 NET_ADDRESS_IS_LOOPBACK
     NET_ADDRESS_IS_PRIVATE NET_ADDRESS_IS_LINK_LOCAL NET_ADDRESS_IS_MULTICAST NET_CIDR_PARSE

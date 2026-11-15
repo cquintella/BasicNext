@@ -38,10 +38,6 @@ mod cli_snapshots;
 mod compiler_parity;
 #[path = "programs/compound_assignment.rs"]
 mod compound_assignment;
-#[path = "programs/compress_module.rs"]
-mod compress_module;
-#[path = "programs/compress_policy.rs"]
-mod compress_policy;
 #[path = "programs/conformance.rs"]
 mod conformance;
 #[path = "programs/destructuring.rs"]

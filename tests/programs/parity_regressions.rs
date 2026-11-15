@@ -891,17 +891,12 @@ fn standard_library_handles_are_released_at_end_of_binding() {
     let path = directory.join("handles.bn");
     fs::write(
         &path,
-        r#"IMPORT BNJson AS Json
+        r#"IMPORT BNDispatch AS Dispatch
 
 FUNCTION MakeAndRead() AS STRING
-    LET doc AS Json.Json = Json.Json.Object()
-    LET w AS VOID OR Error = Json.Json.SetString(doc, "name", "pardal")
-    IF w IS Error THEN
-        RETURN "set-failed"
-    END IF
-    LET val AS STRING OR Error = Json.Json.GetString(doc, "name")
-    IF val IS STRING THEN
-        RETURN val
+    LET q AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
+    IF q IS Dispatch.Queue THEN
+        RETURN "pardal"
     END IF
     RETURN "FAIL"
 END FUNCTION

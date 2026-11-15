@@ -123,9 +123,6 @@ fn host_net_and_external_web_logging_identities_resolve() {
         load(Path::new("tests/modules/bn-identities/main.bn")).expect("load 0.3 identities");
     analyze_modules(&graph).expect("identities must analyze");
     assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNJson)
-    }));
-    assert!(graph.modules.iter().any(|module| {
         module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNDispatch)
     }));
 }

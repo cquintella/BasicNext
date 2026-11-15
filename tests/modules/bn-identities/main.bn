@@ -1,5 +1,4 @@
 IMPORT HOST.Net AS Net
-IMPORT BNJson AS Json
 IMPORT BNDispatch AS Dispatch
 
 FUNCTION Start() AS VOID
