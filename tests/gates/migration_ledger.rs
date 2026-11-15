@@ -169,7 +169,7 @@ fn crate_tests_match_the_ledger() {
         let fields = line.split("\",\"").collect::<Vec<_>>();
         assert!(fields.len() >= 7, "malformed ledger row: {line}");
         let harness = fields[2];
-        if harness != "crate" {
+        if harness != "crate" || fields[4] == "external-crate" || fields[4] == "external-test" {
             continue;
         }
         let new_id = fields[5];

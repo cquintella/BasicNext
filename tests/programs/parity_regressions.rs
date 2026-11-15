@@ -797,7 +797,7 @@ fn vector_literal_in_loop_reuses_entry_slot_without_stack_growth() {
     }
 }
 
-/// Narrowed resources store cleanly into `T OR NULL` and static `Log.Logger OR Error`.
+/// Narrowed resources store cleanly into `T OR NULL` and static `Dispatch.Queue OR Error`.
 #[test]
 fn narrowed_resources_store_into_nullable_and_error_alternatives() {
     let directory = TestDir::new("parity-narrowed-resources").expect("create directory");
@@ -805,11 +805,11 @@ fn narrowed_resources_store_into_nullable_and_error_alternatives() {
     fs::write(
         &path,
         r#"IMPORT HOST.FileSystem AS FS
-IMPORT BNLog AS Log
+IMPORT BNDispatch AS Dispatch
 
 CLASS State
     PUBLIC STATIC file_kept AS FS.File OR NULL = NULL
-    PUBLIC STATIC log_kept AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "CONSOLE")
+    PUBLIC STATIC queue_kept AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
 END CLASS
 
 FUNCTION Start() AS VOID
@@ -820,10 +820,10 @@ FUNCTION Start() AS VOID
         State.file_kept = res
     END IF
 
-    LET log_res AS Log.Logger OR Error = Log.Logger.New("app2", "JSON", "CONSOLE")
-    IF log_res IS Log.Logger THEN
-        LET logger AS Log.Logger = log_res
-        State.log_kept = logger
+    LET q_res AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
+    IF q_res IS Dispatch.Queue THEN
+        LET queue AS Dispatch.Queue = q_res
+        State.queue_kept = queue
     END IF
     PRINT "narrowed ok"
 END FUNCTION
@@ -937,6 +937,19 @@ END FUNCTION
 #[test]
 fn struct_and_class_fields_without_default_require_initializers() {
     let directory = TestDir::new("parity-field-initializers").expect("create directory");
+    let lib_dir = directory.join("Lib");
+    fs::create_dir_all(&lib_dir).expect("create Lib dir");
+    fs::write(
+        lib_dir.join("Things.bn"),
+        r"EXPORT CLASS Item
+    PUBLIC value AS INTEGER = 4
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write Lib/Things.bn");
+
     let uninitialized_cases = [
         (
             "local-class-in-struct.bn",
@@ -951,9 +964,9 @@ END FUNCTION
         ),
         (
             "imported-class-in-struct.bn",
-            r"IMPORT BNCrypto AS Crypto
+            r"IMPORT Lib.Things AS Lib
 STRUCT S
-    aad AS Crypto.Bytes
+    item AS Lib.Item
 END STRUCT
 FUNCTION Start() AS VOID
 END FUNCTION
@@ -998,7 +1011,7 @@ END FUNCTION
     let initialized_path = directory.join("initialized.bn");
     fs::write(
         &initialized_path,
-        r#"IMPORT BNCrypto AS Crypto
+        r"IMPORT Lib.Things AS Lib
 CLASS Node
     PUBLIC value AS INTEGER = 42
     PUBLIC FUNCTION CONSTRUCTOR()
@@ -1006,13 +1019,13 @@ CLASS Node
 END CLASS
 STRUCT S
     node AS Node = NEW Node()
-    aad AS Crypto.Bytes = Crypto.FromText("test")
+    item AS Lib.Item = NEW Lib.Item()
 END STRUCT
 FUNCTION Start() AS VOID
     LET s AS S
-    PRINT s.node.value, s.aad.Length()
+    PRINT s.node.value, s.item.value
 END FUNCTION
-"#,
+",
     )
     .expect("write initialized source");
 
@@ -1025,43 +1038,6 @@ END FUNCTION
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             "42 4\n",
-            "{backend}"
-        );
-    }
-}
-
-/// HKDF with an unsupported output key length returns `INVALID_ARGUMENT`
-/// with the `BNCrypto.Hkdf` operation and specific catalog message.
-#[test]
-fn hkdf_invalid_length_reports_operation_and_message_on_both_backends() {
-    let directory = TestDir::new("hkdf-invalid-len").expect("create directory");
-    let source_path = directory.join("main.bn");
-    fs::write(
-        &source_path,
-        r#"IMPORT BNCrypto AS Crypto
-FUNCTION Start() AS INTEGER
-    LET key AS Crypto.SecretKey = Crypto.NewSecretKey()
-    LET salt AS Crypto.Bytes = Crypto.FromText("salt")
-    LET info AS Crypto.Bytes = Crypto.FromText("info")
-    LET res AS Crypto.SecretKey OR Error = Crypto.Hkdf(key, salt, info, 13)
-    IF res IS Error THEN
-        PRINT res.Code = Crypto.INVALID_ARGUMENT, res.Operation, res.Message
-    END IF
-    RETURN 0
-END FUNCTION
-"#,
-    )
-    .expect("write hkdf source");
-
-    let artifact = compile_native(&source_path, &directory);
-    for (backend, output) in [
-        ("bni", interpret(&source_path, None)),
-        ("native", execute_artifact(&artifact, &[], None)),
-    ] {
-        assert_success(&output, backend);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "TRUE BNCrypto.Hkdf derived key length must be 16, 24, 32, or 64 bytes\n",
             "{backend}"
         );
     }

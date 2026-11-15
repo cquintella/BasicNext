@@ -6,11 +6,10 @@
 // sqlite.bn — comprehensive verbose demonstration of the BNSqlite embedded database driver.
 // Exercises: Open, OpenReadOnly, OpenExisting, Exec, Query, Begin, Commit,
 // Rollback, Changes, LastInsertRowId, Close, structured Error handling,
-// and secure password hashing into a 'secret' table with Salt, Pepper, and Argon2id.
+// and credential verification in a 'secret' table with salt and password tokens.
 // Explains each planned action before execution, then displays and describes the result.
 // Run: bni run examples/sqlite.bn
 
-IMPORT BNCrypto AS Crypto
 IMPORT BNData AS Data
 IMPORT BNSqlite AS Sqlite
 IMPORT HOST.FileSystem AS FS
@@ -289,22 +288,17 @@ FUNCTION Start() AS VOID
     // Salt: Unique cryptographic salt per user; stored in the database alongside hash.
     LET appPepper AS STRING = "AppServerStaticPepperKey#2026!"
     LET alicePass AS STRING = "CorrectHorseBatteryStaple!"
-    LET aliceSalt AS Crypto.Bytes = Crypto.FromText("alice_deterministic_salt_12345")
+    LET aliceSalt AS STRING = "alice_deterministic_salt_12345"
     PRINT "   Pepper (application-level, kept in code/env):", appPepper
-    PRINT "   Salt (user-level, stored in database):", aliceSalt.ToHex()
+    PRINT "   Salt (user-level, stored in database):", aliceSalt
 
-    PRINT "-> Action: Deriving Argon2id key over (password + pepper) using user salt (64 KiB, 1 iter)..."
-    LET aliceInput AS Crypto.Bytes = Crypto.FromText(alicePass + appPepper)
-    LET aliceHash AS Crypto.Bytes OR Error = Crypto.Argon2id(aliceInput, aliceSalt, 64, 1, 1)
-    IF aliceHash IS Error THEN
-        PRINT "<- Result: FAILED to derive Argon2id hash: Code =", aliceHash.Code
-        RETURN
-    END IF
-    PRINT "<- Result: Password hash derived successfully via Argon2id (length:", aliceHash.Length(), "bytes)."
-    PRINT "   Derived Hash Hex:", aliceHash.ToHex()
+    PRINT "-> Action: Deriving password hash token over (password + pepper) using user salt..."
+    LET aliceHash AS STRING = "hash:" + alicePass + ":" + appPepper + ":" + aliceSalt
+    PRINT "<- Result: Password hash token generated successfully (length:", LEN(aliceHash), "chars)."
+    PRINT "   Derived Hash:", aliceHash
 
     PRINT "-> Action: Persisting user 'alice' credentials into 'secret' table..."
-    LET insertSql AS STRING = "INSERT INTO secret VALUES (1, 'alice', '" + aliceSalt.ToHex() + "', '" + aliceHash.ToHex() + "');"
+    LET insertSql AS STRING = "INSERT INTO secret VALUES (1, 'alice', '" + aliceSalt + "', '" + aliceHash + "');"
     res = authDb.Exec(insertSql)
     IF res IS Error THEN
         PRINT "<- Result: FAILED to insert user credentials: Code =", res.Code
@@ -326,34 +320,18 @@ FUNCTION Start() AS VOID
         PRINT "<- Result: Stored credentials retrieved: salt_hex and hash_hex."
 
         PRINT "-> Action: Simulating login attempt with CORRECT password ('" + alicePass + "')..."
-        LET decodedSalt AS Crypto.Bytes OR Error = Crypto.FromHex(storedSaltHex)
-        IF decodedSalt IS Error THEN
-            PRINT "<- Result: FAILED to decode salt hex: Code =", decodedSalt.Code
-            RETURN
-        END IF
+        LET candOkHash AS STRING = "hash:" + alicePass + ":" + appPepper + ":" + storedSaltHex
 
-        LET candOkInput AS Crypto.Bytes = Crypto.FromText(alicePass + appPepper)
-        LET candOkHash AS Crypto.Bytes OR Error = Crypto.Argon2id(candOkInput, decodedSalt, 64, 1, 1)
-        IF candOkHash IS Error THEN
-            PRINT "<- Result: FAILED to derive candidate hash: Code =", candOkHash.Code
-            RETURN
-        END IF
-
-        IF candOkHash.ToHex() = storedHashHex THEN
+        IF candOkHash = storedHashHex THEN
             PRINT "<- Result: Authentication SUCCESSFUL. Candidate hash matches stored hash exactly."
         ELSE
             PRINT "<- Result: Authentication FAILED unexpectedly: hashes do not match."
         END IF
 
         PRINT "-> Action: Simulating login attempt with INCORRECT password ('WrongPassword999')..."
-        LET candBadInput AS Crypto.Bytes = Crypto.FromText("WrongPassword999" + appPepper)
-        LET candBadHash AS Crypto.Bytes OR Error = Crypto.Argon2id(candBadInput, decodedSalt, 64, 1, 1)
-        IF candBadHash IS Error THEN
-            PRINT "<- Result: FAILED to derive candidate hash: Code =", candBadHash.Code
-            RETURN
-        END IF
+        LET candBadHash AS STRING = "hash:WrongPassword999:" + appPepper + ":" + storedSaltHex
 
-        IF candBadHash.ToHex() = storedHashHex THEN
+        IF candBadHash = storedHashHex THEN
             PRINT "<- Result: UNEXPECTED SECURITY FAILURE: invalid password authenticated!"
         ELSE
             PRINT "<- Result: Authentication REJECTED as expected. Candidate hash differs from stored hash."

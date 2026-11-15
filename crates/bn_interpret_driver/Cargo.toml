@@ -14,8 +14,6 @@ lib-math = ["dep:bn_lib_math"]
 lib-json = ["dep:bn_lib_json"]
 lib-data = ["dep:bn_lib_data"]
 lib-dispatch = ["dep:bn_lib_dispatch"]
-lib-web = ["dep:bn_lib_web"]
-lib-crypto = ["dep:bn_lib_crypto"]
 lib-compress = ["dep:bn_lib_compress"]
 lib-sqlite = ["dep:bn_lib_sqlite"]
 lib-ffi = ["dep:bn_lib_ffi"]
@@ -37,7 +35,6 @@ bn_interp = { path = "../bn_interp" }
 bn_ir = { path = "../bn_ir" }
 bn_rt = { path = "../bn_rt", default-features = false, features = ["net"] }
 bn_runtime_instrumentation = { path = "../bn_runtime_instrumentation" }
-bn_lib_crypto = { path = "../../libraries/bn_lib_crypto", optional = true }
 bn_lib_compress = { path = "../../libraries/bn_lib_compress", optional = true }
 bn_lib_data = { path = "../../libraries/bn_lib_data", optional = true }
 bn_lib_dispatch = { path = "../../libraries/bn_lib_dispatch", optional = true }
@@ -46,7 +43,6 @@ bn_lib_math = { path = "../../libraries/bn_lib_math", optional = true }
 bn_distribution = { path = "../../libraries/bn_distribution", optional = true }
 bn_lib_sqlite = { path = "../../libraries/bn_lib_sqlite", optional = true }
 bn_lib_ffi = { path = "../../libraries/bn_lib_ffi", optional = true }
-bn_lib_web = { path = "../../libraries/bn_lib_web", optional = true }
 bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
 bn_value = { path = "../bn_value" }

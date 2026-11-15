@@ -653,15 +653,3 @@ fn the_scan_reaches_library_sources() {
         "no literal of libraries/*/src was scanned"
     );
 }
-
-/// `CryptoFailure` reads every message and cause from `share/bn/catalog/crypto.txt`.
-#[test]
-fn crypto_failures_hold_no_text_literal() {
-    let found = production_literals();
-    let left: Vec<&String> = found
-        .keys()
-        .filter(|(path, _, _)| path == "libraries/bn_stdlib/src/crypto_error.rs")
-        .map(|(_, _, text)| text)
-        .collect();
-    assert!(left.is_empty(), "{left:#?}");
-}

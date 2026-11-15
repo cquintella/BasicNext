@@ -27,3 +27,8 @@ pub mod libraries;
 pub mod options;
 pub mod run;
 pub(crate) mod session_server;
+
+/// Interpreter version line for binaries assembled against this driver.
+pub const BNI_VERSION: &str = concat!("bni ", env!("CARGO_PKG_VERSION"));
+/// Interactive interpreter version line for binaries assembled against this driver.
+pub const BNR_VERSION: &str = concat!("bnr ", env!("CARGO_PKG_VERSION"));

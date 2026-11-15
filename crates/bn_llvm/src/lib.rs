@@ -56,76 +56,8 @@ impl CompiledPolicy {
     }
 }
 
-fn display_type(ty: &Type) -> String {
-    match ty {
-        Type::Named(name) | Type::TypeName(name) => name.clone(),
-        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
-            format!("MODULE#{}.{}", module.0, name)
-        }
-        Type::Boolean => "BOOLEAN".into(),
-        Type::Integer(kind) => bn_types::integer_type_name(*kind).into(),
-        Type::IntegerLiteral(_) => "INT32".into(),
-        Type::Float(FloatType::Float32) => "FLOAT32".into(),
-        Type::Float(FloatType::Float64) | Type::FloatLiteral => "FLOAT64".into(),
-        Type::String => "STRING".into(),
-        Type::Null => "NULL".into(),
-        Type::NotAvailable => "NA".into(),
-        Type::EndOfFile => "EOF".into(),
-        Type::HostArgs => bn_catalog::text("llvm", "msg.host_args").into(),
-        Type::HostEnv => bn_catalog::text("llvm", "msg.host_env").into(),
-        Type::Unknown => "UNKNOWN".into(),
-        Type::HostClock => "HOST.Clock".into(),
-        Type::HostRandom => "HOST.Random".into(),
-        Type::HostConsole => "HOST.Console".into(),
-        Type::HostFileSystem => "HOST.FileSystem".into(),
-        Type::HostNet => "HOST.Net".into(),
-        Type::Module(id) => format!("MODULE {}", id.0),
-        Type::Alternative(alternatives) => alternatives
-            .iter()
-            .map(display_type)
-            .collect::<Vec<_>>()
-            .join(" OR "),
-        Type::Function {
-            parameters,
-            return_type,
-        } => format!(
-            "FUNCTION({}) AS {}",
-            parameters
-                .iter()
-                .map(display_type)
-                .collect::<Vec<_>>()
-                .join(", "),
-            display_type(return_type)
-        ),
-        Type::Vector {
-            element,
-            dimensions,
-        } => format!(
-            "{}{}",
-            display_type(element),
-            dimensions
-                .iter()
-                .fold(String::new(), |mut name, dimension| {
-                    use std::fmt::Write as _;
-                    if *dimension == u64::MAX {
-                        name.push_str("[]");
-                    } else {
-                        let _ = write!(name, "[{dimension}]");
-                    }
-                    name
-                })
-        ),
-        Type::Pointer { element, length } => match length {
-            bn_types::PointerLength::One => format!("POINTER TO {}", display_type(element)),
-            bn_types::PointerLength::Fixed(length) => {
-                format!("POINTER TO {}[{length}]", display_type(element))
-            }
-            bn_types::PointerLength::Dynamic => format!("POINTER TO {}[]", display_type(element)),
-        },
-        other => format!("{other:?}").to_uppercase(),
-    }
-}
-
+mod display_type;
+use display_type::display_type;
 pub(crate) fn is_bndata_dataframe_type(module: &Module, ty: &Type) -> bool {
     matches!(
         ty,
@@ -235,6 +167,12 @@ impl EmissionState {
 /// executable entry point.
 pub fn lower_module(module: &Module) -> Result<String, String> {
     lower_module_for_target(module)
+}
+
+/// Whether the native emitter supports the descriptor's calling convention.
+#[must_use]
+pub fn native_binding_is_supported(binding: &bn_ir::binding::NativeBinding) -> bool {
+    native_call::lowering_supported(binding)
 }
 
 /// Lowers a module for the native LLVM target.
@@ -993,6 +931,8 @@ use runtime::{
     extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call, lower_bn_rt_call,
     take_continuation, value_reg,
 };
+#[path = "llvm/crypto_abi.rs"]
+mod crypto_abi;
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]

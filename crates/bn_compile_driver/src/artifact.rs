@@ -32,7 +32,6 @@ const STDLIB_ARCHIVE: &str = "bn_stdlib";
 
 fn uses_bn_stdlib(llvm: &str) -> bool {
     [
-        "@bn_rt_crypto_",
         "@bn_rt_sqlite_",
         "@bn_rt_ffi_",
         "@bn_rt_json_",
@@ -55,6 +54,7 @@ pub(crate) fn native_program_link_args_for_os(target_os: &str) -> &'static [&'st
             "-Wno-override-module",
             "-fms-runtime-lib=dll",
             "-llegacy_stdio_definitions",
+            "-Wl,/FORCE:MULTIPLE",
         ]
     } else {
         &[]
@@ -270,6 +270,23 @@ pub(crate) fn emit_build_output(
             .filter(|archive| archive.as_str() != STDLIB_ARCHIVE)
         {
             let path = match configured_library_archive(archive) {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message,
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+            };
+            static_libs.push(path.display().to_string());
+        }
+        if llvm.contains("@bn_rt_crypto_") {
+            let path = match configured_library_archive("bn_crypto") {
                 Ok(path) => path,
                 Err(message) => {
                     eprintln!(

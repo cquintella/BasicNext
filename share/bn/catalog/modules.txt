@@ -16,7 +16,6 @@ type.host_exec_result = HOST.Exec.Result
 type.host_net_addresses = HOST.Net.Addresses
 capability.num_procs = HOST.NumProcs
 module.crypto = BNCrypto
-module.log = BNLog
 module.abi_c = BNAbiC
 binding.abi_c = BNAbiC.binding
 op.library_call = library call

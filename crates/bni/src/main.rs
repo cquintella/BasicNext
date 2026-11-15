@@ -27,6 +27,7 @@ fn main() -> ExitCode {
         dap: bn_dap::run_stdio,
         // The core's `bni` brings no library beyond the driver's features.
         libraries: |_| {},
+        program_entry: |_| {},
     };
     bni(VERSION, std::env::args().skip(1).collect(), protocols)
 }

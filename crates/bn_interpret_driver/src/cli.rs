@@ -30,6 +30,7 @@ pub struct Protocols {
     pub lsp: fn() -> Result<(), String>,
     pub dap: fn() -> Result<(), String>,
     pub libraries: fn(&mut bn_interp::provider::Providers),
+    pub program_entry: fn(Option<&std::path::Path>),
 }
 
 /// The whole help, printed by `--help` and after an option error.
@@ -97,6 +98,7 @@ const STACK_MARGIN: usize = 8 * 1024 * 1024;
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
     crate::libraries::compose(protocols.libraries);
+    crate::libraries::configure_program_hook(protocols.program_entry);
     std::thread::Builder::new()
         .name("bni".into())
         .stack_size(COMMAND_STACK)

@@ -28,12 +28,11 @@ pub const STALE_MESSAGE: &str =
 /// With every one of these set to an existing file, the caller chose the
 /// prerequisites and no stamp is required (`scripts/test.sh` and the battery
 /// set them all).
-pub const OVERRIDES: [&str; 5] = [
+pub const OVERRIDES: [&str; 4] = [
     "BN_INTERPRETER",
     "BN_COMPILER",
     "BN_RT_LIB",
     "BN_STDLIB_LIB",
-    "BN_WEB_LIB",
 ];
 
 pub fn overrides_complete(lookup: impl Fn(&str) -> Option<OsString>) -> bool {
@@ -146,7 +145,6 @@ pub fn archive(workspace: &Path, library: &str) -> PathBuf {
     let override_name = match library {
         "bn_rt" => "BN_RT_LIB",
         "bn_stdlib" => "BN_STDLIB_LIB",
-        "bn_web" => "BN_WEB_LIB",
         _ => panic!("not a runtime archive: {library}"),
     };
     let file_name = if cfg!(windows) {

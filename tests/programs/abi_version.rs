@@ -26,6 +26,8 @@ fn program_with_abi(label: &str, abi: u32) -> TestDir {
             fs::copy(&path, library.join(name)).expect("copy a library module");
         }
     }
+    fs::write(library.join("BNWeb.bn"), "EXPORT CLASS Web\nEND CLASS\n")
+        .expect("write mock BNWeb.bn");
     fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
     fs::write(
         library.join("BNWeb.binding"),
@@ -56,10 +58,11 @@ fn stderr_of(directory: &TestDir, backend: &str) -> (i32, String) {
 
 #[test]
 fn bnlog_binding_states_abi_0() {
-    let text = fs::read_to_string("modules/bn/BNLog.binding").expect("read BNLog.binding");
+    let text = fs::read_to_string("libraries/bn_stdlib/fixtures/abi_c.binding")
+        .expect("read abi_c.binding");
     assert!(
         text.lines().any(|line| line == "abi\t0"),
-        "BNLog.binding has no abi 0 record"
+        "abi_c.binding has no abi 0 record"
     );
 }
 

@@ -582,25 +582,6 @@ mod tests {
         }
     }
 
-    /// Every record of the shipped `BNWeb` descriptor is a form this emitter
-    /// lowers: the refusal above never hides a member that runs today.
-    #[test]
-    fn native_lowering_admits_every_bnweb_record() {
-        let text = include_str!("../../../../modules/bn/BNWeb.binding");
-        let table = BindingTable::parse(text).expect("BNWeb descriptor");
-        let refused = table
-            .members
-            .iter()
-            .filter_map(|(member, binding)| match binding {
-                MemberBinding::Native(native) if !lowering_supported(native) => {
-                    Some(member.clone())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert!(refused.is_empty(), "{refused:?}");
-    }
-
     #[test]
     fn native_static_member_call_passes_only_its_parameters() {
         let binding = static_binding(vec![AbiType::String]);

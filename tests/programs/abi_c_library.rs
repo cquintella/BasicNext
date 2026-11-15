@@ -250,6 +250,15 @@ fn a_missing_descriptor_archive_reports_toolchain_unavailability() {
 #[test]
 fn an_unused_library_import_does_not_require_its_native_archive() {
     let directory = TestDir::new("unused-library-archive").expect("test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("library");
+    fs::write(library.join("BNWeb.bn"), "EXPORT CLASS Web\nEND CLASS\n")
+        .expect("write mock module");
+    fs::write(
+        library.join("BNWeb.binding"),
+        "binding\t1\narchive\tbn_web\n",
+    )
+    .expect("write mock binding");
     let source = directory.join("main.bn");
     fs::write(
         &source,
@@ -260,7 +269,7 @@ fn an_unused_library_import_does_not_require_its_native_archive() {
     let missing = directory.join("missing-web.lib");
     let result = run(
         bnc()
-            .env("BN_HOME", workspace_root())
+            .env("BN_HOME", directory.path())
             .env("BN_WEB_LIB", missing)
             .arg(&source)
             .arg("-o")

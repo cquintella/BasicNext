@@ -1,8 +1,12 @@
-// Local TCP/UDP client-server validation example for HOST.Net and BNLog.
+// Local TCP/UDP client-server validation example for HOST.Net and HOST.FileSystem.
 IMPORT HOST.Net AS Net
-IMPORT BNLog AS Log
 IMPORT HOST.FileSystem AS FS
 IMPORT BNMath AS M
+
+STRUCT LogRecord
+    service AS STRING
+    detail AS STRING
+END STRUCT
 
 FUNCTION Usage() AS VOID
     PRINT "Usage: bni run examples/socket.bn -- --tcp|--udp --server|--client [--ipv6] [--port n] [--log filename]"
@@ -29,18 +33,18 @@ FUNCTION PortNumber(text AS STRING) AS INTEGER
 END FUNCTION
 
 FUNCTION LogConnection(path AS STRING, protocol AS STRING, peer AS Net.Endpoint) AS INTEGER
-    LET logger AS Log.Logger OR Error = Log.Logger.New("socket", "JSON", path)
-    IF logger IS Error THEN
-        RETURN 1
-    END IF
-    // The protocol names the service; the peer address is the detail.
-    LET event AS Log.Event
+    LET event AS LogRecord
     event.service = protocol
     event.detail = peer.Address().ToString()
-    LET recorded AS VOID OR Error = logger.Info("connection accepted", event)
-    LET flushed AS VOID OR Error = logger.Flush(1000)
-    LET closed AS VOID OR Error = logger.Close(1000)
-    IF recorded IS Error OR flushed IS Error OR closed IS Error THEN
+    LET out AS FS.File OR Error = FS.Open(path, FS.APPEND)
+    IF out IS Error THEN
+        RETURN 1
+    END IF
+    LET line AS STRING = "{\"message\":\"connection accepted\",\"service\":\"" + event.service + "\",\"detail\":\"" + event.detail + "\"}"
+    LET written AS VOID OR Error = out.Write(line)
+    LET closed AS VOID OR Error = out.Close()
+    RELEASE out
+    IF written IS Error OR closed IS Error THEN
         RETURN 1
     END IF
     RETURN 0

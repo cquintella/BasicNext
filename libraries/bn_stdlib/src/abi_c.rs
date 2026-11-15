@@ -68,3 +68,9 @@ static PROBE: Entry = Entry::new(
 pub fn abi_c_thunk(symbol: &str) -> Option<&'static Entry> {
     (symbol == PROBE.symbol()).then_some(&PROBE)
 }
+
+/// The fields of a struct the probe descriptor names: none.
+#[must_use]
+pub fn abi_c_struct_layout(_name: &str) -> Option<&'static [bn_abi::thunk::FieldKind]> {
+    None
+}

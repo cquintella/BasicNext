@@ -1,12 +1,5 @@
 # bn_stdlib C exports outside the C ABI convention (tests/gates/binding_table.rs).
 # path<TAB>symbol<TAB>rule (parameter | result | out-parameter | template). The list only shrinks: a conforming export fails until its line is removed.
-libraries/bn_stdlib/src/crypto_asymmetric.rs	bn_rt_crypto_keypair_generate	parameter
-libraries/bn_stdlib/src/crypto_asymmetric.rs	bn_rt_crypto_keypair_generate_with	parameter
-libraries/bn_stdlib/src/crypto_csprng.rs	bn_rt_crypto_random_password	parameter
-libraries/bn_stdlib/src/crypto_hash.rs	bn_rt_crypto_hash_with	parameter
-libraries/bn_stdlib/src/crypto_hash.rs	bn_rt_crypto_hasher_new_with	parameter
-libraries/bn_stdlib/src/crypto_mac.rs	bn_rt_crypto_mac_stream_new_with	parameter
-libraries/bn_stdlib/src/crypto_mac.rs	bn_rt_crypto_mac_with	parameter
 libraries/bn_stdlib/src/dataframe_abi.rs	$name	template
 libraries/bn_stdlib/src/dataframe_abi.rs	$name	template
 libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_add_boolean	parameter

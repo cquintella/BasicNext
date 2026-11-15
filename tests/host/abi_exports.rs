@@ -102,6 +102,16 @@ fn reaching_words() -> BTreeSet<String> {
     files(Path::new("bin"), &["rs", "js", "mjs"], &mut sources);
     // The native web library calls the runtime it links with.
     files(Path::new("libraries/bn_web/src"), &["rs"], &mut sources);
+    files(
+        Path::new("../bnstandardlibs/libraries/bn_web/src"),
+        &["rs"],
+        &mut sources,
+    );
+    files(
+        Path::new("../bnstd/libraries/bn_web/src"),
+        &["rs"],
+        &mut sources,
+    );
     sources
         .iter()
         .flat_map(|path| {

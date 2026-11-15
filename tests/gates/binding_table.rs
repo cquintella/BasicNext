@@ -27,8 +27,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The library whose every export follows the convention.
-const CONFORMING: &str = "libraries/bn_web/src";
 /// The library whose exports outside the convention are listed.
 const LISTED: &str = "libraries/bn_stdlib/src";
 /// `path<TAB>symbol<TAB>rule` for each listed export.
@@ -464,18 +462,6 @@ fn binding_table_allow_list_reports_unlisted_and_stale_lines() {
     let (unlisted, stale) = difference(&found, &listed);
     assert_eq!(unlisted, vec!["a\ty\tresult".to_owned()]);
     assert_eq!(stale, vec!["a\tz\tresult".to_owned()]);
-}
-
-#[test]
-fn binding_table_bn_web_exports_follow_the_convention() {
-    let (found, scanned) = violations(CONFORMING);
-    assert!(scanned >= 100, "{CONFORMING}: only {scanned} exports found");
-    assert!(
-        found.is_empty(),
-        "{} exports outside the C ABI convention:\n{}",
-        found.len(),
-        found.join("\n")
-    );
 }
 
 #[test]

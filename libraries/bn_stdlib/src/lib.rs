@@ -31,21 +31,6 @@ pub mod compress_abi;
 pub mod counted;
 pub use counted::{Counted, Release};
 mod abi_c;
-pub mod crypto;
-pub mod crypto_abi;
-pub mod crypto_asymmetric;
-mod crypto_bytes;
-pub mod crypto_csprng;
-pub mod crypto_encoding;
-pub mod crypto_envelope;
-pub mod crypto_error;
-pub mod crypto_file;
-pub mod crypto_hash;
-pub mod crypto_mac;
-pub mod crypto_password;
-pub mod crypto_policy;
-pub mod crypto_secret_abi;
-pub mod crypto_sign;
 pub mod data_error;
 mod dataframe;
 mod dataframe_abi;
@@ -64,16 +49,9 @@ pub(crate) mod ffi_loader;
 mod ffi_tests;
 #[cfg(feature = "json")]
 pub(crate) mod json_abi;
-mod log_abi;
 
-pub use abi_c::{abi_c_binding_path, abi_c_binding_text, abi_c_library_name, abi_c_thunk};
-pub use log_abi::thunks::{
-    LogEvent, handle_result_thunk, library_thunk, log_apache_fields, log_event_fields,
-    string_result_thunk, struct_layout,
-};
-pub use log_abi::{
-    client_access, log_binding_path, log_binding_text, log_library_name, server_access,
-    shared_logger,
+pub use abi_c::{
+    abi_c_binding_path, abi_c_binding_text, abi_c_library_name, abi_c_struct_layout, abi_c_thunk,
 };
 mod math;
 mod math_abi;
@@ -84,9 +62,7 @@ pub(crate) mod sqlite_abi;
 pub(crate) mod sqlite_error;
 mod stats;
 
-pub use bn_core_log::{Level as LogLevel, Record as LogRecord};
 pub use compress_abi::*;
-pub use crypto_abi::*;
 pub use dataframe::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, add_dataframe_column,
@@ -99,7 +75,6 @@ pub use dataframe::{
 pub use dataframe_abi::*;
 pub use dispatch_abi::*;
 pub use dispatch_sync_abi::*;
-pub use log_abi::*;
 pub use math_abi::*;
 pub use stats::{Reduction, reduce};
 

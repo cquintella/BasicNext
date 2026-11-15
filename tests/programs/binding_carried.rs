@@ -54,6 +54,11 @@ fn program_with_library(label: &str) -> TestDir {
             fs::copy(&path, library.join(name)).expect("copy a library module");
         }
     }
+    fs::write(
+        library.join("BNWeb.bn"),
+        "EXPORT CLASS Response\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Status() AS INTEGER\n        RETURN 200\n    END FUNCTION\n    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error\n        RETURN\n    END FUNCTION\nEND CLASS\n",
+    )
+    .expect("write mock BNWeb.bn");
     fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
     directory
 }
@@ -231,12 +236,7 @@ fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
 #[test]
 fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
     let directory = program_with_library("binding-unlowered");
-    let shipped = fs::read_to_string("modules/bn/BNWeb.binding").expect("read the descriptor");
-    let planted = shipped.replace(
-        "\tbn_web_response_set_status\tself\ti64\tvoid|error",
-        "\tbn_web_response_set_status\tself\ti64\tendpoint|error",
-    );
-    assert_ne!(planted, shipped, "the SetStatus record was planted");
+    let planted = "binding\t1\narchive\tbn_web\nhandle\tResponse\tbn_rt_web_response_retain\tbn_rt_web_response_release\nnative\tResponse.CONSTRUCTOR\tbn_web_response_create\tstatic\t-\thandle\nnative\tResponse.SetStatus\tbn_web_response_set_status\tself\ti64\tendpoint|error\n";
     fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
     let entry = directory.join("main.bn");
     let artifact = directory.join("program");

@@ -31,14 +31,10 @@ fn migrated_execute_tests_match_the_ledger() {
 mod bn_data;
 #[path = "execute/bn_json.rs"]
 mod bn_json;
-#[path = "execute/bn_log.rs"]
-mod bn_log;
 #[path = "execute/bn_math.rs"]
 mod bn_math;
 #[path = "execute/bn_sqlite.rs"]
 mod bn_sqlite;
-#[path = "execute/bn_web.rs"]
-mod bn_web;
 #[path = "execute/host_dispatch.rs"]
 mod host_dispatch;
 #[path = "execute/host_env.rs"]

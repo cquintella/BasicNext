@@ -76,6 +76,9 @@ pub(crate) fn emit_preamble(
     if uses_bn_rt {
         write_declarations(text, runtime_abi::BN_RT_DECLARATIONS);
     }
+    if !module.bncrypto_providers.is_empty() {
+        write_declarations(text, crypto_abi::CRYPTO_DECLARATIONS);
+    }
     if functions
         .iter()
         .any(|(_, analysis)| analysis.uses_bn_rt_math)
