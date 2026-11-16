@@ -60,11 +60,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
         bn_lib_dispatch::NAME,
         std::sync::Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
     );
-    #[cfg(feature = "lib-sqlite")]
-    libraries.register(
-        bn_lib_sqlite::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_sqlite::SqliteProvider::default())),
-    );
     #[cfg(feature = "lib-ffi")]
     {
         let paths = ffi_paths.to_vec();

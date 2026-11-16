@@ -16,12 +16,11 @@ name = "bnr"
 path = "src/main.rs"
 
 [features]
-default = ["native-libraries", "lib-math", "lib-data", "lib-dispatch", "lib-sqlite", "lib-ffi"]
+default = ["native-libraries", "lib-math", "lib-data", "lib-dispatch", "lib-ffi"]
 native-libraries = ["bn_interpret_driver/native-libraries"]
 lib-math = ["bn_interpret_driver/lib-math"]
 lib-data = ["bn_interpret_driver/lib-data"]
 lib-dispatch = ["bn_interpret_driver/lib-dispatch"]
-lib-sqlite = ["bn_interpret_driver/lib-sqlite"]
 lib-ffi = ["bn_interpret_driver/lib-ffi"]
 
 [lints]

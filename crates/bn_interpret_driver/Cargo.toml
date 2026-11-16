@@ -13,7 +13,6 @@ native-libraries = ["dep:bn_distribution"]
 lib-math = ["dep:bn_lib_math"]
 lib-data = ["dep:bn_lib_data"]
 lib-dispatch = ["dep:bn_lib_dispatch"]
-lib-sqlite = ["dep:bn_lib_sqlite"]
 lib-ffi = ["dep:bn_lib_ffi"]
 
 [lints]
@@ -37,7 +36,6 @@ bn_lib_data = { path = "../../libraries/bn_lib_data", optional = true }
 bn_lib_dispatch = { path = "../../libraries/bn_lib_dispatch", optional = true }
 bn_lib_math = { path = "../../libraries/bn_lib_math", optional = true }
 bn_distribution = { path = "../../libraries/bn_distribution", optional = true }
-bn_lib_sqlite = { path = "../../libraries/bn_lib_sqlite", optional = true }
 bn_lib_ffi = { path = "../../libraries/bn_lib_ffi", optional = true }
 bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }

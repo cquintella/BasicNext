@@ -101,4 +101,3 @@ libraries/bn_stdlib/src/math_vector_abi.rs	bn_rt_math_vector_product	parameter
 libraries/bn_stdlib/src/math_vector_abi.rs	bn_rt_math_vector_quantile	parameter
 libraries/bn_stdlib/src/math_vector_abi.rs	bn_rt_math_vector_statistic	parameter
 libraries/bn_stdlib/src/math_vector_abi.rs	bn_rt_math_vector_sum	parameter
-libraries/bn_stdlib/src/sqlite_abi.rs	bn_rt_sqlite_query	out-parameter

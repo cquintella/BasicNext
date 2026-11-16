@@ -53,10 +53,6 @@ pub use abi_c::{
 mod math;
 mod math_abi;
 mod math_vector_abi;
-#[cfg(feature = "sqlite")]
-pub(crate) mod sqlite_abi;
-#[cfg(feature = "sqlite")]
-pub(crate) mod sqlite_error;
 mod stats;
 
 pub use dataframe::{

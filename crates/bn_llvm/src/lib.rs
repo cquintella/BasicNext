@@ -941,6 +941,8 @@ mod json_abi;
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]
 mod runtime_net;
+#[path = "llvm/sqlite_abi.rs"]
+mod sqlite_abi;
 use runtime_net::{is_net_cidr_type, lower_net_call};
 #[path = "llvm/runtime_process.rs"]
 mod runtime_process;

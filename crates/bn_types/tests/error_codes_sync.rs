@@ -20,7 +20,7 @@ use bn_types::error_codes::sqlite;
 
 #[test]
 fn sqlite_error_codes_match_module_exports() {
-    let module = include_str!("../../../modules/bn/BNSqlite.bn");
+    let module = include_str!("../../../../bnstandardlibs/modules/bn/BNSqlite.bn");
 
     // Every constant in ALL must appear as an EXPORT CONST in BNSqlite.bn
     for &(name, value) in sqlite::ALL {

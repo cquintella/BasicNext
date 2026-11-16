@@ -2359,31 +2359,6 @@ libraries/bn_lib_math/src/reduce.rs	prose	the input of BNMath.{name}
 libraries/bn_lib_math/src/reduce.rs	prose	the input of BNMath.{name}
 libraries/bn_lib_math/src/reduce.rs	prose	the input of BNMath.{name}
 libraries/bn_lib_math/src/reduce.rs	prose	the input of BNMath.{name}
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNData
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNData
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNData
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNSqlite
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNSqlite.Connection
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNSqlite.Connection
-libraries/bn_lib_sqlite/src/lib.rs	identifier	BNSqlite.Connection
-libraries/bn_lib_sqlite/src/lib.rs	prose	allocate_object returns object
-libraries/bn_lib_sqlite/src/lib.rs	prose	BNData provider is unavailable
-libraries/bn_lib_sqlite/src/lib.rs	prose	BNSqlite member
-libraries/bn_lib_sqlite/src/lib.rs	prose	closed handle
-libraries/bn_lib_sqlite/src/lib.rs	prose	Connection is already closed
-libraries/bn_lib_sqlite/src/lib.rs	prose	Connection is closed or invalid
-libraries/bn_lib_sqlite/src/lib.rs	prose	Database path contains interior NUL byte
-libraries/bn_lib_sqlite/src/lib.rs	prose	downcast error
-libraries/bn_lib_sqlite/src/lib.rs	prose	Failed to downcast BNData provider
-libraries/bn_lib_sqlite/src/lib.rs	prose	handle not found in connection table
-libraries/bn_lib_sqlite/src/lib.rs	prose	missing BNData provider
-libraries/bn_lib_sqlite/src/lib.rs	prose	non-object receiver
-libraries/bn_lib_sqlite/src/lib.rs	prose	non-object receiver
-libraries/bn_lib_sqlite/src/lib.rs	prose	non-STRING path
-libraries/bn_lib_sqlite/src/lib.rs	prose	non-STRING SQL query
-libraries/bn_lib_sqlite/src/lib.rs	prose	non-STRING SQL query
-libraries/bn_lib_sqlite/src/lib.rs	prose	SQL statement contains interior NUL byte
-libraries/bn_lib_sqlite/src/lib.rs	prose	SQL statement contains interior NUL byte
 libraries/bn_stdlib/src/data_error.rs	prose	AppendColumns requires frames with equal row counts
 libraries/bn_stdlib/src/data_error.rs	prose	AppendRows requires frames with identical column names and ordering
 libraries/bn_stdlib/src/data_error.rs	prose	AppendRows requires matching column types
@@ -2609,33 +2584,6 @@ libraries/bn_stdlib/src/math_abi.rs	prose	BNMath reduction received an empty vec
 libraries/bn_stdlib/src/math_vector_abi.rs	identifier	VECTOR_LENGTH_MISMATCH
 libraries/bn_stdlib/src/math.rs	identifier	NUMERIC_OVERFLOW
 libraries/bn_stdlib/src/math.rs	prose	BNMath.ABS overflowed
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Begin
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Close
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Commit
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Exec
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Exec
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Query
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Query
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Query
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Rollback
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Open
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Open
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.Open
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenExisting
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenExisting
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenExisting
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenReadOnly
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenReadOnly
-libraries/bn_stdlib/src/sqlite_abi.rs	identifier	BNSqlite.OpenReadOnly
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	invalid null or non-UTF8 path string
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	invalid null or non-UTF8 path string
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	invalid null or non-UTF8 path string
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	invalid null or non-UTF8 SQL string
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	invalid null or non-UTF8 SQL string
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	null out_frame pointer
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	null out_handle pointer
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	null out_handle pointer
-libraries/bn_stdlib/src/sqlite_abi.rs	prose	null out_handle pointer
 libraries/bn_stdlib/src/stats.rs	identifier	INDEX_OUT_OF_BOUNDS
 libraries/bn_stdlib/src/stats.rs	identifier	INDEX_OUT_OF_BOUNDS
 libraries/bn_stdlib/src/stats.rs	prose	BNMath reduction received an empty vector

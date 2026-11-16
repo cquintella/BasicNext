@@ -18,7 +18,7 @@ use super::file_abi::{read_handle, write_handle};
 use super::data_error::DataFailure;
 use crate::counted::{Counted, Release};
 
-pub(crate) type BNDataFrameHandle = u64;
+pub type BNDataFrameHandle = u64;
 pub(crate) type BNDataFrameStatus = u32;
 
 pub(crate) const BN_DATAFRAME_OK: BNDataFrameStatus = 0;
@@ -76,10 +76,7 @@ pub enum StoredValue {
 
 type Frame = DataFrameResource<StoredValue>;
 
-#[cfg(feature = "sqlite")]
-pub(crate) fn register_frame_columns(
-    columns: Vec<DataFrameColumn<StoredValue>>,
-) -> BNDataFrameHandle {
+pub fn register_frame_columns(columns: Vec<DataFrameColumn<StoredValue>>) -> BNDataFrameHandle {
     store_frame(DataFrameResource { columns })
 }
 

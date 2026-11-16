@@ -2,26 +2,14 @@
 // from a function keeps its count after the function's own binding ends.
 // Explicit RELEASE, then the end of the copy's binding, releases once.
 IMPORT BNData AS Data
-IMPORT BNSqlite AS Sqlite
 
 FUNCTION FreshData() AS Data.DataFrame
     LET df AS Data.DataFrame = NEW Data.DataFrame()
     RETURN df
 END FUNCTION
 
-FUNCTION FreshSqlite() AS Sqlite.Connection
-    LET conn AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
-    IF conn IS Error THEN
-        STOP 1
-    END IF
-    RETURN conn
-END FUNCTION
-
 FUNCTION Start() AS VOID
     LET df AS Data.DataFrame = FreshData()
     PRINT df.RowCount()
     RELEASE df
-    LET conn AS Sqlite.Connection = FreshSqlite()
-    PRINT conn.Changes()
-    RELEASE conn
 END FUNCTION

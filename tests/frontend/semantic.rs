@@ -924,27 +924,6 @@ fn bnsqlite_import_without_bndata_is_rejected_with_e0450() {
     assert_eq!(diagnostic.code, "E0450");
 }
 
-#[test]
-fn bnsqlite_companion_fixtures_validate_semantic_rules() {
-    let missing_graph = load(Path::new(
-        "tests/modules/bnsqlite-missing-companion/main.bn",
-    ))
-    .expect("load missing companion");
-    let err = analyze_modules(&missing_graph).expect_err("must fail E0450");
-    assert_eq!(err.diagnostic.code, "E0450");
-
-    let ok_graph =
-        load(Path::new("tests/modules/bnsqlite-companion/main.bn")).expect("load valid companion");
-    let analysis = analyze_modules_with_warnings(&ok_graph).expect("valid companion");
-    assert!(
-        !analysis
-            .warnings
-            .iter()
-            .any(|w| w.diagnostic.code == "UNUSED_IMPORT" && w.diagnostic.message.contains("Data")),
-        "BNData required by BNSqlite must not be reported as UNUSED_IMPORT"
-    );
-}
-
 /// Swift's ARC model (0.6.md, "Memory model (ARC)", "`RELEASE`"): a
 /// parameter is constant, and `RELEASE` takes a local binding or a parameter,
 /// never a field or a `STATIC`. Each fixture fails for that reason.

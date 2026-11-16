@@ -574,30 +574,13 @@ fn iss03_bnc_rejects_ffi_path_per_d4() {
 #[test]
 fn temporal_inversion_after_close_rejected_across_subsystems_in_bni_and_bnc() {
     let temp_dir = TestDir::new("bn-temporal-close").expect("create test dir");
-    let db_path = temp_dir
-        .join("test.db")
-        .to_string_lossy()
-        .replace('\\', "/");
     let txt_file = temp_dir.join("sample.txt");
     fs::write(&txt_file, "hello").expect("write sample.txt");
     let txt_path = txt_file.to_string_lossy().replace('\\', "/");
     let prog_src = format!(
         "\
 IMPORT HOST.FileSystem AS FS
-IMPORT BNSqlite AS Sqlite
-IMPORT BNData AS Data
 FUNCTION Start() AS VOID
-    LET conn AS Sqlite.Connection OR Error = Sqlite.Open(\"{db_path}\")
-    IF conn IS Error THEN
-        PRINT \"FAIL_OPEN\"
-        RETURN
-    END IF
-    LET c1 AS VOID OR Error = conn.Close()
-    LET qAfterClose AS Data.DataFrame OR Error = conn.Query(\"SELECT 1\")
-    IF qAfterClose IS Error THEN
-        PRINT \"SQLITE_CLOSED_OK\"
-    END IF
-
     LET f AS FS.File OR Error = FS.Open(\"{txt_path}\", FS.READ)
     IF f IS Error THEN
         PRINT \"FAIL_FS\"
@@ -635,5 +618,5 @@ END FUNCTION
     let bni_stdout = String::from_utf8_lossy(&bni_out.stdout);
     let bnc_stdout = String::from_utf8_lossy(&bnc_out.stdout);
     assert_eq!(bni_stdout, bnc_stdout);
-    assert!(bni_stdout.contains("SQLITE_CLOSED_OK"));
+    assert!(bni_stdout.contains("FS_CLOSED_OK"));
 }

@@ -31,7 +31,6 @@ const INTERPRETER_SIDE: &[&str] = &[
     "libraries/bn_lib_dispatch/src",
     "libraries/bn_lib_ffi/src",
     "libraries/bn_lib_math/src",
-    "libraries/bn_lib_sqlite/src",
 ];
 
 /// Native side: the runtime ABI, the LLVM backend and the compile driver.

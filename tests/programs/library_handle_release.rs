@@ -23,7 +23,7 @@ const PAYLOAD_BYTES: usize = 4096;
 const RESIDENT_CEILING_BYTES: i64 = 64 * 1024 * 1024;
 
 const KEPT_PROGRAM: &str = "tests/programs/library_handle_kept.bn";
-const KEPT_OUTPUT: &str = "0\n0\n";
+const KEPT_OUTPUT: &str = "0\n";
 
 #[test]
 fn library_handles_end_with_their_binding_on_both_backends() {
@@ -50,27 +50,15 @@ fn library_handles_end_with_their_binding_on_both_backends() {
 #[test]
 fn a_compiled_loop_of_library_handles_keeps_memory_flat() {
     let payload = "a".repeat(PAYLOAD_BYTES);
-    let cases = [
-        (
-            "data",
-            "IMPORT BNData AS Data\n",
-            "FUNCTION Once(text AS STRING) AS INTEGER\n    \
+    let cases = [(
+        "data",
+        "IMPORT BNData AS Data\n",
+        "FUNCTION Once(text AS STRING) AS INTEGER\n    \
              LET df AS Data.DataFrame = NEW Data.DataFrame()\n    \
              RETURN df.RowCount()\nEND FUNCTION\n",
-            0,
-            false,
-        ),
-        (
-            "sqlite",
-            "IMPORT BNData AS Data\nIMPORT BNSqlite AS Sqlite\n",
-            "FUNCTION Once(text AS STRING) AS INTEGER\n    \
-             LET conn AS Sqlite.Connection OR Error = Sqlite.Open(\":memory:\")\n    \
-             IF conn IS Error THEN\n        STOP 1\n    END IF\n    \
-             RETURN 1\nEND FUNCTION\n",
-            i64::from(SCOPES),
-            false,
-        ),
-    ];
+        0,
+        false,
+    )];
     for (name, imports, body, expected, uses_payload) in cases {
         let directory = TestDir::new(&format!("library-handle-{name}")).expect("directory");
         let source = directory.join("loop.bn");

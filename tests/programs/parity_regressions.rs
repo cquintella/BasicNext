@@ -473,26 +473,6 @@ fn temporal_builtins_match_on_both_backends() {
     }
 }
 
-/// SQLite 64-bit rowid/changes and empty blob/text with NULL match on both backends.
-#[test]
-fn sqlite_types_and_empty_blob_match_on_both_backends() {
-    let path = valid_fixture("sqlite-types-and-empty-blob.bn");
-    let expected = "CHANGES: 1\nLAST_ID: 3000000000\nROWS: 1\nBLOB_LEN: 0\nTXT_LEN: 0\nOPT_IS_NA: TRUE\nSQLITE_TYPES_OK\n";
-    let directory = TestDir::new("sqlite-types-and-empty-blob").expect("create directory");
-    let artifact = compile_native(&path, &directory);
-    for (backend, output) in [
-        ("bni", interpret(&path, None)),
-        ("native", execute_artifact(&artifact, &[], None)),
-    ] {
-        assert_success(&output, backend);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            expected,
-            "{backend}"
-        );
-    }
-}
-
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {
@@ -651,16 +631,6 @@ fn assert_same_output_in_fresh_directories(path: &Path, label: &str, expected: &
 fn the_end_of_an_async_task_closes_its_sockets() {
     let path = valid_fixture("dispatch-task-end-closes-socket.bn");
     assert_same_output_in_fresh_directories(&path, "task-end-socket", "port released\n");
-}
-
-/// A connection an `ASYNC` task keeps in a `STATIC` closes with the task's
-/// copy: its open transaction rolls back and the database
-/// is free. Both backends kept it open (`BUSY`), the connection table being
-/// process-wide.
-#[test]
-fn the_end_of_an_async_task_closes_its_connections() {
-    let path = valid_fixture("dispatch-task-end-closes-sqlite.bn");
-    assert_same_output_in_fresh_directories(&path, "task-end-sqlite", "database free\nrows: 1\n");
 }
 
 /// 200 tasks each keep an open file in a `STATIC` under a limit of 64

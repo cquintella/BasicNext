@@ -277,18 +277,6 @@ signatures! {
     RANDOM_NEXT = "bn_rt_random_next"() -> Double;
     RANDOM_SEED = "bn_rt_random_seed"(I64) -> I32;
     SETMODE = "_setmode"(I32, I32) -> I32;
-    SQLITE_BEGIN = "bn_rt_sqlite_begin"(I64) -> I32;
-    SQLITE_CHANGES = "bn_rt_sqlite_changes"(I64) -> I64;
-    SQLITE_CLOSE = "bn_rt_sqlite_close"(I64) -> I32;
-    SQLITE_COMMIT = "bn_rt_sqlite_commit"(I64) -> I32;
-    SQLITE_EXEC = "bn_rt_sqlite_exec"(I64, Ptr) -> I32;
-    SQLITE_LAST_INSERT_ROWID = "bn_rt_sqlite_last_insert_rowid"(I64) -> I64;
-    SQLITE_OPEN = "bn_rt_sqlite_open"(Ptr, Ptr) -> I32;
-    SQLITE_OPEN_EXISTING = "bn_rt_sqlite_open_existing"(Ptr, Ptr) -> I32;
-    SQLITE_OPEN_READ_ONLY = "bn_rt_sqlite_open_read_only"(Ptr, Ptr) -> I32;
-    SQLITE_QUERY = "bn_rt_sqlite_query"(I64, Ptr, Ptr) -> I32;
-    SQLITE_RETAIN = "bn_rt_sqlite_retain"(I64) -> I32;
-    SQLITE_ROLLBACK = "bn_rt_sqlite_rollback"(I64) -> I32;
     STACK_CHECK = "bn_rt_stack_check"(Ptr) -> I32;
     STR_ASC = "bn_rt_str_asc"(Ptr) -> I64;
     STR_CHAR_UTF8 = "bn_rt_str_char_utf8"(I64) -> I64;
@@ -375,10 +363,7 @@ declarations! {
     DATAFRAME_WRITE_CSV STACK_CHECK VECTOR_NEST CLOCK_NOW CLOCK_TIMER
     RANDOM_SEED RANDOM_NEXT CONSOLE_CLS CONSOLE_BEEP CONSOLE_PRINT_AT CONSOLE_NUM_COLS
     CONSOLE_NUM_ROWS STR_ASC STR_CONCAT STR_TO_LOWER STR_TO_UPPER PRINT_STR TEXT_INT TEXT_UINT TEXT_FLOAT
-    TEXT_FLOAT32
-    SQLITE_OPEN SQLITE_OPEN_READ_ONLY
-    SQLITE_OPEN_EXISTING SQLITE_CLOSE SQLITE_RETAIN SQLITE_EXEC SQLITE_QUERY SQLITE_BEGIN SQLITE_COMMIT
-    SQLITE_ROLLBACK SQLITE_CHANGES SQLITE_LAST_INSERT_ROWID STR_CHAR_UTF8
+    TEXT_FLOAT32 STR_CHAR_UTF8
     STR_RELEASE STR_RETAIN
     NET_ADDRESS_PARSE NET_ADDRESS_IS_IPV4 NET_ADDRESS_IS_IPV6 NET_ADDRESS_IS_LOOPBACK
     NET_ADDRESS_IS_PRIVATE NET_ADDRESS_IS_LINK_LOCAL NET_ADDRESS_IS_MULTICAST NET_CIDR_PARSE

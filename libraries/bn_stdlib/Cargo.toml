@@ -15,8 +15,7 @@ crate-type = ["rlib", "staticlib"]
 workspace = true
 
 [features]
-default = ["sqlite", "ffi"]
-sqlite = ["dep:bn_core_sqlite"]
+default = ["ffi"]
 ffi = ["dep:libffi", "dep:libloading"]
 
 [build-dependencies]
@@ -28,7 +27,6 @@ bn_catalog = { path = "../../crates/bn_catalog" }
 bn_core_copy = { path = "../../crates/bn_core_copy" }
 bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_core_math = { path = "../bn_core_math" }
-bn_core_sqlite = { path = "../bn_core_sqlite", optional = true }
 bn_core_text = { path = "../../crates/bn_core_text" }
 bn_limits = { path = "../../crates/bn_limits" }
 bn_rt = { path = "../../crates/bn_rt" }
