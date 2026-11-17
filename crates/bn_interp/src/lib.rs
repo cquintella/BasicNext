@@ -77,8 +77,9 @@ use render::render;
 use temporal_ops::{is_temporal_builtin, temporal_call};
 
 use bn_diag::Diagnostic;
+pub use bn_ir::Module;
 use bn_ir::{
-    Function, Instruction, Module, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
+    Function, Instruction, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
     validate_module,
 };
 use bn_runtime::{Handle, Heap};
