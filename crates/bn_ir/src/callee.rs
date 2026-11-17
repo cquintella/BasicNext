@@ -46,6 +46,8 @@ pub enum Callee {
     Library {
         module: ModuleId,
         member: String,
+        /// The member's static numeric index in the library's binding descriptor.
+        member_id: Option<u16>,
         /// How the library binds the member, from its descriptor;
         /// `None` for a library that ships no descriptor or a member it does
         /// not list.
@@ -161,14 +163,13 @@ fn resolve(module: &Module, functions: &HashMap<String, FunctionId>, name: &str)
         && let Ok(module_id) = module_id.parse::<u32>()
         && module.standard_library_of(ModuleId(module_id)).is_some()
     {
-        let binding = module
-            .library_bindings
-            .get(&ModuleId(module_id))
-            .and_then(|table| table.member(member))
-            .cloned();
+        let table = module.library_bindings.get(&ModuleId(module_id));
+        let binding = table.and_then(|table| table.member(member)).cloned();
+        let member_id = table.and_then(|table| table.member_id(member));
         return Callee::Library {
             module: ModuleId(module_id),
             member: member.to_owned(),
+            member_id,
             binding,
         };
     }
@@ -337,6 +338,7 @@ mod tests {
             Some(&Callee::Library {
                 module: ModuleId(3),
                 member: "MEAN".into(),
+                member_id: None,
                 binding: None,
             })
         );

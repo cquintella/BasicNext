@@ -38,11 +38,12 @@ fn library_call() -> &'static str {
 pub struct NativeProvider {
     library: String,
     members: HashMap<String, Member>,
+    thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
     fields: FieldLookup,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Member {
     entry: &'static Entry,
     handle_class: String,
@@ -85,20 +86,21 @@ impl NativeProvider {
         fields: FieldLookup,
     ) -> Result<Self, Diagnostic> {
         let mut members = HashMap::new();
+        let mut thunks_by_id = Vec::with_capacity(table.members.len());
         let mut hooks = HashMap::new();
         for (name, binding) in &table.members {
             let MemberBinding::Native(native) = binding else {
+                thunks_by_id.push(None);
                 continue;
             };
             let entry = ready(path, native, thunks, fields)?;
             let handle_class = class_of(library, name);
-            members.insert(
-                name.clone(),
-                Member {
-                    entry,
-                    handle_class,
-                },
-            );
+            let member = Member {
+                entry,
+                handle_class,
+            };
+            members.insert(name.clone(), member.clone());
+            thunks_by_id.push(Some(member));
         }
         for recorded in table.handles.values() {
             let retain = hook(path, &recorded.retain, thunks)?;
@@ -109,6 +111,7 @@ impl NativeProvider {
         Ok(Self {
             library: library.to_owned(),
             members,
+            thunks_by_id,
             hooks,
             fields,
         })
@@ -126,12 +129,35 @@ impl NativeProvider {
         member: &str,
         arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
-        let Some(ready) = self.members.get(member) else {
-            return Err(crate::runtime_error(
-                bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                member,
-                call_span(),
-            ));
+        self.invoke_indexed(host, None, member, arguments)
+    }
+
+    /// Directly calls the member by static index or fallback name.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic when the member or an argument cannot be marshalled.
+    pub fn invoke_indexed(
+        &self,
+        host: CallHost<'_>,
+        member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+    ) -> Result<Value, Diagnostic> {
+        let direct = member_id
+            .and_then(|id| self.thunks_by_id.get(id as usize))
+            .and_then(Option::as_ref);
+        let ready = if let Some(ready) = direct {
+            ready
+        } else {
+            let Some(ready) = self.members.get(member) else {
+                return Err(crate::runtime_error(
+                    bn_diag::DiagId::FUNCTION_NOT_FOUND,
+                    member,
+                    call_span(),
+                ));
+            };
+            ready
         };
         let marshalled = marshal(ready.entry, arguments, self.fields)?;
         let mut frame = LibraryCall::new(
@@ -167,6 +193,30 @@ impl Provider for NativeProvider {
             },
             member,
             &arguments,
+        )
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        _span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        self.invoke_indexed(
+            CallHost {
+                output: core.output(),
+                policy,
+                console,
+                filesystem,
+            },
+            member_id,
+            member,
+            arguments,
         )
     }
 

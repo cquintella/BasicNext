@@ -53,12 +53,17 @@ impl<'a> Executor<'a, '_> {
             // A standard module's members are supplied by its provider; the
             // data it declares (a STRUCT default, a STATIC initializer) is
             // lowered and resolves to a function instead.
-            Some(bn_ir::callee::Callee::Library { module, member, .. }) => {
+            Some(bn_ir::callee::Callee::Library {
+                module,
+                member,
+                member_id,
+                ..
+            }) => {
                 let program: &'a Module = self.module;
                 let Some(library) = program.standard_library_of(*module) else {
                     return Err(not_found());
                 };
-                return self.call_library(library, member, arguments, span);
+                return self.call_library_slice(library, *member_id, member, &arguments, span);
             }
             Some(bn_ir::callee::Callee::Super(id)) => id.index(),
             Some(bn_ir::callee::Callee::Function { id, method }) => {
@@ -96,11 +101,12 @@ impl<'a> Executor<'a, '_> {
         }
     }
 
-    pub(crate) fn call_library(
+    pub(crate) fn call_library_slice(
         &mut self,
         library: &str,
+        member_id: Option<u16>,
         member: &str,
-        arguments: Vec<Value>,
+        arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
         // Take the provider out so it can borrow the core mutably during the call.
@@ -111,9 +117,19 @@ impl<'a> Executor<'a, '_> {
                 span,
             ));
         };
-        let result = provider.call(self, member, arguments, span);
+        let result = provider.call_slice(self, member_id, member, arguments, span);
         self.libraries.insert(key, provider);
         result
+    }
+
+    pub(crate) fn call_library(
+        &mut self,
+        library: &str,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call_library_slice(library, None, member, arguments, span)
     }
 
     /// `HOST.<capability>.<member>` served by a registered HOST provider.
@@ -292,7 +308,7 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        self.call_library(library, member, arguments, span)
+        self.call_library(library, member, &arguments, span)
     }
 
     fn output(&mut self) -> &mut dyn std::io::Write {

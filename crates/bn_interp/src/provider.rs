@@ -148,6 +148,23 @@ pub trait Provider: Send {
         span: Span,
     ) -> Result<Value, Diagnostic>;
 
+    /// Direct slice-based invocation with optional numeric member index.
+    /// Default implementation allocates `arguments.to_vec()` and delegates to [`Self::call`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the runtime diagnostic the call produces.
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call(core, member, arguments.to_vec(), span)
+    }
+
     /// `NEW <Class>()` for a class this library owns (`Json`, `DataFrame`).
     /// `None` = not a provider-owned class; the core allocates an ordinary
     /// object.

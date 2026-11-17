@@ -108,6 +108,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
         module: library,
         member,
         binding,
+        ..
     } = library_callee(&module, ".Response.SetStatus")
     else {
         panic!("Response.SetStatus is a library member");

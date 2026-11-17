@@ -506,6 +506,24 @@ impl BindingTable {
         self.members.get(member)
     }
 
+    /// The zero-based static index of `member` in declaration/sorted order.
+    #[must_use]
+    pub fn member_id(&self, member: &str) -> Option<u16> {
+        self.members
+            .keys()
+            .position(|k| k == member)
+            .and_then(|idx| u16::try_from(idx).ok())
+    }
+
+    /// Looks up a member by its static index.
+    #[must_use]
+    pub fn member_by_id(&self, id: u16) -> Option<(&str, &MemberBinding)> {
+        self.members
+            .iter()
+            .nth(id as usize)
+            .map(|(name, binding)| (name.as_str(), binding))
+    }
+
     /// The handle hooks of `class`, if its objects are counted handles.
     #[must_use]
     pub fn handle(&self, class: &str) -> Option<&HandleBinding> {
