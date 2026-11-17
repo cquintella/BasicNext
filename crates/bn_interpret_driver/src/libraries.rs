@@ -50,11 +50,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
     );
     #[cfg(feature = "native-libraries")]
     bn_distribution::register(&mut libraries);
-    #[cfg(feature = "lib-data")]
-    libraries.register(
-        bn_lib_data::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_data::DataProvider::default())),
-    );
     #[cfg(feature = "lib-dispatch")]
     libraries.register(
         bn_lib_dispatch::NAME,

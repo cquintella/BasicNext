@@ -935,6 +935,8 @@ use runtime::{
 mod compress_abi;
 #[path = "llvm/crypto_abi.rs"]
 mod crypto_abi;
+#[path = "llvm/data_abi.rs"]
+mod data_abi;
 #[path = "llvm/json_abi.rs"]
 mod json_abi;
 #[path = "llvm/runtime_abi.rs"]

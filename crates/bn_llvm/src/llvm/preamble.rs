@@ -88,6 +88,9 @@ pub(crate) fn emit_preamble(
     if !module.bnsqlite_providers.is_empty() {
         write_declarations(text, sqlite_abi::SQLITE_DECLARATIONS);
     }
+    if !module.bndata_providers.is_empty() {
+        write_declarations(text, data_abi::DATA_DECLARATIONS);
+    }
     if functions
         .iter()
         .any(|(_, analysis)| analysis.uses_bn_rt_math)

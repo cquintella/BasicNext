@@ -1040,25 +1040,6 @@ fn dispatch_errors_match_across_backends() {
     native_matches_interpreter(path);
 }
 
-/// `BNData` failures carry the shared `bn_rt::data_error` report on both
-/// backends; bndata.md "Errors".
-#[test]
-fn data_errors_match_across_backends() {
-    let path = "tests/host/data_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNData.DataFrame.AddIntegerColumn\n\
-         TRUE BNData.DataFrame.SetLabel\n\
-         TRUE BNData.DataFrame.Mean\n\
-         TRUE BNData.DataFrame.GetString\n\
-         TRUE BNData.WriteCSV\n\
-         TRUE BNData.ReadCSV\n"
-    );
-    native_matches_interpreter(path);
-}
-
 /// A user class's `Wait` and `Async` are ordinary methods: only `BNDispatch`
 /// `Ticket.Wait` and `Queue.Async` follow the `AWAIT`/`ASYNC` rules (any
 /// member named `Wait` was taken for `AWAIT`).
@@ -1234,11 +1215,6 @@ fn build_lowers_host_clock_and_console_through_bn_rt() {
 #[test]
 fn build_invokes_object_destructor_before_delete() {
     native_matches_interpreter("tests/grammar/valid/build-destructor-delete.bn");
-}
-
-#[test]
-fn build_preserves_dataframe_error_values() {
-    native_matches_interpreter("tests/grammar/valid/build-dataframe-errors.bn");
 }
 
 #[test]
@@ -1453,11 +1429,6 @@ fn build_lowers_bnmath_scalars_matching_interpreter() {
 #[test]
 fn build_lowers_bnmath_float_vectors_matching_interpreter() {
     native_matches_interpreter("tests/grammar/valid/build-bnmath-float-vector.bn");
-}
-
-#[test]
-fn build_lowers_bndata_empty_frame_lifecycle_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bndata-import.bn");
 }
 
 #[test]
@@ -2080,45 +2051,6 @@ fn pattern_examples_that_needed_interface_dispatch_run() {
 fn region_round_trip_through_pointer_to_void() {
     let path = "tests/grammar/valid/region-void-roundtrip.bn";
     native_and_interpreter_print(path, "3\n3\n1.5\n2.5\n3.5\n0\n0\n");
-}
-
-/// `BNData` failure messages carry their facts on both backends, from typed
-/// `DataFailure` values: no text mapping, no facts
-/// refilled with zeros. Also the spec rules both backends now share:
-/// a duplicate or empty label is `INVALID_ARGUMENT`; a negative index or
-/// slice bound is reported as written; conversion follows `VAL`.
-#[test]
-fn data_failure_messages_carry_their_facts() {
-    native_and_interpreter_print(
-        "tests/host/data_messages.bn",
-        "duplicate column name \"x\"\n\
-         column length 3 does not match frame row count 2\n\
-         column \"nope\" not found\n\
-         column \"absent\" not found\n\
-         column index 5 out of range for frame with 1 columns\n\
-         row index 7 out of range for frame with 2 rows\n\
-         destination length 5 does not match column length 2\n\
-         row counts differ: left frame has 2, right frame has 3\n\
-         left key column \"nokey\" not found\n\
-         TRUE duplicate column name \"q\"\n\
-         TRUE a column label must not be empty\n\
-         FALSE\n\
-         TRUE row index -5 out of range for frame with 2 rows\n\
-         TRUE cannot use -3 as the slice bound\n\
-         FALSE 12 7 NA\n",
-    );
-}
-
-/// A `DataFrame` receiver still typed `DataFrame OR Error` (narrowed by an
-/// `IS Error` branch) reaches `Select` and `Slice` natively: one handle helper
-/// for every `BNData` operation (the native build emitted
-/// invalid LLVM before).
-#[test]
-fn bndata_operations_on_a_narrowed_receiver_build_natively() {
-    native_and_interpreter_print(
-        "tests/grammar/valid/bndata-csv.bn",
-        "2 2 age\nAna\n35 31.5\n31.5\n31.5 28.0 35.0\n2 2\n1 1\n",
-    );
 }
 
 /// A program in three files (`examples/two_files.bn` → `other.bn` →

@@ -45,52 +45,6 @@ fn assert_native_parity(path: &Path, input: Option<&[u8]>) {
 }
 
 #[test]
-fn csv_audit_cases_match_native_and_interpreter() {
-    let path = valid_fixture("build-csv-audit.bn");
-    let directory = TestDir::new("csv-audit").expect("create CSV directory");
-    let artifact = compile_native(&path, &directory);
-    let csv = directory.join("data.csv");
-    let cases: [(&str, &str, &[u8]); 7] = [
-        ("\"é,quoted\",\n", "no-header", "1 2\né,quoted\n".as_bytes()),
-        ("", "no-header", b"0 0\n"),
-        ("Column1,b\n", "header", b"0 2\n"),
-        ("a,b\n1\n", "header", b"csv-error\n"),
-        ("a,b\n1,2,3\n", "header", b"csv-error\n"),
-        ("a,a\n1,2\n", "header", b"csv-error\n"),
-        ("a\n\"unfinished", "header", b"csv-error\n"),
-    ];
-    for (content, mode, expected) in cases {
-        fs::write(&csv, content).expect("write CSV fixture");
-        let interpreted = execute(
-            bni().args(["run"]).arg(&path).arg("--").arg(&csv).arg(mode),
-            None,
-        );
-        let compiled = execute_artifact(
-            &artifact,
-            &[csv.to_str().expect("UTF-8 CSV path"), mode],
-            None,
-        );
-        assert_success(&interpreted, content);
-        assert_success(&compiled, content);
-        assert_eq!(interpreted.stdout, expected, "{content:?}");
-        assert_eq!(compiled.stdout, expected, "{content:?}");
-    }
-}
-
-#[test]
-fn slice_rejects_huge_counts_without_materializing_indices() {
-    let path = valid_fixture("build-slice-audit.bn");
-    let directory = TestDir::new("slice-audit").expect("create slice directory");
-    let artifact = compile_native(&path, &directory);
-    let interpreted = interpret(&path, None);
-    let compiled = execute_artifact(&artifact, &[], None);
-    for output in [&interpreted, &compiled] {
-        assert_success(output, "slice audit");
-        assert_eq!(output.stdout, b"TRUE\nTRUE\n20\n");
-    }
-}
-
-#[test]
 fn supported_constant_programs_match_interpreter() {
     for fixture in [
         "examples/hello.bn",

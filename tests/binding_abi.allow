@@ -1,33 +1,5 @@
 # bn_stdlib C exports outside the C ABI convention (tests/gates/binding_table.rs).
 # path<TAB>symbol<TAB>rule (parameter | result | out-parameter | template). The list only shrinks: a conforming export fails until its line is removed.
-libraries/bn_stdlib/src/dataframe_abi.rs	$name	template
-libraries/bn_stdlib/src/dataframe_abi.rs	$name	template
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_add_boolean	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_add_string	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_append_columns	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_append_rows	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_close	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_column_count	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_convert_float	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_convert_integer	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_copy_float	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_copy_integer	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_create	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_get_string	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_join	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_read_csv	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_reduce	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_retain	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_row_count	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_select	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_set_label	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_slice	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_transpose	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_write_csv	parameter
-libraries/bn_stdlib/src/dataframe_abi.rs	bn_rt_dataframe_zscore	parameter
-libraries/bn_stdlib/src/dataframe_na_abi.rs	bn_rt_dataframe_count_na	parameter
-libraries/bn_stdlib/src/dataframe_na_abi.rs	bn_rt_dataframe_drop_na	parameter
-libraries/bn_stdlib/src/dataframe_na_abi.rs	bn_rt_dataframe_fill_na	parameter
 libraries/bn_stdlib/src/dispatch_abi.rs	bn_rt_dispatch_await	parameter
 libraries/bn_stdlib/src/dispatch_abi.rs	bn_rt_dispatch_cancel	parameter
 libraries/bn_stdlib/src/dispatch_abi.rs	bn_rt_dispatch_queue_close	parameter
@@ -72,9 +44,6 @@ libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_int8	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint16	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint32	parameter
 libraries/bn_stdlib/src/ffi_abi.rs	bn_rt_ffi_set_uint8	parameter
-libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_add_integer_start	parameter
-libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_column_name_owned	parameter
-libraries/bn_stdlib/src/lib.rs	bn_rt_dataframe_set_integer_cell	parameter
 libraries/bn_stdlib/src/math_abi.rs	$export	parameter
 libraries/bn_stdlib/src/math_abi.rs	bn_rt_math_mean_i32	parameter
 libraries/bn_stdlib/src/math_abi.rs	bn_rt_math_median_i32	parameter

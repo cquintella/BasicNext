@@ -19,7 +19,6 @@ const SCAN_GROUPS: [&str; 2] = ["crates", "libraries"];
 const CEILINGS: &[(&str, usize)] = &[
     ("crates/bn_diag/src/lib.rs", 2200),
     ("crates/bn_ir/src/validate.rs", 1024),
-    ("libraries/bn_stdlib/src/dataframe_abi.rs", 1528),
     ("crates/bn_llvm/src/lib.rs", 1065),
     ("crates/bn_host_net/src/lib.rs", 1029),
 ];

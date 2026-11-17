@@ -43,39 +43,6 @@ signatures! {
     CONSOLE_NUM_COLS = "bn_rt_console_num_cols"() -> I32;
     CONSOLE_NUM_ROWS = "bn_rt_console_num_rows"() -> I32;
     CONSOLE_PRINT_AT = "bn_rt_console_print_at"(I32, I32, Ptr) -> I32;
-    DATAFRAME_ADD_BOOLEAN = "bn_rt_dataframe_add_boolean"(I64, Ptr, Ptr, I32) -> I32;
-    DATAFRAME_ADD_FLOAT = "bn_rt_dataframe_add_float"(I64, Ptr, Ptr, I32) -> I32;
-    DATAFRAME_ADD_INTEGER_START = "bn_rt_dataframe_add_integer_start"(I64, Ptr, I32) -> I32;
-    DATAFRAME_ADD_STRING = "bn_rt_dataframe_add_string"(I64, Ptr, Ptr, I32) -> I32;
-    DATAFRAME_APPEND_COLUMNS = "bn_rt_dataframe_append_columns"(I64, I64, Ptr) -> I32;
-    DATAFRAME_APPEND_ROWS = "bn_rt_dataframe_append_rows"(I64, I64, Ptr) -> I32;
-    DATAFRAME_CLOSE = "bn_rt_dataframe_close"(I64) -> I32;
-    DATAFRAME_COLUMN_COUNT = "bn_rt_dataframe_column_count"(I64, Ptr) -> I32;
-    DATAFRAME_COLUMN_NAME_OWNED = "bn_rt_dataframe_column_name_owned"(I64, I32) -> Ptr;
-    DATAFRAME_CONVERT_FLOAT = "bn_rt_dataframe_convert_float"(I64, Ptr) -> I32;
-    DATAFRAME_COUNT_NA = "bn_rt_dataframe_count_na"(I64, Ptr, Ptr) -> I32;
-    DATAFRAME_DROP_NA = "bn_rt_dataframe_drop_na"(I64, Ptr) -> I32;
-    DATAFRAME_FILL_NA = "bn_rt_dataframe_fill_na"(I64, Ptr, Double) -> I32;
-    DATAFRAME_CONVERT_INTEGER = "bn_rt_dataframe_convert_integer"(I64, Ptr) -> I32;
-    DATAFRAME_COPY_FLOAT = "bn_rt_dataframe_copy_float"(I64, Ptr, Ptr, I32) -> I32;
-    DATAFRAME_COPY_INTEGER = "bn_rt_dataframe_copy_integer"(I64, Ptr, Ptr, I32) -> I32;
-    DATAFRAME_CREATE = "bn_rt_dataframe_create"(Ptr, I32, Ptr) -> I32;
-    DATAFRAME_GET_BOOLEAN = "bn_rt_dataframe_get_boolean"(I64, I32, Ptr, Ptr, Ptr) -> I32;
-    DATAFRAME_GET_FLOAT = "bn_rt_dataframe_get_float"(I64, I32, Ptr, Ptr, Ptr) -> I32;
-    DATAFRAME_GET_INTEGER = "bn_rt_dataframe_get_integer"(I64, I32, Ptr, Ptr, Ptr) -> I32;
-    DATAFRAME_GET_STRING = "bn_rt_dataframe_get_string"(I64, I32, Ptr, Ptr, Ptr) -> I32;
-    DATAFRAME_JOIN = "bn_rt_dataframe_join"(I64, I64, Ptr, Ptr, I32, Ptr) -> I32;
-    DATAFRAME_READ_CSV = "bn_rt_dataframe_read_csv"(I64, I8, Ptr, Ptr) -> I32;
-    DATAFRAME_REDUCE = "bn_rt_dataframe_reduce"(I64, Ptr, I32, Ptr, Ptr) -> I32;
-    DATAFRAME_RETAIN = "bn_rt_dataframe_retain"(I64) -> I32;
-    DATAFRAME_ROW_COUNT = "bn_rt_dataframe_row_count"(I64, Ptr) -> I32;
-    DATAFRAME_SELECT = "bn_rt_dataframe_select"(I64, Ptr, I32, Ptr, I32, Ptr) -> I32;
-    DATAFRAME_SET_INTEGER_CELL = "bn_rt_dataframe_set_integer_cell"(I64, I32, I32, I64) -> I32;
-    DATAFRAME_SET_LABEL = "bn_rt_dataframe_set_label"(I64, Ptr, Ptr) -> I32;
-    DATAFRAME_SLICE = "bn_rt_dataframe_slice"(I64, I32, I32, I32, I32, Ptr) -> I32;
-    DATAFRAME_TRANSPOSE = "bn_rt_dataframe_transpose"(I64, Ptr) -> I32;
-    DATAFRAME_WRITE_CSV = "bn_rt_dataframe_write_csv"(I64, I64, I8, Ptr) -> I32;
-    DATAFRAME_ZSCORE = "bn_rt_dataframe_zscore"(I64, Ptr, Ptr) -> I32;
     DISPATCH_AWAIT = "bn_rt_dispatch_await"(I64, I64, Ptr, Ptr) -> I32;
     DISPATCH_BARRIER_CLOSE = "bn_rt_dispatch_barrier_close"(I64) -> I32;
     DISPATCH_BARRIER_CREATE = "bn_rt_dispatch_barrier_create"(I64, Ptr) -> I32;
@@ -348,19 +315,11 @@ declarations! {
     BN_RT_DECLARATIONS =
     POLICY_INIT POLICY_CHECK POLICY_FILESYSTEM_SANDBOXED POLICY_FILESYSTEM_ROOT ENV_GET ENV_HAS
     EXEC_RUN EXEC_RESULT_RETURN_CODE EXEC_RESULT_STDOUT EXEC_RESULT_STDERR EXEC_RESULT_CLOSE
-    EXEC_RESULT_RETAIN DATAFRAME_CREATE DATAFRAME_ROW_COUNT DATAFRAME_COLUMN_COUNT DATAFRAME_ADD_INTEGER_START
-    DATAFRAME_SET_INTEGER_CELL DATAFRAME_ADD_FLOAT DATAFRAME_ADD_BOOLEAN DATAFRAME_ADD_STRING
-    DATAFRAME_GET_INTEGER DATAFRAME_GET_FLOAT DATAFRAME_GET_BOOLEAN DATAFRAME_GET_STRING
-    DATAFRAME_SET_LABEL DATAFRAME_REDUCE DATAFRAME_ZSCORE DATAFRAME_COPY_INTEGER
-    DATAFRAME_COPY_FLOAT DATAFRAME_SELECT DATAFRAME_SLICE DATAFRAME_TRANSPOSE
-    DATAFRAME_APPEND_ROWS DATAFRAME_APPEND_COLUMNS DATAFRAME_JOIN DATAFRAME_CONVERT_INTEGER
-    DATAFRAME_CONVERT_FLOAT DATAFRAME_COUNT_NA DATAFRAME_DROP_NA DATAFRAME_FILL_NA
-    DATAFRAME_COLUMN_NAME_OWNED DATAFRAME_CLOSE DATAFRAME_RETAIN FILE_OPEN FILE_NEW
+    EXEC_RESULT_RETAIN FILE_OPEN FILE_NEW
     FILE_CLOSE FILE_RELEASE FILE_RETAIN FILE_READ_ALL FILE_READ_LINE FILE_WRITE FILE_WRITE_LINE
     FILE_READ_BYTES FILE_WRITE_BYTES FS_EXISTS FS_DELETE_FILE FS_GET_CURRENT_DIRECTORY
     FS_SET_CURRENT_DIRECTORY FS_CREATE_DIRECTORY FS_REMOVE_DIRECTORY FS_IS_DIRECTORY FS_OPEN_NEW
-    FS_COPY FS_MOVE DATAFRAME_READ_CSV
-    DATAFRAME_WRITE_CSV STACK_CHECK VECTOR_NEST CLOCK_NOW CLOCK_TIMER
+    FS_COPY FS_MOVE STACK_CHECK VECTOR_NEST CLOCK_NOW CLOCK_TIMER
     RANDOM_SEED RANDOM_NEXT CONSOLE_CLS CONSOLE_BEEP CONSOLE_PRINT_AT CONSOLE_NUM_COLS
     CONSOLE_NUM_ROWS STR_ASC STR_CONCAT STR_TO_LOWER STR_TO_UPPER PRINT_STR TEXT_INT TEXT_UINT TEXT_FLOAT
     TEXT_FLOAT32 STR_CHAR_UTF8

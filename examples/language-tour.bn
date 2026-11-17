@@ -9,7 +9,6 @@
 IMPORT HOST.Clock AS Clock
 IMPORT HOST.Console AS CON
 IMPORT HOST.Random AS Random
-IMPORT BNData AS Data
 IMPORT BNMath AS Math
 
 EXPORT STRUCT Point
@@ -128,7 +127,6 @@ FUNCTION Start() AS INTEGER
     LET opaqueCell AS POINTER TO VOID = typedCell
     LET restoredCell AS POINTER TO INTEGER = opaqueCell
     LET matrix AS INTEGER[2][2] = [[1, 2], [3, 4]]
-    LET frame AS Data.DataFrame = NEW Data.DataFrame()
     LET textLength AS INTEGER = LEN(text)
     LET textSize AS INTEGER = SIZEOF(text)
     LET countSize AS INTEGER = SIZEOF(count)
@@ -142,7 +140,6 @@ FUNCTION Start() AS INTEGER
     fixedMemory[1] = power
     restoredCell[0] = 42
     counter.Increment(1)
-    frame.AddIntegerColumn("Sample", samples)
 
     Random.Seed(1)
     LET randomValue AS FLOAT = Random.Random()
@@ -198,13 +195,12 @@ FUNCTION Start() AS INTEGER
     PRINT firstCharacter, firstCode, reconstructed
     PRINT parsed, sampleMean, sampleMedian, sampleMode, sampleRange, Math.MAX_INTEGER
     PRINT inheritedCounter.Value(), restoredCell[0], fixedLength, dynamicLength
-    PRINT randomValue, frame.RowCount(), frame.ColumnCount(), frame.ColumnName(0)
+    PRINT randomValue
 
     RELEASE fixedMemory
     RELEASE dynamicMemory
     RELEASE buffer
     RELEASE opaqueCell
-    RELEASE frame
     RELEASE inheritedCounter
     RELEASE counter
     IF count < 0 THEN

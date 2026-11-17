@@ -570,42 +570,6 @@
       "evidence": "fixture-exact"
     },
     {
-      "path": "tests/grammar/valid/bndata-import.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "stdout": "0 0\n",
-      "id": "cap.bndata-empty-frame-lifecycle",
-      "target": "llvm-native",
-      "op": "host.bndata.empty-frame-lifecycle",
-      "ir_instructions": [
-        "Allocate",
-        "Call",
-        "Constant",
-        "EndBinding",
-        "EnsureClass",
-        "Load",
-        "Print",
-        "Release",
-        "Store",
-        "Take"
-      ],
-      "type_constraints": [
-        "BNData.DataFrame"
-      ],
-      "conditions": [
-        "BNData import",
-        "empty frame",
-        "shared bn_rt handle ABI",
-        "constructor/count/delete lifecycle"
-      ],
-      "tests": [
-        "tests/grammar/valid/bndata-import.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
       "path": "tests/grammar/valid/multidimensional-vectors.bn",
       "support": "llvm-supported",
       "exit_code": 0,
@@ -1526,47 +1490,6 @@
       ],
       "tests": [
         "examples/bnmath_tour.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "examples/bndata_tour.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "id": "cap.bndata_tour",
-      "target": "llvm-native",
-      "op": "library.bndata.tour",
-      "ir_instructions": [
-        "Allocate",
-        "Binary",
-        "Call",
-        "Constant",
-        "Copy",
-        "EndBinding",
-        "EnsureClass",
-        "Index",
-        "Load",
-        "Member",
-        "Phi",
-        "Print",
-        "Release",
-        "Retain",
-        "Store",
-        "Take",
-        "Unary",
-        "Vector"
-      ],
-      "type_constraints": [
-        "BNData.DataFrame"
-      ],
-      "conditions": [
-        "bn_rt DataFrame ABI linked",
-        "native compile and execution verified"
-      ],
-      "tests": [
-        "examples/bndata_tour.bn"
       ],
       "reject_diag": null,
       "provider": "bn_rt",

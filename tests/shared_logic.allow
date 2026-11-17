@@ -1,6 +1,5 @@
 # Accepted duplications between the interpreter and native sides (tests/shared_logic.rs).
 # kind<TAB>key<TAB>reason. The list only shrinks: each entry leaves with the migration step it names.
-literal	BNData.DataFrame.{method}	BNData operation-name format in bn_lib_data and bn_rt; leaves with the DataFrame core
 literal	HOST.Net.Address.ToString	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core
 literal	HOST.Net.Addresses.Count	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core
 literal	HOST.Net.Endpoint.Address	Net operation name or message in bn_host_net and bn_llvm/bn_rt; leaves with the Net core

@@ -13,38 +13,148 @@
 //! The end of a task is the end of its copy's program: [`run`] drops the
 //! copy's tables when the task returns, and each resource ends as its type's
 //! `Drop` ends it — a file or socket closes, a connection closes (its open
-//! transaction rolls back), a document is freed. The tables live here, below
-//! `bn_rt` and the `bn_core_*` crates, so every one of them can keep its
-//! table in the copy.
+//! transaction rolls back), a document is freed. The tables live here,
+//! unified across static libraries via C ABI exports.
 
-use std::any::{Any, TypeId};
+#![allow(
+    unsafe_code,
+    clippy::allow_attributes_without_reason,
+    reason = "DEC-55: FFI runtime table unification"
+)]
+
+use std::any::TypeId;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::c_void;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-type Tables = HashMap<TypeId, Arc<dyn Any + Send + Sync>>;
+#[derive(Debug)]
+pub struct TableEntry {
+    pub ptr: *mut c_void,
+    pub clone: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    pub drop: unsafe extern "C" fn(*mut c_void),
+}
+
+impl Drop for TableEntry {
+    fn drop(&mut self) {
+        // SAFETY: Invokes the type-erased drop function supplied by the registering crate.
+        unsafe { (self.drop)(self.ptr) };
+    }
+}
+
+pub type CopyTables = HashMap<(u64, u64), TableEntry>;
 
 thread_local! {
-    /// The tables of the copy that runs on this thread, by table type.
-    static TABLES: RefCell<Tables> = RefCell::new(HashMap::new());
+    static COPY_TABLES: RefCell<CopyTables> = RefCell::new(HashMap::new());
+}
+
+/// Enters a fresh copy context.
+///
+/// # Safety
+///
+/// Must be paired with a subsequent call to [`bn_core_copy_leave`] on the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bn_core_copy_enter() -> *mut c_void {
+    let old = COPY_TABLES.take();
+    Box::into_raw(Box::new(old)).cast()
+}
+
+/// Leaves the copy context, restoring previous copy tables.
+///
+/// # Safety
+///
+/// `previous` must be a pointer returned by a preceding call to [`bn_core_copy_enter`] on the same thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bn_core_copy_leave(previous: *mut c_void) {
+    let old = if previous.is_null() {
+        HashMap::new()
+    } else {
+        // SAFETY: previous was returned by a preceding bn_core_copy_enter on the same thread.
+        unsafe { *Box::from_raw(previous.cast::<CopyTables>()) }
+    };
+    let finished = COPY_TABLES.replace(old);
+    drop(finished);
+}
+
+/// Retrieves or instantiates a thread-local copy table entry.
+///
+/// # Safety
+///
+/// The function pointers `create`, `clone`, and `drop` must be valid and conform to the
+/// memory layout of the table associated with the given type ID.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bn_core_copy_table(
+    type_id_low: u64,
+    type_id_high: u64,
+    create: unsafe extern "C" fn() -> *mut c_void,
+    clone: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    drop: unsafe extern "C" fn(*mut c_void),
+) -> *mut c_void {
+    let key = (type_id_low, type_id_high);
+    COPY_TABLES.with_borrow_mut(|tables| {
+        if let Some(entry) = tables.get(&key) {
+            // SAFETY: Invokes the type-erased clone function for the existing entry.
+            return unsafe { (entry.clone)(entry.ptr) };
+        }
+        // SAFETY: Invokes create to allocate a default instance of the table.
+        let raw = unsafe { create() };
+        // SAFETY: Invokes clone on the newly created instance.
+        let cloned = unsafe { clone(raw) };
+        tables.insert(
+            key,
+            TableEntry {
+                ptr: raw,
+                clone,
+                drop,
+            },
+        );
+        cloned
+    })
+}
+
+unsafe extern "C" fn create_table<T: Default + Send + Sync + 'static>() -> *mut c_void {
+    let arc = Arc::new(T::default());
+    Arc::into_raw(arc).cast_mut().cast()
+}
+
+unsafe extern "C" fn clone_table<T: Send + Sync + 'static>(ptr: *mut c_void) -> *mut c_void {
+    // SAFETY: ptr was created by create_table<T> or a previous clone_table<T>.
+    let arc = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) });
+    let cloned = Arc::clone(&arc);
+    Arc::into_raw(cloned).cast_mut().cast()
+}
+
+unsafe extern "C" fn drop_table<T: Send + Sync + 'static>(ptr: *mut c_void) {
+    // SAFETY: ptr was created by create_table<T> and is being dropped by TableEntry.
+    let arc = unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) };
+    drop(arc);
 }
 
 /// The table of type `T` of the copy that runs on this thread, created empty
 /// on first use. Each table is its own type, so two never share an entry.
 #[must_use]
 pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
-    let entry = TABLES.with_borrow_mut(|tables| {
-        Arc::clone(
-            tables
-                .entry(TypeId::of::<T>())
-                .or_insert_with(|| Arc::new(T::default())),
+    let mut hasher1 = DefaultHasher::new();
+    TypeId::of::<T>().hash(&mut hasher1);
+    let low = hasher1.finish();
+
+    let mut hasher2 = DefaultHasher::new();
+    std::any::type_name::<T>().hash(&mut hasher2);
+    let high = hasher2.finish();
+
+    // SAFETY: bn_core_copy_table calls create_table, clone_table, drop_table with matching types T.
+    let ptr = unsafe {
+        bn_core_copy_table(
+            low,
+            high,
+            create_table::<T>,
+            clone_table::<T>,
+            drop_table::<T>,
         )
-    });
-    match entry.downcast::<T>() {
-        Ok(table) => table,
-        // The entry was filed under `TypeId::of::<T>()` above.
-        Err(_) => unreachable!(),
-    }
+    };
+    // SAFETY: ptr was created by clone_table<T> which yields an Arc<T> with an incremented refcount.
+    unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) }
 }
 
 /// Runs `task` as the program of a fresh copy: it starts with no table, and
@@ -52,22 +162,21 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
 /// own copy comes back.
 pub fn run<R>(task: impl FnOnce() -> R) -> R {
     let _copy = FreshCopy {
-        outer: Some(TABLES.take()),
+        // SAFETY: bn_core_copy_enter captures outer copy tables and resets thread state.
+        outer: unsafe { bn_core_copy_enter() },
     };
     task()
 }
 
 /// Puts the outer copy back when the task's copy ends.
 struct FreshCopy {
-    outer: Option<Tables>,
+    outer: *mut c_void,
 }
 
 impl Drop for FreshCopy {
     fn drop(&mut self) {
-        let finished = TABLES.replace(self.outer.take().unwrap_or_default());
-        // Dropped after the outer copy is back: a resource whose `Drop` asks
-        // for a table finds the outer copy's, never a half-dropped one.
-        drop(finished);
+        // SAFETY: bn_core_copy_leave restores outer copy tables and drops the task tables.
+        unsafe { bn_core_copy_leave(self.outer) };
     }
 }
 

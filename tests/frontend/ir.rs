@@ -202,8 +202,22 @@ fn imported_class_constructor_uses_the_module_id() {
 
 #[test]
 fn bndata_provider_is_not_lowered_as_executable_bn() {
-    let graph =
-        load(std::path::Path::new("tests/grammar/valid/bndata-import.bn")).expect("load BNData");
+    let temp = super::support::TestDir::new("bndata-test").expect("create test dir");
+    let bn_dir = temp.path().join("modules/bn");
+    std::fs::create_dir_all(&bn_dir).expect("create modules/bn");
+    std::fs::write(
+        bn_dir.join("BNData.bn"),
+        "EXPORT CLASS DataFrame\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
+    )
+    .expect("write BNData.bn");
+    let entry = temp.path().join("main.bn");
+    std::fs::write(
+        &entry,
+        "IMPORT BNData AS Data\nFUNCTION Start() AS VOID\nLET frame AS Data.DataFrame = NEW Data.DataFrame()\nPRINT frame.RowCount(), frame.ColumnCount()\nRELEASE frame\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+
+    let graph = load(&entry).expect("load BNData");
     let provider = graph
         .modules
         .iter()

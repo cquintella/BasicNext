@@ -103,19 +103,6 @@ pub(crate) fn run_loaded_debug(
     Ok(())
 }
 
-pub(crate) struct InjectedDataProvider;
-pub(crate) static NEXT_PROVIDER: AtomicU64 = AtomicU64::new(0);
-
-impl bn_interpret_driver::environment::CsvProvider for InjectedDataProvider {
-    fn read_csv(
-        &self,
-        _text: &str,
-        _separator: char,
-    ) -> Result<Vec<Vec<String>>, bn_interpret_driver::environment::DataFailure> {
-        Ok(vec![vec![String::from("provided")]])
-    }
-}
-
 /// Serialize HOST.Exec acceptance tests: parallel rustc/spawn storms were
 /// falsely tripping the 60s Exec timeout under load.
 pub(crate) fn host_exec_test_lock() -> std::sync::MutexGuard<'static, ()> {

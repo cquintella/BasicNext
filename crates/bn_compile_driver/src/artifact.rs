@@ -33,7 +33,6 @@ const STDLIB_ARCHIVE: &str = "bn_stdlib";
 fn uses_bn_stdlib(llvm: &str) -> bool {
     [
         "@bn_rt_ffi_",
-        "@bn_rt_dataframe_",
         "@bn_rt_dispatch_",
         "@bn_rt_math_",
         "@bn_web_",
@@ -336,6 +335,23 @@ pub(crate) fn emit_build_output(
         }
         if llvm.contains("@bn_rt_sqlite_") {
             let path = match configured_library_archive("bn_sqlite") {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message,
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+            };
+            static_libs.push(path.display().to_string());
+        }
+        if llvm.contains("@bn_rt_dataframe_") {
+            let path = match configured_library_archive("bn_data") {
                 Ok(path) => path,
                 Err(message) => {
                     eprintln!(
