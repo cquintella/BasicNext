@@ -214,6 +214,7 @@ pub(crate) fn struct_arguments_supported(
 /// The fields of the `STRUCT` `value`, in declaration order, as the C ABI
 /// takes them: a `STRING` as `ptr`, an integer widened to `i64`.
 /// [`struct_arguments_supported`] admitted the type before lowering.
+#[allow(dead_code)]
 fn struct_fields(
     text: &mut crate::ir::LlvmModule,
     dest: u32,
@@ -249,6 +250,13 @@ fn struct_fields(
             text.assign(&loaded, I::load(field_ty.clone(), O::reg(pointer)));
             if field_ty == T::I64 {
                 fields.push((T::I64, O::reg(loaded)));
+            } else if field_ty == T::Ptr {
+                let wide = format!("nbfieldwide{dest}_{parameter}_{index}");
+                text.assign(
+                    &wide,
+                    I::cast(CastOp::PtrToInt, T::Ptr, O::reg(loaded), T::I64),
+                );
+                fields.push((T::I64, O::reg(wide)));
             } else {
                 let wide = format!("nbfieldwide{dest}_{parameter}_{index}");
                 let extend = if crate::helpers::is_unsigned(&field.ty) {
@@ -346,8 +354,7 @@ pub(crate) fn lower_native_call(
                 call_args.push((T::I32, pfx));
             }
             AbiType::Struct => {
-                let fields = struct_fields(text, dest, p_idx, val_id, analysis);
-                call_args.extend(fields);
+                call_args.push((T::Ptr, O::reg(format!("v{}", val_id.0))));
             }
         }
     }

@@ -38,7 +38,9 @@ pub(crate) fn extract_handle(
 ) -> O {
     let reg_name = format!("nbh{dest}_{tag}");
     let own = O::reg(format!("v{}", val_id.0));
-    let inst = if matches!(analysis.values.get(&val_id), Some(Type::Alternative(_))) {
+    let inst = if matches!(analysis.values.get(&val_id), Some(Type::Alternative(_)))
+        || analysis.values.get(&val_id).and_then(llvm_type) == Some(handle_result_ty())
+    {
         I::extract(handle_result_ty(), own, 2)
     } else if analysis.values.get(&val_id).and_then(llvm_type) == Some(T::I64) {
         return own;
