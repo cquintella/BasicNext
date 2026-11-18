@@ -232,14 +232,21 @@ fn bndata_provider_is_not_lowered_as_executable_bn() {
     let module = lower_graph(&graph, &models).expect("lower BNData user program");
     assert!(
         module
-            .bndata_providers
-            .contains(&ModuleId::from(provider.id))
+            .library_bindings
+            .contains_key(&ModuleId::from(provider.id))
     );
-    assert!(
-        !module
-            .functions
-            .iter()
-            .any(|function| function.name.starts_with(&format!("#{}.", provider.id.0)))
+    let lowered: Vec<&str> = module
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .filter(|name| name.starts_with(&format!("#{}.", provider.id.0)))
+        .collect();
+    // A library module lowers its data (the instance-field initializer) and
+    // its `body` members only; this descriptor lists no `body` member.
+    assert_eq!(
+        lowered,
+        [format!("#{}.DataFrame.$fields", provider.id.0).as_str()],
+        "only the field initializer of a library class is lowered as BN"
     );
 }
 
