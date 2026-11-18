@@ -11,9 +11,10 @@
 use super::host_results::{emit_handle_result, emit_status_result, emit_void_result};
 use super::*;
 use crate::ir::{
-    CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
+    BinaryOp, CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
     LlvmType as T,
 };
+use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
     assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
@@ -26,13 +27,21 @@ use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConv
 /// or the library ships no native binding for it.
 #[must_use]
 pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a NativeBinding> {
-    let rest = name.strip_prefix('#')?;
-    let (module_id, member) = rest.split_once('.')?;
-    let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
-    module.standard_library_of(module_id)?;
-    match module.library_bindings.get(&module_id)?.member(member)? {
-        MemberBinding::Native(binding) => Some(binding),
-        MemberBinding::Body => None,
+    if let Some(rest) = name.strip_prefix('#') {
+        let (module_id, member) = rest.split_once('.')?;
+        let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
+        module.standard_library_of(module_id)?;
+        match module.library_bindings.get(&module_id)?.member(member)? {
+            MemberBinding::Native(binding) => Some(binding),
+            MemberBinding::Body => None,
+        }
+    } else {
+        for table in module.library_bindings.values() {
+            if let Some(MemberBinding::Native(binding)) = table.member(name) {
+                return Some(binding);
+            }
+        }
+        None
     }
 }
 
@@ -84,6 +93,7 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
                 | AbiType::Endpoint
                 | AbiType::Cidr
                 | AbiType::Struct
+                | AbiType::Vector
         )
     });
     let result = match binding.result {
@@ -101,7 +111,9 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
                 | AbiType::Bytes
                 | AbiType::Struct
         ),
-        ResultConvention::ValueOrError(value) => matches!(
+        ResultConvention::ValueOrError(value)
+        | ResultConvention::ValueOrNa(value)
+        | ResultConvention::ValueOrNaOrError(value) => matches!(
             value,
             AbiType::Int32
                 | AbiType::Int64
@@ -120,7 +132,10 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
 fn return_type(binding: &NativeBinding) -> T {
     match binding.result {
         ResultConvention::Void => T::Void,
-        ResultConvention::VoidOrError | ResultConvention::ValueOrError(_) => T::I32,
+        ResultConvention::VoidOrError
+        | ResultConvention::ValueOrError(_)
+        | ResultConvention::ValueOrNa(_)
+        | ResultConvention::ValueOrNaOrError(_) => T::I32,
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 | AbiType::Boolean => T::I32,
             AbiType::Int64 | AbiType::Handle => T::I64,
@@ -129,7 +144,8 @@ fn return_type(binding: &NativeBinding) -> T {
             | AbiType::Address
             | AbiType::Callback
             | AbiType::Bytes
-            | AbiType::Struct => T::Ptr,
+            | AbiType::Struct
+            | AbiType::Vector => T::Ptr,
             AbiType::Endpoint | AbiType::Cidr => T::struct_of([T::Ptr, T::I32]),
         },
     }
@@ -182,7 +198,13 @@ fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
 
 fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> ExternalSignature {
     let mut params: Vec<T> = call_args.iter().map(|(ty, _)| ty.clone()).collect();
-    if matches!(binding.result, ResultConvention::ValueOrError(_)) {
+    if matches!(
+        binding.result,
+        ResultConvention::ValueOrError(_) | ResultConvention::ValueOrNa(_)
+    ) {
+        params.push(T::Ptr);
+    } else if matches!(binding.result, ResultConvention::ValueOrNaOrError(_)) {
+        params.push(T::Ptr);
         params.push(T::Ptr);
     }
     ExternalSignature {
@@ -379,6 +401,23 @@ pub(crate) fn lower_native_call(
                 let fields = struct_fields(text, dest, p_idx, val_id, analysis);
                 call_args.extend(fields);
             }
+            AbiType::Vector => {
+                let reg = O::reg(format!("v{}", val_id.0));
+                let ptr_reg = format!("nbvptr{dest}_{p_idx}");
+                let len_reg = format!("nbvlen{dest}_{p_idx}");
+                text.assign(&ptr_reg, I::extract(vector_ty(), reg.clone(), 0));
+                text.assign(&len_reg, I::extract(vector_ty(), reg, 1));
+                let elem_code = match analysis.values.get(&val_id) {
+                    Some(Type::Vector { element, .. } | Type::Pointer { element, .. }) => {
+                        bn_types::numeric_abi::NumericElement::of(element)
+                            .map_or(0, bn_types::numeric_abi::NumericElement::code)
+                    }
+                    _ => 0,
+                };
+                call_args.push((T::Ptr, O::reg(ptr_reg)));
+                call_args.push((T::I32, O::reg(len_reg)));
+                call_args.push((T::I32, O::int(i64::from(elem_code))));
+            }
         }
     }
     text.declare_external(external_signature(binding, &call_args));
@@ -431,7 +470,8 @@ pub(crate) fn lower_native_call(
             | AbiType::Address
             | AbiType::Callback
             | AbiType::Bytes
-            | AbiType::Struct => {
+            | AbiType::Struct
+            | AbiType::Vector => {
                 text.assign(
                     format!("v{dest}"),
                     I::call(T::Ptr, &binding.symbol, call_args),
@@ -461,7 +501,8 @@ pub(crate) fn lower_native_call(
                 | AbiType::Address
                 | AbiType::Callback
                 | AbiType::Bytes
-                | AbiType::Struct => (T::Ptr, O::null()),
+                | AbiType::Struct
+                | AbiType::Vector => (T::Ptr, O::null()),
                 AbiType::Endpoint | AbiType::Cidr => (T::I64, O::int(0)),
             };
             let slot = format!("nbout{dest}");
@@ -556,6 +597,262 @@ pub(crate) fn lower_native_call(
                     );
                 }
             }
+        }
+        ResultConvention::ValueOrNa(ty) => {
+            let (slot_ty, init_op, val_bn_ty) = match ty {
+                AbiType::Float64 => (T::Double, O::float(0.0), Type::Float(FloatType::Float64)),
+                AbiType::Int64 | AbiType::Handle => {
+                    (T::I64, O::int(0), Type::Integer(IntegerType::Int64))
+                }
+                AbiType::Int32 => (T::I32, O::int(0), Type::Integer(IntegerType::Int32)),
+                AbiType::Boolean => (T::I32, O::int(0), Type::Boolean),
+                _ => (T::Ptr, O::null(), Type::String),
+            };
+            let slot = format!("nbout{dest}");
+            text.entry_alloca(&slot, slot_ty.clone());
+            text.emit(I::store(slot_ty.clone(), init_op, O::reg(&slot)));
+            call_args.push((T::Ptr, O::reg(&slot)));
+            let rc_reg = format!("nbrc{dest}");
+            text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            if takes_context {
+                emit_adopt_report(text, dest);
+            }
+            let val_reg = format!("nbval{dest}");
+            text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
+            let pay_reg = format!("nbpay{dest}");
+            let pay_op = match ty {
+                AbiType::Float64 => {
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::BitCast, T::Double, O::reg(&val_reg), T::I64),
+                    );
+                    O::reg(&pay_reg)
+                }
+                AbiType::Int32 | AbiType::Boolean => {
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::SExt, T::I32, O::reg(&val_reg), T::I64),
+                    );
+                    O::reg(&pay_reg)
+                }
+                AbiType::Int64 | AbiType::Handle => O::reg(&val_reg),
+                _ => {
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::PtrToInt, T::Ptr, O::reg(&val_reg), T::I64),
+                    );
+                    O::reg(&pay_reg)
+                }
+            };
+            let is_na = format!("nbna{dest}");
+            text.assign(
+                &is_na,
+                I::icmp(ICmpCond::Ne, T::I32, O::reg(&rc_reg), O::int(0)),
+            );
+            let ok_code = i64::from(bn_types::alternatives::member_code(&val_bn_ty).unwrap_or(0));
+            let na_code =
+                i64::from(bn_types::alternatives::member_code(&Type::NotAvailable).unwrap_or(0));
+            let tag_reg = format!("nbtag{dest}");
+            text.assign(
+                &tag_reg,
+                I::select(O::reg(&is_na), T::I32, O::int(na_code), O::int(ok_code)),
+            );
+            let final_pay = format!("nbfpay{dest}");
+            text.assign(
+                &final_pay,
+                I::select(O::reg(&is_na), T::I64, O::int(0), pay_op),
+            );
+            let layout = crate::general_alternative::layout();
+            let s0 = format!("nbs0_{dest}");
+            let s1 = format!("nbs1_{dest}");
+            text.assign(
+                &s0,
+                I::insert(layout.clone(), O::undef(), T::I32, O::reg(&tag_reg), 0),
+            );
+            text.assign(
+                &s1,
+                I::insert(layout.clone(), O::reg(&s0), T::Ptr, O::null(), 1),
+            );
+            text.assign(
+                format!("v{dest}"),
+                I::insert(layout, O::reg(&s1), T::I64, O::reg(&final_pay), 2),
+            );
+        }
+        ResultConvention::ValueOrNaOrError(ty) => {
+            let (slot_ty, init_op) = match ty {
+                AbiType::Int32 | AbiType::Boolean => (T::I32, O::int(0)),
+                AbiType::Int64 | AbiType::Handle => (T::I64, O::int(0)),
+                AbiType::Float64 => (T::Double, O::float(0.0)),
+                _ => (T::Ptr, O::null()),
+            };
+            let slot = format!("nbout{dest}");
+            text.entry_alloca(&slot, slot_ty.clone());
+            text.emit(I::store(slot_ty.clone(), init_op, O::reg(&slot)));
+
+            let na_slot = format!("nbna_out{dest}");
+            text.entry_alloca(&na_slot, T::I8);
+            text.emit(I::store(T::I8, O::int(0), O::reg(&na_slot)));
+
+            call_args.push((T::Ptr, O::reg(&slot)));
+            call_args.push((T::Ptr, O::reg(&na_slot)));
+
+            let rc_reg = format!("nbrc{dest}");
+            text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            if takes_context {
+                emit_adopt_report(text, dest);
+            }
+
+            let val_reg = format!("nbval{dest}");
+            text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
+
+            let raw_na_reg = format!("nbrawna{dest}");
+            text.assign(&raw_na_reg, I::load(T::I8, O::reg(&na_slot)));
+
+            let is_err_reg = format!("nberr{dest}");
+            text.assign(
+                &is_err_reg,
+                I::icmp(ICmpCond::Ne, T::I32, O::reg(&rc_reg), O::int(0)),
+            );
+
+            let err_int_reg = format!("nberrint{dest}");
+            text.assign(
+                &err_int_reg,
+                I::cast(CastOp::ZExt, T::I1, O::reg(&is_err_reg), T::I32),
+            );
+
+            let err_msg_reg = format!("nberrmsg{dest}");
+            text.assign(
+                &err_msg_reg,
+                I::call(
+                    T::Ptr,
+                    "bn_rt_error_take",
+                    vec![(T::I32, O::reg(&err_int_reg)), (T::Ptr, O::null())],
+                ),
+            );
+
+            let err_code_reg = format!("nberrcode{dest}");
+            text.assign(
+                &err_code_reg,
+                I::call(
+                    T::I64,
+                    "bn_rt_error_code",
+                    vec![(T::Ptr, O::reg(&err_msg_reg))],
+                ),
+            );
+
+            let is_na_raw = format!("nbnaraw{dest}");
+            text.assign(
+                &is_na_raw,
+                I::icmp(ICmpCond::Ne, T::I8, O::reg(&raw_na_reg), O::int(0)),
+            );
+
+            let not_err_reg = format!("nbnoterr{dest}");
+            text.assign(
+                &not_err_reg,
+                I::binary(BinaryOp::Xor, T::I1, O::reg(&is_err_reg), O::bool(true)),
+            );
+
+            let is_na_reg = format!("nbna{dest}");
+            text.assign(
+                &is_na_reg,
+                I::binary(
+                    BinaryOp::And,
+                    T::I1,
+                    O::reg(&is_na_raw),
+                    O::reg(&not_err_reg),
+                ),
+            );
+
+            let (val_ptr_op, val_pay_op) = match ty {
+                AbiType::String | AbiType::Address => (O::reg(&val_reg), O::int(0)),
+                AbiType::Float64 => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::BitCast, T::Double, O::reg(&val_reg), T::I64),
+                    );
+                    (O::null(), O::reg(pay_reg))
+                }
+                AbiType::Int32 => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::SExt, T::I32, O::reg(&val_reg), T::I64),
+                    );
+                    (O::null(), O::reg(pay_reg))
+                }
+                AbiType::Boolean => {
+                    let pay_reg = format!("nbpay{dest}");
+                    text.assign(
+                        &pay_reg,
+                        I::cast(CastOp::ZExt, T::I32, O::reg(&val_reg), T::I64),
+                    );
+                    (O::null(), O::reg(pay_reg))
+                }
+                AbiType::Int64 | AbiType::Handle => (O::null(), O::reg(&val_reg)),
+                _ => (O::null(), O::int(0)),
+            };
+
+            let na_or_val_ptr = format!("nbnavptr{dest}");
+            text.assign(
+                &na_or_val_ptr,
+                I::select(
+                    O::reg(&is_na_reg),
+                    T::Ptr,
+                    crate::layout::string_payload(".bn_na"),
+                    val_ptr_op,
+                ),
+            );
+
+            let final_ptr = format!("nbfptr{dest}");
+            text.assign(
+                &final_ptr,
+                I::select(
+                    O::reg(&is_err_reg),
+                    T::Ptr,
+                    O::reg(&err_msg_reg),
+                    O::reg(&na_or_val_ptr),
+                ),
+            );
+
+            let na_or_val_pay = format!("nbnavpay{dest}");
+            text.assign(
+                &na_or_val_pay,
+                I::select(O::reg(&is_na_reg), T::I64, O::int(0), val_pay_op),
+            );
+
+            let final_pay = format!("nbfpay{dest}");
+            text.assign(
+                &final_pay,
+                I::select(
+                    O::reg(&is_err_reg),
+                    T::I64,
+                    O::reg(&err_code_reg),
+                    O::reg(&na_or_val_pay),
+                ),
+            );
+
+            let status_ty = T::struct_of([T::I1, T::Ptr, T::I64]);
+            let s0 = format!("nbs0_{dest}");
+            let s1 = format!("nbs1_{dest}");
+            text.assign(
+                &s0,
+                I::insert(status_ty.clone(), O::undef(), T::I1, O::reg(&is_err_reg), 0),
+            );
+            text.assign(
+                &s1,
+                I::insert(
+                    status_ty.clone(),
+                    O::reg(&s0),
+                    T::Ptr,
+                    O::reg(&final_ptr),
+                    1,
+                ),
+            );
+            text.assign(
+                format!("v{dest}"),
+                I::insert(status_ty, O::reg(&s1), T::I64, O::reg(&final_pay), 2),
+            );
         }
     }
 }
@@ -654,7 +951,7 @@ mod tests {
     fn native_binding_resolves_from_module_descriptors() {
         let mut module = Module::default();
         let module_id = bn_ir::ModuleId(1);
-        module.bnweb_providers.insert(module_id);
+        module.library_modules.insert(module_id, "BNWeb".into());
 
         let mut members = BTreeMap::new();
         members.insert(
@@ -853,7 +1150,7 @@ mod tests {
     fn lower_native_call_no_branch_on_library_or_member_name() {
         let mut module = Module::default();
         let module_id = bn_ir::ModuleId(42);
-        module.bnweb_providers.insert(module_id);
+        module.library_modules.insert(module_id, "BNWeb".into());
 
         let mut members = BTreeMap::new();
         members.insert(

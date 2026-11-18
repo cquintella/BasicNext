@@ -465,7 +465,11 @@ pub(crate) fn policy_ceiling(module: &Module) -> u64 {
     if module.network_import.is_some() {
         ceiling |= POLICY_NET;
     }
-    if !module.bndispatch_providers.is_empty() {
+    if module
+        .library_modules
+        .values()
+        .any(|name| name == "BNDispatch")
+    {
         ceiling |= POLICY_DISPATCH;
     }
     ceiling

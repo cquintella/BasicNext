@@ -278,9 +278,11 @@ fn result_shape(result: ResultConvention) -> ResultShape {
         ResultConvention::VoidOrError => ResultShape::VoidOrError,
         ResultConvention::ValueOrError(AbiType::String) => ResultShape::StringOrError,
         ResultConvention::ValueOrError(AbiType::Handle) => ResultShape::HandleOrError,
-        ResultConvention::Void | ResultConvention::Value(_) | ResultConvention::ValueOrError(_) => {
-            ResultShape::Status
-        }
+        ResultConvention::Void
+        | ResultConvention::Value(_)
+        | ResultConvention::ValueOrError(_)
+        | ResultConvention::ValueOrNa(_)
+        | ResultConvention::ValueOrNaOrError(_) => ResultShape::Status,
     }
 }
 

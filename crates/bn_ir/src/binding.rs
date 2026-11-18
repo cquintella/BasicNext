@@ -81,10 +81,13 @@ pub enum AbiType {
     /// own type (`STRING` as a borrowed string, an integer as `i64`). A
     /// parameter only: no result is a `STRUCT`.
     Struct,
+    /// A vector or region argument: `(ptr, i32 len, i32 element_code)`.
+    /// A parameter only.
+    Vector,
 }
 
 impl AbiType {
-    const WORDS: [(&'static str, Self); 12] = [
+    const WORDS: [(&'static str, Self); 13] = [
         ("i32", Self::Int32),
         ("i64", Self::Int64),
         ("f64", Self::Float64),
@@ -97,6 +100,7 @@ impl AbiType {
         ("cidr", Self::Cidr),
         ("address", Self::Address),
         ("struct", Self::Struct),
+        ("vector", Self::Vector),
     ];
 
     /// The type a descriptor word names.
@@ -124,6 +128,7 @@ impl AbiType {
             Self::Cidr => Self::WORDS[9].0,
             Self::Address => Self::WORDS[10].0,
             Self::Struct => Self::WORDS[11].0,
+            Self::Vector => Self::WORDS[12].0,
         }
     }
 }
@@ -140,6 +145,13 @@ pub enum ResultConvention {
     /// `T OR Error`: an `i32` status, 0 on success, and the value through the
     /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
+    /// `T OR NA`: an `i32` status, 0 on success, non-zero for `NA`, and the
+    /// value through the last parameter, written on success.
+    ValueOrNa(AbiType),
+    /// `T OR NA OR Error`: an `i32` status (0 on success, non-zero error code
+    /// on error), the value through an out-parameter, and an `out_na` flag (0
+    /// for value, non-zero for NA) written on success.
+    ValueOrNaOrError(AbiType),
 }
 
 /// Whether a member is called on an instance or on its class.
@@ -673,11 +685,13 @@ impl Reader {
         if constructor && result != ResultConvention::Value(AbiType::Handle) {
             return Err(unknown_word(fields[5], WordCategory::Result));
         }
-        // A `STRUCT` crosses as its fields: there is no value to return.
+        // A `STRUCT` or `vector` crosses as decomposed fields: there is no value to return.
         if matches!(
             result,
-            ResultConvention::Value(AbiType::Struct)
-                | ResultConvention::ValueOrError(AbiType::Struct)
+            ResultConvention::Value(AbiType::Struct | AbiType::Vector)
+                | ResultConvention::ValueOrError(AbiType::Struct | AbiType::Vector)
+                | ResultConvention::ValueOrNa(AbiType::Struct | AbiType::Vector)
+                | ResultConvention::ValueOrNaOrError(AbiType::Struct | AbiType::Vector)
         ) {
             return Err(unknown_word(fields[5], WordCategory::Result));
         }
@@ -783,7 +797,24 @@ fn parameters(field: &str) -> Result<Vec<AbiType>, BindingErrorReason> {
         .collect()
 }
 
+const NA_ALTERNATIVE: &str = "|na";
+const NA_ERROR_ALTERNATIVE: &str = "|na|error";
+const ERROR_NA_ALTERNATIVE: &str = "|error|na";
+
 fn result_convention(field: &str) -> Result<ResultConvention, BindingErrorReason> {
+    if let Some(base) = field
+        .strip_suffix(NA_ERROR_ALTERNATIVE)
+        .or_else(|| field.strip_suffix(ERROR_NA_ALTERNATIVE))
+    {
+        return AbiType::from_word(base)
+            .map(ResultConvention::ValueOrNaOrError)
+            .ok_or_else(|| unknown_word(field, WordCategory::Result));
+    }
+    if let Some(base) = field.strip_suffix(NA_ALTERNATIVE) {
+        return AbiType::from_word(base)
+            .map(ResultConvention::ValueOrNa)
+            .ok_or_else(|| unknown_word(field, WordCategory::Result));
+    }
     let (base, fallible) = match field.strip_suffix(ERROR_ALTERNATIVE) {
         Some(base) => (base, true),
         None => (field, false),

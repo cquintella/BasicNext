@@ -394,11 +394,7 @@ impl Executor<'_, '_> {
                     result?
                 } else {
                     let name = std::sync::Arc::clone(name);
-                    let arguments = arguments
-                        .iter()
-                        .map(|argument| value(values, *argument, *span).cloned())
-                        .collect::<Result<Vec<_>, _>>()?;
-                    self.call_named(&name, arguments, *span)?
+                    self.call_named_from_slots(&name, arguments, values, *span)?
                 };
                 // A call that stopped returns nothing; only the STOP path of
                 // the IR sees its result (0.6.md, "`STOP`").

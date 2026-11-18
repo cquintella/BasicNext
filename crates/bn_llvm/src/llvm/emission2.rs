@@ -311,6 +311,27 @@ fn union_success_operand(
                     LlvmOperand::null(),
                     LlvmOperand::reg(format!("retunionbits{v}")),
                 )
+            } else if let Some(owner) = struct_owner(module, ty) {
+                let bytes = class_instance_bytes(module, &owner);
+                let copy = format!("structret{v}");
+                text.assign(
+                    &copy,
+                    LlvmInst::call(
+                        LlvmType::Ptr,
+                        "malloc",
+                        vec![(LlvmType::I64, LlvmOperand::uint(bytes))],
+                    ),
+                );
+                let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
+                text.emit(LlvmInst::call(
+                    LlvmType::Void,
+                    &copy_witness,
+                    vec![
+                        (LlvmType::Ptr, LlvmOperand::reg(&copy)),
+                        (LlvmType::Ptr, own),
+                    ],
+                ));
+                (LlvmOperand::reg(&copy), LlvmOperand::int(0))
             } else {
                 (own, LlvmOperand::int(0))
             }

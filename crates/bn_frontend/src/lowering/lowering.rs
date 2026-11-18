@@ -682,21 +682,25 @@ pub(crate) fn emit_field_inits(
     Ok(())
 }
 
-/// The data of a standard module, and nothing else: the `STATIC` field
-/// initializers of its classes (`Log.Level.INFO`) and the default value of
-/// its STRUCTs (`Log.Event`). Its method bodies are bound natively.
+/// The data and `body`-bound functions of a standard module: the `STATIC`
+/// field initializers of its classes (`Log.Level.INFO`), the default value of
+/// its STRUCTs (`Log.Event`), and any members marked `body` in its `.binding`.
 pub(crate) fn lower_standard_module_data(
     program: &Program,
     model: &SemanticModel,
     module_id: FrontendModuleId,
     prefix: &str,
     method_names: &HashSet<String>,
+    binding: &bn_ir::binding::BindingTable,
+    skip_static: bool,
 ) -> Result<Vec<Function>, Diagnostic> {
     let mut functions = Vec::new();
     for item in &program.items {
         let Item::Declaration {
             kind,
             name,
+            signature,
+            asynchronous,
             statements,
             span,
             ..
@@ -706,7 +710,20 @@ pub(crate) fn lower_standard_module_data(
         };
         match kind {
             DeclarationKind::Class => {
-                if let Some(init) = lower_static_init(
+                if !skip_static
+                    && let Some(init) = lower_static_init(
+                        model,
+                        module_id,
+                        prefix,
+                        name,
+                        statements,
+                        *span,
+                        method_names,
+                    )?
+                {
+                    functions.push(init);
+                }
+                functions.push(lower_instance_fields(
                     model,
                     module_id,
                     prefix,
@@ -714,8 +731,46 @@ pub(crate) fn lower_standard_module_data(
                     statements,
                     *span,
                     method_names,
-                )? {
-                    functions.push(init);
+                )?);
+                for statement in statements {
+                    let Statement::MemberFunction {
+                        name: method,
+                        is_static,
+                        parameters,
+                        signature,
+                        body: Some(body),
+                        span,
+                        ..
+                    } = statement
+                    else {
+                        continue;
+                    };
+                    if binding.member(&format!("{name}.{method}"))
+                        != Some(&bn_ir::binding::MemberBinding::Body)
+                    {
+                        continue;
+                    }
+                    functions.push(lower_callable(
+                        model,
+                        module_id,
+                        &format!("{prefix}{name}.{method}"),
+                        match method.as_str() {
+                            "CONSTRUCTOR" => FunctionKind::Constructor,
+                            "DESTRUCTOR" => FunctionKind::Destructor,
+                            _ => FunctionKind::User,
+                        },
+                        Some(format!("{prefix}{name}")),
+                        false,
+                        signature.as_ref(),
+                        parameters,
+                        &body.statements,
+                        *span,
+                        (!*is_static).then_some(body.span),
+                        None,
+                        None,
+                        method_names.clone(),
+                        prefix,
+                    )?);
                 }
             }
             DeclarationKind::Struct => functions.push(lower_struct_default(
@@ -727,7 +782,30 @@ pub(crate) fn lower_standard_module_data(
                 *span,
                 method_names,
             )?),
-            _ => {}
+            DeclarationKind::Function => {
+                if let Some(signature) = signature
+                    && binding.member(name) == Some(&bn_ir::binding::MemberBinding::Body)
+                {
+                    functions.push(lower_callable(
+                        model,
+                        module_id,
+                        &format!("{prefix}{name}"),
+                        FunctionKind::User,
+                        None,
+                        *asynchronous,
+                        Some(signature),
+                        &signature.parameters,
+                        statements,
+                        *span,
+                        None,
+                        None,
+                        None,
+                        method_names.clone(),
+                        prefix,
+                    )?);
+                }
+            }
+            DeclarationKind::Interface => {}
         }
     }
     Ok(functions)

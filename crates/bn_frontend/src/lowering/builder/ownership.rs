@@ -52,6 +52,9 @@ impl Builder<'_> {
                 true
             }
 
+            Type::ImportedNamed { module, name } if declared(&format!("#{}.{name}", module.0)) => {
+                true
+            }
             // Any other type of a natively implemented library is a handle
             // the IR does not count.
             Type::ImportedNamed { module, .. } if self.model.standard_modules.contains(module) => {

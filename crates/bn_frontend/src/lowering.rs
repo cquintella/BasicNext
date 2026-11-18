@@ -325,16 +325,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         field_layouts,
         class_model,
         interfaces: lowered_interfaces(program, ""),
-        bndata_providers: HashSet::new(),
-        bnmath_providers: HashSet::new(),
         library_modules: HashMap::new(),
-        bnjson_providers: HashSet::new(),
-        bnweb_providers: HashSet::new(),
-        bndispatch_providers: HashSet::new(),
-        bncrypto_providers: HashSet::new(),
-        bncompress_providers: HashSet::new(),
-        bnsqlite_providers: HashSet::new(),
-        bnffi_providers: HashSet::new(),
         library_bindings: HashMap::new(),
         filesystem_import: filesystem_import_span(program),
         clock_import: clock_import_span(program),
@@ -343,13 +334,6 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         network_import: network_import_span(program),
         exec_import: exec_import_span(program),
         env_import: env_import_span(program),
-        bnweb_import: standard_import_span(program, "BNWeb"),
-        bncompress_import: standard_import_span(
-            program,
-            bn_catalog::text("modules", "module.compress"),
-        ),
-        bnsqlite_import: standard_import_span(program, "BNSqlite"),
-        bnffi_import: standard_import_span(program, "BNFfi"),
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -425,7 +409,7 @@ fn lower_graph_unvalidated(
                 class_model.add_interface(&sub, iface);
             }
         }
-        if loaded.binding.is_some() {
+        if let Some(binding) = loaded.binding.as_ref() {
             // Its STRUCTs are values programs build (`Log.Event`); its classes
             // are native resources with no fields.
             collect_layouts(
@@ -439,15 +423,16 @@ fn lower_graph_unvalidated(
             qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
             // BNMath's STATIC fields are its range constants, folded where they
             // are read (`is_bnmath_constant_owner`): they have no storage.
-            if matches_library_stem(&loaded.path, bn_catalog::text("modules", "module.math")) {
-                continue;
-            }
+            let skip_static =
+                matches_library_stem(&loaded.path, bn_catalog::text("modules", "module.math"));
             let mut data = lower_standard_module_data(
                 &loaded.program,
                 model,
                 loaded.id,
                 &prefix,
                 &method_names,
+                binding,
+                skip_static,
             )?;
             qualify::qualify_functions(&mut data, &prefix, &declared);
             functions.extend(data);
@@ -498,24 +483,6 @@ fn lower_graph_unvalidated(
         .modules
         .iter()
         .find_map(|module| env_import_span(&module.program));
-    let bnweb_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNWeb"));
-    let bncompress_import = graph.modules.iter().find_map(|module| {
-        standard_import_span(
-            &module.program,
-            bn_catalog::text("modules", "module.compress"),
-        )
-    });
-    let bnsqlite_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNSqlite"));
-    let bnffi_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNFfi"));
     let (field_names, field_layouts) =
         lowered_field_metadata(&pending_layouts, &class_model.bases)?;
     let mut module = Module {
@@ -525,30 +492,6 @@ fn lower_graph_unvalidated(
         field_layouts,
         class_model,
         interfaces,
-        bndata_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.data"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnmath_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.math"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
         library_modules: graph
             .modules
             .iter()
@@ -556,90 +499,6 @@ fn lower_graph_unvalidated(
             .filter_map(|loaded| {
                 let name = loaded.path.file_stem()?.to_str()?;
                 Some((ir_module_id(loaded.id), name.to_owned()))
-            })
-            .collect(),
-        bnjson_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.json"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnweb_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.web"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bndispatch_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.dispatch"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bncrypto_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.crypto"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bncompress_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.compress"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnsqlite_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.sqlite"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnffi_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.binding.is_some()
-                    && matches_library_stem(
-                        &loaded.path,
-                        bn_catalog::text("modules", "module.ffi"),
-                    ))
-                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         library_bindings: graph
@@ -657,10 +516,6 @@ fn lower_graph_unvalidated(
         network_import,
         exec_import,
         env_import,
-        bnweb_import,
-        bncompress_import,
-        bnsqlite_import,
-        bnffi_import,
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -705,8 +560,8 @@ use helpers::{
     host_capability_constant, ir_error, is_bnmath_constant_owner, is_host_or_builtin_owner,
     is_namespace_type, is_numeric_type_name, is_user_class_name, math_constant, module_constant,
     named_or_void, namespace_function, network_import_span, pointer_test_with_identity,
-    random_import_span, standard_import_span, static_class_name, type_at, type_test_name,
-    typed_literal_constant, user_class_name,
+    random_import_span, static_class_name, type_at, type_test_name, typed_literal_constant,
+    user_class_name,
 };
 fn matches_library_stem(path: &Path, expected: &str) -> bool {
     path.file_stem().is_some_and(|stem| stem == expected)

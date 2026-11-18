@@ -104,6 +104,13 @@ pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
             {
                 return is_provider_handle(module, bn_ir::ModuleId(id), base);
             }
+            if module
+                .library_bindings
+                .values()
+                .any(|table| table.handle(name).is_some())
+            {
+                return true;
+            }
             if name == "FS.File" {
                 return true;
             }
@@ -575,23 +582,9 @@ pub(crate) fn provider_name<'a>(module: &'a Module, name: &str) -> Option<&'a st
         .strip_prefix('#')
         .and_then(|rest| rest.split('.').next())
         .and_then(|digits| digits.parse::<u32>().ok())?;
-    if module
-        .bnweb_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNWeb")
-    } else if module
-        .library_bindings
-        .keys()
-        .any(|provider| provider.0 == module_id)
-    {
-        module
-            .standard_library_of(bn_ir::ModuleId(module_id))
-            .or(Some("library"))
-    } else {
-        None
-    }
+    module
+        .standard_library_of(bn_ir::ModuleId(module_id))
+        .or(Some("library"))
 }
 
 pub(crate) fn unsupported_instruction(

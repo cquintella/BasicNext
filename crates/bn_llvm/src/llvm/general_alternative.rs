@@ -58,10 +58,19 @@ pub(crate) fn pointer_member(member: &Type) -> bool {
     // Only a class of this program, a plain name: a qualified or imported
     // name (`Exec.Result`, `Json.Json`, `#3.Box`) may be a HOST or module
     // handle that `bn_rt` returns in its own form.
-    matches!(member, Type::Named(name) if !name.contains(['.', '#']))
+    matches!(member, Type::Named(name) if !name.contains(['.', '#']) && !is_known_handle_name(name))
         && !is_error_type(member)
         && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
         && llvm_type(member) == Some(LlvmType::Ptr)
+}
+
+fn is_known_handle_name(name: &str) -> bool {
+    bn_ir::names::is_bncrypto_counted_handle(name)
+        || bn_ir::names::is_bncompress_counted_handle(name)
+        || bn_ir::names::is_counted_host_handle(name)
+        || name == bn_ir::names::BNJSON_COUNTED_CLASS
+        || name == bn_ir::names::BNDATA_COUNTED_CLASS
+        || name == bn_ir::names::BNSQLITE_COUNTED_CLASS
 }
 
 fn stage_one_member(member: &Type) -> bool {

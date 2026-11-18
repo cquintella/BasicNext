@@ -447,7 +447,7 @@ impl Analyzer {
             } else if name == "SIGN" && arguments.len() == 1 {
                 let ty = default_literal_type(self.expression(&arguments[0], locals)?);
                 if is_numeric(&ty) {
-                    return Ok(Type::Integer(IntegerType::Int32));
+                    return Ok(ty);
                 }
             } else if matches!(name.as_str(), "MIN" | "MAX") && arguments.len() == 1 {
                 let ty = self.expression(&arguments[0], locals)?;

@@ -296,13 +296,6 @@ pub(crate) fn env_import_span(program: &Program) -> Option<Span> {
     })
 }
 
-pub(crate) fn standard_import_span(program: &Program, name: &str) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. } if path.len() == 1 && path[0] == name => Some(*span),
-        _ => None,
-    })
-}
-
 /// The value of an `INTEGER` member of a HOST capability: an open mode or a
 /// portable error code from one table in `bn_types::error_codes`.
 pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Constant> {

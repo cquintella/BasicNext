@@ -8,6 +8,56 @@
 use super::*;
 
 impl<'a> Executor<'a, '_> {
+    pub(crate) fn call_named_from_slots(
+        &mut self,
+        name: &str,
+        arg_ids: &[ValueId],
+        values: &ValueSlots,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        const STACK_ARGS: usize = 16;
+        let callees = std::rc::Rc::clone(self.callees());
+        if let Some(bn_ir::callee::Callee::Library {
+            module,
+            member,
+            member_id,
+            ..
+        }) = callees.callee(name)
+        {
+            let program: &'a Module = self.module;
+            let Some(library) = program.standard_library_of(*module) else {
+                return Err(super::super::name_not_found(
+                    name,
+                    "function dispatch",
+                    span,
+                ));
+            };
+            if arg_ids.len() <= STACK_ARGS {
+                let mut stack = [const { Value::Null }; STACK_ARGS];
+                for (slot, id) in stack.iter_mut().zip(arg_ids.iter()) {
+                    *slot = value(values, *id, span)?.clone();
+                }
+                return self.call_library_slice(
+                    library,
+                    *member_id,
+                    member,
+                    &stack[..arg_ids.len()],
+                    span,
+                );
+            }
+            let args = arg_ids
+                .iter()
+                .map(|id| value(values, *id, span).cloned())
+                .collect::<Result<Vec<_>, _>>()?;
+            return self.call_library_slice(library, *member_id, member, &args, span);
+        }
+        let arguments = arg_ids
+            .iter()
+            .map(|id| value(values, *id, span).cloned())
+            .collect::<Result<Vec<_>, _>>()?;
+        self.call_named(name, arguments, span)
+    }
+
     pub(crate) fn call_named(
         &mut self,
         name: &str,

@@ -68,7 +68,23 @@ impl Executor<'_, '_> {
                 filesystem,
             },
         );
+        let fallback = if answered.is_none() {
+            let value = Value::LibraryHandle {
+                provider: bn_value::shared_string(provider),
+                kind: bn_value::shared_string(kind),
+                id,
+            };
+            match hook {
+                HandleHook::Retain => library.retain(&value, span),
+                HandleHook::Release => library.release(&value, span),
+            }
+        } else {
+            None
+        };
         self.libraries.insert(name, library);
+        if let Some(result) = fallback {
+            return result;
+        }
         match answered {
             Some(true) => Ok(()),
             Some(false) => Err(runtime_error(

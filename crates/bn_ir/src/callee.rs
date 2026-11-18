@@ -301,7 +301,7 @@ mod tests {
                 },
             );
         }
-        module.bnmath_providers.insert(ModuleId(3));
+        module.library_modules.insert(ModuleId(3), "BNMath".into());
         module.functions = vec![
             function("Start", None, calls),
             function("Shape.Area", Some("Shape"), &[]),

@@ -159,7 +159,10 @@ pub(crate) fn lower_value_emission(
                     &O::reg(format!("allocbase{}", destination.0)),
                     state,
                 );
-            } else if is_class_type(module, ty) {
+            } else if is_class_type(module, ty)
+                && !helpers::is_integer_handle_type(module, ty)
+                && !file_handle
+            {
                 arc_ops::register(
                     text,
                     *destination,

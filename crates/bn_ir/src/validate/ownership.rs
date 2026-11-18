@@ -33,28 +33,15 @@ pub(super) fn is_arc_type(module: &Module, ty: &Type) -> bool {
         // the count lives in a runtime table.
         Type::Named(name) if crate::names::is_counted_host_handle(name) => true,
         Type::Named(name) => is_declared(module, name),
-        // A class a library's binding descriptor counts (`handle`), and the
-        // counted `BNCrypto`, `BNJson`, `BNData`, `BNSqlite` and `BNCompress`
-        // handles, carry a count (the same rule lowering applies).
+        // A class a library's binding descriptor counts (`handle`) carries a count.
         Type::ImportedNamed { module: id, name }
             if module.standard_library_of((*id).into()).is_some() =>
         {
-            (module.library_modules.contains_key(&(*id).into())
-                && module
-                    .library_bindings
-                    .get(&(*id).into())
-                    .is_some_and(|table| table.handle(name).is_some()))
-                || (module.bncrypto_providers.contains(&(*id).into())
-                    && (crate::names::is_bncrypto_counted_handle(name)
-                        || crate::names::is_bncrypto_counted_record(name)))
-                || (module.bnjson_providers.contains(&(*id).into())
-                    && name == crate::names::BNJSON_COUNTED_CLASS)
-                || (module.bndata_providers.contains(&(*id).into())
-                    && name == crate::names::BNDATA_COUNTED_CLASS)
-                || (module.bnsqlite_providers.contains(&(*id).into())
-                    && name == crate::names::BNSQLITE_COUNTED_CLASS)
-                || (module.bncompress_providers.contains(&(*id).into())
-                    && crate::names::is_bncompress_counted_handle(name))
+            module
+                .library_bindings
+                .get(&(*id).into())
+                .is_some_and(|table| table.handle(name).is_some())
+                || is_declared(module, &format!("#{}.{name}", id.0))
         }
         Type::ImportedNamed { module: id, name } => {
             is_declared(module, &format!("#{}.{name}", id.0))
@@ -81,13 +68,25 @@ fn counts_only_string_buffers(module: &Module, ty: &Type) -> bool {
 /// `STRUCT` (its `Default`). Every `STRUCT` counts, as in the lowering: one
 /// without strong fields makes `Retain` and `Release` do nothing.
 fn is_declared(module: &Module, name: &str) -> bool {
+    let unadorned = name.rsplit('.').next().unwrap_or(name);
     module.interfaces.contains(name)
+        || module.interfaces.contains(unadorned)
         || module
             .function_of_kind(FunctionKind::FieldInit, name)
             .is_some()
         || module
+            .function_of_kind(FunctionKind::FieldInit, unadorned)
+            .is_some()
+        || module
             .function_of_kind(FunctionKind::Default, name)
             .is_some()
+        || module
+            .function_of_kind(FunctionKind::Default, unadorned)
+            .is_some()
+        || module
+            .library_bindings
+            .values()
+            .any(|table| table.handle(unadorned).is_some() || table.handle(name).is_some())
 }
 
 /// The values an instruction consumes: ARC values (by their own type:
