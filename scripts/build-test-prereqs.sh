@@ -109,7 +109,7 @@ prepare_test_artifacts() {
             "tests need every override (scripts/test.sh sets them)" >&2
     fi
     test_prereqs_forget_stamps || return "$?"
-    artifacts=$(cargo build --locked -p bni -p bnc -p bn_rt -p bn_stdlib \
+    artifacts=$(cargo build --locked -p bni -p bnc -p bn_rt \
         --message-format=json-render-diagnostics "$@") || return "$?"
     interpreter=$(printf '%s\n' "$artifacts" | jq -bser '
         [.[] | select(.reason == "compiler-artifact" and .target.name == "bni"
@@ -123,12 +123,8 @@ prepare_test_artifacts() {
         [.[] | select(.reason == "compiler-artifact" and .target.name == "bn_rt")
         | .filenames[] | select(endswith(".a") or endswith(".lib"))]
         | if length == 1 then .[0] else empty end') || return "$?"
-    stdlib=$(printf '%s\n' "$artifacts" | jq -bser '
-        [.[] | select(.reason == "compiler-artifact" and .target.name == "bn_stdlib")
-        | .filenames[] | select(endswith(".a") or endswith(".lib"))]
-        | if length == 1 then .[0] else empty end') || return "$?"
     test -x "$interpreter" && test -x "$compiler" \
-        && test -f "$runtime" && test -f "$stdlib" || return 1
+        && test -f "$runtime" || return 1
     local stamp_path
     stamp_path="$(dirname "$interpreter")/$TEST_PREREQS_STAMP_FILE"
     if [[ -n $stamp ]]; then
@@ -137,7 +133,7 @@ prepare_test_artifacts() {
         rm -f "$stamp_path"
     fi
     export BN_INTERPRETER="$interpreter" BN_COMPILER="$compiler"
-    export BN_RT_LIB="$runtime" BN_STDLIB_LIB="$stdlib"
+    export BN_RT_LIB="$runtime"
 }
 
 # Run as a command (not sourced): build from the workspace root.

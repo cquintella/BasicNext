@@ -56,7 +56,6 @@ version = "0.6.14"
 dependencies = [
  "bn_ir",
  "bn_rt",
- "bn_stdlib",
  "rustix",
 ]
 
@@ -150,13 +149,14 @@ dependencies = [
 name = "bn_distribution"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_catalog",
  "bn_diag",
  "bn_interp",
  "bn_ir",
  "bn_source",
- "bn_stdlib",
  "bn_value",
+ "cc",
 ]
 
 [[package]]
@@ -229,7 +229,6 @@ dependencies = [
  "bn_runtime",
  "bn_runtime_instrumentation",
  "bn_source",
- "bn_stdlib",
  "bn_types",
  "bn_value",
 ]
@@ -249,7 +248,6 @@ dependencies = [
  "bn_host_net",
  "bn_interp",
  "bn_ir",
- "bn_lib_ffi",
  "bn_os_process",
  "bn_rt",
  "bn_runtime_instrumentation",
@@ -267,19 +265,6 @@ dependencies = [
  "bn_diag",
  "bn_source",
  "bn_types",
-]
-
-[[package]]
-name = "bn_lib_ffi"
-version = "0.6.14"
-dependencies = [
- "bn_diag",
- "bn_interp",
- "bn_runtime",
- "bn_source",
- "bn_stdlib",
- "bn_types",
- "bn_value",
 ]
 
 [[package]]
@@ -359,23 +344,6 @@ dependencies = [
 [[package]]
 name = "bn_source"
 version = "0.6.14"
-
-[[package]]
-name = "bn_stdlib"
-version = "0.6.14"
-dependencies = [
- "bn_abi",
- "bn_catalog",
- "bn_core_copy",
- "bn_core_text",
- "bn_limits",
- "bn_rt",
- "bn_types",
- "cc",
- "libc",
- "libffi",
- "libloading",
-]
 
 [[package]]
 name = "bn_types"
@@ -597,35 +565,6 @@ name = "libc"
 version = "0.2.189"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
-
-[[package]]
-name = "libffi"
-version = "5.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a8d526bc07aa02e6826944ec446ecd8d228bd97b1cbd21e5bc5e3407a09a585"
-dependencies = [
- "libc",
- "libffi-sys",
-]
-
-[[package]]
-name = "libffi-sys"
-version = "4.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eab801a4ae9065bfea87f37204a7940523e752056e4a090eaaaab9b47fc826b5"
-dependencies = [
- "cc",
-]
-
-[[package]]
-name = "libloading"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
-dependencies = [
- "cfg-if",
- "windows-link",
-]
 
 [[package]]
 name = "linux-raw-sys"

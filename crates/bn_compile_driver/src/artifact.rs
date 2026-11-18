@@ -21,25 +21,9 @@ use bn_cli::{
 use crate::{
     options::BuildOptions,
     toolchain::{
-        configured_bn_abi_c_lib, configured_bn_rt_lib, configured_bn_stdlib_lib, configured_clang,
-        configured_library_archive,
+        configured_bn_abi_c_lib, configured_bn_rt_lib, configured_clang, configured_library_archive,
     },
 };
-
-/// The archive a library descriptor names when its native code is in the
-/// standard library archive (`archive bn_stdlib`).
-const STDLIB_ARCHIVE: &str = "bn_stdlib";
-
-fn uses_bn_stdlib(llvm: &str) -> bool {
-    [
-        "@bn_rt_ffi_",
-        "@bn_rt_dispatch_",
-        "@bn_rt_math_",
-        "@bn_web_",
-    ]
-    .iter()
-    .any(|prefix| llvm.contains(prefix))
-}
 
 /// Flags for every native executable. On Windows the emitted IR carries no
 /// target triple (clang would warn), links against the dynamic CRT that
@@ -262,10 +246,7 @@ pub(crate) fn emit_build_output(
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
         let mut static_libs = Vec::new();
-        for archive in library_archives
-            .iter()
-            .filter(|archive| archive.as_str() != STDLIB_ARCHIVE)
-        {
+        for archive in library_archives {
             let path = match configured_library_archive(archive) {
                 Ok(path) => path,
                 Err(message) => {
@@ -367,15 +348,59 @@ pub(crate) fn emit_build_output(
             };
             static_libs.push(path.display().to_string());
         }
-        // A library served by its descriptor names its archive (`archive`).
-        let stdlib = uses_bn_stdlib(&llvm) || library_archives.contains(STDLIB_ARCHIVE);
-        if llvm.contains("@bn_rt_") || stdlib {
-            let runtime_archive = if stdlib {
-                configured_bn_stdlib_lib()
-            } else {
-                configured_bn_rt_lib()
+        if llvm.contains("@bn_rt_math_") {
+            let path = match configured_library_archive("bn_math") {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message,
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
             };
-            let bn_rt = match runtime_archive {
+            static_libs.push(path.display().to_string());
+        }
+        if llvm.contains("@bn_rt_dispatch_") {
+            let path = match configured_library_archive("bn_dispatch") {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message,
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+            };
+            static_libs.push(path.display().to_string());
+        }
+        if llvm.contains("@bn_rt_ffi_") {
+            let path = match configured_library_archive("bn_ffi") {
+                Ok(path) => path,
+                Err(message) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message,
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+            };
+            static_libs.push(path.display().to_string());
+        }
+        if llvm.contains("@bn_rt_") {
+            let bn_rt = match configured_bn_rt_lib() {
                 Ok(path) => path,
                 Err(message) => {
                     eprintln!(

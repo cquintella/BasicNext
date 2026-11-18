@@ -454,9 +454,7 @@ fn module_files(file: &Path, name: &str) -> [PathBuf; 2] {
     ]
 }
 
-/// Every production literal that counts, as `(path, kind, text)` with its
-/// number of occurrences.
-fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
+fn production_source_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for root in SCAN_ROOTS {
         for crate_dir in fs::read_dir(root).expect("source root directory") {
@@ -466,6 +464,13 @@ fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
             }
         }
     }
+    files
+}
+
+/// Every production literal that counts, as `(path, kind, text)` with its
+/// number of occurrences.
+fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
+    let files = production_source_files();
     let scans: Vec<(PathBuf, Scan)> = files
         .into_iter()
         .map(|path| {
@@ -645,11 +650,9 @@ fn h() { let _ = "{name}: {error}"; let _ = "MODULE_NOT_FOUND"; }
 /// `libraries/*/src` as it reaches `crates/*/src`.
 #[test]
 fn the_scan_reaches_library_sources() {
-    let found = production_literals();
+    let files = production_source_files();
     assert!(
-        found
-            .keys()
-            .any(|(path, _, _)| path.starts_with("libraries/")),
-        "no literal of libraries/*/src was scanned"
+        files.iter().any(|path| path.starts_with("libraries/")),
+        "no file of libraries/*/src was scanned"
     );
 }

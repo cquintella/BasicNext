@@ -37,11 +37,11 @@ fn header_path() -> PathBuf {
 }
 
 fn probe_source() -> PathBuf {
-    workspace_root().join("libraries/bn_stdlib/abi_c/probe.c")
+    workspace_root().join("libraries/bn_distribution/abi_c/probe.c")
 }
 
 fn binding_text() -> String {
-    fs::read_to_string(workspace_root().join("libraries/bn_stdlib/fixtures/abi_c.binding"))
+    fs::read_to_string(workspace_root().join("libraries/bn_distribution/fixtures/abi_c.binding"))
         .expect("read the C probe descriptor")
 }
 

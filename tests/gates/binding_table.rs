@@ -466,9 +466,16 @@ fn binding_table_allow_list_reports_unlisted_and_stale_lines() {
 
 #[test]
 fn binding_table_bn_stdlib_exports_outside_the_convention_are_listed() {
+    let text = fs::read_to_string(ALLOW).unwrap_or_else(|error| panic!("{ALLOW}: {error}"));
+    if !Path::new(LISTED).exists() {
+        assert!(
+            allow_lines(&text).is_empty(),
+            "{ALLOW} must be empty when {LISTED} is removed"
+        );
+        return;
+    }
     let (found, scanned) = violations(LISTED);
     assert!(scanned >= 100, "{LISTED}: only {scanned} exports found");
-    let text = fs::read_to_string(ALLOW).unwrap_or_else(|error| panic!("{ALLOW}: {error}"));
     let (unlisted, stale) = difference(&found, &allow_lines(&text));
     assert!(
         unlisted.is_empty() && stale.is_empty(),

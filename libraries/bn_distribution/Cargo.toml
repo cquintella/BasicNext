@@ -10,8 +10,11 @@ description = "Static composition of native Basic Next library providers"
 [lints]
 workspace = true
 
+[build-dependencies]
+cc = "1.4.6"
+
 [dependencies]
-bn_stdlib = { path = "../bn_stdlib", default-features = false }
+bn_abi = { path = "../../crates/bn_abi" }
 bn_interp = { path = "../../crates/bn_interp" }
 bn_ir = { path = "../../crates/bn_ir" }
 bn_value = { path = "../../crates/bn_value" }

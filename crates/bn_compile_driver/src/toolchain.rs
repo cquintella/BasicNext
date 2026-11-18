@@ -54,27 +54,6 @@ pub(crate) fn configured_bn_rt_lib() -> Result<PathBuf, String> {
     find_static_lib(file_name).ok_or_else(|| "libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB".into())
 }
 
-pub(crate) fn configured_bn_stdlib_lib() -> Result<PathBuf, String> {
-    if let Ok(path) = env::var(bn_catalog::text("cli", "msg.bn_stdlib_lib")) {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Ok(path);
-        }
-        return Err(bn_catalog::fill(
-            "cli",
-            "msg.bn_stdlib_lib_not_a_file",
-            &[("path", &path.display())],
-        ));
-    }
-    let file_name = if cfg!(windows) {
-        "bn_stdlib.lib"
-    } else {
-        "libbn_stdlib.a"
-    };
-    find_static_lib(file_name)
-        .ok_or_else(|| bn_catalog::text("cli", "msg.libbn_stdlib_a_not_found_build_the_bn").into())
-}
-
 pub(crate) fn configured_bn_abi_c_lib() -> Result<PathBuf, String> {
     let file_name = if cfg!(windows) {
         "bn_abi_c.lib"

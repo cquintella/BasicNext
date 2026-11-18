@@ -37,22 +37,27 @@ pub(crate) fn prepare_program(entry: Option<&String>) {
     }
 }
 
+static CURRENT_FFI_PATHS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
+
+/// The active `--ffi-path` search directories passed on the command line.
+#[must_use]
+pub fn current_ffi_paths() -> Vec<PathBuf> {
+    CURRENT_FFI_PATHS
+        .read()
+        .map(|paths| paths.clone())
+        .unwrap_or_default()
+}
+
 /// The libraries this build of `bn` ships.
 #[must_use]
 pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
-    let _ = ffi_paths;
+    if let Ok(mut current) = CURRENT_FFI_PATHS.write() {
+        *current = ffi_paths.to_vec();
+    }
     #[allow(unused_mut)] // With no library feature the registry stays empty.
     let mut libraries = Providers::default();
     #[cfg(feature = "native-libraries")]
     bn_distribution::register(&mut libraries);
-    #[cfg(feature = "lib-ffi")]
-    {
-        let paths = ffi_paths.to_vec();
-        libraries.register(
-            bn_lib_ffi::NAME,
-            std::sync::Arc::new(move || Box::new(bn_lib_ffi::FfiProvider::new(paths.clone()))),
-        );
-    }
     if let Some(register) = COMPOSITION.get() {
         register(&mut libraries);
     }

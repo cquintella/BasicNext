@@ -16,9 +16,8 @@ name = "bnr"
 path = "src/main.rs"
 
 [features]
-default = ["native-libraries", "lib-ffi"]
+default = ["native-libraries"]
 native-libraries = ["bn_interpret_driver/native-libraries"]
-lib-ffi = ["bn_interpret_driver/lib-ffi"]
 
 [lints]
 workspace = true
