@@ -153,6 +153,25 @@ impl Executor<'_, '_> {
                         *span,
                     ));
                 }
+                if self.emitter.is_none() && !weak {
+                    if let Some(loaded) = symbols.get(symbol) {
+                        match loaded {
+                            Value::Integer(i, k) => {
+                                set(values, *destination, Value::Integer(*i, *k));
+                                return Ok(());
+                            }
+                            Value::Float(f, k) => {
+                                set(values, *destination, Value::Float(*f, *k));
+                                return Ok(());
+                            }
+                            Value::Boolean(b) => {
+                                set(values, *destination, Value::Boolean(*b));
+                                return Ok(());
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 let loaded = symbols.get(symbol).cloned().ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
@@ -181,7 +200,16 @@ impl Executor<'_, '_> {
                 if self.session_restored_symbols.remove(symbol) {
                     return Ok(());
                 }
-                let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
+                let source_val = value(values, *source, *span)?;
+                if self.emitter.is_none() {
+                    if let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty) {
+                        if ik == tk {
+                            symbols.insert(*symbol, Value::Integer(*i, *ik));
+                            return Ok(());
+                        }
+                    }
+                }
+                let stored = self.coerce_to(source_val.clone(), ty, *span)?;
                 if let (Some(Value::Vector(previous)), Value::Vector(next)) =
                     (symbols.get(symbol), &stored)
                     && previous.len() != next.len()
@@ -245,6 +273,73 @@ impl Executor<'_, '_> {
                 span,
             } => {
                 let left_value = value(values, *left, *span)?;
+                let right_value = value(values, *right, *span)?;
+                if let (
+                    Value::Integer(l, bn_types::IntegerType::Int64),
+                    Value::Integer(r, bn_types::IntegerType::Int64),
+                ) = (left_value, right_value)
+                {
+                    if matches!(ty, Type::Integer(bn_types::IntegerType::Int64)) {
+                        let (l64, r64) = (*l as i64, *r as i64);
+                        match operator.as_str() {
+                            "Plus" => {
+                                if let Some(res) = l64.checked_add(r64) {
+                                    set(
+                                        values,
+                                        *destination,
+                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                            "Percent" if r64 != 0 => {
+                                let res = l64.rem_euclid(r64);
+                                set(
+                                    values,
+                                    *destination,
+                                    Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                );
+                                return Ok(());
+                            }
+                            "Minus" => {
+                                if let Some(res) = l64.checked_sub(r64) {
+                                    set(
+                                        values,
+                                        *destination,
+                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                            "Star" => {
+                                if let Some(res) = l64.checked_mul(r64) {
+                                    set(
+                                        values,
+                                        *destination,
+                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if matches!(ty, Type::Boolean) {
+                        let cmp = match operator.as_str() {
+                            "Less" => Some(*l < *r),
+                            "LessEqual" => Some(*l <= *r),
+                            "Greater" => Some(*l > *r),
+                            "GreaterEqual" => Some(*l >= *r),
+                            "Assign" => Some(*l == *r),
+                            "NotEqual" => Some(*l != *r),
+                            _ => None,
+                        };
+                        if let Some(b) = cmp {
+                            set(values, *destination, Value::Boolean(b));
+                            return Ok(());
+                        }
+                    }
+                }
                 let pointer_len = if let Value::Pointer { handle, .. } = left_value {
                     Some(
                         u64::try_from(self.memory.len(*handle, *span)?).map_err(|_| {
@@ -261,7 +356,7 @@ impl Executor<'_, '_> {
                 let result = binary(
                     operator,
                     left_value,
-                    value(values, *right, *span)?,
+                    right_value,
                     ty,
                     *span,
                     &self.module.class_model,
