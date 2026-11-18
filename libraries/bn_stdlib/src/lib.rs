@@ -44,12 +44,6 @@ mod ffi_tests;
 pub use abi_c::{
     abi_c_binding_path, abi_c_binding_text, abi_c_library_name, abi_c_struct_layout, abi_c_thunk,
 };
-mod math;
-mod math_abi;
-mod math_vector_abi;
-mod stats;
 
 pub use dispatch_abi::*;
 pub use dispatch_sync_abi::*;
-pub use math_abi::*;
-pub use stats::{Reduction, reduce};

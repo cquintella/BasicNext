@@ -43,11 +43,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
     let _ = ffi_paths;
     #[allow(unused_mut)] // With no library feature the registry stays empty.
     let mut libraries = Providers::default();
-    #[cfg(feature = "lib-math")]
-    libraries.register(
-        bn_lib_math::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_math::MathProvider)),
-    );
     #[cfg(feature = "native-libraries")]
     bn_distribution::register(&mut libraries);
     #[cfg(feature = "lib-dispatch")]
