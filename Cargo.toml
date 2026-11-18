@@ -89,6 +89,7 @@ workspace = true
 bn_catalog = { path = "crates/bn_catalog" }
 bn_core_text = { path = "crates/bn_core_text" }
 bn_diag = { path = "crates/bn_diag" }
+bn_limits = { path = "crates/bn_limits" }
 bn_frontend = { path = "crates/bn_frontend" }
 bn_interp = { path = "crates/bn_interp" }
 bn_interpret_driver = { path = "crates/bn_interpret_driver", features = ["native-libraries"] }

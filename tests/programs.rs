@@ -54,6 +54,8 @@ mod loop_scope;
 mod math_expressions;
 #[path = "programs/narrowing.rs"]
 mod narrowing;
+#[path = "programs/nesting_limits.rs"]
+mod nesting_limits;
 #[path = "programs/parity.rs"]
 mod parity;
 #[path = "programs/parity_regressions.rs"]

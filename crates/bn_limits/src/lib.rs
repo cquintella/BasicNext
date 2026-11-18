@@ -8,6 +8,17 @@
 
 use std::sync::OnceLock;
 
+/// Limits of the toolchain on the source text it reads (K142; BDFL decision,
+/// 2026-11-10). A program past a limit is a diagnostic, never a stack
+/// overflow.
+pub mod source {
+    /// Nesting levels of source text the parser accepts: a block, a
+    /// parenthesized expression, an argument list, an index or a vector
+    /// literal each opens one level. A chain of binary operators is not
+    /// nesting. Past it the parser reports `NESTING_TOO_DEEP`.
+    pub const NESTING_DEPTH: usize = 256;
+}
+
 const LIMITS_REGISTRY: &str = include_str!("../../../config/0.4-bnweb-limits.toml");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
