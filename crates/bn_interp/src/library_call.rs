@@ -29,6 +29,8 @@ const CAPABILITY_CONSOLE: &str = "Console";
 /// Capability a descriptor names with `uses FileSystem`.
 const CAPABILITY_FILESYSTEM: &str = "FileSystem";
 
+pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
+
 struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
@@ -38,6 +40,7 @@ struct Frame<'a> {
     files: HashMap<u64, File>,
     next: u64,
     last_error: Option<io::Error>,
+    invoker: Option<InvokeCallback<'a>>,
 }
 
 impl Drop for Frame<'_> {
@@ -90,6 +93,7 @@ impl<'a> LibraryCall<'a> {
                 files: HashMap::new(),
                 next: 1,
                 last_error: None,
+                invoker: None,
             })),
             host,
             report: bn_report::empty(),
@@ -172,6 +176,15 @@ impl<'a> LibraryCall<'a> {
     #[must_use]
     pub fn report(&self) -> bn_report {
         self.report
+    }
+
+    /// Installs a reentrant callback invoker for this call.
+    pub fn set_invoker<F>(&mut self, f: F)
+    where
+        F: FnMut(u64, &[u64]) -> i32 + 'a,
+    {
+        let frame = frame(std::ptr::from_mut(self.frame.as_mut()).cast::<c_void>());
+        frame.invoker = Some(Box::new(f));
     }
 
     /// Whether this call grants `name`. An unknown name is refused.
@@ -344,13 +357,29 @@ extern "C" fn timestamp(host: *mut c_void) -> i64 {
     frame(host).timestamp_ms
 }
 
-extern "C" fn invoke(
-    _host: *mut c_void,
-    _callback: u64,
-    _arguments: *const u64,
-    _count: i64,
-) -> i32 {
-    HOST_REFUSED
+#[allow(
+    unsafe_code,
+    reason = "reads argument slice from caller pointer and length"
+)]
+extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, count: i64) -> i32 {
+    let f = frame(host);
+    if let Some(invoker) = f.invoker.as_mut() {
+        let args = if arguments.is_null() || count <= 0 {
+            &[][..]
+        } else {
+            let Ok(len) = usize::try_from(count) else {
+                return HOST_REFUSED;
+            };
+            if len > 256 {
+                return HOST_REFUSED;
+            }
+            // SAFETY: caller guarantees valid arguments buffer for count elements
+            unsafe { std::slice::from_raw_parts(arguments, len) }
+        };
+        invoker(callback, args)
+    } else {
+        HOST_REFUSED
+    }
 }
 
 #[cfg(test)]
@@ -377,7 +406,39 @@ mod tests {
                     .is_err()
             );
             assert_eq!(call.timestamp_ms(), 1_700_000_000_000);
+
+            let mut outcome = 0;
+            let args = [42u64];
+            call.with_context(|ctx| {
+                outcome = call_invoke(ctx, 101, &args);
+            });
+            assert_eq!(outcome, super::HOST_REFUSED);
+
+            let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let rec = received.clone();
+            call.set_invoker(move |callback, arguments| {
+                rec.store(callback + arguments[0], std::sync::atomic::Ordering::SeqCst);
+                bn_abi::BN_OK
+            });
+            call.with_context(|ctx| {
+                outcome = call_invoke(ctx, 101, &args);
+            });
+            assert_eq!(outcome, bn_abi::BN_OK);
+            assert_eq!(received.load(std::sync::atomic::Ordering::SeqCst), 143);
         }
         assert_eq!(output, b"hi");
+    }
+
+    #[allow(unsafe_code, reason = "test helper invokes through C ABI table")]
+    fn call_invoke(ctx: &bn_abi::bn_ctx, callback: u64, args: &[u64]) -> i32 {
+        unsafe {
+            let func = (*(*ctx).host).invoke;
+            func(
+                (*ctx).host_context,
+                callback,
+                args.as_ptr(),
+                args.len() as i64,
+            )
+        }
     }
 }

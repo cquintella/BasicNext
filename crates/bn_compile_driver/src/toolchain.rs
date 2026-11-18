@@ -29,6 +29,12 @@ fn find_static_lib(file_name: &str) -> Option<PathBuf> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for profile in ["debug", "release"] {
         candidates.push(workspace.join("target").join(profile).join(file_name));
+        candidates.push(
+            workspace
+                .join("../bnstandardlibs/target")
+                .join(profile)
+                .join(file_name),
+        );
     }
     if let Ok(dir) = env::var(bn_catalog::text("cli", "msg.cargo_target_dir")) {
         for profile in ["debug", "release"] {
