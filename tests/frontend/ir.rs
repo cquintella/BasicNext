@@ -210,6 +210,11 @@ fn bndata_provider_is_not_lowered_as_executable_bn() {
         "EXPORT CLASS DataFrame\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
     )
     .expect("write BNData.bn");
+    std::fs::write(
+        bn_dir.join("BNData.binding"),
+        "binding\t1\narchive\tbn_data\nhandle\tDataFrame\tbn_rt_data_dataframe_retain\tbn_rt_data_dataframe_close\n",
+    )
+    .expect("write BNData.binding");
     let entry = temp.path().join("main.bn");
     std::fs::write(
         &entry,
@@ -221,7 +226,7 @@ fn bndata_provider_is_not_lowered_as_executable_bn() {
     let provider = graph
         .modules
         .iter()
-        .find(|module| module.standard_module.is_some())
+        .find(|module| module.binding.is_some())
         .expect("BNData provider");
     let models = analyze_modules(&graph).expect("analyze BNData");
     let module = lower_graph(&graph, &models).expect("lower BNData user program");

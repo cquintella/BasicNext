@@ -57,32 +57,7 @@ impl Analyzer {
                 default_span(),
             )?;
         }
-        let imports_bnsqlite = program.items.iter().find_map(|item| match item {
-            Item::Import { path, span, .. }
-                if path.first().is_some_and(|part| part == "BNSqlite") =>
-            {
-                Some(*span)
-            }
-            _ => None,
-        });
-        if let Some(sqlite_span) = imports_bnsqlite {
-            let bndata_alias = program.items.iter().find_map(|item| match item {
-                Item::Import { path, alias, .. }
-                    if path.first().is_some_and(|part| part == "BNData") =>
-                {
-                    Some(alias.clone())
-                }
-                _ => None,
-            });
-            let Some(data_alias) = bndata_alias else {
-                return Err(error(
-                    DiagId::BNSQLITE_REQUIRES_BNDATA,
-                    "BNSqlite requires BNData to represent query results",
-                    sqlite_span,
-                ));
-            };
-            self.type_alias_uses.borrow_mut().insert(data_alias);
-        }
+
         for item in &program.items {
             match item {
                 Item::Import {

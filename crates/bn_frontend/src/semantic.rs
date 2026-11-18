@@ -98,14 +98,13 @@ pub struct ResolvedSymbol {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SemanticModel {
     pub symbols: Vec<ResolvedSymbol>,
     pub expressions: Vec<ResolvedExpression>,
     pub layouts: HashMap<String, u64>,
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
-    pub bnmath_modules: HashSet<ModuleId>,
     /// The classes a library module served through its binding descriptor
     /// counts (its `handle` records): a copy retains one, the end of the
     /// last binding releases it.
@@ -113,17 +112,6 @@ pub struct SemanticModel {
     /// The `HOST` capabilities each such library writes through, by the
     /// module name a program imports (its `uses` records).
     pub library_capabilities: HashMap<String, Vec<String>>,
-    /// The `BNCrypto` modules this module imports: their handles and the
-    /// `KeyPair` record are counted, released when the last binding ends.
-    pub bncrypto_modules: HashSet<ModuleId>,
-    /// The `BNJson` modules this module imports: their `Json` handle is counted.
-    pub bnjson_modules: HashSet<ModuleId>,
-    /// The `BNData` modules this module imports: their `DataFrame` handle is counted.
-    pub bndata_modules: HashSet<ModuleId>,
-    /// The `BNSqlite` modules this module imports: their `Connection` handle is counted.
-    pub bnsqlite_modules: HashSet<ModuleId>,
-    /// The `BNCompress` modules this module imports: their handles are counted.
-    pub bncompress_modules: HashSet<ModuleId>,
     /// The standard (`modules/bn/`) modules this module imports.
     pub standard_modules: HashSet<ModuleId>,
     pub module_constants: HashMap<(ModuleId, String), ConstantValue>,
@@ -368,7 +356,6 @@ struct Analyzer {
     class_model: ClassModel,
     declared_members: HashMap<String, std::collections::HashSet<String>>,
     imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
-    bnmath_modules: HashSet<ModuleId>,
     standard_modules: HashSet<ModuleId>,
     is_standard_module: bool,
     next_symbol: u32,
@@ -411,7 +398,6 @@ pub fn analyze(program: &Program) -> Result<SemanticModel, Diagnostic> {
         HashMap::new(),
         HashMap::new(),
         HashSet::new(),
-        HashSet::new(),
         true,
         false,
     )
@@ -430,7 +416,6 @@ pub fn analyze_with_warnings(program: &Program) -> Result<SemanticAnalysis, Diag
         HashMap::new(),
         HashMap::new(),
         HashMap::new(),
-        HashSet::new(),
         HashSet::new(),
         true,
         false,
@@ -509,18 +494,10 @@ fn analyze_modules_with_warnings_mode(
             });
         }
         let imported_modules = module_imports(module);
-        let bnmath_modules = graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(crate::module_graph::StandardModule::BNMath))
-                    .then_some(loaded.id)
-            })
-            .collect();
         let standard_modules = graph
             .modules
             .iter()
-            .filter_map(|loaded| loaded.standard_module.map(|_| loaded.id))
+            .filter_map(|loaded| loaded.binding.as_ref().map(|_| loaded.id))
             .collect();
         let analysis = analyze_with_modules_mode(
             &module.program,
@@ -529,12 +506,11 @@ fn analyze_modules_with_warnings_mode(
             module_analysis::export_selectors(module),
             imported_types.clone(),
             module_constants.clone(),
-            bnmath_modules,
             standard_modules,
             library_capabilities(graph),
             module.id == graph.root,
-            module.standard_module.is_some(),
-            module.standard_module.is_some(),
+            module.binding.is_some(),
+            module.binding.is_some(),
             collect_warnings,
         )
         .map_err(|diagnostic| ModuleAnalysisError {
@@ -566,9 +542,6 @@ fn library_capabilities(graph: &ModuleGraph) -> HashMap<String, Vec<String>> {
     graph
         .modules
         .iter()
-        .filter(|loaded| {
-            loaded.standard_module == Some(crate::module_graph::StandardModule::Library)
-        })
         .filter_map(|loaded| {
             let table = loaded.binding.as_ref()?;
             let name = loaded.path.file_stem()?.to_str()?;
@@ -578,17 +551,7 @@ fn library_capabilities(graph: &ModuleGraph) -> HashMap<String, Vec<String>> {
 }
 
 fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGraph) {
-    let find_std = |std| {
-        graph
-            .modules
-            .iter()
-            .filter_map(|loaded| (loaded.standard_module == Some(std)).then_some(loaded.id))
-            .collect()
-    };
     for loaded in &graph.modules {
-        if loaded.standard_module != Some(crate::module_graph::StandardModule::Library) {
-            continue;
-        }
         let Some(table) = loaded.binding.as_ref() else {
             continue;
         };
@@ -596,11 +559,6 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
             .counted_library_classes
             .extend(table.handles.keys().map(|class| (loaded.id, class.clone())));
     }
-    model.bncrypto_modules = find_std(crate::module_graph::StandardModule::BNCrypto);
-    model.bnjson_modules = find_std(crate::module_graph::StandardModule::BNJson);
-    model.bndata_modules = find_std(crate::module_graph::StandardModule::BNData);
-    model.bnsqlite_modules = find_std(crate::module_graph::StandardModule::BNSqlite);
-    model.bncompress_modules = find_std(crate::module_graph::StandardModule::BNCompress);
 }
 
 #[path = "semantic/module_analysis.rs"]

@@ -334,7 +334,24 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
         ) => {
             (expected_dimensions == actual_dimensions
                 || open_first_dimension(expected_dimensions, actual_dimensions))
-                && compatible(expected, actual)
+                && (compatible(expected, actual)
+                    || (open_first_dimension(expected_dimensions, actual_dimensions)
+                        && is_float(expected)
+                        && is_numeric(actual)))
+        }
+        (
+            Type::Vector {
+                element: expected,
+                dimensions: expected_dimensions,
+            },
+            Type::Pointer {
+                element: actual,
+                length: _,
+            },
+        ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+            && (compatible(expected, actual) || (is_float(expected) && is_numeric(actual))) =>
+        {
+            true
         }
         (
             Type::Pointer {

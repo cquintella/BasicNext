@@ -611,14 +611,6 @@ crates/bn_frontend/src/lowering/helpers.rs	prose	HOST.{name} cannot be lowered
 crates/bn_frontend/src/lowering/helpers.rs	prose	type information is missing for IR lowering
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	destructor has no receiver
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	implicit SUPER call has no receiver
-crates/bn_frontend/src/module_graph.rs	identifier	BNCrypto.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNData.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNDispatch.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNFfi.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNJson.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNMath.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNSqlite.bn
-crates/bn_frontend/src/module_graph.rs	identifier	BNWeb.bn
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_CYCLE
@@ -729,14 +721,11 @@ crates/bn_frontend/src/parser/phase4.rs	prose	the current declaration or stateme
 crates/bn_frontend/src/semantic.rs	identifier	HOST
 crates/bn_frontend/src/semantic.rs	prose	an imported module must not declare Start
 crates/bn_frontend/src/semantic.rs	prose	only the executable module may import HOST.Main
-crates/bn_frontend/src/semantic/analyzer1.rs	identifier	BNData
-crates/bn_frontend/src/semantic/analyzer1.rs	identifier	BNSqlite
 crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST
 crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST
 crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST.Main
 crates/bn_frontend/src/semantic/analyzer1.rs	prose	'{export}' is exported but is not a type; 0.5.2 qualified import binds exported CLASS, STRUCT or INTERFACE only (import the whole module for functions and constants)
 crates/bn_frontend/src/semantic/analyzer1.rs	prose	'{export}' is not an export of the imported module
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	BNSqlite requires BNData to represent query results
 crates/bn_frontend/src/semantic/analyzer1.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
 crates/bn_frontend/src/semantic/analyzer1.rs	prose	CLASS '{name}' repeats interface '{interface}'
 crates/bn_frontend/src/semantic/analyzer1.rs	prose	CONSTRUCTOR must be an instance function
@@ -897,14 +886,6 @@ crates/bn_frontend/src/semantic/analyzer6.rs	prose	type-name access
 crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not an alternative of {}
 crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not callable
 crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} worker argument(s)
-crates/bn_frontend/src/semantic/analyzer7.rs	identifier	BNMath.ROUND
-crates/bn_frontend/src/semantic/analyzer7.rs	identifier	BNMath.TOTIMESTAMP
-crates/bn_frontend/src/semantic/analyzer7.rs	identifier	BNMath.VAL
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	DATE, TIME
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	FLOAT, INTEGER
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	compatible numeric arguments
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	floating-point arguments
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	numeric arguments
 crates/bn_frontend/src/semantic/analyzer7.rs	prose	type '{name}' is not declared or imported
 crates/bn_frontend/src/semantic/analyzer7.rs	prose	variable-length vectors are reserved for the BNData library
 crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Clock

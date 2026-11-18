@@ -4,6 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use crate::{
     ast::{
@@ -12,7 +13,7 @@ use crate::{
         compound_binary_operator,
     },
     diagnostic::Diagnostic,
-    module_graph::{ModuleGraph, ModuleId as FrontendModuleId, StandardModule},
+    module_graph::{ModuleGraph, ModuleId as FrontendModuleId},
     semantic::{SemanticModel, SymbolId as FrontendSymbolId, static_len},
     source::Span,
 };
@@ -424,7 +425,7 @@ fn lower_graph_unvalidated(
                 class_model.add_interface(&sub, iface);
             }
         }
-        if let Some(standard) = loaded.standard_module {
+        if loaded.binding.is_some() {
             // Its STRUCTs are values programs build (`Log.Event`); its classes
             // are native resources with no fields.
             collect_layouts(
@@ -438,7 +439,7 @@ fn lower_graph_unvalidated(
             qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
             // BNMath's STATIC fields are its range constants, folded where they
             // are read (`is_bnmath_constant_owner`): they have no storage.
-            if standard == StandardModule::BNMath {
+            if matches_library_stem(&loaded.path, bn_catalog::text("modules", "module.math")) {
                 continue;
             }
             let mut data = lower_standard_module_data(
@@ -528,22 +529,30 @@ fn lower_graph_unvalidated(
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNData))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.data"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bnmath_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNMath))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.math"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         library_modules: graph
             .modules
             .iter()
-            .filter(|loaded| loaded.standard_module == Some(StandardModule::Library))
+            .filter(|loaded| loaded.binding.is_some())
             .filter_map(|loaded| {
                 let name = loaded.path.file_stem()?.to_str()?;
                 Some((ir_module_id(loaded.id), name.to_owned()))
@@ -553,56 +562,84 @@ fn lower_graph_unvalidated(
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNJson))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.json"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bnweb_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNWeb))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.web"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bndispatch_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNDispatch))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.dispatch"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bncrypto_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNCrypto))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.crypto"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bncompress_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNCompress))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.compress"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bnsqlite_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNSqlite))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.sqlite"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         bnffi_providers: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNFfi))
-                    .then_some(ir_module_id(loaded.id))
+                (loaded.binding.is_some()
+                    && matches_library_stem(
+                        &loaded.path,
+                        bn_catalog::text("modules", "module.ffi"),
+                    ))
+                .then_some(ir_module_id(loaded.id))
             })
             .collect(),
         library_bindings: graph
@@ -671,6 +708,10 @@ use helpers::{
     random_import_span, standard_import_span, static_class_name, type_at, type_test_name,
     typed_literal_constant, user_class_name,
 };
+fn matches_library_stem(path: &Path, expected: &str) -> bool {
+    path.file_stem().is_some_and(|stem| stem == expected)
+}
+
 fn default_span() -> Span {
     Span {
         start: crate::source::Position {

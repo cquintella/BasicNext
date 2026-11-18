@@ -21,22 +21,6 @@ use crate::{
 
 pub use crate::types::ModuleId;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StandardModule {
-    BNData,
-    BNMath,
-    BNWeb,
-    BNJson,
-    BNDispatch,
-    BNCrypto,
-    BNCompress,
-    BNSqlite,
-    BNFfi,
-    /// A library module of the standard root served only through its
-    /// binding descriptor: the core knows it by no name.
-    Library,
-}
-
 /// Where an effective import root came from. Logged per root and per resolved
 /// module so a stray ancestor `modules/bn` can never hijack resolution silently.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,7 +75,6 @@ pub struct LoadedModule {
     /// Parallel to `imports`: `Some(E)` when `IMPORT M.E AS A` resolved to
     /// export `E` of module `M` (0.5.2 I1) instead of a nested module.
     pub export_selectors: Vec<Option<String>>,
-    pub standard_module: Option<StandardModule>,
     /// The binding descriptor beside a standard library module;
     /// `None` when the library ships none.
     pub binding: Option<std::sync::Arc<bn_ir::binding::BindingTable>>,
@@ -191,6 +174,14 @@ pub(crate) fn load_with_overlays_and_paths(
     })
 }
 
+fn contains_bn_modules(directory: &Path) -> bool {
+    fs::read_dir(directory).ok().is_some_and(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|ext| ext == "bn"))
+    })
+}
+
 /// Locates the standard-library `modules/bn` root and records where it came
 /// from. An explicit `BN_HOME` is authoritative: it is used even when no
 /// stdlib exists beneath it (imports then fail at that path), so an ancestor
@@ -210,8 +201,19 @@ fn discover_standard_root(root_directory: &Path, bn_home: Option<OsString>) -> M
     let ancestor_stdlib = |start: &Path| {
         start
             .ancestors()
-            .map(|directory| directory.join("modules/bn"))
-            .find(|directory| directory.is_dir())
+            .flat_map(|directory| {
+                [
+                    directory.join("modules/bn"),
+                    directory.join("bnstandardlibs/modules/bn"),
+                ]
+            })
+            .find(|directory| contains_bn_modules(directory))
+            .or_else(|| {
+                start
+                    .ancestors()
+                    .map(|directory| directory.join("modules/bn"))
+                    .find(|directory| directory.is_dir())
+            })
     };
     if let Some(path) = ancestor_stdlib(root_directory) {
         return ModuleRoot {
@@ -380,12 +382,8 @@ impl Loader<'_> {
             )
         })?);
         self.states.insert(path.clone(), State::Loaded(id));
-        let standard_module = standard_module(&path);
-        let binding = match standard_module {
-            Some(_) => crate::module_binding::read_descriptor(&path)
-                .map_err(|failure| binding_invalid(&failure, importer))?,
-            None => None,
-        };
+        let binding = crate::module_binding::read_descriptor(&path)
+            .map_err(|failure| binding_invalid(&failure, importer))?;
         self.modules.push(LoadedModule {
             id,
             path,
@@ -393,7 +391,6 @@ impl Loader<'_> {
             program,
             imports,
             export_selectors,
-            standard_module,
             binding,
             root,
         });
@@ -494,29 +491,6 @@ fn has_exact_entry(directory: &Path, name: &str) -> bool {
             .flatten()
             .any(|entry| entry.file_name() == std::ffi::OsStr::new(name))
     })
-}
-
-fn standard_module(path: &Path) -> Option<StandardModule> {
-    let in_bn = path
-        .parent()
-        .is_some_and(|directory| directory.ends_with("modules/bn"));
-    match path.file_name().and_then(|name| name.to_str()) {
-        Some("BNData.bn") if in_bn => Some(StandardModule::BNData),
-        Some("BNMath.bn") if in_bn => Some(StandardModule::BNMath),
-        Some("BNWeb.bn") if in_bn => Some(StandardModule::BNWeb),
-        Some("BNJson.bn") if in_bn => Some(StandardModule::BNJson),
-        Some("BNDispatch.bn") if in_bn => Some(StandardModule::BNDispatch),
-        Some("BNCrypto.bn") if in_bn => Some(StandardModule::BNCrypto),
-        Some(name) if in_bn && name == bn_catalog::text("modules", "file.compress") => {
-            Some(StandardModule::BNCompress)
-        }
-        Some("BNSqlite.bn") if in_bn => Some(StandardModule::BNSqlite),
-        Some("BNFfi.bn") if in_bn => Some(StandardModule::BNFfi),
-        Some(_) if in_bn && crate::module_binding::has_descriptor(path) => {
-            Some(StandardModule::Library)
-        }
-        _ => None,
-    }
 }
 
 fn read_source(

@@ -438,16 +438,7 @@ impl Analyzer {
             return Ok(Type::String);
         }
         let callee_type = self.expression(callee, locals)?;
-        if let ExpressionKind::Member { object, name } = &callee.kind
-            && let Some(Type::Module(module)) = self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
-                .map(|expression| &expression.ty)
-            && self.bnmath_modules.contains(module)
-        {
-            return self.math_call(name, arguments, locals, span);
-        }
+
         let dispatch_receiver = |class: &str| match &callee.kind {
             ExpressionKind::Member { object, .. } => self
                 .expressions

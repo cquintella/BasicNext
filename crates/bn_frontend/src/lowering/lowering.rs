@@ -525,26 +525,7 @@ pub(crate) fn lower_inherited_constructor(
     span: Span,
     methods: &HashSet<String>,
 ) -> Result<Function, Diagnostic> {
-    let empty_model = SemanticModel {
-        symbols: Vec::new(),
-        expressions: Vec::new(),
-        layouts: std::collections::HashMap::new(),
-        class_model: bn_types::class_model::ClassModel::new(),
-        bnmath_modules: HashSet::new(),
-        counted_library_classes: HashSet::new(),
-        library_capabilities: HashMap::new(),
-        bncrypto_modules: HashSet::new(),
-        bnjson_modules: HashSet::new(),
-        bndata_modules: HashSet::new(),
-        bnsqlite_modules: HashSet::new(),
-        bncompress_modules: HashSet::new(),
-        standard_modules: HashSet::new(),
-        module_constants: std::collections::HashMap::new(),
-        record_members: std::collections::HashMap::new(),
-        struct_fields: std::collections::HashMap::new(),
-        host_aliases: std::collections::HashMap::new(),
-        destructured_fields: Vec::new(),
-    };
+    let empty_model = SemanticModel::default();
     let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
     builder.derived_fields = Some(format!("{prefix}{class_name}.$fields"));
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
@@ -574,26 +555,7 @@ pub(crate) fn lower_inherited_destructor(
     span: Span,
     methods: &HashSet<String>,
 ) -> Result<Function, Diagnostic> {
-    let empty_model = SemanticModel {
-        symbols: Vec::new(),
-        expressions: Vec::new(),
-        layouts: std::collections::HashMap::new(),
-        class_model: bn_types::class_model::ClassModel::new(),
-        bnmath_modules: HashSet::new(),
-        counted_library_classes: HashSet::new(),
-        library_capabilities: HashMap::new(),
-        bncrypto_modules: HashSet::new(),
-        bnjson_modules: HashSet::new(),
-        bndata_modules: HashSet::new(),
-        bnsqlite_modules: HashSet::new(),
-        bncompress_modules: HashSet::new(),
-        standard_modules: HashSet::new(),
-        module_constants: std::collections::HashMap::new(),
-        record_members: std::collections::HashMap::new(),
-        struct_fields: std::collections::HashMap::new(),
-        host_aliases: std::collections::HashMap::new(),
-        destructured_fields: Vec::new(),
-    };
+    let empty_model = SemanticModel::default();
     let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     let callee = builder.function_constant(

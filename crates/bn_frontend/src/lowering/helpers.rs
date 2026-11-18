@@ -208,9 +208,9 @@ pub(crate) fn math_constant(name: &str) -> Option<Constant> {
 /// math.md says is one storage location, so both fold to the same constant.
 pub(crate) fn is_bnmath_constant_owner(model: &SemanticModel, owner: &Type) -> bool {
     match owner {
-        Type::Module(module) => model.bnmath_modules.contains(module),
+        Type::Module(module) => model.standard_modules.contains(module),
         Type::ImportedTypeName { module, name } => {
-            name == BNMATH_LIMITS_CLASS && model.bnmath_modules.contains(module)
+            name == BNMATH_LIMITS_CLASS && model.standard_modules.contains(module)
         }
         _ => false,
     }

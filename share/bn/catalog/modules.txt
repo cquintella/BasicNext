@@ -4,7 +4,13 @@
 
 module.compress = BNCompress
 module.json = BNJson
-file.compress = BNCompress.bn
+module.crypto = BNCrypto
+module.data = BNData
+module.math = BNMath
+module.web = BNWeb
+module.dispatch = BNDispatch
+module.sqlite = BNSqlite
+module.ffi = BNFfi
 type.compress_bytes = BNCompress.Bytes
 type.compress_zip_archive = BNCompress.ZipArchive
 type.crypto_bytes = BNCrypto.Bytes
@@ -15,7 +21,6 @@ type.fs_file = FS.File
 type.host_exec_result = HOST.Exec.Result
 type.host_net_addresses = HOST.Net.Addresses
 capability.num_procs = HOST.NumProcs
-module.crypto = BNCrypto
 module.abi_c = BNAbiC
 binding.abi_c = BNAbiC.binding
 op.library_call = library call

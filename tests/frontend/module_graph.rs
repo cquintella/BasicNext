@@ -86,10 +86,9 @@ fn official_bn_namespace_resolves_under_bn_directory() {
 fn bnmath_exports_come_from_the_module_file() {
     let graph = load(Path::new("tests/grammar/valid/bnmath-02.bn")).expect("load BNMath");
     let models = analyze_modules(&graph).expect("analyze BNMath import");
-    assert!(
-        graph.modules.iter().any(|module| module.standard_module
-            == Some(bn_frontend::module_graph::StandardModule::BNMath))
-    );
+    assert!(graph.modules.iter().any(|module| {
+        module.path.file_stem().is_some_and(|stem| stem == "BNMath") && module.binding.is_some()
+    }));
     let _ = models;
 }
 
@@ -123,7 +122,11 @@ fn host_net_and_external_web_logging_identities_resolve() {
         load(Path::new("tests/modules/bn-identities/main.bn")).expect("load 0.3 identities");
     analyze_modules(&graph).expect("identities must analyze");
     assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNDispatch)
+        module
+            .path
+            .file_stem()
+            .is_some_and(|stem| stem == "BNDispatch")
+            && module.binding.is_some()
     }));
 }
 

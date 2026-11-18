@@ -51,40 +51,7 @@ impl Builder<'_> {
             {
                 true
             }
-            // A counted `BNCrypto` handle, and the `KeyPair` record of two
-            // keys: a copy retains one count and the end of the last binding
-            // releases one (bncrypto.md, "Zeroized on drop or `RELEASE`").
-            Type::ImportedNamed { module, name }
-                if self.model.bncrypto_modules.contains(module)
-                    && (bn_ir::names::is_bncrypto_counted_handle(name)
-                        || bn_ir::names::is_bncrypto_counted_record(name)) =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnjson_modules.contains(module)
-                    && name == bn_ir::names::BNJSON_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bndata_modules.contains(module)
-                    && name == bn_ir::names::BNDATA_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnsqlite_modules.contains(module)
-                    && name == bn_ir::names::BNSQLITE_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bncompress_modules.contains(module)
-                    && bn_ir::names::is_bncompress_counted_handle(name) =>
-            {
-                true
-            }
+
             // Any other type of a natively implemented library is a handle
             // the IR does not count.
             Type::ImportedNamed { module, .. } if self.model.standard_modules.contains(module) => {
@@ -203,6 +170,8 @@ impl Builder<'_> {
             instruction,
             Instruction::Allocate { .. }
                 | Instruction::Call { .. }
+                | Instruction::DispatchSubmit { .. }
+                | Instruction::DispatchAwait { .. }
                 | Instruction::Vector { .. }
                 | Instruction::Default { .. }
                 | Instruction::Input { .. }
