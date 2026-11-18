@@ -7,7 +7,7 @@
 // object field and member stores, and class initialization.
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
-use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_ownership_emission(
@@ -57,85 +57,18 @@ pub(crate) fn lower_ownership_emission(
                 // no reference needs no runtime work. A fixed vector's
                 // storage is function-local; a STRUCT's is freed with its
                 // function.
-            } else if llvm_type(ty) == Some(crate::layout::handle_result_ty())
-                && matches!(ty, Type::Alternative(alternatives) if alternatives.iter().any(|item| matches!(item, Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } if name == "DataFrame")))
-            {
-                let v = value.0;
-                let union = T::struct_of([T::I1, T::Ptr, T::I64]);
-                let tag = format!("dfaltdelete{v}");
-                let continuation = take_continuation(block_id, state);
-                let own = O::reg(format!("v{v}"));
-                text.assign(
-                    format!("dfaltiserr{v}"),
-                    I::extract(union.clone(), own.clone(), 0),
-                );
-                text.emit(I::CondBr {
-                    cond: O::reg(format!("dfaltiserr{v}")),
-                    true_dest: continuation.clone(),
-                    false_dest: tag.clone(),
-                });
-                state.control_flow.label(text, tag);
-                text.assign(format!("dfalthandle{v}"), I::extract(union, own, 2));
-                let handle = vec![(T::I64, O::reg(format!("dfalthandle{v}")))];
-                let call = I::call(T::I32, "bn_rt_dataframe_close", handle);
-                emit_checked_i32_eq_zero(text, block_id, *value, call, &[], state);
-                text.emit(I::Br {
-                    dest: continuation.clone(),
-                });
-                state.control_flow.label(text, continuation);
-            } else if let Some(release) = bncrypto_alternative_release(module, ty) {
-                // A `BNCrypto` value in an `OR Error` status result: slot 2 is the
-                // handle only when the tag is clear (an error keeps its code there),
-                // so the release is guarded by the tag. Never the file release.
-                if let CryptoAlternativeRelease::Handle(slot, symbol) = release {
-                    let v = value.0;
-                    let union = T::struct_of([T::I1, T::Ptr, T::I64]);
-                    let tag = format!("{slot}altdelete{v}");
-                    let continuation = take_continuation(block_id, state);
-                    let own = O::reg(format!("v{v}"));
-                    text.assign(
-                        format!("{slot}altiserr{v}"),
-                        I::extract(union.clone(), own.clone(), 0),
-                    );
-                    text.emit(I::CondBr {
-                        cond: O::reg(format!("{slot}altiserr{v}")),
-                        true_dest: continuation.clone(),
-                        false_dest: tag.clone(),
-                    });
-                    state.control_flow.label(text, tag);
-                    text.assign(format!("{slot}althandle{v}"), I::extract(union, own, 2));
-                    let handle = vec![(T::I64, O::reg(format!("{slot}althandle{v}")))];
-                    text.assign(format!("{slot}altrc{v}"), I::call(T::I32, symbol, handle));
-                    text.emit(I::Br {
-                        dest: continuation.clone(),
-                    });
-                    state.control_flow.label(text, continuation);
-                }
-            } else if let Some((slot, symbol, checked)) = release_call(module, ty) {
-                // A handle-backed value: a `bn_rt` table index behind a ptr,
-                // or slot 2 of the aggregate (`FS.File`).
+            } else if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
+                // Slot 2 of the aggregate (`FS.File`).
                 let v = value.0;
                 let own = O::reg(format!("v{v}"));
-                let handle = format!("{slot}delhandle{v}");
-                let inst = if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
-                    I::extract(T::struct_of([T::I1, T::Ptr, T::I64]), own, 2)
-                } else {
-                    I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64)
-                };
+                let handle = format!("filedelhandle{v}");
+                let inst = I::extract(T::struct_of([T::I1, T::Ptr, T::I64]), own, 2);
                 text.assign(&handle, inst);
-                let ret_ty = if symbol == "bn_rt_ffi_release" {
-                    T::Void
-                } else {
-                    T::I32
-                };
-                let call = I::call(ret_ty, symbol, vec![(T::I64, O::reg(handle))]);
-                match checked {
-                    Rc::Checked => {
-                        emit_checked_i32_eq_zero(text, block_id, *value, call, &[], state);
-                    }
-                    Rc::Named => text.assign(format!("{slot}delrc{v}"), call),
-                    Rc::Dropped => text.emit(call),
-                }
+                text.emit(I::call(
+                    T::I32,
+                    "bn_rt_file_release",
+                    vec![(T::I64, O::reg(handle))],
+                ));
             } else {
                 emit_delete(text, module, *value, ty);
             }
@@ -437,84 +370,4 @@ pub(crate) fn lower_ownership_emission(
         _ => return false,
     }
     true
-}
-
-/// What happens to the status of a handle's release call.
-enum Rc {
-    /// Non-zero traps with the failure `bn_rt` recorded.
-    Checked,
-    /// Bound to `%<slot>delrc` and unused.
-    Named,
-    /// Not bound.
-    Dropped,
-}
-
-/// `BNSqlite.Connection` releases through `bn_rt_sqlite_close` only when the
-/// sqlite feature emitted the rest of the ABI. Without it, a connection is not
-/// a supported value and must not name a symbol absent from `libbn_rt.a`.
-fn sqlite_connection_release(
-    module: &Module,
-    ty: &Type,
-) -> Option<(&'static str, &'static str, Rc)> {
-    #[cfg(not(feature = "sqlite"))]
-    {
-        let _ = (module, ty);
-        None
-    }
-    #[cfg(feature = "sqlite")]
-    {
-        is_bnsqlite_connection_type(module, ty).then_some((
-            "sqlite",
-            "bn_rt_sqlite_close",
-            Rc::Named,
-        ))
-    }
-}
-
-/// `BNJson.Json` releases through `bn_rt_json_release` only when the json
-/// feature emitted the rest of the ABI. Without it, a document is not a
-/// supported value and must not name a symbol absent from `libbn_rt.a`.
-fn json_document_release(module: &Module, ty: &Type) -> Option<(&'static str, &'static str, Rc)> {
-    #[cfg(not(feature = "json"))]
-    {
-        let _ = (module, ty);
-        None
-    }
-    #[cfg(feature = "json")]
-    {
-        carries_bnjson(module, ty).then_some(("json", "bn_rt_json_release", Rc::Named))
-    }
-}
-
-/// The `bn_rt` call that releases a handle-backed value of type `ty`, with the
-/// slot prefix of its registers.
-fn release_call(module: &Module, ty: &Type) -> Option<(&'static str, &'static str, Rc)> {
-    let aggregate = llvm_type(ty) == Some(crate::layout::handle_result_ty());
-    Some(if is_bndata_dataframe_type(module, ty) {
-        ("df", "bn_rt_dataframe_close", Rc::Checked)
-    } else if aggregate {
-        ("file", "bn_rt_file_release", Rc::Dropped)
-    } else if let Some(release) = json_document_release(module, ty) {
-        release
-    } else if is_bncrypto_bytes_type(module, ty) {
-        ("cry", "bn_rt_crypto_bytes_release", Rc::Named)
-    } else if is_bncrypto_key_type(module, ty) {
-        ("cryk", "bn_rt_crypto_key_release", Rc::Named)
-    } else if is_bncrypto_secret_type(module, ty) {
-        ("crys", "bn_rt_crypto_secret_release", Rc::Named)
-    } else if is_bncrypto_secret_key_type(module, ty) {
-        ("crysk", "bn_rt_crypto_secret_key_release", Rc::Named)
-    } else if let Some((slot, symbol)) = bncrypto_handle_release(module, ty) {
-        (slot, symbol, Rc::Named)
-    } else if is_bncompress_bytes_type(module, ty) {
-        ("cmp", "bn_rt_compress_bytes_release", Rc::Named)
-    } else if is_bncompress_zip_type(module, ty) {
-        ("cmpz", "bn_rt_zip_release", Rc::Named)
-    } else if let Some(release) = sqlite_connection_release(module, ty) {
-        release
-    } else if is_bnffi_type(module, ty) {
-        ("ffi", "bn_rt_ffi_release", Rc::Dropped)
-    } else {
-        return None;
-    })
 }

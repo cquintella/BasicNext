@@ -21,7 +21,7 @@ pub(crate) fn analyze_function<'a>(
     let mut input_count = 0;
     let mut uses_string_concat = false;
     let mut uses_bn_rt = false;
-    let mut uses_bn_rt_math = false;
+    let mut uses_temporal = false;
     let mut uses_float_print = false;
     let mut uses_string_ops = false;
     let mut uses_temporal_print = false;
@@ -113,33 +113,21 @@ pub(crate) fn analyze_function<'a>(
                             uses_bn_rt = true;
                             uses_heap |= name == "CHAR";
                         }
-                        if is_bndata_dataframe_call(module, name) {
-                            uses_bn_rt = true;
-                        }
                         if native_call::native_binding(module, name).is_some() {
                             uses_bn_rt = true;
                         }
-                        if bnmath_method(module, name).is_some()
-                            || matches!(
-                                name.as_str(),
-                                "Date.Parse"
-                                    | "Time.Parse"
-                                    | "Timestamp.Parse"
-                                    | "Timestamp.Format"
-                            )
-                        {
-                            uses_bn_rt_math = true;
-                        }
-                        if let Some(member) = bncrypto_method(module, name) {
-                            uses_bn_rt = true;
-                            uses_heap |= crate::helpers::KEYPAIR_CONSTRUCTORS.contains(&member);
-                        }
-                        if bncompress_method(module, name).is_some() {
-                            uses_bn_rt = true;
-                        }
-                        #[cfg(feature = "json")]
-                        if bnjson_member(module, name).is_some() {
-                            uses_bn_rt = true;
+                        if matches!(
+                            name.as_str(),
+                            "Date.Parse"
+                                | "Time.Parse"
+                                | "Timestamp.Parse"
+                                | "Timestamp.Format"
+                                | "TimeZone.Offset"
+                                | "TimeZone.IsDST"
+                                | "Timestamp.AtZone"
+                                | "Timestamp.FromLocal"
+                        ) {
+                            uses_temporal = true;
                         }
                         functions.insert(*destination, name.as_str());
                         values.insert(*destination, ty.clone());
@@ -285,15 +273,6 @@ pub(crate) fn analyze_function<'a>(
                     }) {
                         uses_heap = true;
                         owned_struct_results.insert(*destination);
-                    }
-                    if matches!(
-                        functions
-                            .get(callee)
-                            .and_then(|name| bndata_dataframe_method(name)),
-                        Some("column_name" | "get_string")
-                    ) {
-                        uses_heap = true;
-                        uses_string_ops = true;
                     }
                     if !matches!(ty, Type::Named(name) if name == "VOID") {
                         let value_ty = if functions.get(callee).is_some_and(|name| {
@@ -584,7 +563,7 @@ pub(crate) fn analyze_function<'a>(
         owned_struct_results,
         uses_string_concat,
         uses_bn_rt,
-        uses_bn_rt_math,
+        uses_temporal,
         uses_float_print,
         uses_string_ops,
         uses_temporal_print,

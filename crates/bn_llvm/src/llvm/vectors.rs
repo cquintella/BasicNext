@@ -162,46 +162,12 @@ pub(crate) fn emit_allocate(
         text.assign(format!("v{dest}"), handle);
         return;
     }
-    if is_bndata_dataframe_type(module, ty) {
-        text.entry_alloca(format!("dfout{dest}"), T::I64);
-        let args = vec![
-            (T::Ptr, O::null()),
-            (T::I32, O::int(0)),
-            (T::Ptr, r("dfout")),
-        ];
-        let call = I::call(T::I32, "bn_rt_dataframe_create", args);
-        text.assign(format!("dfrc{dest}"), call);
-        text.assign(format!("dfhandle{dest}"), I::load(T::I64, r("dfout")));
-        let pointer = I::cast(CastOp::IntToPtr, T::I64, r("dfhandle"), T::Ptr);
-        text.assign(format!("v{dest}"), pointer);
-        return;
-    }
     if let Some((module_id, name)) = library_ownership::module_and_name(ty)
         && let Some(table) = module.library_bindings.get(&module_id)
         && let Some(bn_ir::binding::MemberBinding::Native(binding)) =
             table.member(&bn_ir::names::constructor_name(name))
     {
         native_call::lower_native_call(text, destination, binding, arguments, analysis);
-        return;
-    }
-    if is_bnffi_type(module, ty) {
-        let Type::ImportedNamed { name, .. } = ty else {
-            unreachable!()
-        };
-        let type_code = bnffi_type_code(name).expect("validated BNFfi class");
-        let call = I::call(
-            T::I64,
-            "bn_rt_ffi_new_record",
-            vec![(T::I32, O::int(i64::from(type_code)))],
-        );
-        text.assign(format!("ffih{dest}"), call);
-        let pointer = I::cast(
-            CastOp::IntToPtr,
-            T::I64,
-            O::reg(format!("ffih{dest}")),
-            T::Ptr,
-        );
-        text.assign(format!("v{dest}"), pointer);
         return;
     }
     if let Type::Pointer { element, .. } = ty {

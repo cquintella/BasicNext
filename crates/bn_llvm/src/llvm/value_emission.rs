@@ -138,10 +138,8 @@ pub(crate) fn lower_value_emission(
             // header, no ARC ownership.
             let file_handle = matches!(ty, Type::Named(name) if name == "FS.File");
             if !matches!(ty, Type::Pointer { .. })
-                && !is_bndata_dataframe_type(module, ty)
                 && !helpers::is_integer_handle_type(module, ty)
                 && !file_handle
-                && !is_bnffi_type(module, ty)
             {
                 let class_global = format!("@.bn_cls_{}", sanitize_symbol(type_name));
                 emit_store_object_class(text, *destination, &class_global);
@@ -161,7 +159,7 @@ pub(crate) fn lower_value_emission(
                     &O::reg(format!("allocbase{}", destination.0)),
                     state,
                 );
-            } else if is_class_type(module, ty) && !is_bnffi_type(module, ty) {
+            } else if is_class_type(module, ty) {
                 arc_ops::register(
                     text,
                     *destination,

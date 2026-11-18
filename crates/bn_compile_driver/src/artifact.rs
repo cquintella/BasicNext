@@ -88,6 +88,51 @@ pub(crate) fn native_runtime_link_args() -> &'static [&'static str] {
     native_runtime_link_args_for_os(std::env::consts::OS)
 }
 
+/// Linker flags from `.binding` `link` directives for `target_os`.
+pub(crate) fn link_requirement_args_for_os(
+    links: &[bn_llvm::LinkRequirement],
+    target_os: &str,
+) -> Vec<String> {
+    use bn_llvm::{LinkKind, Platform};
+
+    let current = match target_os {
+        "macos" => Some(Platform::MacOs),
+        "linux" => Some(Platform::Linux),
+        "windows" => Some(Platform::Windows),
+        _ => None,
+    };
+    let Some(current) = current else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut args = Vec::new();
+    for requirement in links {
+        if requirement.platform != current {
+            continue;
+        }
+        if !seen.insert((
+            matches!(requirement.kind, LinkKind::Framework),
+            requirement.name.as_str(),
+        )) {
+            continue;
+        }
+        match requirement.kind {
+            LinkKind::Framework => {
+                args.push("-framework".into());
+                args.push(requirement.name.clone());
+            }
+            LinkKind::Library => {
+                args.push(format!("-l{}", requirement.name));
+            }
+        }
+    }
+    args
+}
+
+pub(crate) fn link_requirement_args(links: &[bn_llvm::LinkRequirement]) -> Vec<String> {
+    link_requirement_args_for_os(links, std::env::consts::OS)
+}
+
 /// Writes `bytes` to a file that must not exist yet (`create_new`: no
 /// overwrite, no symlink followed).
 pub(crate) fn write_new(path: &Path, bytes: &str) -> io::Result<()> {
@@ -181,7 +226,7 @@ pub(crate) fn product_path(options: &Options) -> Option<std::path::PathBuf> {
 #[allow(clippy::too_many_lines)] // External tool command construction stays auditable here.
 pub(crate) fn emit_build_output(
     llvm: String,
-    library_archives: &std::collections::BTreeSet<String>,
+    link_metadata: &bn_llvm::NativeLinkMetadata,
     options: &Options,
     build_options: BuildOptions,
     process_log: &mut ProcessLog,
@@ -246,8 +291,8 @@ pub(crate) fn emit_build_output(
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
         let mut static_libs = Vec::new();
-        for archive in library_archives {
-            let path = match configured_library_archive(archive) {
+        for archive in &link_metadata.archives {
+            let path = match configured_library_archive(archive, &options.library_paths) {
                 Ok(path) => path,
                 Err(message) => {
                     eprintln!(
@@ -263,159 +308,21 @@ pub(crate) fn emit_build_output(
             };
             static_libs.push(path.display().to_string());
         }
-        if llvm.contains("@bn_rt_crypto_") {
-            let path = match configured_library_archive("bn_crypto") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_json_") {
-            let path = match configured_library_archive("bn_json") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_compress_") {
-            let path = match configured_library_archive("bn_compress") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_sqlite_") {
-            let path = match configured_library_archive("bn_sqlite") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_dataframe_") {
-            let path = match configured_library_archive("bn_data") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_math_") {
-            let path = match configured_library_archive("bn_math") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_dispatch_") {
-            let path = match configured_library_archive("bn_dispatch") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_ffi_") {
-            let path = match configured_library_archive("bn_ffi") {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(path.display().to_string());
-        }
-        if llvm.contains("@bn_rt_") {
-            let bn_rt = match configured_bn_rt_lib() {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(bn_rt.display().to_string());
-        }
+        let bn_rt = match configured_bn_rt_lib() {
+            Ok(path) => path,
+            Err(message) => {
+                eprintln!(
+                    "{}",
+                    tool_diagnostic(
+                        DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                        message,
+                        &options.diagnostic_catalog,
+                    )
+                );
+                return tool_error();
+            }
+        };
+        static_libs.push(bn_rt.display().to_string());
         if llvm.contains("@bn_abi_c_probe_write") {
             let probe = match configured_bn_abi_c_lib() {
                 Ok(path) => path,
@@ -454,32 +361,8 @@ pub(crate) fn emit_build_output(
             if debug_flag.is_none() {
                 command_args.extend(dead_code_link_args().iter().map(ToString::to_string));
             }
-            #[cfg(target_os = "linux")]
-            if llvm.contains("@bn_rt_ffi_") {
-                command_args.push("-ldl".to_string());
-            }
         }
-        if llvm.contains("@bn_web_") {
-            #[cfg(target_os = "macos")]
-            {
-                command_args.extend([
-                    "-framework".into(),
-                    "Security".into(),
-                    "-framework".into(),
-                    "CoreFoundation".into(),
-                    "-framework".into(),
-                    "SystemConfiguration".into(),
-                ]);
-            }
-            #[cfg(target_os = "linux")]
-            {
-                command_args.extend(["-lpthread".into(), "-ldl".into()]);
-            }
-            #[cfg(windows)]
-            {
-                command_args.extend(["-lsecur32".into(), "-lcrypt32".into()]);
-            }
-        }
+        command_args.extend(link_requirement_args(&link_metadata.links));
         command_args.extend(["-o".into(), output.into()]);
         process_log.event(
             LogLevel::Debug,

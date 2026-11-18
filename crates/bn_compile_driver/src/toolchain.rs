@@ -70,7 +70,10 @@ pub(crate) fn configured_bn_abi_c_lib() -> Result<PathBuf, String> {
         .ok_or_else(|| bn_catalog::text("cli", "msg.libbn_abi_c_a_not_found").into())
 }
 
-pub(crate) fn configured_library_archive(archive: &str) -> Result<PathBuf, String> {
+pub(crate) fn configured_library_archive(
+    archive: &str,
+    library_paths: &[PathBuf],
+) -> Result<PathBuf, String> {
     // Do not let a malformed IR archive name escape the configured directory.
     if archive.is_empty()
         || !archive
@@ -100,6 +103,12 @@ pub(crate) fn configured_library_archive(archive: &str) -> Result<PathBuf, Strin
     } else {
         format!("lib{archive}.a")
     };
+    for directory in library_paths {
+        let path = directory.join(&file_name);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
     if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
         let path = PathBuf::from(home).join("share/bn/lib").join(&file_name);
         if path.is_file() {

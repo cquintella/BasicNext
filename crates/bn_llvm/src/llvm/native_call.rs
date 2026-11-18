@@ -64,22 +64,23 @@ pub(crate) fn call_arity_matches(
 }
 
 /// Whether this emitter lowers the parameter and result forms of `binding`.
-/// Each admitted form is one a library member drives end to end on `bnc`;
-/// the others (`i32`, `f64` and `bytes` parameters; `i32`, `f64`, `bytes`,
-/// `address`, `callback`, `endpoint` and `cidr` values, and the fallible
-/// forms of those and of `i64`) have no proven marshaling yet, so the call
-/// is refused at its span instead of being emitted.
+/// The remaining forms (`Endpoint` and `Cidr` values, and the fallible forms of
+/// `Callback`, `Bytes`, `Struct`, `Endpoint`, and `Cidr`) have no proven
+/// marshaling yet, so the call is refused at its span instead of being emitted.
 #[must_use]
 pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
     let parameters = binding.parameters.iter().all(|parameter| {
         matches!(
             parameter,
-            AbiType::Int64
+            AbiType::Int32
+                | AbiType::Int64
+                | AbiType::Float64
                 | AbiType::Boolean
                 | AbiType::Handle
                 | AbiType::String
                 | AbiType::Address
                 | AbiType::Callback
+                | AbiType::Bytes
                 | AbiType::Endpoint
                 | AbiType::Cidr
                 | AbiType::Struct
@@ -89,11 +90,26 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
         ResultConvention::Void | ResultConvention::VoidOrError => true,
         ResultConvention::Value(value) => matches!(
             value,
-            AbiType::Int64 | AbiType::Boolean | AbiType::Handle | AbiType::String
+            AbiType::Int32
+                | AbiType::Int64
+                | AbiType::Float64
+                | AbiType::Boolean
+                | AbiType::Handle
+                | AbiType::String
+                | AbiType::Address
+                | AbiType::Callback
+                | AbiType::Bytes
+                | AbiType::Struct
         ),
         ResultConvention::ValueOrError(value) => matches!(
             value,
-            AbiType::Boolean | AbiType::Handle | AbiType::String | AbiType::Address
+            AbiType::Int32
+                | AbiType::Int64
+                | AbiType::Float64
+                | AbiType::Boolean
+                | AbiType::Handle
+                | AbiType::String
+                | AbiType::Address
         ),
     };
     parameters && result
@@ -319,7 +335,14 @@ pub(crate) fn lower_native_call(
                 call_args.push((T::I64, val));
             }
             AbiType::Float64 => {
-                call_args.push((T::Double, O::reg(format!("v{}", val_id.0))));
+                let own = O::reg(format!("v{}", val_id.0));
+                if analysis.values.get(&val_id).and_then(llvm_type) == Some(T::Float) {
+                    let wide = format!("nbf64_{dest}_{p_idx}");
+                    text.assign(&wide, I::cast(CastOp::FPExt, T::Float, own, T::Double));
+                    call_args.push((T::Double, O::reg(wide)));
+                } else {
+                    call_args.push((T::Double, own));
+                }
             }
             AbiType::Boolean => {
                 let reg_name = format!("nbflag{dest}_{p_idx}");
@@ -375,7 +398,16 @@ pub(crate) fn lower_native_call(
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 => {
                 let call = I::call(T::I32, &binding.symbol, call_args);
-                text.assign(format!("v{dest}"), call);
+                if analysis.values.get(&destination).and_then(llvm_type) == Some(T::I64) {
+                    let narrow = format!("nbi32res{dest}");
+                    text.assign(&narrow, call);
+                    text.assign(
+                        format!("v{dest}"),
+                        I::cast(CastOp::SExt, T::I32, O::reg(narrow), T::I64),
+                    );
+                } else {
+                    text.assign(format!("v{dest}"), call);
+                }
             }
             AbiType::Int64 => {
                 let call = I::call(T::I64, &binding.symbol, call_args);
@@ -559,33 +591,31 @@ mod tests {
             result,
             receiver: Receiver::Instance,
         };
-        for parameter in [AbiType::Int32, AbiType::Float64, AbiType::Bytes] {
-            let binding = with(vec![parameter], ResultConvention::VoidOrError);
-            assert!(!lowering_supported(&binding), "{parameter:?} parameter");
+        for value in [AbiType::Endpoint, AbiType::Cidr] {
+            let binding = with(vec![], ResultConvention::Value(value));
+            assert!(!lowering_supported(&binding), "{value:?} value");
         }
         for value in [
-            AbiType::Int32,
-            AbiType::Float64,
             AbiType::Bytes,
-            AbiType::Address,
             AbiType::Callback,
             AbiType::Endpoint,
             AbiType::Cidr,
+            AbiType::Struct,
         ] {
-            let binding = with(vec![], ResultConvention::Value(value));
-            assert!(!lowering_supported(&binding), "{value:?} value");
+            let binding = with(vec![], ResultConvention::ValueOrError(value));
+            assert!(!lowering_supported(&binding), "{value:?} OR Error");
         }
         for value in [
             AbiType::Int32,
             AbiType::Int64,
             AbiType::Float64,
-            AbiType::Bytes,
-            AbiType::Callback,
-            AbiType::Endpoint,
-            AbiType::Cidr,
+            AbiType::Boolean,
+            AbiType::Handle,
+            AbiType::String,
+            AbiType::Address,
         ] {
-            let binding = with(vec![], ResultConvention::ValueOrError(value));
-            assert!(!lowering_supported(&binding), "{value:?} OR Error");
+            let binding = with(vec![value], ResultConvention::ValueOrError(value));
+            assert!(lowering_supported(&binding), "{value:?} OR Error supported");
         }
     }
 
@@ -610,7 +640,7 @@ mod tests {
             uses_string_concat: false,
             uses_bn_rt: true,
             uses_arc: false,
-            uses_bn_rt_math: false,
+            uses_temporal: false,
             uses_float_print: false,
             uses_string_ops: false,
             uses_temporal_print: false,

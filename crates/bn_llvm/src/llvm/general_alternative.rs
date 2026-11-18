@@ -299,48 +299,6 @@ pub(crate) fn emit_default(
     );
 }
 
-/// Writes `%{name}` = a general alternative holding `unit` when `flag` is
-/// set, else `value` with payload `bits` (a runtime result such as
-/// `BNMath.MODE`, `FLOAT OR NA`).
-pub(crate) fn from_flag(
-    text: &mut crate::ir::LlvmModule,
-    name: &str,
-    flag: LlvmOperand,
-    unit: &Type,
-    value: &Type,
-    bits: LlvmOperand,
-) {
-    let reg = |suffix: &str| format!("{name}_{suffix}");
-    text.assign(
-        reg("tagvalue"),
-        LlvmInst::select(flag, I32, tag(unit), tag(value)),
-    );
-    text.assign(
-        reg("tag"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::undef(),
-            I32,
-            LlvmOperand::reg(reg("tagvalue")),
-            0,
-        ),
-    );
-    text.assign(
-        reg("ptr"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("tag")),
-            Ptr,
-            LlvmOperand::null(),
-            1,
-        ),
-    );
-    text.assign(
-        name,
-        LlvmInst::insert(layout(), LlvmOperand::reg(reg("ptr")), I64, bits, 2),
-    );
-}
-
 /// Widening (0.6.md, "Alternative types: identity and assignment", rule 3)
 /// from an alternative with a dedicated layout a general alternative can
 /// contain. Each keeps a payload where the general layout keeps it, so only

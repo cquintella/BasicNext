@@ -76,26 +76,8 @@ pub(crate) fn emit_preamble(
     if uses_bn_rt {
         write_declarations(text, runtime_abi::BN_RT_DECLARATIONS);
     }
-    if !module.bncrypto_providers.is_empty() {
-        write_declarations(text, crypto_abi::CRYPTO_DECLARATIONS);
-    }
-    if !module.bnjson_providers.is_empty() {
-        write_declarations(text, json_abi::JSON_DECLARATIONS);
-    }
-    if !module.bncompress_providers.is_empty() {
-        write_declarations(text, compress_abi::COMPRESS_DECLARATIONS);
-    }
-    if !module.bnsqlite_providers.is_empty() {
-        write_declarations(text, sqlite_abi::SQLITE_DECLARATIONS);
-    }
-    if !module.bndata_providers.is_empty() {
-        write_declarations(text, data_abi::DATA_DECLARATIONS);
-    }
-    if functions
-        .iter()
-        .any(|(_, analysis)| analysis.uses_bn_rt_math)
-    {
-        write_declarations(text, runtime_abi::BN_RT_MATH_DECLARATIONS);
+    if functions.iter().any(|(_, analysis)| analysis.uses_temporal) {
+        write_declarations(text, runtime_abi::TEMPORAL_DECLARATIONS);
     }
     if functions
         .iter()

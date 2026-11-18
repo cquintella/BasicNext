@@ -139,6 +139,12 @@ pub(crate) fn lower_dispatch_emission(
                 (T::I32, O::uint(arg_count as u64)),
                 (T::Ptr, r("ticket")),
             ];
+            text.declare_external(crate::ir::ExternalSignature {
+                name: "bn_rt_dispatch_submit".to_string(),
+                ret: T::I32,
+                params: vec![T::I64, T::Ptr, T::Ptr, T::Ptr, T::I32, T::Ptr],
+                variadic: false,
+            });
             let submit = I::call(T::I32, "bn_rt_dispatch_submit", args);
             text.assign(format!("dispatchrc{d}"), submit);
             text.assign(format!("dispatchhandle{d}"), I::load(T::I64, r("ticket")));
@@ -174,6 +180,12 @@ pub(crate) fn lower_dispatch_emission(
                 (T::Ptr, r("result")),
                 (T::Ptr, r("error")),
             ];
+            text.declare_external(crate::ir::ExternalSignature {
+                name: "bn_rt_dispatch_await".to_string(),
+                ret: T::I32,
+                params: vec![T::I64, T::I64, T::Ptr, T::Ptr],
+                variadic: false,
+            });
             let call = I::call(T::I32, "bn_rt_dispatch_await", args);
             let alternatives = match ty {
                 Type::Alternative(alternatives)

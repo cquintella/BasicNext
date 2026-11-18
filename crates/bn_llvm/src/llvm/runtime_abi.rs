@@ -9,7 +9,7 @@
 // text anywhere else.
 
 use crate::ir::{
-    AbiType::{Double, Float, I1, I8, I16, I32, I64, Ptr, Void},
+    AbiType::{Double, I1, I32, I64, Ptr, Void},
     Declaration, Intrinsic, LlvmType, RuntimeFn, VariadicFn,
 };
 
@@ -43,35 +43,6 @@ signatures! {
     CONSOLE_NUM_COLS = "bn_rt_console_num_cols"() -> I32;
     CONSOLE_NUM_ROWS = "bn_rt_console_num_rows"() -> I32;
     CONSOLE_PRINT_AT = "bn_rt_console_print_at"(I32, I32, Ptr) -> I32;
-    DISPATCH_AWAIT = "bn_rt_dispatch_await"(I64, I64, Ptr, Ptr) -> I32;
-    DISPATCH_BARRIER_CLOSE = "bn_rt_dispatch_barrier_close"(I64) -> I32;
-    DISPATCH_BARRIER_CREATE = "bn_rt_dispatch_barrier_create"(I64, Ptr) -> I32;
-    DISPATCH_BARRIER_WAIT = "bn_rt_dispatch_barrier_wait"(I64, I64, Ptr) -> I32;
-    DISPATCH_CANCEL = "bn_rt_dispatch_cancel"(I64) -> I32;
-    DISPATCH_GROUP_CLOSE = "bn_rt_dispatch_group_close"(I64) -> I32;
-    DISPATCH_GROUP_CREATE = "bn_rt_dispatch_group_create"(Ptr) -> I32;
-    DISPATCH_GROUP_ENTER = "bn_rt_dispatch_group_enter"(I64) -> I32;
-    DISPATCH_GROUP_LEAVE = "bn_rt_dispatch_group_leave"(I64) -> I32;
-    DISPATCH_GROUP_WAIT = "bn_rt_dispatch_group_wait"(I64, I64) -> I32;
-    DISPATCH_MUTEX_CLOSE = "bn_rt_dispatch_mutex_close"(I64) -> I32;
-    DISPATCH_MUTEX_CREATE = "bn_rt_dispatch_mutex_create"(Ptr) -> I32;
-    DISPATCH_MUTEX_LOCK = "bn_rt_dispatch_mutex_lock"(I64, I64) -> I32;
-    DISPATCH_MUTEX_UNLOCK = "bn_rt_dispatch_mutex_unlock"(I64) -> I32;
-    DISPATCH_QUEUE_CLOSE = "bn_rt_dispatch_queue_close"(I64, I64) -> I32;
-    DISPATCH_QUEUE_CREATE = "bn_rt_dispatch_queue_create"(I64, Ptr) -> I32;
-    DISPATCH_QUEUE_CREATE_AUTO = "bn_rt_dispatch_queue_create_auto"(Ptr) -> I32;
-    DISPATCH_QUEUE_JOIN = "bn_rt_dispatch_queue_join"(I64, I64) -> I32;
-    DISPATCH_SEMAPHORE_ACQUIRE = "bn_rt_dispatch_semaphore_acquire"(I64, I64) -> I32;
-    DISPATCH_SEMAPHORE_CLOSE = "bn_rt_dispatch_semaphore_close"(I64) -> I32;
-    DISPATCH_SEMAPHORE_CREATE = "bn_rt_dispatch_semaphore_create"(I64, Ptr) -> I32;
-    DISPATCH_SEMAPHORE_RELEASE = "bn_rt_dispatch_semaphore_release"(I64) -> I32;
-    DISPATCH_SUBMIT = "bn_rt_dispatch_submit"(I64, Ptr, Ptr, Ptr, I32, Ptr) -> I32;
-    DISPATCH_TICKET_CANCEL = "bn_rt_dispatch_ticket_cancel"(I64, Ptr) -> I32;
-    DISPATCH_TICKET_CLOSE = "bn_rt_dispatch_ticket_close"(I64) -> I32;
-    DISPATCH_TICKET_ERROR = "bn_rt_dispatch_ticket_error"(I64, Ptr, Ptr) -> I32;
-    DISPATCH_TICKET_ID = "bn_rt_dispatch_ticket_id"(I64) -> I64;
-    DISPATCH_TICKET_IS_DONE = "bn_rt_dispatch_ticket_is_done"(I64) -> I32;
-    DISPATCH_TICKET_STATUS = "bn_rt_dispatch_ticket_status"(I64) -> I32;
     ENV_GET = "bn_rt_env_get"(Ptr, Ptr) -> I32;
     ENV_HAS = "bn_rt_env_has"(Ptr, Ptr) -> I32;
     ERROR_CODE = "bn_rt_error_code"(Ptr) -> I64;
@@ -115,56 +86,6 @@ signatures! {
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
-    MATH_ACOS = "bn_rt_math_acos"(Double) -> Double;
-    MATH_ASIN = "bn_rt_math_asin"(Double) -> Double;
-    MATH_ATAN = "bn_rt_math_atan"(Double) -> Double;
-    MATH_ATAN2 = "bn_rt_math_atan2"(Double, Double) -> Double;
-    MATH_CEIL = "bn_rt_math_ceil"(Double) -> Double;
-    MATH_COS = "bn_rt_math_cos"(Double) -> Double;
-    MATH_DEGREE_TO_RAD = "bn_rt_math_degree_to_rad"(Double) -> Double;
-    MATH_EXP = "bn_rt_math_exp"(Double) -> Double;
-    MATH_FABS = "bn_rt_math_fabs"(Double) -> Double;
-    MATH_FLOOR = "bn_rt_math_floor"(Double) -> Double;
-    MATH_FMA = "bn_rt_math_fma"(Double, Double, Double) -> Double;
-    MATH_FMAX = "bn_rt_math_fmax"(Double, Double) -> Double;
-    MATH_FMIN = "bn_rt_math_fmin"(Double, Double) -> Double;
-    MATH_FSIGN = "bn_rt_math_fsign"(Double) -> Double;
-    MATH_HYPOT = "bn_rt_math_hypot"(Double, Double) -> Double;
-    MATH_GCD = "bn_rt_math_gcd"(I64, I64) -> I64;
-    MATH_IABS = "bn_rt_math_iabs"(I64) -> I64;
-    MATH_IMAX = "bn_rt_math_imax"(I64, I64) -> I64;
-    MATH_IMIN = "bn_rt_math_imin"(I64, I64) -> I64;
-    MATH_ISIGN = "bn_rt_math_isign"(I64) -> I64;
-    MATH_LOG = "bn_rt_math_log"(Double) -> Double;
-    MATH_LOG10 = "bn_rt_math_log10"(Double) -> Double;
-    MATH_LOG2 = "bn_rt_math_log2"(Double) -> Double;
-    MATH_MEAN_F64 = "bn_rt_math_mean_f64"(Ptr, I32) -> Double;
-    MATH_MEAN_I32 = "bn_rt_math_mean_i32"(Ptr, I32) -> Double;
-    MATH_MEDIAN_F64 = "bn_rt_math_median_f64"(Ptr, I32) -> Double;
-    MATH_MEDIAN_I32 = "bn_rt_math_median_i32"(Ptr, I32) -> Double;
-    MATH_MODE_F64 = "bn_rt_math_mode_f64"(Ptr, I32, Ptr) -> I32;
-    MATH_MODE_I32 = "bn_rt_math_mode_i32"(Ptr, I32, Ptr) -> I32;
-    MATH_POW = "bn_rt_math_pow"(Double, Double) -> Double;
-    MATH_RAD_TO_DEGREE = "bn_rt_math_rad_to_degree"(Double) -> Double;
-    MATH_QUARTILE1_F64 = "bn_rt_math_quartile1_f64"(Ptr, I32) -> Double;
-    MATH_QUARTILE1_I32 = "bn_rt_math_quartile1_i32"(Ptr, I32) -> Double;
-    MATH_QUARTILE3_F64 = "bn_rt_math_quartile3_f64"(Ptr, I32) -> Double;
-    MATH_QUARTILE3_I32 = "bn_rt_math_quartile3_i32"(Ptr, I32) -> Double;
-    MATH_RANGE_F64 = "bn_rt_math_range_f64"(Ptr, I32) -> Double;
-    MATH_RANGE_I32 = "bn_rt_math_range_i32"(Ptr, I32) -> Double;
-    MATH_ROUND = "bn_rt_math_round"(Double, Double) -> Double;
-    MATH_SIN = "bn_rt_math_sin"(Double) -> Double;
-    MATH_SQRT = "bn_rt_math_sqrt"(Double) -> Double;
-    MATH_STUDENT_T = "bn_rt_math_student_t"(Double, Double) -> Double;
-    MATH_STUDENT_T_PVALUE = "bn_rt_math_student_t_pvalue"(Double, Double) -> Double;
-    MATH_STUDENT_T_QUANTILE = "bn_rt_math_student_t_quantile"(Double, Double) -> Double;
-    MATH_STDEV_F64 = "bn_rt_math_stdev_f64"(Ptr, I32) -> Double;
-    MATH_STDEV_I32 = "bn_rt_math_stdev_i32"(Ptr, I32) -> Double;
-    MATH_TAN = "bn_rt_math_tan"(Double) -> Double;
-    MATH_TODATE = "bn_rt_math_todate"(I64, Ptr) -> I32;
-    MATH_TOHOUR = "bn_rt_math_tohour"(I64) -> I32;
-    MATH_TOTIME = "bn_rt_math_totime"(I64, Ptr) -> I32;
-    MATH_TOTIMESTAMP = "bn_rt_math_totimestamp"(I32, I32) -> I64;
     TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr, Ptr) -> I32;
     TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr, Ptr) -> I32;
     TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr, Ptr) -> I64;
@@ -173,27 +94,6 @@ signatures! {
     TEMPORAL_TIMEZONE_IS_DST = "bn_rt_temporal_timezone_is_dst"(Ptr, I64, Ptr) -> I32;
     TEMPORAL_TIMESTAMP_AT_ZONE = "bn_rt_temporal_timestamp_at_zone"(I64, Ptr, Ptr) -> Ptr;
     TEMPORAL_TIMESTAMP_FROM_LOCAL = "bn_rt_temporal_timestamp_from_local"(I32, I32, Ptr, Ptr) -> I64;
-    MATH_TOWEEKDAY = "bn_rt_math_toweekday"(I64) -> I32;
-    MATH_TRUNC = "bn_rt_math_trunc"(Double) -> Double;
-    MATH_VAL = "bn_rt_math_val"(Ptr) -> Double;
-    MATH_VARIANCE_F64 = "bn_rt_math_variance_f64"(Ptr, I32) -> Double;
-    MATH_VARIANCE_I32 = "bn_rt_math_variance_i32"(Ptr, I32) -> Double;
-    MATH_VMAX_F64 = "bn_rt_math_vmax_f64"(Ptr, I32, Ptr) -> Double;
-    MATH_VMAX_I32 = "bn_rt_math_vmax_i32"(Ptr, I32, Ptr) -> I32;
-    MATH_VMIN_F64 = "bn_rt_math_vmin_f64"(Ptr, I32, Ptr) -> Double;
-    MATH_VMIN_I32 = "bn_rt_math_vmin_i32"(Ptr, I32, Ptr) -> I32;
-    MATH_VECTOR_MAX_FLOAT = "bn_rt_math_vector_max_float"(Ptr, I32, I32, Ptr) -> Double;
-    MATH_VECTOR_MAX_INTEGER = "bn_rt_math_vector_max_integer"(Ptr, I32, I32, Ptr) -> I64;
-    MATH_VECTOR_MIN_FLOAT = "bn_rt_math_vector_min_float"(Ptr, I32, I32, Ptr) -> Double;
-    MATH_VECTOR_MIN_INTEGER = "bn_rt_math_vector_min_integer"(Ptr, I32, I32, Ptr) -> I64;
-    MATH_VECTOR_MODE = "bn_rt_math_vector_mode"(Ptr, I32, I32, Ptr) -> I32;
-    MATH_VECTOR_STATISTIC = "bn_rt_math_vector_statistic"(Ptr, I32, I32, I32) -> Double;
-    MATH_VECTOR_QUANTILE = "bn_rt_math_vector_quantile"(Ptr, I32, I32, Double) -> Double;
-    MATH_VECTOR_COVARIANCE = "bn_rt_math_vector_covariance"(Ptr, I32, I32, Ptr, I32, I32, Ptr) -> Double;
-    MATH_VECTOR_CORRELATION = "bn_rt_math_vector_correlation"(Ptr, I32, I32, Ptr, I32, I32, Ptr) -> Double;
-    MATH_VECTOR_DOT = "bn_rt_math_vector_dot"(Ptr, I32, I32, Ptr, I32, I32, Ptr) -> Double;
-    MATH_VECTOR_PRODUCT = "bn_rt_math_vector_product"(Ptr, I32, I32) -> Double;
-    MATH_VECTOR_SUM = "bn_rt_math_vector_sum"(Ptr, I32, I32) -> Double;
     NET_ADDRESS_IS_IPV4 = "bn_rt_net_address_is_ipv4"(Ptr) -> I32;
     NET_ADDRESS_IS_IPV6 = "bn_rt_net_address_is_ipv6"(Ptr) -> I32;
     NET_ADDRESS_IS_LINK_LOCAL = "bn_rt_net_address_is_link_local"(Ptr) -> I32;
@@ -268,40 +168,6 @@ signatures! {
     TRAP_REPORT_FAILURE = "bn_rt_trap_report_failure"(Ptr) -> Void;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
-    FFI_NEW_RECORD = "bn_rt_ffi_new_record"(I32) -> I64;
-    FFI_RELEASE = "bn_rt_ffi_release"(I64) -> Void;
-    FFI_SET_INT8 = "bn_rt_ffi_set_int8"(I64, I8) -> Void;
-    FFI_SET_UINT8 = "bn_rt_ffi_set_uint8"(I64, I8) -> Void;
-    FFI_SET_INT16 = "bn_rt_ffi_set_int16"(I64, I16) -> Void;
-    FFI_SET_UINT16 = "bn_rt_ffi_set_uint16"(I64, I16) -> Void;
-    FFI_SET_INT32 = "bn_rt_ffi_set_int32"(I64, I32) -> Void;
-    FFI_SET_UINT32 = "bn_rt_ffi_set_uint32"(I64, I32) -> Void;
-    FFI_SET_INT64 = "bn_rt_ffi_set_int64"(I64, I64) -> Void;
-    FFI_SET_UINT64 = "bn_rt_ffi_set_uint64"(I64, I64) -> Void;
-    FFI_SET_FLOAT = "bn_rt_ffi_set_float"(I64, Float) -> Void;
-    FFI_SET_DOUBLE = "bn_rt_ffi_set_double"(I64, Double) -> Void;
-    FFI_SET_BOOL = "bn_rt_ffi_set_bool"(I64, I32) -> Void;
-    FFI_SET_STRING = "bn_rt_ffi_set_string"(I64, Ptr) -> Void;
-    FFI_SET_ARRAY = "bn_rt_ffi_set_array"(I64, Ptr, I64, I64) -> Void;
-    FFI_GET_INT8 = "bn_rt_ffi_get_int8"(I64) -> I8;
-    FFI_GET_UINT8 = "bn_rt_ffi_get_uint8"(I64) -> I8;
-    FFI_GET_INT16 = "bn_rt_ffi_get_int16"(I64) -> I16;
-    FFI_GET_UINT16 = "bn_rt_ffi_get_uint16"(I64) -> I16;
-    FFI_GET_INT32 = "bn_rt_ffi_get_int32"(I64) -> I32;
-    FFI_GET_UINT32 = "bn_rt_ffi_get_uint32"(I64) -> I32;
-    FFI_GET_INT64 = "bn_rt_ffi_get_int64"(I64) -> I64;
-    FFI_GET_UINT64 = "bn_rt_ffi_get_uint64"(I64) -> I64;
-    FFI_GET_FLOAT = "bn_rt_ffi_get_float"(I64) -> Float;
-    FFI_GET_DOUBLE = "bn_rt_ffi_get_double"(I64) -> Double;
-    FFI_GET_BOOL = "bn_rt_ffi_get_bool"(I64) -> I32;
-    FFI_ARGS_NEW = "bn_rt_ffi_args_new"() -> I64;
-    FFI_ARGS_ADD = "bn_rt_ffi_args_add"(I64, I64) -> Void;
-    FFI_ARGS_COUNT = "bn_rt_ffi_args_count"(I64) -> I32;
-    FFI_CALL = "bn_rt_ffi_call"(Ptr, Ptr, I64, I64) -> I32;
-    FFI_HANDLE_RESULT_VALUE = "bn_rt_ffi_handle_result_value"(I64) -> Ptr;
-    FFI_HANDLE_READ_STRING = "bn_rt_ffi_handle_read_string"(I64, Ptr) -> I32;
-    FFI_ARRAY_READ_FROM = "bn_rt_ffi_array_read_from"(I64, I64) -> I32;
-    FFI_ARRAY_WRITE_TO = "bn_rt_ffi_array_write_to"(I64, I64) -> I32;
 }
 
 /// `printf`, the one variadic function the backend calls.
@@ -332,35 +198,9 @@ declarations! {
     NET_UDP_LOCAL_ENDPOINT NET_TCP_STREAM_LOCAL_ENDPOINT NET_TCP_STREAM_REMOTE_ENDPOINT
     NET_TCP_WRITE NET_TCP_READ NET_TCP_SET_TIMEOUTS NET_TCP_SHUTDOWN_READ NET_TCP_SHUTDOWN_WRITE
     NET_HANDLE_CLOSE NET_UDP_SEND_TO NET_UDP_RECEIVE_HANDLE NET_UDP_PACKET_SIZE
-    NET_UDP_PACKET_TRUNCATED NET_UDP_PACKET_COPY_TO NET_UDP_PACKET_SOURCE DISPATCH_QUEUE_CREATE
-    DISPATCH_QUEUE_CREATE_AUTO DISPATCH_SUBMIT DISPATCH_AWAIT DISPATCH_CANCEL
-    DISPATCH_TICKET_CLOSE DISPATCH_TICKET_CANCEL DISPATCH_TICKET_ID DISPATCH_TICKET_STATUS
-    DISPATCH_TICKET_IS_DONE DISPATCH_TICKET_ERROR DISPATCH_QUEUE_JOIN DISPATCH_QUEUE_CLOSE
-    DISPATCH_GROUP_CREATE DISPATCH_GROUP_ENTER DISPATCH_GROUP_LEAVE DISPATCH_GROUP_WAIT
-    DISPATCH_GROUP_CLOSE DISPATCH_BARRIER_CREATE DISPATCH_BARRIER_WAIT DISPATCH_BARRIER_CLOSE
-    DISPATCH_SEMAPHORE_CREATE DISPATCH_SEMAPHORE_ACQUIRE DISPATCH_SEMAPHORE_RELEASE
-    DISPATCH_SEMAPHORE_CLOSE DISPATCH_MUTEX_CREATE DISPATCH_MUTEX_LOCK DISPATCH_MUTEX_UNLOCK
-    DISPATCH_MUTEX_CLOSE HOST_NUM_PROCS
-    FFI_NEW_RECORD FFI_RELEASE FFI_SET_INT8 FFI_SET_UINT8 FFI_SET_INT16 FFI_SET_UINT16
-    FFI_SET_INT32 FFI_SET_UINT32 FFI_SET_INT64 FFI_SET_UINT64 FFI_SET_FLOAT FFI_SET_DOUBLE
-    FFI_SET_BOOL FFI_SET_STRING FFI_SET_ARRAY FFI_GET_INT8 FFI_GET_UINT8 FFI_GET_INT16
-    FFI_GET_UINT16 FFI_GET_INT32 FFI_GET_UINT32 FFI_GET_INT64 FFI_GET_UINT64 FFI_GET_FLOAT
-    FFI_GET_DOUBLE FFI_GET_BOOL FFI_ARGS_NEW FFI_ARGS_ADD FFI_ARGS_COUNT FFI_CALL
-    FFI_HANDLE_RESULT_VALUE FFI_HANDLE_READ_STRING FFI_ARRAY_READ_FROM FFI_ARRAY_WRITE_TO
+    NET_UDP_PACKET_TRUNCATED NET_UDP_PACKET_COPY_TO NET_UDP_PACKET_SOURCE HOST_NUM_PROCS
     ;
-    BN_RT_MATH_DECLARATIONS =
-    MATH_IABS MATH_ISIGN MATH_IMIN MATH_IMAX MATH_TOHOUR MATH_TOWEEKDAY MATH_VAL MATH_FABS
-    MATH_FSIGN MATH_FLOOR MATH_CEIL MATH_TRUNC MATH_EXP MATH_LOG MATH_LOG10 MATH_LOG2 MATH_SIN
-    MATH_COS MATH_TAN MATH_ASIN MATH_ACOS MATH_ATAN MATH_SQRT MATH_DEGREE_TO_RAD MATH_RAD_TO_DEGREE MATH_POW
-    MATH_ATAN2 MATH_HYPOT MATH_GCD
-    MATH_FMIN MATH_FMAX MATH_ROUND MATH_FMA MATH_VMIN_I32 MATH_VMAX_I32 MATH_VMIN_F64
-    MATH_VMAX_F64 MATH_MEAN_I32 MATH_MEDIAN_I32 MATH_QUARTILE1_I32 MATH_QUARTILE3_I32
-    MATH_RANGE_I32 MATH_STDEV_I32 MATH_VARIANCE_I32 MATH_MODE_I32 MATH_MEAN_F64 MATH_MEDIAN_F64
-    MATH_QUARTILE1_F64 MATH_QUARTILE3_F64 MATH_RANGE_F64 MATH_STDEV_F64 MATH_VARIANCE_F64
-    MATH_MODE_F64 MATH_TODATE MATH_TOTIME MATH_TOTIMESTAMP MATH_STUDENT_T MATH_STUDENT_T_PVALUE
-    MATH_STUDENT_T_QUANTILE MATH_VECTOR_STATISTIC MATH_VECTOR_QUANTILE MATH_VECTOR_COVARIANCE
-    MATH_VECTOR_CORRELATION MATH_VECTOR_DOT MATH_VECTOR_PRODUCT MATH_VECTOR_SUM MATH_VECTOR_MODE
-    MATH_VECTOR_MIN_INTEGER MATH_VECTOR_MAX_INTEGER MATH_VECTOR_MIN_FLOAT MATH_VECTOR_MAX_FLOAT
+    TEMPORAL_DECLARATIONS =
     TEMPORAL_DATE_PARSE TEMPORAL_TIME_PARSE TEMPORAL_TIMESTAMP_PARSE TEMPORAL_TIMESTAMP_FORMAT
     TEMPORAL_TIMEZONE_OFFSET TEMPORAL_TIMEZONE_IS_DST TEMPORAL_TIMESTAMP_AT_ZONE TEMPORAL_TIMESTAMP_FROM_LOCAL
     ;

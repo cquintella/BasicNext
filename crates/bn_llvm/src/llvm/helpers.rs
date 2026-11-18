@@ -13,9 +13,6 @@
 use super::*;
 use crate::ir::InstSink as _;
 use crate::ir::LlvmType;
-#[path = "library_types.rs"]
-mod library_types;
-pub(crate) use library_types::*;
 #[path = "input_runtime.rs"]
 mod input_runtime;
 
@@ -93,36 +90,10 @@ pub(crate) fn region_element_label(element: &Type) -> String {
 const HOST_PREFIX: &str = "HOST.";
 
 fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool {
-    if module.bncrypto_providers.contains(&id) {
-        matches!(
-            name,
-            "Bytes"
-                | "Key"
-                | "SecretKey"
-                | "PublicKey"
-                | "PrivateKey"
-                | "Secret"
-                | "Hasher"
-                | "MacStream"
-        )
-    } else if module.bnsqlite_providers.contains(&id) {
-        name == "Connection"
-    } else if module.bndata_providers.contains(&id) {
-        name == "DataFrame"
-    } else if module.bncompress_providers.contains(&id) {
-        matches!(name, "Bytes" | "ZipArchive")
-    } else if module.bnjson_providers.contains(&id) {
-        name == "Json"
-    } else if module.bndispatch_providers.contains(&id) {
-        matches!(
-            name,
-            "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
-        )
-    } else if let Some(table) = module.library_bindings.get(&id) {
-        table.handle(name).is_some()
-    } else {
-        false
-    }
+    module
+        .library_bindings
+        .get(&id)
+        .is_some_and(|table| table.handle(name).is_some())
 }
 
 pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
@@ -599,7 +570,7 @@ pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     bn_catalog::fill("llvm", "call.user_function.unsupported", &[("name", &name)])
 }
 
-pub(crate) fn provider_name(module: &Module, name: &str) -> Option<&'static str> {
+pub(crate) fn provider_name<'a>(module: &'a Module, name: &str) -> Option<&'a str> {
     let module_id = name
         .strip_prefix('#')
         .and_then(|rest| rest.split('.').next())
@@ -611,41 +582,13 @@ pub(crate) fn provider_name(module: &Module, name: &str) -> Option<&'static str>
     {
         Some("BNWeb")
     } else if module
-        .bndispatch_providers
-        .iter()
+        .library_bindings
+        .keys()
         .any(|provider| provider.0 == module_id)
     {
-        Some("BNDispatch")
-    } else if module
-        .bnmath_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNMath")
-    } else if module
-        .bncrypto_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNCrypto")
-    } else if module
-        .bncompress_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.compress"))
-    } else if module
-        .bnjson_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.json"))
-    } else if module
-        .bnsqlite_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("llvm", "msg.bnsqlite"))
+        module
+            .standard_library_of(bn_ir::ModuleId(module_id))
+            .or(Some("library"))
     } else {
         None
     }

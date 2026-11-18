@@ -58,18 +58,6 @@ impl CompiledPolicy {
 
 mod display_type;
 use display_type::display_type;
-pub(crate) fn is_bndata_dataframe_type(module: &Module, ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::ImportedNamed {
-            module: module_id,
-            name
-        } if name == "DataFrame"
-            && module
-                .bndata_providers
-                .contains(&bn_ir::ModuleId::from(*module_id))
-    )
-}
 
 const POLICY_CLOCK: u64 = 1;
 const POLICY_EXEC: u64 = 1 << 6;
@@ -102,7 +90,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     uses_bn_rt: bool,
     /// The function counts references through the ARC core (`arc_runtime`).
     uses_arc: bool,
-    uses_bn_rt_math: bool,
+    uses_temporal: bool,
     uses_float_print: bool,
     uses_string_ops: bool,
     uses_temporal_print: bool,
@@ -246,6 +234,16 @@ pub fn lower_validated_module_with_diagnostics(
     lower_validated_module_with_archives(validated, policy, render, debug).map(|(llvm, _)| llvm)
 }
 
+pub use bn_ir::binding::{LinkKind, LinkRequirement, Platform};
+
+/// Native link metadata collected from the `.binding` descriptors of
+/// libraries actually referenced by the lowered LLVM module.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NativeLinkMetadata {
+    pub archives: BTreeSet<String>,
+    pub links: Vec<bn_ir::binding::LinkRequirement>,
+}
+
 /// Lowers validated IR and returns the descriptor archives actually referenced
 /// by emitted instructions, before the LLVM module is rendered.
 ///
@@ -262,6 +260,26 @@ pub fn lower_validated_module_with_archives(
     render: &dyn Fn(&bn_diag::Diagnostic) -> String,
     debug: Option<&DebugInfo>,
 ) -> Result<(String, BTreeSet<String>), String> {
+    lower_validated_module_with_link_metadata(validated, policy, render, debug)
+        .map(|(llvm, metadata)| (llvm, metadata.archives))
+}
+
+/// Lowers validated IR and returns the archive names and OS link requirements
+/// from the `.binding` descriptors actually referenced by emitted instructions.
+///
+/// # Errors
+///
+/// Returns a diagnostic when the validated module is outside target support.
+///
+/// # Panics
+///
+/// Panics if the validated module has no `Start` entry point.
+pub fn lower_validated_module_with_link_metadata(
+    validated: &ValidatedModule,
+    policy: &CompiledPolicy,
+    render: &dyn Fn(&bn_diag::Diagnostic) -> String,
+    debug: Option<&DebugInfo>,
+) -> Result<(String, NativeLinkMetadata), String> {
     validate_for(validated, Target::Native)
         .map_err(|error| format!("{}: {}", error.code, error.message))?;
     let module = validated.as_module();
@@ -274,14 +292,7 @@ pub fn lower_validated_module_with_archives(
         let name = format!(".bn_policy_root{index}");
         text.global(crate::ir::LlvmGlobal::text(name, root, false));
     }
-    emit_preamble(
-        &mut text,
-        module,
-        &functions,
-        true,
-        !module.bndata_providers.is_empty(),
-        true,
-    );
+    emit_preamble(&mut text, module, &functions, true, false, true);
     for (function, analysis) in &functions {
         emit_function(
             &mut text,
@@ -297,26 +308,26 @@ pub fn lower_validated_module_with_archives(
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
     let referenced = text.referenced_globals();
-    let archives = module
-        .library_bindings
-        .values()
-        .filter(|table| {
-            table.members.values().any(|member| match member {
-                bn_ir::binding::MemberBinding::Native(native) => {
-                    referenced.contains(&native.symbol)
-                }
-                bn_ir::binding::MemberBinding::Body => false,
-            }) || table.handles.values().any(|handle| {
-                referenced.contains(&handle.retain) || referenced.contains(&handle.release)
-            })
-        })
-        .map(|table| table.archive.clone())
-        .collect();
+    let mut metadata = NativeLinkMetadata::default();
+    for table in module.library_bindings.values() {
+        let used = table.members.values().any(|member| match member {
+            bn_ir::binding::MemberBinding::Native(native) => referenced.contains(&native.symbol),
+            bn_ir::binding::MemberBinding::Body => false,
+        }) || table.handles.values().any(|handle| {
+            referenced.contains(&handle.retain) || referenced.contains(&handle.release)
+        });
+        if used {
+            if !table.archive.is_empty() {
+                metadata.archives.insert(table.archive.clone());
+            }
+            metadata.links.extend(table.link.iter().cloned());
+        }
+    }
     let llvm = match debug {
         Some(info) => attach_debug_info(&text, info),
         None => text.render(),
     };
-    Ok((llvm, archives))
+    Ok((llvm, metadata))
 }
 
 /// Checks LLVM target support after language validation and before emission.
@@ -668,15 +679,6 @@ fn is_native_vector(ty: &Type) -> bool {
     )
 }
 
-fn is_int_vector(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vector { element, dimensions }
-            if dimensions.len() == 1
-                && matches!(element.as_ref(), Type::Integer(IntegerType::Int32) | Type::IntegerLiteral(_))
-    )
-}
-
 fn is_native_pointer(ty: &Type) -> bool {
     matches!(
         ty,
@@ -856,34 +858,9 @@ use emission2::{
 #[path = "llvm/loop_emission.rs"]
 mod loop_emission;
 use loop_emission::{lower_for_condition, lower_for_fits};
-#[path = "llvm/bndata_columns.rs"]
-mod bndata_columns;
-use bndata_columns::{
-    lower_bndata_add_integer_column, lower_bndata_add_simple_column, lower_bndata_column_name,
-    lower_bndata_count, lower_bndata_status_call,
-};
-#[path = "llvm/bndata_ops.rs"]
-mod bndata_ops;
-use bndata_ops::{
-    lower_bndata_binary_transform, lower_bndata_copy, lower_bndata_join, lower_bndata_reduce,
-    lower_bndata_select, lower_bndata_set_label, lower_bndata_transform, lower_bndata_zscore,
-};
-#[path = "llvm/bndata_convert.rs"]
-mod bndata_convert;
-use bndata_convert::{
-    lower_bndata_convert, lower_bndata_count_na, lower_bndata_fill_na, lower_bndata_slice,
-};
-#[cfg(feature = "sqlite")]
-#[path = "llvm/sqlite_ops.rs"]
-mod sqlite_ops;
-#[cfg(feature = "sqlite")]
-use sqlite_ops::{lower_sqlite_call, sqlite_call_supported};
 #[path = "llvm/indirect_call.rs"]
 mod indirect_call;
 use indirect_call::lower_indirect_call;
-#[path = "llvm/ffi_calls.rs"]
-mod ffi_calls;
-use ffi_calls::{bnffi_method, bnffi_type_code, is_bnffi_type, lower_bnffi_call};
 #[path = "llvm/call_emission.rs"]
 mod call_emission;
 #[path = "llvm/native_args.rs"]
@@ -927,31 +904,17 @@ use binary::emit_runtime_binary;
 #[path = "llvm/runtime.rs"]
 mod runtime;
 use runtime::{
-    bn_rt_call_supported, bndata_dataframe_method, emit_checked_i32, emit_checked_i32_eq_zero,
-    extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call, lower_bn_rt_call,
-    take_continuation, value_reg,
+    bn_rt_call_supported, emit_checked_i32, emit_checked_i32_eq_zero, extend_to_i32,
+    is_bn_rt_host_call, lower_bn_rt_call, take_continuation, value_reg,
 };
-#[path = "llvm/compress_abi.rs"]
-mod compress_abi;
-#[path = "llvm/crypto_abi.rs"]
-mod crypto_abi;
-#[path = "llvm/data_abi.rs"]
-mod data_abi;
-#[path = "llvm/json_abi.rs"]
-mod json_abi;
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]
 mod runtime_net;
-#[path = "llvm/sqlite_abi.rs"]
-mod sqlite_abi;
 use runtime_net::{is_net_cidr_type, lower_net_call};
 #[path = "llvm/runtime_process.rs"]
 mod runtime_process;
 use runtime_process::lower_process_call;
-#[path = "llvm/runtime_dispatch.rs"]
-mod runtime_dispatch;
-use runtime_dispatch::lower_bn_dispatch_call;
 #[path = "llvm/fs_emission.rs"]
 mod fs_emission;
 use fs_emission::{DirectoryCall, FS_CALLS, fs_call_supported, lower_fs_call};
@@ -971,11 +934,8 @@ use index_bounds::{LoweredIndex, emit_index_check, emit_null_region_check, lower
 mod host_results;
 use host_results::{
     declare_error_abi, emit_buffer_bound, emit_endpoint_result, emit_handle_result,
-    emit_status_result, emit_void_call_result, emit_void_result,
+    emit_status_result, emit_void_call_result,
 };
-#[path = "llvm/math.rs"]
-mod math;
-use math::{bnmath_call_supported, bnmath_method, lower_bnmath_call};
 #[path = "llvm/vectors.rs"]
 mod vectors;
 use vectors::{
@@ -1022,21 +982,11 @@ mod helpers;
 mod platform_stdio;
 use arc::{REGION_HEADER_BYTES, held_object, is_class_type, is_region_type, object_class};
 use helpers::{
-    CryptoAlternativeRelease, bncompress_method, bncrypto_alternative_release,
-    bncrypto_handle_release, bncrypto_method, carries_bncompress_bytes, carries_bncompress_zip,
-    carries_bncrypto_bytes, carries_bncrypto_key, carries_bncrypto_private_key,
-    carries_bncrypto_public_key, carries_bncrypto_secret, carries_bncrypto_secret_key,
     class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
     float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
-    is_bncompress_bytes_type, is_bncompress_zip_type, is_bncrypto_bytes_type, is_bncrypto_key_type,
-    is_bncrypto_secret_key_type, is_bncrypto_secret_type, is_unsigned, parse_float_constant,
-    parse_integer, sanitize_symbol, static_global_name, unsupported_call_detail,
-    unsupported_instruction, unsupported_instruction_detail,
+    is_unsigned, parse_float_constant, parse_integer, sanitize_symbol, static_global_name,
+    unsupported_call_detail, unsupported_instruction, unsupported_instruction_detail,
 };
-#[cfg(feature = "json")]
-use helpers::{bnjson_member, carries_bnjson};
-#[cfg(feature = "sqlite")]
-use helpers::{bnsqlite_method, carries_bnsqlite_connection, is_bnsqlite_connection_type};
 use layout::{
     OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, field_byte_offset, field_type,
     is_struct_type, struct_copy_supported, struct_owner, vector_field_offsets,
