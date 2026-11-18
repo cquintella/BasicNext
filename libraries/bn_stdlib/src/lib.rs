@@ -28,10 +28,6 @@ pub use bn_rt::*;
 pub mod counted;
 pub use counted::{Counted, Release};
 mod abi_c;
-mod dispatch_abi;
-pub mod dispatch_error;
-pub mod dispatch_sync;
-mod dispatch_sync_abi;
 #[cfg(feature = "ffi")]
 pub mod ffi;
 #[cfg(feature = "ffi")]
@@ -44,6 +40,3 @@ mod ffi_tests;
 pub use abi_c::{
     abi_c_binding_path, abi_c_binding_text, abi_c_library_name, abi_c_struct_layout, abi_c_thunk,
 };
-
-pub use dispatch_abi::*;
-pub use dispatch_sync_abi::*;

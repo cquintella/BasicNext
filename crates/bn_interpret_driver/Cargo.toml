@@ -10,7 +10,6 @@ publish = false
 [features]
 default = []
 native-libraries = ["dep:bn_distribution"]
-lib-dispatch = ["dep:bn_lib_dispatch"]
 lib-ffi = ["dep:bn_lib_ffi"]
 
 [lints]
@@ -30,7 +29,6 @@ bn_interp = { path = "../bn_interp" }
 bn_ir = { path = "../bn_ir" }
 bn_rt = { path = "../bn_rt", default-features = false, features = ["net"] }
 bn_runtime_instrumentation = { path = "../bn_runtime_instrumentation" }
-bn_lib_dispatch = { path = "../../libraries/bn_lib_dispatch", optional = true }
 bn_distribution = { path = "../../libraries/bn_distribution", optional = true }
 bn_lib_ffi = { path = "../../libraries/bn_lib_ffi", optional = true }
 bn_source = { path = "../bn_source" }

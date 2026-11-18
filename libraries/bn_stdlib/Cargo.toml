@@ -25,7 +25,6 @@ cc = "1.4.6"
 bn_abi = { path = "../../crates/bn_abi" }
 bn_catalog = { path = "../../crates/bn_catalog" }
 bn_core_copy = { path = "../../crates/bn_core_copy" }
-bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_core_text = { path = "../../crates/bn_core_text" }
 bn_limits = { path = "../../crates/bn_limits" }
 bn_rt = { path = "../../crates/bn_rt" }

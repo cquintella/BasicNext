@@ -45,11 +45,6 @@ pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
     let mut libraries = Providers::default();
     #[cfg(feature = "native-libraries")]
     bn_distribution::register(&mut libraries);
-    #[cfg(feature = "lib-dispatch")]
-    libraries.register(
-        bn_lib_dispatch::NAME,
-        std::sync::Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
-    );
     #[cfg(feature = "lib-ffi")]
     {
         let paths = ffi_paths.to_vec();
