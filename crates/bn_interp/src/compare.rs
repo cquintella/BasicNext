@@ -28,7 +28,6 @@ pub fn equals(left: &Value, right: &Value) -> bool {
         | (Value::HostConsole, Value::HostConsole) => true,
         (Value::Handle { type_name: left }, Value::Handle { type_name: right }) => left == right,
         (Value::File(left), Value::File(right)) => left == right,
-        (Value::DataFrame(left), Value::DataFrame(right)) => left == right,
         (
             Value::Error {
                 code: left_code,
@@ -138,48 +137,6 @@ pub(super) fn is_value(
 fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) -> bool {
     match value {
         Value::File(_) => is_host_file_type(test),
-        Value::DataFrame(_) => {
-            test == "DataFrame" || (test.ends_with(".DataFrame") && !test.starts_with('#'))
-        }
-        Value::Json(_) => test == "BNJson.Json" || test == "Json",
-        Value::CryptoBytes(_) => {
-            test == bn_catalog::text("modules", "type.crypto_bytes")
-                || test == "Bytes"
-                || test == bn_catalog::text("modules", "type.compress_bytes")
-        }
-        Value::CryptoKey(_) => {
-            test == bn_catalog::text("modules", "type.crypto_key")
-                || test == "Key"
-                || test.ends_with(".Key")
-                || test == "PublicKey"
-                || test.ends_with(".PublicKey")
-                || test == "PrivateKey"
-                || test.ends_with(".PrivateKey")
-        }
-        Value::CryptoSecret(_) => {
-            test == bn_catalog::text("modules", "type.crypto_secret")
-                || test == "Secret"
-                || test.ends_with(".Secret")
-        }
-        Value::CryptoSecretKey(_) => {
-            test == bn_catalog::text("modules", "type.crypto_secret_key")
-                || test == "SecretKey"
-                || test.ends_with(".SecretKey")
-        }
-        Value::CompressBytes(_) => {
-            test == bn_catalog::text("modules", "type.compress_bytes")
-                || test == "Bytes"
-                || test == bn_catalog::text("modules", "type.crypto_bytes")
-        }
-        Value::CompressZip(_) => {
-            test == bn_catalog::text("modules", "type.compress_zip_archive") || test == "ZipArchive"
-        }
-        Value::DispatchQueue(_) => test == "BNDispatch.Queue" || test == "Queue",
-        Value::DispatchTicket(_) => test == "BNDispatch.Ticket" || test == "Ticket",
-        Value::DispatchGroup(_) => test == "BNDispatch.Group" || test == "Group",
-        Value::DispatchBarrier(_) => test == "BNDispatch.Barrier" || test == "Barrier",
-        Value::DispatchSemaphore(_) => test == "BNDispatch.Semaphore" || test == "Semaphore",
-        Value::DispatchMutex(_) => test == "BNDispatch.Mutex" || test == "Mutex",
         // HOST type tests arrive under their canonical names (lowering).
         Value::TcpStream(_) => test == "HOST.Net.TCPStream",
         Value::TcpListener(_) => test == "HOST.Net.TCPListener",
@@ -191,6 +148,7 @@ fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) ->
                     .strip_prefix(provider.as_ref())
                     .and_then(|rest| rest.strip_prefix('.'))
                     == Some(kind.as_ref())
+                || test.rsplit('.').next() == Some(kind.as_ref())
         }
         Value::Object { class, .. } => {
             class.as_ref() == test
@@ -234,13 +192,6 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
         (Value::TcpListener(_), Type::Named(name)) => name == "HOST.Net.TCPListener",
         (Value::UdpSocket(_), Type::Named(name)) => name == "HOST.Net.UDPSocket",
         (Value::File(_), Type::Named(name) | Type::TypeName(name)) => is_host_file_type(name),
-        (
-            Value::DataFrame(_),
-            Type::Named(name)
-            | Type::TypeName(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "DataFrame" || name.ends_with(".DataFrame"),
         (Value::Null, Type::Named(name)) => name == "VOID",
         (
             Value::Record { record },
@@ -255,114 +206,6 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
                 || (name.starts_with("Net.")
                     && record.type_name().as_ref() == format!("HOST.{name}"))
         }
-        (
-            Value::Json(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNJson.Json" || name == "Json" || name.ends_with(".Json"),
-        (
-            Value::CryptoBytes(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_bytes")
-                || name == "Bytes"
-                || name.ends_with(".Bytes")
-                || name == bn_catalog::text("modules", "type.compress_bytes")
-        }
-        (
-            Value::CryptoKey(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_key")
-                || name == "Key"
-                || name.ends_with(".Key")
-                || name == "PublicKey"
-                || name.ends_with(".PublicKey")
-                || name == "PrivateKey"
-                || name.ends_with(".PrivateKey")
-        }
-        (
-            Value::CryptoSecret(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_secret")
-                || name == "Secret"
-                || name.ends_with(".Secret")
-        }
-        (
-            Value::CryptoSecretKey(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_secret_key")
-                || name == "SecretKey"
-                || name.ends_with(".SecretKey")
-        }
-        (
-            Value::CompressBytes(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.compress_bytes")
-                || name == "Bytes"
-                || name.ends_with(".Bytes")
-                || name == bn_catalog::text("modules", "type.crypto_bytes")
-        }
-        (
-            Value::CompressZip(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.compress_zip_archive")
-                || name == "ZipArchive"
-                || name.ends_with(".ZipArchive")
-        }
-        (
-            Value::DispatchQueue(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Queue" || name == "Queue" || name.ends_with(".Queue"),
-        (
-            Value::DispatchTicket(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Ticket" || name == "Ticket" || name.ends_with(".Ticket"),
-        (
-            Value::DispatchGroup(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Group" || name == "Group" || name.ends_with(".Group"),
-        (
-            Value::DispatchBarrier(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Barrier" || name == "Barrier" || name.ends_with(".Barrier"),
-        (
-            Value::DispatchSemaphore(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Semaphore" || name == "Semaphore" || name.ends_with(".Semaphore"),
-        (
-            Value::DispatchMutex(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Mutex" || name == "Mutex" || name.ends_with(".Mutex"),
         _ => false,
     }
 }

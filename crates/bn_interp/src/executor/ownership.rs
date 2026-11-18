@@ -144,14 +144,6 @@ impl Executor<'_, '_> {
                 super::library_handle::HandleHook::Release,
                 span,
             ),
-            // A counted crypto value inside a record (`KeyPair`). A handle on
-            // its own is released by `release_value` before it reaches here.
-            Value::CryptoBytes(_)
-            | Value::CryptoKey(_)
-            | Value::CryptoSecret(_)
-            | Value::CryptoSecretKey(_) => {
-                self.release_from_library(&value, span).unwrap_or(Ok(()))
-            }
             _ => Ok(()),
         }
     }

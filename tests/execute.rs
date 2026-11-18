@@ -27,10 +27,6 @@ fn migrated_execute_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("execute");
 }
 
-#[path = "execute/bn_math.rs"]
-mod bn_math;
-#[path = "execute/host_dispatch.rs"]
-mod host_dispatch;
 #[path = "execute/host_env.rs"]
 mod host_env;
 #[path = "execute/host_exec.rs"]

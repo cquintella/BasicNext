@@ -438,6 +438,38 @@ impl Analyzer {
             return Ok(Type::String);
         }
         let callee_type = self.expression(callee, locals)?;
+        if let ExpressionKind::Member { name, .. } = &callee.kind {
+            if name == "ABS" && arguments.len() == 1 {
+                let ty = default_literal_type(self.expression(&arguments[0], locals)?);
+                if is_numeric(&ty) {
+                    return Ok(ty);
+                }
+            } else if name == "SIGN" && arguments.len() == 1 {
+                let ty = default_literal_type(self.expression(&arguments[0], locals)?);
+                if is_numeric(&ty) {
+                    return Ok(Type::Integer(IntegerType::Int32));
+                }
+            } else if matches!(name.as_str(), "MIN" | "MAX") && arguments.len() == 1 {
+                let ty = self.expression(&arguments[0], locals)?;
+                if matches!(ty, Type::Vector { ref element, .. } if is_numeric(element))
+                    || matches!(ty, Type::Pointer { ref element, .. } if is_numeric(element))
+                {
+                    return Ok(match ty {
+                        Type::Vector { element, .. } | Type::Pointer { element, .. } => *element,
+                        _ => unreachable!(),
+                    });
+                }
+            } else if matches!(name.as_str(), "MIN" | "MAX") && arguments.len() == 2 {
+                let ty0 = default_literal_type(self.expression(&arguments[0], locals)?);
+                let ty1 = default_literal_type(self.expression(&arguments[1], locals)?);
+                if is_numeric(&ty0) && is_numeric(&ty1) {
+                    if is_float(&ty0) || is_float(&ty1) {
+                        return Ok(Type::Float(FloatType::Float64));
+                    }
+                    return Ok(ty0);
+                }
+            }
+        }
 
         let dispatch_receiver = |class: &str| match &callee.kind {
             ExpressionKind::Member { object, .. } => self

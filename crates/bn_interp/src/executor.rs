@@ -365,39 +365,10 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
             | Value::TcpStream(_)
             | Value::TcpListener(_)
             | Value::UdpSocket(_)
-            | Value::Json(_)
-            | Value::CryptoBytes(_)
-            | Value::CryptoKey(_)
-            | Value::CryptoSecret(_)
-            | Value::CryptoSecretKey(_)
-            | Value::CompressBytes(_)
-            | Value::CompressZip(_),
+            | Value::File(_),
             Type::Named(_)
             | Type::TypeName(_)
             | Type::ImportedNamed { .. }
-            | Type::ImportedTypeName { .. },
-        )
-        | (
-            Value::DispatchQueue(_)
-            | Value::DispatchTicket(_)
-            | Value::DispatchGroup(_)
-            | Value::DispatchBarrier(_)
-            | Value::DispatchSemaphore(_)
-            | Value::DispatchMutex(_),
-            Type::Named(_) | Type::ImportedNamed { .. },
-        )
-        | (
-            Value::File(_),
-            Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::TypeName(_)
-            | Type::ImportedTypeName { .. },
-        )
-        | (
-            Value::DataFrame(_),
-            Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::TypeName(_)
             | Type::ImportedTypeName { .. },
         )
         | (

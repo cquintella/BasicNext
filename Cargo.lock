@@ -28,6 +28,7 @@ name = "bn"
 version = "0.6.14"
 dependencies = [
  "bn_catalog",
+ "bn_core_text",
  "bn_diag",
  "bn_frontend",
  "bn_interp",

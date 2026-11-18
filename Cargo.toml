@@ -87,6 +87,7 @@ workspace = true
 # Integration tests under tests/ exercise the owning crates directly.
 [dev-dependencies]
 bn_catalog = { path = "crates/bn_catalog" }
+bn_core_text = { path = "crates/bn_core_text" }
 bn_diag = { path = "crates/bn_diag" }
 bn_frontend = { path = "crates/bn_frontend" }
 bn_interp = { path = "crates/bn_interp" }

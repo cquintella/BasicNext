@@ -1225,20 +1225,6 @@ crates/bn_interp/src/collections.rs	prose	DataFrame index out of bounds
 crates/bn_interp/src/collections.rs	prose	INTEGER vector
 crates/bn_interp/src/collections.rs	prose	index collection
 crates/bn_interp/src/collections.rs	prose	non-vector value
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Barrier
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Barrier
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Group
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Group
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Mutex
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Mutex
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Queue
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Queue
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Semaphore
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Semaphore
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Ticket
-crates/bn_interp/src/compare.rs	identifier	BNDispatch.Ticket
-crates/bn_interp/src/compare.rs	identifier	BNJson.Json
-crates/bn_interp/src/compare.rs	identifier	BNJson.Json
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
@@ -1410,9 +1396,6 @@ crates/bn_interp/src/numeric.rs	prose	numeric operation
 crates/bn_interp/src/numeric.rs	prose	numeric ordered comparison
 crates/bn_interp/src/numeric.rs	prose	numeric value
 crates/bn_interp/src/numeric.rs	prose	ordered comparison operator
-crates/bn_interp/src/render.rs	identifier	BNCrypto.Bytes
-crates/bn_interp/src/render.rs	identifier	BNDispatch.Queue
-crates/bn_interp/src/render.rs	identifier	BNJson.Json
 crates/bn_interp/src/render.rs	identifier	HOST.Args
 crates/bn_interp/src/render.rs	identifier	HOST.Console
 crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPListener
