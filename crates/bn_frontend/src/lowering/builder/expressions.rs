@@ -6,8 +6,12 @@
 use super::*;
 
 impl Builder<'_> {
-    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     pub(crate) fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        crate::stack::guarded(|| self.expression_unguarded(expression))
+    }
+
+    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
+    fn expression_unguarded(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
         let ty = type_at(self.model, expression.span)?;
         if let ExpressionKind::New {
             type_name,

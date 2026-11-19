@@ -374,3 +374,41 @@ impl Statement {
         }
     }
 }
+
+/// A chain of binary or unary operators is as deep as it is long: the
+/// derived drop would recurse once per term and overflow the stack on a long
+/// chain. This drop moves the operands of each operator node out onto a
+/// heap list first, so every node is dropped with no operator child left.
+/// Other nodes nest only as deep as the parser's nesting limit allows.
+impl Drop for Expression {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        take_operands(&mut self.kind, &mut pending);
+        while let Some(mut expression) = pending.pop() {
+            take_operands(&mut expression.kind, &mut pending);
+        }
+    }
+}
+
+fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
+    match kind {
+        ExpressionKind::Binary { left, right, .. } => {
+            pending.push(take_operand(left));
+            pending.push(take_operand(right));
+        }
+        ExpressionKind::Unary { operand, .. } => pending.push(take_operand(operand)),
+        _ => {}
+    }
+}
+
+/// Moves the operand out, leaving a leaf (`SUPER`, no children) in its place.
+fn take_operand(slot: &mut Expression) -> Expression {
+    let span = slot.span;
+    std::mem::replace(
+        slot,
+        Expression {
+            kind: ExpressionKind::Super,
+            span,
+        },
+    )
+}

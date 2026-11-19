@@ -10,13 +10,10 @@ impl Analyzer {
             symbol_id,
             member_target: None,
         };
-        if let Some(existing) = self
-            .expressions
-            .iter_mut()
-            .find(|existing| existing.span == span)
-        {
+        if let Some(existing) = self.resolved_mut(span) {
             *existing = resolved;
         } else {
+            self.expression_index.insert(span, self.expressions.len());
             self.expressions.push(resolved);
         }
     }
@@ -472,22 +469,18 @@ impl Analyzer {
         }
 
         let dispatch_receiver = |class: &str| match &callee.kind {
-            ExpressionKind::Member { object, .. } => self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
-                .is_some_and(|expression| {
+            ExpressionKind::Member { object, .. } => {
+                self.resolved(object.span).is_some_and(|expression| {
                     is_dispatch_class(&expression.ty, &self.standard_modules, class)
-                }),
+                })
+            }
             _ => false,
         };
         let on_queue = dispatch_receiver("Queue");
         let on_ticket = dispatch_receiver("Ticket");
         let on_filesystem = match &callee.kind {
             ExpressionKind::Member { object, .. } => self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
+                .resolved(object.span)
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
@@ -657,5 +650,21 @@ impl Analyzer {
                 None => return false,
             }
         }
+    }
+}
+
+impl Analyzer {
+    /// The expression resolved at `span`, found through the span index.
+    pub(crate) fn resolved(&self, span: Span) -> Option<&ResolvedExpression> {
+        self.expression_index
+            .get(&span)
+            .and_then(|&index| self.expressions.get(index))
+    }
+
+    /// The expression resolved at `span`, to update in place.
+    pub(crate) fn resolved_mut(&mut self, span: Span) -> Option<&mut ResolvedExpression> {
+        self.expression_index
+            .get(&span)
+            .and_then(|&index| self.expressions.get_mut(index))
     }
 }

@@ -76,9 +76,9 @@ impl SymbolId {
 impl SemanticModel {
     #[must_use]
     pub fn expression(&self, span: Span) -> Option<&ResolvedExpression> {
-        self.expressions
-            .iter()
-            .find(|expression| expression.span == span)
+        self.expression_index
+            .get(&span)
+            .and_then(|&index| self.expressions.get(index))
     }
 
     #[must_use]
@@ -102,6 +102,9 @@ pub struct ResolvedSymbol {
 pub struct SemanticModel {
     pub symbols: Vec<ResolvedSymbol>,
     pub expressions: Vec<ResolvedExpression>,
+    /// The position of each entry of `expressions`, by span: a lookup per
+    /// node stays O(1) on a long expression.
+    expression_index: HashMap<Span, usize>,
     pub layouts: HashMap<String, u64>,
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
@@ -362,6 +365,8 @@ struct Analyzer {
     next_type: u32,
     symbols: Vec<ResolvedSymbol>,
     expressions: Vec<ResolvedExpression>,
+    /// The position of each entry of `expressions`, by span.
+    expression_index: HashMap<Span, usize>,
     layouts: HashMap<String, u64>,
     executable_module: bool,
     allow_variable_vectors: bool,

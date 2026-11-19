@@ -74,10 +74,17 @@ impl Builder<'_> {
         }
     }
 
+    pub(super) fn resolve_place<'e>(
+        &mut self,
+        target: &'e Expression,
+    ) -> Result<Place<'e>, Diagnostic> {
+        crate::stack::guarded(|| self.resolve_place_unguarded(target))
+    }
+
     /// Resolves `target` once: a `Through` place when it stores below a
     /// `STRUCT` value that is not a field path of a binding, else the direct
     /// place.
-    pub(super) fn resolve_place<'e>(
+    fn resolve_place_unguarded<'e>(
         &mut self,
         target: &'e Expression,
     ) -> Result<Place<'e>, Diagnostic> {
@@ -124,8 +131,12 @@ impl Builder<'_> {
         }
     }
 
-    /// Reads the value a resolved place holds, evaluating nothing again.
     fn read_place(&mut self, place: &Place<'_>) -> Result<ValueId, Diagnostic> {
+        crate::stack::guarded(|| self.read_place_unguarded(place))
+    }
+
+    /// Reads the value a resolved place holds, evaluating nothing again.
+    fn read_place_unguarded(&mut self, place: &Place<'_>) -> Result<ValueId, Diagnostic> {
         match place {
             Place::Direct { place, target } => self.read_direct(place, target),
             Place::Through(through) => {

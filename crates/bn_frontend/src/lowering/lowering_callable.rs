@@ -113,6 +113,14 @@ pub(crate) fn lower_callable(
 
 fn collect_weak_symbols(model: &SemanticModel, statements: &[Statement]) -> HashSet<SymbolId> {
     fn collect(model: &SemanticModel, statements: &[Statement], output: &mut HashSet<SymbolId>) {
+        crate::stack::guarded(|| collect_unguarded(model, statements, output));
+    }
+
+    fn collect_unguarded(
+        model: &SemanticModel,
+        statements: &[Statement],
+        output: &mut HashSet<SymbolId>,
+    ) {
         for statement in statements {
             match statement {
                 Statement::Binding { type_ref, span, .. }

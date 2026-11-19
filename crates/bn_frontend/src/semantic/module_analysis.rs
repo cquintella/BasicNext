@@ -89,6 +89,7 @@ pub(crate) fn analyze_with_modules_mode(
         next_type: 0,
         symbols: Vec::new(),
         expressions: Vec::new(),
+        expression_index: HashMap::new(),
         layouts: HashMap::new(),
         executable_module,
         allow_variable_vectors,
@@ -114,6 +115,7 @@ pub(crate) fn analyze_with_modules_mode(
     let model = SemanticModel {
         symbols: analyzer.symbols,
         expressions: analyzer.expressions,
+        expression_index: analyzer.expression_index,
         layouts: analyzer.layouts,
         class_model: analyzer.class_model,
         counted_library_classes: HashSet::new(),

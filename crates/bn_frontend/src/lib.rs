@@ -24,6 +24,7 @@ pub mod parser;
 pub mod prepare;
 pub mod semantic;
 pub mod session;
+mod stack;
 pub use session::{
     ClassifiedToken, ClassifiedTokenKind, PreparedSubmission, SessionAccumulator,
     SubmissionCompleteness, SubmissionKind, classify_submission,

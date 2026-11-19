@@ -2,6 +2,10 @@
 use super::*;
 
 pub(crate) fn expression_uses_super(expression: &Expression) -> bool {
+    crate::stack::guarded(|| expression_uses_super_unguarded(expression))
+}
+
+fn expression_uses_super_unguarded(expression: &Expression) -> bool {
     match &expression.kind {
         ExpressionKind::Super => true,
         ExpressionKind::Unary { operand, .. }
@@ -29,6 +33,10 @@ pub(crate) fn expression_uses_super(expression: &Expression) -> bool {
     }
 }
 pub(crate) fn expression_has_invalid_super(expression: &Expression) -> bool {
+    crate::stack::guarded(|| expression_has_invalid_super_unguarded(expression))
+}
+
+fn expression_has_invalid_super_unguarded(expression: &Expression) -> bool {
     match &expression.kind {
         ExpressionKind::Super => true,
         ExpressionKind::Call { callee, arguments }

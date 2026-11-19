@@ -68,6 +68,7 @@ MODULE_LIMIT	MODULE_LIMIT	Error	detail:Text
 MODULE_NOT_FOUND	module-not-found	Error	path:Text
 MODULE_NOT_RESOLVED	MODULE_NOT_RESOLVED	Error	message:Text
 NAME_NOT_FOUND	NAME_NOT_FOUND	Error	name:Text,context:Text
+NESTING_TOO_DEEP	nesting-too-deep	Error	limit:Text
 NOT_CALLABLE	NOT_CALLABLE	Error	message:Text
 NOT_FOUND	NOT_FOUND	Error	message:Text
 NULL_POINTER_ACCESS	NULL_POINTER_ACCESS	Error	message:Text

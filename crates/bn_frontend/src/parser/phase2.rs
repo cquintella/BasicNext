@@ -7,6 +7,20 @@ impl Parser<'_> {
         outer_end: &'static str,
         stop_at_else: bool,
     ) -> Result<(BlockTerm, Vec<crate::ast::Statement>), Diagnostic> {
+        if self.depth >= bn_limits::source::NESTING_DEPTH {
+            return Err(super::nesting_too_deep(self.peek().span));
+        }
+        self.depth += 1;
+        let block = crate::stack::guarded(|| self.unbounded_block(outer_end, stop_at_else));
+        self.depth -= 1;
+        block
+    }
+
+    fn unbounded_block(
+        &mut self,
+        outer_end: &'static str,
+        stop_at_else: bool,
+    ) -> Result<(BlockTerm, Vec<crate::ast::Statement>), Diagnostic> {
         let mut statements = Vec::new();
         loop {
             if self.eof() {
@@ -392,6 +406,7 @@ impl Parser<'_> {
             tokens: &owned,
             index: 0,
             source_name: self.source_name.clone(),
+            depth: self.depth,
         };
         parser.statement_node()
     }

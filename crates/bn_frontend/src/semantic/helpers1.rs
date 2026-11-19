@@ -130,6 +130,10 @@ pub(crate) fn constant_integer_from_type(ty: &Type) -> Option<i128> {
 }
 
 pub(crate) fn constant_integer(expression: &Expression) -> Option<i128> {
+    crate::stack::guarded(|| constant_integer_unguarded(expression))
+}
+
+fn constant_integer_unguarded(expression: &Expression) -> Option<i128> {
     match &expression.kind {
         ExpressionKind::Literal(Literal::Integer(value)) => parse_integer(value),
         ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
@@ -139,24 +143,26 @@ pub(crate) fn constant_integer(expression: &Expression) -> Option<i128> {
             operator,
             left,
             right,
-        } => {
-            let left = constant_integer(left)?;
-            let right = constant_integer(right)?;
-            match operator.as_str() {
-                "Plus" => left.checked_add(right),
-                "Minus" => left.checked_sub(right),
-                "Star" => left.checked_mul(right),
-                "DIV" if right != 0 => left.checked_div_euclid(right),
-                "Percent" if right != 0 => left.checked_rem_euclid(right),
-                "AND" => Some(left & right),
-                "OR" => Some(left | right),
-                "XOR" => Some(left ^ right),
-                "Power" if right >= 0 => left.checked_pow(u32::try_from(right).ok()?),
-                "SHL" if (0..128).contains(&right) => left.checked_shl(u32::try_from(right).ok()?),
-                "SHR" if (0..128).contains(&right) => left.checked_shr(u32::try_from(right).ok()?),
-                _ => None,
-            }
-        }
+        } => fold_integer(operator, constant_integer(left)?, constant_integer(right)?),
+        _ => None,
+    }
+}
+
+/// The value of `left operator right` on two integer constants, or `None` when
+/// the operator does not fold or the result leaves `i128`.
+pub(crate) fn fold_integer(operator: &str, left: i128, right: i128) -> Option<i128> {
+    match operator {
+        "Plus" => left.checked_add(right),
+        "Minus" => left.checked_sub(right),
+        "Star" => left.checked_mul(right),
+        "DIV" if right != 0 => left.checked_div_euclid(right),
+        "Percent" if right != 0 => left.checked_rem_euclid(right),
+        "AND" => Some(left & right),
+        "OR" => Some(left | right),
+        "XOR" => Some(left ^ right),
+        "Power" if right >= 0 => left.checked_pow(u32::try_from(right).ok()?),
+        "SHL" if (0..128).contains(&right) => left.checked_shl(u32::try_from(right).ok()?),
+        "SHR" if (0..128).contains(&right) => left.checked_shr(u32::try_from(right).ok()?),
         _ => None,
     }
 }

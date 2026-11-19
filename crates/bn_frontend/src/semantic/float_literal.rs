@@ -13,9 +13,13 @@
 use super::*;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
+pub(crate) fn float_literal_leaf(expression: &Expression) -> Option<(f64, String)> {
+    crate::stack::guarded(|| float_literal_leaf_unguarded(expression))
+}
+
 /// The value of a floating-point literal, or of a minus sign applied to one,
 /// with its source text.
-pub(crate) fn float_literal_leaf(expression: &Expression) -> Option<(f64, String)> {
+fn float_literal_leaf_unguarded(expression: &Expression) -> Option<(f64, String)> {
     match &expression.kind {
         ExpressionKind::Literal(Literal::Float(text)) => Some((text.parse().ok()?, text.clone())),
         ExpressionKind::Unary { operator, operand } if operator == "Minus" => {

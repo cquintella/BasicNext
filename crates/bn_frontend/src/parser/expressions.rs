@@ -9,10 +9,20 @@ const POWER_PRECEDENCE: u8 = 10;
 pub(crate) struct ExpressionParser<'a> {
     pub(crate) tokens: &'a [Token],
     pub(crate) index: usize,
+    /// Nesting levels open at the cursor: the enclosing blocks plus the
+    /// parentheses and brackets taken and not yet closed.
+    pub(crate) depth: usize,
 }
 
 impl<'a> ExpressionParser<'a> {
     pub(crate) fn expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
+        if self.depth > bn_limits::source::NESTING_DEPTH {
+            return Err(super::nesting_too_deep(self.peek().span));
+        }
+        crate::stack::guarded(|| self.unbounded_expression(minimum))
+    }
+
+    fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
         let mut left = self.prefix()?;
         loop {
             if self.at_end() {
@@ -639,6 +649,13 @@ impl<'a> ExpressionParser<'a> {
         let token = self.peek();
         if self.index < self.tokens.len() {
             self.index += 1;
+            match token.kind {
+                TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => self.depth += 1,
+                TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => {
+                    self.depth = self.depth.saturating_sub(1);
+                }
+                _ => {}
+            }
         }
         token
     }

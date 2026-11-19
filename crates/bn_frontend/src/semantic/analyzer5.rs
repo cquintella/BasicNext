@@ -2,8 +2,16 @@
 use super::*;
 
 impl Analyzer {
-    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     pub(crate) fn expression(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        crate::stack::guarded(|| self.unbounded_expression(expression, locals))
+    }
+
+    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
+    fn unbounded_expression(
         &mut self,
         expression: &Expression,
         locals: &HashMap<String, Symbol>,
@@ -325,8 +333,9 @@ impl Analyzer {
                 let operand_type = self.expression(operand, locals)?;
                 match operator.as_str() {
                     "Minus" if is_numeric(&operand_type) => {
-                        if matches!(operand_type, Type::IntegerLiteral(_))
-                            && let Some(value) = constant_integer(expression)
+                        // The operand's type carries its constant value.
+                        if let Type::IntegerLiteral(text) = &operand_type
+                            && let Some(value) = parse_integer(text).and_then(i128::checked_neg)
                         {
                             Ok(Type::IntegerLiteral(value.to_string()))
                         } else {
@@ -523,10 +532,7 @@ impl Analyzer {
         if let ExpressionKind::Member { object, name } = &expression.kind {
             if matches!(object.kind, ExpressionKind::Super)
                 && let Ok(base) = self.direct_base(expression.span)
-                && let Some(resolved) = self
-                    .expressions
-                    .iter_mut()
-                    .find(|resolved| resolved.span == expression.span)
+                && let Some(resolved) = self.resolved_mut(expression.span)
             {
                 resolved.member_target = Some(MemberTarget {
                     module: None,
@@ -535,9 +541,7 @@ impl Analyzer {
                 });
             }
             let object_type = self
-                .expressions
-                .iter()
-                .find(|resolved| resolved.span == object.span)
+                .resolved(object.span)
                 .map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
                 let resolved_owner = target
@@ -547,31 +551,21 @@ impl Analyzer {
                 if let Some(owner) = resolved_owner {
                     target.owner = Some(owner);
                 }
-                if let Some(resolved) = self
-                    .expressions
-                    .iter_mut()
-                    .find(|resolved| resolved.span == expression.span)
-                {
+                if let Some(resolved) = self.resolved_mut(expression.span) {
                     resolved.member_target = Some(target);
                 }
             }
         }
         if matches!(expression.kind, ExpressionKind::New { .. })
             && let Some(target) = constructor_target(&ty)
-            && let Some(resolved) = self
-                .expressions
-                .iter_mut()
-                .find(|resolved| resolved.span == expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.span)
         {
             resolved.member_target = Some(target);
         }
         if let ExpressionKind::Call { callee, .. } = &expression.kind
             && matches!(callee.kind, ExpressionKind::Super)
             && let Ok(base) = self.direct_base(expression.span)
-            && let Some(resolved) = self
-                .expressions
-                .iter_mut()
-                .find(|resolved| resolved.span == expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.span)
         {
             resolved.member_target = Some(MemberTarget {
                 module: None,

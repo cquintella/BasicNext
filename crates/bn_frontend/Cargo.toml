@@ -20,8 +20,10 @@ bn_abi = { path = "../bn_abi" }
 bn_catalog = { path = "../bn_catalog" }
 bn_diag = { path = "../bn_diag" }
 bn_ir = { path = "../bn_ir" }
+bn_limits = { path = "../bn_limits" }
 bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
+stacker = "0.1.25"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

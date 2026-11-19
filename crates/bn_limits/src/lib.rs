@@ -8,9 +8,8 @@
 
 use std::sync::OnceLock;
 
-/// Limits of the toolchain on the source text it reads (K142; BDFL decision,
-/// 2026-11-10). A program past a limit is a diagnostic, never a stack
-/// overflow.
+/// Limits of the toolchain on the source text it reads. A program past a
+/// limit is a diagnostic, never a stack overflow.
 pub mod source {
     /// Nesting levels of source text the parser accepts: a block, a
     /// parenthesized expression, an argument list, an index or a vector

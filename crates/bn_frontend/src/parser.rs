@@ -20,6 +20,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         tokens,
         index: 0,
         source_name: None,
+        depth: 0,
     }
     .program()
 }
@@ -37,6 +38,7 @@ pub fn parse_named(
         tokens,
         index: 0,
         source_name: Some(source_name.into()),
+        depth: 0,
     }
     .program()
 }
@@ -47,6 +49,15 @@ pub fn parse_named(
 ///
 /// Returns a diagnostic when the expression does not follow BN precedence rules.
 pub fn parse_expression(tokens: &[Token]) -> Result<Expression, Diagnostic> {
+    parse_expression_at(tokens, 0)
+}
+
+/// Parses one expression inside `depth` open blocks: the blocks count toward
+/// the nesting limit together with the expression's own parentheses.
+pub(crate) fn parse_expression_at(
+    tokens: &[Token],
+    depth: usize,
+) -> Result<Expression, Diagnostic> {
     if tokens.is_empty() {
         // Callers with a position use `Parser::expression_in`; this backstop only
         // guarantees the public entry point never panics on an empty slice.
@@ -66,7 +77,11 @@ pub fn parse_expression(tokens: &[Token]) -> Result<Expression, Diagnostic> {
             },
         ));
     }
-    let mut parser = ExpressionParser { tokens, index: 0 };
+    let mut parser = ExpressionParser {
+        tokens,
+        index: 0,
+        depth,
+    };
     let expression = parser.expression(0)?;
     if !parser.at_end() && !matches!(parser.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
         return Err(parser.error("unexpected token after expression"));
@@ -205,6 +220,8 @@ struct Parser<'a> {
     tokens: &'a [Token],
     index: usize,
     source_name: Option<String>,
+    /// Blocks open around the current statement (`bn_limits::source`).
+    depth: usize,
 }
 
 enum BlockTerm {
@@ -231,4 +248,28 @@ impl DeclarationKind {
             Self::Interface => "INTERFACE",
         }
     }
+}
+
+/// `NESTING_TOO_DEEP` at `span`: the source opens more nesting levels than
+/// `bn_limits::source::NESTING_DEPTH`.
+pub(crate) fn nesting_too_deep(span: Span) -> Diagnostic {
+    let id = crate::diagnostic::DiagId::NESTING_TOO_DEEP;
+    Diagnostic::structured(
+        id,
+        vec![(
+            "limit".into(),
+            bn_limits::source::NESTING_DEPTH.to_string().into(),
+        )],
+        vec![crate::diagnostic::Label {
+            span,
+            style: crate::diagnostic::LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .unwrap_or_else(|reason| Diagnostic {
+        code: id.code(),
+        message: reason.into(),
+        span,
+        structured: None,
+    })
 }
