@@ -31,3 +31,7 @@ native	Counter.Value	bn_abi_shapes_counter_value	self	-	i64
 native	Shapes.FileLength	bn_abi_shapes_file_length	static	handle	i64|error
 native	Shapes.FillSquares	bn_abi_shapes_fill_squares	static	vector	void|error
 native	Shapes.FillHalves	bn_abi_shapes_fill_halves	static	vector	void|error
+native	Shapes.MakeDate	bn_abi_shapes_make_date	static	i32	i32
+native	Shapes.DateDays	bn_abi_shapes_date_days	static	i32	i32
+native	Shapes.MakeTime	bn_abi_shapes_make_time	static	i32	i32
+native	Shapes.TimeSeconds	bn_abi_shapes_time_seconds	static	i32	i32

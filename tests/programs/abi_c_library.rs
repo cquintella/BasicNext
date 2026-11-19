@@ -466,3 +466,23 @@ fn a_library_writes_a_program_region_on_both_backends() {
         "bnc"
     );
 }
+
+const TEMPORAL_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET date AS DATE = S.Shapes.MakeDate(19000)\n\
+    LET time AS TIME = S.Shapes.MakeTime(3600)\n\
+    PRINT S.Shapes.DateDays(date), S.Shapes.TimeSeconds(time)\n\
+END FUNCTION\n";
+
+/// `DATE` and `TIME` cross the library ABI as `int32_t` on both backends.
+#[test]
+fn date_and_time_cross_as_int32_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), TEMPORAL_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), "19000 3600\n", "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), "19000 3600\n", "bnc");
+}

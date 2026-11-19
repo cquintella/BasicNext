@@ -306,3 +306,18 @@ int32_t bn_abi_shapes_fill_halves(const bn_ctx *ctx, uint8_t *values, int32_t le
     }
     return 0;
 }
+
+/* DATE and TIME cross as int32_t: the library sees the same number the
+ * program's value holds on both backends. */
+static int32_t identity(const bn_ctx *ctx, int32_t value) {
+    (void)ctx;
+    return value;
+}
+
+int32_t bn_abi_shapes_make_date(const bn_ctx *ctx, int32_t days) { return identity(ctx, days); }
+
+int32_t bn_abi_shapes_date_days(const bn_ctx *ctx, int32_t date) { return identity(ctx, date); }
+
+int32_t bn_abi_shapes_make_time(const bn_ctx *ctx, int32_t seconds) { return identity(ctx, seconds); }
+
+int32_t bn_abi_shapes_time_seconds(const bn_ctx *ctx, int32_t time) { return identity(ctx, time); }
