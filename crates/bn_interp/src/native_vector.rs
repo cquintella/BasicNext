@@ -113,6 +113,18 @@ impl Layout {
         }
     }
 
+    /// The layout of `value`'s own type, when it is an element a vector
+    /// carries.
+    pub(crate) fn of_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::Integer(_, kind) => Some(Self::Number(NumericElement::Integer(*kind))),
+            Value::Float(_, kind) => Some(Self::Number(NumericElement::Float(*kind))),
+            Value::Boolean(_) => Some(Self::Boolean),
+            Value::String(_) => Some(Self::String),
+            _ => None,
+        }
+    }
+
     /// A numeric element: the only kind a writable region holds.
     pub(crate) const fn is_number(self) -> bool {
         matches!(self, Self::Number(_))

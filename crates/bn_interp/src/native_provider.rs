@@ -535,6 +535,12 @@ fn vector_argument(
             call_span(),
         ));
     };
+    // The elements' own type, as `bnc` passes the argument's element code;
+    // an empty vector has none and crosses as declared.
+    let layout = items
+        .first()
+        .and_then(crate::native_vector::Layout::of_value)
+        .unwrap_or(layout);
     let packed = layout.pack(items, &mut marshalled.held)?;
     let argument = packed.argument(layout)?;
     marshalled.vectors.push(packed);
