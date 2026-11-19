@@ -150,6 +150,7 @@
     "bn::test/programs::abi_c_library::a_missing_descriptor_archive_reports_toolchain_unavailability",
     "bn::test/programs::abi_c_library::an_unused_library_import_does_not_require_its_native_archive",
     "bn::test/programs::abi_c_library::every_thunk_shape_round_trips_on_both_backends",
+    "bn::test/programs::abi_c_library::a_library_reads_a_program_file_on_both_backends",
     "bn_abi::lib/bn_abi::thunk::glue::tests::a_status_decides_success_na_and_failure",
     "bn_interp::lib/bn_interp::native_vector::tests::element_codes_match_the_compiled_program",
     "bn_interp::lib/bn_interp::native_vector::tests::an_element_that_does_not_fit_is_an_overflow",

@@ -11,6 +11,9 @@ int32_t bn_report_set(const bn_ctx *ctx, int32_t code, const char *operation, co
                       const char *cause);
 char *bn_rt_str_to_upper(const char *text);
 char *bn_rt_cstr_copy(const char *text);
+uint32_t bn_rt_file_read_all(uint64_t handle, char **out);
+int32_t bn_rt_str_len(const char *text);
+int32_t bn_rt_str_release(const char *text);
 
 /* Element codes of a numeric vector (bn_types::numeric_abi). */
 #define ELEMENT_INT32 3
@@ -265,4 +268,16 @@ int64_t bn_abi_shapes_live_counters(const bn_ctx *ctx) {
         live += counters[slot].count > 0 ? 1 : 0;
     }
     return live;
+}
+
+/* A program's FS.File crosses as a handle of the runtime's file table: the
+ * library reads it as a compiled program would, under the program's policy. */
+int32_t bn_abi_shapes_file_length(const bn_ctx *ctx, uint64_t file, int64_t *out) {
+    char *text = NULL;
+    if (out == NULL || bn_rt_file_read_all(file, &text) != 0 || text == NULL) {
+        return fail(ctx, "BNAbiShapes.Shapes.FileLength");
+    }
+    *out = bn_rt_str_len(text);
+    (void)bn_rt_str_release(text);
+    return 0;
 }

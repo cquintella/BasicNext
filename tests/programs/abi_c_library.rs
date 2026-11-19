@@ -389,3 +389,42 @@ fn every_thunk_shape_round_trips_on_both_backends() {
     assert_eq!(String::from_utf8_lossy(&interpreted), SHAPES_OUTPUT, "bni");
     assert_eq!(String::from_utf8_lossy(&compiled), SHAPES_OUTPUT, "bnc");
 }
+
+const FILE_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+IMPORT HOST.FileSystem AS FS\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET file AS FS.File OR Error = FS.Open(\"data.txt\", FS.READ)\n\
+    IF file IS Error THEN\n\
+        PRINT \"open\", file.Code\n\
+        RETURN\n\
+    END IF\n\
+    LET length AS INT64 OR Error = S.Shapes.FileLength(file)\n\
+    PRINT length\n\
+    LET closing AS VOID OR Error = file.Close()\n\
+    IF closing IS Error THEN\n\
+        PRINT \"close\", closing.Code\n\
+    END IF\n\
+    LET closed AS INT64 OR Error = S.Shapes.FileLength(file)\n\
+    IF closed IS Error THEN\n\
+        PRINT \"closed\", closed.Code\n\
+    END IF\n\
+END FUNCTION\n";
+
+/// A program's `FS.File` reaches a native library as one handle of the
+/// runtime's file table on both backends.
+#[test]
+fn a_library_reads_a_program_file_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), FILE_PROGRAM).expect("write the program");
+    fs::write(directory.join("data.txt"), "hello").expect("write the data file");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        "5\nclosed 7\n",
+        "bni"
+    );
+    assert_eq!(String::from_utf8_lossy(&compiled), "5\nclosed 7\n", "bnc");
+}

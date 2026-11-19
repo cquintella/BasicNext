@@ -1,6 +1,8 @@
 // Shapes conformance module. Not a standard library: one member per thunk
 // shape of the version-0 library ABI; the bodies are in abi_c/shapes.c.
 
+IMPORT HOST.FileSystem AS FS
+
 EXPORT CLASS Shapes
     PUBLIC STATIC FUNCTION AddInt32(a AS INTEGER, b AS INTEGER) AS INTEGER
     END FUNCTION
@@ -60,6 +62,9 @@ EXPORT CLASS Shapes
     END FUNCTION
 
     PUBLIC STATIC FUNCTION LiveCounters() AS INT64
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION FileLength(file AS FS.File) AS INT64 OR Error
     END FUNCTION
 END CLASS
 

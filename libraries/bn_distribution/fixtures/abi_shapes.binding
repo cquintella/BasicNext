@@ -28,3 +28,4 @@ native	Shapes.PickFlag	bn_abi_shapes_pick_flag	static	i64	bool|na|error
 native	Shapes.LiveCounters	bn_abi_shapes_live_counters	static	-	i64
 native	Counter.CONSTRUCTOR	bn_abi_shapes_counter_new	static	i64	handle
 native	Counter.Value	bn_abi_shapes_counter_value	self	-	i64
+native	Shapes.FileLength	bn_abi_shapes_file_length	static	handle	i64|error
