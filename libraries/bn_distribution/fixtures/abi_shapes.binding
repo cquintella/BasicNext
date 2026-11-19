@@ -35,3 +35,4 @@ native	Shapes.MakeDate	bn_abi_shapes_make_date	static	i32	i32
 native	Shapes.DateDays	bn_abi_shapes_date_days	static	i32	i32
 native	Shapes.MakeTime	bn_abi_shapes_make_time	static	i32	i32
 native	Shapes.TimeSeconds	bn_abi_shapes_time_seconds	static	i32	i32
+native	Shapes.SumAny	bn_abi_shapes_sum_any	static	vector	f64

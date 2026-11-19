@@ -321,3 +321,24 @@ int32_t bn_abi_shapes_date_days(const bn_ctx *ctx, int32_t date) { return identi
 int32_t bn_abi_shapes_make_time(const bn_ctx *ctx, int32_t seconds) { return identity(ctx, seconds); }
 
 int32_t bn_abi_shapes_time_seconds(const bn_ctx *ctx, int32_t time) { return identity(ctx, time); }
+
+/* A vector arrives with its own element code, the argument's element type,
+ * whatever the parameter declares (BNMath reads INTEGER[] for FLOAT[]). */
+double bn_abi_shapes_sum_any(const bn_ctx *ctx, const void *values, int32_t length,
+                             int32_t element) {
+    (void)ctx;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1.0;
+    }
+    double sum = 0.0;
+    for (int32_t i = 0; i < length; i++) {
+        if (element == ELEMENT_INT32) {
+            sum += (double)((const int32_t *)values)[i];
+        } else if (element == ELEMENT_FLOAT64) {
+            sum += ((const double *)values)[i];
+        } else {
+            return -1.0;
+        }
+    }
+    return sum;
+}

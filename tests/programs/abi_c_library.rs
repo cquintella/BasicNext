@@ -486,3 +486,24 @@ fn date_and_time_cross_as_int32_on_both_backends() {
     assert_eq!(String::from_utf8_lossy(&interpreted), "19000 3600\n", "bni");
     assert_eq!(String::from_utf8_lossy(&compiled), "19000 3600\n", "bnc");
 }
+
+const ELEMENT_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET ints AS INTEGER[3] = [1, 2, 3]\n\
+    LET floats AS FLOAT[2] = [0.5, 0.25]\n\
+    PRINT S.Shapes.SumAny(ints), S.Shapes.SumAny(floats)\n\
+END FUNCTION\n";
+
+/// A vector crosses with its own element type, not the declared one, as
+/// `bnc` passes the argument's element code.
+#[test]
+fn a_vector_crosses_with_its_own_element_type_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), ELEMENT_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), "6.0 0.75\n", "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), "6.0 0.75\n", "bnc");
+}
