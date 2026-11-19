@@ -562,6 +562,14 @@ pub fn allows(capability: u64) -> bool {
     current().allows(capability)
 }
 
+/// Makes `policy` the process's effective policy: the interpreter installs
+/// the program's policy before it runs, so a library that reaches the
+/// runtime (a file by handle) is checked against it, as in a compiled
+/// program after [`bn_rt_policy_init`].
+pub fn install(policy: &Policy) {
+    *current_mut() = policy.clone();
+}
+
 /// The effective HOST.Exec policy, read once per call.
 pub(crate) fn exec_policy() -> bn_host_exec::Policy {
     current().exec()

@@ -434,6 +434,9 @@ impl<'a, 'debug> Executor<'a, 'debug> {
         debug_control: Option<DebugControl<'debug>>,
         emitter: Option<&'debug mut EventEmitter>,
     ) -> Self {
+        // A library that reaches the runtime by handle (a file) is checked
+        // against the program's policy, as in a compiled program.
+        bn_rt::policy::install(host.policy());
         Self {
             module,
             callees: std::cell::OnceCell::new(),

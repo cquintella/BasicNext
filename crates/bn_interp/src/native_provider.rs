@@ -552,6 +552,11 @@ fn string_argument(value: &Value, marshalled: &mut Marshalled) -> Result<Argumen
 }
 
 fn handle_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    // A program's `FS.File` is a handle of the runtime's file table, the
+    // one a compiled program passes (BDFL decision, 2026-11-19).
+    if let Value::File(id) = value {
+        return Ok(Argument::Handle(*id));
+    }
     let Value::LibraryHandle { id, .. } = value else {
         return Err(crate::type_mismatch(
             "handle",
