@@ -281,3 +281,28 @@ int32_t bn_abi_shapes_file_length(const bn_ctx *ctx, uint64_t file, int64_t *out
     (void)bn_rt_str_release(text);
     return 0;
 }
+
+/* A writable region: the library writes into the program's elements. */
+int32_t bn_abi_shapes_fill_squares(const bn_ctx *ctx, uint8_t *values, int32_t length,
+                                   int32_t element) {
+    if (element != ELEMENT_INT32 || length < 0 || (length > 0 && values == NULL)) {
+        return fail(ctx, "BNAbiShapes.Shapes.FillSquares");
+    }
+    int32_t *items = (int32_t *)values;
+    for (int32_t i = 0; i < length; i++) {
+        items[i] = i * i;
+    }
+    return 0;
+}
+
+int32_t bn_abi_shapes_fill_halves(const bn_ctx *ctx, uint8_t *values, int32_t length,
+                                  int32_t element) {
+    if (element != ELEMENT_FLOAT64 || length < 0 || (length > 0 && values == NULL)) {
+        return fail(ctx, "BNAbiShapes.Shapes.FillHalves");
+    }
+    double *items = (double *)values;
+    for (int32_t i = 0; i < length; i++) {
+        items[i] = (double)i / 2.0;
+    }
+    return 0;
+}

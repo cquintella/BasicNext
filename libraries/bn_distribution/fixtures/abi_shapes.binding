@@ -29,3 +29,5 @@ native	Shapes.LiveCounters	bn_abi_shapes_live_counters	static	-	i64
 native	Counter.CONSTRUCTOR	bn_abi_shapes_counter_new	static	i64	handle
 native	Counter.Value	bn_abi_shapes_counter_value	self	-	i64
 native	Shapes.FileLength	bn_abi_shapes_file_length	static	handle	i64|error
+native	Shapes.FillSquares	bn_abi_shapes_fill_squares	static	vector	void|error
+native	Shapes.FillHalves	bn_abi_shapes_fill_halves	static	vector	void|error

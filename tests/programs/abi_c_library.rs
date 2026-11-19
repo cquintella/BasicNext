@@ -428,3 +428,41 @@ fn a_library_reads_a_program_file_on_both_backends() {
     );
     assert_eq!(String::from_utf8_lossy(&compiled), "5\nclosed 7\n", "bnc");
 }
+
+const REGION_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET squares AS POINTER TO INTEGER[] = NEW INTEGER[4]\n\
+    LET halves AS POINTER TO FLOAT[] = NEW FLOAT[3]\n\
+    LET filled AS VOID OR Error = S.Shapes.FillSquares(squares)\n\
+    LET halved AS VOID OR Error = S.Shapes.FillHalves(halves)\n\
+    IF filled IS Error OR halved IS Error THEN\n\
+        PRINT \"fill failed\"\n\
+    ELSE\n\
+        PRINT squares[0], squares[1], squares[2], squares[3]\n\
+        PRINT halves[0], halves[1], halves[2]\n\
+    END IF\n\
+    RELEASE squares\n\
+    RELEASE halves\n\
+END FUNCTION\n";
+
+/// A library writes into a program's `POINTER TO T[]` region; the program
+/// reads what it wrote on both backends.
+#[test]
+fn a_library_writes_a_program_region_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), REGION_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        "0 1 4 9\n0.0 0.5 1.0\n",
+        "bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled),
+        "0 1 4 9\n0.0 0.5 1.0\n",
+        "bnc"
+    );
+}
