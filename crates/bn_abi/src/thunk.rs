@@ -186,8 +186,9 @@ impl Entry {
         }
     }
 
-    /// The same thunk, recording the scalar type the module declares for its
-    /// result (`INT64`, `INTEGER`, `FLOAT32`, …), so a number keeps that type.
+    /// The same thunk, recording the type the module declares for its result:
+    /// a number's scalar type (`INT64`, `INTEGER`), so it keeps that type, or a
+    /// handle's class (`BNData.DataFrame`), so it is counted by its owner.
     #[must_use]
     pub const fn declaring(self, declared: &'static str) -> Self {
         Self { declared, ..self }
@@ -217,8 +218,9 @@ impl Entry {
         self.result
     }
 
-    /// The scalar type the module declares for a numeric result; empty when
-    /// the thunk was not given one.
+    /// The type the module declares for the result: a numeric result's scalar
+    /// type, or a handle result's class (`BNData.DataFrame` when another
+    /// library owns it); empty when the thunk was not given one.
     #[must_use]
     pub const fn declared(&self) -> &'static str {
         self.declared

@@ -19,6 +19,7 @@ const STRUCT_WORD: &str = "EXPORT STRUCT ";
 const STRUCT_END: &str = "END STRUCT";
 const TYPE_SEPARATOR: &str = " AS ";
 const COMMENT: &str = "//";
+const IMPORT_WORD: &str = "IMPORT ";
 
 /// A field type a generated C struct can carry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,6 +63,8 @@ pub struct Signature {
 pub struct ModuleSource {
     structs: BTreeMap<String, StructDef>,
     signatures: BTreeMap<String, Signature>,
+    /// `IMPORT <Module> AS <alias>`, by alias.
+    imports: BTreeMap<String, String>,
 }
 
 impl ModuleSource {
@@ -89,6 +92,14 @@ impl ModuleSource {
                     }
                 } else if trimmed.contains(TYPE_SEPARATOR) {
                     def.fields.push(field(trimmed)?);
+                }
+                continue;
+            }
+            if let Some(import) = trimmed.strip_prefix(IMPORT_WORD) {
+                if let Some((module_name, alias)) = import.split_once(TYPE_SEPARATOR) {
+                    module
+                        .imports
+                        .insert(alias.trim().to_owned(), module_name.trim().to_owned());
                 }
                 continue;
             }
@@ -132,6 +143,19 @@ impl ModuleSource {
     #[must_use]
     pub fn struct_def(&self, name: &str) -> Option<&StructDef> {
         self.structs.get(name)
+    }
+
+    /// `ty` with an import alias replaced by its module (`Data.DataFrame` is
+    /// `BNData.DataFrame`); a type of this module is returned as written.
+    #[must_use]
+    pub fn qualified(&self, ty: &str) -> String {
+        match ty.split_once('.') {
+            Some((alias, name)) => self
+                .imports
+                .get(alias)
+                .map_or_else(|| ty.to_owned(), |module| format!("{module}.{name}")),
+            None => ty.to_owned(),
+        }
     }
 
     /// Every exported struct, by name.

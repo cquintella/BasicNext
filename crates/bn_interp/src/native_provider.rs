@@ -347,11 +347,13 @@ fn hook(path: &str, symbol: &str, thunks: ThunkLookup) -> Result<&'static Entry,
     };
     let parameters = entry.parameters();
     let handle = matches!(parameters.first(), Some(Word::Handle));
-    if entry.context_first()
-        && parameters.len() == 1
-        && handle
-        && entry.result() == ResultShape::Status
-    {
+    // A member that is also the hook (`Close`) returns `VOID OR Error`: the
+    // same status call of one handle.
+    let status = matches!(
+        entry.result(),
+        ResultShape::Status | ResultShape::VoidOrError
+    );
+    if entry.context_first() && parameters.len() == 1 && handle && status {
         Ok(entry)
     } else {
         Err(shape(path, symbol))
@@ -735,13 +737,27 @@ fn finish(
             let _ = bn_rt_str_release(pointer);
             Value::String(shared_string(text))
         }
-        Ok(bn_abi::thunk::Value::Handle(id)) => Value::LibraryHandle {
-            provider: shared_string(library),
-            kind: shared_string(member.handle_class.as_str()),
-            id,
-        },
+        Ok(bn_abi::thunk::Value::Handle(id)) => {
+            let (provider, kind) = handle_class(library, member);
+            Value::LibraryHandle {
+                provider: shared_string(provider),
+                kind: shared_string(kind),
+                id,
+            }
+        }
         Err(failure) => error_value(report, failure.status),
     })
+}
+
+/// The library and class of a handle result: the declared result type
+/// (`BNData.DataFrame` names another library's class), or for a constructor
+/// the member's own class.
+fn handle_class<'a>(library: &'a str, member: &'a Member) -> (&'a str, &'a str) {
+    let declared = member.entry.declared();
+    if declared.is_empty() {
+        return (library, member.handle_class.as_str());
+    }
+    declared.split_once('.').unwrap_or((library, declared))
 }
 
 /// The integer type the module declares for the result; an `int32_t` result

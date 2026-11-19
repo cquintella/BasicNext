@@ -18,6 +18,7 @@ pub use machine::machine_host;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;
+pub use report::report_failure;
 pub use text::{bounded_bytes, bounded_text};
 
 use std::ffi::c_void;

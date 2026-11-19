@@ -117,7 +117,11 @@ pub fn library_thunks(
     }
     for handle in table.handles.values() {
         for symbol in [&handle.retain, &handle.release] {
-            thunks.push(hook_thunk(symbol, callee));
+            // A hook that is also a member (`Close`) has the member's thunk:
+            // `VOID OR Error` of one handle is the hook's status call.
+            if !thunks.iter().any(|thunk| thunk.symbol == *symbol) {
+                thunks.push(hook_thunk(symbol, callee));
+            }
         }
     }
     Ok(thunks)
@@ -163,12 +167,17 @@ pub fn native_thunk(
         params.push(param(symbol, *abi, declared, module)?);
     }
     let (result, numeric) = result(symbol, native.result, &signature.result)?;
+    let handle = matches!(result, Return::Handle | Return::HandleOrError);
     Ok(Thunk {
         symbol: symbol.clone(),
         params,
         result,
+        // A number keeps its declared type; a handle names its class, with
+        // the library that owns it when that is another one.
         declared: if numeric {
             signature.result.clone()
+        } else if handle && !signature.result.is_empty() {
+            module.qualified(&signature.result)
         } else {
             String::new()
         },
@@ -288,7 +297,10 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = "\
+IMPORT BNData AS Data\n\
 EXPORT CLASS Shapes\n\
+    PUBLIC FUNCTION Frame() AS Data.DataFrame OR Error\n\
+    END FUNCTION\n\
     PUBLIC STATIC FUNCTION Sum(values AS INTEGER[], scale AS FLOAT) AS INT64 OR NA OR Error\n\
     END FUNCTION\n\
     PUBLIC FUNCTION Fill(dest AS POINTER TO INTEGER[]) AS VOID OR Error\n\
@@ -333,6 +345,13 @@ END CLASS\n";
         assert!(thunk_of("native\tShapes.Sum\tsum\tstatic\tvector,i64\ti64|na|error").is_err());
         assert!(thunk_of("native\tShapes.Sum\tsum\tstatic\tvector,f64\tf64|na|error").is_err());
         assert!(thunk_of("native\tShapes.Name\tname\tself\t-\ti64").is_err());
+    }
+
+    #[test]
+    fn a_handle_result_names_its_class_and_the_library_that_owns_it() {
+        let thunk = thunk_of("native\tShapes.Frame\tframe\tself\t-\thandle|error").expect("thunk");
+        assert_eq!(thunk.result, Return::HandleOrError);
+        assert_eq!(thunk.declared, "BNData.DataFrame");
     }
 
     #[test]

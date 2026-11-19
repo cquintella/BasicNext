@@ -90,6 +90,33 @@ pub fn bn_report_clear(report: *mut bn_report) {
     drop(texts().remove(&key(report)));
 }
 
+/// Records a failure on the report of `ctx` from Rust text and returns `code`,
+/// the status a library export returns. A text holding a NUL is cut at it; a
+/// null context records nothing. Every library reports through this one
+/// function, so `bni` and a compiled program read the same report.
+#[must_use]
+pub fn report_failure(
+    ctx: *const bn_ctx,
+    code: i32,
+    operation: &str,
+    message: &str,
+    cause: &str,
+) -> i32 {
+    let text = |value: &str| {
+        let cut = value.split('\0').next().unwrap_or_default();
+        CString::new(cut).unwrap_or_default()
+    };
+    let (operation, message, cause) = (text(operation), text(message), text(cause));
+    let _recorded = bn_report_set(
+        ctx,
+        code,
+        operation.as_ptr(),
+        message.as_ptr(),
+        cause.as_ptr(),
+    );
+    code
+}
+
 fn key(report: *mut bn_report) -> usize {
     report.addr()
 }
