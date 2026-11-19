@@ -127,6 +127,7 @@ fn param_word(param: &Param) -> String {
         Param::Handle => format!("{THUNK}::Word::Handle"),
         Param::Struct(def) => format!("{THUNK}::Word::Struct(\"{}\")", def.name),
         Param::Vector(element) => format!("{THUNK}::Word::Vector(\"{element}\")"),
+        Param::Region(element) => format!("{THUNK}::Word::Region(\"{element}\")"),
     }
 }
 
@@ -141,6 +142,7 @@ fn variant(param: &Param) -> &'static str {
         Param::Handle => "Handle",
         Param::Struct(_) => "Struct",
         Param::Vector(_) => "Vector",
+        Param::Region(_) => "Region",
     }
 }
 
@@ -183,6 +185,11 @@ fn bind_argument(
             format!("word{index}.length"),
             format!("word{index}.element"),
         ],
+        Param::Region(_) => vec![
+            format!("word{index}.pointer.cast_mut()"),
+            format!("word{index}.length"),
+            format!("word{index}.element"),
+        ],
         _ => vec![format!("word{index}")],
     }
 }
@@ -204,6 +211,7 @@ fn c_types(param: &Param) -> Vec<&'static str> {
             })
             .collect(),
         Param::Vector(_) => vec!["*const u8", "i32", "i32"],
+        Param::Region(_) => vec!["*mut u8", "i32", "i32"],
     }
 }
 

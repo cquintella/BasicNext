@@ -32,6 +32,10 @@ pub enum Word {
     /// A borrowed vector of the element type named here (`INTEGER`, `FLOAT`,
     /// `BOOLEAN`, `STRING`): pointer, `int32_t` length, `int32_t` element code.
     Vector(&'static str),
+    /// A writable region (`POINTER TO T[]`) of the numeric element type named
+    /// here: pointer, `int32_t` length, `int32_t` element code. The library
+    /// writes into it; what it wrote is the region's content after the call.
+    Region(&'static str),
 }
 
 /// A field of a generated C struct, in declaration order.
@@ -121,6 +125,8 @@ pub enum Argument {
     Struct(*const ()),
     /// Borrowed vector. The thunk does not keep it past the call.
     Vector(VectorArgument),
+    /// Writable region. The thunk does not keep it past the call.
+    Region(VectorArgument),
 }
 
 /// What a successful call returns.

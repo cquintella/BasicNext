@@ -10,9 +10,11 @@
 
 use std::ffi::c_char;
 
-use bn_abi::thunk::VectorArgument;
+use bn_abi::thunk::{VectorArgument, Word};
 use bn_diag::Diagnostic;
 use bn_rt::string::c_string_from_bytes;
+use bn_runtime::Heap;
+use bn_source::Span;
 use bn_types::numeric_abi::NumericElement;
 use bn_types::{FloatType, IntegerType};
 use bn_value::Value;
@@ -111,6 +113,11 @@ impl Layout {
         }
     }
 
+    /// A numeric element: the only kind a writable region holds.
+    pub(crate) const fn is_number(self) -> bool {
+        matches!(self, Self::Number(_))
+    }
+
     /// The code `bnc` passes for this element type.
     fn code(self) -> i32 {
         match self {
@@ -175,6 +182,10 @@ impl Layout {
     }
 }
 
+fn widen<T: Copy + Into<i128>>(items: &[T]) -> Vec<i128> {
+    items.iter().map(|item| (*item).into()).collect()
+}
+
 /// A `FLOAT32` element holds a value already rounded to `f32`, so the
 /// narrowing is exact.
 #[allow(
@@ -186,6 +197,41 @@ fn narrow_float(number: f64) -> f32 {
 }
 
 impl Packed {
+    /// The elements as values of `layout`'s type: what a library left in a
+    /// writable region.
+    pub(crate) fn values(&self) -> Vec<Value> {
+        let integers = |kind: IntegerType, items: Vec<i128>| {
+            items
+                .into_iter()
+                .map(|item| Value::Integer(item, kind))
+                .collect()
+        };
+        match self {
+            Self::Byte(items) => integers(IntegerType::Byte, widen(items)),
+            Self::Int8(items) => integers(IntegerType::Int8, widen(items)),
+            Self::Int16(items) => integers(IntegerType::Int16, widen(items)),
+            Self::Int32(items) => integers(IntegerType::Int32, widen(items)),
+            Self::Int64(items) => integers(IntegerType::Int64, widen(items)),
+            Self::UInt16(items) => integers(IntegerType::UInt16, widen(items)),
+            Self::UInt32(items) => integers(IntegerType::UInt32, widen(items)),
+            Self::UInt64(items) => integers(IntegerType::UInt64, widen(items)),
+            Self::Float32(items) => items
+                .iter()
+                .map(|item| Value::Float(f64::from(*item), FloatType::Float32))
+                .collect(),
+            Self::Float64(items) => items
+                .iter()
+                .map(|item| Value::Float(*item, FloatType::Float64))
+                .collect(),
+            Self::Boolean(items) => items
+                .iter()
+                .map(|item| Value::Boolean(*item != 0))
+                .collect(),
+            // A region holds numbers only; a STRING buffer is never read back.
+            Self::String(_) => Vec::new(),
+        }
+    }
+
     fn parts(&self) -> (*const u8, usize) {
         match self {
             Self::Byte(items) | Self::Boolean(items) => (items.as_ptr(), items.len()),
@@ -217,6 +263,66 @@ impl Packed {
             element: layout.code(),
         })
     }
+}
+
+/// A writable region argument: the allocation the program's pointer names.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Region {
+    handle: bn_runtime::Handle,
+}
+
+/// The arguments with each writable region replaced by the vector of its
+/// current elements, and the regions to write back, in parameter order.
+///
+/// # Errors
+///
+/// A region argument that is not a pointer, or a stale pointer.
+pub(crate) fn read_regions(
+    words: &[Word],
+    arguments: &[Value],
+    memory: &Heap<Value>,
+    span: Span,
+) -> Result<(Vec<Value>, Vec<Region>), Diagnostic> {
+    let mut prepared = arguments.to_vec();
+    let mut regions = Vec::new();
+    for (word, argument) in words.iter().zip(prepared.iter_mut()) {
+        let Word::Region(element) = word else {
+            continue;
+        };
+        let Value::Pointer { handle, .. } = argument else {
+            return Err(mismatch(element));
+        };
+        let handle = *handle;
+        let length = memory.len(handle, span)?;
+        let mut items = Vec::with_capacity(length);
+        for index in 0..length {
+            items.push(memory.get(handle, index, span)?.clone());
+        }
+        *argument = Value::Vector(std::sync::Arc::new(items));
+        regions.push(Region { handle });
+    }
+    Ok((prepared, regions))
+}
+
+/// Writes what the library left in each region back into the program's
+/// memory.
+///
+/// # Errors
+///
+/// A stale pointer, or a region the call resized (never: the buffer has the
+/// region's length).
+pub(crate) fn write_regions(
+    memory: &mut Heap<Value>,
+    regions: &[Region],
+    written: Vec<Vec<Value>>,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    for (region, values) in regions.iter().zip(written) {
+        for (index, value) in values.into_iter().enumerate() {
+            *memory.get_mut(region.handle, index, span)? = value;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

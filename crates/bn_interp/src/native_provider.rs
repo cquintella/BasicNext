@@ -150,33 +150,31 @@ impl NativeProvider {
         member: &str,
         arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
-        let direct = member_id
-            .and_then(|id| self.thunks_by_id.get(id as usize))
-            .and_then(Option::as_ref);
-        let ready = if let Some(ready) = direct {
-            ready
-        } else {
-            let Some(ready) = self.members.get(member) else {
-                return Err(crate::runtime_error(
-                    bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                    member,
-                    call_span(),
-                ));
-            };
-            ready
-        };
+        let ready = self.find(member_id, member)?;
         if ready.constructor {
             return Ok(Value::Null);
         }
         self.call_member(host, ready, arguments)
+            .map(|(value, _written)| value)
     }
 
+    fn find(&self, member_id: Option<u16>, member: &str) -> Result<&Member, Diagnostic> {
+        let direct = member_id
+            .and_then(|id| self.thunks_by_id.get(id as usize))
+            .and_then(Option::as_ref);
+        direct.or_else(|| self.members.get(member)).ok_or_else(|| {
+            crate::runtime_error(bn_diag::DiagId::FUNCTION_NOT_FOUND, member, call_span())
+        })
+    }
+
+    /// Calls `ready` and returns its value and, in parameter order, what the
+    /// library left in each writable region.
     fn call_member(
         &self,
         host: CallHost<'_>,
         ready: &Member,
         arguments: &[Value],
-    ) -> Result<Value, Diagnostic> {
+    ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
         let marshalled = marshal(ready.entry, arguments, self.fields)?;
         let mut frame = LibraryCall::new(
             host.output,
@@ -187,7 +185,40 @@ impl NativeProvider {
         );
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report();
-        finish(outcome, report, &self.library, ready)
+        let written = marshalled.written_regions();
+        finish(outcome, report, &self.library, ready).map(|value| (value, written))
+    }
+
+    /// Calls `ready` for a program: a writable region is read from the
+    /// program's memory before the call and written back after it, as a
+    /// compiled program's library writes into the region itself.
+    fn call_in_core(
+        &self,
+        core: &mut dyn CoreContext,
+        ready: &Member,
+        arguments: &[Value],
+    ) -> Result<Value, Diagnostic> {
+        let (prepared, regions) = crate::native_vector::read_regions(
+            ready.entry.parameters(),
+            arguments,
+            core.memory(),
+            call_span(),
+        )?;
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        let (value, written) = self.call_member(
+            CallHost {
+                output: core.output(),
+                policy,
+                console,
+                filesystem,
+            },
+            ready,
+            &prepared,
+        )?;
+        crate::native_vector::write_regions(core.memory_mut(), &regions, written, call_span())?;
+        Ok(value)
     }
 }
 
@@ -199,19 +230,7 @@ impl Provider for NativeProvider {
         arguments: Vec<Value>,
         _span: Span,
     ) -> Result<Value, Diagnostic> {
-        let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
-        self.invoke(
-            CallHost {
-                output: core.output(),
-                policy,
-                console,
-                filesystem,
-            },
-            member,
-            &arguments,
-        )
+        self.call_slice(core, None, member, &arguments, call_span())
     }
 
     fn call_slice(
@@ -222,20 +241,11 @@ impl Provider for NativeProvider {
         arguments: &[Value],
         _span: Span,
     ) -> Result<Value, Diagnostic> {
-        let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
-        self.invoke_indexed(
-            CallHost {
-                output: core.output(),
-                policy,
-                console,
-                filesystem,
-            },
-            member_id,
-            member,
-            arguments,
-        )
+        let ready = self.find(member_id, member)?;
+        if ready.constructor {
+            return Ok(Value::Null);
+        }
+        self.call_in_core(core, ready, arguments)
     }
 
     fn construct(
@@ -247,19 +257,7 @@ impl Provider for NativeProvider {
     ) -> Option<Result<Value, Diagnostic>> {
         let class = class.rsplit('.').next().unwrap_or(class);
         let ready = self.members.get(&bn_ir::names::constructor_name(class))?;
-        let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
-        Some(self.call_member(
-            CallHost {
-                output: core.output(),
-                policy,
-                console,
-                filesystem,
-            },
-            ready,
-            arguments,
-        ))
+        Some(self.call_in_core(core, ready, arguments))
     }
 
     fn handle_hook_hosted(
@@ -372,6 +370,8 @@ fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
         (Word::Vector(element), AbiType::Vector) => {
             crate::native_vector::Layout::of(element).is_some()
         }
+        (Word::Region(element), AbiType::Vector) => crate::native_vector::Layout::of(element)
+            .is_some_and(crate::native_vector::Layout::is_number),
         _ => false,
     }
 }
@@ -386,7 +386,23 @@ struct Marshalled {
     arguments: Vec<Argument>,
     records: Vec<Vec<u64>>,
     vectors: Vec<crate::native_vector::Packed>,
+    /// Writable regions: the index of their buffer in `vectors` and its layout.
+    regions: Vec<(usize, crate::native_vector::Layout)>,
     held: Vec<*mut std::ffi::c_char>,
+}
+
+impl Marshalled {
+    /// What the library left in each writable region, in parameter order.
+    fn written_regions(&self) -> Vec<Vec<Value>> {
+        self.regions
+            .iter()
+            .filter_map(|(index, _layout)| {
+                self.vectors
+                    .get(*index)
+                    .map(crate::native_vector::Packed::values)
+            })
+            .collect()
+    }
 }
 
 impl Drop for Marshalled {
@@ -414,6 +430,7 @@ fn marshal(
         arguments: Vec::new(),
         records: Vec::new(),
         vectors: Vec::new(),
+        regions: Vec::new(),
         held: Vec::new(),
     };
     for (word, value) in entry.parameters().iter().zip(arguments.iter()) {
@@ -435,6 +452,7 @@ fn one_argument(
         Word::Float64 => float_argument(value),
         Word::Boolean => boolean_argument(value),
         Word::Vector(element) => vector_argument(element, value, marshalled),
+        Word::Region(element) => region_argument(element, value, marshalled),
         Word::String => string_argument(value, marshalled),
         Word::Handle => handle_argument(value),
         Word::Struct(name) => struct_argument(name, value, fields, marshalled),
@@ -509,6 +527,29 @@ fn vector_argument(
     let argument = packed.argument(layout)?;
     marshalled.vectors.push(packed);
     Ok(Argument::Vector(argument))
+}
+
+/// A writable region arrives as the vector of its current elements
+/// ([`crate::native_vector::read_regions`]); its buffer is read back after the call.
+fn region_argument(
+    element: &str,
+    value: &Value,
+    marshalled: &mut Marshalled,
+) -> Result<Argument, Diagnostic> {
+    let Argument::Vector(argument) = vector_argument(element, value, marshalled)? else {
+        return Err(crate::type_mismatch(
+            element,
+            "region",
+            library_call(),
+            call_span(),
+        ));
+    };
+    if let Some(layout) = crate::native_vector::Layout::of(element) {
+        marshalled
+            .regions
+            .push((marshalled.vectors.len().saturating_sub(1), layout));
+    }
+    Ok(Argument::Region(argument))
 }
 
 fn int_argument(value: &Value) -> Result<Argument, Diagnostic> {

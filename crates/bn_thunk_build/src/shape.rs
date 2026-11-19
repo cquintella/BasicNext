@@ -44,6 +44,9 @@ pub enum Param {
     Struct(StructDef),
     /// A vector of the element type named here.
     Vector(String),
+    /// A writable `POINTER TO T[]` region of the numeric element type named
+    /// here.
+    Region(String),
 }
 
 /// The result convention of a thunk, one per `ResultShape`.
@@ -173,6 +176,9 @@ pub fn native_thunk(
     })
 }
 
+/// How the module spells a writable region parameter.
+const REGION_PREFIX: &str = "POINTER TO ";
+
 fn is_integer(declared: &str) -> bool {
     matches!(scalar_test_type(declared), Some(Type::Integer(_)))
 }
@@ -200,9 +206,19 @@ fn param(
         AbiType::Struct => {
             Param::Struct(module.struct_def(declared).cloned().ok_or_else(mismatch)?)
         }
-        AbiType::Vector => Param::Vector(vector_element(declared).ok_or_else(mismatch)?),
+        AbiType::Vector => match region_element(declared) {
+            Some(element) => Param::Region(element),
+            None => Param::Vector(vector_element(declared).ok_or_else(mismatch)?),
+        },
         _ => return Err(mismatch()),
     })
+}
+
+/// The numeric element type of a writable `POINTER TO T[]` region.
+fn region_element(declared: &str) -> Option<String> {
+    let rest = declared.strip_prefix(REGION_PREFIX)?;
+    let element = rest.strip_suffix("[]")?.trim();
+    (is_integer(element) || is_float(element)).then(|| element.to_owned())
 }
 
 /// The element type of a `T[]` or `T[n]` vector whose element is a number,
@@ -320,8 +336,11 @@ END CLASS\n";
     }
 
     #[test]
-    fn a_region_is_not_served_as_a_vector() {
-        let refused = thunk_of("native\tShapes.Fill\tfill\tself\tvector\tvoid|error");
-        assert!(refused.is_err_and(|error| error.contains("POINTER TO INTEGER[]")));
+    fn a_numeric_region_is_a_writable_region() {
+        let thunk = thunk_of("native\tShapes.Fill\tfill\tself\tvector\tvoid|error").expect("thunk");
+        assert_eq!(
+            thunk.params,
+            [Param::Handle, Param::Region("INTEGER".to_owned())]
+        );
     }
 }
