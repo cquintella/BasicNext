@@ -30,6 +30,10 @@ pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
 /// The fields of one generated C struct, in declaration order.
 pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
 
+/// The declared result types that cross as `int32_t` and are not integers.
+const DATE_TYPE: &str = "DATE";
+const TIME_TYPE: &str = "TIME";
+
 fn library_call() -> &'static str {
     bn_catalog::text("modules", "op.library_call")
 }
@@ -462,15 +466,21 @@ fn one_argument(
 }
 
 fn int32_argument(value: &Value) -> Result<Argument, Diagnostic> {
-    let Value::Integer(number, _) = value else {
-        return Err(crate::type_mismatch(
-            "INT32",
-            "non-integer",
-            library_call(),
-            call_span(),
-        ));
+    // `DATE` and `TIME` cross as `int32_t`, as a compiled program passes them.
+    let number = match value {
+        Value::Date(days) => return Ok(Argument::Int32(*days)),
+        Value::Time(time) => i128::from(*time),
+        Value::Integer(number, _) => *number,
+        _ => {
+            return Err(crate::type_mismatch(
+                "INT32",
+                "non-integer",
+                library_call(),
+                call_span(),
+            ));
+        }
     };
-    let Ok(narrow) = i32::try_from(*number) else {
+    let Ok(narrow) = i32::try_from(number) else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
             library_call(),
@@ -773,6 +783,27 @@ fn integer_kind(entry: &Entry) -> IntegerType {
 /// A `UINT64` result crosses as the bits of an `int64_t`; any other kind is
 /// the value itself, refused when it does not fit the declared type.
 fn integer_result(number: i64, entry: &Entry) -> Result<Value, Diagnostic> {
+    let overflow = || {
+        crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            library_call(),
+            call_span(),
+        )
+    };
+    // `DATE` and `TIME` cross as `int32_t`, as a compiled program reads them.
+    match entry.declared() {
+        DATE_TYPE => {
+            return i32::try_from(number)
+                .map(Value::Date)
+                .map_err(|_| overflow());
+        }
+        TIME_TYPE => {
+            return u32::try_from(number)
+                .map(Value::Time)
+                .map_err(|_| overflow());
+        }
+        _ => {}
+    }
     let kind = integer_kind(entry);
     let value = if kind == IntegerType::UInt64 {
         i128::from(u64::from_ne_bytes(number.to_ne_bytes()))

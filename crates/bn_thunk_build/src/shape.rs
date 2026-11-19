@@ -113,7 +113,22 @@ pub fn library_thunks(
         let signature = module
             .signature(member)
             .ok_or_else(|| format!("{member}: the module declares no such member"))?;
-        thunks.push(native_thunk(native, signature, module, callee)?);
+        let thunk = native_thunk(native, signature, module, callee)?;
+        // Members may share a symbol only with one thunk: the same words and the
+        // same declared result.
+        match thunks
+            .iter()
+            .find(|known: &&Thunk| known.symbol == thunk.symbol)
+        {
+            Some(known) if *known == thunk => {}
+            Some(_) => {
+                return Err(format!(
+                    "{member}: {} serves another member with another shape",
+                    thunk.symbol
+                ));
+            }
+            None => thunks.push(thunk),
+        }
     }
     for handle in table.handles.values() {
         for symbol in [&handle.retain, &handle.release] {
@@ -196,6 +211,11 @@ fn is_float(declared: &str) -> bool {
     matches!(scalar_test_type(declared), Some(Type::Float(_)))
 }
 
+/// `DATE` and `TIME` cross as `int32_t` (days, and the time of day).
+fn is_temporal(declared: &str) -> bool {
+    matches!(declared, "DATE" | "TIME")
+}
+
 fn param(
     symbol: &str,
     abi: AbiType,
@@ -204,7 +224,7 @@ fn param(
 ) -> Result<Param, String> {
     let mismatch = || format!("{symbol}: word {abi:?} declared as {declared}");
     Ok(match abi {
-        AbiType::Int32 if is_integer(declared) => Param::Int32,
+        AbiType::Int32 if is_integer(declared) || is_temporal(declared) => Param::Int32,
         AbiType::Int64 if is_integer(declared) => Param::Int64,
         AbiType::Float64 if is_float(declared) => Param::Float64,
         AbiType::Boolean if declared == "BOOLEAN" => Param::Boolean,
@@ -250,11 +270,14 @@ fn result(
     convention: ResultConvention,
     declared: &str,
 ) -> Result<(Return, bool), String> {
-    let integer = is_integer(declared);
+    let integer = is_integer(declared) || is_temporal(declared);
     let float = is_float(declared);
     let boolean = declared == "BOOLEAN";
     let string = declared == "STRING";
-    let handle = scalar_test_type(declared).is_none() && declared != "VOID" && !declared.is_empty();
+    let handle = scalar_test_type(declared).is_none()
+        && !is_temporal(declared)
+        && declared != "VOID"
+        && !declared.is_empty();
     let constructor = declared.is_empty();
     let shape = match convention {
         ResultConvention::Void => Some(Return::Void),
