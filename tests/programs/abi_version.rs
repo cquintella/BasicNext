@@ -58,7 +58,7 @@ fn stderr_of(directory: &TestDir, backend: &str) -> (i32, String) {
 
 #[test]
 fn bnlog_binding_states_abi_0() {
-    let text = fs::read_to_string("libraries/bn_stdlib/fixtures/abi_c.binding")
+    let text = fs::read_to_string("libraries/bn_distribution/fixtures/abi_c.binding")
         .expect("read abi_c.binding");
     assert!(
         text.lines().any(|line| line == "abi\t0"),

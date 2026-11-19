@@ -1,0 +1,380 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The Rust text of a thunk. Every path is absolute (`::bn_abi::thunk`), so
+//! the file that includes the text needs no imports; it needs
+//! `unsafe_code` allowed when a thunk reads a struct or calls C.
+
+use crate::module::{FieldType, StructDef};
+use crate::shape::{Callee, Param, Return, Thunk};
+
+const THUNK: &str = "::bn_abi::thunk";
+
+pub(crate) fn emit(code: &mut String, args: std::fmt::Arguments<'_>) {
+    code.push_str(&std::fmt::format(args));
+}
+
+/// The `#[repr(C)]` struct `{prefix}{name}` a thunk reads a `STRUCT` word as.
+#[must_use]
+pub fn struct_code(def: &StructDef, prefix: &str) -> String {
+    let mut code = format!(
+        "#[derive(Clone, Copy, Debug)]\n#[repr(C)]\npub struct {prefix}{} {{\n",
+        def.name
+    );
+    for field in &def.fields {
+        let rust = match field.kind {
+            FieldType::String => "*const ::std::ffi::c_char",
+            FieldType::Int64 => "i64",
+        };
+        emit(&mut code, format_args!("    pub {}: {rust},\n", field.name));
+    }
+    code.push_str("}\n\n");
+    code
+}
+
+/// `pub fn {name}() -> &'static [FieldKind]`: the struct's fields in order.
+#[must_use]
+pub fn fields_fn(name: &str, def: &StructDef) -> String {
+    let mut code =
+        format!("#[must_use]\npub fn {name}() -> &'static [{THUNK}::FieldKind] {{\n    &[\n");
+    for field in &def.fields {
+        let kind = match field.kind {
+            FieldType::String => "String",
+            FieldType::Int64 => "Int64",
+        };
+        emit(
+            &mut code,
+            format_args!("        {THUNK}::FieldKind::{kind},\n"),
+        );
+    }
+    code.push_str("    ]\n}\n\n");
+    code
+}
+
+/// `static {name}: &[&Entry]` over the statics named.
+#[must_use]
+pub fn table_code(name: &str, statics: &[String]) -> String {
+    let mut code = format!("static {name}: &[&{THUNK}::Entry] = &[\n");
+    for entry in statics {
+        emit(&mut code, format_args!("    &{entry},\n"));
+    }
+    code.push_str("];\n\n");
+    code
+}
+
+/// The static `{static_name}` and its call function. A struct parameter is
+/// read as `{struct_prefix}{Name}`.
+#[must_use]
+pub fn thunk_code(thunk: &Thunk, static_name: &str, struct_prefix: &str) -> String {
+    let mut code = format!("static {static_name}_PARAMS: &[{THUNK}::Word] = &[\n");
+    for param in &thunk.params {
+        emit(&mut code, format_args!("    {},\n", param_word(param)));
+    }
+    code.push_str("];\n\n");
+    if thunk.callee == Callee::C {
+        code.push_str(&extern_code(thunk));
+    }
+    emit(
+        &mut code,
+        format_args!(
+            "#[allow(clippy::get_first, reason = \"the parameter index is generated\")]\n\
+             fn call_{}(ctx: &::bn_abi::bn_ctx, args: &[{THUNK}::Argument]) -> Result<{THUNK}::Value, {THUNK}::Failure> {{\n",
+            thunk.symbol
+        ),
+    );
+    let wrong_count = if thunk.params.is_empty() {
+        "!args.is_empty()".to_owned()
+    } else {
+        format!("args.len() != {}", thunk.params.len())
+    };
+    emit(
+        &mut code,
+        format_args!(
+            "    if {wrong_count} {{\n        return {THUNK}::glue::rejected();\n    }}\n"
+        ),
+    );
+    let mut call_args = vec!["ctx".to_owned()];
+    for (index, param) in thunk.params.iter().enumerate() {
+        call_args.extend(bind_argument(&mut code, index, param, struct_prefix));
+    }
+    code.push_str(&result_code(thunk, &mut call_args));
+    code.push_str("}\n\n");
+    let declaring = if thunk.declared.is_empty() {
+        String::new()
+    } else {
+        format!(".declaring(\"{}\")", thunk.declared)
+    };
+    emit(
+        &mut code,
+        format_args!(
+            "static {static_name}: {THUNK}::Entry = {THUNK}::Entry::new(\n    \"{symbol}\",\n    true,\n    {static_name}_PARAMS,\n    {THUNK}::ResultShape::{shape:?},\n    call_{symbol},\n){declaring};\n\n",
+            symbol = thunk.symbol,
+            shape = thunk.result,
+        ),
+    );
+    code
+}
+
+fn param_word(param: &Param) -> String {
+    match param {
+        Param::Int32 => format!("{THUNK}::Word::Int32"),
+        Param::Int64 => format!("{THUNK}::Word::Int64"),
+        Param::Float64 => format!("{THUNK}::Word::Float64"),
+        Param::Boolean => format!("{THUNK}::Word::Boolean"),
+        Param::String => format!("{THUNK}::Word::String"),
+        Param::Handle => format!("{THUNK}::Word::Handle"),
+        Param::Struct(def) => format!("{THUNK}::Word::Struct(\"{}\")", def.name),
+        Param::Vector(element) => format!("{THUNK}::Word::Vector(\"{element}\")"),
+    }
+}
+
+/// The argument variant a word arrives as.
+fn variant(param: &Param) -> &'static str {
+    match param {
+        Param::Int32 => "Int32",
+        Param::Int64 => "Int64",
+        Param::Float64 => "Float64",
+        Param::Boolean => "Boolean",
+        Param::String => "String",
+        Param::Handle => "Handle",
+        Param::Struct(_) => "Struct",
+        Param::Vector(_) => "Vector",
+    }
+}
+
+/// Binds argument `index` and returns the C arguments it becomes.
+fn bind_argument(
+    code: &mut String,
+    index: usize,
+    param: &Param,
+    struct_prefix: &str,
+) -> Vec<String> {
+    emit(
+        code,
+        format_args!(
+            "    let Some({THUNK}::Argument::{}(word{index})) = args.get({index}).copied() else {{\n        return {THUNK}::glue::rejected();\n    }};\n",
+            variant(param)
+        ),
+    );
+    match param {
+        Param::Struct(def) => {
+            emit(
+                code,
+                format_args!(
+                    "    if word{index}.is_null() {{\n        return {THUNK}::glue::rejected();\n    }}\n"
+                ),
+            );
+            emit(
+                code,
+                format_args!(
+                    "    // SAFETY: the caller passed a {struct_prefix}{name} for this parameter, and it stays alive for the call.\n    let record{index} = unsafe {{ &*word{index}.cast::<{struct_prefix}{name}>() }};\n",
+                    name = def.name
+                ),
+            );
+            def.fields
+                .iter()
+                .map(|field| format!("record{index}.{}", field.name))
+                .collect()
+        }
+        Param::Vector(_) => vec![
+            format!("word{index}.pointer"),
+            format!("word{index}.length"),
+            format!("word{index}.element"),
+        ],
+        _ => vec![format!("word{index}")],
+    }
+}
+
+/// The C types of a parameter, as the `extern` block declares them.
+fn c_types(param: &Param) -> Vec<&'static str> {
+    match param {
+        Param::Int32 | Param::Boolean => vec!["i32"],
+        Param::Int64 => vec!["i64"],
+        Param::Float64 => vec!["f64"],
+        Param::String => vec!["*const ::std::ffi::c_char"],
+        Param::Handle => vec!["u64"],
+        Param::Struct(def) => def
+            .fields
+            .iter()
+            .map(|field| match field.kind {
+                FieldType::String => "*const ::std::ffi::c_char",
+                FieldType::Int64 => "i64",
+            })
+            .collect(),
+        Param::Vector(_) => vec!["*const u8", "i32", "i32"],
+    }
+}
+
+/// The out-parameter of a value-or-status result: its C type, its initial
+/// value and how a [`bn_abi::thunk::Value`] is made of it.
+struct Out {
+    ty: &'static str,
+    init: &'static str,
+    value: &'static str,
+}
+
+fn out_of(result: Return) -> Option<Out> {
+    let (ty, init, value) = match result {
+        Return::StringOrError | Return::StringOrNaOrError => (
+            "*mut ::std::ffi::c_char",
+            "::std::ptr::null_mut::<::std::ffi::c_char>()",
+            "String(out)",
+        ),
+        Return::HandleOrError => ("u64", "0_u64", "Handle(out)"),
+        Return::Int64OrError | Return::Int64OrNaOrError => ("i64", "0_i64", "Int64(out)"),
+        Return::Float64OrError | Return::Float64OrNa | Return::Float64OrNaOrError => {
+            ("f64", "0.0_f64", "Float64(out)")
+        }
+        Return::BooleanOrError | Return::BooleanOrNaOrError => {
+            ("i32", "0_i32", "Boolean(::bn_abi::thunk::glue::flag(out))")
+        }
+        Return::Status
+        | Return::Void
+        | Return::VoidOrError
+        | Return::Int32
+        | Return::Int64
+        | Return::Float64
+        | Return::Boolean
+        | Return::String
+        | Return::Handle => return None,
+    };
+    Some(Out { ty, init, value })
+}
+
+const fn has_na_flag(result: Return) -> bool {
+    matches!(
+        result,
+        Return::Int64OrNaOrError
+            | Return::Float64OrNaOrError
+            | Return::StringOrNaOrError
+            | Return::BooleanOrNaOrError
+    )
+}
+
+/// The C return type of the symbol.
+fn return_type(result: Return) -> &'static str {
+    match result {
+        Return::Void => "()",
+        Return::Int64 => "i64",
+        Return::Float64 => "f64",
+        Return::String => "*mut ::std::ffi::c_char",
+        Return::Handle => "u64",
+        Return::Status
+        | Return::VoidOrError
+        | Return::Int32
+        | Return::Boolean
+        | Return::StringOrError
+        | Return::HandleOrError
+        | Return::Int64OrError
+        | Return::Float64OrError
+        | Return::BooleanOrError
+        | Return::Float64OrNa
+        | Return::Int64OrNaOrError
+        | Return::Float64OrNaOrError
+        | Return::StringOrNaOrError
+        | Return::BooleanOrNaOrError => "i32",
+    }
+}
+
+fn extern_code(thunk: &Thunk) -> String {
+    let mut params = vec!["ctx: *const ::bn_abi::bn_ctx".to_owned()];
+    let mut next = 0_usize;
+    for param in &thunk.params {
+        for ty in c_types(param) {
+            params.push(format!("a{next}: {ty}"));
+            next += 1;
+        }
+    }
+    if let Some(out) = out_of(thunk.result) {
+        params.push(format!("out: *mut {}", out.ty));
+    }
+    if has_na_flag(thunk.result) {
+        params.push("na: *mut u8".to_owned());
+    }
+    let ret = match return_type(thunk.result) {
+        "()" => String::new(),
+        ty => format!(" -> {ty}"),
+    };
+    format!(
+        "unsafe extern \"C\" {{\n    fn {}({}){ret};\n}}\n\n",
+        thunk.symbol,
+        params.join(", ")
+    )
+}
+
+/// The call and the conversion of its result, ending the thunk body.
+fn result_code(thunk: &Thunk, call_args: &mut Vec<String>) -> String {
+    let mut code = String::new();
+    let out = out_of(thunk.result);
+    if let Some(out) = &out {
+        emit(&mut code, format_args!("    let mut out = {};\n", out.init));
+        call_args.push("&raw mut out".to_owned());
+    }
+    if has_na_flag(thunk.result) {
+        code.push_str("    let mut na = 0_u8;\n");
+        call_args.push("&raw mut na".to_owned());
+    }
+    let call = match &thunk.callee {
+        Callee::Rust(path) => format!("{path}::{}({})", thunk.symbol, call_args.join(", ")),
+        Callee::C => {
+            code.push_str(
+                "    // SAFETY: the symbol is declared above with the descriptor's C signature; every pointer is valid for the call.\n",
+            );
+            format!("unsafe {{ {}({}) }}", thunk.symbol, call_args.join(", "))
+        }
+    };
+    let value = |text: &str| format!("{THUNK}::Value::{text}");
+    let tail = match thunk.result {
+        Return::Status | Return::VoidOrError => {
+            format!("    let status = {call};\n    {THUNK}::glue::done(status)\n")
+        }
+        Return::Void => format!("    {call};\n    Ok({THUNK}::Value::None)\n"),
+        Return::Int32 => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Int64(i64::from(result))")
+        ),
+        Return::Int64 => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Int64(result)")
+        ),
+        Return::Float64 => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Float64(result)")
+        ),
+        Return::Boolean => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Boolean(::bn_abi::thunk::glue::flag(result))")
+        ),
+        Return::String => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("String(result)")
+        ),
+        Return::Handle => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Handle(result)")
+        ),
+        Return::Float64OrNa => format!(
+            "    let status = {call};\n    {THUNK}::glue::done_or_na(status, {})\n",
+            value(out.as_ref().map_or("None", |out| out.value))
+        ),
+        Return::Int64OrNaOrError
+        | Return::Float64OrNaOrError
+        | Return::StringOrNaOrError
+        | Return::BooleanOrNaOrError => format!(
+            "    let status = {call};\n    {THUNK}::glue::done_na_or_error(status, na, {})\n",
+            value(out.as_ref().map_or("None", |out| out.value))
+        ),
+        Return::StringOrError
+        | Return::HandleOrError
+        | Return::Int64OrError
+        | Return::Float64OrError
+        | Return::BooleanOrError => format!(
+            "    let status = {call};\n    {THUNK}::glue::done_with(status, {})\n",
+            value(out.as_ref().map_or("None", |out| out.value))
+        ),
+    };
+    code.push_str(&tail);
+    code
+}

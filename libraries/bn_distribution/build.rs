@@ -10,7 +10,7 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest"));
@@ -42,4 +42,58 @@ fn main() {
         .warnings(true)
         .compile("bn_abi_c");
     fs::copy(out.join(archive_name), profile.join(archive_name)).expect("publish the C archive");
+    probe_thunks(&manifest, &out);
+    shapes(&manifest, &out, &profile);
+}
+
+/// The thunk of the C probe, generated from its descriptor and module.
+fn probe_thunks(manifest: &Path, out: &Path) {
+    let binding = manifest.join("fixtures/abi_c.binding");
+    let source = manifest.join("fixtures/BNAbiC.bn");
+    for path in [&binding, &source] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let code = bn_thunk_build::library_code(&bn_thunk_build::Library {
+        binding: &binding,
+        source: &source,
+        callee: bn_thunk_build::Callee::C,
+        prefix: "Probe",
+        thunk_lookup: "abi_c_thunk",
+        layout_lookup: "abi_c_struct_layout",
+    })
+    .unwrap_or_else(|error| panic!("probe thunks: {error}"));
+    fs::write(out.join("abi_c_thunks.rs"), code).expect("write the probe thunks");
+}
+
+/// The shapes probe: its C archive, published for `bnc` under the descriptor's
+/// archive name, and its thunks, generated from the descriptor and module.
+fn shapes(manifest: &Path, out: &Path, profile: &Path) {
+    let binding = manifest.join("fixtures/abi_shapes.binding");
+    let source = manifest.join("fixtures/BNAbiShapes.bn");
+    for path in [&binding, &source] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    println!("cargo:rerun-if-changed=abi_c/shapes.c");
+    let archive_name = if cfg!(windows) {
+        "bn_abi_shapes.lib"
+    } else {
+        "libbn_abi_shapes.a"
+    };
+    cc::Build::new()
+        .file(manifest.join("abi_c/shapes.c"))
+        .include(out)
+        .warnings(true)
+        .compile("bn_abi_shapes");
+    fs::copy(out.join(archive_name), profile.join(archive_name))
+        .expect("publish the shapes archive");
+    let code = bn_thunk_build::library_code(&bn_thunk_build::Library {
+        binding: &binding,
+        source: &source,
+        callee: bn_thunk_build::Callee::C,
+        prefix: "Shapes",
+        thunk_lookup: "abi_shapes_thunk",
+        layout_lookup: "abi_shapes_struct_layout",
+    })
+    .unwrap_or_else(|error| panic!("shapes thunks: {error}"));
+    fs::write(out.join("abi_shapes_thunks.rs"), code).expect("write the shapes thunks");
 }

@@ -33,6 +33,7 @@ mod frame_storage;
 mod helpers;
 mod library_call;
 pub mod native_provider;
+mod native_vector;
 mod numeric;
 pub mod provider;
 mod render;

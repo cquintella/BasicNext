@@ -176,6 +176,25 @@ pub trait Provider: Send {
         None
     }
 
+    /// `NEW <Class>(arguments)` for a class this library owns, with the
+    /// constructor's arguments: a compiled program passes them to the
+    /// constructor the descriptor names when it allocates, and its later
+    /// `CONSTRUCTOR` call does nothing. The default ignores them and
+    /// allocates as [`Provider::allocate`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the runtime diagnostic the construction produces.
+    fn construct(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        class: &str,
+        _arguments: &[Value],
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        self.allocate(class, span)
+    }
+
     /// Ends the binding of a handle this library owns (`RELEASE json`).
     /// `None` = not this provider's value.
     ///

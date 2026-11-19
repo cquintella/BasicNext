@@ -746,10 +746,17 @@ impl Executor<'_, '_> {
                     _ if is_host_file_type(type_name) => {
                         self.host_allocate("FileSystem", "File", *span)?
                     }
-                    _ => match self.allocate_from_library(type_name, *span) {
-                        Some(allocated) => allocated?,
-                        None => self.allocate_heap_object(type_name, *span)?,
-                    },
+                    _ if self.library_type(type_name).is_some() => {
+                        let constructor_arguments = arguments
+                            .iter()
+                            .map(|argument| value(values, *argument, *span).cloned())
+                            .collect::<Result<Vec<_>, _>>()?;
+                        match self.allocate_from_library(type_name, &constructor_arguments, *span) {
+                            Some(allocated) => allocated?,
+                            None => self.allocate_heap_object(type_name, *span)?,
+                        }
+                    }
+                    _ => self.allocate_heap_object(type_name, *span)?,
                 };
                 set(values, *destination, allocated);
             }

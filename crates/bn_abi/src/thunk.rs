@@ -5,20 +5,33 @@
 
 //! A thunk is the safe call the interpreter makes for one library symbol.
 //! The context is the first argument. The registry is keyed by symbol.
+//! Thunks are generated from a binding descriptor; [`glue`] holds the code
+//! every generated thunk shares.
 
 use crate::bn_ctx;
+
+pub mod glue;
 
 /// One value in a thunk's parameter list. A `STRUCT` is one pointer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Word {
+    /// `int32_t`.
+    Int32,
     /// `int64_t`.
     Int64,
+    /// `double`.
+    Float64,
+    /// A boolean as `int32_t`: 0 is false, 1 is true.
+    Boolean,
     /// A borrowed STRING payload.
     String,
     /// A counted handle.
     Handle,
     /// One pointer to the C struct named here (`Event`, `Apache`).
     Struct(&'static str),
+    /// A borrowed vector of the element type named here (`INTEGER`, `FLOAT`,
+    /// `BOOLEAN`, `STRING`): pointer, `int32_t` length, `int32_t` element code.
+    Vector(&'static str),
 }
 
 /// A field of a generated C struct, in declaration order.
@@ -30,41 +43,103 @@ pub enum FieldKind {
     Int64,
 }
 
-/// How the symbol returns to the caller.
+/// How the symbol returns to the caller. A `…OrError` shape returns an
+/// `int32_t` status (0 is success) and writes its value through an
+/// out-parameter; `…OrNa` reads a non-zero status as `NA`; `…OrNaOrError`
+/// adds a `uint8_t` flag, non-zero for `NA`, written on success.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResultShape {
     /// `i32` status of a retain or release hook. `0` is success.
     Status,
+    /// `VOID`: the call cannot fail.
+    Void,
     /// `VOID OR Error`.
     VoidOrError,
+    /// An `int32_t` result; the call cannot fail.
+    Int32,
+    /// An `int64_t` result; the call cannot fail.
+    Int64,
+    /// A `double` result; the call cannot fail.
+    Float64,
+    /// A boolean as `int32_t`; the call cannot fail.
+    Boolean,
+    /// A STRING the caller owns; the call cannot fail.
+    String,
+    /// One handle count the caller owns; the call cannot fail.
+    Handle,
     /// `STRING OR Error`. The string is owned by the caller.
     StringOrError,
     /// A handle `OR Error`. The handle is one count owned by the caller.
     HandleOrError,
+    /// `INT64 OR Error`.
+    Int64OrError,
+    /// `FLOAT OR Error`.
+    Float64OrError,
+    /// `BOOLEAN OR Error`; the out-parameter is `int32_t`.
+    BooleanOrError,
+    /// `FLOAT OR NA`.
+    Float64OrNa,
+    /// `INT64 OR NA OR Error`.
+    Int64OrNaOrError,
+    /// `FLOAT OR NA OR Error`.
+    Float64OrNaOrError,
+    /// `STRING OR NA OR Error`. The string is owned by the caller.
+    StringOrNaOrError,
+    /// `BOOLEAN OR NA OR Error`; the out-parameter is `int32_t`.
+    BooleanOrNaOrError,
+}
+
+/// A borrowed vector argument: its elements, packed as the element type lays
+/// them out, their count, and the element code (`bn_types::numeric_abi`; 0
+/// for a `BOOLEAN` or `STRING` element, as `bnc` passes it).
+#[derive(Clone, Copy, Debug)]
+pub struct VectorArgument {
+    /// The first element, or null when the vector is empty.
+    pub pointer: *const u8,
+    /// The element count.
+    pub length: i32,
+    /// The element code.
+    pub element: i32,
 }
 
 /// One argument the caller passes, already a C-level value.
 #[derive(Clone, Copy, Debug)]
 pub enum Argument {
+    /// `int32_t`.
+    Int32(i32),
     /// `int64_t`.
     Int64(i64),
+    /// `double`.
+    Float64(f64),
+    /// A boolean as `int32_t`.
+    Boolean(i32),
     /// Borrowed STRING payload. The thunk does not retain it.
     String(*const std::ffi::c_char),
     /// Counted handle.
     Handle(u64),
     /// Pointer to the generated C struct for this parameter.
     Struct(*const ()),
+    /// Borrowed vector. The thunk does not keep it past the call.
+    Vector(VectorArgument),
 }
 
 /// What a successful call returns.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Value {
     /// No value (`VOID`, or a retain/release that succeeded).
     None,
+    /// An integer; an `int32_t` result is widened.
+    Int64(i64),
+    /// A `double`.
+    Float64(f64),
+    /// A boolean.
+    Boolean(bool),
     /// A STRING the caller owns.
     String(*mut std::ffi::c_char),
     /// One handle count the caller owns.
     Handle(u64),
+    /// `NA`.
+    NotAvailable,
 }
 
 /// The symbol returned a non-zero status. The report is on that call's context.
@@ -81,6 +156,7 @@ pub struct Entry {
     context_first: bool,
     parameters: &'static [Word],
     result: ResultShape,
+    declared: &'static str,
     call: fn(&bn_ctx, &[Argument]) -> Result<Value, Failure>,
 }
 
@@ -99,8 +175,16 @@ impl Entry {
             context_first,
             parameters,
             result,
+            declared: "",
             call,
         }
+    }
+
+    /// The same thunk, recording the scalar type the module declares for its
+    /// result (`INT64`, `INTEGER`, `FLOAT32`, …), so a number keeps that type.
+    #[must_use]
+    pub const fn declaring(self, declared: &'static str) -> Self {
+        Self { declared, ..self }
     }
 
     /// The native symbol this thunk calls.
@@ -125,6 +209,13 @@ impl Entry {
     #[must_use]
     pub const fn result(&self) -> ResultShape {
         self.result
+    }
+
+    /// The scalar type the module declares for a numeric result; empty when
+    /// the thunk was not given one.
+    #[must_use]
+    pub const fn declared(&self) -> &'static str {
+        self.declared
     }
 
     /// Calls the symbol. A non-zero status leaves the report on `ctx`.

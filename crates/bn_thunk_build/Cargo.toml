@@ -1,0 +1,18 @@
+[package]
+name = "bn_thunk_build"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.97"
+description = "Basic Next thunk generator: turns a library's binding descriptor and module source into the interpreter's thunks, for every library"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bn_ir = { path = "../bn_ir" }
+bn_types = { path = "../bn_types" }
+
+[lints]
+workspace = true

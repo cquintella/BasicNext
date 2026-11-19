@@ -18,6 +18,7 @@ use bn_ir::binding::{
 use bn_rt::Policy;
 use bn_rt::string::{bn_rt_str_release, c_string_from_bytes, string_text};
 use bn_source::{Position, Revision, SourceId, Span};
+use bn_types::{FloatType, IntegerType};
 use bn_value::{Value, shared_string};
 
 use crate::LibraryCall;
@@ -47,6 +48,9 @@ pub struct NativeProvider {
 struct Member {
     entry: &'static Entry,
     handle_class: String,
+    /// The member is `<Class>.CONSTRUCTOR`: `NEW` calls it with the
+    /// arguments ([`Provider::construct`]); the later call does nothing.
+    constructor: bool,
 }
 
 /// The host of one call: where the context writes and which policy it carries.
@@ -95,9 +99,11 @@ impl NativeProvider {
             };
             let entry = ready(path, native, thunks, fields)?;
             let handle_class = class_of(library, name);
+            let constructor = *name == bn_ir::names::constructor_name(&handle_class);
             let member = Member {
                 entry,
                 handle_class,
+                constructor,
             };
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
@@ -159,6 +165,18 @@ impl NativeProvider {
             };
             ready
         };
+        if ready.constructor {
+            return Ok(Value::Null);
+        }
+        self.call_member(host, ready, arguments)
+    }
+
+    fn call_member(
+        &self,
+        host: CallHost<'_>,
+        ready: &Member,
+        arguments: &[Value],
+    ) -> Result<Value, Diagnostic> {
         let marshalled = marshal(ready.entry, arguments, self.fields)?;
         let mut frame = LibraryCall::new(
             host.output,
@@ -169,7 +187,7 @@ impl NativeProvider {
         );
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report();
-        Ok(finish(outcome, report, &self.library, &ready.handle_class))
+        finish(outcome, report, &self.library, ready)
     }
 }
 
@@ -220,6 +238,30 @@ impl Provider for NativeProvider {
         )
     }
 
+    fn construct(
+        &mut self,
+        core: &mut dyn CoreContext,
+        class: &str,
+        arguments: &[Value],
+        _span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        let class = class.rsplit('.').next().unwrap_or(class);
+        let ready = self.members.get(&bn_ir::names::constructor_name(class))?;
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        Some(self.call_member(
+            CallHost {
+                output: core.output(),
+                policy,
+                console,
+                filesystem,
+            },
+            ready,
+            arguments,
+        ))
+    }
+
     fn handle_hook_hosted(
         &mut self,
         _hook: crate::provider::HandleHook,
@@ -249,19 +291,18 @@ fn ready(
     let Some(entry) = thunks(&native.symbol) else {
         return Err(missing(path, &native.symbol));
     };
-    if !entry.context_first() || entry.parameters().len() != declared(native).len() {
-        return Err(shape(path, &native.symbol));
-    }
     let declared = declared(native);
-    for (word, abi) in entry.parameters().iter().zip(declared.iter().copied()) {
-        if !word_matches(word, abi, fields) || entry.result() != result_shape(native.result) {
-            return Err(shape(path, &native.symbol));
-        }
+    let words_match = entry.parameters().len() == declared.len()
+        && entry
+            .parameters()
+            .iter()
+            .zip(declared.iter().copied())
+            .all(|(word, abi)| word_matches(word, abi, fields));
+    if entry.context_first() && words_match && result_shape(native.result) == Some(entry.result()) {
+        Ok(entry)
+    } else {
+        Err(shape(path, &native.symbol))
     }
-    if result_shape(native.result) != entry.result() {
-        return Err(shape(path, &native.symbol));
-    }
-    Ok(entry)
 }
 
 fn declared(native: &NativeBinding) -> Vec<AbiType> {
@@ -273,17 +314,33 @@ fn declared(native: &NativeBinding) -> Vec<AbiType> {
     types
 }
 
-fn result_shape(result: ResultConvention) -> ResultShape {
-    match result {
+/// The thunk shape that serves `result`; `None` for a convention no thunk
+/// serves, so the record is refused when the library loads.
+fn result_shape(result: ResultConvention) -> Option<ResultShape> {
+    Some(match result {
+        ResultConvention::Void => ResultShape::Void,
         ResultConvention::VoidOrError => ResultShape::VoidOrError,
+        ResultConvention::Value(AbiType::Int32) => ResultShape::Int32,
+        ResultConvention::Value(AbiType::Int64) => ResultShape::Int64,
+        ResultConvention::Value(AbiType::Float64) => ResultShape::Float64,
+        ResultConvention::Value(AbiType::Boolean) => ResultShape::Boolean,
+        ResultConvention::Value(AbiType::String) => ResultShape::String,
+        ResultConvention::Value(AbiType::Handle) => ResultShape::Handle,
         ResultConvention::ValueOrError(AbiType::String) => ResultShape::StringOrError,
         ResultConvention::ValueOrError(AbiType::Handle) => ResultShape::HandleOrError,
-        ResultConvention::Void
-        | ResultConvention::Value(_)
+        ResultConvention::ValueOrError(AbiType::Int64) => ResultShape::Int64OrError,
+        ResultConvention::ValueOrError(AbiType::Float64) => ResultShape::Float64OrError,
+        ResultConvention::ValueOrError(AbiType::Boolean) => ResultShape::BooleanOrError,
+        ResultConvention::ValueOrNa(AbiType::Float64) => ResultShape::Float64OrNa,
+        ResultConvention::ValueOrNaOrError(AbiType::Int64) => ResultShape::Int64OrNaOrError,
+        ResultConvention::ValueOrNaOrError(AbiType::Float64) => ResultShape::Float64OrNaOrError,
+        ResultConvention::ValueOrNaOrError(AbiType::String) => ResultShape::StringOrNaOrError,
+        ResultConvention::ValueOrNaOrError(AbiType::Boolean) => ResultShape::BooleanOrNaOrError,
+        ResultConvention::Value(_)
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
-        | ResultConvention::ValueOrNaOrError(_) => ResultShape::Status,
-    }
+        | ResultConvention::ValueOrNaOrError(_) => return None,
+    })
 }
 
 fn hook(path: &str, symbol: &str, thunks: ThunkLookup) -> Result<&'static Entry, Diagnostic> {
@@ -305,10 +362,16 @@ fn hook(path: &str, symbol: &str, thunks: ThunkLookup) -> Result<&'static Entry,
 
 fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
     match (word, abi) {
-        (Word::Int64, AbiType::Int64)
+        (Word::Int32, AbiType::Int32)
+        | (Word::Int64, AbiType::Int64)
+        | (Word::Float64, AbiType::Float64)
+        | (Word::Boolean, AbiType::Boolean)
         | (Word::String, AbiType::String)
         | (Word::Handle, AbiType::Handle) => true,
         (Word::Struct(name), AbiType::Struct) => fields(name).is_some(),
+        (Word::Vector(element), AbiType::Vector) => {
+            crate::native_vector::Layout::of(element).is_some()
+        }
         _ => false,
     }
 }
@@ -322,6 +385,7 @@ fn class_of(library: &str, member: &str) -> String {
 struct Marshalled {
     arguments: Vec<Argument>,
     records: Vec<Vec<u64>>,
+    vectors: Vec<crate::native_vector::Packed>,
     held: Vec<*mut std::ffi::c_char>,
 }
 
@@ -349,6 +413,7 @@ fn marshal(
     let mut marshalled = Marshalled {
         arguments: Vec::new(),
         records: Vec::new(),
+        vectors: Vec::new(),
         held: Vec::new(),
     };
     for (word, value) in entry.parameters().iter().zip(arguments.iter()) {
@@ -365,11 +430,85 @@ fn one_argument(
     marshalled: &mut Marshalled,
 ) -> Result<Argument, Diagnostic> {
     match word {
+        Word::Int32 => int32_argument(value),
         Word::Int64 => int_argument(value),
+        Word::Float64 => float_argument(value),
+        Word::Boolean => boolean_argument(value),
+        Word::Vector(element) => vector_argument(element, value, marshalled),
         Word::String => string_argument(value, marshalled),
         Word::Handle => handle_argument(value),
         Word::Struct(name) => struct_argument(name, value, fields, marshalled),
     }
+}
+
+fn int32_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    let Value::Integer(number, _) = value else {
+        return Err(crate::type_mismatch(
+            "INT32",
+            "non-integer",
+            library_call(),
+            call_span(),
+        ));
+    };
+    let Ok(narrow) = i32::try_from(*number) else {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            library_call(),
+            call_span(),
+        ));
+    };
+    Ok(Argument::Int32(narrow))
+}
+
+fn float_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    let Value::Float(number, _) = value else {
+        return Err(crate::type_mismatch(
+            "FLOAT",
+            "non-float",
+            library_call(),
+            call_span(),
+        ));
+    };
+    Ok(Argument::Float64(*number))
+}
+
+fn boolean_argument(value: &Value) -> Result<Argument, Diagnostic> {
+    let Value::Boolean(flag) = value else {
+        return Err(crate::type_mismatch(
+            "BOOLEAN",
+            "non-boolean",
+            library_call(),
+            call_span(),
+        ));
+    };
+    Ok(Argument::Boolean(i32::from(*flag)))
+}
+
+fn vector_argument(
+    element: &str,
+    value: &Value,
+    marshalled: &mut Marshalled,
+) -> Result<Argument, Diagnostic> {
+    let Some(layout) = crate::native_vector::Layout::of(element) else {
+        return Err(crate::type_mismatch(
+            element,
+            bn_catalog::text("modules", "msg.vector_element"),
+            library_call(),
+            call_span(),
+        ));
+    };
+    let Value::Vector(items) = value else {
+        return Err(crate::type_mismatch(
+            element,
+            "non-vector",
+            library_call(),
+            call_span(),
+        ));
+    };
+    let packed = layout.pack(items, &mut marshalled.held)?;
+    let argument = packed.argument(layout)?;
+    marshalled.vectors.push(packed);
+    Ok(Argument::Vector(argument))
 }
 
 fn int_argument(value: &Value) -> Result<Argument, Diagnostic> {
@@ -537,10 +676,14 @@ fn finish(
     outcome: Result<bn_abi::thunk::Value, Failure>,
     report: bn_report,
     library: &str,
-    handle_class: &str,
-) -> Value {
-    match outcome {
+    member: &Member,
+) -> Result<Value, Diagnostic> {
+    Ok(match outcome {
         Ok(bn_abi::thunk::Value::None) => Value::Null,
+        Ok(bn_abi::thunk::Value::NotAvailable) => Value::NotAvailable,
+        Ok(bn_abi::thunk::Value::Boolean(flag)) => Value::Boolean(flag),
+        Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, member.entry)?,
+        Ok(bn_abi::thunk::Value::Float64(number)) => float_result(number, member.entry),
         Ok(bn_abi::thunk::Value::String(pointer)) => {
             let text = string_text(pointer).unwrap_or_default();
             let _ = bn_rt_str_release(pointer);
@@ -548,10 +691,48 @@ fn finish(
         }
         Ok(bn_abi::thunk::Value::Handle(id)) => Value::LibraryHandle {
             provider: shared_string(library),
-            kind: shared_string(handle_class),
+            kind: shared_string(member.handle_class.as_str()),
             id,
         },
         Err(failure) => error_value(report, failure.status),
+    })
+}
+
+/// The integer type the module declares for the result; an `int32_t` result
+/// without a declaration is `INT32`, any other `INT64`.
+fn integer_kind(entry: &Entry) -> IntegerType {
+    match bn_types::scalar_test_type(entry.declared()) {
+        Some(bn_types::Type::Integer(kind)) => kind,
+        _ if entry.result() == ResultShape::Int32 => IntegerType::Int32,
+        _ => IntegerType::Int64,
+    }
+}
+
+/// A `UINT64` result crosses as the bits of an `int64_t`; any other kind is
+/// the value itself, refused when it does not fit the declared type.
+fn integer_result(number: i64, entry: &Entry) -> Result<Value, Diagnostic> {
+    let kind = integer_kind(entry);
+    let value = if kind == IntegerType::UInt64 {
+        i128::from(u64::from_ne_bytes(number.to_ne_bytes()))
+    } else {
+        i128::from(number)
+    };
+    let (low, high) = crate::numeric::integer_range(kind);
+    if value < low || value > high {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            library_call(),
+            call_span(),
+        ));
+    }
+    Ok(Value::Integer(value, kind))
+}
+
+/// A `double` result keeps the floating type the module declares.
+fn float_result(number: f64, entry: &Entry) -> Value {
+    match bn_types::scalar_test_type(entry.declared()) {
+        Some(bn_types::Type::Float(kind)) => Value::Float(number, kind),
+        _ => Value::Float(number, FloatType::Float64),
     }
 }
 

@@ -11,6 +11,7 @@ description = "Static composition of native Basic Next library providers"
 workspace = true
 
 [build-dependencies]
+bn_thunk_build = { path = "../../crates/bn_thunk_build" }
 cc = "1.4.6"
 
 [dependencies]

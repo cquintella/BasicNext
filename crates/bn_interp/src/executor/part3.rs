@@ -257,10 +257,14 @@ impl<'a> Executor<'a, '_> {
     pub(crate) fn allocate_from_library(
         &mut self,
         type_name: &str,
+        arguments: &[Value],
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
         let (library, class) = self.library_type(type_name)?;
-        self.library_allocate_in(library, class, span)
+        let (key, mut provider) = self.libraries.remove_entry(library)?;
+        let result = provider.construct(self, class, arguments, span);
+        self.libraries.insert(key, provider);
+        result
     }
 
     /// `NEW <class>()` on a named seam library (cross-library use: one library

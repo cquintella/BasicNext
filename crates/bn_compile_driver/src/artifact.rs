@@ -20,9 +20,7 @@ use bn_cli::{
 
 use crate::{
     options::BuildOptions,
-    toolchain::{
-        configured_bn_abi_c_lib, configured_bn_rt_lib, configured_clang, configured_library_archive,
-    },
+    toolchain::{configured_bn_rt_lib, configured_clang, configured_library_archive},
 };
 
 /// Flags for every native executable. On Windows the emitted IR carries no
@@ -323,23 +321,6 @@ pub(crate) fn emit_build_output(
             }
         };
         static_libs.push(bn_rt.display().to_string());
-        if llvm.contains("@bn_abi_c_probe_write") {
-            let probe = match configured_bn_abi_c_lib() {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(probe.display().to_string());
-        }
 
         if !static_libs.is_empty() {
             #[cfg(target_os = "linux")]

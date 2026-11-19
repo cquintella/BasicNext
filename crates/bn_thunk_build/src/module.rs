@@ -1,0 +1,260 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! What the generator reads from a library's `<Module>.bn`: the declared
+//! parameter and result types of each member, and the exported structs. The
+//! module is the library's declaration, so these lines are its shape; a body
+//! is never read.
+
+use std::collections::BTreeMap;
+
+const FUNCTION_WORD: &str = "FUNCTION ";
+const CLASS_WORD: &str = "CLASS ";
+const CLASS_END: &str = "END CLASS";
+const INTERFACE_WORD: &str = "INTERFACE ";
+const INTERFACE_END: &str = "END INTERFACE";
+const STRUCT_WORD: &str = "EXPORT STRUCT ";
+const STRUCT_END: &str = "END STRUCT";
+const TYPE_SEPARATOR: &str = " AS ";
+const COMMENT: &str = "//";
+
+/// A field type a generated C struct can carry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldType {
+    /// A borrowed STRING payload.
+    String,
+    /// An integer widened to `int64_t`.
+    Int64,
+}
+
+/// One field of an exported struct.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Field {
+    /// The field name, as declared.
+    pub name: String,
+    /// Its C type.
+    pub kind: FieldType,
+}
+
+/// An exported struct, its fields in declaration order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StructDef {
+    /// The struct name, as declared.
+    pub name: String,
+    /// The fields in declaration order.
+    pub fields: Vec<Field>,
+}
+
+/// The declared types of one member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Signature {
+    /// Each parameter's type, as written (`INTEGER`, `FLOAT[]`, `Event`).
+    pub parameters: Vec<String>,
+    /// The first word of the result type (`INT64` for `INT64 OR Error`);
+    /// empty for a constructor.
+    pub result: String,
+}
+
+/// The members and structs of one module source.
+#[derive(Clone, Debug, Default)]
+pub struct ModuleSource {
+    structs: BTreeMap<String, StructDef>,
+    signatures: BTreeMap<String, Signature>,
+}
+
+impl ModuleSource {
+    /// Reads `source`. A member of a class is named `Class.Member`, as the
+    /// descriptor names it; a module function by its own name. Interface
+    /// members are skipped: no descriptor record serves them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the offending line when a declaration cannot be read.
+    pub fn parse(source: &str) -> Result<Self, String> {
+        let mut module = Self::default();
+        let mut class: Option<String> = None;
+        let mut interface = false;
+        let mut open_struct: Option<StructDef> = None;
+        for line in source.lines() {
+            let trimmed = line.split(COMMENT).next().unwrap_or_default().trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(def) = open_struct.as_mut() {
+                if trimmed == STRUCT_END {
+                    if let Some(done) = open_struct.take() {
+                        module.structs.insert(done.name.clone(), done);
+                    }
+                } else if trimmed.contains(TYPE_SEPARATOR) {
+                    def.fields.push(field(trimmed)?);
+                }
+                continue;
+            }
+            if let Some(name) = trimmed.strip_prefix(STRUCT_WORD) {
+                open_struct = Some(StructDef {
+                    name: name.trim().to_owned(),
+                    fields: Vec::new(),
+                });
+            } else if trimmed == CLASS_END {
+                class = None;
+            } else if trimmed == INTERFACE_END {
+                interface = false;
+            } else if let Some(rest) = after_word(trimmed, INTERFACE_WORD) {
+                interface = !rest.is_empty();
+            } else if let Some(rest) = after_word(trimmed, CLASS_WORD) {
+                class = rest.split_whitespace().next().map(str::to_owned);
+            } else if let Some(rest) = after_word(trimmed, FUNCTION_WORD) {
+                if interface {
+                    continue;
+                }
+                let (name, signature) = member(rest, trimmed)?;
+                let key = class
+                    .as_ref()
+                    .map_or_else(|| name.clone(), |owner| format!("{owner}.{name}"));
+                module.signatures.insert(key, signature);
+            }
+        }
+        if let Some(def) = open_struct {
+            return Err(format!("struct {} has no {STRUCT_END}", def.name));
+        }
+        Ok(module)
+    }
+
+    /// The declared types of `member` (`Logger.New`, `TOHOUR`).
+    #[must_use]
+    pub fn signature(&self, member: &str) -> Option<&Signature> {
+        self.signatures.get(member)
+    }
+
+    /// The exported struct named `name`.
+    #[must_use]
+    pub fn struct_def(&self, name: &str) -> Option<&StructDef> {
+        self.structs.get(name)
+    }
+
+    /// Every exported struct, by name.
+    pub fn structs(&self) -> impl Iterator<Item = &StructDef> {
+        self.structs.values()
+    }
+}
+
+/// The text after `word` when `line` is a declaration that starts with it,
+/// after any `EXPORT`, `PUBLIC`, `PRIVATE`, `PROTECTED` or `STATIC` prefix.
+fn after_word<'a>(line: &'a str, word: &str) -> Option<&'a str> {
+    let mut rest = line;
+    loop {
+        if let Some(found) = rest.strip_prefix(word) {
+            return Some(found.trim());
+        }
+        let (first, tail) = rest.split_once(' ')?;
+        if !matches!(
+            first,
+            "EXPORT" | "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC"
+        ) {
+            return None;
+        }
+        rest = tail.trim_start();
+    }
+}
+
+fn member(rest: &str, line: &str) -> Result<(String, Signature), String> {
+    let (name, after_name) = rest
+        .split_once('(')
+        .ok_or_else(|| format!("no parameter list: {line}"))?;
+    let (inside, after) = after_name
+        .split_once(')')
+        .ok_or_else(|| format!("unclosed parameter list: {line}"))?;
+    let parameters = if inside.trim().is_empty() {
+        Vec::new()
+    } else {
+        inside
+            .split(',')
+            .map(|parameter| {
+                parameter
+                    .split_once(TYPE_SEPARATOR)
+                    .map(|(_, ty)| ty.trim().to_owned())
+                    .ok_or_else(|| format!("untyped parameter: {line}"))
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let result = after
+        .trim()
+        .strip_prefix(TYPE_SEPARATOR.trim_start())
+        .and_then(|ty| ty.split_whitespace().next())
+        .unwrap_or_default()
+        .to_owned();
+    Ok((name.trim().to_owned(), Signature { parameters, result }))
+}
+
+fn field(line: &str) -> Result<Field, String> {
+    let (name, ty) = line
+        .split_once(TYPE_SEPARATOR)
+        .ok_or_else(|| format!("untyped field: {line}"))?;
+    let kind = match ty.trim() {
+        "STRING" => FieldType::String,
+        "INTEGER" => FieldType::Int64,
+        other => return Err(format!("field {} has type {other}", name.trim())),
+    };
+    Ok(Field {
+        name: name.trim().to_owned(),
+        kind,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SOURCE: &str = "\
+// A comment with FUNCTION Fake() in it\n\
+EXPORT STRUCT Event\n\
+    code AS INTEGER\n\
+    text AS STRING\n\
+END STRUCT\n\
+EXPORT INTERFACE Value\n\
+    FUNCTION Skipped() AS INTEGER\n\
+END INTERFACE\n\
+EXPORT CLASS Logger IMPLEMENTS Value\n\
+    PUBLIC STATIC FUNCTION New(label AS STRING, sizes AS INTEGER[]) AS Logger OR Error\n\
+    END FUNCTION\n\
+    PUBLIC FUNCTION CONSTRUCTOR(start AS INT64)\n\
+    END FUNCTION\n\
+END CLASS\n\
+EXPORT FUNCTION TOHOUR(stamp AS INT64) AS INTEGER\n\
+END FUNCTION\n";
+
+    #[test]
+    fn members_are_named_as_the_descriptor_names_them() {
+        let module = ModuleSource::parse(SOURCE).expect("parse");
+        let new = module.signature("Logger.New").expect("Logger.New");
+        assert_eq!(new.parameters, ["STRING", "INTEGER[]"]);
+        assert_eq!(new.result, "Logger");
+        let constructor = module.signature("Logger.CONSTRUCTOR").expect("constructor");
+        assert_eq!(constructor.parameters, ["INT64"]);
+        assert!(constructor.result.is_empty());
+        assert_eq!(
+            module.signature("TOHOUR").expect("TOHOUR").result,
+            "INTEGER"
+        );
+        assert!(module.signature("Skipped").is_none());
+        assert!(module.signature("Value.Skipped").is_none());
+        assert!(module.signature("Fake").is_none());
+    }
+
+    #[test]
+    fn structs_keep_their_field_order() {
+        let module = ModuleSource::parse(SOURCE).expect("parse");
+        let event = module.struct_def("Event").expect("Event");
+        let kinds: Vec<FieldType> = event.fields.iter().map(|field| field.kind).collect();
+        assert_eq!(kinds, [FieldType::Int64, FieldType::String]);
+    }
+
+    #[test]
+    fn an_unclosed_struct_or_parameter_list_is_refused() {
+        assert!(ModuleSource::parse("EXPORT STRUCT A\n    x AS INTEGER\n").is_err());
+        assert!(ModuleSource::parse("FUNCTION F(a AS INTEGER\n").is_err());
+        assert!(ModuleSource::parse("EXPORT STRUCT A\n    x AS FLOAT\nEND STRUCT\n").is_err());
+    }
+}
