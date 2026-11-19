@@ -1,0 +1,268 @@
+/* A C library on the version-0 ABI with one export per thunk shape
+ * (fixtures/abi_shapes.binding). Not a standard library: the core tests use
+ * it to check that bni and bnc pass and return every shape alike. */
+#include <stddef.h>
+#include <string.h>
+
+#include "bn_abi.h"
+
+/* Exported by the core (bn_abi, bn_rt); every bni and every compiled program links them. */
+int32_t bn_report_set(const bn_ctx *ctx, int32_t code, const char *operation, const char *message,
+                      const char *cause);
+char *bn_rt_str_to_upper(const char *text);
+char *bn_rt_cstr_copy(const char *text);
+
+/* Element codes of a numeric vector (bn_types::numeric_abi). */
+#define ELEMENT_INT32 3
+#define ELEMENT_FLOAT64 9
+
+#define SHAPES_ERROR 7
+#define PICK_VALUE 0
+#define PICK_NA 1
+#define COUNTERS 8
+
+static int64_t touches = 0;
+
+typedef struct counter {
+    int64_t value;
+    int64_t count;
+} counter;
+
+static counter counters[COUNTERS];
+
+static int32_t fail(const bn_ctx *ctx, const char *operation) {
+    (void)bn_report_set(ctx, SHAPES_ERROR, operation, "shapes probe failure", "");
+    return SHAPES_ERROR;
+}
+
+int32_t bn_abi_shapes_add_int32(const bn_ctx *ctx, int32_t a, int32_t b) {
+    (void)ctx;
+    return a + b;
+}
+
+int64_t bn_abi_shapes_add_int64(const bn_ctx *ctx, int64_t a, int64_t b) {
+    (void)ctx;
+    return a + b;
+}
+
+double bn_abi_shapes_half(const bn_ctx *ctx, double x) {
+    (void)ctx;
+    return x / 2.0;
+}
+
+int32_t bn_abi_shapes_negate(const bn_ctx *ctx, int32_t flag) {
+    (void)ctx;
+    return flag == 0 ? 1 : 0;
+}
+
+char *bn_abi_shapes_shout(const bn_ctx *ctx, const char *text) {
+    (void)ctx;
+    return bn_rt_str_to_upper(text);
+}
+
+void bn_abi_shapes_touch(const bn_ctx *ctx) {
+    (void)ctx;
+    touches += 1;
+}
+
+int64_t bn_abi_shapes_touches(const bn_ctx *ctx) {
+    (void)ctx;
+    return touches;
+}
+
+int64_t bn_abi_shapes_sum_int32(const bn_ctx *ctx, const void *values, int32_t length,
+                                int32_t element) {
+    (void)ctx;
+    if (element != ELEMENT_INT32 || length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const int32_t *items = (const int32_t *)values;
+    int64_t sum = 0;
+    for (int32_t i = 0; i < length; i++) {
+        sum += items[i];
+    }
+    return sum;
+}
+
+double bn_abi_shapes_sum_float(const bn_ctx *ctx, const void *values, int32_t length,
+                               int32_t element) {
+    (void)ctx;
+    if (element != ELEMENT_FLOAT64 || length < 0 || (length > 0 && values == NULL)) {
+        return -1.0;
+    }
+    const double *items = (const double *)values;
+    double sum = 0.0;
+    for (int32_t i = 0; i < length; i++) {
+        sum += items[i];
+    }
+    return sum;
+}
+
+int64_t bn_abi_shapes_count_true(const bn_ctx *ctx, const void *values, int32_t length,
+                                 int32_t element) {
+    (void)ctx;
+    (void)element;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const uint8_t *items = (const uint8_t *)values;
+    int64_t count = 0;
+    for (int32_t i = 0; i < length; i++) {
+        count += items[i] != 0 ? 1 : 0;
+    }
+    return count;
+}
+
+int64_t bn_abi_shapes_total_length(const bn_ctx *ctx, const void *values, int32_t length,
+                                   int32_t element) {
+    (void)ctx;
+    (void)element;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const char *const *items = (const char *const *)values;
+    int64_t total = 0;
+    for (int32_t i = 0; i < length; i++) {
+        if (items[i] == NULL) {
+            return -1;
+        }
+        total += (int64_t)strlen(items[i]);
+    }
+    return total;
+}
+
+int32_t bn_abi_shapes_ratio(const bn_ctx *ctx, double a, double b, double *out) {
+    if (out == NULL || b == 0.0) {
+        return fail(ctx, "BNAbiShapes.Shapes.Ratio");
+    }
+    *out = a / b;
+    return 0;
+}
+
+int32_t bn_abi_shapes_parse(const bn_ctx *ctx, const char *text, int64_t *out) {
+    if (out == NULL || text == NULL || *text == '\0') {
+        return fail(ctx, "BNAbiShapes.Shapes.Parse");
+    }
+    int64_t value = 0;
+    for (const char *c = text; *c != '\0'; c++) {
+        if (*c < '0' || *c > '9') {
+            return fail(ctx, "BNAbiShapes.Shapes.Parse");
+        }
+        value = value * 10 + (*c - '0');
+    }
+    *out = value;
+    return 0;
+}
+
+int32_t bn_abi_shapes_is_even(const bn_ctx *ctx, int64_t n, int32_t *out) {
+    if (out == NULL || n < 0) {
+        return fail(ctx, "BNAbiShapes.Shapes.IsEven");
+    }
+    *out = n % 2 == 0 ? 1 : 0;
+    return 0;
+}
+
+int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out) {
+    (void)ctx;
+    if (out == NULL || x < 0.0) {
+        return 1;
+    }
+    *out = x / 2.0;
+    return 0;
+}
+
+/* `T OR NA OR Error`: mode 0 is a value, 1 is NA, anything else an error. */
+static int32_t pick(const bn_ctx *ctx, int64_t mode, uint8_t *na, const char *operation) {
+    if (na == NULL || (mode != PICK_VALUE && mode != PICK_NA)) {
+        return fail(ctx, operation);
+    }
+    *na = mode == PICK_NA ? 1 : 0;
+    return 0;
+}
+
+int32_t bn_abi_shapes_pick_int(const bn_ctx *ctx, int64_t mode, int64_t *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickInt");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 42;
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_float(const bn_ctx *ctx, int64_t mode, double *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickFloat");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 0.25;
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_text(const bn_ctx *ctx, int64_t mode, char **out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickText");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = bn_rt_cstr_copy("picked");
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_flag(const bn_ctx *ctx, int64_t mode, int32_t *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickFlag");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 1;
+    }
+    return status;
+}
+
+/* A handle is its slot plus one, so 0 is never a handle. */
+static counter *counter_of(uint64_t handle) {
+    if (handle == 0 || handle > COUNTERS || counters[handle - 1].count <= 0) {
+        return NULL;
+    }
+    return &counters[handle - 1];
+}
+
+uint64_t bn_abi_shapes_counter_new(const bn_ctx *ctx, int64_t start) {
+    (void)ctx;
+    for (uint64_t slot = 0; slot < COUNTERS; slot++) {
+        if (counters[slot].count == 0) {
+            counters[slot].value = start;
+            counters[slot].count = 1;
+            return slot + 1;
+        }
+    }
+    return 0;
+}
+
+int64_t bn_abi_shapes_counter_value(const bn_ctx *ctx, uint64_t handle) {
+    (void)ctx;
+    counter *found = counter_of(handle);
+    return found == NULL ? -1 : found->value;
+}
+
+int32_t bn_abi_shapes_counter_retain(const bn_ctx *ctx, uint64_t handle) {
+    (void)ctx;
+    counter *found = counter_of(handle);
+    if (found == NULL) {
+        return 1;
+    }
+    found->count += 1;
+    return 0;
+}
+
+int32_t bn_abi_shapes_counter_release(const bn_ctx *ctx, uint64_t handle) {
+    (void)ctx;
+    counter *found = counter_of(handle);
+    if (found == NULL) {
+        return 1;
+    }
+    found->count -= 1;
+    return 0;
+}
+
+int64_t bn_abi_shapes_live_counters(const bn_ctx *ctx) {
+    (void)ctx;
+    int64_t live = 0;
+    for (int slot = 0; slot < COUNTERS; slot++) {
+        live += counters[slot].count > 0 ? 1 : 0;
+    }
+    return live;
+}

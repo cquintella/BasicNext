@@ -194,7 +194,7 @@ fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
         String::from_utf8_lossy(&archived.stderr)
     );
     let binding = binding_text()
-        .replace("archive\tbn_stdlib", "archive\tbn_generic_probe")
+        .replace("archive\tbn_abi_c", "archive\tbn_generic_probe")
         .replace("bn_abi_c_probe_write", "bn_generic_probe_write");
     fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
     let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
@@ -227,7 +227,7 @@ fn a_missing_descriptor_archive_reports_toolchain_unavailability() {
     let directory = program();
     let root = directory.path();
     let binding = binding_text()
-        .replace("archive\tbn_stdlib", "archive\tbn_missing_archive")
+        .replace("archive\tbn_abi_c", "archive\tbn_missing_archive")
         .replace("bn_abi_c_probe_write", "bn_missing_archive_write");
     fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
     let result = run(
@@ -286,4 +286,106 @@ fn an_unused_library_import_does_not_require_its_native_archive() {
     let output = run(&mut Command::new(artifact), None, TOOL_TIMEOUT).expect("execute");
     assert!(output.status.success());
     assert_eq!(output.stdout, b"ok\n");
+}
+
+const SHAPES_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    PRINT S.Shapes.AddInt32(2, 3), S.Shapes.AddInt64(4000000000, 5)\n\
+    PRINT S.Shapes.Half(5.0), S.Shapes.Negate(TRUE), S.Shapes.Shout(\"abc\")\n\
+    S.Shapes.Touch()\n\
+    S.Shapes.Touch()\n\
+    PRINT S.Shapes.Touches()\n\
+    LET ints AS INTEGER[3] = [1, 2, 3]\n\
+    LET floats AS FLOAT[2] = [1.5, 2.0]\n\
+    LET flags AS BOOLEAN[3] = [TRUE, FALSE, TRUE]\n\
+    LET words AS STRING[2] = [\"ab\", \"cde\"]\n\
+    PRINT S.Shapes.SumInt32(ints), S.Shapes.SumFloat(floats), S.Shapes.CountTrue(flags), S.Shapes.TotalLength(words)\n\
+    LET ratio AS FLOAT OR Error = S.Shapes.Ratio(3.0, 2.0)\n\
+    LET parsed AS INT64 OR Error = S.Shapes.Parse(\"120\")\n\
+    LET even AS BOOLEAN OR Error = S.Shapes.IsEven(4)\n\
+    PRINT ratio, parsed, even\n\
+    LET badRatio AS FLOAT OR Error = S.Shapes.Ratio(1.0, 0.0)\n\
+    IF badRatio IS Error THEN\n\
+        PRINT \"ratio\", badRatio.Code\n\
+    END IF\n\
+    LET badParse AS INT64 OR Error = S.Shapes.Parse(\"x1\")\n\
+    IF badParse IS Error THEN\n\
+        PRINT \"parse\", badParse.Code\n\
+    END IF\n\
+    LET badEven AS BOOLEAN OR Error = S.Shapes.IsEven(-1)\n\
+    IF badEven IS Error THEN\n\
+        PRINT \"even\", badEven.Code\n\
+    END IF\n\
+    LET half AS FLOAT OR NA = S.Shapes.PositiveHalf(3.0)\n\
+    LET noHalf AS FLOAT OR NA = S.Shapes.PositiveHalf(-3.0)\n\
+    PRINT half\n\
+    IF noHalf IS NA THEN\n\
+        PRINT \"half na\"\n\
+    END IF\n\
+    FOR mode AS INT64 = 0 TO 2\n\
+        LET i AS INT64 OR NA OR Error = S.Shapes.PickInt(mode)\n\
+        LET f AS FLOAT OR NA OR Error = S.Shapes.PickFloat(mode)\n\
+        LET t AS STRING OR NA OR Error = S.Shapes.PickText(mode)\n\
+        LET b AS BOOLEAN OR NA OR Error = S.Shapes.PickFlag(mode)\n\
+        IF i IS Error AND f IS Error AND t IS Error AND b IS Error THEN\n\
+            PRINT \"pick error\", i.Code, f.Code, t.Code, b.Code\n\
+        ELSE\n\
+            IF i IS NA AND f IS NA AND t IS NA AND b IS NA THEN\n\
+                PRINT \"pick na\"\n\
+            ELSE\n\
+                PRINT \"pick\", i, f, t, b\n\
+            END IF\n\
+        END IF\n\
+    END FOR\n\
+    LET counter AS S.Counter = NEW S.Counter(41)\n\
+    PRINT counter.Value(), S.Shapes.LiveCounters()\n\
+    RELEASE counter\n\
+    PRINT S.Shapes.LiveCounters()\n\
+END FUNCTION\n";
+
+const SHAPES_OUTPUT: &str = "\
+5 4000000005\n\
+2.5 FALSE ABC\n\
+2\n\
+6 3.5 2 5\n\
+1.5 120 TRUE\n\
+ratio 7\n\
+parse 7\n\
+even 7\n\
+1.5\n\
+half na\n\
+pick 42 0.25 picked TRUE\n\
+pick na\n\
+pick error 7 7 7 7\n\
+41 1\n\
+0\n";
+
+fn shapes_program() -> TestDir {
+    let directory = TestDir::new("abi-shapes").expect("create a test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("create the library directory");
+    let fixtures = workspace_root().join("libraries/bn_distribution/fixtures");
+    fs::write(directory.join("main.bn"), SHAPES_PROGRAM).expect("write the program");
+    fs::copy(
+        fixtures.join("BNAbiShapes.bn"),
+        library.join("BNAbiShapes.bn"),
+    )
+    .expect("copy the shapes module");
+    fs::copy(
+        fixtures.join("abi_shapes.binding"),
+        library.join("BNAbiShapes.binding"),
+    )
+    .expect("copy the shapes descriptor");
+    directory
+}
+
+#[test]
+fn every_thunk_shape_round_trips_on_both_backends() {
+    let directory = shapes_program();
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), SHAPES_OUTPUT, "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), SHAPES_OUTPUT, "bnc");
 }
