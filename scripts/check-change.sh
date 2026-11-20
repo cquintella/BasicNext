@@ -34,6 +34,17 @@
 # Before the tests it runs scripts/build-test-prereqs.sh when the workspace has
 # one (the bni/bnc executables and runtime archives the tests need).
 #
+# Other steps:
+#   tools        the tests need cargo, git, jq, rg (the forbidden-deps gate),
+#                clang and nm or llvm-nm; a missing one fails the run
+#   whitespace   git diff --check against --since
+#   fixtures     every changed .bn under tests/grammar/valid, tests/conformance
+#                or tests/runtime-traps passes `bni check`; every changed one
+#                under tests/grammar/invalid fails it
+#   tree, tmp    warnings only (other agents share the tree and $TMPDIR): the
+#                git status changed during the tests, or new entries appeared
+#                in $TMPDIR (a passing test must remove its temporary files)
+#
 # Examples
 #   scripts/check-change.sh
 #   scripts/check-change.sh --test programs:abi_c_library --test gates
@@ -155,6 +166,21 @@ echo "workspace: $workspace"
 echo "changed since $since: ${packages:-no package}"
 echo "logs: $log_dir"
 
+# Tools the tests need; a missing one is a failed run, never a skipped gate.
+missing=""
+for tool in cargo git jq rg clang; do
+  command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+done
+command -v nm >/dev/null 2>&1 || command -v llvm-nm >/dev/null 2>&1 || missing="$missing nm"
+if [ -n "$missing" ]; then
+  summary FAILED "tools: missing$missing"
+  status=1
+else
+  summary OK "tools ($(clang --version 2>/dev/null | head -1))"
+fi
+
+step "git diff --check" "$workspace" "$log_dir/whitespace.log" git diff --check "$since"
+
 if [ -n "$package_args" ] && [ "$run_fmt" = 1 ]; then
   # shellcheck disable=SC2086
   step "cargo fmt --check" "$workspace" "$log_dir/fmt.log" cargo fmt $package_args -- --check
@@ -172,11 +198,57 @@ fi
 lint_status=$status
 status=0
 
+# Before the tests: the tree's status and the entries of $TMPDIR.
+tmp_root=${TMPDIR:-/tmp}
+git -C "$workspace" status --porcelain > "$log_dir/tree-before.txt"
+ls -A "$tmp_root" | sort > "$log_dir/tmp-before.txt"
+
 run_tests "$workspace" "$log_dir/change"
 for log in "$log_dir"/change-*.log; do
   grep -E '^test result:' "$log" | awk -v name="$(basename "$log" .log)" '{ for (i = 1; i <= NF; i++) { if ($(i+1) ~ /^passed/) p += $i; if ($(i+1) ~ /^failed/) f += $i } } END { if (NR) printf "  %-28s %d passed, %d failed\n", name, p, f }'
 done
 failed_tests_now=$(cat "$log_dir"/change-*.log 2>/dev/null | grep -E '^test .* \.\.\. FAILED$' | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
+
+# Fixtures: a changed positive fixture passes `bni check`, a negative one fails it.
+bni_binary="$workspace/target/debug/bni"
+fixtures=$(printf '%s\n' $( { git -C "$workspace" diff --name-only "$since" -- 'tests/*.bn'; git -C "$workspace" ls-files --others --exclude-standard -- 'tests/*.bn'; } ) | sort -u | grep . )
+if [ -n "$fixtures" ]; then
+  if [ ! -x "$bni_binary" ]; then
+    summary FAILED "fixtures: no $bni_binary (run scripts/build-test-prereqs.sh)"
+    status=1; lint_status=1
+  else
+    wrong=""
+    for fixture in $fixtures; do
+      [ -e "$workspace/$fixture" ] || continue
+      case "$fixture" in
+        tests/grammar/invalid/*) expect=fail ;;
+        tests/grammar/valid/*|tests/conformance/*|tests/runtime-traps/*) expect=pass ;;
+        *) continue ;;
+      esac
+      if (cd "$workspace" && "$bni_binary" check "$fixture") >>"$log_dir/fixtures.log" 2>&1; then got=pass; else got=fail; fi
+      [ "$got" = "$expect" ] || wrong="$wrong $fixture(expected $expect)"
+    done
+    if [ -n "$wrong" ]; then
+      summary FAILED "fixtures:$wrong  (log: $log_dir/fixtures.log)"
+      status=1; lint_status=1
+    else
+      summary OK "fixtures: bni check on the changed .bn files"
+    fi
+  fi
+fi
+
+# Warnings only: other agents share the tree and $TMPDIR.
+git -C "$workspace" status --porcelain > "$log_dir/tree-after.txt"
+if ! cmp -s "$log_dir/tree-before.txt" "$log_dir/tree-after.txt"; then
+  summary WARNING "the tree changed during the tests (a test wrote into it, or another agent edited it):"
+  diff "$log_dir/tree-before.txt" "$log_dir/tree-after.txt" | grep '^[<>]' | sed 's/^/  /' | head -10
+fi
+ls -A "$tmp_root" | sort > "$log_dir/tmp-after.txt"
+left=$(comm -13 "$log_dir/tmp-before.txt" "$log_dir/tmp-after.txt" | grep -v '^bn-check-change$' | sed -E 's/[-_.][0-9][0-9a-zA-Z_.-]*$//' | sort | uniq -c | sed 's/^ */  /')
+if [ -n "$left" ]; then
+  summary WARNING "new entries in \$TMPDIR after the tests (a passing test removes its temporary files):"
+  printf '%s\n' "$left" | head -10
+fi
 
 if [ -z "$baseline" ]; then
   if [ -n "$failed_tests_now" ]; then
