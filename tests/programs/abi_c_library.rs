@@ -587,3 +587,57 @@ fn a_native_result_outside_its_declared_type_stops_at_the_call_on_both_backends(
         assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
     }
 }
+
+/// A program that prints `before`, then `call`, then `after`; the call is at
+/// `main.bn:5:11`.
+fn stop_program(call: &str) -> TestDir {
+    let directory = shapes_program();
+    let program = format!(
+        "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    PRINT {call}\n    PRINT \"after\"\nEND FUNCTION\n"
+    );
+    fs::write(directory.join("main.bn"), program).expect("write the program");
+    directory
+}
+
+/// Both backends stop at the call with `error[code]`, keep the output printed
+/// before it, print nothing after it and print the same diagnostic.
+fn assert_stops_at_the_call(call: &str, code: &str) {
+    let directory = stop_program(call);
+    let interpreted = outcome_of(&directory, "bni");
+    let compiled = outcome_of(&directory, "bnc");
+    for (backend, (status, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+        assert_eq!(*status, Some(1), "{backend} {call}: {stderr}");
+        assert_eq!(stdout, "before\n", "{backend} {call}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")),
+            "{backend} {call}: {stderr}"
+        );
+        assert!(
+            stderr.contains("main.bn:5:11"),
+            "{backend} {call}: {stderr}"
+        );
+    }
+    assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
+}
+
+#[test]
+fn a_member_that_does_not_stop_returns_its_value_on_both_backends() {
+    let directory = stop_program("S.Shapes.StopDeclared(7)");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\n7\nafter\n", "{backend}");
+    }
+}
+
+#[test]
+fn a_declared_stop_reports_its_diagnostic_at_the_call_on_both_backends() {
+    assert_stops_at_the_call("S.Shapes.StopDeclared(-1)", "NUMERIC_OVERFLOW");
+    assert_stops_at_the_call("S.Shapes.StopDeclared(-2)", "VECTOR_LENGTH_MISMATCH");
+}
+
+#[test]
+fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
+    assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");
+    assert_stops_at_the_call("S.Shapes.StopSilent(0)", "LIBRARY_CONTRACT_BROKEN");
+}

@@ -354,3 +354,38 @@ int64_t bn_abi_shapes_narrow32(const bn_ctx *ctx, int64_t value) {
     (void)ctx;
     return value;
 }
+
+/* The status a member with the stop convention returns to stop the program
+ * (bn_abi::BN_STOP); the report's message names the run-time diagnostic. */
+#define SHAPES_STOP 3
+
+/* Stops with NUMERIC_OVERFLOW for -1 and VECTOR_LENGTH_MISMATCH for -2, the
+ * two ids its record declares; any other value comes back unchanged. */
+int32_t bn_abi_shapes_stop_declared(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    if (value == -1) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "NUMERIC_OVERFLOW", "");
+        return SHAPES_STOP;
+    }
+    if (value == -2) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "VECTOR_LENGTH_MISMATCH", "");
+        return SHAPES_STOP;
+    }
+    *out = value;
+    return 0;
+}
+
+/* Breaks its contract: stops with an id its record does not declare. */
+int32_t bn_abi_shapes_stop_undeclared(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    (void)value;
+    (void)out;
+    (void)bn_report_set(ctx, SHAPES_STOP, "", "INDEX_OUT_OF_BOUNDS", "");
+    return SHAPES_STOP;
+}
+
+/* Breaks its contract: returns the stop status without naming a diagnostic. */
+int32_t bn_abi_shapes_stop_silent(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    (void)ctx;
+    (void)value;
+    (void)out;
+    return SHAPES_STOP;
+}

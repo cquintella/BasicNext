@@ -55,6 +55,10 @@ struct Member {
     /// The member is `<Class>.CONSTRUCTOR`: `NEW` calls it with the
     /// arguments ([`Provider::construct`]); the later call does nothing.
     constructor: bool,
+    /// The run-time errors a `stop` member may stop with; empty otherwise.
+    stops: Vec<bn_diag::DiagId>,
+    /// How a stop names the member: `BNMath.ABS`.
+    name: String,
 }
 
 /// The host of one call: where the context writes and which policy it carries.
@@ -108,6 +112,8 @@ impl NativeProvider {
                 entry,
                 handle_class,
                 constructor,
+                stops: native.stops.clone(),
+                name: bn_diag::library_stop::member_name(library, name),
             };
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
@@ -329,6 +335,11 @@ fn declared(native: &NativeBinding) -> Vec<AbiType> {
 /// The thunk shape that serves `result`; `None` for a convention no thunk
 /// serves, so the record is refused when the library loads.
 fn result_shape(result: ResultConvention) -> Option<ResultShape> {
+    // A `stop` member crosses as `T OR Error`; only a failure reads otherwise.
+    let result = match result {
+        ResultConvention::ValueOrStop(value) => ResultConvention::ValueOrError(value),
+        other => other,
+    };
     Some(match result {
         ResultConvention::Void => ResultShape::Void,
         ResultConvention::VoidOrError => ResultShape::VoidOrError,
@@ -351,7 +362,8 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         ResultConvention::Value(_)
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
-        | ResultConvention::ValueOrNaOrError(_) => return None,
+        | ResultConvention::ValueOrNaOrError(_)
+        | ResultConvention::ValueOrStop(_) => return None,
     })
 }
 
@@ -768,7 +780,56 @@ fn finish(
                 id,
             }
         }
+        Err(_) if !member.stops.is_empty() => return Err(stop(&report, member, span)),
         Err(failure) => error_value(report, failure.status),
+    })
+}
+
+/// The diagnostic a `stop` member raises at the call: the declared run-time
+/// error its report names, or `LIBRARY_CONTRACT_BROKEN` when the report names
+/// none or an id the record does not declare.
+fn stop(report: &bn_report, member: &Member, span: Span) -> Diagnostic {
+    let reported = if report.code == bn_abi::BN_STOP {
+        bounded_text(report.message).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let declared = member
+        .stops
+        .iter()
+        .copied()
+        .find(|id| id.code() == reported);
+    let (id, facts) = match declared {
+        Some(id) => (
+            id,
+            bn_diag::library_stop::facts(id, &member.name).unwrap_or_default(),
+        ),
+        None => {
+            let detail = if reported.is_empty() {
+                bn_diag::library_stop::unnamed(&member.name)
+            } else {
+                bn_diag::library_stop::undeclared(&member.name, &reported)
+            };
+            (
+                bn_diag::DiagId::LIBRARY_CONTRACT_BROKEN,
+                vec![("detail", detail)],
+            )
+        }
+    };
+    let args = facts
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), bn_diag::DiagnosticValue::Text(value)))
+        .collect();
+    let label = bn_diag::Label {
+        span,
+        style: bn_diag::LabelStyle::Primary,
+        text: None,
+    };
+    Diagnostic::structured(id, args, vec![label]).unwrap_or_else(|text| Diagnostic {
+        code: id.code(),
+        message: text.into(),
+        span,
+        structured: None,
     })
 }
 

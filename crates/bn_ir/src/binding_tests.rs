@@ -45,6 +45,7 @@ fn native(
         parameters: parameters.to_vec(),
         result,
         receiver,
+        stops: Vec::new(),
     })
 }
 
@@ -514,6 +515,7 @@ fn native_binding_argument_count_adds_the_receiver_of_an_instance_member() {
         parameters: vec![AbiType::String, AbiType::Int32],
         result: ResultConvention::Void,
         receiver,
+        stops: Vec::new(),
     };
     assert_eq!(binding(Receiver::Instance).argument_count(), 3);
     assert_eq!(binding(Receiver::Static).argument_count(), 2);
@@ -599,4 +601,93 @@ fn binding_reads_the_capabilities_a_library_uses() {
             category: WordCategory::Capability,
         }
     );
+}
+
+/// A one-member descriptor whose result field is `result`.
+fn stop_descriptor(result: &str) -> String {
+    format!("binding\t1\narchive\tbn_math\nnative\tABS\tbn_math_abs\tstatic\ti64\t{result}\n")
+}
+
+#[test]
+fn binding_reads_a_stop_result_with_its_diagnostics() {
+    let table = BindingTable::parse(&stop_descriptor(
+        "i64|stop:NUMERIC_OVERFLOW+VECTOR_LENGTH_MISMATCH",
+    ))
+    .expect("a stop result");
+    let Some(MemberBinding::Native(binding)) = table.member("ABS") else {
+        panic!("ABS is a native member");
+    };
+    assert_eq!(
+        binding.result,
+        ResultConvention::ValueOrStop(AbiType::Int64)
+    );
+    assert_eq!(
+        binding.stops,
+        [
+            bn_diag::DiagId::NUMERIC_OVERFLOW,
+            bn_diag::DiagId::VECTOR_LENGTH_MISMATCH
+        ]
+    );
+    let table =
+        BindingTable::parse(&stop_descriptor("f64|stop:VECTOR_LENGTH_MISMATCH")).expect("one id");
+    let Some(MemberBinding::Native(binding)) = table.member("ABS") else {
+        panic!("ABS is a native member");
+    };
+    assert_eq!(
+        binding.result,
+        ResultConvention::ValueOrStop(AbiType::Float64)
+    );
+    assert_eq!(binding.stops, [bn_diag::DiagId::VECTOR_LENGTH_MISMATCH]);
+}
+
+#[test]
+fn binding_refuses_a_malformed_stop_result() {
+    for result in [
+        "i64|stop",
+        "i64|stop:",
+        "i64|stop:+",
+        "i64|stop:NUMERIC_OVERFLOW+",
+        "i64|stop:+NUMERIC_OVERFLOW",
+        "i64|stop:NUMERIC_OVERFLOW+NUMERIC_OVERFLOW",
+        "void|stop:NUMERIC_OVERFLOW",
+        "vector|stop:NUMERIC_OVERFLOW",
+        "i64|error|stop:NUMERIC_OVERFLOW",
+        "i64|stop:NUMERIC_OVERFLOW|error",
+        "i64|na|stop:NUMERIC_OVERFLOW",
+        "|stop:NUMERIC_OVERFLOW",
+    ] {
+        let error = parse_error(&stop_descriptor(result));
+        assert_eq!(error.line, 3, "{result}");
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::UnknownWord {
+                word: result.to_owned(),
+                category: WordCategory::Result,
+            },
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn binding_refuses_a_stop_that_names_no_run_time_error() {
+    // Not a registered diagnostic, a lowercase spelling, a warning, and a
+    // run-time error whose facts no host can fill from the member alone.
+    for id in [
+        "NOT_A_DIAGNOSTIC",
+        "numeric_overflow",
+        "UNUSED_BINDING",
+        "DIVISION_BY_ZERO",
+    ] {
+        let error = parse_error(&stop_descriptor(&format!("i64|stop:NUMERIC_OVERFLOW+{id}")));
+        assert_eq!(error.line, 3, "{id}");
+        assert_eq!(
+            error.reason,
+            BindingErrorReason::UnknownWord {
+                word: id.to_owned(),
+                category: WordCategory::Diagnostic,
+            },
+            "{id}"
+        );
+    }
 }

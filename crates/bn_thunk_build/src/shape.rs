@@ -279,7 +279,13 @@ fn result(
         && declared != "VOID"
         && !declared.is_empty();
     let constructor = declared.is_empty();
-    let shape = match convention {
+    // A `stop` member crosses as `T OR Error`: a status and the value through
+    // the last parameter. Only the host's reading of a failure differs.
+    let crossing = match convention {
+        ResultConvention::ValueOrStop(value) => ResultConvention::ValueOrError(value),
+        other => other,
+    };
+    let shape = match crossing {
         ResultConvention::Void => Some(Return::Void),
         ResultConvention::VoidOrError => Some(Return::VoidOrError),
         ResultConvention::Value(AbiType::Int32) if integer => Some(Return::Int32),
@@ -375,6 +381,15 @@ END CLASS\n";
         let thunk = thunk_of("native\tShapes.Frame\tframe\tself\t-\thandle|error").expect("thunk");
         assert_eq!(thunk.result, Return::HandleOrError);
         assert_eq!(thunk.declared, "BNData.DataFrame");
+    }
+
+    #[test]
+    fn a_stop_member_crosses_as_a_status_and_an_out_value() {
+        let thunk =
+            thunk_of("native\tShapes.Sum\tsum\tstatic\tvector,f64\ti64|stop:NUMERIC_OVERFLOW")
+                .expect("thunk");
+        assert_eq!(thunk.result, Return::Int64OrError);
+        assert_eq!(thunk.declared, "INT64");
     }
 
     #[test]

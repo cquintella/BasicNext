@@ -117,6 +117,15 @@ pub fn report_failure(
     code
 }
 
+/// Stops the program with the run-time diagnostic `id` (a member with the
+/// `stop` result convention): records `id` on the report of `ctx` and returns
+/// [`crate::BN_STOP`], the status the export returns. The host accepts only an
+/// id the member's record declares.
+#[must_use]
+pub fn report_stop(ctx: *const bn_ctx, id: &str) -> i32 {
+    report_failure(ctx, crate::BN_STOP, "", id, "")
+}
+
 fn key(report: *mut bn_report) -> usize {
     report.addr()
 }

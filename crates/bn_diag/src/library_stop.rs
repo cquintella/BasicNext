@@ -1,0 +1,123 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The run-time diagnostic of a library member with the `stop` result
+//! convention (`T|stop:ID+ID`). The library names only the id; the host fills
+//! the facts from the member's name, so `bni` and `bnc` print the same text.
+//! A library that breaks the convention is `LIBRARY_CONTRACT_BROKEN`.
+
+use crate::DiagId;
+
+const DOMAIN: &str = "modules";
+/// An empty input has no element: the index and the bound of its
+/// `INDEX_OUT_OF_BOUNDS` are both zero.
+const EMPTY_INPUT_POSITION: &str = "0";
+
+/// The facts of `id` named by `member` (`BNMath.ABS`), in the order of the
+/// id's schema; `None` for an id no host can fill, which a descriptor may not
+/// declare.
+#[must_use]
+pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
+    let text = |key: &str| bn_catalog::fill(DOMAIN, key, &[("member", &member)]);
+    Some(match id {
+        DiagId::NUMERIC_OVERFLOW => vec![("operation", text("library_stop.operation"))],
+        DiagId::INDEX_OUT_OF_BOUNDS => vec![
+            ("index", EMPTY_INPUT_POSITION.to_owned()),
+            ("bound", EMPTY_INPUT_POSITION.to_owned()),
+            ("context", text("library_stop.empty_input")),
+        ],
+        DiagId::VECTOR_LENGTH_MISMATCH => vec![("message", text("library_stop.lengths_differ"))],
+        _ => return None,
+    })
+}
+
+/// The name a stop names `member` of `library` by: `BNMath.ABS`.
+#[must_use]
+pub fn member_name(library: &str, member: &str) -> String {
+    format!("{library}.{member}")
+}
+
+/// Whether a descriptor may declare `id` as a stop: a host can fill its facts.
+#[must_use]
+pub fn is_declarable(id: DiagId) -> bool {
+    facts(id, "").is_some()
+}
+
+/// The `detail` of `LIBRARY_CONTRACT_BROKEN` when `member` stopped with
+/// `reported`, an id its record does not declare.
+#[must_use]
+pub fn undeclared(member: &str, reported: &str) -> String {
+    bn_catalog::fill(
+        DOMAIN,
+        "library_stop.undeclared",
+        &[("member", &member), ("reported", &reported)],
+    )
+}
+
+/// The `detail` of `LIBRARY_CONTRACT_BROKEN` when `member` returned the stop
+/// status without naming a run-time error.
+#[must_use]
+pub fn unnamed(member: &str) -> String {
+    bn_catalog::fill(DOMAIN, "library_stop.unnamed", &[("member", &member)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_declarable_id_fills_its_schema_and_names_the_member() {
+        for id in [
+            DiagId::NUMERIC_OVERFLOW,
+            DiagId::INDEX_OUT_OF_BOUNDS,
+            DiagId::VECTOR_LENGTH_MISMATCH,
+        ] {
+            let facts = facts(id, "BNMath.Dot").expect("declarable");
+            let args = facts
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        (*name).to_owned(),
+                        crate::DiagnosticValue::Text(value.clone()),
+                    )
+                })
+                .collect();
+            let position = bn_source::Position {
+                source_id: bn_source::SourceId(1),
+                revision: bn_source::Revision(1),
+                offset: 0,
+                line: 1,
+                column: 1,
+            };
+            let label = crate::Label {
+                span: bn_source::Span {
+                    start: position,
+                    end: position,
+                },
+                style: crate::LabelStyle::Primary,
+                text: None,
+            };
+            crate::Diagnostic::structured(id, args, vec![label]).expect("the schema is filled");
+            assert!(
+                facts.iter().any(|(_, value)| value.contains("BNMath.Dot")),
+                "{id:?} names the member"
+            );
+            assert!(is_declarable(id));
+        }
+    }
+
+    #[test]
+    fn an_id_no_host_can_fill_is_not_declarable() {
+        assert!(!is_declarable(DiagId::DIVISION_BY_ZERO));
+        assert!(!is_declarable(DiagId::LIBRARY_CONTRACT_BROKEN));
+    }
+
+    #[test]
+    fn a_broken_contract_names_the_member_and_what_it_reported() {
+        let detail = undeclared("BNMath.ABS", "INDEX_OUT_OF_BOUNDS");
+        assert!(detail.contains("BNMath.ABS") && detail.contains("INDEX_OUT_OF_BOUNDS"));
+        assert!(unnamed("BNMath.ABS").contains("BNMath.ABS"));
+    }
+}

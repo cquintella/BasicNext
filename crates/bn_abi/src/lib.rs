@@ -18,7 +18,7 @@ pub use machine::machine_host;
 
 pub use report::bn_report_clear;
 pub use report::bn_report_set;
-pub use report::report_failure;
+pub use report::{report_failure, report_stop};
 pub use text::{bounded_bytes, bounded_text};
 
 use std::ffi::c_void;
@@ -35,6 +35,10 @@ pub const BN_NULL_ARGUMENT: i32 = 1;
 
 /// A text argument had no terminator inside [`MAX_REPORT_TEXT_BYTES`].
 pub const BN_TEXT_UNTERMINATED: i32 = 2;
+
+/// The status a member with the `stop` result convention returns to stop the
+/// program; the call's report names the run-time diagnostic in `message`.
+pub const BN_STOP: i32 = 3;
 
 /// The longest report text `bn_report_set` will copy, excluding the terminator.
 pub const MAX_REPORT_TEXT_BYTES: usize = 4096;

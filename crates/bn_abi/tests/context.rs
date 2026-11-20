@@ -14,8 +14,8 @@ use std::ffi::{c_char, c_void};
 use std::mem::{offset_of, size_of};
 
 use bn_abi::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES, bn_ctx,
-    bn_host_v1, bn_report, bn_report_clear, bn_report_set,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES,
+    bn_ctx, bn_host_v1, bn_report, bn_report_clear, bn_report_set, report_stop,
 };
 
 struct Recorder {
@@ -433,4 +433,24 @@ fn replacing_a_report_drops_the_previous_text() {
         "the later text replaces the earlier one"
     );
     bn_report_clear(std::ptr::from_mut(&mut report));
+}
+
+#[test]
+fn a_stop_names_its_diagnostic_on_the_report_and_returns_the_stop_status() {
+    let host = host_table();
+    let mut report = bn_report::empty();
+    let ctx = ctx_for(&host, &mut report);
+    let status = report_stop(std::ptr::from_ref(&ctx), "NUMERIC_OVERFLOW");
+    assert_eq!(status, BN_STOP, "the export returns the stop status");
+    assert_eq!(report.code, BN_STOP, "the report records the stop");
+    assert_eq!(c_text(report.message), "NUMERIC_OVERFLOW");
+    assert_eq!(c_text(report.operation), "");
+    assert_eq!(c_text(report.cause), "");
+    assert_ne!(BN_STOP, BN_OK, "a stop is never success");
+    bn_report_clear(std::ptr::from_mut(&mut report));
+}
+
+#[test]
+fn a_stop_without_a_context_records_nothing_and_still_stops() {
+    assert_eq!(report_stop(std::ptr::null(), "NUMERIC_OVERFLOW"), BN_STOP);
 }

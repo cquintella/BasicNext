@@ -152,6 +152,10 @@ pub enum ResultConvention {
     /// on error), the value through an out-parameter, and an `out_na` flag (0
     /// for value, non-zero for NA) written on success.
     ValueOrNaOrError(AbiType),
+    /// `T|stop:ID+ID`: as `ValueOrError`, but a non-zero status stops the
+    /// program with the run-time diagnostic the report names, one of the
+    /// record's `stops`; the member returns no `Error`.
+    ValueOrStop(AbiType),
 }
 
 /// Whether a member is called on an instance or on its class.
@@ -182,6 +186,9 @@ pub struct NativeBinding {
     pub parameters: Vec<AbiType>,
     pub result: ResultConvention,
     pub receiver: Receiver,
+    /// The run-time diagnostics a `ValueOrStop` member may stop with, in
+    /// descriptor order; empty for every other convention.
+    pub stops: Vec<bn_diag::DiagId>,
 }
 
 impl NativeBinding {
@@ -333,6 +340,7 @@ pub enum WordCategory {
     Class,
     Archive,
     Capability,
+    Diagnostic,
 }
 
 impl WordCategory {
@@ -348,6 +356,7 @@ impl WordCategory {
             Self::Class => "binding.category.class",
             Self::Archive => "binding.category.archive",
             Self::Capability => "binding.category.capability",
+            Self::Diagnostic => "binding.category.diagnostic",
         }
     }
 }
@@ -674,7 +683,7 @@ impl Reader {
         let receiver = Receiver::from_word(fields[3])
             .ok_or_else(|| unknown_word(fields[3], WordCategory::Receiver))?;
         let parameters = parameters(fields[4])?;
-        let result = result_convention(fields[5])?;
+        let (result, stops) = result_convention(fields[5])?;
         // A constructor makes the object, so it has no receiver; `NEW` yields
         // no `Error`, so it cannot fail: its only result is the new handle.
         let constructor =
@@ -702,6 +711,7 @@ impl Reader {
                 parameters,
                 result,
                 receiver,
+                stops,
             }),
         )
     }
@@ -801,7 +811,46 @@ const NA_ALTERNATIVE: &str = "|na";
 const NA_ERROR_ALTERNATIVE: &str = "|na|error";
 const ERROR_NA_ALTERNATIVE: &str = "|error|na";
 
-fn result_convention(field: &str) -> Result<ResultConvention, BindingErrorReason> {
+/// The `stop` word and the separator of its ids: `T|stop:ID+ID`.
+const STOP_ALTERNATIVE: &str = "|stop:";
+const STOP_SEPARATOR: char = '+';
+const ALTERNATIVE_SEPARATOR: char = '|';
+
+/// A result convention and, for `T|stop:ID+ID`, the ids it may stop with.
+type ResultWord = (ResultConvention, Vec<bn_diag::DiagId>);
+
+fn result_convention(field: &str) -> Result<ResultWord, BindingErrorReason> {
+    if let Some((base, ids)) = field.split_once(STOP_ALTERNATIVE) {
+        return stop_result(field, base, ids);
+    }
+    simple_result(field).map(|convention| (convention, Vec::new()))
+}
+
+/// `base|stop:ids`: a value type (no `STRUCT` or `vector`: they return no
+/// value), then one or more distinct run-time errors whose facts a host can
+/// fill (`bn_diag::library_stop`).
+fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, BindingErrorReason> {
+    let malformed = || unknown_word(field, WordCategory::Result);
+    let value = AbiType::from_word(base)
+        .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector))
+        .ok_or_else(malformed)?;
+    let mut stops = Vec::new();
+    for word in ids.split(STOP_SEPARATOR) {
+        if word.is_empty() || word.contains(ALTERNATIVE_SEPARATOR) {
+            return Err(malformed());
+        }
+        let id = bn_diag::DiagId::from_code(word)
+            .filter(|id| bn_diag::library_stop::is_declarable(*id))
+            .ok_or_else(|| unknown_word(word, WordCategory::Diagnostic))?;
+        if stops.contains(&id) {
+            return Err(malformed());
+        }
+        stops.push(id);
+    }
+    Ok((ResultConvention::ValueOrStop(value), stops))
+}
+
+fn simple_result(field: &str) -> Result<ResultConvention, BindingErrorReason> {
     if let Some(base) = field
         .strip_suffix(NA_ERROR_ALTERNATIVE)
         .or_else(|| field.strip_suffix(ERROR_NA_ALTERNATIVE))
