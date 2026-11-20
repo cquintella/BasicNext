@@ -137,7 +137,7 @@ step() {
 
 # The names of the failed tests in `log`, sorted.
 failed_tests() {
-  grep -E '^test .* \.\.\. FAILED$' "$1" 2>/dev/null | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u
+  grep -aE '^test .* \.\.\. FAILED$' "$1" 2>/dev/null | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u
 }
 
 # Runs every test step in `dir` and writes the logs under `prefix`.
@@ -205,9 +205,9 @@ ls -A "$tmp_root" | sort > "$log_dir/tmp-before.txt"
 
 run_tests "$workspace" "$log_dir/change"
 for log in "$log_dir"/change-*.log; do
-  grep -E '^test result:' "$log" | awk -v name="$(basename "$log" .log)" '{ for (i = 1; i <= NF; i++) { if ($(i+1) ~ /^passed/) p += $i; if ($(i+1) ~ /^failed/) f += $i } } END { if (NR) printf "  %-28s %d passed, %d failed\n", name, p, f }'
+  grep -aE '^test result:' "$log" | awk -v name="$(basename "$log" .log)" '{ for (i = 1; i <= NF; i++) { if ($(i+1) ~ /^passed/) p += $i; if ($(i+1) ~ /^failed/) f += $i } } END { if (NR) printf "  %-28s %d passed, %d failed\n", name, p, f }'
 done
-failed_tests_now=$(cat "$log_dir"/change-*.log 2>/dev/null | grep -E '^test .* \.\.\. FAILED$' | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
+failed_tests_now=$(cat "$log_dir"/change-*.log 2>/dev/null | grep -aE '^test .* \.\.\. FAILED$' | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
 
 # Fixtures: a changed positive fixture passes `bni check`, a negative one fails it.
 bni_binary="$workspace/target/debug/bni"
@@ -264,7 +264,7 @@ base_tree="$log_dir/baseline-tree"
 git -C "$workspace" worktree add --detach --quiet "$base_tree" "$baseline" || die "cannot create a worktree of '$baseline'"
 CARGO_TARGET_DIR="${TMPDIR:-/tmp}/bn-check-change/target-baseline" run_tests "$base_tree" "$log_dir/baseline"
 git -C "$workspace" worktree remove --force "$base_tree"
-failed_tests_base=$(cat "$log_dir"/baseline-*.log 2>/dev/null | grep -E '^test .* \.\.\. FAILED$' | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
+failed_tests_base=$(cat "$log_dir"/baseline-*.log 2>/dev/null | grep -aE '^test .* \.\.\. FAILED$' | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u)
 new=$(comm -13 <(printf '%s\n' $failed_tests_base) <(printf '%s\n' $failed_tests_now) | grep .)
 fixed=$(comm -23 <(printf '%s\n' $failed_tests_base) <(printf '%s\n' $failed_tests_now) | grep .)
 echo "baseline $baseline: $(printf '%s\n' $failed_tests_base | grep -c .) failed; change: $(printf '%s\n' $failed_tests_now | grep -c .) failed"
