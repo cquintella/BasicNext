@@ -342,3 +342,15 @@ double bn_abi_shapes_sum_any(const bn_ctx *ctx, const void *values, int32_t leng
     }
     return sum;
 }
+
+/* Returns its argument: the module declares a narrower integer result
+ * (INT8, INTEGER), so the host checks that the value fits. */
+int64_t bn_abi_shapes_narrow8(const bn_ctx *ctx, int64_t value) {
+    (void)ctx;
+    return value;
+}
+
+int64_t bn_abi_shapes_narrow32(const bn_ctx *ctx, int64_t value) {
+    (void)ctx;
+    return value;
+}

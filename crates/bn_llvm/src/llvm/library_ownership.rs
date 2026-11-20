@@ -281,23 +281,6 @@ mod tests {
         (module, web_id)
     }
 
-    fn test_state() -> crate::EmissionState {
-        crate::EmissionState {
-            print_count: 0,
-            input_cleanup_count: 0,
-            continuation_count: 0,
-            control_flow: crate::control_flow::EmittedControlFlow::default(),
-            md_temp: 0,
-            needs_numeric_overflow_trap: false,
-            needs_bn_rt_trap: false,
-            span: crate::traps::unknown_span(),
-            is_start: false,
-            synchronize_prints: false,
-            return_llvm: LlvmType::Void,
-            next_synthetic_value: 0,
-        }
-    }
-
     #[test]
     fn descriptor_handle_holds_counted_library() {
         let (module, web_id) = sample_module();
@@ -326,7 +309,7 @@ mod tests {
         };
 
         let mut text = crate::ir::LlvmModule::new();
-        let mut state = test_state();
+        let mut state = crate::EmissionState::for_tests();
         let operand = LlvmOperand::reg("handle_ptr");
 
         assert!(emit_if_counted(

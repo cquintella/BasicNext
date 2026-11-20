@@ -4,7 +4,7 @@ use super::*;
 mod helpers;
 mod library_handle;
 pub use self::helpers::integer_from_count as integer_from_count_pub;
-pub use self::helpers::numeric_overflow;
+pub use self::helpers::{conversion_overflow, numeric_overflow};
 use self::helpers::{integer_from_count, integer_from_u64, lifecycle_dispatch, require_console};
 
 mod arc_verifier;
@@ -432,13 +432,7 @@ fn checked_integer(value: Option<i128>, ty: &Type, span: Span) -> Result<Value, 
     let kind = integer_kind(ty).unwrap_or(IntegerType::Int32);
     let (minimum, maximum) = integer_range(kind);
     if !(minimum..=maximum).contains(&value) {
-        return Err(numeric_overflow(
-            format!(
-                "converting {value} to {}",
-                bn_types::integer_type_name(kind)
-            ),
-            span,
-        ));
+        return Err(conversion_overflow(value, kind, span));
     }
     Ok(Value::Integer(value, kind))
 }

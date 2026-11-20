@@ -51,7 +51,7 @@ pub use {
         unsigned_indices as unsigned_indices_pub,
     },
     compare::equals as equals_pub,
-    executor::{integer_from_count_pub, numeric_overflow},
+    executor::{conversion_overflow, integer_from_count_pub, numeric_overflow},
     helpers::require_arity as require_arity_pub,
     index_out_of_bounds as index_out_of_bounds_pub,
     integer_from_i128_count as integer_from_i128_count_pub,

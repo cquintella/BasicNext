@@ -515,7 +515,7 @@ fn emit_float_to_integer(
     emit_i128_fit_trunc(text, block_id, dest, target, target_ty, state);
 }
 
-fn emit_i128_fit_trunc(
+pub(crate) fn emit_i128_fit_trunc(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
     dest: u32,

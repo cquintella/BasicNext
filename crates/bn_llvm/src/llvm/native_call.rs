@@ -17,7 +17,7 @@ use crate::ir::{
 use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
-    assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
+    CallSite, assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
     extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
 };
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
@@ -313,6 +313,7 @@ fn struct_fields(
 /// C ABI invocation, result marshaling and `Error` construction.
 pub(crate) fn lower_native_call(
     text: &mut crate::ir::LlvmModule,
+    site: &mut CallSite<'_>,
     destination: ValueId,
     binding: &NativeBinding,
     arguments: &[ValueId],
@@ -437,20 +438,11 @@ pub(crate) fn lower_native_call(
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 => {
                 let call = I::call(T::I32, &binding.symbol, call_args);
-                if analysis.values.get(&destination).and_then(llvm_type) == Some(T::I64) {
-                    let narrow = format!("nbi32res{dest}");
-                    text.assign(&narrow, call);
-                    text.assign(
-                        format!("v{dest}"),
-                        I::cast(CastOp::SExt, T::I32, O::reg(narrow), T::I64),
-                    );
-                } else {
-                    text.assign(format!("v{dest}"), call);
-                }
+                assign_integer_result(text, site, dest, call, T::I32, destination, analysis);
             }
             AbiType::Int64 => {
                 let call = I::call(T::I64, &binding.symbol, call_args);
-                assign_integer_result(text, dest, call, destination, analysis);
+                assign_integer_result(text, site, dest, call, T::I64, destination, analysis);
             }
             AbiType::Float64 => {
                 text.assign(
@@ -863,6 +855,22 @@ mod tests {
     use bn_ir::binding::BindingTable;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
+    /// `lower_native_call` at block 0 of a fresh function.
+    fn lower_in_test(
+        text: &mut crate::ir::LlvmModule,
+        destination: ValueId,
+        binding: &NativeBinding,
+        arguments: &[ValueId],
+        analysis: &LoweringAnalysis<'_>,
+    ) {
+        let mut state = crate::EmissionState::for_tests();
+        let mut site = CallSite {
+            block_id: BlockId(0),
+            state: &mut state,
+        };
+        lower_native_call(text, &mut site, destination, binding, arguments, analysis);
+    }
+
     fn static_binding(parameters: Vec<AbiType>) -> NativeBinding {
         NativeBinding {
             symbol: "bn_test_widget_create".into(),
@@ -1005,7 +1013,7 @@ mod tests {
             receiver: Receiver::Static,
         };
 
-        lower_native_call(
+        lower_in_test(
             &mut text,
             ValueId(3),
             &binding,
@@ -1034,7 +1042,7 @@ mod tests {
             receiver: Receiver::Instance,
         };
 
-        lower_native_call(
+        lower_in_test(
             &mut text,
             ValueId(12),
             &binding,
@@ -1064,7 +1072,7 @@ mod tests {
             receiver: Receiver::Static,
         };
 
-        lower_native_call(&mut text, ValueId(21), &binding, &[ValueId(20)], &analysis);
+        lower_in_test(&mut text, ValueId(21), &binding, &[ValueId(20)], &analysis);
 
         let rendered = text.render();
         assert!(rendered.contains("declare i32 @test_create_handle(ptr, ptr)"));
@@ -1089,7 +1097,7 @@ mod tests {
             receiver: Receiver::Static,
         };
 
-        lower_native_call(&mut text, ValueId(31), &binding, &[ValueId(30)], &analysis);
+        lower_in_test(&mut text, ValueId(31), &binding, &[ValueId(30)], &analysis);
 
         let rendered = text.render();
         assert!(rendered.contains("declare i32 @test_read_string(i64, ptr)"));
@@ -1112,7 +1120,7 @@ mod tests {
             receiver: Receiver::Static,
         };
 
-        lower_native_call(&mut text, ValueId(40), &binding, &[], &analysis);
+        lower_in_test(&mut text, ValueId(40), &binding, &[], &analysis);
 
         let rendered = text.render();
         assert!(rendered.contains("declare i32 @test_check_flag(ptr)"));
@@ -1138,7 +1146,7 @@ mod tests {
             receiver: Receiver::Instance,
         };
 
-        lower_native_call(&mut text, ValueId(51), &binding, &[ValueId(50)], &analysis);
+        lower_in_test(&mut text, ValueId(51), &binding, &[ValueId(50)], &analysis);
 
         let rendered = text.render();
         assert!(rendered.contains("declare i32 @test_is_active(i64)"));
@@ -1184,7 +1192,7 @@ mod tests {
         let analysis = test_analysis(&module, values);
 
         let mut text = crate::ir::LlvmModule::new();
-        lower_native_call(
+        lower_in_test(
             &mut text,
             ValueId(102),
             binding,
@@ -1235,7 +1243,7 @@ mod tests {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
         };
-        lower_native_call(&mut text, ValueId(3), &binding, &[], &analysis);
+        lower_in_test(&mut text, ValueId(3), &binding, &[], &analysis);
         let rendered = text.render();
         assert!(rendered.contains("call ptr @bn_abi_program_context()"));
         assert!(rendered.contains("call i32 @desk_member(ptr %abictx3)"));

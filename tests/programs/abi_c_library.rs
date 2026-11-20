@@ -507,3 +507,83 @@ fn a_vector_crosses_with_its_own_element_type_on_both_backends() {
     assert_eq!(String::from_utf8_lossy(&interpreted), "6.0 0.75\n", "bni");
     assert_eq!(String::from_utf8_lossy(&compiled), "6.0 0.75\n", "bnc");
 }
+
+/// Exit code, stdout and stderr of `main.bn` in `directory` on `backend`.
+fn outcome_of(directory: &TestDir, backend: &str) -> (Option<i32>, String, String) {
+    let entry = directory.join("main.bn");
+    let mut command = if backend == "bni" {
+        let mut command = bni();
+        command.arg("run").arg(&entry);
+        command
+    } else {
+        let artifact = directory.join("program");
+        let mut compile = bnc();
+        compile
+            .arg(&entry)
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(directory.path());
+        let compiled = run(&mut compile, None, TOOL_TIMEOUT).expect("run bnc");
+        assert!(
+            compiled.status.success(),
+            "bnc: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        Command::new(artifact)
+    };
+    command.current_dir(directory.path());
+    let output = run(&mut command, None, TOOL_TIMEOUT).expect("run the program");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+const NARROW_FITS_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    PRINT S.Shapes.Narrow8(-128), S.Shapes.Narrow8(127), S.Shapes.Narrow32(-2147483648)\n\
+END FUNCTION\n";
+
+/// A native `int64_t` result declared `INT8` or `INTEGER` keeps its value
+/// when it fits, on both backends.
+#[test]
+fn a_narrow_native_result_that_fits_is_the_same_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), NARROW_FITS_PROGRAM).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (code, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(code, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "-128 127 -2147483648\n", "{backend}");
+    }
+}
+
+/// A native result outside its declared type stops the program with
+/// `NUMERIC_OVERFLOW` at the call, the same diagnostic on both backends.
+#[test]
+fn a_native_result_outside_its_declared_type_stops_at_the_call_on_both_backends() {
+    for call in ["S.Shapes.Narrow8(128)", "S.Shapes.Narrow32(2147483648)"] {
+        let directory = shapes_program();
+        let program = format!(
+            "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    PRINT {call}\n    PRINT \"after\"\nEND FUNCTION\n"
+        );
+        fs::write(directory.join("main.bn"), program).expect("write the program");
+        let interpreted = outcome_of(&directory, "bni");
+        let compiled = outcome_of(&directory, "bnc");
+        for (backend, (code, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+            assert_eq!(*code, Some(1), "{backend} {call}: {stderr}");
+            assert_eq!(stdout, "before\n", "{backend} {call}");
+            assert!(
+                stderr.contains("error[NUMERIC_OVERFLOW]"),
+                "{backend} {call}: {stderr}"
+            );
+            assert!(
+                stderr.contains("main.bn:5:11"),
+                "{backend} {call}: {stderr}"
+            );
+        }
+        assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
+    }
+}

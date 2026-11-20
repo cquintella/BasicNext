@@ -5,27 +5,88 @@
 
 //! Argument and result marshaling for a native call.
 
-use super::{IntegerType, LoweringAnalysis, Type, ValueId};
+use super::{BlockId, EmissionState, IntegerType, LoweringAnalysis, Type, ValueId};
+use crate::casts::emit_i128_fit_trunc;
 use crate::helpers::extend_to_i64;
 use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::{handle_result_ty, llvm_type};
 
+/// Where a native call may stop the program: its block and the emission state.
+pub(crate) struct CallSite<'s> {
+    pub(crate) block_id: BlockId,
+    pub(crate) state: &'s mut EmissionState,
+}
+
+/// Assigns the integer a native call returns (`call`, of LLVM type `width`,
+/// `i32` or `i64`) to `v{dest}`. A destination that cannot hold every value of
+/// `width` is range-checked: a value that does not fit stops the program with
+/// `NUMERIC_OVERFLOW` at the call, as `bni` refuses it. `UINT64` crosses as the
+/// bits of an `int64_t`. A non-integer destination (`DATE`, `TIME`) takes the
+/// value at its own width.
 pub(crate) fn assign_integer_result(
     text: &mut crate::ir::LlvmModule,
+    site: &mut CallSite<'_>,
     dest: u32,
     call: I,
+    width: T,
     destination: ValueId,
     analysis: &LoweringAnalysis<'_>,
 ) {
-    if analysis.values.get(&destination).and_then(llvm_type) == Some(T::I32) {
-        let wide = format!("nbwide{dest}");
-        text.assign(&wide, call);
-        text.assign(
-            format!("v{dest}"),
-            I::cast(CastOp::Trunc, T::I64, O::reg(wide), T::I32),
-        );
-    } else {
-        text.assign(format!("v{dest}"), call);
+    let declared = analysis.values.get(&destination);
+    let checked = match declared {
+        Some(ty @ Type::Integer(kind)) if !holds_every_value(*kind, &width) => {
+            llvm_type(ty).map(|target| (ty, target))
+        }
+        _ => None,
+    };
+    let Some((declared, target)) = checked else {
+        assign_at_width(text, dest, call, &width, declared.and_then(llvm_type));
+        return;
+    };
+    let result = format!("nbint{dest}");
+    text.assign(&result, call);
+    text.assign(
+        format!("castw{dest}"),
+        I::cast(CastOp::SExt, width, O::reg(result), T::I128),
+    );
+    emit_i128_fit_trunc(text, site.block_id, dest, target, declared, site.state);
+}
+
+/// Whether `kind` holds every value of a native integer of `width`; `UINT64`
+/// takes the bits of an `int64_t`.
+fn holds_every_value(kind: IntegerType, width: &T) -> bool {
+    matches!(
+        (kind, width),
+        (IntegerType::UInt64 | IntegerType::Int64, _) | (IntegerType::Int32, T::I32)
+    )
+}
+
+/// `v{dest}` from a result of `width` that the destination holds whole:
+/// sign-extended to a wider destination, truncated to an `i32` one, else as is.
+fn assign_at_width(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    call: I,
+    width: &T,
+    target: Option<T>,
+) {
+    let result = format!("nbint{dest}");
+    match (width, target) {
+        (T::I32, Some(T::I64)) => {
+            text.assign(&result, call);
+            text.assign(
+                format!("v{dest}"),
+                I::cast(CastOp::SExt, T::I32, O::reg(result), T::I64),
+            );
+        }
+        (T::I64, Some(T::I32)) => {
+            text.assign(&result, call);
+            text.assign(
+                format!("v{dest}"),
+                I::cast(CastOp::Trunc, T::I64, O::reg(result), T::I32),
+            );
+        }
+        _ => text.assign(format!("v{dest}"), call),
     }
 }
 

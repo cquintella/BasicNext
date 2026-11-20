@@ -154,21 +154,28 @@ impl NativeProvider {
         member: &str,
         arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
-        let ready = self.find(member_id, member)?;
+        // A host calling a library outside a program has no source location.
+        let span = call_span();
+        let ready = self.find(member_id, member, span)?;
         if ready.constructor {
             return Ok(Value::Null);
         }
-        self.call_member(host, ready, arguments)
+        self.call_member(host, ready, arguments, span)
             .map(|(value, _written)| value)
     }
 
-    fn find(&self, member_id: Option<u16>, member: &str) -> Result<&Member, Diagnostic> {
+    fn find(
+        &self,
+        member_id: Option<u16>,
+        member: &str,
+        span: Span,
+    ) -> Result<&Member, Diagnostic> {
         let direct = member_id
             .and_then(|id| self.thunks_by_id.get(id as usize))
             .and_then(Option::as_ref);
-        direct.or_else(|| self.members.get(member)).ok_or_else(|| {
-            crate::runtime_error(bn_diag::DiagId::FUNCTION_NOT_FOUND, member, call_span())
-        })
+        direct
+            .or_else(|| self.members.get(member))
+            .ok_or_else(|| crate::runtime_error(bn_diag::DiagId::FUNCTION_NOT_FOUND, member, span))
     }
 
     /// Calls `ready` and returns its value and, in parameter order, what the
@@ -178,8 +185,9 @@ impl NativeProvider {
         host: CallHost<'_>,
         ready: &Member,
         arguments: &[Value],
+        span: Span,
     ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
-        let marshalled = marshal(ready.entry, arguments, self.fields)?;
+        let marshalled = marshal(ready.entry, arguments, self.fields, span)?;
         let mut frame = LibraryCall::new(
             host.output,
             host.policy,
@@ -190,7 +198,7 @@ impl NativeProvider {
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report();
         let written = marshalled.written_regions();
-        finish(outcome, report, &self.library, ready).map(|value| (value, written))
+        finish(outcome, report, &self.library, ready, span).map(|value| (value, written))
     }
 
     /// Calls `ready` for a program: a writable region is read from the
@@ -201,12 +209,13 @@ impl NativeProvider {
         core: &mut dyn CoreContext,
         ready: &Member,
         arguments: &[Value],
+        span: Span,
     ) -> Result<Value, Diagnostic> {
         let (prepared, regions) = crate::native_vector::read_regions(
             ready.entry.parameters(),
             arguments,
             core.memory(),
-            call_span(),
+            span,
         )?;
         let policy = core.host().policy().clone();
         let console = core.module().console_import.is_some();
@@ -220,8 +229,9 @@ impl NativeProvider {
             },
             ready,
             &prepared,
+            span,
         )?;
-        crate::native_vector::write_regions(core.memory_mut(), &regions, written, call_span())?;
+        crate::native_vector::write_regions(core.memory_mut(), &regions, written, span)?;
         Ok(value)
     }
 }
@@ -232,9 +242,9 @@ impl Provider for NativeProvider {
         core: &mut dyn CoreContext,
         member: &str,
         arguments: Vec<Value>,
-        _span: Span,
+        span: Span,
     ) -> Result<Value, Diagnostic> {
-        self.call_slice(core, None, member, &arguments, call_span())
+        self.call_slice(core, None, member, &arguments, span)
     }
 
     fn call_slice(
@@ -243,13 +253,13 @@ impl Provider for NativeProvider {
         member_id: Option<u16>,
         member: &str,
         arguments: &[Value],
-        _span: Span,
+        span: Span,
     ) -> Result<Value, Diagnostic> {
-        let ready = self.find(member_id, member)?;
+        let ready = self.find(member_id, member, span)?;
         if ready.constructor {
             return Ok(Value::Null);
         }
-        self.call_in_core(core, ready, arguments)
+        self.call_in_core(core, ready, arguments, span)
     }
 
     fn construct(
@@ -257,11 +267,11 @@ impl Provider for NativeProvider {
         core: &mut dyn CoreContext,
         class: &str,
         arguments: &[Value],
-        _span: Span,
+        span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
         let class = class.rsplit('.').next().unwrap_or(class);
         let ready = self.members.get(&bn_ir::names::constructor_name(class))?;
-        Some(self.call_in_core(core, ready, arguments))
+        Some(self.call_in_core(core, ready, arguments, span))
     }
 
     fn handle_hook_hosted(
@@ -423,13 +433,14 @@ fn marshal(
     entry: &Entry,
     arguments: &[Value],
     fields: FieldLookup,
+    span: Span,
 ) -> Result<Marshalled, Diagnostic> {
     if arguments.len() != entry.parameters().len() {
         return Err(crate::type_mismatch(
             entry.parameters().len(),
             arguments.len(),
             entry.symbol(),
-            call_span(),
+            span,
         ));
     }
     let mut marshalled = Marshalled {
@@ -440,7 +451,7 @@ fn marshal(
         held: Vec::new(),
     };
     for (word, value) in entry.parameters().iter().zip(arguments.iter()) {
-        let argument = one_argument(word, value, fields, &mut marshalled)?;
+        let argument = one_argument(word, value, fields, &mut marshalled, span)?;
         marshalled.arguments.push(argument);
     }
     Ok(marshalled)
@@ -451,21 +462,22 @@ fn one_argument(
     value: &Value,
     fields: FieldLookup,
     marshalled: &mut Marshalled,
+    span: Span,
 ) -> Result<Argument, Diagnostic> {
     match word {
-        Word::Int32 => int32_argument(value),
-        Word::Int64 => int_argument(value),
-        Word::Float64 => float_argument(value),
-        Word::Boolean => boolean_argument(value),
-        Word::Vector(element) => vector_argument(element, value, marshalled),
-        Word::Region(element) => region_argument(element, value, marshalled),
-        Word::String => string_argument(value, marshalled),
-        Word::Handle => handle_argument(value),
-        Word::Struct(name) => struct_argument(name, value, fields, marshalled),
+        Word::Int32 => int32_argument(value, span),
+        Word::Int64 => int_argument(value, span),
+        Word::Float64 => float_argument(value, span),
+        Word::Boolean => boolean_argument(value, span),
+        Word::Vector(element) => vector_argument(element, value, marshalled, span),
+        Word::Region(element) => region_argument(element, value, marshalled, span),
+        Word::String => string_argument(value, marshalled, span),
+        Word::Handle => handle_argument(value, span),
+        Word::Struct(name) => struct_argument(name, value, fields, marshalled, span),
     }
 }
 
-fn int32_argument(value: &Value) -> Result<Argument, Diagnostic> {
+fn int32_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     // `DATE` and `TIME` cross as `int32_t`, as a compiled program passes them.
     let number = match value {
         Value::Date(days) => return Ok(Argument::Int32(*days)),
@@ -476,7 +488,7 @@ fn int32_argument(value: &Value) -> Result<Argument, Diagnostic> {
                 "INT32",
                 "non-integer",
                 library_call(),
-                call_span(),
+                span,
             ));
         }
     };
@@ -484,31 +496,31 @@ fn int32_argument(value: &Value) -> Result<Argument, Diagnostic> {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
             library_call(),
-            call_span(),
+            span,
         ));
     };
     Ok(Argument::Int32(narrow))
 }
 
-fn float_argument(value: &Value) -> Result<Argument, Diagnostic> {
+fn float_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     let Value::Float(number, _) = value else {
         return Err(crate::type_mismatch(
             "FLOAT",
             "non-float",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     Ok(Argument::Float64(*number))
 }
 
-fn boolean_argument(value: &Value) -> Result<Argument, Diagnostic> {
+fn boolean_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     let Value::Boolean(flag) = value else {
         return Err(crate::type_mismatch(
             "BOOLEAN",
             "non-boolean",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     Ok(Argument::Boolean(i32::from(*flag)))
@@ -518,13 +530,14 @@ fn vector_argument(
     element: &str,
     value: &Value,
     marshalled: &mut Marshalled,
+    span: Span,
 ) -> Result<Argument, Diagnostic> {
     let Some(layout) = crate::native_vector::Layout::of(element) else {
         return Err(crate::type_mismatch(
             element,
             bn_catalog::text("modules", "msg.vector_element"),
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let Value::Vector(items) = value else {
@@ -532,7 +545,7 @@ fn vector_argument(
             element,
             "non-vector",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     // The elements' own type, as `bnc` passes the argument's element code;
@@ -541,8 +554,8 @@ fn vector_argument(
         .first()
         .and_then(crate::native_vector::Layout::of_value)
         .unwrap_or(layout);
-    let packed = layout.pack(items, &mut marshalled.held)?;
-    let argument = packed.argument(layout)?;
+    let packed = layout.pack(items, &mut marshalled.held, span)?;
+    let argument = packed.argument(layout, span)?;
     marshalled.vectors.push(packed);
     Ok(Argument::Vector(argument))
 }
@@ -553,13 +566,14 @@ fn region_argument(
     element: &str,
     value: &Value,
     marshalled: &mut Marshalled,
+    span: Span,
 ) -> Result<Argument, Diagnostic> {
-    let Argument::Vector(argument) = vector_argument(element, value, marshalled)? else {
+    let Argument::Vector(argument) = vector_argument(element, value, marshalled, span)? else {
         return Err(crate::type_mismatch(
             element,
             "region",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     if let Some(layout) = crate::native_vector::Layout::of(element) {
@@ -570,32 +584,36 @@ fn region_argument(
     Ok(Argument::Region(argument))
 }
 
-fn int_argument(value: &Value) -> Result<Argument, Diagnostic> {
+fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     let Value::Integer(number, _) = value else {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let Ok(narrow) = i64::try_from(*number) else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
             library_call(),
-            call_span(),
+            span,
         ));
     };
     Ok(Argument::Int64(narrow))
 }
 
-fn string_argument(value: &Value, marshalled: &mut Marshalled) -> Result<Argument, Diagnostic> {
+fn string_argument(
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<Argument, Diagnostic> {
     let Value::String(text) = value else {
         return Err(crate::type_mismatch(
             "STRING",
             "non-string",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let pointer = c_string_from_bytes(text.as_bytes());
@@ -603,14 +621,14 @@ fn string_argument(value: &Value, marshalled: &mut Marshalled) -> Result<Argumen
         return Err(crate::runtime_error(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
             bn_catalog::text("string", "msg.string_size_fits_address_space"),
-            call_span(),
+            span,
         ));
     }
     marshalled.held.push(pointer);
     Ok(Argument::String(pointer))
 }
 
-fn handle_argument(value: &Value) -> Result<Argument, Diagnostic> {
+fn handle_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     // A program's `FS.File` is a handle of the runtime's file table, the
     // one a compiled program passes (BDFL decision, 2026-11-19).
     if let Value::File(id) = value {
@@ -621,7 +639,7 @@ fn handle_argument(value: &Value) -> Result<Argument, Diagnostic> {
             "handle",
             "non-handle",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     Ok(Argument::Handle(*id))
@@ -632,13 +650,14 @@ fn struct_argument(
     value: &Value,
     fields: FieldLookup,
     marshalled: &mut Marshalled,
+    span: Span,
 ) -> Result<Argument, Diagnostic> {
     let Value::Record { record } = value else {
         return Err(crate::type_mismatch(
             name,
             "non-struct",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let Some(layout) = fields(name) else {
@@ -646,7 +665,7 @@ fn struct_argument(
             name,
             bn_catalog::text("modules", "msg.unknown_struct"),
             library_call(),
-            call_span(),
+            span,
         ));
     };
     if record.len() != layout.len() || !struct_slots_fit() {
@@ -654,21 +673,16 @@ fn struct_argument(
             layout.len(),
             record.len(),
             library_call(),
-            call_span(),
+            span,
         ));
     }
     let mut words = Vec::with_capacity(layout.len());
     for (kind, field) in layout.iter().zip(record.iter()) {
-        words.push(struct_word(*kind, field, marshalled)?);
+        words.push(struct_word(*kind, field, marshalled, span)?);
     }
     marshalled.records.push(words);
     let Some(stored) = marshalled.records.last() else {
-        return Err(crate::type_mismatch(
-            name,
-            "struct",
-            library_call(),
-            call_span(),
-        ));
+        return Err(crate::type_mismatch(name, "struct", library_call(), span));
     };
     Ok(Argument::Struct(stored.as_ptr().cast::<()>()))
 }
@@ -683,20 +697,21 @@ fn struct_word(
     kind: FieldKind,
     field: &Value,
     marshalled: &mut Marshalled,
+    span: Span,
 ) -> Result<u64, Diagnostic> {
     match kind {
-        FieldKind::String => string_word(field, marshalled),
-        FieldKind::Int64 => int_word(field),
+        FieldKind::String => string_word(field, marshalled, span),
+        FieldKind::Int64 => int_word(field, span),
     }
 }
 
-fn string_word(field: &Value, marshalled: &mut Marshalled) -> Result<u64, Diagnostic> {
+fn string_word(field: &Value, marshalled: &mut Marshalled, span: Span) -> Result<u64, Diagnostic> {
     let Value::String(text) = field else {
         return Err(crate::type_mismatch(
             "STRING",
             "non-string",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let pointer = c_string_from_bytes(text.as_bytes());
@@ -704,34 +719,25 @@ fn string_word(field: &Value, marshalled: &mut Marshalled) -> Result<u64, Diagno
         return Err(crate::runtime_error(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
             bn_catalog::text("string", "msg.string_size_fits_address_space"),
-            call_span(),
+            span,
         ));
     }
     marshalled.held.push(pointer);
-    u64::try_from(pointer as usize).map_err(|_| {
-        crate::runtime_error(
-            bn_diag::DiagId::NUMERIC_OVERFLOW,
-            library_call(),
-            call_span(),
-        )
-    })
+    u64::try_from(pointer as usize)
+        .map_err(|_| crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span))
 }
 
-fn int_word(field: &Value) -> Result<u64, Diagnostic> {
+fn int_word(field: &Value, span: Span) -> Result<u64, Diagnostic> {
     let Value::Integer(number, _) = field else {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
             library_call(),
-            call_span(),
+            span,
         ));
     };
     let narrow = i64::try_from(*number).map_err(|_| {
-        crate::runtime_error(
-            bn_diag::DiagId::NUMERIC_OVERFLOW,
-            library_call(),
-            call_span(),
-        )
+        crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span)
     })?;
     Ok(u64::from_ne_bytes(narrow.to_ne_bytes()))
 }
@@ -741,12 +747,13 @@ fn finish(
     report: bn_report,
     library: &str,
     member: &Member,
+    span: Span,
 ) -> Result<Value, Diagnostic> {
     Ok(match outcome {
         Ok(bn_abi::thunk::Value::None) => Value::Null,
         Ok(bn_abi::thunk::Value::NotAvailable) => Value::NotAvailable,
         Ok(bn_abi::thunk::Value::Boolean(flag)) => Value::Boolean(flag),
-        Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, member.entry)?,
+        Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, member.entry, span)?,
         Ok(bn_abi::thunk::Value::Float64(number)) => float_result(number, member.entry),
         Ok(bn_abi::thunk::Value::String(pointer)) => {
             let text = string_text(pointer).unwrap_or_default();
@@ -788,14 +795,8 @@ fn integer_kind(entry: &Entry) -> IntegerType {
 
 /// A `UINT64` result crosses as the bits of an `int64_t`; any other kind is
 /// the value itself, refused when it does not fit the declared type.
-fn integer_result(number: i64, entry: &Entry) -> Result<Value, Diagnostic> {
-    let overflow = || {
-        crate::runtime_error(
-            bn_diag::DiagId::NUMERIC_OVERFLOW,
-            library_call(),
-            call_span(),
-        )
-    };
+fn integer_result(number: i64, entry: &Entry, span: Span) -> Result<Value, Diagnostic> {
+    let overflow = || crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span);
     // `DATE` and `TIME` cross as `int32_t`, as a compiled program reads them.
     match entry.declared() {
         DATE_TYPE => {
@@ -818,11 +819,7 @@ fn integer_result(number: i64, entry: &Entry) -> Result<Value, Diagnostic> {
     };
     let (low, high) = crate::numeric::integer_range(kind);
     if value < low || value > high {
-        return Err(crate::runtime_error(
-            bn_diag::DiagId::NUMERIC_OVERFLOW,
-            library_call(),
-            call_span(),
-        ));
+        return Err(crate::conversion_overflow(value, kind, span));
     }
     Ok(Value::Integer(value, kind))
 }

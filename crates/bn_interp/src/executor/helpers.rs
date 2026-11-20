@@ -72,6 +72,19 @@ pub fn numeric_overflow(operation: impl Into<String>, span: Span) -> Diagnostic 
     .expect("numeric-overflow diagnostic schema")
 }
 
+/// `NUMERIC_OVERFLOW` for an integer `value` that does not fit `kind`, worded
+/// as a compiled program reports it (`converting V to T`).
+#[must_use]
+pub fn conversion_overflow(value: i128, kind: IntegerType, span: Span) -> Diagnostic {
+    numeric_overflow(
+        format!(
+            "converting {value} to {}",
+            bn_types::integer_type_name(kind)
+        ),
+        span,
+    )
+}
+
 pub(super) fn runtime_error(
     id: bn_diag::DiagId,
     message: impl Into<String>,

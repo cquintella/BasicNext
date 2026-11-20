@@ -36,3 +36,5 @@ native	Shapes.DateDays	bn_abi_shapes_date_days	static	i32	i32
 native	Shapes.MakeTime	bn_abi_shapes_make_time	static	i32	i32
 native	Shapes.TimeSeconds	bn_abi_shapes_time_seconds	static	i32	i32
 native	Shapes.SumAny	bn_abi_shapes_sum_any	static	vector	f64
+native	Shapes.Narrow8	bn_abi_shapes_narrow8	static	i64	i64
+native	Shapes.Narrow32	bn_abi_shapes_narrow32	static	i64	i64

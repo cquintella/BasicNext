@@ -44,57 +44,39 @@ pub(crate) enum Packed {
     String(Vec<*const c_char>),
 }
 
-fn call_span() -> bn_source::Span {
-    let position = bn_source::Position {
-        source_id: bn_source::SourceId::UNKNOWN,
-        revision: bn_source::Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    bn_source::Span {
-        start: position,
-        end: position,
-    }
-}
-
 fn library_call() -> &'static str {
     bn_catalog::text("modules", "op.library_call")
 }
 
-fn mismatch(expected: &str) -> Diagnostic {
+fn mismatch(expected: &str, span: Span) -> Diagnostic {
     crate::type_mismatch(
         expected,
         bn_catalog::text("modules", "msg.vector_element"),
         library_call(),
-        call_span(),
+        span,
     )
 }
 
-fn overflow() -> Diagnostic {
-    crate::runtime_error(
-        bn_diag::DiagId::NUMERIC_OVERFLOW,
-        library_call(),
-        call_span(),
-    )
+fn overflow(span: Span) -> Diagnostic {
+    crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span)
 }
 
-fn integers<T: TryFrom<i128>>(items: &[Value]) -> Result<Vec<T>, Diagnostic> {
+fn integers<T: TryFrom<i128>>(items: &[Value], span: Span) -> Result<Vec<T>, Diagnostic> {
     items
         .iter()
         .map(|item| match item {
-            Value::Integer(number, _) => T::try_from(*number).map_err(|_| overflow()),
-            _ => Err(mismatch("integer")),
+            Value::Integer(number, _) => T::try_from(*number).map_err(|_| overflow(span)),
+            _ => Err(mismatch("integer", span)),
         })
         .collect()
 }
 
-fn floats(items: &[Value]) -> Result<Vec<f64>, Diagnostic> {
+fn floats(items: &[Value], span: Span) -> Result<Vec<f64>, Diagnostic> {
     items
         .iter()
         .map(|item| match item {
             Value::Float(number, _) => Ok(*number),
-            _ => Err(mismatch("float")),
+            _ => Err(mismatch("float", span)),
         })
         .collect()
 }
@@ -144,30 +126,31 @@ impl Layout {
         self,
         items: &[Value],
         held: &mut Vec<*mut c_char>,
+        span: Span,
     ) -> Result<Packed, Diagnostic> {
         Ok(match self {
             Self::Number(NumericElement::Integer(kind)) => match kind {
-                IntegerType::Byte => Packed::Byte(integers(items)?),
-                IntegerType::Int8 => Packed::Int8(integers(items)?),
-                IntegerType::Int16 => Packed::Int16(integers(items)?),
-                IntegerType::Int32 => Packed::Int32(integers(items)?),
-                IntegerType::Int64 => Packed::Int64(integers(items)?),
-                IntegerType::UInt16 => Packed::UInt16(integers(items)?),
-                IntegerType::UInt32 => Packed::UInt32(integers(items)?),
-                IntegerType::UInt64 => Packed::UInt64(integers(items)?),
+                IntegerType::Byte => Packed::Byte(integers(items, span)?),
+                IntegerType::Int8 => Packed::Int8(integers(items, span)?),
+                IntegerType::Int16 => Packed::Int16(integers(items, span)?),
+                IntegerType::Int32 => Packed::Int32(integers(items, span)?),
+                IntegerType::Int64 => Packed::Int64(integers(items, span)?),
+                IntegerType::UInt16 => Packed::UInt16(integers(items, span)?),
+                IntegerType::UInt32 => Packed::UInt32(integers(items, span)?),
+                IntegerType::UInt64 => Packed::UInt64(integers(items, span)?),
             },
             Self::Number(NumericElement::Float(FloatType::Float64)) => {
-                Packed::Float64(floats(items)?)
+                Packed::Float64(floats(items, span)?)
             }
             Self::Number(NumericElement::Float(FloatType::Float32)) => {
-                Packed::Float32(floats(items)?.into_iter().map(narrow_float).collect())
+                Packed::Float32(floats(items, span)?.into_iter().map(narrow_float).collect())
             }
             Self::Boolean => Packed::Boolean(
                 items
                     .iter()
                     .map(|item| match item {
                         Value::Boolean(flag) => Ok(u8::from(*flag)),
-                        _ => Err(mismatch("BOOLEAN")),
+                        _ => Err(mismatch("BOOLEAN", span)),
                     })
                     .collect::<Result<_, _>>()?,
             ),
@@ -175,14 +158,14 @@ impl Layout {
                 let mut pointers = Vec::with_capacity(items.len());
                 for item in items {
                     let Value::String(text) = item else {
-                        return Err(mismatch("STRING"));
+                        return Err(mismatch("STRING", span));
                     };
                     let pointer = c_string_from_bytes(text.as_bytes());
                     if pointer.is_null() {
                         return Err(crate::runtime_error(
                             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
                             bn_catalog::text("string", "msg.string_size_fits_address_space"),
-                            call_span(),
+                            span,
                         ));
                     }
                     held.push(pointer);
@@ -262,9 +245,13 @@ impl Packed {
 
     /// The argument naming this buffer: null when empty, so a library never
     /// gets a dangling pointer. The buffer stays put while `self` lives.
-    pub(crate) fn argument(&self, layout: Layout) -> Result<VectorArgument, Diagnostic> {
+    pub(crate) fn argument(
+        &self,
+        layout: Layout,
+        span: Span,
+    ) -> Result<VectorArgument, Diagnostic> {
         let (pointer, length) = self.parts();
-        let length = i32::try_from(length).map_err(|_| overflow())?;
+        let length = i32::try_from(length).map_err(|_| overflow(span))?;
         Ok(VectorArgument {
             pointer: if length == 0 {
                 std::ptr::null()
@@ -302,7 +289,7 @@ pub(crate) fn read_regions(
             continue;
         };
         let Value::Pointer { handle, .. } = argument else {
-            return Err(mismatch(element));
+            return Err(mismatch(element, span));
         };
         let handle = *handle;
         let length = memory.len(handle, span)?;
@@ -342,6 +329,21 @@ mod tests {
     use super::*;
     use bn_types::Type;
 
+    /// These unit tests pack outside any program, so no call site exists.
+    fn test_span() -> Span {
+        let position = bn_source::Position {
+            source_id: bn_source::SourceId::UNKNOWN,
+            revision: bn_source::Revision::UNKNOWN,
+            offset: 0,
+            line: 1,
+            column: 1,
+        };
+        Span {
+            start: position,
+            end: position,
+        }
+    }
+
     #[test]
     fn element_codes_match_the_compiled_program() {
         let int32 = Layout::of("INTEGER").expect("INTEGER");
@@ -370,15 +372,15 @@ mod tests {
         assert!(
             Layout::of("BYTE")
                 .expect("BYTE")
-                .pack(&items, &mut held)
+                .pack(&items, &mut held, test_span())
                 .is_err()
         );
         let packed = Layout::of("INT16")
             .expect("INT16")
-            .pack(&items, &mut held)
+            .pack(&items, &mut held, test_span())
             .expect("pack");
         let argument = packed
-            .argument(Layout::of("INT16").expect("INT16"))
+            .argument(Layout::of("INT16").expect("INT16"), test_span())
             .expect("argument");
         assert_eq!(argument.length, 1);
         assert!(!argument.pointer.is_null());
@@ -388,8 +390,8 @@ mod tests {
     fn an_empty_vector_passes_a_null_pointer() {
         let mut held = Vec::new();
         let layout = Layout::of("FLOAT").expect("FLOAT");
-        let packed = layout.pack(&[], &mut held).expect("pack");
-        let argument = packed.argument(layout).expect("argument");
+        let packed = layout.pack(&[], &mut held, test_span()).expect("pack");
+        let argument = packed.argument(layout, test_span()).expect("argument");
         assert!(argument.pointer.is_null());
         assert_eq!(argument.length, 0);
     }

@@ -125,8 +125,10 @@ pub(crate) fn lower_value_emission(
         } => {
             block_state.constants.remove(destination);
             let object_bytes = class_instance_bytes(module, type_name);
+            let mut site = crate::native_args::CallSite { block_id, state };
             emit_allocate(
                 text,
+                &mut site,
                 module,
                 *destination,
                 arguments,

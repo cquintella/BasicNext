@@ -41,7 +41,8 @@ pub(crate) fn lower_call_instruction(
         if is_constructor {
             return Ok(());
         }
-        native_call::lower_native_call(text, *destination, binding, arguments, analysis);
+        let mut site = native_args::CallSite { block_id, state };
+        native_call::lower_native_call(text, &mut site, *destination, binding, arguments, analysis);
         return Ok(());
     }
     match analysis

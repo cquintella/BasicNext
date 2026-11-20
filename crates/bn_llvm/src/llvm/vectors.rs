@@ -136,6 +136,7 @@ pub(crate) fn emit_vector_length(
 
 pub(crate) fn emit_allocate(
     text: &mut crate::ir::LlvmModule,
+    site: &mut crate::native_args::CallSite<'_>,
     module: &Module,
     destination: ValueId,
     arguments: &[ValueId],
@@ -167,7 +168,7 @@ pub(crate) fn emit_allocate(
         && let Some(bn_ir::binding::MemberBinding::Native(binding)) =
             table.member(&bn_ir::names::constructor_name(name))
     {
-        native_call::lower_native_call(text, destination, binding, arguments, analysis);
+        native_call::lower_native_call(text, site, destination, binding, arguments, analysis);
         return;
     }
     if let Type::Pointer { element, .. } = ty {

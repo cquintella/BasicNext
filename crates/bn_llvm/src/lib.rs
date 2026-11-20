@@ -135,6 +135,25 @@ struct EmissionState {
 }
 
 impl EmissionState {
+    /// The state at the start of a function, for unit tests of one emitter.
+    #[cfg(test)]
+    fn for_tests() -> Self {
+        Self {
+            print_count: 0,
+            input_cleanup_count: 0,
+            continuation_count: 0,
+            control_flow: control_flow::EmittedControlFlow::default(),
+            md_temp: 0,
+            needs_numeric_overflow_trap: false,
+            needs_bn_rt_trap: false,
+            span: traps::unknown_span(),
+            is_start: false,
+            synchronize_prints: false,
+            return_llvm: crate::ir::LlvmType::Void,
+            next_synthetic_value: 0,
+        }
+    }
+
     /// A value id that names no instruction of the function being lowered.
     fn fresh_value(&mut self) -> ValueId {
         let id = ValueId(self.next_synthetic_value);
