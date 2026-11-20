@@ -48,10 +48,13 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
     })
 }
 
-/// The name a stop names `member` of `library` by: `BNMath.ABS`.
+/// The name a stop names `member` of `library` by: `BNMath.ABS`. A typed
+/// member (`ABS_INT64`) is named by the public member it serves, as the
+/// program wrote it.
 #[must_use]
 pub fn member_name(library: &str, member: &str) -> String {
-    format!("{library}.{member}")
+    let public = bn_types::typed_member_public_name(member).unwrap_or(member);
+    format!("{library}.{public}")
 }
 
 /// Whether a descriptor may declare `id` as a stop: a host can fill its facts.
@@ -121,6 +124,12 @@ mod tests {
             );
             assert!(is_declarable(id));
         }
+    }
+
+    #[test]
+    fn a_typed_member_is_named_by_its_public_form() {
+        assert_eq!(member_name("BNMath", "ABS_INT64"), "BNMath.ABS");
+        assert_eq!(member_name("BNMath", "Dot"), "BNMath.Dot");
     }
 
     #[test]

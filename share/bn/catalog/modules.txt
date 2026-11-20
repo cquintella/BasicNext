@@ -37,6 +37,7 @@ binding.error.missing_version = the first record must be `binding<TAB>{version}`
 binding.error.unsupported_version = descriptor format version `{found}` is not {version}
 binding.error.unknown_record = `{record}` is not a descriptor record
 binding.error.field_count = record `{record}` needs {expected} fields, found {found}
+binding.error.typed_member_without_public = typed member `{member}` serves `{public}`, which the module does not declare
 binding.error.unknown_word = `{word}` is not a {category}
 binding.error.invalid_name = `{name}` is not a valid {category}
 binding.error.duplicate_member = member `{name}` has more than one record

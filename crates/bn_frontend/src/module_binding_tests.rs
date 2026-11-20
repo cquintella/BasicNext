@@ -5,7 +5,7 @@
 
 //! The descriptor loader against entries that are not plain files.
 
-use super::{bounded_text, not_a_file, read_descriptor};
+use super::{bounded_text, check_typed_members, not_a_file, read_descriptor};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -56,4 +56,31 @@ fn reading_a_fifo_answers_at_once() {
         .expect("the read answered");
     assert_eq!(answer, Err(not_a_file()));
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+fn typed_table() -> bn_ir::binding::BindingTable {
+    bn_ir::binding::BindingTable::parse(
+        "binding\t1\narchive\tbn_math\nnative\tABS_INT64\tbn_math_abs_int64\tstatic\ti64\ti64\n",
+    )
+    .expect("descriptor")
+}
+
+/// A typed member serves a public member the module declares.
+#[test]
+fn a_typed_member_with_its_public_form_is_accepted() {
+    assert_eq!(
+        check_typed_members(&typed_table(), |name| name == "ABS"),
+        Ok(())
+    );
+}
+
+/// A typed member whose public form the module does not declare is refused,
+/// naming both.
+#[test]
+fn a_typed_member_without_its_public_form_is_refused() {
+    let detail = check_typed_members(&typed_table(), |_| false).expect_err("refused");
+    assert!(
+        detail.contains("ABS_INT64") && detail.contains("`ABS`"),
+        "{detail}"
+    );
 }

@@ -19,6 +19,14 @@ use bn_ir::binding::{BindingError, BindingErrorReason, BindingTable, MAX_BINDING
 /// The extension of a descriptor, beside the module's `.bn`.
 const BINDING_EXTENSION: &str = "binding";
 
+/// Between a class and its member in a descriptor name (`Socket.Send`).
+const MEMBER_SEPARATOR: char = '.';
+
+/// The descriptor path beside `module`.
+pub(crate) fn descriptor_path(module: &Path) -> PathBuf {
+    module.with_extension(BINDING_EXTENSION)
+}
+
 /// A descriptor that exists but cannot be used: its path and why.
 #[derive(Debug)]
 pub(crate) struct DescriptorFailure {
@@ -35,7 +43,7 @@ pub(crate) struct DescriptorFailure {
 pub(crate) fn read_descriptor(
     module: &Path,
 ) -> Result<Option<Arc<BindingTable>>, DescriptorFailure> {
-    let path = module.with_extension(BINDING_EXTENSION);
+    let path = descriptor_path(module);
     let failure = |detail: String| DescriptorFailure {
         path: path.clone(),
         detail,
@@ -114,3 +122,37 @@ fn bounded_text(path: &Path) -> Result<String, String> {
 #[cfg(all(test, unix))]
 #[path = "module_binding_tests.rs"]
 mod tests;
+
+/// A typed member (`ABS_INT64`) serves the public member it is named after;
+/// the module must declare that public form (`ABS`), so a stop can name the
+/// member as the program wrote it.
+///
+/// # Errors
+///
+/// The detail naming the first typed member whose public form `declares`
+/// rejects.
+pub(crate) fn check_typed_members(
+    table: &BindingTable,
+    declares: impl Fn(&str) -> bool,
+) -> Result<(), String> {
+    for member in table.members.keys() {
+        let (class, name) = member
+            .split_once(MEMBER_SEPARATOR)
+            .map_or((None, member.as_str()), |(class, name)| (Some(class), name));
+        let Some(public) = bn_types::typed_member_public_name(name) else {
+            continue;
+        };
+        let public = class.map_or_else(
+            || public.to_owned(),
+            |class| format!("{class}{MEMBER_SEPARATOR}{public}"),
+        );
+        if !declares(&public) {
+            return Err(bn_catalog::fill(
+                "modules",
+                "binding.error.typed_member_without_public",
+                &[("member", member), ("public", &public)],
+            ));
+        }
+    }
+    Ok(())
+}

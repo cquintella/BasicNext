@@ -221,3 +221,47 @@ mod spelling_tests {
         assert_eq!(integer_type_name(IntegerType::UInt64), "UINT64");
     }
 }
+
+/// The canonical numeric type words a typed library member ends with
+/// (`ABS_INT64`): one word per numeric type, no alias (`INTEGER`, `FLOAT`).
+const TYPED_MEMBER_WORDS: [&str; 10] = [
+    "BYTE", "INT8", "INT16", "INT32", "INT64", "UINT16", "UINT32", "UINT64", "FLOAT32", "FLOAT64",
+];
+
+/// The separator between a typed member's public name and its type word.
+const TYPED_MEMBER_SEPARATOR: char = '_';
+
+/// The public member a typed library member serves (`ABS_INT64` → `ABS`):
+/// a typed member is `<Public>_<TYPE>`, `TYPE` a canonical numeric type
+/// word. `None` for any other name.
+#[must_use]
+pub fn typed_member_public_name(name: &str) -> Option<&str> {
+    let (public, word) = name.rsplit_once(TYPED_MEMBER_SEPARATOR)?;
+    (!public.is_empty() && TYPED_MEMBER_WORDS.contains(&word)).then_some(public)
+}
+
+#[cfg(test)]
+mod typed_member_tests {
+    use super::typed_member_public_name;
+
+    #[test]
+    fn a_typed_member_names_its_public_form() {
+        assert_eq!(typed_member_public_name("ABS_INT64"), Some("ABS"));
+        assert_eq!(typed_member_public_name("MIN_FLOAT32"), Some("MIN"));
+        assert_eq!(typed_member_public_name("Dot_BYTE"), Some("Dot"));
+    }
+
+    #[test]
+    fn any_other_name_is_not_typed() {
+        for name in [
+            "ABS",
+            "ABS_INTEGER",
+            "ABS_FLOAT",
+            "_INT64",
+            "ABS_STRING",
+            "StudentTPvalue",
+        ] {
+            assert_eq!(typed_member_public_name(name), None, "{name}");
+        }
+    }
+}

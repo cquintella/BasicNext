@@ -13,6 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 bn_catalog = { path = "../bn_catalog" }
 bn_source = { path = "../bn_source" }
+bn_types = { path = "../bn_types" }
 
 [lints]
 workspace = true
