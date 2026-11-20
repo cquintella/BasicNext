@@ -241,3 +241,28 @@ pub(crate) fn extract_bytes_parts(
     );
     (O::reg(ptr_reg), O::reg(len_reg))
 }
+
+/// Assigns the `double` a native call returns (`call`) to `v{dest}`. A
+/// `FLOAT32` destination takes it as `float`: a member declared `FLOAT32`
+/// returns a value of that type, which the conversion keeps exactly.
+pub(crate) fn assign_float_result(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    call: I,
+    destination: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) {
+    if matches!(
+        analysis.values.get(&destination),
+        Some(Type::Float(bn_types::FloatType::Float32))
+    ) {
+        let result = format!("nbflt{dest}");
+        text.assign(&result, call);
+        text.assign(
+            format!("v{dest}"),
+            I::cast(CastOp::FPTrunc, T::Double, O::reg(result), T::Float),
+        );
+    } else {
+        text.assign(format!("v{dest}"), call);
+    }
+}

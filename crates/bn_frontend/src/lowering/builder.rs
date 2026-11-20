@@ -20,6 +20,8 @@ pub(crate) mod ownership;
 mod places;
 #[path = "builder/statements.rs"]
 mod statements;
+#[path = "builder/typed_call.rs"]
+mod typed_call;
 
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
@@ -380,6 +382,9 @@ impl<'a> Builder<'a> {
                 .map(|argument| self.expression(argument))
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok((self.function_constant(name, callee.span), values));
+        }
+        if let Some(typed) = self.model.typed_calls.get(&callee.span).cloned() {
+            return self.typed_call_operands(&typed, arguments, callee.span);
         }
         if let ExpressionKind::Member { object, name } = &callee.kind {
             if matches!(object.kind, ExpressionKind::Super) {

@@ -17,8 +17,8 @@ use crate::ir::{
 use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
-    CallSite, assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
-    extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
+    CallSite, assign_float_result, assign_integer_result, extract_address_ptr, extract_bytes_parts,
+    extract_cidr_parts, extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
 };
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
 
@@ -461,10 +461,8 @@ pub(crate) fn lower_native_call(
                 assign_integer_result(text, site, dest, call, T::I64, destination, analysis);
             }
             AbiType::Float64 => {
-                text.assign(
-                    format!("v{dest}"),
-                    I::call(T::Double, &binding.symbol, call_args),
-                );
+                let call = I::call(T::Double, &binding.symbol, call_args);
+                assign_float_result(text, dest, call, destination, analysis);
             }
             AbiType::Boolean => {
                 let rc_reg = format!("nbrc{dest}");

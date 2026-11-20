@@ -18,7 +18,7 @@ use crate::ir::{
     CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
     LlvmType as T,
 };
-use crate::native_args::{CallSite, assign_integer_result};
+use crate::native_args::{CallSite, assign_float_result, assign_integer_result};
 
 /// Records the failure of a `stop` call (`bn_rt::library_stop_abi`).
 const LIBRARY_STOP: &str = "bn_rt_library_stop";
@@ -139,6 +139,7 @@ pub(crate) fn lower_stop_call(
                 I::icmp(ICmpCond::Ne, T::I32, O::reg(flag), O::int(0)),
             );
         }
+        AbiType::Float64 => assign_float_result(text, dest, load, destination, analysis),
         AbiType::Handle => {
             let handle = format!("nbh{dest}");
             text.assign(&handle, load);

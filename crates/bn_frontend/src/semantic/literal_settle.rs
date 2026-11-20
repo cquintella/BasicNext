@@ -130,7 +130,7 @@ impl Analyzer {
         Ok((left_type, right_type))
     }
 
-    fn recorded_type(&self, span: Span) -> Option<Type> {
+    pub(crate) fn recorded_type(&self, span: Span) -> Option<Type> {
         self.resolved(span).map(|expression| expression.ty.clone())
     }
 }

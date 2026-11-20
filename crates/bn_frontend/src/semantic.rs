@@ -131,6 +131,20 @@ pub struct SemanticModel {
     /// `STRUCT` fields a destructuring `LET` reads. The read has no member
     /// expression of its own, so the unused-field check consults this list.
     pub destructured_fields: Vec<MemberTarget>,
+    /// The typed library member that serves a polymorphic call, by the
+    /// span of its callee (`Math.ABS` of an `INT64` → `ABS_INT64`).
+    pub typed_calls: HashMap<Span, TypedCall>,
+}
+
+/// A call to a polymorphic library form, served by a typed member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TypedCall {
+    /// The module that declares the member.
+    pub module: ModuleId,
+    /// The typed member (`MIN_INT64`, `MAX_FLOAT32_VECTOR`).
+    pub member: String,
+    /// The type each scalar operand converts to; `None` for the vector form.
+    pub operand: Option<Type>,
 }
 
 #[derive(Clone, Debug)]
@@ -347,6 +361,10 @@ struct Analyzer {
     type_alias_uses: std::cell::RefCell<HashSet<String>>,
     globals: HashMap<String, Symbol>,
     members: HashMap<String, HashMap<String, Member>>,
+    /// The typed members (`ABS_INT64`) each library module's descriptor
+    /// serves.
+    typed_members: HashMap<ModuleId, HashMap<String, usize>>,
+    typed_calls: HashMap<Span, TypedCall>,
     module_exports: HashMap<ModuleId, HashMap<String, Type>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
@@ -513,6 +531,7 @@ fn analyze_modules_with_warnings_mode(
             module_constants.clone(),
             standard_modules,
             library_capabilities(graph),
+            typed_members(graph),
             module.id == graph.root,
             module.binding.is_some(),
             module.binding.is_some(),
@@ -615,4 +634,29 @@ fn default_span() -> Span {
             column: 1,
         },
     }
+}
+
+/// The typed members (`ABS_INT64`) each library module's descriptor serves,
+/// with their parameter counts, by module: the forms a polymorphic call may
+/// be served by.
+fn typed_members(graph: &ModuleGraph) -> HashMap<ModuleId, HashMap<String, usize>> {
+    graph
+        .modules
+        .iter()
+        .filter_map(|loaded| {
+            let table = loaded.binding.as_ref()?;
+            let members = table
+                .members
+                .iter()
+                .filter(|(name, _)| bn_types::typed_member_public_name(name).is_some())
+                .filter_map(|(name, binding)| match binding {
+                    bn_ir::binding::MemberBinding::Native(native) => {
+                        Some((name.clone(), native.parameters.len()))
+                    }
+                    bn_ir::binding::MemberBinding::Body => None,
+                })
+                .collect::<HashMap<_, _>>();
+            (!members.is_empty()).then_some((loaded.id, members))
+        })
+        .collect()
 }

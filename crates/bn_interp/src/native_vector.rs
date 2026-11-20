@@ -271,7 +271,9 @@ pub(crate) struct Region {
 }
 
 /// The arguments with each writable region replaced by the vector of its
-/// current elements, and the regions to write back, in parameter order.
+/// current elements, and the regions to write back, in parameter order. A
+/// region passed where the member takes a vector (math.md: "a vector or
+/// region") is read the same way and not written back.
 ///
 /// # Errors
 ///
@@ -285,8 +287,10 @@ pub(crate) fn read_regions(
     let mut prepared = arguments.to_vec();
     let mut regions = Vec::new();
     for (word, argument) in words.iter().zip(prepared.iter_mut()) {
-        let Word::Region(element) = word else {
-            continue;
+        let (element, writable) = match word {
+            Word::Region(element) => (element, true),
+            Word::Vector(element) if matches!(argument, Value::Pointer { .. }) => (element, false),
+            _ => continue,
         };
         let Value::Pointer { handle, .. } = argument else {
             return Err(mismatch(element, span));
@@ -298,7 +302,9 @@ pub(crate) fn read_regions(
             items.push(memory.get(handle, index, span)?.clone());
         }
         *argument = Value::Vector(std::sync::Arc::new(items));
-        regions.push(Region { handle });
+        if writable {
+            regions.push(Region { handle });
+        }
     }
     Ok((prepared, regions))
 }

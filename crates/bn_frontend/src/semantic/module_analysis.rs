@@ -21,6 +21,7 @@ pub(crate) fn analyze_with_modules(
         module_constants,
         standard_modules,
         HashMap::new(),
+        HashMap::new(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -49,6 +50,7 @@ pub(crate) fn analyze_with_modules_collecting(
         module_constants,
         standard_modules,
         HashMap::new(),
+        HashMap::new(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -66,6 +68,7 @@ pub(crate) fn analyze_with_modules_mode(
     module_constants: HashMap<(ModuleId, String), ConstantValue>,
     standard_modules: HashSet<ModuleId>,
     library_capabilities: HashMap<String, Vec<String>>,
+    typed_members: HashMap<ModuleId, HashMap<String, usize>>,
     executable_module: bool,
     allow_variable_vectors: bool,
     is_standard_module: bool,
@@ -77,6 +80,8 @@ pub(crate) fn analyze_with_modules_mode(
         module_exports,
         module_imports,
         export_selectors,
+        typed_members,
+        typed_calls: HashMap::new(),
         current_class: None,
         declaration_kinds: HashMap::new(),
         constructors: HashMap::new(),
@@ -152,6 +157,7 @@ pub(crate) fn analyze_with_modules_mode(
         },
         host_aliases: analyzer.host_aliases,
         destructured_fields: analyzer.destructured_fields,
+        typed_calls: analyzer.typed_calls,
     };
     let mut warnings = analyzer.warnings;
     if collect_warnings {

@@ -435,37 +435,11 @@ impl Analyzer {
             return Ok(Type::String);
         }
         let callee_type = self.expression(callee, locals)?;
-        if let ExpressionKind::Member { name, .. } = &callee.kind {
-            if name == "ABS" && arguments.len() == 1 {
-                let ty = default_literal_type(self.expression(&arguments[0], locals)?);
-                if is_numeric(&ty) {
-                    return Ok(ty);
-                }
-            } else if name == "SIGN" && arguments.len() == 1 {
-                let ty = default_literal_type(self.expression(&arguments[0], locals)?);
-                if is_numeric(&ty) {
-                    return Ok(ty);
-                }
-            } else if matches!(name.as_str(), "MIN" | "MAX") && arguments.len() == 1 {
-                let ty = self.expression(&arguments[0], locals)?;
-                if matches!(ty, Type::Vector { ref element, .. } if is_numeric(element))
-                    || matches!(ty, Type::Pointer { ref element, .. } if is_numeric(element))
-                {
-                    return Ok(match ty {
-                        Type::Vector { element, .. } | Type::Pointer { element, .. } => *element,
-                        _ => unreachable!(),
-                    });
-                }
-            } else if matches!(name.as_str(), "MIN" | "MAX") && arguments.len() == 2 {
-                let ty0 = default_literal_type(self.expression(&arguments[0], locals)?);
-                let ty1 = default_literal_type(self.expression(&arguments[1], locals)?);
-                if is_numeric(&ty0) && is_numeric(&ty1) {
-                    if is_float(&ty0) || is_float(&ty1) {
-                        return Ok(Type::Float(FloatType::Float64));
-                    }
-                    return Ok(ty0);
-                }
-            }
+        if let ExpressionKind::Member { object, name } = &callee.kind
+            && let Some(Type::Module(module)) = self.recorded_type(object.span)
+            && let Some(result) = self.typed_call(module, name, arguments, locals, callee.span)?
+        {
+            return Ok(result);
         }
 
         let dispatch_receiver = |class: &str| match &callee.kind {
@@ -666,5 +640,112 @@ impl Analyzer {
         self.expression_index
             .get(&span)
             .and_then(|&index| self.expressions.get_mut(index))
+    }
+}
+
+impl Analyzer {
+    /// A call to a polymorphic form of a library module (`Math.ABS(x)`,
+    /// `Math.MIN(a, b)`, `Math.MIN(values)`), served by the typed member its
+    /// descriptor declares for the argument types (`ABS_INT64`,
+    /// `MIN_INT64`, `MIN_INT64_VECTOR`). Returns the result type and records
+    /// the member for lowering; `None` when no typed member serves the call,
+    /// which the module's own signature then checks.
+    fn typed_call(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Option<Type>, Diagnostic> {
+        if !self.typed_members.get(&module).is_some_and(|members| {
+            members
+                .keys()
+                .any(|member| bn_types::typed_member_public_name(member) == Some(name))
+        }) {
+            return Ok(None);
+        }
+        let (operand, vector) = match arguments {
+            [value] => match self.expression(value, locals)? {
+                Type::Vector { element, .. } | Type::Pointer { element, .. }
+                    if is_numeric(&element) =>
+                {
+                    (*element, true)
+                }
+                ty if is_numeric(&ty)
+                    || matches!(ty, Type::IntegerLiteral(_) | Type::FloatLiteral) =>
+                {
+                    (
+                        default_literal_type(self.settle_integer_constant(value, name)?),
+                        false,
+                    )
+                }
+                _ => return Ok(None),
+            },
+            [left, right] => {
+                let left_type = self.expression(left, locals)?;
+                let right_type = self.expression(right, locals)?;
+                let numeric = |ty: &Type| {
+                    is_numeric(ty) || matches!(ty, Type::IntegerLiteral(_) | Type::FloatLiteral)
+                };
+                if !numeric(&left_type) || !numeric(&right_type) {
+                    return Ok(None);
+                }
+                let promoted = match (&left_type, &right_type) {
+                    (Type::IntegerLiteral(_), Type::IntegerLiteral(_)) => {
+                        let left_type = self.settle_integer_constant(left, name)?;
+                        let right_type = self.settle_integer_constant(right, name)?;
+                        numeric_result(&left_type, &right_type)
+                    }
+                    _ => numeric_result(&left_type, &right_type).map(default_literal_type),
+                };
+                let Some(promoted) = promoted else {
+                    return Err(type_mismatch(
+                        display(&left_type),
+                        display(&right_type),
+                        name,
+                        span,
+                    ));
+                };
+                (promoted, false)
+            }
+            _ => return Ok(None),
+        };
+        let Some(word) = typed_member_word(&operand) else {
+            return Ok(None);
+        };
+        let member = if vector {
+            format!("{name}_{word}_VECTOR")
+        } else {
+            format!("{name}_{word}")
+        };
+        let served = self
+            .typed_members
+            .get(&module)
+            .and_then(|members| members.get(&member))
+            .is_some_and(|parameters| *parameters == arguments.len());
+        if !served {
+            return Ok(None);
+        }
+        self.typed_calls.insert(
+            span,
+            TypedCall {
+                module,
+                member,
+                operand: (!vector).then(|| operand.clone()),
+            },
+        );
+        Ok(Some(operand))
+    }
+}
+
+/// The type word a typed member names a numeric type by (`INT64`): the
+/// canonical spelling, never an alias.
+fn typed_member_word(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Integer(kind) => Some(bn_types::integer_type_name(*kind)),
+        Type::Float(FloatType::Float32) => Some("FLOAT32"),
+        Type::Float(FloatType::Float64) => Some("FLOAT64"),
+        _ => None,
     }
 }

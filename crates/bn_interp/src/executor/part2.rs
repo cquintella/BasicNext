@@ -492,12 +492,33 @@ impl Executor<'_, '_> {
             Instruction::Vector {
                 destination,
                 values: elements,
+                ty,
                 span,
-                ..
             } => {
+                // Each element takes the vector's element type (`[4, 6000000000]`
+                // of an `INT64[2]` holds two `INT64`), as `bnc` stores it.
+                let element_type = match ty {
+                    Type::Vector { element, .. }
+                        if matches!(element.as_ref(), Type::Integer(_) | Type::Float(_)) =>
+                    {
+                        Some(element.as_ref())
+                    }
+                    _ => None,
+                };
                 let vector = elements
                     .iter()
-                    .map(|element| value(values, *element, *span).cloned())
+                    .map(|element| {
+                        let item = value(values, *element, *span)?.clone();
+                        match element_type {
+                            // A row of a multidimensional literal stays as built.
+                            Some(element_type)
+                                if matches!(item, Value::Integer(..) | Value::Float(..)) =>
+                            {
+                                self.coerce_to(item, element_type, *span)
+                            }
+                            _ => Ok(item),
+                        }
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 set(values, *destination, Value::vector(vector));
             }
