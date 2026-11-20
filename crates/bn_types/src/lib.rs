@@ -231,11 +231,17 @@ const TYPED_MEMBER_WORDS: [&str; 10] = [
 /// The separator between a typed member's public name and its type word.
 const TYPED_MEMBER_SEPARATOR: char = '_';
 
+/// The last word of a typed member that takes one numeric vector
+/// (`MIN_INT64_VECTOR`).
+const TYPED_VECTOR_SUFFIX: &str = "_VECTOR";
+
 /// The public member a typed library member serves (`ABS_INT64` → `ABS`):
 /// a typed member is `<Public>_<TYPE>`, `TYPE` a canonical numeric type
-/// word. `None` for any other name.
+/// word, or `<Public>_<TYPE>_VECTOR` for its one-vector form. `None` for any
+/// other name.
 #[must_use]
 pub fn typed_member_public_name(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(TYPED_VECTOR_SUFFIX).unwrap_or(name);
     let (public, word) = name.rsplit_once(TYPED_MEMBER_SEPARATOR)?;
     (!public.is_empty() && TYPED_MEMBER_WORDS.contains(&word)).then_some(public)
 }
@@ -249,6 +255,8 @@ mod typed_member_tests {
         assert_eq!(typed_member_public_name("ABS_INT64"), Some("ABS"));
         assert_eq!(typed_member_public_name("MIN_FLOAT32"), Some("MIN"));
         assert_eq!(typed_member_public_name("Dot_BYTE"), Some("Dot"));
+        assert_eq!(typed_member_public_name("MIN_INT64_VECTOR"), Some("MIN"));
+        assert_eq!(typed_member_public_name("MAX_FLOAT32_VECTOR"), Some("MAX"));
     }
 
     #[test]
@@ -260,6 +268,8 @@ mod typed_member_tests {
             "_INT64",
             "ABS_STRING",
             "StudentTPvalue",
+            "MIN_VECTOR",
+            "MIN_STRING_VECTOR",
         ] {
             assert_eq!(typed_member_public_name(name), None, "{name}");
         }
