@@ -65,5 +65,6 @@ binding.category.diagnostic = run-time diagnostic
 library_stop.operation = evaluating {member}
 library_stop.empty_input = the input of {member}
 library_stop.lengths_differ = the vectors passed to {member} differ in length
+library_stop.civil_range = {member} needs a timestamp in the years 0001 through 9999
 library_stop.undeclared = {member} stopped with {reported}, which its binding does not declare
 library_stop.unnamed = {member} signalled a stop without naming a run-time error

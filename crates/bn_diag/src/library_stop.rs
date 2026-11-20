@@ -44,6 +44,14 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
                 &[("member", &member)],
             ),
         )],
+        DiagId::FORMAT_OUT_OF_RANGE => vec![(
+            "message",
+            bn_catalog::fill(
+                "modules",
+                "library_stop.civil_range",
+                &[("member", &member)],
+            ),
+        )],
         _ => return None,
     })
 }
@@ -91,6 +99,7 @@ mod tests {
             DiagId::NUMERIC_OVERFLOW,
             DiagId::INDEX_OUT_OF_BOUNDS,
             DiagId::VECTOR_LENGTH_MISMATCH,
+            DiagId::FORMAT_OUT_OF_RANGE,
         ] {
             let facts = facts(id, "BNMath.Dot").expect("declarable");
             let args = facts

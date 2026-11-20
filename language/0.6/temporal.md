@@ -24,8 +24,8 @@ digits.
 
 | Function | Result |
 | --- | --- |
-| `BNMath.TODATE(timestamp)` | UTC `DATE`. |
-| `BNMath.TOTIME(timestamp)` | UTC `TIME`. |
+| `BNMath.TODATE(timestamp)` | UTC `DATE`. Outside the years 0001 through 9999: `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
+| `BNMath.TOTIME(timestamp)` | UTC `TIME`. Outside the years 0001 through 9999: `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIMESTAMP(date, time)` | UTC `TIMESTAMP`. |
 | `BNMath.TOHOUR(timestamp)` | UTC hour as `INTEGER` from `0` through `23`. |
 | `BNMath.TOWEEKDAY(timestamp)` | UTC ISO weekday as `INTEGER`, Monday `1` through Sunday `7`. |
