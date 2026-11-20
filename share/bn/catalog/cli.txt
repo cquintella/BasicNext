@@ -6,6 +6,7 @@
 
 # Interpreter options (bn_interpret_driver).
 option.format.expects = --format expects text or json
+option.library_path.expects = --library-path expects a directory
 option.format.eval_only = --format is available only with bni eval
 option.session.requires_json = --session requires --format json
 option.session.conflicting_source = bni eval --session cannot be combined with SOURCE or --stdin

@@ -142,10 +142,14 @@ fn binding_carried_nothing_when_the_library_ships_no_descriptor() {
     let directory = program_with_library("binding-absent");
     let module = lowered(&directory.join("main.bn"));
     assert!(module.library_bindings.is_empty());
-    let Callee::Library { binding, .. } = library_callee(&module, ".Response.SetStatus") else {
-        panic!("Response.SetStatus is a library member");
-    };
-    assert_eq!(binding, None);
+    assert!(module.library_modules.is_empty());
+    // A library is known by its descriptor alone (the core names no library):
+    // without one, `BNWeb` is an ordinary module and its member runs its body.
+    let callee = library_callee(&module, ".Response.SetStatus");
+    assert!(
+        matches!(callee, Callee::Function { .. }),
+        "Response.SetStatus is the module's own function: {callee:?}"
+    );
 }
 
 /// `bni check` and `bnc` both stop with `BINDING_INVALID`, naming the

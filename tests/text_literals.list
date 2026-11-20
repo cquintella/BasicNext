@@ -283,6 +283,7 @@ crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
+crates/bn_diag/src/lib.rs	identifier	NESTING_TOO_DEEP
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_NOT_FOUND
@@ -519,12 +520,6 @@ crates/bn_frontend/src/lexer.rs	prose	string literals cannot contain control cha
 crates/bn_frontend/src/lexer.rs	prose	unterminated block comment
 crates/bn_frontend/src/lexer.rs	prose	unterminated string literal
 crates/bn_frontend/src/lexer.rs	prose	valid BN character sequence
-crates/bn_frontend/src/lowering.rs	identifier	BNFfi
-crates/bn_frontend/src/lowering.rs	identifier	BNFfi
-crates/bn_frontend/src/lowering.rs	identifier	BNSqlite
-crates/bn_frontend/src/lowering.rs	identifier	BNSqlite
-crates/bn_frontend/src/lowering.rs	identifier	BNWeb
-crates/bn_frontend/src/lowering.rs	identifier	BNWeb
 crates/bn_frontend/src/lowering.rs	prose	missing semantic model for module
 crates/bn_frontend/src/lowering.rs	prose	module index does not fit
 crates/bn_frontend/src/lowering/builder.rs	prose	SUPER member has no receiver
@@ -1240,7 +1235,6 @@ crates/bn_interp/src/executor.rs	prose	IR destination type
 crates/bn_interp/src/executor.rs	prose	IS requires a type operand
 crates/bn_interp/src/executor.rs	prose	STRING operation
 crates/bn_interp/src/executor.rs	prose	builtin dispatch
-crates/bn_interp/src/executor.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor.rs	prose	floating operation
 crates/bn_interp/src/executor.rs	prose	incompatible value
 crates/bn_interp/src/executor.rs	prose	incompatible value
@@ -1271,6 +1265,7 @@ crates/bn_interp/src/executor/helpers.rs	prose	console operation
 crates/bn_interp/src/executor/helpers.rs	prose	non-console value
 crates/bn_interp/src/executor/helpers.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_interp/src/executor/ownership.rs	prose	field path slot is absent
+crates/bn_interp/src/executor/helpers.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor/part1.rs	prose	Phi cannot execute in the function entry block
 crates/bn_interp/src/executor/part1.rs	prose	Phi has no incoming value for the predecessor block
 crates/bn_interp/src/executor/part1.rs	prose	STATIC initialization of {class} reentered
@@ -1465,14 +1460,6 @@ crates/bn_interpret_driver/src/run.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_interpret_driver/src/run.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_interpret_driver/src/run.rs	prose	executing IR entry point Start
 crates/bn_interpret_driver/src/run.rs	prose	lowering typed BN IR
-crates/bn_ir/src/model.rs	identifier	BNCrypto
-crates/bn_ir/src/model.rs	identifier	BNData
-crates/bn_ir/src/model.rs	identifier	BNDispatch
-crates/bn_ir/src/model.rs	identifier	BNFfi
-crates/bn_ir/src/model.rs	identifier	BNJson
-crates/bn_ir/src/model.rs	identifier	BNMath
-crates/bn_ir/src/model.rs	identifier	BNSqlite
-crates/bn_ir/src/model.rs	identifier	BNWeb
 crates/bn_ir/src/validate.rs	prose	Phi in block {} has invalid incoming predecessor {} and value %{}
 crates/bn_ir/src/validate.rs	prose	Phi incoming edges must match the block predecessors exactly
 crates/bn_ir/src/validate.rs	prose	Phi incoming values must match the Phi result type
@@ -1638,13 +1625,11 @@ crates/bn_llvm/src/llvm/analysis_validate.rs	prose	unknown value type
 crates/bn_llvm/src/llvm/binary.rs	prose	validated binary operator
 crates/bn_llvm/src/llvm/call_emission.rs	identifier	HOST.Random.Random
 crates/bn_llvm/src/llvm/call_emission.rs	identifier	HOST.Random.Seed
-crates/bn_llvm/src/llvm/call_emission.rs	prose	validated BNData DataFrame method
 crates/bn_llvm/src/llvm/call_emission.rs	prose	validated call target
 crates/bn_llvm/src/llvm/casts.rs	prose	pointer length {{}} does not match {expected}
 crates/bn_llvm/src/llvm/casts.rs	prose	validated boolean cast source
 crates/bn_llvm/src/llvm/casts.rs	prose	validated cast shape
 crates/bn_llvm/src/llvm/casts.rs	prose	validated text cast source
-crates/bn_llvm/src/llvm/crypto_calls.rs	prose	unsupported BNCrypto member reached emission: {other}
 crates/bn_llvm/src/llvm/debug_info.rs	prose	Basic Next 
 crates/bn_llvm/src/llvm/emission1.rs	prose	aggregate layout
 crates/bn_llvm/src/llvm/emission1.rs	prose	validated copy type
@@ -1670,10 +1655,6 @@ crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	prose	BYTE buffer
 crates/bn_llvm/src/llvm/functions.rs	prose	TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported
 crates/bn_llvm/src/llvm/general_alternative.rs	prose	a general alternative contains only `Class OR NULL` or `T OR Error`
-crates/bn_llvm/src/llvm/helpers.rs	identifier	BNCrypto
-crates/bn_llvm/src/llvm/helpers.rs	identifier	BNDispatch
-crates/bn_llvm/src/llvm/helpers.rs	identifier	BNMath
-crates/bn_llvm/src/llvm/helpers.rs	identifier	BNWeb
 crates/bn_llvm/src/llvm/helpers.rs	identifier	HOST.
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_OP
@@ -1719,12 +1700,6 @@ crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.TCPStream
 crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPPacket
 crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/llvm/load_emission.rs	prose	binding was released
-crates/bn_llvm/src/llvm/math.rs	prose	the input of BNMath.{method}
-crates/bn_llvm/src/llvm/math.rs	prose	validated binary float BNMath
-crates/bn_llvm/src/llvm/math.rs	prose	validated float BNMath arity
-crates/bn_llvm/src/llvm/math.rs	prose	validated integer BNMath
-crates/bn_llvm/src/llvm/math.rs	prose	validated unary float BNMath
-crates/bn_llvm/src/llvm/math.rs	prose	validated vector BNMath
 crates/bn_llvm/src/llvm/power_shift.rs	prose	integer LLVM type
 crates/bn_llvm/src/llvm/power_shift.rs	prose	shift count must be in 0..{width}
 crates/bn_llvm/src/llvm/power_shift.rs	prose	validated float power type
@@ -1823,9 +1798,6 @@ crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.NumProcs
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.NumProcs
-crates/bn_llvm/src/llvm/runtime_dispatch.rs	prose	validated constructor argument
-crates/bn_llvm/src/llvm/runtime_dispatch.rs	prose	validated timeout type
-crates/bn_llvm/src/llvm/runtime_dispatch.rs	prose	validated worker type
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Address.Parse
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Address.ToString
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Addresses.Count

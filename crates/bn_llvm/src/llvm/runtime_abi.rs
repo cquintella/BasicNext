@@ -307,7 +307,12 @@ mod tests {
         for directory in [source_root.clone(), source_root.join("llvm")] {
             for entry in std::fs::read_dir(directory).expect("read the backend sources") {
                 let path = entry.expect("source entry").path();
-                if path.extension().is_some_and(|extension| extension == "rs") {
+                // A `*_tests.rs` file is a `#[cfg(test)]` module kept beside its
+                // source: test code, as the part after `#[cfg(test)]` is.
+                let test_module = path
+                    .file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().ends_with("_tests"));
+                if path.extension().is_some_and(|extension| extension == "rs") && !test_module {
                     sources.push(path);
                 }
             }

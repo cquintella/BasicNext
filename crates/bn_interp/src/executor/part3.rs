@@ -7,6 +7,9 @@
 )]
 use super::*;
 
+/// The context a missing callee names.
+const FUNCTION_DISPATCH: &str = "function dispatch";
+
 impl<'a> Executor<'a, '_> {
     pub(crate) fn call_named_from_slots(
         &mut self,
@@ -26,11 +29,7 @@ impl<'a> Executor<'a, '_> {
         {
             let program: &'a Module = self.module;
             let Some(library) = program.standard_library_of(*module) else {
-                return Err(super::super::name_not_found(
-                    name,
-                    "function dispatch",
-                    span,
-                ));
+                return Err(super::super::name_not_found(name, FUNCTION_DISPATCH, span));
             };
             if arg_ids.len() <= STACK_ARGS {
                 let mut stack = [const { Value::Null }; STACK_ARGS];
@@ -97,7 +96,7 @@ impl<'a> Executor<'a, '_> {
         if is_temporal_builtin(name) {
             return temporal_call(name, &arguments, span);
         }
-        let not_found = || super::super::name_not_found(name, "function dispatch", span);
+        let not_found = || super::super::name_not_found(name, FUNCTION_DISPATCH, span);
         let callees = std::rc::Rc::clone(self.callees());
         let index = match callees.callee(name) {
             // A standard module's members are supplied by its provider; the

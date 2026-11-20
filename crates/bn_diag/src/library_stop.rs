@@ -19,15 +19,31 @@ const EMPTY_INPUT_POSITION: &str = "0";
 /// declare.
 #[must_use]
 pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
-    let text = |key: &str| bn_catalog::fill("modules", key, &[("member", &member)]);
     Some(match id {
-        DiagId::NUMERIC_OVERFLOW => vec![("operation", text("library_stop.operation"))],
+        DiagId::NUMERIC_OVERFLOW => vec![(
+            "operation",
+            bn_catalog::fill("modules", "library_stop.operation", &[("member", &member)]),
+        )],
         DiagId::INDEX_OUT_OF_BOUNDS => vec![
             ("index", EMPTY_INPUT_POSITION.to_owned()),
             ("bound", EMPTY_INPUT_POSITION.to_owned()),
-            ("context", text("library_stop.empty_input")),
+            (
+                "context",
+                bn_catalog::fill(
+                    "modules",
+                    "library_stop.empty_input",
+                    &[("member", &member)],
+                ),
+            ),
         ],
-        DiagId::VECTOR_LENGTH_MISMATCH => vec![("message", text("library_stop.lengths_differ"))],
+        DiagId::VECTOR_LENGTH_MISMATCH => vec![(
+            "message",
+            bn_catalog::fill(
+                "modules",
+                "library_stop.lengths_differ",
+                &[("member", &member)],
+            ),
+        )],
         _ => return None,
     })
 }

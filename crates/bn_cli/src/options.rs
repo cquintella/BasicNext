@@ -197,7 +197,9 @@ pub fn parse_options_with_mode(
                 arguments
                     .next()
                     .filter(|value| !value.starts_with('-'))
-                    .ok_or_else(|| "--library-path expects a directory".to_string())?,
+                    .ok_or_else(|| {
+                        bn_catalog::text("cli", "option.library_path.expects").to_string()
+                    })?,
             )),
             "--config" => {
                 let _ = arguments

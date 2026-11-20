@@ -2,15 +2,8 @@
 # capabilities (bn_catalog: no message or contract name is hard-coded;
 # identifiers live in the catalog). One `key = value` per line.
 
-module.compress = BNCompress
-module.json = BNJson
-module.crypto = BNCrypto
-module.data = BNData
-module.math = BNMath
-module.web = BNWeb
 module.dispatch = BNDispatch
-module.sqlite = BNSqlite
-module.ffi = BNFfi
+module.math = BNMath
 type.fs_file = FS.File
 type.host_exec_result = HOST.Exec.Result
 type.host_net_addresses = HOST.Net.Addresses

@@ -487,7 +487,7 @@ pub(crate) fn policy_ceiling(module: &Module) -> u64 {
     if module
         .library_modules
         .values()
-        .any(|name| name == "BNDispatch")
+        .any(|name| name == bn_catalog::text("modules", "module.dispatch"))
     {
         ceiling |= POLICY_DISPATCH;
     }
