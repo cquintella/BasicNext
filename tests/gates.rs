@@ -40,6 +40,8 @@ mod shared_cores;
 mod shared_logic;
 #[path = "gates/source_size.rs"]
 mod source_size;
+#[path = "gates/spec_decisions.rs"]
+mod spec_decisions;
 #[path = "gates/suppressions.rs"]
 mod suppressions;
 #[path = "gates/test_prereqs.rs"]

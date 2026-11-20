@@ -652,7 +652,9 @@
     "bn_compile_driver::lib/bn_compile_driver::tests::configured_library_archive_resolves_from_library_path",
     "bn_compile_driver::lib/bn_compile_driver::tests::link_requirement_args_follow_binding_os_directives_without_duplicates",
     "bn::test/gates::unsafe_locations::unsafe_code_lives_only_in_approved_files",
-    "bn::test/gates::unsafe_locations::the_detector_sees_multi_line_attributes_and_ignores_other_lints"
+    "bn::test/gates::unsafe_locations::the_detector_sees_multi_line_attributes_and_ignores_other_lints",
+    "bn::test/gates::spec_decisions::every_decision_the_specification_cites_is_in_its_change_log",
+    "bn::test/gates::spec_decisions::marker_dates_read_one_and_several_dates_and_nothing_else"
   ],
   "matrices": [
     {
@@ -703,6 +705,7 @@
     "semantic": "frontend",
     "shared_cores": "gates",
     "shared_logic": "gates",
+    "spec_decisions": "gates",
     "source_size": "gates",
     "spec_0_6_5_s13": "programs",
     "suppressions": "gates",
