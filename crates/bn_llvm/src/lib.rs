@@ -890,6 +890,8 @@ mod call_emission;
 mod native_args;
 #[path = "llvm/native_call.rs"]
 mod native_call;
+#[path = "llvm/native_stop.rs"]
+mod native_stop;
 use call_emission::lower_call_instruction;
 #[path = "llvm/dispatch_emission.rs"]
 mod dispatch_emission;

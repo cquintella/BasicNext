@@ -15,41 +15,37 @@ use bn_abi::{BN_STOP, bn_ctx, bn_report};
 
 use crate::trap_abi::{RuntimeFailure, record_failure};
 
-const DOMAIN: &str = "modules";
 /// The diagnostic of a library that breaks the convention.
 const CONTRACT_BROKEN: &str = "LIBRARY_CONTRACT_BROKEN";
-/// Separates the declared ids in the constant `bnc` passes (`A+B`).
+/// Separates the member from its declared ids in the constant `bnc` passes:
+/// `BNMath.ABS\u{1f}A+B`.
+const MEMBER_END: char = '\u{1f}';
+/// Separates the declared ids (`A+B`).
 const DECLARED_SEPARATOR: char = '+';
 
 /// Records the failure of a `stop` call that returned `status`: the declared
 /// id its report names, or `LIBRARY_CONTRACT_BROKEN`. A zero status records
-/// nothing. `member` (`BNMath.ABS`) and `declared` are constants of the
-/// compiled program.
+/// nothing. `call` is a constant of the compiled program: the member
+/// (`BNMath.ABS`) and its declared ids.
 #[allow(
     unsafe_code,
-    reason = "C ABI: the compiled program passes its context and two constants"
+    reason = "C ABI: the compiled program passes its context and a constant"
 )]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_library_stop(
-    ctx: *const bn_ctx,
-    status: i32,
-    member: *const c_char,
-    declared: *const c_char,
-) {
+pub extern "C" fn bn_rt_library_stop(ctx: *const bn_ctx, status: i32, call: *const c_char) {
     if status == 0 {
         return;
     }
-    // SAFETY: `bnc` passes two NUL-terminated constants of the program,
-    // which live until it exits.
-    let constant = |text: *const c_char| -> &'static str {
-        if text.is_null() {
-            return "";
-        }
-        unsafe { CStr::from_ptr::<'static>(text) }
+    let constant: &'static str = if call.is_null() {
+        ""
+    } else {
+        // SAFETY: `bnc` passes a NUL-terminated constant of the program,
+        // which lives until it exits.
+        unsafe { CStr::from_ptr::<'static>(call) }
             .to_str()
             .unwrap_or_default()
     };
-    let (member, declared) = (constant(member), constant(declared));
+    let (member, declared) = constant.split_once(MEMBER_END).unwrap_or((constant, ""));
     let reported = stop_id(ctx);
     record_failure(failure(member, declared, &reported));
 }
@@ -76,10 +72,10 @@ fn failure(member: &str, declared: &'static str, reported: &str) -> RuntimeFailu
         };
     }
     let detail = if reported.is_empty() {
-        bn_catalog::fill(DOMAIN, "library_stop.unnamed", &[("member", &member)])
+        bn_catalog::fill("modules", "library_stop.unnamed", &[("member", &member)])
     } else {
         bn_catalog::fill(
-            DOMAIN,
+            "modules",
             "library_stop.undeclared",
             &[("member", &member), ("reported", &reported)],
         )

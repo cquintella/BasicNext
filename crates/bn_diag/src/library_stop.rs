@@ -10,7 +10,6 @@
 
 use crate::DiagId;
 
-const DOMAIN: &str = "modules";
 /// An empty input has no element: the index and the bound of its
 /// `INDEX_OUT_OF_BOUNDS` are both zero.
 const EMPTY_INPUT_POSITION: &str = "0";
@@ -20,7 +19,7 @@ const EMPTY_INPUT_POSITION: &str = "0";
 /// declare.
 #[must_use]
 pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
-    let text = |key: &str| bn_catalog::fill(DOMAIN, key, &[("member", &member)]);
+    let text = |key: &str| bn_catalog::fill("modules", key, &[("member", &member)]);
     Some(match id {
         DiagId::NUMERIC_OVERFLOW => vec![("operation", text("library_stop.operation"))],
         DiagId::INDEX_OUT_OF_BOUNDS => vec![
@@ -50,7 +49,7 @@ pub fn is_declarable(id: DiagId) -> bool {
 #[must_use]
 pub fn undeclared(member: &str, reported: &str) -> String {
     bn_catalog::fill(
-        DOMAIN,
+        "modules",
         "library_stop.undeclared",
         &[("member", &member), ("reported", &reported)],
     )
@@ -60,7 +59,7 @@ pub fn undeclared(member: &str, reported: &str) -> String {
 /// status without naming a run-time error.
 #[must_use]
 pub fn unnamed(member: &str) -> String {
-    bn_catalog::fill(DOMAIN, "library_stop.unnamed", &[("member", &member)])
+    bn_catalog::fill("modules", "library_stop.unnamed", &[("member", &member)])
 }
 
 #[cfg(test)]

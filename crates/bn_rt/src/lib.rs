@@ -47,6 +47,7 @@ pub mod file_abi;
 mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
+pub mod library_stop_abi;
 mod stack_abi;
 #[cfg(feature = "net")]
 pub use bn_core_net as net;

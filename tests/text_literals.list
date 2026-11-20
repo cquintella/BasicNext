@@ -277,6 +277,8 @@ crates/bn_diag/src/lib.rs	identifier	INVALID_VECTOR_DIMENSION
 crates/bn_diag/src/lib.rs	identifier	INVALID_VECTOR_TYPE
 crates/bn_diag/src/lib.rs	identifier	INVALID_VECTOR_TYPE
 crates/bn_diag/src/lib.rs	identifier	IR_LOWERING
+crates/bn_diag/src/lib.rs	identifier	LIBRARY_CONTRACT_BROKEN
+crates/bn_diag/src/lib.rs	identifier	LIBRARY_CONTRACT_BROKEN
 crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
@@ -2008,6 +2010,7 @@ crates/bn_rt/src/lib.rs	identifier	TYPE_MISMATCH
 crates/bn_rt/src/lib.rs	prose	text that is not UTF-8
 crates/bn_rt/src/lib.rs	prose	write to stdout returned 0
 crates/bn_rt/src/lib.rs	prose	{capability} is denied by execution policy
+crates/bn_rt/src/library_stop_abi.rs	identifier	LIBRARY_CONTRACT_BROKEN
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Address.Parse
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Addresses.Count
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Addresses.Get

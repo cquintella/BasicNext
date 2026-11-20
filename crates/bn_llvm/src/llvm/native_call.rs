@@ -113,7 +113,8 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
         ),
         ResultConvention::ValueOrError(value)
         | ResultConvention::ValueOrNa(value)
-        | ResultConvention::ValueOrNaOrError(value) => matches!(
+        | ResultConvention::ValueOrNaOrError(value)
+        | ResultConvention::ValueOrStop(value) => matches!(
             value,
             AbiType::Int32
                 | AbiType::Int64
@@ -135,7 +136,8 @@ fn return_type(binding: &NativeBinding) -> T {
         ResultConvention::VoidOrError
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
-        | ResultConvention::ValueOrNaOrError(_) => T::I32,
+        | ResultConvention::ValueOrNaOrError(_)
+        | ResultConvention::ValueOrStop(_) => T::I32,
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 | AbiType::Boolean => T::I32,
             AbiType::Int64 | AbiType::Handle => T::I64,
@@ -200,7 +202,9 @@ fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> External
     let mut params: Vec<T> = call_args.iter().map(|(ty, _)| ty.clone()).collect();
     if matches!(
         binding.result,
-        ResultConvention::ValueOrError(_) | ResultConvention::ValueOrNa(_)
+        ResultConvention::ValueOrError(_)
+            | ResultConvention::ValueOrNa(_)
+            | ResultConvention::ValueOrStop(_)
     ) {
         params.push(T::Ptr);
     } else if matches!(binding.result, ResultConvention::ValueOrNaOrError(_)) {
@@ -424,6 +428,18 @@ pub(crate) fn lower_native_call(
     text.declare_external(external_signature(binding, &call_args));
 
     match binding.result {
+        ResultConvention::ValueOrStop(_) => {
+            let context = takes_context.then(|| O::reg(format!("abictx{dest}")));
+            crate::native_stop::lower_stop_call(
+                text,
+                site,
+                destination,
+                binding,
+                call_args,
+                context,
+                analysis,
+            );
+        }
         ResultConvention::Void => {
             text.emit(I::call(T::Void, &binding.symbol, call_args));
         }
@@ -877,6 +893,7 @@ mod tests {
             parameters,
             result: ResultConvention::Value(AbiType::Handle),
             receiver: Receiver::Static,
+            stops: Vec::new(),
         }
     }
 
@@ -895,6 +912,7 @@ mod tests {
             parameters,
             result,
             receiver: Receiver::Instance,
+            stops: Vec::new(),
         };
         for value in [AbiType::Endpoint, AbiType::Cidr] {
             let binding = with(vec![], ResultConvention::Value(value));
@@ -969,6 +987,7 @@ mod tests {
                 parameters: vec![AbiType::Int32],
                 result: ResultConvention::Void,
                 receiver: Receiver::Instance,
+                stops: Vec::new(),
             }),
         );
         let table = BindingTable {
@@ -1011,6 +1030,7 @@ mod tests {
             parameters: vec![AbiType::Int32, AbiType::String],
             result: ResultConvention::Void,
             receiver: Receiver::Static,
+            stops: Vec::new(),
         };
 
         lower_in_test(
@@ -1040,6 +1060,7 @@ mod tests {
             parameters: vec![AbiType::Int64],
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Instance,
+            stops: Vec::new(),
         };
 
         lower_in_test(
@@ -1070,6 +1091,7 @@ mod tests {
             parameters: vec![AbiType::String],
             result: ResultConvention::ValueOrError(AbiType::Handle),
             receiver: Receiver::Static,
+            stops: Vec::new(),
         };
 
         lower_in_test(&mut text, ValueId(21), &binding, &[ValueId(20)], &analysis);
@@ -1095,6 +1117,7 @@ mod tests {
             parameters: vec![AbiType::Int64],
             result: ResultConvention::ValueOrError(AbiType::String),
             receiver: Receiver::Static,
+            stops: Vec::new(),
         };
 
         lower_in_test(&mut text, ValueId(31), &binding, &[ValueId(30)], &analysis);
@@ -1118,6 +1141,7 @@ mod tests {
             parameters: vec![],
             result: ResultConvention::ValueOrError(AbiType::Boolean),
             receiver: Receiver::Static,
+            stops: Vec::new(),
         };
 
         lower_in_test(&mut text, ValueId(40), &binding, &[], &analysis);
@@ -1144,6 +1168,7 @@ mod tests {
             parameters: vec![],
             result: ResultConvention::Value(AbiType::Boolean),
             receiver: Receiver::Instance,
+            stops: Vec::new(),
         };
 
         lower_in_test(&mut text, ValueId(51), &binding, &[ValueId(50)], &analysis);
@@ -1168,6 +1193,7 @@ mod tests {
                 parameters: vec![AbiType::Float64, AbiType::Boolean],
                 result: ResultConvention::Value(AbiType::Int64),
                 receiver: Receiver::Static,
+                stops: Vec::new(),
             }),
         );
         let table = BindingTable {
@@ -1221,6 +1247,7 @@ mod tests {
                 parameters: vec![],
                 result: ResultConvention::VoidOrError,
                 receiver: Receiver::Static,
+                stops: Vec::new(),
             }),
         );
         module.library_bindings.insert(
@@ -1242,6 +1269,7 @@ mod tests {
             parameters: vec![],
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
+            stops: Vec::new(),
         };
         lower_in_test(&mut text, ValueId(3), &binding, &[], &analysis);
         let rendered = text.render();

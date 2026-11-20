@@ -46,6 +46,12 @@ const PREFIX: &str = "@.bn_trap_";
 /// slot `\u{1}name\u{2}` the runtime fills from the record.
 const SET_PREFIX: &str = "@.bn_trapset_";
 const NAMED_END: char = '\u{2}';
+/// Opens one fact a site fixed at compile time inside a set entry:
+/// `CODE\u{1c}name\u{1e}value`; a fixed fact fills its slot when rendering.
+const FACT: char = '\u{1c}';
+/// The constant a `stop` call passes `bn_rt_library_stop`: the member's
+/// name and its declared ids, `member\u{1f}A+B`.
+const STOP_CALL_PREFIX: &str = "@.bn_stopcall_";
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
 
@@ -273,6 +279,30 @@ fn span_payload(state: &EmissionState) -> String {
     payload
 }
 
+/// A set whose entries carry facts fixed at compile time (a library stop:
+/// the member's name); a fact left out stays a slot the runtime fills.
+pub(crate) fn trap_set_symbol_with_facts(
+    state: &EmissionState,
+    entries: &[(DiagId, Vec<(&'static str, String)>)],
+) -> String {
+    let mut payload = span_payload(state);
+    for (id, facts) in entries {
+        let _ = write!(payload, "{FIELD}{}", id.code());
+        for (name, value) in facts {
+            let _ = write!(payload, "{FACT}{name}{PAIR}{value}");
+        }
+    }
+    format!("{SET_PREFIX}{}", hex(&payload))
+}
+
+/// The constant of a `stop` call of `member` declaring `declared` (`A+B`).
+pub(crate) fn stop_call_symbol(member: &str, declared: &str) -> String {
+    format!(
+        "{STOP_CALL_PREFIX}{}",
+        hex(&format!("{member}{FIELD}{declared}"))
+    )
+}
+
 /// Branches to `trap_bn_rt` when `failed` holds, printing the failure the
 /// runtime recorded with this site's texts for `ids` first.
 pub(crate) fn emit_failure_trap(
@@ -284,6 +314,19 @@ pub(crate) fn emit_failure_trap(
     ids: &[DiagId],
 ) {
     let set = trap_set_symbol(state, ids);
+    emit_set_trap(text, block_id, state, failed, ok, set);
+}
+
+/// Branches to `trap_bn_rt` when `failed` holds, printing the recorded
+/// failure with the texts of `set` first.
+pub(crate) fn emit_set_trap(
+    text: &mut crate::ir::LlvmModule,
+    block_id: BlockId,
+    state: &mut EmissionState,
+    failed: &O,
+    ok: String,
+    set: String,
+) {
     let site = take_continuation(block_id, state);
     emit_branch_to_site(text, failed, &site, &ok);
     state.control_flow.label(text, site);
@@ -356,16 +399,25 @@ fn render_set(payload: &str, render: &dyn Fn(&Diagnostic) -> String) -> Option<S
     let mut fields = payload.split(FIELD).skip(1);
     let span = decode_span(&mut fields)?;
     let entries = fields
-        .map(|code| {
+        .map(|field| {
+            let mut parts = field.split(FACT);
+            let code = parts.next()?;
+            let fixed = parts
+                .map(|fact| fact.split_once(PAIR))
+                .collect::<Option<Vec<_>>>()?;
             let id = DiagId::from_code(code)?;
             let arguments = id
                 .argument_schema()
                 .iter()
                 .map(|argument| {
-                    (
-                        argument.name.to_owned(),
-                        DiagnosticValue::Text(format!("{SLOT}{}{NAMED_END}", argument.name)),
-                    )
+                    let value = fixed
+                        .iter()
+                        .find(|(name, _)| *name == argument.name)
+                        .map_or_else(
+                            || format!("{SLOT}{}{NAMED_END}", argument.name),
+                            |(_, value)| (*value).to_owned(),
+                        );
+                    (argument.name.to_owned(), DiagnosticValue::Text(value))
                 })
                 .collect();
             let diagnostic = Diagnostic::structured(id, arguments, primary(span)).ok()?;
@@ -403,6 +455,10 @@ pub(crate) fn define_trap_globals(
             .and_then(|payload| render_set(&payload, render))
             .unwrap_or_default();
         text.global(message(format!("{SET_PREFIX}{hex}"), &rendered));
+    }
+    for hex in referenced(STOP_CALL_PREFIX) {
+        let payload = unhex(&hex).unwrap_or_default();
+        text.global(message(format!("{STOP_CALL_PREFIX}{hex}"), &payload));
     }
     // The ARC glue reports a broken core invariant with the null set.
     let failure = &crate::runtime_abi::TRAP_REPORT_FAILURE;

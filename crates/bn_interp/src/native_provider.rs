@@ -799,22 +799,21 @@ fn stop(report: &bn_report, member: &Member, span: Span) -> Diagnostic {
         .iter()
         .copied()
         .find(|id| id.code() == reported);
-    let (id, facts) = match declared {
-        Some(id) => (
+    let (id, facts) = if let Some(id) = declared {
+        (
             id,
             bn_diag::library_stop::facts(id, &member.name).unwrap_or_default(),
-        ),
-        None => {
-            let detail = if reported.is_empty() {
-                bn_diag::library_stop::unnamed(&member.name)
-            } else {
-                bn_diag::library_stop::undeclared(&member.name, &reported)
-            };
-            (
-                bn_diag::DiagId::LIBRARY_CONTRACT_BROKEN,
-                vec![("detail", detail)],
-            )
-        }
+        )
+    } else {
+        let detail = if reported.is_empty() {
+            bn_diag::library_stop::unnamed(&member.name)
+        } else {
+            bn_diag::library_stop::undeclared(&member.name, &reported)
+        };
+        (
+            bn_diag::DiagId::LIBRARY_CONTRACT_BROKEN,
+            vec![("detail", detail)],
+        )
     };
     let args = facts
         .into_iter()
