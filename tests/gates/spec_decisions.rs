@@ -15,19 +15,9 @@ const SPEC_DIR: &str = "language/0.6";
 const LOG: &str = "language/0.6/0.6.md";
 const MARKER: &str = "BDFL decision";
 const HISTORY_HEADING: &str = "## History";
-/// Marker dates with no entry yet when the gate was added; remove a date when
-/// its entry is written, never add one.
-const KNOWN_UNRECORDED: [&str; 9] = [
-    "2026-10-05",
-    "2026-10-06",
-    "2026-10-10",
-    "2026-11-01",
-    "2026-11-04",
-    "2026-11-05",
-    "2026-11-06",
-    "2026-11-07",
-    "2026-11-15",
-];
+/// Marker dates with no entry yet; empty since 2026-11-20. Never add one: write
+/// the History entry instead.
+const KNOWN_UNRECORDED: [&str; 0] = [];
 
 /// The `YYYY-MM-DD` dates in `text`.
 fn dates(text: &str) -> Vec<String> {
