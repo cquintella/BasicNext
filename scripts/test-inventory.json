@@ -650,7 +650,9 @@
     "bn_thunk_build::lib/bn_thunk_build::shape::tests::a_stop_member_crosses_as_a_status_and_an_out_value",
     "bn_cli::lib/bn_cli::options::tests::library_path_is_repeatable",
     "bn_compile_driver::lib/bn_compile_driver::tests::configured_library_archive_resolves_from_library_path",
-    "bn_compile_driver::lib/bn_compile_driver::tests::link_requirement_args_follow_binding_os_directives_without_duplicates"
+    "bn_compile_driver::lib/bn_compile_driver::tests::link_requirement_args_follow_binding_os_directives_without_duplicates",
+    "bn::test/gates::unsafe_locations::unsafe_code_lives_only_in_approved_files",
+    "bn::test/gates::unsafe_locations::the_detector_sees_multi_line_attributes_and_ignores_other_lints"
   ],
   "matrices": [
     {
@@ -707,6 +709,7 @@
     "test_support": "gates",
     "text_literals": "gates",
     "u1": "frontend",
+    "unsafe_locations": "gates",
     "validated_ir": "frontend",
     "value_matrix": "values",
     "values": "values"
