@@ -187,14 +187,29 @@ fn member(rest: &str, line: &str) -> Result<(String, Signature), String> {
     let (name, after_name) = rest
         .split_once('(')
         .ok_or_else(|| format!("no parameter list: {line}"))?;
-    let (inside, after) = after_name
-        .split_once(')')
-        .ok_or_else(|| format!("unclosed parameter list: {line}"))?;
+    let mut depth = 1usize;
+    let mut close_at = None;
+    for (idx, ch) in after_name.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    close_at = Some(idx);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let close_at = close_at.ok_or_else(|| format!("unclosed parameter list: {line}"))?;
+    let inside = &after_name[..close_at];
+    let after = &after_name[close_at + 1..];
     let parameters = if inside.trim().is_empty() {
         Vec::new()
     } else {
-        inside
-            .split(',')
+        split_top_level_params(inside)
+            .into_iter()
             .map(|parameter| {
                 parameter
                     .split_once(TYPE_SEPARATOR)
@@ -206,10 +221,36 @@ fn member(rest: &str, line: &str) -> Result<(String, Signature), String> {
     let result = after
         .trim()
         .strip_prefix(TYPE_SEPARATOR.trim_start())
-        .and_then(|ty| ty.split_whitespace().next())
+        .map(|ty| {
+            let trimmed = ty.trim();
+            if matches!(trimmed, "Error OR NA" | "NA OR Error") {
+                trimmed
+            } else {
+                trimmed.split_whitespace().next().unwrap_or_default()
+            }
+        })
         .unwrap_or_default()
         .to_owned();
     Ok((name.trim().to_owned(), Signature { parameters, result }))
+}
+
+fn split_top_level_params(inside: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in inside.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&inside[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inside[start..]);
+    parts
 }
 
 fn field(line: &str) -> Result<Field, String> {

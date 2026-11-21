@@ -17,6 +17,10 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
+use bn_abi::callback::{
+    BnCallback, BnCallbackBytes, BnCallbackError, BnCallbackPayload, BnCallbackValue,
+    BnCallbackValueKind,
+};
 use bn_abi::{BN_OK, bn_ctx, bn_host_v1, bn_report};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
@@ -496,6 +500,224 @@ extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, co
         return HOST_REFUSED;
     };
     func(callback, args)
+}
+
+struct AsyncTaskContext {
+    module: bn_ir::Module,
+    task: String,
+    arguments: Vec<bn_value::Value>,
+    host: crate::HostEnv,
+}
+
+#[allow(
+    unsafe_code,
+    reason = "drops heap-allocated AsyncTaskContext passed through C ABI"
+)]
+extern "C" fn drop_async_context(context: *mut c_void) {
+    if context.is_null() {
+        return;
+    }
+    // SAFETY: `context` was created by `Box::into_raw(Box::new(AsyncTaskContext { .. }))`
+    // and is dropped at most once when the task completes or is cancelled.
+    drop(unsafe { Box::from_raw(context.cast::<AsyncTaskContext>()) });
+}
+
+#[allow(
+    unsafe_code,
+    reason = "executes a Basic Next async task on a dispatch worker thread"
+)]
+extern "C" fn interp_async_trampoline(
+    context: *mut c_void,
+    _arguments: *const BnCallbackValue,
+    _count: u32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> u32 {
+    if context.is_null() {
+        return 1;
+    }
+    // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
+    // until `drop_async_context` runs after this call returns.
+    let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
+    let mut input = std::io::Cursor::new(Vec::<u8>::new());
+    let mut output = Vec::new();
+    let outcome = crate::execute_named_with_host(
+        &task_ctx.module,
+        &task_ctx.task,
+        task_ctx.arguments.clone(),
+        &mut input,
+        &mut output,
+        &task_ctx.host,
+    );
+    match outcome {
+        Ok(bn_value::Value::Error { code, message, .. }) => {
+            if !out_error.is_null() {
+                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
+                // SAFETY: `out_error` was checked non-null and is owned by the caller.
+                unsafe {
+                    *out_error = BnCallbackError {
+                        code: u32::try_from(code).unwrap_or(1),
+                        message: text,
+                        message_length: len,
+                    };
+                }
+            }
+            1
+        }
+        Ok(value) => {
+            if !out_result.is_null() {
+                let packed = pack_callback_value(&value);
+                // SAFETY: `out_result` was checked non-null and is owned by the caller.
+                unsafe { *out_result = packed };
+            }
+            0
+        }
+        Err(diag) => {
+            if !out_error.is_null() {
+                let message = diag.message.to_string();
+                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
+                // SAFETY: `out_error` was checked non-null and is owned by the caller.
+                unsafe {
+                    *out_error = BnCallbackError {
+                        code: 1,
+                        message: text,
+                        message_length: len,
+                    };
+                }
+            }
+            1
+        }
+    }
+}
+
+fn pack_callback_value(value: &bn_value::Value) -> BnCallbackValue {
+    match value {
+        bn_value::Value::Null => BnCallbackValue::null(),
+        bn_value::Value::NotAvailable => BnCallbackValue {
+            kind: BnCallbackValueKind::NotAvailable,
+            flags: 0,
+            payload: BnCallbackPayload { integer: 0 },
+        },
+        bn_value::Value::EndOfFile => BnCallbackValue {
+            kind: BnCallbackValueKind::EndOfFile,
+            flags: 0,
+            payload: BnCallbackPayload { integer: 0 },
+        },
+        bn_value::Value::Boolean(flag) => BnCallbackValue {
+            kind: BnCallbackValueKind::Boolean,
+            flags: 0,
+            payload: BnCallbackPayload {
+                boolean: u8::from(*flag),
+            },
+        },
+        bn_value::Value::Integer(number, _) => BnCallbackValue {
+            kind: BnCallbackValueKind::Integer,
+            flags: 0,
+            payload: BnCallbackPayload {
+                integer: i64::try_from(*number).unwrap_or(0),
+            },
+        },
+        bn_value::Value::Float(number, _) => BnCallbackValue {
+            kind: BnCallbackValueKind::Float,
+            flags: 0,
+            payload: BnCallbackPayload { floating: *number },
+        },
+        bn_value::Value::LibraryHandle { id, .. } => BnCallbackValue {
+            kind: BnCallbackValueKind::Handle,
+            flags: 0,
+            payload: BnCallbackPayload { handle: *id },
+        },
+        bn_value::Value::String(text) => {
+            let ptr = bn_rt::string::c_string_from_bytes(text.as_bytes());
+            BnCallbackValue {
+                kind: BnCallbackValueKind::String,
+                flags: 0,
+                payload: BnCallbackPayload {
+                    bytes: BnCallbackBytes {
+                        data: ptr.cast::<u8>(),
+                        length: u32::try_from(text.len()).unwrap_or(u32::MAX),
+                    },
+                },
+            }
+        }
+        bn_value::Value::Date(days) => BnCallbackValue {
+            kind: BnCallbackValueKind::Integer,
+            flags: 0,
+            payload: BnCallbackPayload {
+                integer: i64::from(*days),
+            },
+        },
+        bn_value::Value::Time(time) => BnCallbackValue {
+            kind: BnCallbackValueKind::Integer,
+            flags: 0,
+            payload: BnCallbackPayload {
+                integer: i64::from(*time),
+            },
+        },
+        _ => BnCallbackValue::null(),
+    }
+}
+
+/// Builds a [`BnCallback`] that executes `task` in an isolated interpreter on
+/// a `BNDispatch` worker thread.
+#[must_use]
+pub(crate) fn build_async_callback(
+    module: bn_ir::Module,
+    task: String,
+    arguments: Vec<bn_value::Value>,
+    host: crate::HostEnv,
+) -> BnCallback {
+    let context = Box::into_raw(Box::new(AsyncTaskContext {
+        module,
+        task,
+        arguments,
+        host,
+    }))
+    .cast::<c_void>();
+    BnCallback {
+        task: Some(interp_async_trampoline),
+        context,
+        drop_context: Some(drop_async_context),
+        arguments: std::ptr::null(),
+        argument_count: 0,
+    }
+}
+
+/// Converts a [`BnCallbackValueKind`] result from `bn_rt_dispatch_await` back
+/// into a [`bn_value::Value`].
+#[must_use]
+#[allow(
+    unsafe_code,
+    reason = "reads a BN string returned by bn_rt_dispatch_await"
+)]
+pub(crate) fn unpack_callback_result(
+    kind: BnCallbackValueKind,
+    bits: u64,
+    ptr: *mut c_void,
+) -> bn_value::Value {
+    match kind {
+        BnCallbackValueKind::Null => bn_value::Value::Null,
+        BnCallbackValueKind::NotAvailable => bn_value::Value::NotAvailable,
+        BnCallbackValueKind::EndOfFile => bn_value::Value::EndOfFile,
+        BnCallbackValueKind::Boolean => bn_value::Value::Boolean(bits != 0),
+        BnCallbackValueKind::Integer => {
+            bn_value::Value::Integer(i128::from(bits.cast_signed()), bn_types::IntegerType::Int64)
+        }
+        BnCallbackValueKind::Float => {
+            bn_value::Value::Float(f64::from_bits(bits), bn_types::FloatType::Float64)
+        }
+        BnCallbackValueKind::Handle => {
+            bn_value::Value::Integer(i128::from(bits.cast_signed()), bn_types::IntegerType::Int64)
+        }
+        BnCallbackValueKind::String => {
+            let text = bn_rt::string::string_text(ptr.cast::<c_char>()).unwrap_or_default();
+            let _ = bn_rt::string::bn_rt_str_release(ptr.cast::<c_char>());
+            bn_value::Value::String(bn_value::shared_string(text))
+        }
+        BnCallbackValueKind::Bytes => bn_value::Value::Null,
+    }
 }
 
 #[cfg(test)]

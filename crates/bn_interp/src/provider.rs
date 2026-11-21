@@ -241,6 +241,32 @@ pub trait Provider: Send {
     /// Releases every resource still held (program end, worker teardown).
     fn close_all(&mut self) {}
 
+    /// Executes an asynchronous task submission (`Queue.Async`). `None` falls
+    /// back to `call`.
+    fn call_async(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        _queue: &Value,
+        _task: &str,
+        _arguments: Vec<Value>,
+        _span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        None
+    }
+
+    /// Awaits a dispatch ticket (`AWAIT` / `Ticket.Wait`). `None` falls back to
+    /// `call`.
+    fn call_await(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        _ticket: &Value,
+        _timeout: &Value,
+        _ty: &bn_types::Type,
+        _span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        None
+    }
+
     /// The core destroyed the object at `handle`; a provider keyed by object
     /// handle drops its side state here.
     fn object_destroyed(&mut self, _handle: Handle) {}

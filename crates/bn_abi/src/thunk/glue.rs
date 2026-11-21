@@ -72,6 +72,19 @@ pub const fn done_na_or_error(status: i32, na: u8, value: Value) -> Result<Value
     }
 }
 
+/// `Error OR NA`: `NA` when the status is 0, otherwise the failure on the report.
+///
+/// # Errors
+///
+/// Returns the status when it is not 0.
+pub const fn done_error_or_na(status: i32) -> Result<Value, Failure> {
+    if status == 0 {
+        Ok(Value::NotAvailable)
+    } else {
+        Err(Failure { status })
+    }
+}
+
 /// A boolean crossing as `int32_t`: any value but 0 is true.
 #[must_use]
 pub const fn flag(word: i32) -> bool {

@@ -181,6 +181,52 @@ impl<'a> Executor<'a, '_> {
         self.call_library_slice(library, None, member, arguments, span)
     }
 
+    pub(crate) fn call_library_async(
+        &mut self,
+        callee_name: &str,
+        queue: &Value,
+        task: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        let library = {
+            let callees = std::rc::Rc::clone(self.callees());
+            let Some(bn_ir::callee::Callee::Library { module, .. }) = callees.callee(callee_name)
+            else {
+                return None;
+            };
+            let program: &'a Module = self.module;
+            program.standard_library_of(*module)?
+        };
+        let (key, mut provider) = self.libraries.remove_entry(library)?;
+        let result = provider.call_async(self, queue, task, arguments, span);
+        self.libraries.insert(key, provider);
+        result
+    }
+
+    pub(crate) fn call_library_await(
+        &mut self,
+        callee_name: &str,
+        ticket: &Value,
+        timeout: &Value,
+        ty: &bn_types::Type,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        let library = {
+            let callees = std::rc::Rc::clone(self.callees());
+            let Some(bn_ir::callee::Callee::Library { module, .. }) = callees.callee(callee_name)
+            else {
+                return None;
+            };
+            let program: &'a Module = self.module;
+            program.standard_library_of(*module)?
+        };
+        let (key, mut provider) = self.libraries.remove_entry(library)?;
+        let result = provider.call_await(self, ticket, timeout, ty, span);
+        self.libraries.insert(key, provider);
+        result
+    }
+
     /// `HOST.<capability>.<member>` served by a registered HOST provider.
     fn host_provider_call(
         &mut self,

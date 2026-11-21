@@ -47,6 +47,8 @@ pub enum Param {
     /// A writable `POINTER TO T[]` region of the numeric element type named
     /// here.
     Region(String),
+    /// An asynchronous task callback and its packed argument slice.
+    Callback,
 }
 
 /// The result convention of a thunk, one per `ResultShape`.
@@ -75,6 +77,7 @@ pub enum Return {
     Float64OrNaOrError,
     StringOrNaOrError,
     BooleanOrNaOrError,
+    ErrorOrNa,
 }
 
 /// One thunk to generate.
@@ -239,6 +242,7 @@ fn param(
             Some(element) => Param::Region(element),
             None => Param::Vector(vector_element(declared).ok_or_else(mismatch)?),
         },
+        AbiType::Callback if declared.starts_with("FUNCTION(") => Param::Callback,
         _ => return Err(mismatch()),
     })
 }
@@ -313,6 +317,9 @@ fn result(
         }
         ResultConvention::ValueOrNaOrError(AbiType::Boolean) if boolean => {
             Some(Return::BooleanOrNaOrError)
+        }
+        ResultConvention::ErrorOrNa if matches!(declared, "Error OR NA" | "NA OR Error") => {
+            Some(Return::ErrorOrNa)
         }
         _ => None,
     };

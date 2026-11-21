@@ -124,6 +124,7 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
                 | AbiType::String
                 | AbiType::Address
         ),
+        ResultConvention::ErrorOrNa => true,
     };
     parameters && result
 }
@@ -134,6 +135,7 @@ fn return_type(binding: &NativeBinding) -> T {
     match binding.result {
         ResultConvention::Void => T::Void,
         ResultConvention::VoidOrError
+        | ResultConvention::ErrorOrNa
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
         | ResultConvention::ValueOrNaOrError(_)
@@ -194,7 +196,7 @@ pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) 
 
 /// After a context-taking call that can fail, copies `abictx{dest}`'s report
 /// before the compiled `Error` reads the thread-local.
-fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
+pub(crate) fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
     text.declare_external(ExternalSignature {
         name: ADOPT_REPORT.to_string(),
         ret: T::Void,
@@ -460,6 +462,89 @@ pub(crate) fn lower_native_call(
                 emit_adopt_report(text, dest);
             }
             emit_void_result(text, destination, &O::reg(rc_reg));
+        }
+        ResultConvention::ErrorOrNa => {
+            let rc_reg = format!("nbrc{dest}");
+            text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
+            if takes_context {
+                emit_adopt_report(text, dest);
+            }
+            let is_err_reg = format!("nberr{dest}");
+            text.assign(
+                &is_err_reg,
+                I::icmp(ICmpCond::Ne, T::I32, O::reg(&rc_reg), O::int(0)),
+            );
+            text.declare_external(ExternalSignature {
+                name: "bn_rt_error_take".to_string(),
+                ret: T::Ptr,
+                params: vec![T::I32, T::Ptr],
+                variadic: false,
+            });
+            text.declare_external(ExternalSignature {
+                name: "bn_rt_error_code".to_string(),
+                ret: T::I64,
+                params: vec![T::Ptr],
+                variadic: false,
+            });
+            let err_take_reg = format!("nbtake{dest}");
+            text.assign(
+                &err_take_reg,
+                I::call(
+                    T::Ptr,
+                    "bn_rt_error_take",
+                    vec![(T::I32, O::reg(&rc_reg)), (T::Ptr, O::null())],
+                ),
+            );
+            let err_msg_reg = format!("nbemsg{dest}");
+            text.assign(
+                &err_msg_reg,
+                I::select(
+                    O::reg(&is_err_reg),
+                    T::Ptr,
+                    O::reg(&err_take_reg),
+                    crate::layout::string_payload(".bn_na"),
+                ),
+            );
+            let err_code_call = format!("nbecode{dest}");
+            text.assign(
+                &err_code_call,
+                I::call(
+                    T::I64,
+                    "bn_rt_error_code",
+                    vec![(T::Ptr, O::reg(&err_take_reg))],
+                ),
+            );
+            let err_code_reg = format!("nbfcode{dest}");
+            text.assign(
+                &err_code_reg,
+                I::select(
+                    O::reg(&is_err_reg),
+                    T::I64,
+                    O::reg(&err_code_call),
+                    O::int(0),
+                ),
+            );
+            let status_ty = T::struct_of([T::I1, T::Ptr, T::I64]);
+            let s0 = format!("nbs0_{dest}");
+            let s1 = format!("nbs1_{dest}");
+            text.assign(
+                &s0,
+                I::insert(status_ty.clone(), O::undef(), T::I1, O::reg(&is_err_reg), 0),
+            );
+            text.assign(
+                &s1,
+                I::insert(
+                    status_ty.clone(),
+                    O::reg(&s0),
+                    T::Ptr,
+                    O::reg(&err_msg_reg),
+                    1,
+                ),
+            );
+            text.assign(
+                format!("v{dest}"),
+                I::insert(status_ty, O::reg(&s1), T::I64, O::reg(&err_code_reg), 2),
+            );
         }
         ResultConvention::Value(ty) => match ty {
             AbiType::Int32 => {

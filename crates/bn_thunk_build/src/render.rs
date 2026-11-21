@@ -128,6 +128,7 @@ fn param_word(param: &Param) -> String {
         Param::Struct(def) => format!("{THUNK}::Word::Struct(\"{}\")", def.name),
         Param::Vector(element) => format!("{THUNK}::Word::Vector(\"{element}\")"),
         Param::Region(element) => format!("{THUNK}::Word::Region(\"{element}\")"),
+        Param::Callback => format!("{THUNK}::Word::Callback"),
     }
 }
 
@@ -143,6 +144,7 @@ fn variant(param: &Param) -> &'static str {
         Param::Struct(_) => "Struct",
         Param::Vector(_) => "Vector",
         Param::Region(_) => "Region",
+        Param::Callback => "Callback",
     }
 }
 
@@ -190,6 +192,13 @@ fn bind_argument(
             format!("word{index}.length"),
             format!("word{index}.element"),
         ],
+        Param::Callback => vec![
+            format!("word{index}.task"),
+            format!("word{index}.context"),
+            format!("word{index}.drop_context"),
+            format!("word{index}.arguments"),
+            format!("word{index}.argument_count"),
+        ],
         _ => vec![format!("word{index}")],
     }
 }
@@ -212,6 +221,13 @@ fn c_types(param: &Param) -> Vec<&'static str> {
             .collect(),
         Param::Vector(_) => vec!["*const u8", "i32", "i32"],
         Param::Region(_) => vec!["*mut u8", "i32", "i32"],
+        Param::Callback => vec![
+            "Option<::bn_abi::callback::BnCallbackFn>",
+            "*mut ::std::ffi::c_void",
+            "::bn_abi::callback::BnCallbackDropFn",
+            "*const ::bn_abi::callback::BnCallbackValue",
+            "u32",
+        ],
     }
 }
 
@@ -241,6 +257,7 @@ fn out_of(result: Return) -> Option<Out> {
         Return::Status
         | Return::Void
         | Return::VoidOrError
+        | Return::ErrorOrNa
         | Return::Int32
         | Return::Int64
         | Return::Float64
@@ -271,6 +288,7 @@ fn return_type(result: Return) -> &'static str {
         Return::Handle => "u64",
         Return::Status
         | Return::VoidOrError
+        | Return::ErrorOrNa
         | Return::Int32
         | Return::Boolean
         | Return::StringOrError
@@ -337,6 +355,9 @@ fn result_code(thunk: &Thunk, call_args: &mut Vec<String>) -> String {
     let tail = match thunk.result {
         Return::Status | Return::VoidOrError => {
             format!("    let status = {call};\n    {THUNK}::glue::done(status)\n")
+        }
+        Return::ErrorOrNa => {
+            format!("    let status = {call};\n    {THUNK}::glue::done_error_or_na(status)\n")
         }
         Return::Void => format!("    {call};\n    Ok({THUNK}::Value::None)\n"),
         Return::Int32 => format!(

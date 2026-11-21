@@ -36,6 +36,8 @@ pub enum Word {
     /// here: pointer, `int32_t` length, `int32_t` element code. The library
     /// writes into it; what it wrote is the region's content after the call.
     Region(&'static str),
+    /// An asynchronous task callback and its packed argument slice.
+    Callback,
 }
 
 /// A field of a generated C struct, in declaration order.
@@ -91,6 +93,10 @@ pub enum ResultShape {
     StringOrNaOrError,
     /// `BOOLEAN OR NA OR Error`; the out-parameter is `int32_t`.
     BooleanOrNaOrError,
+    /// `Error OR NA`: `0` is `NA`, non-zero is an `Error` on the call report.
+    ErrorOrNa,
+    /// `AWAIT`: returns a [`crate::callback::BnCallbackValue`] or an `Error`.
+    CallbackValue,
 }
 
 /// A borrowed vector argument: its elements, packed as the element type lays
@@ -127,6 +133,8 @@ pub enum Argument {
     Vector(VectorArgument),
     /// Writable region. The thunk does not keep it past the call.
     Region(VectorArgument),
+    /// Asynchronous task callback descriptor.
+    Callback(crate::callback::BnCallback),
 }
 
 /// What a successful call returns.
@@ -146,6 +154,12 @@ pub enum Value {
     Handle(u64),
     /// `NA`.
     NotAvailable,
+    /// Result of an `AWAIT` callback.
+    CallbackResult {
+        kind: crate::callback::BnCallbackValueKind,
+        bits: u64,
+        ptr: *mut std::ffi::c_void,
+    },
 }
 
 /// The symbol returned a non-zero status. The report is on that call's context.

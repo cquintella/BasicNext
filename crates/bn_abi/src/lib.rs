@@ -9,6 +9,7 @@
 //! owns the context and the [`bn_report`] it points at. Text recorded with
 //! [`bn_report_set`] is copied; the library's pointers are not kept.
 
+pub mod callback;
 mod machine;
 mod report;
 mod text;

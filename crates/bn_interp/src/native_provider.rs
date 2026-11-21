@@ -45,6 +45,7 @@ pub struct NativeProvider {
     members: HashMap<String, Member>,
     thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
+    thunks: ThunkLookup,
     fields: FieldLookup,
 }
 
@@ -136,6 +137,7 @@ impl NativeProvider {
             members,
             thunks_by_id,
             hooks,
+            thunks,
             fields,
         })
     }
@@ -309,6 +311,110 @@ impl Provider for NativeProvider {
         let outcome = frame.with_context(|ctx| entry.call(ctx, &[Argument::Handle(id)]));
         Some(outcome.is_ok())
     }
+
+    fn call_async(
+        &mut self,
+        core: &mut dyn CoreContext,
+        queue: &Value,
+        task: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        let ready = self.members.get("Queue.Async")?;
+        if !ready
+            .entry
+            .parameters()
+            .iter()
+            .any(|word| matches!(word, Word::Callback))
+        {
+            return None;
+        }
+        let queue_id = match handle_argument(queue, span) {
+            Ok(Argument::Handle(id)) => id,
+            Ok(_) => return None,
+            Err(diag) => return Some(Err(diag)),
+        };
+        let callback = crate::library_call::build_async_callback(
+            core.module().clone(),
+            task.to_owned(),
+            arguments,
+            core.host().fork_for_task(),
+        );
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        let mut frame = LibraryCall::with_lazy_clock(core.output(), policy, console, filesystem);
+        let outcome = frame.with_context(|ctx| {
+            ready.entry.call(
+                ctx,
+                &[Argument::Handle(queue_id), Argument::Callback(callback)],
+            )
+        });
+        let report = frame.report_texts();
+        Some(finish(outcome, &report, &self.library, ready, span))
+    }
+
+    fn call_await(
+        &mut self,
+        core: &mut dyn CoreContext,
+        ticket: &Value,
+        timeout: &Value,
+        ty: &bn_types::Type,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        let await_entry = (self.thunks)("bn_rt_dispatch_await")?;
+        let ticket_id = match handle_argument(ticket, span) {
+            Ok(Argument::Handle(id)) => id,
+            Ok(_) => return None,
+            Err(diag) => return Some(Err(diag)),
+        };
+        let timeout_ms = match int_argument(timeout, span) {
+            Ok(Argument::Int64(ms)) => ms,
+            Ok(_) => return None,
+            Err(diag) => return Some(Err(diag)),
+        };
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        let mut frame = LibraryCall::with_lazy_clock(core.output(), policy, console, filesystem);
+        let outcome = frame.with_context(|ctx| {
+            await_entry.call(
+                ctx,
+                &[Argument::Handle(ticket_id), Argument::Int64(timeout_ms)],
+            )
+        });
+        let report = frame.report_texts();
+        let value = match outcome {
+            Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
+                let raw = crate::library_call::unpack_callback_result(kind, bits, ptr);
+                coerce_await_result(raw, ty)
+            }
+            Ok(_) => Value::Null,
+            Err(failure) => error_value(&report, failure.status),
+        };
+        Some(Ok(value))
+    }
+}
+
+fn coerce_await_result(value: Value, expected: &bn_types::Type) -> Value {
+    let target = match expected {
+        bn_types::Type::Alternative(items) => items
+            .iter()
+            .find(|item| !matches!(item, bn_types::Type::Named(name) if name == "Error"))
+            .unwrap_or(expected),
+        other => other,
+    };
+    match (value, target) {
+        (Value::Integer(n, _), bn_types::Type::Integer(kind)) => Value::Integer(n, *kind),
+        (Value::Integer(n, _), bn_types::Type::Named(name)) if name == "DATE" => {
+            Value::Date(i32::try_from(n).unwrap_or(0))
+        }
+        (Value::Integer(n, _), bn_types::Type::Named(name)) if name == "TIME" => {
+            Value::Time(u32::try_from(n).unwrap_or(0))
+        }
+        (Value::Float(f, _), bn_types::Type::Float(kind)) => Value::Float(f, *kind),
+        (other, _) => other,
+    }
 }
 
 fn ready(
@@ -370,6 +476,7 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         ResultConvention::ValueOrNaOrError(AbiType::Float64) => ResultShape::Float64OrNaOrError,
         ResultConvention::ValueOrNaOrError(AbiType::String) => ResultShape::StringOrNaOrError,
         ResultConvention::ValueOrNaOrError(AbiType::Boolean) => ResultShape::BooleanOrNaOrError,
+        ResultConvention::ErrorOrNa => ResultShape::ErrorOrNa,
         ResultConvention::Value(_)
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
@@ -411,6 +518,7 @@ fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
         }
         (Word::Region(element), AbiType::Vector) => crate::native_vector::Layout::of(element)
             .is_some_and(crate::native_vector::Layout::is_number),
+        (Word::Callback, AbiType::Callback) => true,
         _ => false,
     }
 }
@@ -497,6 +605,12 @@ fn one_argument(
         Word::String => string_argument(value, marshalled, span),
         Word::Handle => handle_argument(value, span),
         Word::Struct(name) => struct_argument(name, value, fields, marshalled, span),
+        Word::Callback => Err(crate::type_mismatch(
+            "FUNCTION",
+            "value",
+            library_call(),
+            span,
+        )),
     }
 }
 
@@ -797,6 +911,9 @@ fn finish(
                 kind: shared_string(kind),
                 id,
             }
+        }
+        Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
+            crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
         Err(_) if !member.stops.is_empty() => return Err(stop(report, member, span)),
         Err(failure) => error_value(report, failure.status),

@@ -156,6 +156,8 @@ pub enum ResultConvention {
     /// program with the run-time diagnostic the report names, one of the
     /// record's `stops`; the member returns no `Error`.
     ValueOrStop(AbiType),
+    /// `Error OR NA`: an `i32` status (`0` for `NA`, non-zero for `Error` on the report).
+    ErrorOrNa,
 }
 
 /// Whether a member is called on an instance or on its class.
@@ -851,6 +853,9 @@ fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, Binding
 }
 
 fn simple_result(field: &str) -> Result<ResultConvention, BindingErrorReason> {
+    if field == "error|na" || field == "na|error" {
+        return Ok(ResultConvention::ErrorOrNa);
+    }
     if let Some(base) = field
         .strip_suffix(NA_ERROR_ALTERNATIVE)
         .or_else(|| field.strip_suffix(ERROR_NA_ALTERNATIVE))
