@@ -392,12 +392,46 @@ impl Drop for Expression {
 
 fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
     match kind {
+        ExpressionKind::Input { prompt: Some(expr) } => pending.push(take_operand(expr)),
+        ExpressionKind::Length { operand }
+        | ExpressionKind::SizeOf { operand }
+        | ExpressionKind::Unary { operand, .. } => pending.push(take_operand(operand)),
+        ExpressionKind::Member { object, .. } => pending.push(take_operand(object)),
+        ExpressionKind::Increment { target, .. } => pending.push(take_operand(target)),
         ExpressionKind::Binary { left, right, .. } => {
             pending.push(take_operand(left));
             pending.push(take_operand(right));
         }
-        ExpressionKind::Unary { operand, .. } => pending.push(take_operand(operand)),
-        _ => {}
+        ExpressionKind::Index { object, index } => {
+            pending.push(take_operand(object));
+            pending.push(take_operand(index));
+        }
+        ExpressionKind::Call { callee, arguments } => {
+            pending.push(take_operand(callee));
+            pending.append(arguments);
+        }
+        ExpressionKind::Vector { values } => pending.append(values),
+        ExpressionKind::New { arguments, .. } => pending.append(arguments),
+        ExpressionKind::Cast { value, type_ref } => {
+            pending.push(take_operand(value));
+            take_type_ref_expressions(type_ref, pending);
+        }
+        ExpressionKind::TypeTest { type_ref } => take_type_ref_expressions(type_ref, pending),
+        ExpressionKind::Literal(_)
+        | ExpressionKind::Name { .. }
+        | ExpressionKind::Super
+        | ExpressionKind::Input { prompt: None }
+        | ExpressionKind::HostCapability { .. } => {}
+    }
+}
+
+fn take_type_ref_expressions(type_ref: &mut TypeReference, pending: &mut Vec<Expression>) {
+    for atom in &mut type_ref.alternatives {
+        for dim in &mut atom.dimensions {
+            if let VectorDimension::Expression(expr) = dim {
+                pending.push(take_operand(expr));
+            }
+        }
     }
 }
 

@@ -31,10 +31,19 @@ const CAPABILITY_FILESYSTEM: &str = "FileSystem";
 
 pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
 
+/// Copied texts from a [`bn_report`] so callers need no raw-pointer reads.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ReportTexts {
+    pub code: i32,
+    pub operation: String,
+    pub message: String,
+    pub cause: String,
+}
+
 struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
-    timestamp_ms: i64,
+    timestamp_ms: Option<i64>,
     console_import: bool,
     filesystem_import: bool,
     files: HashMap<u64, File>,
@@ -56,6 +65,17 @@ pub struct LibraryCall<'a> {
     host: bn_host_v1,
     report: bn_report,
     ctx: bn_ctx,
+}
+
+impl Drop for LibraryCall<'_> {
+    #[allow(
+        unsafe_code,
+        reason = "clears the owned bn_report so its heap strings are freed"
+    )]
+    fn drop(&mut self) {
+        // SAFETY: `self.report` is owned by this `LibraryCall` and valid until drop.
+        unsafe { bn_abi::bn_report_clear(&raw mut self.report) };
+    }
 }
 
 impl std::fmt::Debug for LibraryCall<'_> {
@@ -87,7 +107,44 @@ impl<'a> LibraryCall<'a> {
             frame: Box::new(UnsafeCell::new(Frame {
                 output,
                 policy,
-                timestamp_ms,
+                timestamp_ms: Some(timestamp_ms),
+                console_import,
+                filesystem_import,
+                files: HashMap::new(),
+                next: 1,
+                last_error: None,
+                invoker: None,
+            })),
+            host,
+            report: bn_report::empty(),
+            ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
+        }
+    }
+
+    /// Creates a library call context that reads `bn_rt::timestamp_ms()` on
+    /// demand only if the library invokes the host timestamp callback.
+    #[must_use]
+    pub fn with_lazy_clock(
+        output: &'a mut dyn Write,
+        policy: bn_rt::Policy,
+        console_import: bool,
+        filesystem_import: bool,
+    ) -> Self {
+        let host = bn_host_v1::new(
+            allows,
+            console_write,
+            console_flush,
+            file_open,
+            file_write,
+            file_close,
+            timestamp,
+            invoke,
+        );
+        Self {
+            frame: Box::new(UnsafeCell::new(Frame {
+                output,
+                policy,
+                timestamp_ms: None,
                 console_import,
                 filesystem_import,
                 files: HashMap::new(),
@@ -138,7 +195,7 @@ impl<'a> LibraryCall<'a> {
     ///
     /// The policy or the import refuses the path, or the open itself failed.
     /// The error is the one `open` returned, not a collapsed permission denial.
-    pub fn open_append(&mut self, path: &Path) -> io::Result<Box<dyn Write>> {
+    pub fn open_append(&mut self, path: &Path) -> io::Result<Box<dyn Write + '_>> {
         let Some(text) = path.to_str() else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
@@ -156,6 +213,7 @@ impl<'a> LibraryCall<'a> {
             close: host.file_close,
             host_context,
             file,
+            _call: std::marker::PhantomData,
         }))
     }
 
@@ -176,6 +234,24 @@ impl<'a> LibraryCall<'a> {
     #[must_use]
     pub fn report(&self) -> bn_report {
         self.report
+    }
+
+    /// Copies the report's fields into owned strings.
+    #[must_use]
+    #[allow(
+        unsafe_code,
+        reason = "reads bounded report strings owned by self.report"
+    )]
+    pub fn report_texts(&self) -> ReportTexts {
+        ReportTexts {
+            code: self.report.code,
+            // SAFETY: `self.report.operation` was written by `bn_report_set` or is null.
+            operation: unsafe { bn_abi::bounded_text(self.report.operation) }.unwrap_or_default(),
+            // SAFETY: `self.report.message` was written by `bn_report_set` or is null.
+            message: unsafe { bn_abi::bounded_text(self.report.message) }.unwrap_or_default(),
+            // SAFETY: `self.report.cause` was written by `bn_report_set` or is null.
+            cause: unsafe { bn_abi::bounded_text(self.report.cause) }.unwrap_or_default(),
+        }
     }
 
     /// Installs a reentrant callback invoker for this call.
@@ -214,14 +290,15 @@ impl<'a> LibraryCall<'a> {
     }
 }
 
-struct AppendFile {
+struct AppendFile<'a> {
     write: bn_abi::BnFileWrite,
     close: bn_abi::BnFileClose,
     host_context: *mut c_void,
     file: u64,
+    _call: std::marker::PhantomData<&'a mut ()>,
 }
 
-impl Write for AppendFile {
+impl Write for AppendFile<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let Ok(length) = i64::try_from(buffer.len()) else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -239,7 +316,7 @@ impl Write for AppendFile {
     }
 }
 
-impl Drop for AppendFile {
+impl Drop for AppendFile<'_> {
     fn drop(&mut self) {
         let _ = (self.close)(self.host_context, self.file);
     }
@@ -259,8 +336,13 @@ fn transfer_count(length: i64) -> Option<usize> {
     (count <= HOST_TRANSFER_MAX_BYTES).then_some(count)
 }
 
+#[allow(
+    unsafe_code,
+    reason = "reads a C string bounded by MAX_REPORT_TEXT_BYTES"
+)]
 extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
-    let Some(name) = bn_abi::bounded_text(capability) else {
+    // SAFETY: `capability` is a NUL-terminated C string from the library call.
+    let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
         return HOST_REFUSED;
     };
     let frame = frame(host);
@@ -272,6 +354,10 @@ extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
     if granted { BN_OK } else { HOST_REFUSED }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "reads the bounded byte slice for console output"
+)]
 extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
     let Some(count) = transfer_count(length) else {
         return HOST_REFUSED;
@@ -279,7 +365,8 @@ extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) ->
     if bytes.is_null() && count > 0 {
         return HOST_REFUSED;
     }
-    let slice = bn_abi::bounded_bytes(bytes, count);
+    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
+    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     frame(host)
         .output
         .write_all(slice)
@@ -292,13 +379,14 @@ extern "C" fn console_flush(host: *mut c_void) -> i32 {
 
 #[allow(
     unsafe_code,
-    reason = "writes this call's file handle into the caller's slot"
+    reason = "reads bounded path and writes this call's file handle into the caller's slot"
 )]
 extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
         return HOST_REFUSED;
     }
-    let Some(text) = bn_abi::bounded_text(path) else {
+    // SAFETY: `path` is a NUL-terminated C string from the library call.
+    let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
         frame(host).last_error = Some(io::Error::from(io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     };
@@ -330,6 +418,7 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
     BN_OK
 }
 
+#[allow(unsafe_code, reason = "reads the bounded byte slice for file output")]
 extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length: i64) -> i32 {
     let Some(count) = transfer_count(length) else {
         return HOST_REFUSED;
@@ -337,7 +426,8 @@ extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length:
     if bytes.is_null() && count > 0 {
         return HOST_REFUSED;
     }
-    let slice = bn_abi::bounded_bytes(bytes, count);
+    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
+    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     let frame = frame(host);
     let Some(opened) = frame.files.get_mut(&file) else {
         return HOST_REFUSED;
@@ -354,7 +444,23 @@ extern "C" fn file_close(host: *mut c_void, file: u64) -> i32 {
 }
 
 extern "C" fn timestamp(host: *mut c_void) -> i64 {
-    frame(host).timestamp_ms
+    frame(host).timestamp_ms.unwrap_or_else(bn_rt::timestamp_ms)
+}
+
+struct RestoreInvoker<'a> {
+    host: *mut c_void,
+    invoker: Option<InvokeCallback<'a>>,
+}
+
+impl Drop for RestoreInvoker<'_> {
+    fn drop(&mut self) {
+        if let Some(invoker) = self.invoker.take() {
+            let f = frame(self.host);
+            if f.invoker.is_none() {
+                f.invoker = Some(invoker);
+            }
+        }
+    }
 }
 
 #[allow(
@@ -362,24 +468,34 @@ extern "C" fn timestamp(host: *mut c_void) -> i64 {
     reason = "reads argument slice from caller pointer and length"
 )]
 extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, count: i64) -> i32 {
-    let f = frame(host);
-    if let Some(invoker) = f.invoker.as_mut() {
-        let args = if arguments.is_null() || count <= 0 {
-            &[][..]
-        } else {
-            let Ok(len) = usize::try_from(count) else {
-                return HOST_REFUSED;
-            };
-            if len > 256 {
-                return HOST_REFUSED;
-            }
-            // SAFETY: caller guarantees valid arguments buffer for count elements
-            unsafe { std::slice::from_raw_parts(arguments, len) }
-        };
-        invoker(callback, args)
+    // Move `invoker` out before calling it so `&mut Frame` is not held across
+    // any reentrant host callback (e.g. `console_write`, `allows`).
+    let invoker = frame(host).invoker.take();
+    let Some(invoker) = invoker else {
+        return HOST_REFUSED;
+    };
+    let args = if arguments.is_null() || count <= 0 {
+        &[][..]
     } else {
-        HOST_REFUSED
-    }
+        let Ok(len) = usize::try_from(count) else {
+            frame(host).invoker = Some(invoker);
+            return HOST_REFUSED;
+        };
+        if len > 256 {
+            frame(host).invoker = Some(invoker);
+            return HOST_REFUSED;
+        }
+        // SAFETY: caller guarantees valid arguments buffer for count elements
+        unsafe { std::slice::from_raw_parts(arguments, len) }
+    };
+    let mut guard = RestoreInvoker {
+        host,
+        invoker: Some(invoker),
+    };
+    let Some(func) = guard.invoker.as_mut() else {
+        return HOST_REFUSED;
+    };
+    func(callback, args)
 }
 
 #[cfg(test)]
@@ -427,6 +543,48 @@ mod tests {
             assert_eq!(received.load(std::sync::atomic::Ordering::SeqCst), 143);
         }
         assert_eq!(output, b"hi");
+    }
+
+    #[test]
+    fn reentrant_invoke_can_call_host_without_aliasing() {
+        let host = HostEnv::system(Vec::new());
+        let policy = host.policy().clone();
+        let mut output = Vec::new();
+        {
+            let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000, true, false);
+            let mut ctx_ptr: *const bn_abi::bn_ctx = std::ptr::null();
+            call.with_context(|ctx| {
+                ctx_ptr = std::ptr::from_ref(ctx);
+            });
+            call.set_invoker(move |_callback, _arguments| {
+                // Reentrantly call console_write on the same host_context while invoke is active.
+                call_console_write(ctx_ptr, b"reentrant")
+            });
+            let mut outcome = 0;
+            call.with_context(|ctx| {
+                outcome = call_invoke(ctx, 1, &[]);
+            });
+            assert_eq!(outcome, bn_abi::BN_OK);
+        }
+        assert_eq!(output, b"reentrant");
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "test helper invokes console_write through C ABI table"
+    )]
+    fn call_console_write(ctx: *const bn_abi::bn_ctx, bytes: &[u8]) -> i32 {
+        // SAFETY: `ctx` is a valid `bn_ctx` from `with_context`.
+        let host = unsafe { (*ctx).host };
+        // SAFETY: `host` is a valid `bn_host_v1` published by `LibraryCall`.
+        let func = unsafe { (*host).console_write };
+        // SAFETY: `ctx` is a valid `bn_ctx` from `with_context`.
+        let host_context = unsafe { (*ctx).host_context };
+        func(
+            host_context,
+            bytes.as_ptr(),
+            i64::try_from(bytes.len()).expect("len"),
+        )
     }
 
     #[allow(unsafe_code, reason = "test helper invokes through C ABI table")]

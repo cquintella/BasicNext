@@ -47,8 +47,18 @@ fn c_string(bytes: Vec<u8>) -> Result<CString, i32> {
 
 /// A NUL-terminated host string. A null pointer is empty. No terminator
 /// inside [`MAX_REPORT_TEXT_BYTES`], or text that is not UTF-8, is `None`.
+///
+/// # Safety
+///
+/// If `text` is non-null, it must be valid to read bytes from `text` up to the
+/// first NUL terminator or `MAX_REPORT_TEXT_BYTES + 1` bytes, whichever comes
+/// first.
 #[must_use]
-pub fn bounded_text(text: *const c_char) -> Option<String> {
+#[allow(
+    unsafe_code,
+    reason = "reads a caller-supplied C string up to the report bound"
+)]
+pub unsafe fn bounded_text(text: *const c_char) -> Option<String> {
     if text.is_null() {
         return Some(String::new());
     }
@@ -68,17 +78,18 @@ pub fn bounded_text(text: *const c_char) -> Option<String> {
 }
 
 /// The `count` bytes at `bytes`. A zero count is empty and does not read.
+///
+/// # Safety
+///
+/// When `count` is non-zero, `bytes` must be non-null and valid for reads of
+/// `count` bytes for lifetime `'a`.
 #[must_use]
-#[allow(
-    unsafe_code,
-    clippy::not_unsafe_ptr_arg_deref,
-    reason = "reads the byte span the caller already bounded"
-)]
-pub fn bounded_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
+#[allow(unsafe_code, reason = "reads the byte span the caller already bounded")]
+pub unsafe fn bounded_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
     if count == 0 {
         return &[];
     }
-    // SAFETY: `count` is non-zero. The caller rejected a null pointer and
-    // capped `count` before this read.
+    // SAFETY: `count` is non-zero. The caller guarantees `bytes` is valid for
+    // `count` bytes for `'a`.
     unsafe { std::slice::from_raw_parts(bytes, count) }
 }

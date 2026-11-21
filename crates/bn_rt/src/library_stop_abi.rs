@@ -51,12 +51,24 @@ pub extern "C" fn bn_rt_library_stop(ctx: *const bn_ctx, status: i32, call: *con
 }
 
 /// The id a stop's report names; empty when the report is not a stop.
+#[allow(
+    unsafe_code,
+    reason = "reads bounded report text and clears the caller's report"
+)]
 fn stop_id(ctx: *const bn_ctx) -> String {
     let report = report_of(ctx);
-    if report.is_null() || code_of(report) != BN_STOP {
+    if report.is_null() {
         return String::new();
     }
-    bn_abi::bounded_text(message_of(report)).unwrap_or_default()
+    let id = if code_of(report) == BN_STOP {
+        // SAFETY: `report` is non-null and its message pointer was written by `bn_report_set`.
+        unsafe { bn_abi::bounded_text(message_of(report)) }.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    // SAFETY: `report` is non-null and owned by the caller's frame.
+    unsafe { bn_abi::bn_report_clear(report) };
+    id
 }
 
 /// The failure of a stop: one of `declared` when `reported` names it, else a

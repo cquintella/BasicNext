@@ -156,8 +156,8 @@ fn return_type(binding: &NativeBinding) -> T {
 /// The external declaration of `binding`'s symbol, from the C arguments this
 /// call passes (a `struct` parameter is as many as its fields) and the
 /// out-parameter of a `T OR Error` result.
-/// The symbol a compiled program calls to obtain the context it passes.
-const PROGRAM_CONTEXT: &str = "bn_abi_program_context";
+/// Initializes a caller-allocated `(bn_ctx, bn_report)` pair for one call.
+const PROGRAM_CONTEXT_INIT: &str = "bn_abi_program_context_init";
 /// Copies that call's report into the thread-local the compiled `Error` reads.
 const ADOPT_REPORT: &str = "bn_abi_adopt_report";
 
@@ -170,15 +170,25 @@ pub(crate) fn symbol_takes_context(module: &Module, symbol: &str) -> bool {
         .any(|table| table.passes_context(symbol))
 }
 
-/// Loads the compiled program's context into `reg` and returns that pointer.
+/// Stack-allocates a call-scoped `(bn_ctx, bn_report)` pair, initializes it via
+/// `bn_abi_program_context_init`, and returns the context pointer.
 pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) -> (T, O) {
+    let report_reg = format!("{reg}_report");
+    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
+    let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
+    text.entry_alloca(&report_reg, report_ty);
+    text.entry_alloca(reg, ctx_ty);
     text.declare_external(ExternalSignature {
-        name: PROGRAM_CONTEXT.to_string(),
-        ret: T::Ptr,
-        params: Vec::new(),
+        name: PROGRAM_CONTEXT_INIT.to_string(),
+        ret: T::Void,
+        params: vec![T::Ptr, T::Ptr],
         variadic: false,
     });
-    text.assign(reg, I::call(T::Ptr, PROGRAM_CONTEXT, Vec::new()));
+    text.emit(I::call(
+        T::Void,
+        PROGRAM_CONTEXT_INIT,
+        vec![(T::Ptr, O::reg(reg)), (T::Ptr, O::reg(&report_reg))],
+    ));
     (T::Ptr, O::reg(reg))
 }
 

@@ -411,7 +411,10 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
     };
     lower_in_test(&mut text, ValueId(3), &binding, &[], &analysis);
     let rendered = text.render();
-    assert!(rendered.contains("call ptr @bn_abi_program_context()"));
+    assert!(
+        rendered
+            .contains("call void @bn_abi_program_context_init(ptr %abictx3, ptr %abictx3_report)")
+    );
     assert!(rendered.contains("call i32 @desk_member(ptr %abictx3)"));
     let adopt = rendered
         .find("call void @bn_abi_adopt_report(ptr %abictx3)")

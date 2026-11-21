@@ -281,8 +281,10 @@ fn a_nested_report_does_not_overwrite_the_outer_one() {
     assert_eq!(c_text(inner.operation), "inner");
     assert_eq!(c_text(inner.message), "inner-message");
     assert_eq!(c_text(inner.cause), "inner-cause");
-    bn_report_clear(std::ptr::from_mut(&mut outer));
-    bn_report_clear(std::ptr::from_mut(&mut outer));
+    // SAFETY: `outer` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut outer)) };
+    // SAFETY: `outer` is still valid; a second clear is a documented no-op.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut outer)) };
     assert_eq!(outer.code, BN_OK, "a cleared report has no failure");
     assert!(outer.operation.is_null(), "clear drops the operation");
     assert!(outer.message.is_null(), "clear drops the message");
@@ -292,7 +294,8 @@ fn a_nested_report_does_not_overwrite_the_outer_one() {
         "inner",
         "clearing the outer leaves the inner"
     );
-    bn_report_clear(std::ptr::from_mut(&mut inner));
+    // SAFETY: `inner` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut inner)) };
 }
 
 #[test]
@@ -319,7 +322,8 @@ fn the_library_keeps_no_pointer_after_the_call() {
     );
     assert_eq!(c_text(report.message), "", "a null message is empty");
     assert_eq!(c_text(report.cause), "", "a null cause is empty");
-    bn_report_clear(std::ptr::from_mut(&mut report));
+    // SAFETY: `report` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut report)) };
 }
 
 #[test]
@@ -402,7 +406,8 @@ fn a_text_at_the_bound_is_copied() {
         c_text(report.operation).chars().all(|byte| byte == 'b'),
         "the copy is the bytes that were passed"
     );
-    bn_report_clear(std::ptr::from_mut(&mut report));
+    // SAFETY: `report` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut report)) };
 }
 
 #[test]
@@ -432,7 +437,8 @@ fn replacing_a_report_drops_the_previous_text() {
         "second",
         "the later text replaces the earlier one"
     );
-    bn_report_clear(std::ptr::from_mut(&mut report));
+    // SAFETY: `report` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut report)) };
 }
 
 #[test]
@@ -447,7 +453,8 @@ fn a_stop_names_its_diagnostic_on_the_report_and_returns_the_stop_status() {
     assert_eq!(c_text(report.operation), "");
     assert_eq!(c_text(report.cause), "");
     assert_ne!(BN_STOP, BN_OK, "a stop is never success");
-    bn_report_clear(std::ptr::from_mut(&mut report));
+    // SAFETY: `report` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_report_clear(std::ptr::from_mut(&mut report)) };
 }
 
 #[test]

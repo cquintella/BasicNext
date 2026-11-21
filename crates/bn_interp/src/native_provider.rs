@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Word};
-use bn_abi::{bn_report, bounded_text};
 use bn_diag::Diagnostic;
 use bn_ir::binding::{
     AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
@@ -22,6 +21,7 @@ use bn_types::{FloatType, IntegerType};
 use bn_value::{Value, shared_string};
 
 use crate::LibraryCall;
+use crate::library_call::ReportTexts;
 use crate::provider::{CoreContext, HookHost, Provider};
 
 /// Finds the thunk of one native symbol.
@@ -55,6 +55,8 @@ struct Member {
     /// The member is `<Class>.CONSTRUCTOR`: `NEW` calls it with the
     /// arguments ([`Provider::construct`]); the later call does nothing.
     constructor: bool,
+    /// Whether any parameter crosses as a vector or writable region.
+    has_regions: bool,
     /// The run-time errors a `stop` member may stop with; empty otherwise.
     stops: Vec<bn_diag::DiagId>,
     /// How a stop names the member: `BNMath.ABS`.
@@ -108,10 +110,15 @@ impl NativeProvider {
             let entry = ready(path, native, thunks, fields)?;
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);
+            let has_regions = entry
+                .parameters()
+                .iter()
+                .any(|word| matches!(word, Word::Vector(_) | Word::Region(_)));
             let member = Member {
                 entry,
                 handle_class,
                 constructor,
+                has_regions,
                 stops: native.stops.clone(),
                 name: bn_diag::library_stop::member_name(library, name),
             };
@@ -194,17 +201,12 @@ impl NativeProvider {
         span: Span,
     ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
         let marshalled = marshal(ready.entry, arguments, self.fields, span)?;
-        let mut frame = LibraryCall::new(
-            host.output,
-            host.policy,
-            bn_rt::timestamp_ms(),
-            host.console,
-            host.filesystem,
-        );
+        let mut frame =
+            LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
-        let report = frame.report();
+        let report = frame.report_texts();
         let written = marshalled.written_regions();
-        finish(outcome, report, &self.library, ready, span).map(|value| (value, written))
+        finish(outcome, &report, &self.library, ready, span).map(|value| (value, written))
     }
 
     /// Calls `ready` for a program: a writable region is read from the
@@ -217,15 +219,29 @@ impl NativeProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        let policy = core.host().policy().clone();
+        let console = core.module().console_import.is_some();
+        let filesystem = core.module().filesystem_import.is_some();
+        if !ready.has_regions {
+            let (value, _) = self.call_member(
+                CallHost {
+                    output: core.output(),
+                    policy,
+                    console,
+                    filesystem,
+                },
+                ready,
+                arguments,
+                span,
+            )?;
+            return Ok(value);
+        }
         let (prepared, regions) = crate::native_vector::read_regions(
             ready.entry.parameters(),
             arguments,
             core.memory(),
             span,
         )?;
-        let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
         let (value, written) = self.call_member(
             CallHost {
                 output: core.output(),
@@ -288,13 +304,8 @@ impl Provider for NativeProvider {
         host: HookHost<'_>,
     ) -> Option<bool> {
         let entry = *self.hooks.get(symbol)?;
-        let mut frame = LibraryCall::new(
-            host.output,
-            host.policy,
-            bn_rt::timestamp_ms(),
-            host.console,
-            host.filesystem,
-        );
+        let mut frame =
+            LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
         let outcome = frame.with_context(|ctx| entry.call(ctx, &[Argument::Handle(id)]));
         Some(outcome.is_ok())
     }
@@ -763,7 +774,7 @@ fn int_word(field: &Value, span: Span) -> Result<u64, Diagnostic> {
 
 fn finish(
     outcome: Result<bn_abi::thunk::Value, Failure>,
-    report: bn_report,
+    report: &ReportTexts,
     library: &str,
     member: &Member,
     span: Span,
@@ -787,7 +798,7 @@ fn finish(
                 id,
             }
         }
-        Err(_) if !member.stops.is_empty() => return Err(stop(&report, member, span)),
+        Err(_) if !member.stops.is_empty() => return Err(stop(report, member, span)),
         Err(failure) => error_value(report, failure.status),
     })
 }
@@ -795,11 +806,11 @@ fn finish(
 /// The diagnostic a `stop` member raises at the call: the declared run-time
 /// error its report names, or `LIBRARY_CONTRACT_BROKEN` when the report names
 /// none or an id the record does not declare.
-fn stop(report: &bn_report, member: &Member, span: Span) -> Diagnostic {
+fn stop(report: &ReportTexts, member: &Member, span: Span) -> Diagnostic {
     let reported = if report.code == bn_abi::BN_STOP {
-        bounded_text(report.message).unwrap_or_default()
+        report.message.as_str()
     } else {
-        String::new()
+        ""
     };
     let declared = member
         .stops
@@ -899,7 +910,7 @@ fn float_result(number: f64, entry: &Entry) -> Value {
     }
 }
 
-fn error_value(report: bn_report, status: i32) -> Value {
+fn error_value(report: &ReportTexts, status: i32) -> Value {
     let code = if report.code == 0 {
         status
     } else {
@@ -907,9 +918,9 @@ fn error_value(report: bn_report, status: i32) -> Value {
     };
     Value::error_report(
         code,
-        &bounded_text(report.operation).unwrap_or_default(),
-        bounded_text(report.message).unwrap_or_default(),
-        bounded_text(report.cause).unwrap_or_default(),
+        &report.operation,
+        report.message.clone(),
+        report.cause.clone(),
     )
 }
 

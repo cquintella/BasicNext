@@ -49,8 +49,13 @@ fn transfer_count(length: i64) -> Option<usize> {
     (count <= HOST_TRANSFER_MAX_BYTES).then_some(count)
 }
 
+#[allow(
+    unsafe_code,
+    reason = "reads a C string bounded by MAX_REPORT_TEXT_BYTES"
+)]
 extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i32 {
-    let Some(name) = bn_abi::bounded_text(capability) else {
+    // SAFETY: `capability` is a NUL-terminated C string from the library call.
+    let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
         return HOST_REFUSED;
     };
     let granted = if name == CAPABILITY_CONSOLE {
@@ -63,6 +68,10 @@ extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i
     if granted { BN_OK } else { HOST_REFUSED }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "reads the bounded byte slice for console output"
+)]
 extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
     let Some(count) = transfer_count(length) else {
         return HOST_REFUSED;
@@ -70,7 +79,8 @@ extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length
     if bytes.is_null() && count > 0 {
         return HOST_REFUSED;
     }
-    let slice = bn_abi::bounded_bytes(bytes, count);
+    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
+    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     crate::libc_write_stdout(slice).map_or(HOST_REFUSED, |()| BN_OK)
 }
 
@@ -78,12 +88,16 @@ extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
     crate::libc_fflush().map_or(HOST_REFUSED, |()| BN_OK)
 }
 
-#[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
+#[allow(
+    unsafe_code,
+    reason = "reads bounded path and writes file handle into caller slot"
+)]
 extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
         return HOST_REFUSED;
     }
-    let Some(text) = bn_abi::bounded_text(path) else {
+    // SAFETY: `path` is a NUL-terminated C string from the library call.
+    let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
         return HOST_REFUSED;
     };
     if !allows(POLICY_FILESYSTEM) {
@@ -102,6 +116,7 @@ extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *
     BN_OK
 }
 
+#[allow(unsafe_code, reason = "reads the bounded byte slice for file output")]
 extern "C" fn program_file_write(
     _host: *mut c_void,
     file: u64,
@@ -118,7 +133,8 @@ extern "C" fn program_file_write(
     let Some(opened) = files.files.get_mut(&file) else {
         return HOST_REFUSED;
     };
-    let slice = bn_abi::bounded_bytes(bytes, count);
+    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
+    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     opened.write_all(slice).map_or(HOST_REFUSED, |()| BN_OK)
 }
 
@@ -144,32 +160,58 @@ extern "C" fn program_invoke(
     HOST_REFUSED
 }
 
+static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
+    program_allows,
+    program_console_write,
+    program_console_flush,
+    program_file_open,
+    program_file_write,
+    program_file_close,
+    program_timestamp,
+    program_invoke,
+);
+
 struct ProgramSlot {
-    host: bn_host_v1,
     report: bn_report,
     ctx: bn_ctx,
 }
 
 fn program_slot() -> ProgramSlot {
-    let host = bn_host_v1::new(
-        program_allows,
-        program_console_write,
-        program_console_flush,
-        program_file_open,
-        program_file_write,
-        program_file_close,
-        program_timestamp,
-        program_invoke,
-    );
     ProgramSlot {
-        host,
         report: bn_report::empty(),
-        ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
+        ctx: bn_ctx::new(
+            &raw const PROGRAM_HOST,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        ),
     }
 }
 
 thread_local! {
     static PROGRAM: RefCell<ProgramSlot> = RefCell::new(program_slot());
+}
+
+/// Initializes a caller-owned `bn_ctx` and `bn_report` for a single native
+/// call, keeping nested/reentrant callbacks isolated on their own stack frame.
+#[allow(
+    unsafe_code,
+    reason = "initializes caller-allocated bn_ctx and bn_report slots"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_report) {
+    if ctx.is_null() || report.is_null() {
+        return;
+    }
+    // SAFETY: `report` was checked non-null and is owned by the caller's frame.
+    unsafe { report.write(bn_report::empty()) };
+    // SAFETY: `ctx` was checked non-null and is owned by the caller's frame.
+    unsafe {
+        ctx.write(bn_ctx::new(
+            &raw const PROGRAM_HOST,
+            std::ptr::null_mut(),
+            report,
+        ));
+    }
 }
 
 /// The context a compiled program passes into a library call.
@@ -181,17 +223,18 @@ thread_local! {
 pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
     PROGRAM.with(|slot| {
         let slot = &mut *slot.borrow_mut();
-        slot.ctx.host = &raw const slot.host;
+        slot.ctx.host = &raw const PROGRAM_HOST;
         slot.ctx.report = &raw mut slot.report;
         &raw const slot.ctx
     })
 }
 
-/// Copies this call's report into the thread-local the compiled `Error` reads.
+/// Copies this call's report into the thread-local the compiled `Error` reads,
+/// then clears the report so its code is reset and its strings are freed.
 /// A null context, a null report, or a success code (`0`) leaves that local alone.
 #[allow(
     unsafe_code,
-    reason = "reads the report pointer of the context the caller passed"
+    reason = "reads and clears the report pointer of the context the caller passed"
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
@@ -204,12 +247,16 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
     }
     let code = report_code(report);
     if code == BN_OK {
+        // SAFETY: `report` is non-null and owned by the caller's frame.
+        unsafe { bn_abi::bn_report_clear(report) };
         return;
     }
     let operation = report_text(field_operation(report));
     let message = report_text(field_message(report));
     let cause = report_text(field_cause(report));
     crate::set_error_report(code, &operation, message, cause);
+    // SAFETY: `report` is non-null and owned by the caller's frame.
+    unsafe { bn_abi::bn_report_clear(report) };
 }
 
 #[allow(unsafe_code, reason = "reads the report pointer of a non-null context")]
@@ -243,8 +290,13 @@ fn field_cause(report: *mut bn_report) -> *const c_char {
 }
 
 /// The report text, or empty when the pointer is null, unterminated, or not UTF-8.
+#[allow(
+    unsafe_code,
+    reason = "reads bounded report text written by bn_report_set"
+)]
 fn report_text(text: *const c_char) -> String {
-    bn_abi::bounded_text(text).unwrap_or_default()
+    // SAFETY: `text` is null or a NUL-terminated string owned by `bn_abi::report`.
+    unsafe { bn_abi::bounded_text(text) }.unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -303,10 +355,12 @@ mod tests {
         assert_eq!(operation, "kept-op");
         assert_eq!(message, "kept-message");
         assert_eq!(cause, "kept-cause");
+        assert_eq!(kept.code, BN_OK, "adopt_report must clear report.code");
         super::bn_abi_adopt_report(&raw const other_ctx);
         let (code, operation, _, _) = crate::take_error_report();
         assert_eq!(code, 7);
         assert_eq!(operation, "other-op");
+        assert_eq!(other.code, BN_OK, "adopt_report must clear report.code");
     }
 
     #[test]

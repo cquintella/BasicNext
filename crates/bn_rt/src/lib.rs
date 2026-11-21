@@ -62,7 +62,7 @@ pub mod text_abi;
 pub mod trap_abi;
 mod vector_abi;
 
-pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context};
+pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
 pub use stack_abi::bn_rt_stack_check;
 pub use vector_abi::{Row, bn_rt_vector_nest};
 

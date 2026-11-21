@@ -75,16 +75,16 @@ pub extern "C" fn bn_report_set(
 
 /// Drops the texts of `report` and leaves it empty. A null pointer and a
 /// second call are no-ops.
-#[allow(
-    unsafe_code,
-    clippy::not_unsafe_ptr_arg_deref,
-    reason = "the host passes the report it owns"
-)]
-pub fn bn_report_clear(report: *mut bn_report) {
+///
+/// # Safety
+///
+/// If `report` is non-null, it must be valid for writes and properly aligned.
+#[allow(unsafe_code, reason = "the host passes the report it owns")]
+pub unsafe fn bn_report_clear(report: *mut bn_report) {
     if report.is_null() {
         return;
     }
-    // SAFETY: `report` is non-null. The host calls clear before the report goes away.
+    // SAFETY: `report` is non-null. The caller guarantees it is valid for writes.
     let slot = unsafe { &mut *report };
     *slot = bn_report::empty();
     drop(texts().remove(&key(report)));

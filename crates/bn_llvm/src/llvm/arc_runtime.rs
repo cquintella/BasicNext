@@ -34,8 +34,11 @@ pub(crate) const STOP_CODE_GLOBAL: &str = ".bn_stop_code";
 /// The definitions of the two `STOP` globals.
 pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
     use crate::ir::{Linkage, LlvmGlobal};
-    let private =
-        |name: &str, ty, init| LlvmGlobal::variable(name, ty, init).with_linkage(Linkage::Private);
+    let private = |name: &str, ty, init| {
+        LlvmGlobal::variable(name, ty, init)
+            .with_linkage(Linkage::Private)
+            .thread_local()
+    };
     text.global(private(
         STOPPING_GLOBAL,
         LlvmType::I1,

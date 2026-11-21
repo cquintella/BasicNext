@@ -163,3 +163,27 @@ fn a_long_operator_chain_is_not_nesting_and_runs_on_both_backends() {
     let compiled = run(&mut Command::new(&artifact), None, TIMEOUT).expect("run artifact");
     assert_eq!(String::from_utf8_lossy(&compiled.stdout), expected);
 }
+
+#[test]
+fn a_long_postfix_chain_does_not_overflow_the_stack() {
+    let directory = TestDir::new("postfix-chain").expect("directory");
+    let cast_chain = format!(
+        "FUNCTION Start() AS INTEGER\n    PRINT 1{}\n    RETURN 0\nEND FUNCTION\n",
+        " AS INT32".repeat(50_000)
+    );
+    let cast_path = write(&directory, "cast-chain.bn", &cast_chain);
+    assert_accepted(&cast_path);
+
+    let member_chain = format!(
+        "CLASS Node\n    PUBLIC FIELD next AS Node\nEND CLASS\nFUNCTION Start() AS INTEGER\n    LET n AS Node = NEW Node()\n    PRINT n{}\n    RETURN 0\nEND FUNCTION\n",
+        ".next".repeat(50_000)
+    );
+    let member_path = write(&directory, "member-chain.bn", &member_chain);
+    let mut output = check(&member_path);
+    output.accept_expected_status();
+    assert_ne!(
+        output.status.code(),
+        NO_EXIT_CODE,
+        "member postfix chain must not overflow the stack"
+    );
+}
