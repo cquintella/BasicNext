@@ -264,6 +264,174 @@ impl Packed {
     }
 }
 
+/// A `Send`-safe numeric buffer whose heap backing stays at a fixed address
+/// while its length is unchanged.
+#[derive(Debug)]
+pub(crate) enum NumericBuffer {
+    Byte(Vec<u8>),
+    Int8(Vec<i8>),
+    Int16(Vec<i16>),
+    Int32(Vec<i32>),
+    Int64(Vec<i64>),
+    UInt16(Vec<u16>),
+    UInt32(Vec<u32>),
+    UInt64(Vec<u64>),
+    Float32(Vec<f32>),
+    Float64(Vec<f64>),
+}
+
+impl NumericBuffer {
+    /// Packs `items` of `layout` into a new buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic if `layout` is not numeric or an element mismatches/overflows.
+    pub(crate) fn pack(layout: Layout, items: &[Value], span: Span) -> Result<Self, Diagnostic> {
+        let mut held = Vec::new();
+        match layout.pack(items, &mut held, span)? {
+            Packed::Byte(v) => Ok(Self::Byte(v)),
+            Packed::Int8(v) => Ok(Self::Int8(v)),
+            Packed::Int16(v) => Ok(Self::Int16(v)),
+            Packed::Int32(v) => Ok(Self::Int32(v)),
+            Packed::Int64(v) => Ok(Self::Int64(v)),
+            Packed::UInt16(v) => Ok(Self::UInt16(v)),
+            Packed::UInt32(v) => Ok(Self::UInt32(v)),
+            Packed::UInt64(v) => Ok(Self::UInt64(v)),
+            Packed::Float32(v) => Ok(Self::Float32(v)),
+            Packed::Float64(v) => Ok(Self::Float64(v)),
+            Packed::Boolean(_) | Packed::String(_) => Err(mismatch("number", span)),
+        }
+    }
+
+    /// Writes what the library left in this buffer back to `handle` in `memory`.
+    ///
+    /// # Errors
+    ///
+    /// A stale pointer or out-of-bounds index.
+    pub(crate) fn write_to(
+        &self,
+        memory: &mut Heap<Value>,
+        handle: bn_runtime::Handle,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let integers = |kind: IntegerType, items: Vec<i128>| -> Vec<Value> {
+            items
+                .into_iter()
+                .map(|item| Value::Integer(item, kind))
+                .collect()
+        };
+        let values = match self {
+            Self::Byte(items) => integers(IntegerType::Byte, widen(items)),
+            Self::Int8(items) => integers(IntegerType::Int8, widen(items)),
+            Self::Int16(items) => integers(IntegerType::Int16, widen(items)),
+            Self::Int32(items) => integers(IntegerType::Int32, widen(items)),
+            Self::Int64(items) => integers(IntegerType::Int64, widen(items)),
+            Self::UInt16(items) => integers(IntegerType::UInt16, widen(items)),
+            Self::UInt32(items) => integers(IntegerType::UInt32, widen(items)),
+            Self::UInt64(items) => integers(IntegerType::UInt64, widen(items)),
+            Self::Float32(items) => items
+                .iter()
+                .map(|item| Value::Float(f64::from(*item), FloatType::Float32))
+                .collect(),
+            Self::Float64(items) => items
+                .iter()
+                .map(|item| Value::Float(*item, FloatType::Float64))
+                .collect(),
+        };
+        for (index, value) in values.into_iter().enumerate() {
+            *memory.get_mut(handle, index, span)? = value;
+        }
+        Ok(())
+    }
+
+    /// Refreshes this buffer in place from `handle` in `memory` when the length
+    /// still matches so the backing allocation does not move.
+    ///
+    /// # Errors
+    ///
+    /// A type mismatch or overflow while packing elements.
+    pub(crate) fn refresh_from(
+        &mut self,
+        layout: Layout,
+        memory: &Heap<Value>,
+        handle: bn_runtime::Handle,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        let Ok(length) = memory.len(handle, span) else {
+            return Ok(());
+        };
+        let mut items = Vec::with_capacity(length);
+        for index in 0..length {
+            items.push(memory.get(handle, index, span)?.clone());
+        }
+        let fresh = Self::pack(layout, &items, span)?;
+        match (self, fresh) {
+            (Self::Byte(dst), Self::Byte(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Int8(dst), Self::Int8(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Int16(dst), Self::Int16(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Int32(dst), Self::Int32(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Int64(dst), Self::Int64(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::UInt16(dst), Self::UInt16(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::UInt32(dst), Self::UInt32(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::UInt64(dst), Self::UInt64(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Float32(dst), Self::Float32(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (Self::Float64(dst), Self::Float64(src)) if dst.len() == src.len() => {
+                dst.copy_from_slice(&src);
+            }
+            (slot, replacement) => *slot = replacement,
+        }
+        Ok(())
+    }
+
+    /// The `VectorArgument` pointing into this buffer.
+    pub(crate) fn argument(
+        &self,
+        layout: Layout,
+        span: Span,
+    ) -> Result<VectorArgument, Diagnostic> {
+        let (pointer, length) = match self {
+            Self::Byte(items) => (items.as_ptr(), items.len()),
+            Self::Int8(items) => (items.as_ptr().cast(), items.len()),
+            Self::Int16(items) => (items.as_ptr().cast(), items.len()),
+            Self::Int32(items) => (items.as_ptr().cast(), items.len()),
+            Self::Int64(items) => (items.as_ptr().cast(), items.len()),
+            Self::UInt16(items) => (items.as_ptr().cast(), items.len()),
+            Self::UInt32(items) => (items.as_ptr().cast(), items.len()),
+            Self::UInt64(items) => (items.as_ptr().cast(), items.len()),
+            Self::Float32(items) => (items.as_ptr().cast(), items.len()),
+            Self::Float64(items) => (items.as_ptr().cast(), items.len()),
+        };
+        let length = i32::try_from(length).map_err(|_| overflow(span))?;
+        Ok(VectorArgument {
+            pointer: if length == 0 {
+                std::ptr::null()
+            } else {
+                pointer
+            },
+            length,
+            element: layout.code(),
+        })
+    }
+}
+
 /// A writable region argument: the allocation the program's pointer names.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Region {

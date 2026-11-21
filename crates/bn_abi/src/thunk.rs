@@ -25,6 +25,12 @@ pub enum Word {
     Boolean,
     /// A borrowed STRING payload.
     String,
+    /// A network endpoint (`address: *const c_char`, `port: i32`).
+    Endpoint,
+    /// A CIDR network (`net: *const c_char`, `prefix: i32`).
+    Cidr,
+    /// A network address (`*const c_char`).
+    Address,
     /// A counted handle.
     Handle,
     /// One pointer to the C struct named here (`Event`, `Apache`).
@@ -75,6 +81,8 @@ pub enum ResultShape {
     Handle,
     /// `STRING OR Error`. The string is owned by the caller.
     StringOrError,
+    /// `ADDRESS OR Error`. The string is owned by the caller.
+    AddressOrError,
     /// A handle `OR Error`. The handle is one count owned by the caller.
     HandleOrError,
     /// `INT64 OR Error`.
@@ -112,6 +120,24 @@ pub struct VectorArgument {
     pub element: i32,
 }
 
+/// A borrowed network endpoint argument.
+#[derive(Clone, Copy, Debug)]
+pub struct EndpointArgument {
+    /// Borrowed address STRING.
+    pub address: *const std::ffi::c_char,
+    /// TCP/UDP port.
+    pub port: i32,
+}
+
+/// A borrowed CIDR network argument.
+#[derive(Clone, Copy, Debug)]
+pub struct CidrArgument {
+    /// Borrowed network STRING.
+    pub net: *const std::ffi::c_char,
+    /// Prefix length.
+    pub prefix: i32,
+}
+
 /// One argument the caller passes, already a C-level value.
 #[derive(Clone, Copy, Debug)]
 pub enum Argument {
@@ -125,6 +151,12 @@ pub enum Argument {
     Boolean(i32),
     /// Borrowed STRING payload. The thunk does not retain it.
     String(*const std::ffi::c_char),
+    /// Network endpoint.
+    Endpoint(EndpointArgument),
+    /// CIDR network.
+    Cidr(CidrArgument),
+    /// Network address: borrowed address STRING.
+    Address(*const std::ffi::c_char),
     /// Counted handle.
     Handle(u64),
     /// Pointer to the generated C struct for this parameter.
@@ -150,6 +182,8 @@ pub enum Value {
     Boolean(bool),
     /// A STRING the caller owns.
     String(*mut std::ffi::c_char),
+    /// An `ADDRESS` STRING the caller owns.
+    Address(*mut std::ffi::c_char),
     /// One handle count the caller owns.
     Handle(u64),
     /// `NA`.

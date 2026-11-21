@@ -38,6 +38,12 @@ pub enum Param {
     Boolean,
     /// A borrowed STRING.
     String,
+    /// An endpoint (`address: *const c_char, port: i32`).
+    Endpoint,
+    /// A CIDR (`net: *const c_char, prefix: i32`).
+    Cidr,
+    /// A network address (`*const c_char`).
+    Address,
     /// A counted handle.
     Handle,
     /// An exported struct, passed as its fields.
@@ -68,6 +74,7 @@ pub enum Return {
     String,
     Handle,
     StringOrError,
+    AddressOrError,
     HandleOrError,
     Int64OrError,
     Float64OrError,
@@ -231,7 +238,10 @@ fn param(
         AbiType::Int64 if is_integer(declared) => Param::Int64,
         AbiType::Float64 if is_float(declared) => Param::Float64,
         AbiType::Boolean if declared == "BOOLEAN" => Param::Boolean,
-        AbiType::String if declared == "STRING" => Param::String,
+        AbiType::String if declared == "STRING" || declared == "STRING OR NULL" => Param::String,
+        AbiType::Endpoint if matches!(declared, "ENDPOINT" | "Net.Endpoint") => Param::Endpoint,
+        AbiType::Cidr if matches!(declared, "CIDR" | "Net.CIDR") => Param::Cidr,
+        AbiType::Address if matches!(declared, "ADDRESS" | "Net.Address") => Param::Address,
         AbiType::Handle if scalar_test_type(declared).is_none() && !declared.contains('[') => {
             Param::Handle
         }
@@ -299,6 +309,11 @@ fn result(
         ResultConvention::Value(AbiType::String) if string => Some(Return::String),
         ResultConvention::Value(AbiType::Handle) if handle || constructor => Some(Return::Handle),
         ResultConvention::ValueOrError(AbiType::String) if string => Some(Return::StringOrError),
+        ResultConvention::ValueOrError(AbiType::Address)
+            if matches!(declared, "ADDRESS" | "Net.Address") =>
+        {
+            Some(Return::AddressOrError)
+        }
         ResultConvention::ValueOrError(AbiType::Handle) if handle || constructor => {
             Some(Return::HandleOrError)
         }

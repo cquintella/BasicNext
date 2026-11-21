@@ -685,6 +685,140 @@ pub(crate) fn build_async_callback(
     }
 }
 
+/// Context for a `BNWeb` route/filter callback executed in an isolated interpreter.
+struct WebCallbackContext {
+    module: bn_ir::Module,
+    task: String,
+    host: crate::HostEnv,
+}
+
+#[allow(
+    unsafe_code,
+    reason = "drops a boxed WebCallbackContext when the server releases the callback"
+)]
+extern "C" fn drop_web_context(context: *mut c_void) {
+    if context.is_null() {
+        return;
+    }
+    // SAFETY: `context` was created by `Box::into_raw(Box::new(WebCallbackContext { .. }))`.
+    drop(unsafe { Box::from_raw(context.cast::<WebCallbackContext>()) });
+}
+
+#[allow(
+    unsafe_code,
+    reason = "executes a Basic Next BNWeb route or filter handler in an isolated interpreter"
+)]
+extern "C" fn interp_web_trampoline(
+    context: *mut c_void,
+    arguments: *const BnCallbackValue,
+    count: u32,
+    _out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> u32 {
+    if context.is_null() || arguments.is_null() || count < 2 {
+        return 1;
+    }
+    // SAFETY: `context` is a live `WebCallbackContext` owned by the callback.
+    let task_ctx = unsafe { &*context.cast::<WebCallbackContext>() };
+    // SAFETY: `count >= 2` and `arguments` points to at least 2 `BnCallbackValue`s.
+    let slice = unsafe { std::slice::from_raw_parts(arguments, 2) };
+    let (request_id, response_id) = (
+        // SAFETY: `BNWeb` passes `Handle` values for `Request` and `Response`.
+        unsafe { slice[0].payload.handle },
+        // SAFETY: as above.
+        unsafe { slice[1].payload.handle },
+    );
+    let args = vec![
+        bn_value::Value::LibraryHandle {
+            provider: bn_value::shared_string("BNWeb"),
+            kind: bn_value::shared_string("Request"),
+            id: request_id,
+        },
+        bn_value::Value::LibraryHandle {
+            provider: bn_value::shared_string("BNWeb"),
+            kind: bn_value::shared_string("Response"),
+            id: response_id,
+        },
+    ];
+    let mut input = std::io::Cursor::new(Vec::<u8>::new());
+    let mut output = Vec::new();
+    let outcome = crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
+        let Some(function) = validated
+            .as_module()
+            .functions
+            .iter()
+            .find(|function| function.name == task_ctx.task)
+        else {
+            return Err(crate::runtime_error(
+                bn_diag::DiagId::FUNCTION_NOT_FOUND,
+                format!("function '{}' was not found", task_ctx.task),
+                crate::default_span(),
+            ));
+        };
+        crate::execute_named_shared_with_host(
+            validated.as_module(),
+            function,
+            args,
+            &mut input,
+            &mut output,
+            &task_ctx.host,
+        )
+    });
+    match outcome {
+        Ok(bn_value::Value::Error { code, message, .. }) => {
+            if !out_error.is_null() {
+                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
+                // SAFETY: `out_error` was checked non-null.
+                unsafe {
+                    *out_error = BnCallbackError {
+                        code: u32::try_from(code).unwrap_or(1),
+                        message: text,
+                        message_length: len,
+                    };
+                }
+            }
+            1
+        }
+        Ok(_) => 0,
+        Err(diag) => {
+            if !out_error.is_null() {
+                let message = diag.message.to_string();
+                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
+                // SAFETY: `out_error` was checked non-null.
+                unsafe {
+                    *out_error = BnCallbackError {
+                        code: 1,
+                        message: text,
+                        message_length: len,
+                    };
+                }
+            }
+            1
+        }
+    }
+}
+
+/// Builds a [`BnCallback`] that executes a `BNWeb` `(Request, Response) -> VOID`
+/// handler in an isolated interpreter.
+#[must_use]
+pub(crate) fn build_web_callback(
+    module: bn_ir::Module,
+    task: String,
+    host: crate::HostEnv,
+) -> BnCallback {
+    let context =
+        Box::into_raw(Box::new(WebCallbackContext { module, task, host })).cast::<c_void>();
+    BnCallback {
+        task: Some(interp_web_trampoline),
+        context,
+        drop_context: Some(drop_web_context),
+        arguments: std::ptr::null(),
+        argument_count: 0,
+    }
+}
+
 /// Converts a [`BnCallbackValueKind`] result from `bn_rt_dispatch_await` back
 /// into a [`bn_value::Value`].
 #[must_use]

@@ -577,14 +577,31 @@ pub fn execute_named_with_host(
     // A fresh module copy: the handles it opens end with it (0.6.md,
     // "Isolation and conformance").
     bn_core_copy::run(|| {
-        let mut executor =
-            Executor::new(validated.as_module(), input, output, host, None, None, None);
-        match executor.function(function, arguments)? {
-            Flow::Return(Some(value)) => Ok(value),
-            Flow::Return(None) => Ok(Value::Null),
-            Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
-        }
+        execute_named_shared_with_host(
+            validated.as_module(),
+            function,
+            arguments,
+            input,
+            output,
+            host,
+        )
     })
+}
+
+pub(crate) fn execute_named_shared_with_host(
+    module: &Module,
+    function: &bn_ir::Function,
+    arguments: Vec<Value>,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Value, Diagnostic> {
+    let mut executor = Executor::new(module, input, output, host, None, None, None);
+    match executor.function(function, arguments)? {
+        Flow::Return(Some(value)) => Ok(value),
+        Flow::Return(None) => Ok(Value::Null),
+        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
+    }
 }
 
 /// Executes a module after the language validator has produced its proof

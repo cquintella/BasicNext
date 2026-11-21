@@ -124,6 +124,9 @@ fn param_word(param: &Param) -> String {
         Param::Float64 => format!("{THUNK}::Word::Float64"),
         Param::Boolean => format!("{THUNK}::Word::Boolean"),
         Param::String => format!("{THUNK}::Word::String"),
+        Param::Endpoint => format!("{THUNK}::Word::Endpoint"),
+        Param::Cidr => format!("{THUNK}::Word::Cidr"),
+        Param::Address => format!("{THUNK}::Word::Address"),
         Param::Handle => format!("{THUNK}::Word::Handle"),
         Param::Struct(def) => format!("{THUNK}::Word::Struct(\"{}\")", def.name),
         Param::Vector(element) => format!("{THUNK}::Word::Vector(\"{element}\")"),
@@ -140,6 +143,9 @@ fn variant(param: &Param) -> &'static str {
         Param::Float64 => "Float64",
         Param::Boolean => "Boolean",
         Param::String => "String",
+        Param::Endpoint => "Endpoint",
+        Param::Cidr => "Cidr",
+        Param::Address => "Address",
         Param::Handle => "Handle",
         Param::Struct(_) => "Struct",
         Param::Vector(_) => "Vector",
@@ -182,6 +188,8 @@ fn bind_argument(
                 .map(|field| format!("record{index}.{}", field.name))
                 .collect()
         }
+        Param::Endpoint => vec![format!("word{index}.address"), format!("word{index}.port")],
+        Param::Cidr => vec![format!("word{index}.net"), format!("word{index}.prefix")],
         Param::Vector(_) => vec![
             format!("word{index}.pointer"),
             format!("word{index}.length"),
@@ -209,7 +217,8 @@ fn c_types(param: &Param) -> Vec<&'static str> {
         Param::Int32 | Param::Boolean => vec!["i32"],
         Param::Int64 => vec!["i64"],
         Param::Float64 => vec!["f64"],
-        Param::String => vec!["*const ::std::ffi::c_char"],
+        Param::String | Param::Address => vec!["*const ::std::ffi::c_char"],
+        Param::Endpoint | Param::Cidr => vec!["*const ::std::ffi::c_char", "i32"],
         Param::Handle => vec!["u64"],
         Param::Struct(def) => def
             .fields
@@ -245,6 +254,11 @@ fn out_of(result: Return) -> Option<Out> {
             "*mut ::std::ffi::c_char",
             "::std::ptr::null_mut::<::std::ffi::c_char>()",
             "String(out)",
+        ),
+        Return::AddressOrError => (
+            "*mut ::std::ffi::c_char",
+            "::std::ptr::null_mut::<::std::ffi::c_char>()",
+            "Address(out)",
         ),
         Return::HandleOrError => ("u64", "0_u64", "Handle(out)"),
         Return::Int64OrError | Return::Int64OrNaOrError => ("i64", "0_i64", "Int64(out)"),
@@ -292,6 +306,7 @@ fn return_type(result: Return) -> &'static str {
         | Return::Int32
         | Return::Boolean
         | Return::StringOrError
+        | Return::AddressOrError
         | Return::HandleOrError
         | Return::Int64OrError
         | Return::Float64OrError
@@ -396,6 +411,7 @@ fn result_code(thunk: &Thunk, call_args: &mut Vec<String>) -> String {
             value(out.as_ref().map_or("None", |out| out.value))
         ),
         Return::StringOrError
+        | Return::AddressOrError
         | Return::HandleOrError
         | Return::Int64OrError
         | Return::Float64OrError

@@ -79,19 +79,25 @@ impl ModuleSource {
         let mut module = Self::default();
         let mut class: Option<String> = None;
         let mut interface = false;
-        let mut open_struct: Option<StructDef> = None;
+        let mut open_struct: Option<Option<StructDef>> = None;
         for line in source.lines() {
             let trimmed = line.split(COMMENT).next().unwrap_or_default().trim();
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some(def) = open_struct.as_mut() {
+            if let Some(maybe_def) = open_struct.as_mut() {
                 if trimmed == STRUCT_END {
-                    if let Some(done) = open_struct.take() {
+                    if let Some(Some(done)) = open_struct.take() {
                         module.structs.insert(done.name.clone(), done);
                     }
-                } else if trimmed.contains(TYPE_SEPARATOR) {
-                    def.fields.push(field(trimmed)?);
+                } else if trimmed.contains(TYPE_SEPARATOR)
+                    && let Some(def) = maybe_def.as_mut()
+                {
+                    if let Some(parsed) = field(trimmed)? {
+                        def.fields.push(parsed);
+                    } else {
+                        *maybe_def = None;
+                    }
                 }
                 continue;
             }
@@ -104,10 +110,10 @@ impl ModuleSource {
                 continue;
             }
             if let Some(name) = trimmed.strip_prefix(STRUCT_WORD) {
-                open_struct = Some(StructDef {
+                open_struct = Some(Some(StructDef {
                     name: name.trim().to_owned(),
                     fields: Vec::new(),
-                });
+                }));
             } else if trimmed == CLASS_END {
                 class = None;
             } else if trimmed == INTERFACE_END {
@@ -127,8 +133,8 @@ impl ModuleSource {
                 module.signatures.insert(key, signature);
             }
         }
-        if let Some(def) = open_struct {
-            return Err(format!("struct {} has no {STRUCT_END}", def.name));
+        if open_struct.is_some() {
+            return Err(format!("unclosed struct before {STRUCT_END}"));
         }
         Ok(module)
     }
@@ -203,8 +209,10 @@ fn member(rest: &str, line: &str) -> Result<(String, Signature), String> {
         }
     }
     let close_at = close_at.ok_or_else(|| format!("unclosed parameter list: {line}"))?;
-    let inside = &after_name[..close_at];
-    let after = &after_name[close_at + 1..];
+    let inside = after_name
+        .get(..close_at)
+        .ok_or_else(|| format!("unclosed parameter list: {line}"))?;
+    let after = after_name.get(close_at + 1..).unwrap_or_default();
     let parameters = if inside.trim().is_empty() {
         Vec::new()
     } else {
@@ -243,29 +251,34 @@ fn split_top_level_params(inside: &str) -> Vec<&str> {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
-                parts.push(&inside[start..idx]);
+                if let Some(part) = inside.get(start..idx) {
+                    parts.push(part);
+                }
                 start = idx + 1;
             }
             _ => {}
         }
     }
-    parts.push(&inside[start..]);
+    if let Some(part) = inside.get(start..) {
+        parts.push(part);
+    }
     parts
 }
 
-fn field(line: &str) -> Result<Field, String> {
+fn field(line: &str) -> Result<Option<Field>, String> {
     let (name, ty) = line
         .split_once(TYPE_SEPARATOR)
         .ok_or_else(|| format!("untyped field: {line}"))?;
-    let kind = match ty.trim() {
+    let base_ty = ty.split('=').next().unwrap_or_default().trim();
+    let kind = match base_ty {
         "STRING" => FieldType::String,
         "INTEGER" => FieldType::Int64,
-        other => return Err(format!("field {} has type {other}", name.trim())),
+        _ => return Ok(None),
     };
-    Ok(Field {
+    Ok(Some(Field {
         name: name.trim().to_owned(),
         kind,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -320,6 +333,8 @@ END FUNCTION\n";
     fn an_unclosed_struct_or_parameter_list_is_refused() {
         assert!(ModuleSource::parse("EXPORT STRUCT A\n    x AS INTEGER\n").is_err());
         assert!(ModuleSource::parse("FUNCTION F(a AS INTEGER\n").is_err());
-        assert!(ModuleSource::parse("EXPORT STRUCT A\n    x AS FLOAT\nEND STRUCT\n").is_err());
+        let skipped =
+            ModuleSource::parse("EXPORT STRUCT A\n    x AS FLOAT\nEND STRUCT\n").expect("parse");
+        assert!(skipped.struct_def("A").is_none());
     }
 }

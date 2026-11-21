@@ -47,6 +47,16 @@ pub struct NativeProvider {
     hooks: HashMap<String, &'static Entry>,
     thunks: ThunkLookup,
     fields: FieldLookup,
+    pinned_regions: Vec<PinnedRegion>,
+}
+
+/// A `POINTER TO T[]` region whose packed C buffer must stay at a stable
+/// address across calls (for handle wrappers such as `BNFfi.*Array`).
+#[derive(Debug)]
+struct PinnedRegion {
+    handle: bn_runtime::Handle,
+    layout: crate::native_vector::Layout,
+    packed: crate::native_vector::NumericBuffer,
 }
 
 #[derive(Clone, Debug)]
@@ -139,6 +149,7 @@ impl NativeProvider {
             hooks,
             thunks,
             fields,
+            pinned_regions: Vec::new(),
         })
     }
 
@@ -202,7 +213,26 @@ impl NativeProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
-        let marshalled = marshal(ready.entry, arguments, self.fields, span)?;
+        self.call_member_with_pins(host, ready, arguments, &[], None, span)
+    }
+
+    fn call_member_with_pins(
+        &self,
+        host: CallHost<'_>,
+        ready: &Member,
+        arguments: &[Value],
+        pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
+        callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+        span: Span,
+    ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
+        let marshalled = marshal_with_pins(
+            ready.entry,
+            arguments,
+            self.fields,
+            pinned_args,
+            callback_host,
+            span,
+        )?;
         let mut frame =
             LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
@@ -211,21 +241,124 @@ impl NativeProvider {
         finish(outcome, &report, &self.library, ready, span).map(|value| (value, written))
     }
 
+    fn refresh_pinned_regions(
+        &mut self,
+        memory: &bn_runtime::Heap<Value>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        for pinned in &mut self.pinned_regions {
+            pinned
+                .packed
+                .refresh_from(pinned.layout, memory, pinned.handle, span)?;
+        }
+        Ok(())
+    }
+
+    fn flush_pinned_regions(
+        &self,
+        memory: &mut bn_runtime::Heap<Value>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        for pinned in &self.pinned_regions {
+            if memory.len(pinned.handle, span).is_ok() {
+                pinned.packed.write_to(memory, pinned.handle, span)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn pin_constructor_regions(
+        &mut self,
+        words: &[Word],
+        arguments: &[Value],
+        memory: &bn_runtime::Heap<Value>,
+        span: Span,
+    ) -> Result<Vec<(usize, bn_abi::thunk::VectorArgument)>, Diagnostic> {
+        let mut pinned_args = Vec::new();
+        for (index, (word, value)) in words.iter().zip(arguments.iter()).enumerate() {
+            let Word::Region(element) = word else {
+                continue;
+            };
+            let Value::Pointer { handle, .. } = value else {
+                return Err(crate::type_mismatch(
+                    element,
+                    "non-pointer",
+                    library_call(),
+                    span,
+                ));
+            };
+            let Some(layout) = crate::native_vector::Layout::of(element) else {
+                return Err(crate::type_mismatch(
+                    element,
+                    "unknown element",
+                    library_call(),
+                    span,
+                ));
+            };
+            let existing = self
+                .pinned_regions
+                .iter()
+                .position(|entry| entry.handle == *handle && entry.layout == layout);
+            let slot = if let Some(pos) = existing {
+                self.pinned_regions[pos]
+                    .packed
+                    .refresh_from(layout, memory, *handle, span)?;
+                pos
+            } else {
+                let len = memory.len(*handle, span)?;
+                let mut items = Vec::with_capacity(len);
+                for i in 0..len {
+                    items.push(memory.get(*handle, i, span)?.clone());
+                }
+                let packed = crate::native_vector::NumericBuffer::pack(layout, &items, span)?;
+                self.pinned_regions.push(PinnedRegion {
+                    handle: *handle,
+                    layout,
+                    packed,
+                });
+                self.pinned_regions.len() - 1
+            };
+            let arg = self.pinned_regions[slot].packed.argument(layout, span)?;
+            pinned_args.push((index, arg));
+        }
+        Ok(pinned_args)
+    }
+
     /// Calls `ready` for a program: a writable region is read from the
     /// program's memory before the call and written back after it, as a
     /// compiled program's library writes into the region itself.
     fn call_in_core(
-        &self,
+        &mut self,
         core: &mut dyn CoreContext,
         ready: &Member,
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.refresh_pinned_regions(core.memory(), span)?;
         let policy = core.host().policy().clone();
         let console = core.module().console_import.is_some();
         let filesystem = core.module().filesystem_import.is_some();
-        if !ready.has_regions {
-            let (value, _) = self.call_member(
+        let has_callbacks = ready
+            .entry
+            .parameters()
+            .iter()
+            .any(|word| matches!(word, Word::Callback));
+        let callback_env =
+            has_callbacks.then(|| (core.module().clone(), core.host().fork_for_task()));
+        let callback_host = callback_env.as_ref().map(|(module, host)| (module, host));
+        let value = if ready.has_regions
+            && ready.constructor
+            && matches!(
+                ready.entry.result(),
+                ResultShape::Handle | ResultShape::HandleOrError
+            ) {
+            let pinned_args = self.pin_constructor_regions(
+                ready.entry.parameters(),
+                arguments,
+                core.memory(),
+                span,
+            )?;
+            let (value, _) = self.call_member_with_pins(
                 CallHost {
                     output: core.output(),
                     policy,
@@ -234,28 +367,50 @@ impl NativeProvider {
                 },
                 ready,
                 arguments,
+                &pinned_args,
+                callback_host,
                 span,
             )?;
-            return Ok(value);
-        }
-        let (prepared, regions) = crate::native_vector::read_regions(
-            ready.entry.parameters(),
-            arguments,
-            core.memory(),
-            span,
-        )?;
-        let (value, written) = self.call_member(
-            CallHost {
-                output: core.output(),
-                policy,
-                console,
-                filesystem,
-            },
-            ready,
-            &prepared,
-            span,
-        )?;
-        crate::native_vector::write_regions(core.memory_mut(), &regions, written, span)?;
+            value
+        } else if !ready.has_regions {
+            let (value, _) = self.call_member_with_pins(
+                CallHost {
+                    output: core.output(),
+                    policy,
+                    console,
+                    filesystem,
+                },
+                ready,
+                arguments,
+                &[],
+                callback_host,
+                span,
+            )?;
+            value
+        } else {
+            let (prepared, regions) = crate::native_vector::read_regions(
+                ready.entry.parameters(),
+                arguments,
+                core.memory(),
+                span,
+            )?;
+            let (value, written) = self.call_member_with_pins(
+                CallHost {
+                    output: core.output(),
+                    policy,
+                    console,
+                    filesystem,
+                },
+                ready,
+                &prepared,
+                &[],
+                callback_host,
+                span,
+            )?;
+            crate::native_vector::write_regions(core.memory_mut(), &regions, written, span)?;
+            value
+        };
+        self.flush_pinned_regions(core.memory_mut(), span)?;
         Ok(value)
     }
 }
@@ -279,11 +434,11 @@ impl Provider for NativeProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let ready = self.find(member_id, member, span)?;
+        let ready = self.find(member_id, member, span)?.clone();
         if ready.constructor {
             return Ok(Value::Null);
         }
-        self.call_in_core(core, ready, arguments, span)
+        self.call_in_core(core, &ready, arguments, span)
     }
 
     fn construct(
@@ -294,8 +449,11 @@ impl Provider for NativeProvider {
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
         let class = class.rsplit('.').next().unwrap_or(class);
-        let ready = self.members.get(&bn_ir::names::constructor_name(class))?;
-        Some(self.call_in_core(core, ready, arguments, span))
+        let ready = self
+            .members
+            .get(&bn_ir::names::constructor_name(class))?
+            .clone();
+        Some(self.call_in_core(core, &ready, arguments, span))
     }
 
     fn handle_hook_hosted(
@@ -467,6 +625,7 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         ResultConvention::Value(AbiType::String) => ResultShape::String,
         ResultConvention::Value(AbiType::Handle) => ResultShape::Handle,
         ResultConvention::ValueOrError(AbiType::String) => ResultShape::StringOrError,
+        ResultConvention::ValueOrError(AbiType::Address) => ResultShape::AddressOrError,
         ResultConvention::ValueOrError(AbiType::Handle) => ResultShape::HandleOrError,
         ResultConvention::ValueOrError(AbiType::Int64) => ResultShape::Int64OrError,
         ResultConvention::ValueOrError(AbiType::Float64) => ResultShape::Float64OrError,
@@ -511,14 +670,17 @@ fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
         | (Word::Float64, AbiType::Float64)
         | (Word::Boolean, AbiType::Boolean)
         | (Word::String, AbiType::String)
-        | (Word::Handle, AbiType::Handle) => true,
+        | (Word::Endpoint, AbiType::Endpoint)
+        | (Word::Cidr, AbiType::Cidr)
+        | (Word::Address, AbiType::Address)
+        | (Word::Handle, AbiType::Handle)
+        | (Word::Callback, AbiType::Callback) => true,
         (Word::Struct(name), AbiType::Struct) => fields(name).is_some(),
         (Word::Vector(element), AbiType::Vector) => {
             crate::native_vector::Layout::of(element).is_some()
         }
         (Word::Region(element), AbiType::Vector) => crate::native_vector::Layout::of(element)
             .is_some_and(crate::native_vector::Layout::is_number),
-        (Word::Callback, AbiType::Callback) => true,
         _ => false,
     }
 }
@@ -560,10 +722,12 @@ impl Drop for Marshalled {
     }
 }
 
-fn marshal(
+fn marshal_with_pins(
     entry: &Entry,
     arguments: &[Value],
     fields: FieldLookup,
+    pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
+    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
     span: Span,
 ) -> Result<Marshalled, Diagnostic> {
     if arguments.len() != entry.parameters().len() {
@@ -581,8 +745,12 @@ fn marshal(
         regions: Vec::new(),
         held: Vec::new(),
     };
-    for (word, value) in entry.parameters().iter().zip(arguments.iter()) {
-        let argument = one_argument(word, value, fields, &mut marshalled, span)?;
+    for (index, (word, value)) in entry.parameters().iter().zip(arguments.iter()).enumerate() {
+        let argument = if let Some((_, pinned)) = pinned_args.iter().find(|(i, _)| *i == index) {
+            Argument::Region(*pinned)
+        } else {
+            one_argument(word, value, fields, callback_host, &mut marshalled, span)?
+        };
         marshalled.arguments.push(argument);
     }
     Ok(marshalled)
@@ -592,6 +760,7 @@ fn one_argument(
     word: &Word,
     value: &Value,
     fields: FieldLookup,
+    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
     marshalled: &mut Marshalled,
     span: Span,
 ) -> Result<Argument, Diagnostic> {
@@ -603,14 +772,12 @@ fn one_argument(
         Word::Vector(element) => vector_argument(element, value, marshalled, span),
         Word::Region(element) => region_argument(element, value, marshalled, span),
         Word::String => string_argument(value, marshalled, span),
+        Word::Endpoint => endpoint_argument(value, marshalled, span),
+        Word::Cidr => cidr_argument(value, marshalled, span),
+        Word::Address => address_argument(value, marshalled, span),
         Word::Handle => handle_argument(value, span),
         Word::Struct(name) => struct_argument(name, value, fields, marshalled, span),
-        Word::Callback => Err(crate::type_mismatch(
-            "FUNCTION",
-            "value",
-            library_call(),
-            span,
-        )),
+        Word::Callback => callback_argument(value, callback_host, span),
     }
 }
 
@@ -747,11 +914,169 @@ fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
     Ok(Argument::Int64(narrow))
 }
 
+fn alloc_c_string(
+    text: &str,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<*const std::ffi::c_char, Diagnostic> {
+    let pointer = c_string_from_bytes(text.as_bytes());
+    if pointer.is_null() {
+        return Err(crate::runtime_error(
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            bn_catalog::text("string", "msg.string_size_fits_address_space"),
+            span,
+        ));
+    }
+    marshalled.held.push(pointer);
+    Ok(pointer.cast_const())
+}
+
+fn endpoint_argument(
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<Argument, Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            "ENDPOINT",
+            "non-record",
+            library_call(),
+            span,
+        ));
+    };
+    let address_text = match record.get(0) {
+        Some(Value::String(address)) => address.as_ref(),
+        Some(Value::Record {
+            record: address_record,
+        }) => {
+            let Some(Value::String(address)) = address_record.get(0) else {
+                return Err(crate::type_mismatch(
+                    "ENDPOINT",
+                    "malformed address record",
+                    library_call(),
+                    span,
+                ));
+            };
+            address.as_ref()
+        }
+        _ => {
+            return Err(crate::type_mismatch(
+                "ENDPOINT",
+                "malformed record",
+                library_call(),
+                span,
+            ));
+        }
+    };
+    let Some(Value::Integer(port, _)) = record.get(1) else {
+        return Err(crate::type_mismatch(
+            "ENDPOINT",
+            "malformed record",
+            library_call(),
+            span,
+        ));
+    };
+    let port = i32::try_from(*port).map_err(|_| {
+        crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span)
+    })?;
+    let address = alloc_c_string(address_text, marshalled, span)?;
+    Ok(Argument::Endpoint(bn_abi::thunk::EndpointArgument {
+        address,
+        port,
+    }))
+}
+
+fn cidr_argument(
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<Argument, Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            "CIDR",
+            "non-record",
+            library_call(),
+            span,
+        ));
+    };
+    let (Some(Value::String(net)), Some(Value::Integer(prefix, _))) =
+        (record.get(0), record.get(1))
+    else {
+        return Err(crate::type_mismatch(
+            "CIDR",
+            "malformed record",
+            library_call(),
+            span,
+        ));
+    };
+    let prefix = i32::try_from(*prefix).map_err(|_| {
+        crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span)
+    })?;
+    let net = alloc_c_string(net.as_ref(), marshalled, span)?;
+    Ok(Argument::Cidr(bn_abi::thunk::CidrArgument { net, prefix }))
+}
+
+fn address_argument(
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<Argument, Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            "ADDRESS",
+            "non-record",
+            library_call(),
+            span,
+        ));
+    };
+    let Some(Value::String(text)) = record.get(0) else {
+        return Err(crate::type_mismatch(
+            "ADDRESS",
+            "malformed record",
+            library_call(),
+            span,
+        ));
+    };
+    let pointer = alloc_c_string(text.as_ref(), marshalled, span)?;
+    Ok(Argument::Address(pointer))
+}
+
+fn callback_argument(
+    value: &Value,
+    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+    span: Span,
+) -> Result<Argument, Diagnostic> {
+    let Value::Function(name) = value else {
+        return Err(crate::type_mismatch(
+            "FUNCTION",
+            "non-function",
+            library_call(),
+            span,
+        ));
+    };
+    let Some((module, host)) = callback_host else {
+        return Err(crate::type_mismatch(
+            "FUNCTION",
+            "callback",
+            library_call(),
+            span,
+        ));
+    };
+    Ok(Argument::Callback(crate::library_call::build_web_callback(
+        module.clone(),
+        name.to_string(),
+        host.fork_for_task(),
+    )))
+}
+
 fn string_argument(
     value: &Value,
     marshalled: &mut Marshalled,
     span: Span,
 ) -> Result<Argument, Diagnostic> {
+    if matches!(value, Value::Null) {
+        return Ok(Argument::String(std::ptr::null()));
+    }
     let Value::String(text) = value else {
         return Err(crate::type_mismatch(
             "STRING",
@@ -904,6 +1229,17 @@ fn finish(
             let _ = bn_rt_str_release(pointer);
             Value::String(shared_string(text))
         }
+        Ok(bn_abi::thunk::Value::Address(pointer)) => {
+            let text = string_text(pointer).unwrap_or_default();
+            let _ = bn_rt_str_release(pointer);
+            Value::Record {
+                record: bn_value::RecordValue::new(
+                    shared_string("HOST.Net.Address"),
+                    vec![Value::String(shared_string(text))],
+                ),
+            }
+        }
+        Ok(bn_abi::thunk::Value::Handle(0)) => Value::Null,
         Ok(bn_abi::thunk::Value::Handle(id)) => {
             let (provider, kind) = handle_class(library, member);
             Value::LibraryHandle {
