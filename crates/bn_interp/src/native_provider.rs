@@ -596,8 +596,10 @@ fn region_argument(
     Ok(Argument::Region(argument))
 }
 
+/// An `int64_t` argument. A `UINT64` crosses as its bits, as a compiled
+/// program passes it and as [`integer_result`] reads it back.
 fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
-    let Value::Integer(number, _) = value else {
+    let Value::Integer(number, kind) = value else {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
@@ -605,7 +607,12 @@ fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
             span,
         ));
     };
-    let Ok(narrow) = i64::try_from(*number) else {
+    let narrow = if *kind == IntegerType::UInt64 {
+        u64::try_from(*number).map(|bits| i64::from_ne_bytes(bits.to_ne_bytes()))
+    } else {
+        i64::try_from(*number)
+    };
+    let Ok(narrow) = narrow else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
             library_call(),
