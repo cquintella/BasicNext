@@ -450,3 +450,41 @@ int64_t bn_abi_shapes_arc_other_new(const bn_ctx *ctx, int64_t value) {
                                           arc_other_destroy);
     return (int64_t)id;
 }
+
+/* Descriptor `handle ArcHandleBox bn_abi_shapes_arc_handle_destroy` (ARC-LIB-2). */
+static int64_t arc_handle_live = 0;
+
+void bn_abi_shapes_arc_handle_destroy(void *payload) {
+    arc_handle_live -= 1;
+    free(payload);
+}
+
+uint64_t bn_abi_shapes_arc_handle_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *box = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (box == NULL) {
+        return 0;
+    }
+    box->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcHandleBox", box,
+                                          bn_abi_shapes_arc_handle_destroy);
+    if (id == 0) {
+        free(box);
+        return 0;
+    }
+    arc_handle_live += 1;
+    return id;
+}
+
+int64_t bn_abi_shapes_arc_handle_value(const bn_ctx *ctx, uint64_t handle) {
+    ArcBoxPayload *box = (ArcBoxPayload *)ctx->host->arc_resolve(
+        ctx->host_context, handle, "BNAbiShapes.ArcHandleBox");
+    if (box == NULL) {
+        return -1;
+    }
+    return box->value;
+}
+
+int64_t bn_abi_shapes_arc_handle_live(const bn_ctx *ctx) {
+    (void)ctx;
+    return arc_handle_live;
+}

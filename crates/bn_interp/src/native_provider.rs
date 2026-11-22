@@ -39,15 +39,26 @@ fn library_call() -> &'static str {
 }
 
 /// One library served through thunks.
+#[derive(Clone, Debug)]
+pub struct NativeProvider(std::sync::Arc<NativeProviderInner>);
+
 #[derive(Debug)]
-pub struct NativeProvider {
+pub struct NativeProviderInner {
     library: String,
     members: HashMap<String, Member>,
     thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
     thunks: ThunkLookup,
     fields: FieldLookup,
-    pinned_regions: Vec<PinnedRegion>,
+    pinned_regions: std::sync::Mutex<Vec<PinnedRegion>>,
+}
+
+impl std::ops::Deref for NativeProvider {
+    type Target = NativeProviderInner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 /// A `POINTER TO T[]` region whose packed C buffer must stay at a stable
@@ -139,20 +150,23 @@ impl NativeProvider {
             thunks_by_id.push(Some(member));
         }
         for recorded in table.handles.values() {
-            let retain = hook(path, &recorded.retain, thunks)?;
-            let release = hook(path, &recorded.release, thunks)?;
-            hooks.insert(recorded.retain.clone(), retain);
-            hooks.insert(recorded.release.clone(), release);
+            let bn_ir::binding::HandleBinding::Hooks { retain, release } = recorded else {
+                continue;
+            };
+            let retain_entry = hook(path, retain, thunks)?;
+            let release_entry = hook(path, release, thunks)?;
+            hooks.insert(retain.clone(), retain_entry);
+            hooks.insert(release.clone(), release_entry);
         }
-        Ok(Self {
+        Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             members,
             thunks_by_id,
             hooks,
             thunks,
             fields,
-            pinned_regions: Vec::new(),
-        })
+            pinned_regions: std::sync::Mutex::new(Vec::new()),
+        })))
     }
 
     /// Marshals `arguments`, builds the context, and calls the member's thunk.
@@ -247,11 +261,15 @@ impl NativeProvider {
     }
 
     fn refresh_pinned_regions(
-        &mut self,
+        &self,
         memory: &bn_runtime::Heap<Value>,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        for pinned in &mut self.pinned_regions {
+        let mut pinned_regions = self
+            .pinned_regions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for pinned in &mut *pinned_regions {
             pinned
                 .packed
                 .refresh_from(pinned.layout, memory, pinned.handle, span)?;
@@ -264,7 +282,11 @@ impl NativeProvider {
         memory: &mut bn_runtime::Heap<Value>,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        for pinned in &self.pinned_regions {
+        let pinned_regions = self
+            .pinned_regions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for pinned in &*pinned_regions {
             if memory.len(pinned.handle, span).is_ok() {
                 pinned.packed.write_to(memory, pinned.handle, span)?;
             }
@@ -273,12 +295,16 @@ impl NativeProvider {
     }
 
     fn pin_constructor_regions(
-        &mut self,
+        &self,
         words: &[Word],
         arguments: &[Value],
         memory: &bn_runtime::Heap<Value>,
         span: Span,
     ) -> Result<Vec<(usize, bn_abi::thunk::VectorArgument)>, Diagnostic> {
+        let mut pinned_regions = self
+            .pinned_regions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut pinned_args = Vec::new();
         for (index, (word, value)) in words.iter().zip(arguments.iter()).enumerate() {
             let Word::Region(element) = word else {
@@ -300,12 +326,11 @@ impl NativeProvider {
                     span,
                 ));
             };
-            let existing = self
-                .pinned_regions
+            let existing = pinned_regions
                 .iter()
                 .position(|entry| entry.handle == *handle && entry.layout == layout);
             let slot = if let Some(pos) = existing {
-                self.pinned_regions[pos]
+                pinned_regions[pos]
                     .packed
                     .refresh_from(layout, memory, *handle, span)?;
                 pos
@@ -316,14 +341,14 @@ impl NativeProvider {
                     items.push(memory.get(*handle, i, span)?.clone());
                 }
                 let packed = crate::native_vector::NumericBuffer::pack(layout, &items, span)?;
-                self.pinned_regions.push(PinnedRegion {
+                pinned_regions.push(PinnedRegion {
                     handle: *handle,
                     layout,
                     packed,
                 });
-                self.pinned_regions.len() - 1
+                pinned_regions.len() - 1
             };
-            let arg = self.pinned_regions[slot].packed.argument(layout, span)?;
+            let arg = pinned_regions[slot].packed.argument(layout, span)?;
             pinned_args.push((index, arg));
         }
         Ok(pinned_args)
@@ -333,7 +358,7 @@ impl NativeProvider {
     /// program's memory before the call and written back after it, as a
     /// compiled program's library writes into the region itself.
     fn call_in_core(
-        &mut self,
+        &self,
         core: &mut dyn CoreContext,
         ready: &Member,
         arguments: &[Value],
@@ -424,21 +449,13 @@ impl NativeProvider {
         self.flush_pinned_regions(core.memory_mut(), span)?;
         Ok(value)
     }
-}
-
-impl Provider for NativeProvider {
-    fn call(
-        &mut self,
-        core: &mut dyn CoreContext,
-        member: &str,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> Result<Value, Diagnostic> {
-        self.call_slice(core, None, member, &arguments, span)
-    }
-
-    fn call_slice(
-        &mut self,
+    /// Statelessly invokes a member by optional index or name (`&self`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the runtime diagnostic the call produces.
+    pub fn call_slice_shared(
+        &self,
         core: &mut dyn CoreContext,
         member_id: Option<u16>,
         member: &str,
@@ -452,8 +469,9 @@ impl Provider for NativeProvider {
         self.call_in_core(core, &ready, arguments, span)
     }
 
-    fn construct(
-        &mut self,
+    /// Statelessly constructs a library class (`&self`).
+    pub fn construct_shared(
+        &self,
         core: &mut dyn CoreContext,
         class: &str,
         arguments: &[Value],
@@ -467,9 +485,10 @@ impl Provider for NativeProvider {
         Some(self.call_in_core(core, &ready, arguments, span))
     }
 
-    fn handle_hook_hosted(
-        &mut self,
-        _hook: crate::provider::HandleHook,
+    /// Statelessly runs a cached handle retain/release hook (`&self`).
+    #[must_use]
+    pub fn handle_hook_hosted_shared(
+        &self,
         symbol: &str,
         id: u64,
         host: HookHost<'_>,
@@ -481,8 +500,9 @@ impl Provider for NativeProvider {
         Some(outcome.is_ok())
     }
 
-    fn call_async(
-        &mut self,
+    /// Statelessly submits an asynchronous task (`&self`).
+    pub fn call_async_shared(
+        &self,
         core: &mut dyn CoreContext,
         queue: &Value,
         task: &str,
@@ -523,8 +543,9 @@ impl Provider for NativeProvider {
         Some(finish(outcome, &report, &self.library, ready, span))
     }
 
-    fn call_await(
-        &mut self,
+    /// Statelessly awaits an asynchronous task (`&self`).
+    pub fn call_await_shared(
+        &self,
         core: &mut dyn CoreContext,
         ticket: &Value,
         timeout: &Value,
@@ -562,6 +583,75 @@ impl Provider for NativeProvider {
             Err(failure) => error_value(&report, failure.status),
         };
         Some(Ok(value))
+    }
+}
+
+impl Provider for NativeProvider {
+    fn as_native(&self) -> Option<NativeProvider> {
+        Some(self.clone())
+    }
+
+    fn call(
+        &mut self,
+        core: &mut dyn CoreContext,
+        member: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call_slice_shared(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call_slice_shared(core, member_id, member, arguments, span)
+    }
+
+    fn construct(
+        &mut self,
+        core: &mut dyn CoreContext,
+        class: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        self.construct_shared(core, class, arguments, span)
+    }
+
+    fn handle_hook_hosted(
+        &mut self,
+        _hook: crate::provider::HandleHook,
+        symbol: &str,
+        id: u64,
+        host: HookHost<'_>,
+    ) -> Option<bool> {
+        self.handle_hook_hosted_shared(symbol, id, host)
+    }
+
+    fn call_async(
+        &mut self,
+        core: &mut dyn CoreContext,
+        queue: &Value,
+        task: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        self.call_async_shared(core, queue, task, arguments, span)
+    }
+
+    fn call_await(
+        &mut self,
+        core: &mut dyn CoreContext,
+        ticket: &Value,
+        timeout: &Value,
+        ty: &bn_types::Type,
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        self.call_await_shared(core, ticket, timeout, ty, span)
     }
 }
 

@@ -13,6 +13,15 @@ use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
 
+enum HandleCounting<'a> {
+    Arc,
+    Hooks {
+        retain: &'a str,
+        release: &'a str,
+        context: bool,
+    },
+}
+
 /// Whether `ty` is a counted library handle, a struct holding one, or an
 /// alternative that holds one.
 pub(super) fn holds_counted_library(module: &Module, ty: &Type) -> bool {
@@ -20,7 +29,7 @@ pub(super) fn holds_counted_library(module: &Module, ty: &Type) -> bool {
         Type::Alternative(members) => members
             .iter()
             .any(|member| holds_counted_library(module, member)),
-        other => handle_symbols(module, other).is_some() || is_handle_struct(module, other),
+        other => handle_counting(module, other).is_some() || is_handle_struct(module, other),
     }
 }
 
@@ -35,13 +44,24 @@ pub(super) fn emit_if_counted(
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
 ) -> bool {
-    if let Some((retain, release, context)) = handle_symbols(module, ty) {
-        let symbol = match op {
-            Ownership::Retain => retain,
-            Ownership::Release => release,
-        };
-        emit_handle(text, ty, operand, symbol, context, state);
-        return true;
+    match handle_counting(module, ty) {
+        Some(HandleCounting::Arc) => {
+            emit_arc_handle(text, ty, op, operand, state);
+            return true;
+        }
+        Some(HandleCounting::Hooks {
+            retain,
+            release,
+            context,
+        }) => {
+            let symbol = match op {
+                Ownership::Retain => retain,
+                Ownership::Release => release,
+            };
+            emit_handle(text, ty, operand, symbol, context, state);
+            return true;
+        }
+        None => {}
     }
     if let Some(record) = handle_struct_member(module, ty) {
         emit_struct_alternative(text, module, op, &record, operand, state);
@@ -67,22 +87,25 @@ pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
     }
 }
 
-/// The retain and release symbols of a counted handle, or of the handle
-/// member of `T OR Error`.
-fn handle_symbols<'a>(module: &'a Module, ty: &Type) -> Option<(&'a str, &'a str, bool)> {
+/// How a counted handle (or the handle member of `T OR Error`) is counted.
+fn handle_counting<'a>(module: &'a Module, ty: &Type) -> Option<HandleCounting<'a>> {
     match ty {
         Type::Alternative(members) => members
             .iter()
-            .find_map(|member| handle_symbols(module, member)),
+            .find_map(|member| handle_counting(module, member)),
         other => {
             let (module_id, name) = module_and_name(other)?;
             let table = module.library_bindings.get(&module_id)?;
-            let handle = table.handle(name)?;
-            Some((
-                handle.retain.as_str(),
-                handle.release.as_str(),
-                table.abi == Some(0),
-            ))
+            match table.handle(name)? {
+                bn_ir::binding::HandleBinding::Arc { .. } => Some(HandleCounting::Arc),
+                bn_ir::binding::HandleBinding::Hooks { retain, release } => {
+                    Some(HandleCounting::Hooks {
+                        retain: retain.as_str(),
+                        release: release.as_str(),
+                        context: table.abi == Some(0),
+                    })
+                }
+            }
         }
     }
 }
@@ -109,31 +132,13 @@ fn handle_struct_member(module: &Module, ty: &Type) -> Option<Type> {
         .cloned()
 }
 
-fn emit_handle(
+fn extract_handle_i64(
     text: &mut crate::ir::LlvmModule,
     ty: &Type,
     operand: &LlvmOperand,
-    symbol: &str,
-    context: bool,
-    state: &mut crate::EmissionState,
-) {
-    let mut params = Vec::new();
-    let mut args = Vec::new();
-    if context {
-        let reg = fresh(state, "libctx");
-        let (pointer, value) = crate::native_call::emit_program_context(text, &reg);
-        params.push(pointer.clone());
-        args.push((pointer, value));
-    }
-    params.push(LlvmType::I64);
-    text.declare_external(crate::ir::abi::ExternalSignature {
-        name: symbol.to_string(),
-        ret: LlvmType::I32,
-        params,
-        variadic: false,
-    });
-    let tag = fresh(state, "libown");
-    let handle = if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
+    tag: &str,
+) -> LlvmOperand {
+    if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
         let union = crate::layout::handle_result_ty();
         text.assign(
             format!("{tag}err"),
@@ -164,7 +169,90 @@ fn emit_handle(
             ),
         );
         LlvmOperand::reg(format!("{tag}handle"))
+    }
+}
+
+fn emit_arc_handle(
+    text: &mut crate::ir::LlvmModule,
+    ty: &Type,
+    op: Ownership,
+    operand: &LlvmOperand,
+    state: &mut crate::EmissionState,
+) {
+    let runtime = match op {
+        Ownership::Retain => crate::runtime_abi::ARC_RETAIN,
+        Ownership::Release => crate::runtime_abi::ARC_RELEASE,
     };
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: runtime.name.to_string(),
+        ret: LlvmType::I32,
+        params: vec![LlvmType::I64, LlvmType::I32, LlvmType::I32],
+        variadic: false,
+    });
+    let tag = fresh(state, "libarc");
+    let handle = extract_handle_i64(text, ty, operand, &tag);
+    let live_label = format!("{tag}live");
+    let done_label = format!("{tag}done");
+    text.assign(
+        format!("{tag}zero"),
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            LlvmType::I64,
+            handle.clone(),
+            LlvmOperand::int(0),
+        ),
+    );
+    text.emit(LlvmInst::CondBr {
+        cond: LlvmOperand::reg(format!("{tag}zero")),
+        true_dest: done_label.clone(),
+        false_dest: live_label.clone(),
+    });
+    state.control_flow.label(text, live_label);
+    let line = LlvmOperand::int(i64::try_from(state.span.start.line).unwrap_or(0));
+    let column = LlvmOperand::int(i64::try_from(state.span.start.column).unwrap_or(0));
+    text.assign(
+        format!("{tag}rc"),
+        LlvmInst::call(
+            LlvmType::I32,
+            runtime.name,
+            vec![
+                (LlvmType::I64, handle),
+                (LlvmType::I32, line),
+                (LlvmType::I32, column),
+            ],
+        ),
+    );
+    text.emit(LlvmInst::Br {
+        dest: done_label.clone(),
+    });
+    state.control_flow.label(text, done_label);
+}
+
+fn emit_handle(
+    text: &mut crate::ir::LlvmModule,
+    ty: &Type,
+    operand: &LlvmOperand,
+    symbol: &str,
+    context: bool,
+    state: &mut crate::EmissionState,
+) {
+    let mut params = Vec::new();
+    let mut args = Vec::new();
+    if context {
+        let reg = fresh(state, "libctx");
+        let (pointer, value) = crate::native_call::emit_program_context(text, &reg);
+        params.push(pointer.clone());
+        args.push((pointer, value));
+    }
+    params.push(LlvmType::I64);
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: symbol.to_string(),
+        ret: LlvmType::I32,
+        params,
+        variadic: false,
+    });
+    let tag = fresh(state, "libown");
+    let handle = extract_handle_i64(text, ty, operand, &tag);
     args.push((LlvmType::I64, handle));
     text.assign(
         format!("{tag}rc"),
@@ -272,7 +360,7 @@ mod tests {
         };
         table.handles.insert(
             "Client".to_string(),
-            HandleBinding {
+            HandleBinding::Hooks {
                 retain: "bn_rt_web_client_retain".to_string(),
                 release: "bn_rt_web_client_release".to_string(),
             },

@@ -205,11 +205,14 @@ impl NativeBinding {
     }
 }
 
-/// The hooks that count the references of one class's handles.
+/// How a library's counted handles are managed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HandleBinding {
-    pub retain: String,
-    pub release: String,
+pub enum HandleBinding {
+    /// Counted by the core ARC (`handle <Type> <destructor>`).
+    Arc { destructor: String },
+    /// Legacy per-library retain/release hooks (`handle <Type> <retain> <release>`),
+    /// kept until ARC-LIB-5.
+    Hooks { retain: String, release: String },
 }
 
 /// How one member is implemented.
@@ -558,11 +561,12 @@ impl BindingTable {
     #[must_use]
     pub fn passes_context(&self, symbol: &str) -> bool {
         self.abi == Some(0)
-            && (self.handles.values().any(|handle| {
-                handle.retain == symbol || handle.release == symbol
-            }) || self.members.values().any(|member| {
-                matches!(member, MemberBinding::Native(native) if native.symbol == symbol)
-            }))
+            && (self.handles.values().any(|handle| match handle {
+                HandleBinding::Arc { .. } => false,
+                HandleBinding::Hooks { retain, release } => retain == symbol || release == symbol,
+            }) || self.members.values().any(
+                |member| matches!(member, MemberBinding::Native(native) if native.symbol == symbol),
+            ))
     }
 }
 
@@ -605,6 +609,16 @@ impl Reader {
                 record: word.to_owned(),
             });
         };
+        if word == RECORD_HANDLE.0 {
+            if !matches!(fields.len(), 3 | 4) {
+                return Err(BindingErrorReason::FieldCount {
+                    record: word.to_owned(),
+                    expected: 3,
+                    found: fields.len(),
+                });
+            }
+            return read(self, fields);
+        }
         check_field_count(fields, *record)?;
         read(self, fields)
     }
@@ -662,14 +676,18 @@ impl Reader {
 
     fn handle(&mut self, fields: &[&str]) -> RecordResult {
         let class = identifier(fields[1], WordCategory::Class)?;
-        let retain = identifier(fields[2], WordCategory::Symbol)?;
-        let release = identifier(fields[3], WordCategory::Symbol)?;
         if self.table.handles.contains_key(&class) {
             return Err(BindingErrorReason::DuplicateHandle { name: class });
         }
-        self.table
-            .handles
-            .insert(class, HandleBinding { retain, release });
+        let binding = if fields.len() == 3 {
+            let destructor = identifier(fields[2], WordCategory::Symbol)?;
+            HandleBinding::Arc { destructor }
+        } else {
+            let retain = identifier(fields[2], WordCategory::Symbol)?;
+            let release = identifier(fields[3], WordCategory::Symbol)?;
+            HandleBinding::Hooks { retain, release }
+        };
+        self.table.handles.insert(class, binding);
         Ok(())
     }
 

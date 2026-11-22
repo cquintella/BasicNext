@@ -5,6 +5,7 @@ abi	0
 archive	bn_abi_shapes
 
 handle	Counter	bn_abi_shapes_counter_retain	bn_abi_shapes_counter_release
+handle	ArcHandleBox	bn_abi_shapes_arc_handle_destroy
 
 native	Shapes.AddInt32	bn_abi_shapes_add_int32	static	i32,i32	i32
 native	Shapes.AddInt64	bn_abi_shapes_add_int64	static	i64,i64	i64
@@ -47,3 +48,6 @@ native	Shapes.ArcBoxRetain	bn_abi_shapes_arc_box_retain	static	i64	i64
 native	Shapes.ArcBoxRelease	bn_abi_shapes_arc_box_release	static	i64	i64
 native	Shapes.ArcBoxDestructions	bn_abi_shapes_arc_box_destructions	static	-	i64
 native	Shapes.ArcOtherNew	bn_abi_shapes_arc_other_new	static	i64	i64
+native	ArcHandleBox.CONSTRUCTOR	bn_abi_shapes_arc_handle_new	static	i64	handle
+native	ArcHandleBox.Value	bn_abi_shapes_arc_handle_value	self	-	i64
+native	ArcHandleBox.Live	bn_abi_shapes_arc_handle_live	static	-	i64

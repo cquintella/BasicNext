@@ -158,6 +158,9 @@ impl<'a> Executor<'a, '_> {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        if let Some(native) = self.libraries.get(library).and_then(|p| p.as_native()) {
+            return native.call_slice_shared(self, member_id, member, arguments, span);
+        }
         // Take the provider out so it can borrow the core mutably during the call.
         let Some((key, mut provider)) = self.libraries.remove_entry(library) else {
             return Err(runtime_error(
@@ -198,6 +201,9 @@ impl<'a> Executor<'a, '_> {
             let program: &'a Module = self.module;
             program.standard_library_of(*module)?
         };
+        if let Some(native) = self.libraries.get(library).and_then(|p| p.as_native()) {
+            return native.call_async_shared(self, queue, task, arguments, span);
+        }
         let (key, mut provider) = self.libraries.remove_entry(library)?;
         let result = provider.call_async(self, queue, task, arguments, span);
         self.libraries.insert(key, provider);
@@ -221,6 +227,9 @@ impl<'a> Executor<'a, '_> {
             let program: &'a Module = self.module;
             program.standard_library_of(*module)?
         };
+        if let Some(native) = self.libraries.get(library).and_then(|p| p.as_native()) {
+            return native.call_await_shared(self, ticket, timeout, ty, span);
+        }
         let (key, mut provider) = self.libraries.remove_entry(library)?;
         let result = provider.call_await(self, ticket, timeout, ty, span);
         self.libraries.insert(key, provider);
@@ -306,6 +315,9 @@ impl<'a> Executor<'a, '_> {
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
         let (library, class) = self.library_type(type_name)?;
+        if let Some(native) = self.libraries.get(library).and_then(|p| p.as_native()) {
+            return native.construct_shared(self, class, arguments, span);
+        }
         let (key, mut provider) = self.libraries.remove_entry(library)?;
         let result = provider.construct(self, class, arguments, span);
         self.libraries.insert(key, provider);

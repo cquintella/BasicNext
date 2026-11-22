@@ -332,8 +332,11 @@ pub fn lower_validated_module_with_link_metadata(
         let used = table.members.values().any(|member| match member {
             bn_ir::binding::MemberBinding::Native(native) => referenced.contains(&native.symbol),
             bn_ir::binding::MemberBinding::Body => false,
-        }) || table.handles.values().any(|handle| {
-            referenced.contains(&handle.retain) || referenced.contains(&handle.release)
+        }) || table.handles.values().any(|handle| match handle {
+            bn_ir::binding::HandleBinding::Arc { .. } => false,
+            bn_ir::binding::HandleBinding::Hooks { retain, release } => {
+                referenced.contains(retain) || referenced.contains(release)
+            }
         });
         if used {
             if !table.archive.is_empty() {

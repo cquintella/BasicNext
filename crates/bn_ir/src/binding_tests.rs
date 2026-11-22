@@ -71,7 +71,7 @@ fn binding_reads_every_record_kind() {
     );
     assert_eq!(
         table.handle("Client"),
-        Some(&HandleBinding {
+        Some(&HandleBinding::Hooks {
             retain: "bn_web_client_retain".to_owned(),
             release: "bn_web_client_release".to_owned(),
         })
@@ -249,7 +249,8 @@ fn binding_refuses_a_wrong_field_count() {
         ("archive", "archive", 2, 1),
         ("archive\tbn_web\textra", "archive", 2, 3),
         ("link\tmacos\tframework", "link", 4, 3),
-        ("handle\tClient\tretain", "handle", 4, 3),
+        ("handle\tClient", "handle", 3, 2),
+        ("handle\tClient\ta\tb\tc", "handle", 3, 5),
         ("native\tA.B\tsym\tself\t-", "native", 6, 5),
         ("native\tA.B\tsym\tself\t-\tvoid\tmore", "native", 6, 7),
         ("body", "body", 2, 1),

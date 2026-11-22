@@ -138,6 +138,12 @@ pub enum HandleHook {
 }
 
 pub trait Provider: Send {
+    /// Returns a stateless `NativeProvider` handle when this provider dispatches
+    /// without mutable state, avoiding `libraries.remove`/`insert`.
+    fn as_native(&self) -> Option<crate::native_provider::NativeProvider> {
+        None
+    }
+
     /// Serves `member` — the callee with its `#<module>.` prefix removed
     /// (`MEAN`, `DataFrame.RowCount`) — for this provider's module.
     ///
