@@ -13,13 +13,8 @@ use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
 
-enum HandleCounting<'a> {
+enum HandleCounting {
     Arc,
-    Hooks {
-        retain: &'a str,
-        release: &'a str,
-        context: bool,
-    },
 }
 
 /// Whether `ty` is a counted library handle, a struct holding one, or an
@@ -44,24 +39,9 @@ pub(super) fn emit_if_counted(
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
 ) -> bool {
-    match handle_counting(module, ty) {
-        Some(HandleCounting::Arc) => {
-            emit_arc_handle(text, ty, op, operand, state);
-            return true;
-        }
-        Some(HandleCounting::Hooks {
-            retain,
-            release,
-            context,
-        }) => {
-            let symbol = match op {
-                Ownership::Retain => retain,
-                Ownership::Release => release,
-            };
-            emit_handle(text, ty, operand, symbol, context, state);
-            return true;
-        }
-        None => {}
+    if let Some(HandleCounting::Arc) = handle_counting(module, ty) {
+        emit_arc_handle(text, ty, op, operand, state);
+        return true;
     }
     if let Some(record) = handle_struct_member(module, ty) {
         emit_struct_alternative(text, module, op, &record, operand, state);
@@ -88,7 +68,7 @@ pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
 }
 
 /// How a counted handle (or the handle member of `T OR Error`) is counted.
-fn handle_counting<'a>(module: &'a Module, ty: &Type) -> Option<HandleCounting<'a>> {
+fn handle_counting(module: &Module, ty: &Type) -> Option<HandleCounting> {
     match ty {
         Type::Alternative(members) => members
             .iter()
@@ -96,16 +76,8 @@ fn handle_counting<'a>(module: &'a Module, ty: &Type) -> Option<HandleCounting<'
         other => {
             let (module_id, name) = module_and_name(other)?;
             let table = module.library_bindings.get(&module_id)?;
-            match table.handle(name)? {
-                bn_ir::binding::HandleBinding::Arc { .. } => Some(HandleCounting::Arc),
-                bn_ir::binding::HandleBinding::Hooks { retain, release } => {
-                    Some(HandleCounting::Hooks {
-                        retain: retain.as_str(),
-                        release: release.as_str(),
-                        context: table.abi == Some(0),
-                    })
-                }
-            }
+            let bn_ir::binding::HandleBinding::Arc { .. } = table.handle(name)?;
+            Some(HandleCounting::Arc)
         }
     }
 }
@@ -228,38 +200,6 @@ fn emit_arc_handle(
     state.control_flow.label(text, done_label);
 }
 
-fn emit_handle(
-    text: &mut crate::ir::LlvmModule,
-    ty: &Type,
-    operand: &LlvmOperand,
-    symbol: &str,
-    context: bool,
-    state: &mut crate::EmissionState,
-) {
-    let mut params = Vec::new();
-    let mut args = Vec::new();
-    if context {
-        let reg = fresh(state, "libctx");
-        let (pointer, value) = crate::native_call::emit_program_context(text, &reg);
-        params.push(pointer.clone());
-        args.push((pointer, value));
-    }
-    params.push(LlvmType::I64);
-    text.declare_external(crate::ir::abi::ExternalSignature {
-        name: symbol.to_string(),
-        ret: LlvmType::I32,
-        params,
-        variadic: false,
-    });
-    let tag = fresh(state, "libown");
-    let handle = extract_handle_i64(text, ty, operand, &tag);
-    args.push((LlvmType::I64, handle));
-    text.assign(
-        format!("{tag}rc"),
-        LlvmInst::call(LlvmType::I32, symbol, args),
-    );
-}
-
 /// Releases or retains the keys in a `KeyPair OR Error` and, on release,
 /// frees the record the constructor allocated. An error still frees that
 /// record; it holds no keys. A null pointer (the binding was already taken)
@@ -360,9 +300,8 @@ mod tests {
         };
         table.handles.insert(
             "Client".to_string(),
-            HandleBinding::Hooks {
-                retain: "bn_rt_web_client_retain".to_string(),
-                release: "bn_rt_web_client_release".to_string(),
+            HandleBinding::Arc {
+                destructor: "bn_rt_web_client_destroy".to_string(),
             },
         );
         module.library_bindings.insert(web_id, Arc::new(table));
@@ -419,19 +358,19 @@ mod tests {
 
         let rendered = text.to_string();
         assert!(
-            rendered.contains("declare i32 @bn_rt_web_client_retain(i64)"),
+            rendered.contains("declare i32 @bn_rt_arc_retain(i64, i32, i32)"),
             "declares retain: {rendered}"
         );
         assert!(
-            rendered.contains("declare i32 @bn_rt_web_client_release(i64)"),
+            rendered.contains("declare i32 @bn_rt_arc_release(i64, i32, i32)"),
             "declares release: {rendered}"
         );
         assert!(
-            rendered.contains("call i32 @bn_rt_web_client_retain("),
+            rendered.contains("call i32 @bn_rt_arc_retain("),
             "calls retain: {rendered}"
         );
         assert!(
-            rendered.contains("call i32 @bn_rt_web_client_release("),
+            rendered.contains("call i32 @bn_rt_arc_release("),
             "calls release: {rendered}"
         );
     }

@@ -140,18 +140,6 @@ pub fn library_thunks(
             None => thunks.push(thunk),
         }
     }
-    for handle in table.handles.values() {
-        let bn_ir::binding::HandleBinding::Hooks { retain, release } = handle else {
-            continue;
-        };
-        for symbol in [retain, release] {
-            // A hook that is also a member (`Close`) has the member's thunk:
-            // `VOID OR Error` of one handle is the hook's status call.
-            if !thunks.iter().any(|thunk| thunk.symbol == *symbol) {
-                thunks.push(hook_thunk(symbol, callee));
-            }
-        }
-    }
     Ok(thunks)
 }
 

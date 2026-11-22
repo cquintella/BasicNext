@@ -7,7 +7,7 @@ archive	bn_log
 uses	Console
 uses	FileSystem
 
-handle	Logger	bn_rt_log_logger_retain	bn_rt_log_logger_delete
+handle	Logger	bn_rt_log_logger_destroy
 
 native	Logger.New	bn_rt_log_logger_new	static	string,string,string	handle|error
 native	Logger.Error	bn_rt_log_logger_error	self	string,struct	void|error

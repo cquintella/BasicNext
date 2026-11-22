@@ -216,50 +216,38 @@ int32_t bn_abi_shapes_pick_flag(const bn_ctx *ctx, int64_t mode, int32_t *out, u
     return status;
 }
 
-/* A handle is its slot plus one, so 0 is never a handle. */
-static counter *counter_of(uint64_t handle) {
-    if (handle == 0 || handle > COUNTERS || counters[handle - 1].count <= 0) {
-        return NULL;
+void bn_abi_shapes_counter_destroy(void *payload) {
+    if (payload == NULL) {
+        return;
     }
-    return &counters[handle - 1];
+    ((counter *)payload)->count = 0;
 }
 
 uint64_t bn_abi_shapes_counter_new(const bn_ctx *ctx, int64_t start) {
-    (void)ctx;
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_register == NULL) {
+        return 0;
+    }
     for (uint64_t slot = 0; slot < COUNTERS; slot++) {
         if (counters[slot].count == 0) {
             counters[slot].value = start;
             counters[slot].count = 1;
-            return slot + 1;
+            return ctx->host->arc_register(
+                ctx->host_context,
+                "BNAbiShapes.Counter",
+                &counters[slot],
+                bn_abi_shapes_counter_destroy);
         }
     }
     return 0;
 }
 
 int64_t bn_abi_shapes_counter_value(const bn_ctx *ctx, uint64_t handle) {
-    (void)ctx;
-    counter *found = counter_of(handle);
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_resolve == NULL || handle == 0) {
+        return -1;
+    }
+    counter *found = (counter *)ctx->host->arc_resolve(
+        ctx->host_context, handle, "BNAbiShapes.Counter");
     return found == NULL ? -1 : found->value;
-}
-
-int32_t bn_abi_shapes_counter_retain(const bn_ctx *ctx, uint64_t handle) {
-    (void)ctx;
-    counter *found = counter_of(handle);
-    if (found == NULL) {
-        return 1;
-    }
-    found->count += 1;
-    return 0;
-}
-
-int32_t bn_abi_shapes_counter_release(const bn_ctx *ctx, uint64_t handle) {
-    (void)ctx;
-    counter *found = counter_of(handle);
-    if (found == NULL) {
-        return 1;
-    }
-    found->count -= 1;
-    return 0;
 }
 
 int64_t bn_abi_shapes_live_counters(const bn_ctx *ctx) {

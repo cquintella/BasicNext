@@ -125,7 +125,7 @@ impl NativeProvider {
     ) -> Result<Self, Diagnostic> {
         let mut members = HashMap::new();
         let mut thunks_by_id = Vec::with_capacity(table.members.len());
-        let mut hooks = HashMap::new();
+        let hooks = HashMap::new();
         for (name, binding) in &table.members {
             let MemberBinding::Native(native) = binding else {
                 thunks_by_id.push(None);
@@ -148,15 +148,6 @@ impl NativeProvider {
             };
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
-        }
-        for recorded in table.handles.values() {
-            let bn_ir::binding::HandleBinding::Hooks { retain, release } = recorded else {
-                continue;
-            };
-            let retain_entry = hook(path, retain, thunks)?;
-            let release_entry = hook(path, release, thunks)?;
-            hooks.insert(retain.clone(), retain_entry);
-            hooks.insert(release.clone(), release_entry);
         }
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
@@ -747,25 +738,6 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         | ResultConvention::ValueOrNaOrError(_)
         | ResultConvention::ValueOrStop(_) => return None,
     })
-}
-
-fn hook(path: &str, symbol: &str, thunks: ThunkLookup) -> Result<&'static Entry, Diagnostic> {
-    let Some(entry) = thunks(symbol) else {
-        return Err(missing(path, symbol));
-    };
-    let parameters = entry.parameters();
-    let handle = matches!(parameters.first(), Some(Word::Handle));
-    // A member that is also the hook (`Close`) returns `VOID OR Error`: the
-    // same status call of one handle.
-    let status = matches!(
-        entry.result(),
-        ResultShape::Status | ResultShape::VoidOrError
-    );
-    if entry.context_first() && parameters.len() == 1 && handle && status {
-        Ok(entry)
-    } else {
-        Err(shape(path, symbol))
-    }
 }
 
 fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {

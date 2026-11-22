@@ -19,7 +19,7 @@ binding\t1
 archive\tbn_web
 link\tmacos\tframework\tSecurity
 link\twindows\tlibrary\tcrypt32
-handle\tClient\tbn_web_client_retain\tbn_web_client_release
+handle\tClient\tbn_web_client_destroy
 native\tClient.New\tbn_web_client_create\tstatic\thandle\thandle|error
 native\tClient.Close\tbn_web_client_close\tself\t-\tvoid|error
 native\tResponse.SetHeader\tbn_web_response_set_header\tself\tstring,string\tvoid|error
@@ -29,6 +29,20 @@ native\tServer.Route\tbn_web_server_route\tself\tstring,string,callback\tvoid|er
 native\tServer.Stop\tbn_web_server_stop\tself\t-\tvoid
 body\tClient.Download
 ";
+
+#[test]
+fn legacy_four_field_handle_record_is_refused() {
+    let err =
+        parse_error("binding\t1\nhandle\tClient\tbn_web_client_retain\tbn_web_client_release\n");
+    assert_eq!(
+        err.reason,
+        BindingErrorReason::FieldCount {
+            record: "handle".to_owned(),
+            expected: 3,
+            found: 4,
+        }
+    );
+}
 
 fn parse_error(text: &str) -> BindingError {
     BindingTable::parse(text).expect_err("the descriptor is refused")
@@ -71,9 +85,8 @@ fn binding_reads_every_record_kind() {
     );
     assert_eq!(
         table.handle("Client"),
-        Some(&HandleBinding::Hooks {
-            retain: "bn_web_client_retain".to_owned(),
-            release: "bn_web_client_release".to_owned(),
+        Some(&HandleBinding::Arc {
+            destructor: "bn_web_client_destroy".to_owned(),
         })
     );
     assert_eq!(table.handle("Response"), None);
@@ -358,10 +371,10 @@ fn binding_refuses_an_invalid_name() {
         ),
         ("native\t.B\tsym\tself\t-\tvoid", ".B", WordCategory::Member),
         ("body\tA.", "A.", WordCategory::Member),
-        ("handle\tA.B\tretain\trelease", "A.B", WordCategory::Class),
+        ("handle\tA.B\tdestroy", "A.B", WordCategory::Class),
         (
-            "handle\tClient\tretain()\trelease",
-            "retain()",
+            "handle\tClient\tdestroy()",
+            "destroy()",
             WordCategory::Symbol,
         ),
         ("link\tlinux\tlibrary\t", "", WordCategory::Symbol),
@@ -400,7 +413,7 @@ fn binding_refuses_duplicates() {
         }
     );
     let handle =
-        parse_error("binding\t1\narchive\tbn_web\nhandle\tA\tr\tl\n# again\nhandle\tA\tr2\tl2\n");
+        parse_error("binding\t1\narchive\tbn_web\nhandle\tA\td1\n# again\nhandle\tA\td2\n");
     assert_eq!(handle.line, 5);
     assert_eq!(
         handle.reason,

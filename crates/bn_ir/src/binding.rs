@@ -43,7 +43,7 @@ const RECORD_BINDING: RecordShape = ("binding", 2);
 const RECORD_ABI: RecordShape = ("abi", 2);
 const RECORD_ARCHIVE: RecordShape = ("archive", 2);
 const RECORD_LINK: RecordShape = ("link", 4);
-const RECORD_HANDLE: RecordShape = ("handle", 4);
+const RECORD_HANDLE: RecordShape = ("handle", 3);
 const RECORD_NATIVE: RecordShape = ("native", 6);
 const RECORD_BODY: RecordShape = ("body", 2);
 const RECORD_USES: RecordShape = ("uses", 2);
@@ -210,9 +210,6 @@ impl NativeBinding {
 pub enum HandleBinding {
     /// Counted by the core ARC (`handle <Type> <destructor>`).
     Arc { destructor: String },
-    /// Legacy per-library retain/release hooks (`handle <Type> <retain> <release>`),
-    /// kept until ARC-LIB-5.
-    Hooks { retain: String, release: String },
 }
 
 /// How one member is implemented.
@@ -561,12 +558,9 @@ impl BindingTable {
     #[must_use]
     pub fn passes_context(&self, symbol: &str) -> bool {
         self.abi == Some(0)
-            && (self.handles.values().any(|handle| match handle {
-                HandleBinding::Arc { .. } => false,
-                HandleBinding::Hooks { retain, release } => retain == symbol || release == symbol,
-            }) || self.members.values().any(
+            && self.members.values().any(
                 |member| matches!(member, MemberBinding::Native(native) if native.symbol == symbol),
-            ))
+            )
     }
 }
 
@@ -609,16 +603,6 @@ impl Reader {
                 record: word.to_owned(),
             });
         };
-        if word == RECORD_HANDLE.0 {
-            if !matches!(fields.len(), 3 | 4) {
-                return Err(BindingErrorReason::FieldCount {
-                    record: word.to_owned(),
-                    expected: 3,
-                    found: fields.len(),
-                });
-            }
-            return read(self, fields);
-        }
         check_field_count(fields, *record)?;
         read(self, fields)
     }
@@ -679,15 +663,10 @@ impl Reader {
         if self.table.handles.contains_key(&class) {
             return Err(BindingErrorReason::DuplicateHandle { name: class });
         }
-        let binding = if fields.len() == 3 {
-            let destructor = identifier(fields[2], WordCategory::Symbol)?;
-            HandleBinding::Arc { destructor }
-        } else {
-            let retain = identifier(fields[2], WordCategory::Symbol)?;
-            let release = identifier(fields[3], WordCategory::Symbol)?;
-            HandleBinding::Hooks { retain, release }
-        };
-        self.table.handles.insert(class, binding);
+        let destructor = identifier(fields[2], WordCategory::Symbol)?;
+        self.table
+            .handles
+            .insert(class, HandleBinding::Arc { destructor });
         Ok(())
     }
 
