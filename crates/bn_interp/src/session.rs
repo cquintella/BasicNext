@@ -195,6 +195,7 @@ impl InteractiveSession {
             stack_budget: stack_budget(),
             input,
             output,
+            async_outputs: Vec::new(),
             host: &self.host,
             stop_code: None,
             unwinding: None,

@@ -623,6 +623,7 @@ struct AsyncTaskContext {
     task: String,
     arguments: Vec<bn_value::Value>,
     host: crate::HostEnv,
+    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
 }
 
 #[allow(
@@ -666,10 +667,17 @@ extern "C" fn interp_async_trampoline(
         &task_ctx.host,
     );
     if !output.is_empty() {
-        use std::io::Write as _;
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(&output);
-        let _ = stdout.flush();
+        if let Some(sink) = &task_ctx.output_sink {
+            let mut buffer = sink
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            buffer.extend_from_slice(&output);
+        } else {
+            use std::io::Write as _;
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(&output);
+            let _ = stdout.flush();
+        }
     }
     match outcome {
         Ok(bn_value::Value::Error { code, message, .. }) => {
@@ -790,12 +798,14 @@ pub(crate) fn build_async_callback(
     task: String,
     arguments: Vec<bn_value::Value>,
     host: crate::HostEnv,
+    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
 ) -> BnCallback {
     let context = Box::into_raw(Box::new(AsyncTaskContext {
         module,
         task,
         arguments,
         host,
+        output_sink,
     }))
     .cast::<c_void>();
     BnCallback {
@@ -959,6 +969,21 @@ pub(crate) fn build_web_callback(
         arguments: std::ptr::null(),
         argument_count: 0,
     }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "reads a scalar or string payload from a BnCallbackValue union"
+)]
+pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value {
+    // SAFETY: `value` was populated by a task trampoline with matching `kind` and `payload`.
+    let (bits, ptr) = unsafe {
+        (
+            value.payload.integer.cast_unsigned(),
+            value.payload.bytes.data.cast_mut().cast(),
+        )
+    };
+    unpack_callback_result(value.kind, bits, ptr)
 }
 
 /// Converts a [`BnCallbackValueKind`] result from `bn_rt_dispatch_await` back

@@ -26,8 +26,10 @@ pub(crate) fn lower_dispatch_emission(
                 .get(task)
                 .copied()
                 .expect("validated async task target");
-            let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
-            text.assign(format!("dispatchqueue{d}"), queue);
+            if let Some(queue) = queue {
+                let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
+                text.assign(format!("dispatchqueue{d}"), queue);
+            }
             text.entry_alloca(format!("dispatchticket{d}"), T::I64);
             let (arg_ptr, arg_count) = if arguments.is_empty() {
                 (O::null(), 0)
@@ -132,32 +134,51 @@ pub(crate) fn lower_dispatch_emission(
                 (r("argbase"), arguments.len())
             };
             let ctx_arg = crate::native_call::emit_program_context(text, &format!("abictx{d}"));
-            let args = vec![
-                ctx_arg,
-                (T::I64, r("queue")),
-                (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
-                (T::Ptr, O::null()),
-                (T::Ptr, O::null()),
-                (T::Ptr, arg_ptr),
-                (T::I32, O::uint(arg_count as u64)),
-                (T::Ptr, r("ticket")),
-            ];
-            text.declare_external(crate::ir::ExternalSignature {
-                name: "bn_rt_dispatch_submit".to_string(),
-                ret: T::I32,
-                params: vec![
-                    T::Ptr,
-                    T::I64,
-                    T::Ptr,
-                    T::Ptr,
-                    T::Ptr,
-                    T::Ptr,
-                    T::I32,
-                    T::Ptr,
-                ],
-                variadic: false,
-            });
-            let submit = I::call(T::I32, "bn_rt_dispatch_submit", args);
+            let submit = if queue.is_some() {
+                let args = vec![
+                    ctx_arg,
+                    (T::I64, r("queue")),
+                    (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, arg_ptr),
+                    (T::I32, O::uint(arg_count as u64)),
+                    (T::Ptr, r("ticket")),
+                ];
+                text.declare_external(crate::ir::ExternalSignature {
+                    name: "bn_rt_dispatch_submit".to_string(),
+                    ret: T::I32,
+                    params: vec![
+                        T::Ptr,
+                        T::I64,
+                        T::Ptr,
+                        T::Ptr,
+                        T::Ptr,
+                        T::Ptr,
+                        T::I32,
+                        T::Ptr,
+                    ],
+                    variadic: false,
+                });
+                I::call(T::I32, "bn_rt_dispatch_submit", args)
+            } else {
+                let args = vec![
+                    ctx_arg,
+                    (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, arg_ptr),
+                    (T::I32, O::uint(arg_count as u64)),
+                    (T::Ptr, r("ticket")),
+                ];
+                text.declare_external(crate::ir::ExternalSignature {
+                    name: "bn_rt_core_async_submit".to_string(),
+                    ret: T::I32,
+                    params: vec![T::Ptr, T::Ptr, T::Ptr, T::Ptr, T::Ptr, T::I32, T::Ptr],
+                    variadic: false,
+                });
+                I::call(T::I32, "bn_rt_core_async_submit", args)
+            };
             text.assign(format!("dispatchrc{d}"), submit);
             crate::native_call::emit_adopt_report(text, d);
             text.assign(format!("dispatchhandle{d}"), I::load(T::I64, r("ticket")));
@@ -177,6 +198,10 @@ pub(crate) fn lower_dispatch_emission(
         } => {
             let d = destination.0;
             let r = |name: &str| O::reg(format!("dispatch{name}{d}"));
+            let is_core_task = analysis.values.get(ticket).is_some_and(|handle_ty| {
+                matches!(handle_ty, Type::Named(name) if name == "Task")
+                    || matches!(handle_ty, Type::Alternative(alts) if alts.iter().any(|t| matches!(t, Type::Named(name) if name == "Task")))
+            });
             let ticket = I::extract(handle_result_ty(), O::reg(format!("v{}", ticket.0)), 2);
             text.assign(format!("dispatchticket{d}"), ticket);
             let timeout_ty = analysis
@@ -195,13 +220,18 @@ pub(crate) fn lower_dispatch_emission(
                 (T::Ptr, r("result")),
                 (T::Ptr, r("error")),
             ];
+            let await_fn = if is_core_task {
+                "bn_rt_core_async_await"
+            } else {
+                "bn_rt_dispatch_await"
+            };
             text.declare_external(crate::ir::ExternalSignature {
-                name: "bn_rt_dispatch_await".to_string(),
+                name: await_fn.to_string(),
                 ret: T::I32,
                 params: vec![T::Ptr, T::I64, T::I64, T::Ptr, T::Ptr],
                 variadic: false,
             });
-            let call = I::call(T::I32, "bn_rt_dispatch_await", args);
+            let call = I::call(T::I32, await_fn, args);
             let alternatives = match ty {
                 Type::Alternative(alternatives)
                     if llvm_type(ty) == Some(crate::layout::handle_result_ty()) =>

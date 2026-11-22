@@ -325,10 +325,35 @@ impl<'a> ExpressionParser<'a> {
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start;
-        // The queue operand is intentionally a single primary in the initial
-        // contract; parsing it without consuming the target keeps the sugar
-        // equivalent to `queue.Async(Function, ...)`.
-        let queue = self.prefix()?;
+        // `ASYNC [queue] Function(args...)`: if an identifier follows the first
+        // prefix expression, `first` is the queue operand; otherwise `first`
+        // must be the named function call `Function(args...)` on the core pool.
+        let mut first = self.prefix()?;
+        if self.symbol(Symbol::LeftParen) && !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            first = self.call(first)?;
+        }
+        if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            let end = first.span.end;
+            let ExpressionKind::Call { callee, arguments } =
+                std::mem::replace(&mut first.kind, ExpressionKind::Super)
+            else {
+                return Err(self.error(bn_catalog::text("frontend", "msg.async_requires_call")));
+            };
+            if !matches!(callee.kind, ExpressionKind::Name { .. }) {
+                return Err(self.error(bn_catalog::text(
+                    "frontend",
+                    "msg.async_requires_named_target",
+                )));
+            }
+            return Ok(Expression {
+                span: Span { start, end },
+                kind: ExpressionKind::AsyncCoreSubmit {
+                    target: callee,
+                    arguments,
+                },
+            });
+        }
+        let queue = first;
         let target = self.identifier_token()?;
         let target_name = match &target.kind {
             TokenKind::Identifier(name) => name.clone(),

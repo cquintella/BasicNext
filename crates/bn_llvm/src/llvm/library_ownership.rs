@@ -73,6 +73,7 @@ fn handle_counting(module: &Module, ty: &Type) -> Option<HandleCounting> {
         Type::Alternative(members) => members
             .iter()
             .find_map(|member| handle_counting(module, member)),
+        Type::Named(name) if name == "Task" => Some(HandleCounting::Arc),
         other => {
             let (module_id, name) = module_and_name(other)?;
             let table = module.library_bindings.get(&module_id)?;

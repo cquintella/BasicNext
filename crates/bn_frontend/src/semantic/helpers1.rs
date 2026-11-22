@@ -466,6 +466,16 @@ pub(crate) fn vector_shape_to_depth(expression: &Expression, depth: usize) -> Op
     }
     Some(shape)
 }
+/// Whether `ty` is the built-in `Task` handle (or an alternative holding it).
+#[must_use]
+pub(crate) fn is_core_task_type(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) | Type::TypeName(name) => name == "Task",
+        Type::Alternative(alternatives) => alternatives.iter().any(is_core_task_type),
+        _ => false,
+    }
+}
+
 /// Whether `ty` is the `BNDispatch` class `class` (`Ticket`, `Queue`): a
 /// class of that name exported by a standard module. Only `BNDispatch`
 /// exports `Ticket` or `Queue` today; a standard module that adds a class of

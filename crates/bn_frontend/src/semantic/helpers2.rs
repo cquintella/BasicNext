@@ -629,6 +629,9 @@ fn expression_uses_self_unguarded(expression: &Expression) -> bool {
         ExpressionKind::Call { callee, arguments } => {
             expression_uses_self(callee) || arguments.iter().any(expression_uses_self)
         }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            expression_uses_self(target) || arguments.iter().any(expression_uses_self)
+        }
         ExpressionKind::Member { object, .. } => expression_uses_self(object),
         ExpressionKind::Index { object, index } => {
             expression_uses_self(object) || expression_uses_self(index)

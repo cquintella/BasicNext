@@ -295,6 +295,22 @@ impl Builder<'_> {
                     span: expression.span,
                 }
             }
+            ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+                let task = self.expression(target)?;
+                let mut args = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    args.push(self.expression(argument)?);
+                }
+                Instruction::DispatchSubmit {
+                    destination,
+                    callee: None,
+                    queue: None,
+                    task,
+                    arguments: args,
+                    ty,
+                    span: expression.span,
+                }
+            }
             ExpressionKind::Call { callee, arguments } => {
                 if matches!(callee.kind, ExpressionKind::Super) {
                     let owner = self
@@ -339,7 +355,34 @@ impl Builder<'_> {
                     };
                     let is_async = dispatch_member("Async", "Queue");
                     let is_await = dispatch_member("Wait", "Ticket");
-                    if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
+                    let core_await_target = match &callee.kind {
+                        ExpressionKind::Member { object, name }
+                            if name == "Wait"
+                                && type_at(self.model, object.span)
+                                    .is_ok_and(|ty| crate::semantic::is_core_task_type(&ty)) =>
+                        {
+                            Some(object.as_ref())
+                        }
+                        _ => None,
+                    };
+                    if let Some(target_expr) = core_await_target {
+                        let [timeout_expr] = arguments.as_slice() else {
+                            return Err(ir_error(
+                                bn_catalog::text("frontend", "msg.await_invalid_operands"),
+                                expression.span,
+                            ));
+                        };
+                        let ticket = self.expression(target_expr)?;
+                        let timeout = self.expression(timeout_expr)?;
+                        Instruction::DispatchAwait {
+                            destination,
+                            callee: None,
+                            ticket,
+                            timeout,
+                            ty,
+                            span: expression.span,
+                        }
+                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
                     {
                         let [argument] = arguments.as_slice() else {
                             return Err(ir_error("TYPEOF has invalid operands", expression.span));
@@ -363,8 +406,8 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchSubmit {
                                 destination,
-                                callee,
-                                queue: *queue,
+                                callee: Some(callee),
+                                queue: Some(*queue),
                                 task: *task,
                                 arguments: rest.to_vec(),
                                 ty,
@@ -379,7 +422,7 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchAwait {
                                 destination,
-                                callee,
+                                callee: Some(callee),
                                 ticket: *ticket,
                                 timeout: *timeout,
                                 ty,

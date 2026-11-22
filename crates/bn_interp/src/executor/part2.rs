@@ -425,42 +425,53 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                let callee_name = match value(values, *callee, *span)? {
-                    Value::Function(name) => Some(std::sync::Arc::clone(name)),
-                    _ => None,
-                };
                 let task_name = match value(values, *task, *span)? {
                     Value::Function(name) => Some(std::sync::Arc::clone(name)),
                     _ => None,
                 };
-                if let (Some(callee_name), Some(task_name)) = (callee_name, task_name) {
-                    let queue_val = value(values, *queue, *span)?.clone();
-                    let task_args = arguments
-                        .iter()
-                        .map(|id| value(values, *id, *span).cloned())
-                        .collect::<Result<Vec<_>, _>>()?;
-                    if let Some(outcome) = self.call_library_async(
-                        &callee_name,
-                        &queue_val,
-                        &task_name,
-                        task_args,
-                        *span,
-                    ) {
-                        set(values, *destination, outcome?);
-                        return Ok(());
+                let task_args = arguments
+                    .iter()
+                    .map(|id| value(values, *id, *span).cloned())
+                    .collect::<Result<Vec<_>, _>>()?;
+                if let (Some(callee_id), Some(queue_id)) = (callee, queue) {
+                    let callee_name = match value(values, *callee_id, *span)? {
+                        Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                        _ => None,
+                    };
+                    if let (Some(callee_name), Some(task_name)) = (callee_name, task_name) {
+                        let queue_val = value(values, *queue_id, *span)?.clone();
+                        if let Some(outcome) = self.call_library_async(
+                            &callee_name,
+                            &queue_val,
+                            &task_name,
+                            task_args,
+                            *span,
+                        ) {
+                            set(values, *destination, outcome?);
+                            return Ok(());
+                        }
                     }
+                    let call = Instruction::Call {
+                        destination: *destination,
+                        callee: *callee_id,
+                        arguments: std::iter::once(*queue_id)
+                            .chain(std::iter::once(*task))
+                            .chain(arguments.iter().copied())
+                            .collect(),
+                        ty: ty.clone(),
+                        span: *span,
+                    };
+                    self.instruction(&call, symbols, values)?;
+                } else if let Some(task_name) = task_name {
+                    let outcome = self.call_core_async(&task_name, task_args, *span)?;
+                    set(values, *destination, outcome);
+                } else {
+                    return Err(crate::runtime_error(
+                        bn_diag::DiagId::FUNCTION_NOT_FOUND,
+                        bn_catalog::text("frontend", "msg.async_requires_named_target"),
+                        *span,
+                    ));
                 }
-                let call = Instruction::Call {
-                    destination: *destination,
-                    callee: *callee,
-                    arguments: std::iter::once(*queue)
-                        .chain(std::iter::once(*task))
-                        .chain(arguments.iter().copied())
-                        .collect(),
-                    ty: ty.clone(),
-                    span: *span,
-                };
-                self.instruction(&call, symbols, values)?;
             }
             Instruction::DispatchAwait {
                 destination,
@@ -470,25 +481,36 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                if let Value::Function(callee_name) = value(values, *callee, *span)? {
-                    let callee_name = std::sync::Arc::clone(callee_name);
-                    let ticket_val = value(values, *ticket, *span)?.clone();
-                    let timeout_val = value(values, *timeout, *span)?.clone();
-                    if let Some(outcome) =
-                        self.call_library_await(&callee_name, &ticket_val, &timeout_val, ty, *span)
-                    {
-                        set(values, *destination, outcome?);
-                        return Ok(());
+                let ticket_val = value(values, *ticket, *span)?.clone();
+                let timeout_val = value(values, *timeout, *span)?.clone();
+                if let Some(callee_id) = callee {
+                    if let Value::Function(callee_name) = value(values, *callee_id, *span)? {
+                        let callee_name = std::sync::Arc::clone(callee_name);
+                        if let Some(outcome) = self.call_library_await(
+                            &callee_name,
+                            &ticket_val,
+                            &timeout_val,
+                            ty,
+                            *span,
+                        ) {
+                            self.flush_async_outputs();
+                            set(values, *destination, outcome?);
+                            return Ok(());
+                        }
                     }
+                    let call = Instruction::Call {
+                        destination: *destination,
+                        callee: *callee_id,
+                        arguments: vec![*ticket, *timeout],
+                        ty: ty.clone(),
+                        span: *span,
+                    };
+                    self.instruction(&call, symbols, values)?;
+                } else {
+                    let outcome = self.call_core_await(&ticket_val, &timeout_val, ty, *span)?;
+                    self.flush_async_outputs();
+                    set(values, *destination, outcome);
                 }
-                let call = Instruction::Call {
-                    destination: *destination,
-                    callee: *callee,
-                    arguments: vec![*ticket, *timeout],
-                    ty: ty.clone(),
-                    span: *span,
-                };
-                self.instruction(&call, symbols, values)?;
             }
             Instruction::Input {
                 destination,

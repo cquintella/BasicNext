@@ -31,6 +31,7 @@ pub(crate) fn typeof_name(ty: &Type) -> String {
 
 #[path = "semantic/helpers1.rs"]
 mod helpers1;
+pub(crate) use helpers1::is_core_task_type;
 #[allow(clippy::wildcard_imports)]
 use helpers1::*;
 pub(crate) use helpers1::{constant_integer, is_dispatch_class};

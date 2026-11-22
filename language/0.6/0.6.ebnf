@@ -243,11 +243,12 @@ primary              = literal | identifier | "SELF" | "SUPER" | input-expressio
                        | sizeof-expression | host-capability-expression | new-expression
                        | vector-literal | async-submit-expression | await-expression
                        | "(" expression ")" ;
-(* ASYNC keyword form: ASYNC queue Function(args…).
-   Queue operand + named function; arity/types must match parameters (KISS).
+(* ASYNC keyword form: ASYNC [ queue ] Function(args…).
+   Queue-less form submits to the core's bounded task pool and yields
+   Task OR Error; with a Dispatch.Queue operand, yields Dispatch.Ticket OR Error.
    Method form (ordinary call): queue.Async(Function, arg1, …) — see 0.6.md.
-   AWAIT ticket(timeoutMs); typed T OR Error when ticket from FUNCTION AS T OR Error. *)
-async-submit-expression = "ASYNC" expression identifier "(" [ expression-list ] ")" ;
+   AWAIT handle(timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
+async-submit-expression = "ASYNC" [ expression ] identifier "(" [ expression-list ] ")" ;
 await-expression        = "AWAIT" expression "(" expression ")" ;
 host-capability-expression = "HOST" "." host-capability-name ;
 input-expression     = "INPUT" "(" ")" ;

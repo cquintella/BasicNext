@@ -398,6 +398,9 @@ impl Analyzer {
                     self.call(callee, arguments, locals, expression.span)
                 }
             }
+            ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+                self.core_async_submit(target, arguments, locals, expression.span)
+            }
             ExpressionKind::Member { object, name }
                 if matches!(object.kind, ExpressionKind::Super) =>
             {

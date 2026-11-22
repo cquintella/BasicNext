@@ -295,8 +295,8 @@ pub enum Instruction {
     },
     DispatchSubmit {
         destination: ValueId,
-        callee: ValueId,
-        queue: ValueId,
+        callee: Option<ValueId>,
+        queue: Option<ValueId>,
         task: ValueId,
         arguments: Vec<ValueId>,
         ty: Type,
@@ -304,7 +304,7 @@ pub enum Instruction {
     },
     DispatchAwait {
         destination: ValueId,
-        callee: ValueId,
+        callee: Option<ValueId>,
         ticket: ValueId,
         timeout: ValueId,
         ty: Type,

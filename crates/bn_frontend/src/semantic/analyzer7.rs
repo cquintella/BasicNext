@@ -206,8 +206,10 @@ impl Analyzer {
             if name == "VOID" {
                 continue;
             }
-            if matches!(name.as_str(), "DATE" | "TIME" | "TIMEZONE" | "Error")
-                || self.declaration_kinds.contains_key(&name)
+            if matches!(
+                name.as_str(),
+                "DATE" | "TIME" | "TIMEZONE" | "Error" | "Task"
+            ) || self.declaration_kinds.contains_key(&name)
             {
                 continue;
             }

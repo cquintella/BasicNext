@@ -513,7 +513,8 @@ fn validate_instruction_types(
             }
         }
         super::Instruction::DispatchSubmit { queue, task, .. } => {
-            if let Some(queue_type) = value_types.get(queue)
+            if let Some(queue) = queue
+                && let Some(queue_type) = value_types.get(queue)
                 && !contains_named_type(queue_type, "Queue")
             {
                 return Err(invalid_ir(
@@ -897,7 +898,7 @@ fn contains_named_type(ty: &Type, name: &str) -> bool {
 }
 
 fn is_dispatch_wait_handle(ty: &Type) -> bool {
-    ["Ticket", "Group", "Barrier", "Semaphore", "Mutex"]
+    ["Task", "Ticket", "Group", "Barrier", "Semaphore", "Mutex"]
         .iter()
         .any(|name| contains_named_type(ty, name))
 }

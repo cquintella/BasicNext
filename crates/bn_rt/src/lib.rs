@@ -57,6 +57,7 @@ pub mod policy;
 pub mod secure_fs;
 pub mod static_file;
 pub mod string;
+pub mod task_abi;
 mod terminal;
 pub mod text_abi;
 pub mod trap_abi;
@@ -84,6 +85,7 @@ pub use net_abi::*;
 pub use policy::{
     FsPolicy, POLICY_FILESYSTEM, Policy, PolicyError, bn_rt_policy_check, bn_rt_policy_init,
 };
+pub use task_abi::*;
 pub use text_abi::*;
 pub use trap_abi::*;
 

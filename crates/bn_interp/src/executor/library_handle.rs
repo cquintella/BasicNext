@@ -36,14 +36,16 @@ impl Executor<'_, '_> {
                 span,
             )
         };
-        let module = self.module;
-        let binding = module
-            .library_bindings
-            .iter()
-            .find(|(module_id, _)| module.standard_library_of(**module_id) == Some(provider))
-            .and_then(|(_, table)| table.handle(kind))
-            .ok_or_else(unbound)?;
-        let bn_ir::binding::HandleBinding::Arc { .. } = binding;
+        if !(provider.is_empty() && kind == "Task") {
+            let module = self.module;
+            let binding = module
+                .library_bindings
+                .iter()
+                .find(|(module_id, _)| module.standard_library_of(**module_id) == Some(provider))
+                .and_then(|(_, table)| table.handle(kind))
+                .ok_or_else(unbound)?;
+            let bn_ir::binding::HandleBinding::Arc { .. } = binding;
+        }
         if id == 0 {
             return Ok(());
         }

@@ -184,6 +184,130 @@ impl<'a> Executor<'a, '_> {
         self.call_library_slice(library, None, member, arguments, span)
     }
 
+    pub(crate) fn flush_async_outputs(&mut self) {
+        for sink in &self.async_outputs {
+            let mut buffer = sink
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !buffer.is_empty() {
+                let _ = self.output.write_all(&buffer);
+                buffer.clear();
+            }
+        }
+    }
+
+    pub(crate) fn call_core_async(
+        &mut self,
+        task: &str,
+        arguments: Vec<Value>,
+        _span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        self.async_outputs.push(std::sync::Arc::clone(&sink));
+        let callback = crate::library_call::build_async_callback(
+            self.module.clone(),
+            task.to_owned(),
+            arguments,
+            self.host.fork_for_task(),
+            Some(sink),
+        );
+        let policy = self.host.policy().clone();
+        let console = self.module.console_import.is_some();
+        let filesystem = self.module.filesystem_import.is_some();
+        let mut out_handle = 0_u64;
+        let (status, report) = {
+            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
+                self.output,
+                policy,
+                console,
+                filesystem,
+            );
+            frame.set_arc(&mut self.arc);
+            let status = frame.with_context(|ctx| {
+                bn_rt::task_abi::bn_rt_core_async_submit(
+                    ctx,
+                    callback.task,
+                    callback.context,
+                    callback.drop_context,
+                    callback.arguments,
+                    callback.argument_count,
+                    &raw mut out_handle,
+                )
+            });
+            let report = frame.report_texts();
+            (status, report)
+        };
+        if status == 0 && out_handle != 0 {
+            Ok(Value::LibraryHandle {
+                provider: std::sync::Arc::from(""),
+                kind: std::sync::Arc::from("Task"),
+                id: out_handle,
+            })
+        } else {
+            Ok(crate::native_provider::error_value(&report, status))
+        }
+    }
+
+    pub(crate) fn call_core_await(
+        &mut self,
+        ticket: &Value,
+        timeout: &Value,
+        ty: &bn_types::Type,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let ticket_id = match ticket {
+            Value::LibraryHandle { id, .. } => *id,
+            _ => {
+                return Err(crate::runtime_error(
+                    bn_diag::DiagId::TYPE_MISMATCH,
+                    bn_catalog::text("frontend", "msg.await_requires_task"),
+                    span,
+                ));
+            }
+        };
+        let timeout_ms = match timeout {
+            Value::Integer(ms, _) => i64::try_from(*ms).unwrap_or(i64::MAX),
+            _ => {
+                return Err(crate::runtime_error(
+                    bn_diag::DiagId::TYPE_MISMATCH,
+                    bn_catalog::text("frontend", "msg.await_timeout_integer"),
+                    span,
+                ));
+            }
+        };
+        let policy = self.host.policy().clone();
+        let console = self.module.console_import.is_some();
+        let filesystem = self.module.filesystem_import.is_some();
+        let mut result = bn_abi::callback::BnCallbackValue::null();
+        let mut error = bn_abi::callback::BnCallbackError::empty();
+        let (status, report) = {
+            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
+                self.output,
+                policy,
+                console,
+                filesystem,
+            );
+            frame.set_arc(&mut self.arc);
+            let status = frame.with_context(|ctx| {
+                bn_rt::task_abi::bn_rt_core_async_await(
+                    ctx,
+                    ticket_id,
+                    timeout_ms,
+                    &raw mut result,
+                    &raw mut error,
+                )
+            });
+            let report = frame.report_texts();
+            (status, report)
+        };
+        if status == 0 {
+            let raw = crate::library_call::unpack_callback_value(&result);
+            Ok(crate::native_provider::coerce_await_result(raw, ty))
+        } else {
+            Ok(crate::native_provider::error_value(&report, status))
+        }
+    }
+
     pub(crate) fn call_library_async(
         &mut self,
         callee_name: &str,
@@ -436,6 +560,12 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
 
     fn host(&self) -> &HostEnv {
         self.host
+    }
+
+    fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+        let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        self.async_outputs.push(std::sync::Arc::clone(&sink));
+        sink
     }
 
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {

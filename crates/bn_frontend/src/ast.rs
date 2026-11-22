@@ -281,6 +281,10 @@ pub enum ExpressionKind {
         callee: Box<Expression>,
         arguments: Vec<Expression>,
     },
+    AsyncCoreSubmit {
+        target: Box<Expression>,
+        arguments: Vec<Expression>,
+    },
     Member {
         object: Box<Expression>,
         name: String,
@@ -408,6 +412,10 @@ fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
         }
         ExpressionKind::Call { callee, arguments } => {
             pending.push(take_operand(callee));
+            pending.append(arguments);
+        }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            pending.push(take_operand(target));
             pending.append(arguments);
         }
         ExpressionKind::Vector { values } => pending.append(values),

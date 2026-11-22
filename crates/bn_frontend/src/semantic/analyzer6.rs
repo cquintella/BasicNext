@@ -408,6 +408,115 @@ impl Analyzer {
         Ok(Type::Named("VOID".into()))
     }
 
+    pub(crate) fn core_async_submit(
+        &mut self,
+        target: &Expression,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        self.validate_async_submit_args(target, arguments, locals, span)?;
+        Ok(Type::Alternative(vec![
+            Type::Named("Task".into()),
+            Type::Named("Error".into()),
+        ]))
+    }
+
+    fn validate_async_submit_args(
+        &mut self,
+        target: &Expression,
+        rest: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if !matches!(target.kind, ExpressionKind::Name { .. }) {
+            return Err(error(
+                DiagId::ASYNC_TARGET,
+                "ASYNC submission requires a named function target",
+                span,
+            ));
+        }
+        let target_type = self.expression(target, locals)?;
+        let Type::Function { parameters, .. } = target_type else {
+            return Err(type_mismatch(
+                "FUNCTION",
+                display(&target_type),
+                "Async target",
+                target.span,
+            ));
+        };
+        if rest.len() != parameters.len() {
+            return Err(type_mismatch(
+                format!("{} worker argument(s)", parameters.len()),
+                format!("{} argument(s)", rest.len()),
+                bn_catalog::text("frontend", "msg.async_call"),
+                span,
+            ));
+        }
+        if rest.len() > 8 {
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.at_most_8_worker_arguments"),
+                format!("{} arguments", rest.len()),
+                bn_catalog::text("frontend", "msg.async_call"),
+                span,
+            ));
+        }
+        for (argument, parameter) in rest.iter().zip(parameters) {
+            if !is_valid_async_parameter_type(
+                &parameter,
+                &self.standard_modules,
+                self.is_standard_module,
+            ) {
+                return Err(type_mismatch(
+                    bn_catalog::text(
+                        "frontend",
+                        "msg.scalar_string_date_time_or_dispatch_handle_2",
+                    ),
+                    display(&parameter),
+                    bn_catalog::text("frontend", "msg.async_worker_argument"),
+                    argument.span,
+                ));
+            }
+            let actual = self.expression_as(argument, &parameter, locals)?;
+            if !self.compatible(&parameter, &actual) {
+                return Err(value_mismatch(
+                    &parameter,
+                    &actual,
+                    bn_catalog::text("frontend", "msg.async_worker_argument"),
+                    argument.span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_await_call(
+        &mut self,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        if arguments.len() != 1 {
+            return Err(type_mismatch(
+                "1 timeout argument",
+                format!("{} arguments", arguments.len()),
+                "AWAIT",
+                span,
+            ));
+        }
+        if let Some(timeout) = arguments.first().and_then(constant_integer)
+            && !(1..=60_000).contains(&timeout)
+        {
+            return Err(error(
+                DiagId::AWAIT_TIMEOUT,
+                "AWAIT timeout must be between 1 and 60000 milliseconds",
+                arguments[0].span,
+            ));
+        }
+        self.expression(&arguments[0], locals)?;
+        Ok(Type::Unknown)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn call(
         &mut self,
@@ -433,6 +542,14 @@ impl Analyzer {
                 bn_catalog::text("frontend", "msg.typeof_argument"),
             )?;
             return Ok(Type::String);
+        }
+        if let ExpressionKind::Member { object, name } = &callee.kind
+            && name == "Wait"
+        {
+            let receiver_ty = self.expression(object, locals)?;
+            if is_core_task_type(&receiver_ty) {
+                return self.validate_await_call(arguments, locals, span);
+            }
         }
         let callee_type = self.expression(callee, locals)?;
         if let ExpressionKind::Member { object, name } = &callee.kind
@@ -468,64 +585,7 @@ impl Analyzer {
                         span,
                     ));
                 };
-                if !matches!(target.kind, ExpressionKind::Name { .. }) {
-                    return Err(error(
-                        DiagId::ASYNC_TARGET,
-                        "ASYNC submission requires a named function target",
-                        span,
-                    ));
-                }
-                let target_type = self.expression(target, locals)?;
-                let Type::Function { parameters, .. } = target_type else {
-                    return Err(type_mismatch(
-                        "FUNCTION",
-                        display(&target_type),
-                        "Async target",
-                        target.span,
-                    ));
-                };
-                if rest.len() != parameters.len() {
-                    return Err(type_mismatch(
-                        format!("{} worker argument(s)", parameters.len()),
-                        format!("{} argument(s)", rest.len()),
-                        bn_catalog::text("frontend", "msg.async_call"),
-                        span,
-                    ));
-                }
-                if rest.len() > 8 {
-                    return Err(type_mismatch(
-                        bn_catalog::text("frontend", "msg.at_most_8_worker_arguments"),
-                        format!("{} arguments", rest.len()),
-                        bn_catalog::text("frontend", "msg.async_call"),
-                        span,
-                    ));
-                }
-                for (argument, parameter) in rest.iter().zip(parameters) {
-                    if !is_valid_async_parameter_type(
-                        &parameter,
-                        &self.standard_modules,
-                        self.is_standard_module,
-                    ) {
-                        return Err(type_mismatch(
-                            bn_catalog::text(
-                                "frontend",
-                                "msg.scalar_string_date_time_or_dispatch_handle_2",
-                            ),
-                            display(&parameter),
-                            bn_catalog::text("frontend", "msg.async_worker_argument"),
-                            argument.span,
-                        ));
-                    }
-                    let actual = self.expression_as(argument, &parameter, locals)?;
-                    if !self.compatible(&parameter, &actual) {
-                        return Err(value_mismatch(
-                            &parameter,
-                            &actual,
-                            bn_catalog::text("frontend", "msg.async_worker_argument"),
-                            argument.span,
-                        ));
-                    }
-                }
+                self.validate_async_submit_args(target, rest, locals, span)?;
                 let Type::Function { return_type, .. } = callee_type.clone() else {
                     return Err(type_mismatch(
                         "callable Async provider",
@@ -537,25 +597,7 @@ impl Analyzer {
                 return Ok(*return_type);
             }
             if name == "Wait" && on_ticket {
-                if arguments.len() != 1 {
-                    return Err(type_mismatch(
-                        "1 timeout argument",
-                        format!("{} arguments", arguments.len()),
-                        "AWAIT",
-                        span,
-                    ));
-                }
-                if let Some(timeout) = arguments.first().and_then(constant_integer)
-                    && !(1..=60_000).contains(&timeout)
-                {
-                    return Err(error(
-                        DiagId::AWAIT_TIMEOUT,
-                        "AWAIT timeout must be between 1 and 60000 milliseconds",
-                        arguments[0].span,
-                    ));
-                }
-                self.expression(&arguments[0], locals)?;
-                return Ok(Type::Unknown);
+                return self.validate_await_call(arguments, locals, span);
             }
         }
         let Type::Function {

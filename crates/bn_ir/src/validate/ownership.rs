@@ -31,7 +31,7 @@ pub(super) fn is_arc_type(module: &Module, ty: &Type) -> bool {
         Type::String | Type::Pointer { .. } => true,
         // A counted HOST handle (`FS.File`, an Exec result, an address list):
         // the count lives in a runtime table.
-        Type::Named(name) if crate::names::is_counted_host_handle(name) => true,
+        Type::Named(name) if name == "Task" || crate::names::is_counted_host_handle(name) => true,
         Type::Named(name) => is_declared(module, name),
         // A class a library's binding descriptor counts (`handle`) carries a count.
         Type::ImportedNamed { module: id, name }

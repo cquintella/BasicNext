@@ -21,6 +21,9 @@ fn expression_uses_super_unguarded(expression: &Expression) -> bool {
         ExpressionKind::Call { callee, arguments } => {
             expression_uses_super(callee) || arguments.iter().any(expression_uses_super)
         }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            expression_uses_super(target) || arguments.iter().any(expression_uses_super)
+        }
         ExpressionKind::Member { object, .. } => expression_uses_super(object),
         ExpressionKind::Index { object, index } => {
             expression_uses_super(object) || expression_uses_super(index)
@@ -47,6 +50,10 @@ fn expression_has_invalid_super_unguarded(expression: &Expression) -> bool {
         }
         ExpressionKind::Call { callee, arguments } => {
             expression_has_invalid_super(callee)
+                || arguments.iter().any(expression_has_invalid_super)
+        }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            expression_has_invalid_super(target)
                 || arguments.iter().any(expression_has_invalid_super)
         }
         ExpressionKind::Member { object, .. } => {

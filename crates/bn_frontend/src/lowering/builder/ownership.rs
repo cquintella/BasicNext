@@ -39,7 +39,9 @@ impl Builder<'_> {
             // A counted HOST handle (`FS.File`, an Exec result, an address
             // list) is not an object: the last strong reference closes or frees
             // it (host.md). The count is a runtime table, not `bn_rt_arc_retain`.
-            Type::Named(name) if bn_ir::names::is_counted_host_handle(name) => true,
+            Type::Named(name) if name == "Task" || bn_ir::names::is_counted_host_handle(name) => {
+                true
+            }
             Type::Named(name) => declared(name),
             // A class its library's binding descriptor counts (`handle`): a
             // copy retains it and the end of its last binding releases it.

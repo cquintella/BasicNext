@@ -440,7 +440,9 @@ pub(crate) fn validate_instruction(
                 _ => None,
             });
             llvm_type(ty) == Some(crate::layout::handle_result_ty())
-                && values.get(queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                && queue.is_none_or(|queue| {
+                    values.get(&queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                })
                 && signature.is_some_and(|parameters| {
                     parameters.len() == arguments.len()
                         && arguments

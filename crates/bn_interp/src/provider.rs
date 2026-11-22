@@ -103,6 +103,9 @@ pub trait CoreContext {
 
     /// Puts a provider (back) into the registry under `library`.
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn Provider>);
+
+    /// Registers a buffer that captures an `ASYNC` task's `PRINT` output.
+    fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.

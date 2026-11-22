@@ -416,7 +416,7 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         Type::Named(name) if name == "DATE" || name == "TIME" => Some(LlvmType::I32),
         Type::NotAvailable => Some(optional_float_ty()),
         Type::Alternative(members) => AlternativeLayout::of(members).map(AlternativeLayout::llvm),
-        Type::Named(name) if name == "Error" => Some(handle_result_ty()),
+        Type::Named(name) if name == "Error" || name == "Task" => Some(handle_result_ty()),
         ty if crate::runtime_net::is_net_cidr_type(ty) => Some(handle_result_ty()),
         Type::Named(name) if name == "HOST.Net.Address" || name == "HOST.Net.PingReply" => {
             Some(handle_result_ty())
@@ -472,7 +472,7 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         Type::Named(name)
             if !matches!(
                 name.as_str(),
-                "VOID" | "POINTER" | "DATE" | "TIME" | "Error"
+                "VOID" | "POINTER" | "DATE" | "TIME" | "Error" | "Task"
             ) =>
         {
             Some(LlvmType::Ptr)

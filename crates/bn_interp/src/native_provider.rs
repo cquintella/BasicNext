@@ -514,11 +514,13 @@ impl NativeProvider {
             Ok(_) => return None,
             Err(diag) => return Some(Err(diag)),
         };
+        let output_sink = core.register_async_output();
         let callback = crate::library_call::build_async_callback(
             core.module().clone(),
             task.to_owned(),
             arguments,
             core.host().fork_for_task(),
+            Some(output_sink),
         );
         let policy = core.host().policy().clone();
         let console = core.module().console_import.is_some();
@@ -650,7 +652,7 @@ impl Provider for NativeProvider {
     }
 }
 
-fn coerce_await_result(value: Value, expected: &bn_types::Type) -> Value {
+pub(crate) fn coerce_await_result(value: Value, expected: &bn_types::Type) -> Value {
     let target = match expected {
         bn_types::Type::Alternative(items) => items
             .iter()
@@ -1440,7 +1442,7 @@ fn float_result(number: f64, entry: &Entry) -> Value {
     }
 }
 
-fn error_value(report: &ReportTexts, status: i32) -> Value {
+pub(crate) fn error_value(report: &ReportTexts, status: i32) -> Value {
     let code = if report.code == 0 {
         status
     } else {
