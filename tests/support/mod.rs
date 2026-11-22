@@ -215,6 +215,76 @@ pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf 
     artifact
 }
 
+/// Runs `source` (either a `.bn` path relative to `workspace_root()` or inline
+/// BN source text) on both `bni` and `bnc`, checks identical `stdout`/`stderr`
+/// (and that both exit 0 with zero live ARC/library handles at exit), and
+/// optionally checks `stdout` against `expected`.
+pub fn dual_parity(source: &str, expected: Option<&str>) {
+    let dir = TestDir::new("dual-parity").expect("create parity dir");
+    let source_path = {
+        let candidate = workspace_root().join(source);
+        if candidate.is_file() {
+            candidate
+        } else {
+            let inline_path = dir.join("main.bn");
+            fs::write(&inline_path, source).expect("write inline parity source");
+            inline_path
+        }
+    };
+    let interpreted = run(
+        bni().args(["run".as_ref(), source_path.as_os_str()]),
+        None,
+        Duration::from_secs(30),
+    )
+    .expect("run bni");
+    assert!(
+        interpreted.status.success(),
+        "bni failed for {source} (status {:?}):\n{}",
+        interpreted.status.code(),
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    let artifact = compile_native(&source_path, &dir);
+    let compiled = run(&mut Command::new(&artifact), None, Duration::from_secs(30))
+        .expect("run compiled artifact");
+    assert!(
+        compiled.status.success(),
+        "bnc failed for {source} (status {:?}):\n{}",
+        compiled.status.code(),
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert_eq!(
+        compiled.stdout, interpreted.stdout,
+        "stdout mismatch for {source}"
+    );
+    assert_eq!(
+        compiled.stderr, interpreted.stderr,
+        "stderr mismatch for {source}"
+    );
+    let interp_err = String::from_utf8_lossy(&interpreted.stderr);
+    let comp_err = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        !interp_err.contains("INVALID_IR") && !comp_err.contains("INVALID_IR"),
+        "live handle / ARC invariant failure at exit for {source}"
+    );
+    if let Some(expected_stdout) = expected {
+        assert_eq!(
+            String::from_utf8_lossy(&interpreted.stdout),
+            expected_stdout,
+            "unexpected stdout for {source}"
+        );
+    }
+}
+
+#[macro_export]
+macro_rules! assert_dual_parity {
+    ($source:expr, $expected:expr $(,)?) => {
+        $crate::support::dual_parity($source, Some($expected))
+    };
+    ($source:expr $(,)?) => {
+        $crate::support::dual_parity($source, None)
+    };
+}
+
 /// Runs git in `directory` with a fixed identity and no signing, so tests
 /// can commit in scratch repositories; panics when git fails.
 pub fn git(directory: &Path, arguments: &[&str]) {
