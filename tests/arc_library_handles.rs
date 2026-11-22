@@ -77,7 +77,6 @@ fn descriptor_parses_three_field_arc_handle_record() {
 binding\t1
 archive\tprobe
 handle\tBox\tbn_probe_box_destroy
-handle\tLegacy\tbn_probe_retain\tbn_probe_release
 ";
     let table = BindingTable::parse(descriptor).expect("valid descriptor");
     assert_eq!(
@@ -86,13 +85,12 @@ handle\tLegacy\tbn_probe_retain\tbn_probe_release
             destructor: "bn_probe_box_destroy".to_owned(),
         })
     );
-    assert_eq!(
-        table.handle("Legacy"),
-        Some(&HandleBinding::Hooks {
-            retain: "bn_probe_retain".to_owned(),
-            release: "bn_probe_release".to_owned(),
-        })
-    );
+    let legacy = "\
+binding\t1
+archive\tprobe
+handle\tLegacy\tbn_probe_retain\tbn_probe_release
+";
+    assert!(BindingTable::parse(legacy).is_err());
 }
 
 #[test]
@@ -149,7 +147,7 @@ END FUNCTION
 }
 
 #[test]
-fn legacy_retain_release_handle_form_still_works_on_both_backends() {
+fn counter_handle_migrated_to_arc_works_on_both_backends() {
     let program = "\
 IMPORT BNAbiShapes AS S
 
