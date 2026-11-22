@@ -232,9 +232,7 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         }
     };
     let interpreted = run(
-        bni()
-            .current_dir(dir.path())
-            .args(["run".as_ref(), source_path.as_os_str()]),
+        bni().args(["run".as_ref(), source_path.as_os_str()]),
         None,
         Duration::from_secs(30),
     )
@@ -246,12 +244,8 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         String::from_utf8_lossy(&interpreted.stderr)
     );
     let artifact = compile_native(&source_path, &dir);
-    let compiled = run(
-        Command::new(&artifact).current_dir(dir.path()),
-        None,
-        Duration::from_secs(30),
-    )
-    .expect("run compiled artifact");
+    let compiled = run(&mut Command::new(&artifact), None, Duration::from_secs(30))
+        .expect("run compiled artifact");
     assert!(
         compiled.status.success(),
         "bnc failed for {source} (status {:?}):\n{}",
