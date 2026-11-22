@@ -665,6 +665,12 @@ extern "C" fn interp_async_trampoline(
         &mut output,
         &task_ctx.host,
     );
+    if !output.is_empty() {
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(&output);
+        let _ = stdout.flush();
+    }
     match outcome {
         Ok(bn_value::Value::Error { code, message, .. }) => {
             if !out_error.is_null() {
