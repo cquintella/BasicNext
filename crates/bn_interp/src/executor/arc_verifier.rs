@@ -16,6 +16,17 @@ use super::ownership::{handle_of, id_of};
 use super::*;
 
 impl Executor<'_, '_> {
+    pub(crate) fn drain_library_objects(&mut self) {
+        for (destructor, address) in self.arc.drain_live_library_objects() {
+            if let Some(destroy) = destructor
+                && let Ok(address) = usize::try_from(address)
+            {
+                let payload = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(address);
+                destroy(payload);
+            }
+        }
+    }
+
     /// Checks the counts of every live object against the references the
     /// program still holds; `INVALID_IR` names the first mismatch.
     pub(crate) fn verify_arc(&self, span: Span) -> Result<(), Diagnostic> {

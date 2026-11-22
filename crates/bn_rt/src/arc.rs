@@ -314,6 +314,26 @@ impl ArcCore {
             .collect()
     }
 
+    /// Drains `(destructor, address)` for every still-live library object so a
+    /// finished task's module copy can destroy what it held (for example in
+    /// `STATIC` fields) when the copy ends.
+    #[must_use]
+    pub fn drain_live_library_objects(&mut self) -> Vec<(Option<LibraryDestructor>, u64)> {
+        self.slots
+            .iter_mut()
+            .filter_map(|slot| {
+                if slot.strong > 0
+                    && let SlotKind::Library { destructor } = slot.kind
+                {
+                    slot.strong = 0;
+                    Some((destructor, slot.address))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// The slot of a live object, or of one whose destructor is running.
     fn slot(&mut self, id: ObjectId) -> Result<&mut Slot, ArcError> {
         self.slots

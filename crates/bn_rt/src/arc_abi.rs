@@ -259,9 +259,17 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
 pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
     let outer = CORE.with(|core| core.0.replace(new_core()));
     let result = task();
-    let finished = CORE.with(|core| core.0.replace(outer));
+    let mut finished = CORE.with(|core| core.0.replace(outer));
     for address in finished.live_addresses() {
         free_object(address);
+    }
+    for (destructor, address) in finished.drain_live_library_objects() {
+        if let Some(destroy) = destructor
+            && let Ok(address) = usize::try_from(address)
+        {
+            let payload = std::ptr::with_exposed_provenance_mut::<c_void>(address);
+            destroy(payload);
+        }
     }
     result
 }

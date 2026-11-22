@@ -597,7 +597,9 @@ pub(crate) fn execute_named_shared_with_host(
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
     let mut executor = Executor::new(module, input, output, host, None, None, None);
-    match executor.function(function, arguments)? {
+    let outcome = executor.function(function, arguments);
+    executor.drain_library_objects();
+    match outcome? {
         Flow::Return(Some(value)) => Ok(value),
         Flow::Return(None) => Ok(Value::Null),
         Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
