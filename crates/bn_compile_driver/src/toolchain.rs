@@ -11,13 +11,55 @@ pub(crate) fn configured_clang() -> Result<String, String> {
     Ok(toolchain_value("clang")?.unwrap_or_else(|| "clang".into()))
 }
 
-fn find_static_lib(file_name: &str) -> Option<PathBuf> {
+fn profile_order(prefer_release: bool) -> [&'static str; 2] {
+    if prefer_release {
+        ["release", "debug"]
+    } else {
+        ["debug", "release"]
+    }
+}
+
+pub(crate) fn find_static_lib_in_roots(
+    roots: &[PathBuf],
+    file_name: &str,
+    prefer_release: bool,
+) -> Option<PathBuf> {
+    let profiles = profile_order(prefer_release);
+    for profile in profiles {
+        for root in roots {
+            let candidate = root.join(profile).join(file_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn find_static_lib(file_name: &str, prefer_release: bool) -> Option<PathBuf> {
     let mut candidates = Vec::new();
+    let preferred_profile = profile_order(prefer_release)[0];
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()
     {
+        if dir.file_name().and_then(|name| name.to_str()) != Some(preferred_profile)
+            && matches!(
+                dir.file_name().and_then(|name| name.to_str()),
+                Some("debug" | "release")
+            )
+        {
+            candidates.push(dir.with_file_name(preferred_profile).join(file_name));
+        }
         candidates.push(dir.join(file_name));
         if let Some(parent) = dir.parent() {
+            if parent.file_name().and_then(|name| name.to_str()) != Some(preferred_profile)
+                && matches!(
+                    parent.file_name().and_then(|name| name.to_str()),
+                    Some("debug" | "release")
+                )
+            {
+                candidates.push(parent.with_file_name(preferred_profile).join(file_name));
+            }
             candidates.push(parent.join(file_name));
             candidates.push(parent.join("lib").join(file_name));
             // Optional layout: keep BN-owned libs under share/bn/lib (arch-specific
@@ -25,26 +67,22 @@ fn find_static_lib(file_name: &str) -> Option<PathBuf> {
             candidates.push(parent.join("share").join("bn").join("lib").join(file_name));
         }
     }
+    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
     // Workspace target directory (this crate lives two levels below the root).
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for profile in ["debug", "release"] {
-        candidates.push(workspace.join("target").join(profile).join(file_name));
-        candidates.push(
-            workspace
-                .join("../bnstandardlibs/target")
-                .join(profile)
-                .join(file_name),
-        );
-    }
+    let mut roots = vec![
+        workspace.join("target"),
+        workspace.join("../bnstandardlibs/target"),
+    ];
     if let Ok(dir) = env::var(bn_catalog::text("cli", "msg.cargo_target_dir")) {
-        for profile in ["debug", "release"] {
-            candidates.push(PathBuf::from(&dir).join(profile).join(file_name));
-        }
+        roots.push(PathBuf::from(dir));
     }
-    candidates.into_iter().find(|path| path.is_file())
+    find_static_lib_in_roots(&roots, file_name, prefer_release)
 }
 
-pub(crate) fn configured_bn_rt_lib() -> Result<PathBuf, String> {
+pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, String> {
     if let Ok(path) = env::var("BN_RT_LIB") {
         let path = PathBuf::from(path);
         if path.is_file() {
@@ -57,12 +95,13 @@ pub(crate) fn configured_bn_rt_lib() -> Result<PathBuf, String> {
     } else {
         "libbn_rt.a"
     };
-    find_static_lib(file_name).ok_or_else(|| "libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB".into())
+    find_static_lib(file_name, prefer_release).ok_or_else(|| "libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB".into())
 }
 
 pub(crate) fn configured_library_archive(
     archive: &str,
     library_paths: &[PathBuf],
+    prefer_release: bool,
 ) -> Result<PathBuf, String> {
     // Do not let a malformed IR archive name escape the configured directory.
     if archive.is_empty()
@@ -105,7 +144,7 @@ pub(crate) fn configured_library_archive(
             return Ok(path);
         }
     }
-    find_static_lib(&file_name).ok_or_else(|| {
+    find_static_lib(&file_name, prefer_release).ok_or_else(|| {
         bn_catalog::fill(
             "cli",
             "msg.native_archive_missing",

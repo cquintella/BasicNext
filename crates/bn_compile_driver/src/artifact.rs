@@ -288,25 +288,27 @@ pub(crate) fn emit_build_output(
         command_args.extend(native_program_link_args().iter().map(ToString::to_string));
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
+        let prefer_release = build_options.optimization != crate::options::Optimization::None;
         let mut static_libs = Vec::new();
         for archive in &link_metadata.archives {
-            let path = match configured_library_archive(archive, &options.library_paths) {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
+            let path =
+                match configured_library_archive(archive, &options.library_paths, prefer_release) {
+                    Ok(path) => path,
+                    Err(message) => {
+                        eprintln!(
+                            "{}",
+                            tool_diagnostic(
+                                DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                                message,
+                                &options.diagnostic_catalog,
+                            )
+                        );
+                        return tool_error();
+                    }
+                };
             static_libs.push(path.display().to_string());
         }
-        let bn_rt = match configured_bn_rt_lib() {
+        let bn_rt = match configured_bn_rt_lib(prefer_release) {
             Ok(path) => path,
             Err(message) => {
                 eprintln!(

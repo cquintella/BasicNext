@@ -195,9 +195,34 @@ fn configured_library_archive_resolves_from_library_path() {
     let resolved = crate::toolchain::configured_library_archive(
         "bn_custom_test",
         std::slice::from_ref(&directory),
+        false,
     )
     .expect("resolve archive from --library-path");
     assert_eq!(resolved, archive);
 
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn static_lib_lookup_prefers_release_when_optimized_and_debug_when_unoptimized() {
+    let root = std::env::temp_dir().join(format!("bn-profile-pref-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let debug_lib = root.join("debug").join("libbn_rt.a");
+    let release_lib = root.join("release").join("libbn_rt.a");
+    std::fs::create_dir_all(debug_lib.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(release_lib.parent().unwrap()).unwrap();
+    std::fs::write(&debug_lib, b"!<arch>\n").unwrap();
+    std::fs::write(&release_lib, b"!<arch>\n").unwrap();
+
+    let roots = std::slice::from_ref(&root);
+    assert_eq!(
+        crate::toolchain::find_static_lib_in_roots(roots, "libbn_rt.a", true),
+        Some(release_lib)
+    );
+    assert_eq!(
+        crate::toolchain::find_static_lib_in_roots(roots, "libbn_rt.a", false),
+        Some(debug_lib)
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
 }
