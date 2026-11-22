@@ -532,7 +532,9 @@ impl NativeProvider {
         let policy = core.host().policy().clone();
         let console = core.module().console_import.is_some();
         let filesystem = core.module().filesystem_import.is_some();
-        let mut frame = LibraryCall::with_lazy_clock(core.output(), policy, console, filesystem);
+        let (output, arc) = core.output_and_arc();
+        let mut frame = LibraryCall::with_lazy_clock(output, policy, console, filesystem);
+        frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             ready.entry.call(
                 ctx,
@@ -566,7 +568,9 @@ impl NativeProvider {
         let policy = core.host().policy().clone();
         let console = core.module().console_import.is_some();
         let filesystem = core.module().filesystem_import.is_some();
-        let mut frame = LibraryCall::with_lazy_clock(core.output(), policy, console, filesystem);
+        let (output, arc) = core.output_and_arc();
+        let mut frame = LibraryCall::with_lazy_clock(output, policy, console, filesystem);
+        frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             await_entry.call(
                 ctx,

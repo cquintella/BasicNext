@@ -606,6 +606,55 @@ pub(crate) fn execute_named_shared_with_host(
     }
 }
 
+pub(crate) fn execute_web_handler_with_host(
+    module: &Module,
+    function: &bn_ir::Function,
+    request_address: u64,
+    response_address: u64,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Value, Diagnostic> {
+    let mut executor = Executor::new(module, input, output, host, None, None, None);
+    let request_id = executor
+        .arc
+        .register_library(
+            std::borrow::Cow::Borrowed("BNWeb.Request"),
+            request_address,
+            None,
+            bn_rt::arc::Site::default(),
+        )
+        .bits();
+    let response_id = executor
+        .arc
+        .register_library(
+            std::borrow::Cow::Borrowed("BNWeb.Response"),
+            response_address,
+            None,
+            bn_rt::arc::Site::default(),
+        )
+        .bits();
+    let arguments = vec![
+        Value::LibraryHandle {
+            provider: bn_value::shared_string("BNWeb"),
+            kind: bn_value::shared_string("Request"),
+            id: request_id,
+        },
+        Value::LibraryHandle {
+            provider: bn_value::shared_string("BNWeb"),
+            kind: bn_value::shared_string("Response"),
+            id: response_id,
+        },
+    ];
+    let outcome = executor.function(function, arguments);
+    executor.drain_library_objects();
+    match outcome? {
+        Flow::Return(Some(value)) => Ok(value),
+        Flow::Return(None) => Ok(Value::Null),
+        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
+    }
+}
+
 /// Executes a module after the language validator has produced its proof
 /// object.
 ///

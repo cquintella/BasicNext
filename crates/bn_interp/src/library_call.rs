@@ -828,6 +828,34 @@ extern "C" fn drop_web_context(context: *mut c_void) {
 
 #[allow(
     unsafe_code,
+    reason = "resolves BNWeb.Request and BNWeb.Response handles registered in the thread ARC core"
+)]
+fn resolve_web_payload_addresses(request_id: u64, response_id: u64) -> Option<(u64, u64)> {
+    let ctx = bn_rt::bn_abi_program_context();
+    if ctx.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` is the live program context for this thread.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let req_ptr = arc_resolve(host_context, request_id, c"BNWeb.Request".as_ptr());
+    let resp_ptr = arc_resolve(host_context, response_id, c"BNWeb.Response".as_ptr());
+    if req_ptr.is_null() || resp_ptr.is_null() {
+        return None;
+    }
+    let req_addr = u64::try_from(req_ptr.expose_provenance()).ok()?;
+    let resp_addr = u64::try_from(resp_ptr.expose_provenance()).ok()?;
+    Some((req_addr, resp_addr))
+}
+
+#[allow(
+    unsafe_code,
     reason = "executes a Basic Next BNWeb route or filter handler in an isolated interpreter"
 )]
 extern "C" fn interp_web_trampoline(
@@ -850,18 +878,9 @@ extern "C" fn interp_web_trampoline(
         // SAFETY: as above.
         unsafe { slice[1].payload.handle },
     );
-    let args = vec![
-        bn_value::Value::LibraryHandle {
-            provider: bn_value::shared_string("BNWeb"),
-            kind: bn_value::shared_string("Request"),
-            id: request_id,
-        },
-        bn_value::Value::LibraryHandle {
-            provider: bn_value::shared_string("BNWeb"),
-            kind: bn_value::shared_string("Response"),
-            id: response_id,
-        },
-    ];
+    let Some((req_addr, resp_addr)) = resolve_web_payload_addresses(request_id, response_id) else {
+        return 1;
+    };
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let mut output = Vec::new();
     let outcome = crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
@@ -877,10 +896,11 @@ extern "C" fn interp_web_trampoline(
                 crate::default_span(),
             ));
         };
-        crate::execute_named_shared_with_host(
+        crate::execute_web_handler_with_host(
             validated.as_module(),
             function,
-            args,
+            req_addr,
+            resp_addr,
             &mut input,
             &mut output,
             &task_ctx.host,
