@@ -201,13 +201,24 @@ impl Executor<'_, '_> {
                     return Ok(());
                 }
                 let source_val = value(values, *source, *span)?;
-                if self.emitter.is_none() {
-                    if let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty) {
-                        if ik == tk {
-                            symbols.insert(*symbol, Value::Integer(*i, *ik));
-                            return Ok(());
-                        }
+                if self.emitter.is_none()
+                    && previous.is_none()
+                    && let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty)
+                    && ik == tk
+                {
+                    let stored = Value::Integer(*i, *ik);
+                    if self.call_depth == 0
+                        && let Some(captured) = &mut self.session_captured_symbols
+                    {
+                        captured.insert(*symbol, stored.clone());
                     }
+                    symbols.insert(*symbol, stored);
+                    self.ownership_frames
+                        .last_mut()
+                        .expect("instruction executes in an ownership frame")
+                        .released_symbols
+                        .remove(symbol);
+                    return Ok(());
                 }
                 let stored = self.coerce_to(source_val.clone(), ty, *span)?;
                 if let (Some(Value::Vector(previous)), Value::Vector(next)) =

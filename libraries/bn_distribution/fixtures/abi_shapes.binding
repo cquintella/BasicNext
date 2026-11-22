@@ -41,3 +41,9 @@ native	Shapes.Narrow32	bn_abi_shapes_narrow32	static	i64	i64
 native	Shapes.StopDeclared	bn_abi_shapes_stop_declared	static	i64	i64|stop:NUMERIC_OVERFLOW+VECTOR_LENGTH_MISMATCH
 native	Shapes.StopUndeclared	bn_abi_shapes_stop_undeclared	static	i64	i64|stop:NUMERIC_OVERFLOW
 native	Shapes.StopSilent	bn_abi_shapes_stop_silent	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	Shapes.ArcBoxNew	bn_abi_shapes_arc_box_new	static	i64	i64
+native	Shapes.ArcBoxRead	bn_abi_shapes_arc_box_read	static	i64	i64
+native	Shapes.ArcBoxRetain	bn_abi_shapes_arc_box_retain	static	i64	i64
+native	Shapes.ArcBoxRelease	bn_abi_shapes_arc_box_release	static	i64	i64
+native	Shapes.ArcBoxDestructions	bn_abi_shapes_arc_box_destructions	static	-	i64
+native	Shapes.ArcOtherNew	bn_abi_shapes_arc_other_new	static	i64	i64

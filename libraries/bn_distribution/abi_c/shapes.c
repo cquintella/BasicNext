@@ -2,6 +2,7 @@
  * (fixtures/abi_shapes.binding). Not a standard library: the core tests use
  * it to check that bni and bnc pass and return every shape alike. */
 #include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bn_abi.h"
@@ -388,4 +389,64 @@ int32_t bn_abi_shapes_stop_silent(const bn_ctx *ctx, int64_t value, int64_t *out
     (void)value;
     (void)out;
     return SHAPES_STOP;
+}
+
+/* Synthetic library objects registered in the core ARC via bn_host_v1. */
+typedef struct {
+    int64_t value;
+} ArcBoxPayload;
+
+static int64_t arc_box_destructions = 0;
+
+static void arc_box_destroy(void *payload) {
+    arc_box_destructions += 1;
+    free(payload);
+}
+
+static void arc_other_destroy(void *payload) {
+    free(payload);
+}
+
+int64_t bn_abi_shapes_arc_box_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *box = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (box == NULL) {
+        return 0;
+    }
+    box->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcBox", box,
+                                          arc_box_destroy);
+    return (int64_t)id;
+}
+
+int64_t bn_abi_shapes_arc_box_read(const bn_ctx *ctx, int64_t handle) {
+    ArcBoxPayload *box = (ArcBoxPayload *)ctx->host->arc_resolve(
+        ctx->host_context, (uint64_t)handle, "BNAbiShapes.ArcBox");
+    if (box == NULL) {
+        return -1;
+    }
+    return box->value;
+}
+
+int64_t bn_abi_shapes_arc_box_retain(const bn_ctx *ctx, int64_t handle) {
+    return (int64_t)ctx->host->arc_retain(ctx->host_context, (uint64_t)handle);
+}
+
+int64_t bn_abi_shapes_arc_box_release(const bn_ctx *ctx, int64_t handle) {
+    return (int64_t)ctx->host->arc_release(ctx->host_context, (uint64_t)handle);
+}
+
+int64_t bn_abi_shapes_arc_box_destructions(const bn_ctx *ctx) {
+    (void)ctx;
+    return arc_box_destructions;
+}
+
+int64_t bn_abi_shapes_arc_other_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *other = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (other == NULL) {
+        return 0;
+    }
+    other->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcOther", other,
+                                          arc_other_destroy);
+    return (int64_t)id;
 }

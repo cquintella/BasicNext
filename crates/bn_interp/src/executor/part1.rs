@@ -101,6 +101,7 @@ impl<'a> Executor<'a, '_> {
                         .is_some_and(is_stop_check)
                     && let Some(code) = self.stop_code.take()
                 {
+                    self.ownership_frames.pop();
                     return Ok(Flow::Stop(code));
                 }
             }

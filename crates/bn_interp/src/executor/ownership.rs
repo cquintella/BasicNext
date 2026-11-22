@@ -100,6 +100,15 @@ impl Executor<'_, '_> {
     ) -> Result<(), Diagnostic> {
         match value {
             Value::Object { handle, class } => {
+                if !self.module.field_layouts.contains_key(class.as_ref()) {
+                    let target = Value::Object {
+                        handle,
+                        class: std::sync::Arc::clone(&class),
+                    };
+                    if let Some(released) = self.release_from_library(&target, span) {
+                        released?;
+                    }
+                }
                 if self
                     .arc
                     .release(id_of(handle), site(span))
@@ -144,7 +153,8 @@ impl Executor<'_, '_> {
                 super::library_handle::HandleHook::Release,
                 span,
             ),
-            _ => Ok(()),
+            Value::File(_) => self.host_release(&value, span),
+            other => self.release_from_library(&other, span).unwrap_or(Ok(())),
         }
     }
 

@@ -16,7 +16,7 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use bn_abi::{BN_OK, bn_ctx, bn_host_v1, bn_report};
+use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 
 use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM, allows};
 
@@ -160,6 +160,31 @@ extern "C" fn program_invoke(
     HOST_REFUSED
 }
 
+extern "C" fn program_arc_register(
+    _host: *mut c_void,
+    class: *const c_char,
+    payload: *mut c_void,
+    destructor: Option<BnLibraryDestructor>,
+) -> u64 {
+    crate::arc_abi::bn_rt_arc_register_library(class, payload, destructor)
+}
+
+extern "C" fn program_arc_resolve(
+    _host: *mut c_void,
+    handle: u64,
+    class: *const c_char,
+) -> *mut c_void {
+    crate::arc_abi::bn_rt_arc_resolve_library(handle, class)
+}
+
+extern "C" fn program_arc_retain(_host: *mut c_void, handle: u64) -> i32 {
+    crate::arc_abi::bn_rt_arc_retain(handle, 0, 0)
+}
+
+extern "C" fn program_arc_release(_host: *mut c_void, handle: u64) -> i32 {
+    crate::arc_abi::bn_rt_arc_release(handle, 0, 0)
+}
+
 static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
     program_allows,
     program_console_write,
@@ -169,6 +194,10 @@ static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
     program_file_close,
     program_timestamp,
     program_invoke,
+    program_arc_register,
+    program_arc_resolve,
+    program_arc_retain,
+    program_arc_release,
 );
 
 struct ProgramSlot {

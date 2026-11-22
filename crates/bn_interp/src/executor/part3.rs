@@ -414,6 +414,10 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         self.output
     }
 
+    fn output_and_arc(&mut self) -> (&mut dyn std::io::Write, &mut bn_rt::arc::ArcCore) {
+        (self.output, &mut self.arc)
+    }
+
     fn module(&self) -> &Module {
         self.module
     }

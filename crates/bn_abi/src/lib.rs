@@ -89,6 +89,22 @@ pub type BnTimestampMs = extern "C" fn(*mut c_void) -> i64;
 /// does not implement it.
 pub type BnInvoke = extern "C" fn(*mut c_void, u64, *const u64, i64) -> i32;
 
+/// Destructor for a library object registered in the core ARC.
+pub type BnLibraryDestructor = extern "C" fn(*mut c_void);
+
+/// Registers a library payload of `class` with its `destructor` in the ARC core.
+pub type BnArcRegister =
+    extern "C" fn(*mut c_void, *const c_char, *mut c_void, Option<BnLibraryDestructor>) -> u64;
+
+/// Resolves a library handle of `class` to its payload pointer, or null.
+pub type BnArcResolve = extern "C" fn(*mut c_void, u64, *const c_char) -> *mut c_void;
+
+/// Retains a handle in the ARC core (`0` on success, `-1` on error).
+pub type BnArcRetain = extern "C" fn(*mut c_void, u64) -> i32;
+
+/// Releases a handle in the ARC core (`0` on success, `-1` on error).
+pub type BnArcRelease = extern "C" fn(*mut c_void, u64) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -104,6 +120,10 @@ pub struct bn_host_v1 {
     pub file_close: BnFileClose,
     pub timestamp_ms: BnTimestampMs,
     pub invoke: BnInvoke,
+    pub arc_register: BnArcRegister,
+    pub arc_resolve: BnArcResolve,
+    pub arc_retain: BnArcRetain,
+    pub arc_release: BnArcRelease,
 }
 
 /// Borrowed for one library call. A library does not keep any pointer into it.
@@ -148,6 +168,10 @@ impl bn_host_v1 {
         file_close: BnFileClose,
         timestamp_ms: BnTimestampMs,
         invoke: BnInvoke,
+        arc_register: BnArcRegister,
+        arc_resolve: BnArcResolve,
+        arc_retain: BnArcRetain,
+        arc_release: BnArcRelease,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -160,6 +184,10 @@ impl bn_host_v1 {
             file_close,
             timestamp_ms,
             invoke,
+            arc_register,
+            arc_resolve,
+            arc_retain,
+            arc_release,
         }
     }
 }

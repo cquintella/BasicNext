@@ -78,6 +78,8 @@ struct Member {
 pub struct CallHost<'a> {
     /// The program's standard output.
     pub output: &'a mut dyn Write,
+    /// The program's ARC core for library object handles.
+    pub arc: Option<&'a mut bn_rt::arc::ArcCore>,
     /// The policy ceiling of this call.
     pub policy: Policy,
     /// The program imported `HOST.Console`.
@@ -235,6 +237,9 @@ impl NativeProvider {
         )?;
         let mut frame =
             LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
+        if let Some(arc) = host.arc {
+            frame.set_arc(arc);
+        }
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report_texts();
         let written = marshalled.written_regions();
@@ -358,9 +363,11 @@ impl NativeProvider {
                 core.memory(),
                 span,
             )?;
+            let (output, arc) = core.output_and_arc();
             let (value, _) = self.call_member_with_pins(
                 CallHost {
-                    output: core.output(),
+                    output,
+                    arc: Some(arc),
                     policy,
                     console,
                     filesystem,
@@ -373,9 +380,11 @@ impl NativeProvider {
             )?;
             value
         } else if !ready.has_regions {
+            let (output, arc) = core.output_and_arc();
             let (value, _) = self.call_member_with_pins(
                 CallHost {
-                    output: core.output(),
+                    output,
+                    arc: Some(arc),
                     policy,
                     console,
                     filesystem,
@@ -394,9 +403,11 @@ impl NativeProvider {
                 core.memory(),
                 span,
             )?;
+            let (output, arc) = core.output_and_arc();
             let (value, written) = self.call_member_with_pins(
                 CallHost {
-                    output: core.output(),
+                    output,
+                    arc: Some(arc),
                     policy,
                     console,
                     filesystem,

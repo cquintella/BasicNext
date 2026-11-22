@@ -24,6 +24,7 @@ fn generate_header(source: &str) -> String {
     assert!(!records.is_empty(), "src/lib.rs declares no ABI struct");
     let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
     header.push_str("#include <stdint.h>\n\n");
+    header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
     for record in &records {
         write_header(
             &mut header,
@@ -77,14 +78,23 @@ fn records(source: &str) -> Vec<Record> {
 
 fn function_aliases(source: &str) -> BTreeMap<String, String> {
     let mut aliases = BTreeMap::new();
-    for line in source.lines() {
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
         let Some(rest) = line.trim().strip_prefix("pub type ") else {
             continue;
         };
-        let Some((name, rhs)) = rest.split_once(" = ") else {
+        let mut statement = rest.to_owned();
+        while !statement.contains(';') {
+            let Some(next) = lines.next() else {
+                break;
+            };
+            statement.push(' ');
+            statement.push_str(next.trim());
+        }
+        let Some((name, rhs)) = statement.split_once(" = ") else {
             continue;
         };
-        let Some(rhs) = rhs.strip_prefix("extern \"C\" fn(") else {
+        let Some(rhs) = rhs.trim().strip_prefix("extern \"C\" fn(") else {
             continue;
         };
         let Some((arguments, yielded)) = rhs.split_once(") -> ") else {
@@ -95,7 +105,7 @@ fn function_aliases(source: &str) -> BTreeMap<String, String> {
         declaration.push_str(" (*{name})(");
         declaration.push_str(&c_parameters(arguments));
         declaration.push(')');
-        drop(aliases.insert(name.to_owned(), declaration));
+        drop(aliases.insert(name.trim().to_owned(), declaration));
     }
     aliases
 }
@@ -144,6 +154,7 @@ fn c_type(ty: &str) -> String {
         "*const bn_report" => "const bn_report *",
         "*const bn_ctx" => "const bn_ctx *",
         "*mut bn_ctx" => "bn_ctx *",
+        "BnLibraryDestructor" | "Option<BnLibraryDestructor>" => "BnLibraryDestructor",
         other => panic!("no C spelling for ABI type {other}"),
     }
     .to_owned()

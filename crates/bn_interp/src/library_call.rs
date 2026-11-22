@@ -10,9 +10,10 @@
 //! grants a capability the policy does not already allow. Callbacks are the
 //! only way a library reaches the host.
 
+use std::borrow::Cow;
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -21,7 +22,8 @@ use bn_abi::callback::{
     BnCallback, BnCallbackBytes, BnCallbackError, BnCallbackPayload, BnCallbackValue,
     BnCallbackValueKind,
 };
-use bn_abi::{BN_OK, bn_ctx, bn_host_v1, bn_report};
+use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
+use bn_rt::arc::{ArcCore, ObjectId, Site};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
 /// The most bytes one console or file write accepts.
@@ -54,6 +56,7 @@ struct Frame<'a> {
     next: u64,
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
+    arc: Option<&'a mut ArcCore>,
 }
 
 impl Drop for Frame<'_> {
@@ -106,6 +109,10 @@ impl<'a> LibraryCall<'a> {
             file_close,
             timestamp,
             invoke,
+            arc_register,
+            arc_resolve,
+            arc_retain,
+            arc_release,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
@@ -118,6 +125,7 @@ impl<'a> LibraryCall<'a> {
                 next: 1,
                 last_error: None,
                 invoker: None,
+                arc: None,
             })),
             host,
             report: bn_report::empty(),
@@ -143,6 +151,10 @@ impl<'a> LibraryCall<'a> {
             file_close,
             timestamp,
             invoke,
+            arc_register,
+            arc_resolve,
+            arc_retain,
+            arc_release,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
@@ -155,11 +167,23 @@ impl<'a> LibraryCall<'a> {
                 next: 1,
                 last_error: None,
                 invoker: None,
+                arc: None,
             })),
             host,
             report: bn_report::empty(),
             ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
         }
+    }
+
+    /// Attaches the executor's ARC core for library object registration and lookup.
+    #[allow(
+        unsafe_code,
+        reason = "exclusive access to the owned frame via &mut self"
+    )]
+    pub fn set_arc(&mut self, arc: &'a mut ArcCore) {
+        // SAFETY: `&mut self` guarantees exclusive access to `self.frame`.
+        let frame = unsafe { &mut *self.frame.get() };
+        frame.arc = Some(arc);
     }
 
     /// Writes exactly `bytes`. The caller adds a newline when it wants one.
@@ -500,6 +524,98 @@ extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, co
         return HOST_REFUSED;
     };
     func(callback, args)
+}
+
+#[allow(
+    unsafe_code,
+    reason = "reads class name pointer and converts payload pointer for ARC registration"
+)]
+extern "C" fn arc_register(
+    host: *mut c_void,
+    class: *const c_char,
+    payload: *mut c_void,
+    destructor: Option<BnLibraryDestructor>,
+) -> u64 {
+    if class.is_null() {
+        return 0;
+    }
+    // SAFETY: caller passes a NUL-terminated C string for `class`.
+    let class = Cow::Owned(
+        unsafe { CStr::from_ptr(class) }
+            .to_string_lossy()
+            .into_owned(),
+    );
+    let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
+    let Some(arc) = frame(host).arc.as_deref_mut() else {
+        return 0;
+    };
+    arc.register_library(class, address, destructor, Site::default())
+        .bits()
+}
+
+#[allow(
+    unsafe_code,
+    reason = "reads class name pointer and reconstructs registered payload pointer"
+)]
+extern "C" fn arc_resolve(host: *mut c_void, handle: u64, class: *const c_char) -> *mut c_void {
+    if handle == 0 || class.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: caller passes a NUL-terminated C string for `class`.
+    let Ok(class) = (unsafe { CStr::from_ptr(class) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Some(arc) = frame(host).arc.as_deref() else {
+        return std::ptr::null_mut();
+    };
+    let Some(address) = arc.resolve_library(ObjectId::from_bits(handle), class) else {
+        return std::ptr::null_mut();
+    };
+    std::ptr::with_exposed_provenance_mut(
+        usize::try_from(address).expect("a registered address fits usize"),
+    )
+}
+
+extern "C" fn arc_retain(host: *mut c_void, handle: u64) -> i32 {
+    let Some(arc) = frame(host).arc.as_deref_mut() else {
+        return -1;
+    };
+    match arc.retain(ObjectId::from_bits(handle), Site::default()) {
+        Ok(_) => 0,
+        Err(_) => -1,
+    }
+}
+
+extern "C" fn arc_release(host: *mut c_void, handle: u64) -> i32 {
+    let id = ObjectId::from_bits(handle);
+    let library = {
+        let Some(arc) = frame(host).arc.as_deref_mut() else {
+            return -1;
+        };
+        let Ok(last) = arc.release(id, Site::default()) else {
+            return -1;
+        };
+        if last {
+            arc.library_destructor(id)
+        } else {
+            None
+        }
+    };
+    if let Some((destructor, payload)) = library {
+        if let Some(destructor) = destructor {
+            let ptr = std::ptr::with_exposed_provenance_mut::<c_void>(
+                usize::try_from(payload).expect("a registered address fits usize"),
+            );
+            destructor(ptr);
+        }
+        let Some(arc) = frame(host).arc.as_deref_mut() else {
+            return -1;
+        };
+        if arc.finish_destroy(id).is_err() {
+            return -1;
+        }
+    }
+    0
 }
 
 struct AsyncTaskContext {
@@ -855,104 +971,5 @@ pub(crate) fn unpack_callback_result(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::LibraryCall;
-    use crate::HostEnv;
-    use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
-
-    #[test]
-    fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
-        let host = HostEnv::system(Vec::new()).without_filesystem();
-        let policy = host.policy().clone();
-        assert!(policy.allows(POLICY_CONSOLE));
-        assert!(!policy.allows(POLICY_FILESYSTEM));
-        let mut output = Vec::new();
-        {
-            let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000, true, true);
-            call.console(b"hi").expect("console write");
-            assert!(call.allows("Console"));
-            assert!(!call.allows("FileSystem"));
-            assert!(!call.allows("Other"));
-            assert!(
-                call.open_append(std::path::Path::new("denied.log"))
-                    .is_err()
-            );
-            assert_eq!(call.timestamp_ms(), 1_700_000_000_000);
-
-            let mut outcome = 0;
-            let args = [42u64];
-            call.with_context(|ctx| {
-                outcome = call_invoke(ctx, 101, &args);
-            });
-            assert_eq!(outcome, super::HOST_REFUSED);
-
-            let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-            let rec = received.clone();
-            call.set_invoker(move |callback, arguments| {
-                rec.store(callback + arguments[0], std::sync::atomic::Ordering::SeqCst);
-                bn_abi::BN_OK
-            });
-            call.with_context(|ctx| {
-                outcome = call_invoke(ctx, 101, &args);
-            });
-            assert_eq!(outcome, bn_abi::BN_OK);
-            assert_eq!(received.load(std::sync::atomic::Ordering::SeqCst), 143);
-        }
-        assert_eq!(output, b"hi");
-    }
-
-    #[test]
-    fn reentrant_invoke_can_call_host_without_aliasing() {
-        let host = HostEnv::system(Vec::new());
-        let policy = host.policy().clone();
-        let mut output = Vec::new();
-        {
-            let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000, true, false);
-            let mut ctx_ptr: *const bn_abi::bn_ctx = std::ptr::null();
-            call.with_context(|ctx| {
-                ctx_ptr = std::ptr::from_ref(ctx);
-            });
-            call.set_invoker(move |_callback, _arguments| {
-                // Reentrantly call console_write on the same host_context while invoke is active.
-                call_console_write(ctx_ptr, b"reentrant")
-            });
-            let mut outcome = 0;
-            call.with_context(|ctx| {
-                outcome = call_invoke(ctx, 1, &[]);
-            });
-            assert_eq!(outcome, bn_abi::BN_OK);
-        }
-        assert_eq!(output, b"reentrant");
-    }
-
-    #[allow(
-        unsafe_code,
-        reason = "test helper invokes console_write through C ABI table"
-    )]
-    fn call_console_write(ctx: *const bn_abi::bn_ctx, bytes: &[u8]) -> i32 {
-        // SAFETY: `ctx` is a valid `bn_ctx` from `with_context`.
-        let host = unsafe { (*ctx).host };
-        // SAFETY: `host` is a valid `bn_host_v1` published by `LibraryCall`.
-        let func = unsafe { (*host).console_write };
-        // SAFETY: `ctx` is a valid `bn_ctx` from `with_context`.
-        let host_context = unsafe { (*ctx).host_context };
-        func(
-            host_context,
-            bytes.as_ptr(),
-            i64::try_from(bytes.len()).expect("len"),
-        )
-    }
-
-    #[allow(unsafe_code, reason = "test helper invokes through C ABI table")]
-    fn call_invoke(ctx: &bn_abi::bn_ctx, callback: u64, args: &[u64]) -> i32 {
-        unsafe {
-            let func = (*(*ctx).host).invoke;
-            func(
-                (*ctx).host_context,
-                callback,
-                args.as_ptr(),
-                args.len() as i64,
-            )
-        }
-    }
-}
+#[path = "library_call_tests.rs"]
+mod tests;

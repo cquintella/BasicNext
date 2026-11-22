@@ -14,8 +14,9 @@ use std::ffi::{c_char, c_void};
 use std::mem::{offset_of, size_of};
 
 use bn_abi::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES,
-    bn_ctx, bn_host_v1, bn_report, bn_report_clear, bn_report_set, report_stop,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BN_TEXT_UNTERMINATED, BnLibraryDestructor,
+    MAX_REPORT_TEXT_BYTES, bn_ctx, bn_host_v1, bn_report, bn_report_clear, bn_report_set,
+    report_stop,
 };
 
 struct Recorder {
@@ -68,6 +69,27 @@ extern "C" fn invoke(
     BN_OK
 }
 
+extern "C" fn arc_register(
+    _host: *mut c_void,
+    _class: *const c_char,
+    _payload: *mut c_void,
+    _destructor: Option<BnLibraryDestructor>,
+) -> u64 {
+    0
+}
+
+extern "C" fn arc_resolve(_host: *mut c_void, _handle: u64, _class: *const c_char) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
+extern "C" fn arc_retain(_host: *mut c_void, _handle: u64) -> i32 {
+    BN_OK
+}
+
+extern "C" fn arc_release(_host: *mut c_void, _handle: u64) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -78,6 +100,10 @@ fn host_table() -> bn_host_v1 {
         file_close,
         timestamp_ms,
         invoke,
+        arc_register,
+        arc_resolve,
+        arc_retain,
+        arc_release,
     )
 }
 

@@ -60,6 +60,10 @@ pub trait CoreContext {
     /// The program's standard output (console transports, `PRINT` parity).
     fn output(&mut self) -> &mut dyn std::io::Write;
 
+    /// The program's standard output and ARC core together, for library calls
+    /// that need both without overlapping borrows.
+    fn output_and_arc(&mut self) -> (&mut dyn std::io::Write, &mut bn_rt::arc::ArcCore);
+
     /// The validated IR being executed (import facts such as
     /// `filesystem_import`).
     fn module(&self) -> &Module;

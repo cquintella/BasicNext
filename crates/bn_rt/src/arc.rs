@@ -15,8 +15,13 @@
 //! longer [`ArcCore::alive`], so the weak reads `NULL`. The core never reads
 //! or writes object memory.
 
+use std::borrow::Cow;
+use std::ffi::c_void;
 use std::fmt;
 use std::io::Write as _;
+
+/// Destructor for a library object registered in [`ArcCore`].
+pub type LibraryDestructor = extern "C" fn(*mut c_void);
 
 /// An object's identity: slot index (high 32 bits) and generation (low 32
 /// bits). Zero is never an id, so a zeroed native slot holds no object.
@@ -45,7 +50,7 @@ impl ObjectId {
 
     /// The id a `u64` carries, as given by [`ObjectId::bits`].
     #[must_use]
-    pub(crate) const fn from_bits(bits: u64) -> Self {
+    pub const fn from_bits(bits: u64) -> Self {
         Self(bits)
     }
 
@@ -93,6 +98,14 @@ pub struct ObjectInfo {
     pub strong: u64,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SlotKind {
+    Object,
+    Library {
+        destructor: Option<LibraryDestructor>,
+    },
+}
+
 #[derive(Clone, Debug)]
 struct Slot {
     generation: u32,
@@ -103,11 +116,12 @@ struct Slot {
     /// nothing) and weak bindings already read `NULL`, until
     /// [`ArcCore::finish_destroy`].
     destroying: bool,
-    class: String,
-    /// The object's address in `bnc` (zero in `bni`), an opaque number the
-    /// core never dereferences: a weak binding keeps only the id and asks
-    /// [`ArcCore::address`] for the object.
+    class: Cow<'static, str>,
+    /// The object's address in `bnc` (zero in `bni`), or the library payload
+    /// pointer for [`SlotKind::Library`], an opaque number the core never
+    /// dereferences.
     address: u64,
+    kind: SlotKind,
 }
 
 /// The source position of an ownership operation (its IR span), for the
@@ -184,12 +198,48 @@ impl ArcCore {
     ///
     /// When 2^32 objects are alive at once, the most a slot index holds.
     pub fn register(&mut self, class: &str, address: u64, at: Site) -> ObjectId {
+        self.register_slot(Cow::Owned(class.to_owned()), address, SlotKind::Object, at)
+    }
+
+    /// Records a new object with a borrowed class name (no heap allocation).
+    pub(crate) fn register_borrowed(
+        &mut self,
+        class: Cow<'static, str>,
+        address: u64,
+        at: Site,
+    ) -> ObjectId {
+        self.register_slot(class, address, SlotKind::Object, at)
+    }
+
+    /// Records a new library object of `class` with `payload` and `destructor`.
+    ///
+    /// # Panics
+    ///
+    /// When 2^32 objects are alive at once, the most a slot index holds.
+    pub fn register_library(
+        &mut self,
+        class: Cow<'static, str>,
+        payload: u64,
+        destructor: Option<LibraryDestructor>,
+        at: Site,
+    ) -> ObjectId {
+        self.register_slot(class, payload, SlotKind::Library { destructor }, at)
+    }
+
+    fn register_slot(
+        &mut self,
+        class: Cow<'static, str>,
+        address: u64,
+        kind: SlotKind,
+        at: Site,
+    ) -> ObjectId {
         let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[usize::try_from(index).expect("slot index fits usize")];
             slot.strong = 1;
             slot.destroying = false;
             slot.address = address;
-            class.clone_into(&mut slot.class);
+            slot.class = class;
+            slot.kind = kind;
             ObjectId::from_parts(index, slot.generation)
         } else {
             let index = u32::try_from(self.slots.len()).expect("fewer than 2^32 live objects");
@@ -197,13 +247,57 @@ impl ArcCore {
                 generation: self.first_generation,
                 strong: 1,
                 destroying: false,
-                class: class.to_owned(),
+                class,
                 address,
+                kind,
             });
             ObjectId::from_parts(index, self.first_generation)
         };
         self.trace("new", id, at);
         id
+    }
+
+    /// Resolves a live library handle of `class` to its payload address.
+    #[must_use]
+    pub fn resolve_library(&self, id: ObjectId, class: &str) -> Option<u64> {
+        let slot = self.slots.get(id.index())?;
+        if slot.generation == id.generation()
+            && slot.strong > 0
+            && matches!(slot.kind, SlotKind::Library { .. })
+            && slot.class == class
+        {
+            Some(slot.address)
+        } else {
+            None
+        }
+    }
+
+    /// Returns the destructor and payload of a library object being destroyed.
+    #[must_use]
+    pub fn library_destructor(&self, id: ObjectId) -> Option<(Option<LibraryDestructor>, u64)> {
+        let slot = self.slots.get(id.index())?;
+        if slot.generation == id.generation()
+            && let SlotKind::Library { destructor } = slot.kind
+        {
+            Some((destructor, slot.address))
+        } else {
+            None
+        }
+    }
+
+    /// Every live library object, for end-of-program leak checks.
+    #[must_use]
+    pub fn live_library_objects(&self) -> Vec<ObjectInfo> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.strong > 0 && matches!(slot.kind, SlotKind::Library { .. }))
+            .map(|(index, slot)| ObjectInfo {
+                id: ObjectId::from_parts(slot_number(index), slot.generation),
+                class: slot.class.clone().into_owned(),
+                strong: slot.strong,
+            })
+            .collect()
     }
 
     /// The addresses of the objects still alive: what a task's module copy
@@ -215,7 +309,7 @@ impl ArcCore {
     pub(crate) fn live_addresses(&self) -> Vec<u64> {
         self.slots
             .iter()
-            .filter(|slot| slot.strong > 0)
+            .filter(|slot| slot.strong > 0 && matches!(slot.kind, SlotKind::Object))
             .map(|slot| slot.address)
             .collect()
     }
@@ -288,7 +382,9 @@ impl ArcCore {
         }
         slot.destroying = false;
         slot.generation = slot.generation.wrapping_add(1).max(1);
-        slot.class.clear();
+        slot.class = Cow::Borrowed("");
+        slot.address = 0;
+        slot.kind = SlotKind::Object;
         self.free.push(slot_number(id.index()));
         Ok(())
     }
@@ -320,7 +416,7 @@ impl ArcCore {
             let slot = &self.slots[id.index()];
             ObjectInfo {
                 id,
-                class: slot.class.clone(),
+                class: slot.class.clone().into_owned(),
                 strong: slot.strong,
             }
         })
@@ -339,7 +435,7 @@ impl ArcCore {
             .filter(|(_, slot)| slot.strong > 0)
             .map(|(index, slot)| ObjectInfo {
                 id: ObjectId::from_parts(slot_number(index), slot.generation),
-                class: slot.class.clone(),
+                class: slot.class.clone().into_owned(),
                 strong: slot.strong,
             })
             .collect()
