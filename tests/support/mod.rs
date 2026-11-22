@@ -155,8 +155,8 @@ fn retain_failure(
     stdout: &[u8],
     stderr: &[u8],
 ) -> io::Result<PathBuf> {
-    let directory =
-        env::var_os("BN_FAILURE_ARTIFACT_DIR").map_or_else(env::temp_dir, PathBuf::from);
+    let directory = env::var_os("BN_FAILURE_ARTIFACT_DIR")
+        .map_or_else(|| workspace_root().join("target/bn-diff"), PathBuf::from);
     fs::create_dir_all(&directory)?;
     let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
     let path = directory.join(format!("bn-diff-{}-{id}.json", std::process::id()));
@@ -197,7 +197,7 @@ pub fn bnc() -> Command {
 pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf {
     let artifact = directory.join(format!("program{}", env::consts::EXE_SUFFIX));
     let output = run(
-        bnc().args([
+        bnc().current_dir(directory.path()).args([
             source.as_ref().as_os_str(),
             "-o".as_ref(),
             artifact.as_os_str(),
@@ -232,7 +232,9 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         }
     };
     let interpreted = run(
-        bni().args(["run".as_ref(), source_path.as_os_str()]),
+        bni()
+            .current_dir(dir.path())
+            .args(["run".as_ref(), source_path.as_os_str()]),
         None,
         Duration::from_secs(30),
     )
@@ -244,8 +246,12 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         String::from_utf8_lossy(&interpreted.stderr)
     );
     let artifact = compile_native(&source_path, &dir);
-    let compiled = run(&mut Command::new(&artifact), None, Duration::from_secs(30))
-        .expect("run compiled artifact");
+    let compiled = run(
+        Command::new(&artifact).current_dir(dir.path()),
+        None,
+        Duration::from_secs(30),
+    )
+    .expect("run compiled artifact");
     assert!(
         compiled.status.success(),
         "bnc failed for {source} (status {:?}):\n{}",
