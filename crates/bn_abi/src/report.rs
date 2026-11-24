@@ -144,3 +144,20 @@ fn store(report: *mut bn_report, code: i32, owned: &OwnedReport) {
     slot.message = owned.message.as_ptr().cast_mut();
     slot.cause = owned.cause.as_ptr().cast_mut();
 }
+
+/// Returns `true` when `ctx` belongs to compiled machine code (`bnc`), whose
+/// `POINTER TO T[]` regions carry an 8-byte ARC `ObjectId` header before `data`.
+#[must_use]
+#[allow(unsafe_code, reason = "C ABI context host pointer check")]
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI pointer checked non-null before dereference"
+)]
+pub fn has_machine_regions(ctx: *const bn_ctx) -> bool {
+    if ctx.is_null() {
+        return false;
+    }
+    // SAFETY: `ctx` was checked non-null and is borrowed for the duration of the call;
+    // `bnc` initializes `host_context` to null whereas `bni` passes its host state pointer.
+    unsafe { (*ctx).host_context.is_null() }
+}

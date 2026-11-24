@@ -567,8 +567,26 @@ pub(crate) fn lower_native_call(
                     I::icmp(ICmpCond::Ne, T::I32, O::reg(rc_reg), O::int(0)),
                 );
             }
+            AbiType::Address => {
+                let ptr_reg = format!("nbaddr{dest}");
+                text.assign(&ptr_reg, I::call(T::Ptr, &binding.symbol, call_args));
+                let status_ty = crate::layout::handle_result_ty();
+                let s0 = format!("nbaddrs0_{dest}");
+                let s1 = format!("nbaddrs1_{dest}");
+                text.assign(
+                    &s0,
+                    I::insert(status_ty.clone(), O::undef(), T::I1, O::bool(false), 0),
+                );
+                text.assign(
+                    &s1,
+                    I::insert(status_ty.clone(), O::reg(s0), T::Ptr, O::reg(ptr_reg), 1),
+                );
+                text.assign(
+                    format!("v{dest}"),
+                    I::insert(status_ty, O::reg(s1), T::I64, O::int(0), 2),
+                );
+            }
             AbiType::String
-            | AbiType::Address
             | AbiType::Callback
             | AbiType::Bytes
             | AbiType::Struct

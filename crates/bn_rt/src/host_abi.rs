@@ -20,8 +20,6 @@ use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 
 use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM, allows};
 
-/// The most bytes one console or file write accepts.
-const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 /// A host callback refused the operation.
 const HOST_REFUSED: i32 = 1;
 /// Capability a descriptor names with `uses Console`.
@@ -44,15 +42,7 @@ fn open_files() -> std::sync::MutexGuard<'static, OpenFiles> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn transfer_count(length: i64) -> Option<usize> {
-    let count = usize::try_from(length).ok()?;
-    (count <= HOST_TRANSFER_MAX_BYTES).then_some(count)
-}
-
-#[allow(
-    unsafe_code,
-    reason = "reads a C string bounded by MAX_REPORT_TEXT_BYTES"
-)]
+#[allow(unsafe_code, reason = "runtime capability CStr")]
 extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i32 {
     // SAFETY: `capability` is a NUL-terminated C string from the library call.
     let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
@@ -68,19 +58,12 @@ extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i
     if granted { BN_OK } else { HOST_REFUSED }
 }
 
-#[allow(
-    unsafe_code,
-    reason = "reads the bounded byte slice for console output"
-)]
+#[allow(unsafe_code, reason = "runtime console slice")]
 extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
-    let Some(count) = transfer_count(length) else {
+    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return HOST_REFUSED;
     };
-    if bytes.is_null() && count > 0 {
-        return HOST_REFUSED;
-    }
-    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
-    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     crate::libc_write_stdout(slice).map_or(HOST_REFUSED, |()| BN_OK)
 }
 
@@ -88,10 +71,7 @@ extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
     crate::libc_fflush().map_or(HOST_REFUSED, |()| BN_OK)
 }
 
-#[allow(
-    unsafe_code,
-    reason = "reads bounded path and writes file handle into caller slot"
-)]
+#[allow(unsafe_code, reason = "runtime file open path")]
 extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
         return HOST_REFUSED;
@@ -116,25 +96,21 @@ extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *
     BN_OK
 }
 
-#[allow(unsafe_code, reason = "reads the bounded byte slice for file output")]
+#[allow(unsafe_code, reason = "runtime file slice")]
 extern "C" fn program_file_write(
     _host: *mut c_void,
     file: u64,
     bytes: *const u8,
     length: i64,
 ) -> i32 {
-    let Some(count) = transfer_count(length) else {
+    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return HOST_REFUSED;
     };
-    if bytes.is_null() && count > 0 {
-        return HOST_REFUSED;
-    }
     let mut files = open_files();
     let Some(opened) = files.files.get_mut(&file) else {
         return HOST_REFUSED;
     };
-    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
-    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     opened.write_all(slice).map_or(HOST_REFUSED, |()| BN_OK)
 }
 

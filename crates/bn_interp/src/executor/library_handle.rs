@@ -65,12 +65,7 @@ impl Executor<'_, '_> {
                     runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                 })?;
                 if last && let Some((destructor, payload)) = self.arc.library_destructor(oid) {
-                    if let Some(destructor) = destructor {
-                        let ptr = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(
-                            usize::try_from(payload).expect("a registered address fits usize"),
-                        );
-                        destructor(ptr);
-                    }
+                    bn_abi::run_library_destructor(destructor, payload);
                     self.arc.finish_destroy(oid).map_err(|err| {
                         runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                     })?;

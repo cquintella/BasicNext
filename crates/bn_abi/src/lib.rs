@@ -17,10 +17,10 @@ pub mod thunk;
 
 pub use machine::machine_host;
 
-pub use report::bn_report_clear;
-pub use report::bn_report_set;
-pub use report::{report_failure, report_stop};
-pub use text::{bounded_bytes, bounded_text};
+pub use report::{
+    bn_report_clear, bn_report_set, has_machine_regions, report_failure, report_stop,
+};
+pub use text::{HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, transfer_slice};
 
 use std::ffi::c_void;
 use std::os::raw::c_char;
@@ -211,19 +211,17 @@ impl bn_ctx {
     }
 }
 
-/// Returns `true` when `ctx` belongs to compiled machine code (`bnc`), whose
-/// `POINTER TO T[]` regions carry an 8-byte ARC `ObjectId` header before `data`.
+/// Reconstructs a library payload pointer from its registered 64-bit address.
 #[must_use]
-#[allow(unsafe_code, reason = "C ABI context host pointer check")]
-#[allow(
-    clippy::not_unsafe_ptr_arg_deref,
-    reason = "C ABI pointer checked non-null before dereference"
-)]
-pub fn has_machine_regions(ctx: *const bn_ctx) -> bool {
-    if ctx.is_null() {
-        return false;
+pub fn payload_ptr(address: u64) -> *mut c_void {
+    std::ptr::with_exposed_provenance_mut(
+        usize::try_from(address).expect("registered payload address fits usize"),
+    )
+}
+
+/// Invokes `destructor`, if present, on the library payload registered at `address`.
+pub fn run_library_destructor(destructor: Option<BnLibraryDestructor>, address: u64) {
+    if let Some(destroy) = destructor {
+        destroy(payload_ptr(address));
     }
-    // SAFETY: `ctx` was checked non-null and is borrowed for the duration of the call;
-    // `bnc` initializes `host_context` to null whereas `bni` passes its host state pointer.
-    unsafe { (*ctx).host_context.is_null() }
 }

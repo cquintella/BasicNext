@@ -72,6 +72,7 @@ pub enum Return {
     Float64,
     Boolean,
     String,
+    Address,
     Handle,
     StringOrError,
     AddressOrError,
@@ -298,6 +299,11 @@ fn result(
         ResultConvention::Value(AbiType::Float64) if float => Some(Return::Float64),
         ResultConvention::Value(AbiType::Boolean) if boolean => Some(Return::Boolean),
         ResultConvention::Value(AbiType::String) if string => Some(Return::String),
+        ResultConvention::Value(AbiType::Address)
+            if matches!(declared, "ADDRESS" | "Net.Address") =>
+        {
+            Some(Return::Address)
+        }
         ResultConvention::Value(AbiType::Handle) if handle || constructor => Some(Return::Handle),
         ResultConvention::ValueOrError(AbiType::String) if string => Some(Return::StringOrError),
         ResultConvention::ValueOrError(AbiType::Address)

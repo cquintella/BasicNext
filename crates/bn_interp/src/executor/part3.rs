@@ -568,6 +568,10 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         sink
     }
 
+    fn flush_async_outputs(&mut self) {
+        Self::flush_async_outputs(self);
+    }
+
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {
         self.allocate_heap_object(class, span)
     }

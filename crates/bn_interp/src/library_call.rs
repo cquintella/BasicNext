@@ -26,8 +26,6 @@ use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 use bn_rt::arc::{ArcCore, ObjectId, Site};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
-/// The most bytes one console or file write accepts.
-const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 /// A host callback refused the operation.
 const HOST_REFUSED: i32 = 1;
 /// Capability a descriptor names with `uses Console`.
@@ -359,15 +357,7 @@ fn frame<'a>(host: *mut c_void) -> &'a mut Frame<'a> {
     unsafe { &mut *value }
 }
 
-fn transfer_count(length: i64) -> Option<usize> {
-    let count = usize::try_from(length).ok()?;
-    (count <= HOST_TRANSFER_MAX_BYTES).then_some(count)
-}
-
-#[allow(
-    unsafe_code,
-    reason = "reads a C string bounded by MAX_REPORT_TEXT_BYTES"
-)]
+#[allow(unsafe_code, reason = "interp capability CStr")]
 extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
     // SAFETY: `capability` is a NUL-terminated C string from the library call.
     let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
@@ -382,19 +372,12 @@ extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
     if granted { BN_OK } else { HOST_REFUSED }
 }
 
-#[allow(
-    unsafe_code,
-    reason = "reads the bounded byte slice for console output"
-)]
+#[allow(unsafe_code, reason = "interp console slice")]
 extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
-    let Some(count) = transfer_count(length) else {
+    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return HOST_REFUSED;
     };
-    if bytes.is_null() && count > 0 {
-        return HOST_REFUSED;
-    }
-    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
-    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     frame(host)
         .output
         .write_all(slice)
@@ -446,16 +429,12 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
     BN_OK
 }
 
-#[allow(unsafe_code, reason = "reads the bounded byte slice for file output")]
+#[allow(unsafe_code, reason = "interp file slice")]
 extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length: i64) -> i32 {
-    let Some(count) = transfer_count(length) else {
+    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return HOST_REFUSED;
     };
-    if bytes.is_null() && count > 0 {
-        return HOST_REFUSED;
-    }
-    // SAFETY: `bytes` is non-null when `count > 0` and valid for `count` bytes.
-    let slice = unsafe { bn_abi::bounded_bytes(bytes, count) };
     let frame = frame(host);
     let Some(opened) = frame.files.get_mut(&file) else {
         return HOST_REFUSED;
@@ -571,9 +550,7 @@ extern "C" fn arc_resolve(host: *mut c_void, handle: u64, class: *const c_char) 
     let Some(address) = arc.resolve_library(ObjectId::from_bits(handle), class) else {
         return std::ptr::null_mut();
     };
-    std::ptr::with_exposed_provenance_mut(
-        usize::try_from(address).expect("a registered address fits usize"),
-    )
+    bn_abi::payload_ptr(address)
 }
 
 extern "C" fn arc_retain(host: *mut c_void, handle: u64) -> i32 {
@@ -602,12 +579,7 @@ extern "C" fn arc_release(host: *mut c_void, handle: u64) -> i32 {
         }
     };
     if let Some((destructor, payload)) = library {
-        if let Some(destructor) = destructor {
-            let ptr = std::ptr::with_exposed_provenance_mut::<c_void>(
-                usize::try_from(payload).expect("a registered address fits usize"),
-            );
-            destructor(ptr);
-        }
+        bn_abi::run_library_destructor(destructor, payload);
         let Some(arc) = frame(host).arc.as_deref_mut() else {
             return -1;
         };
@@ -822,6 +794,7 @@ struct WebCallbackContext {
     module: bn_ir::Module,
     task: String,
     host: crate::HostEnv,
+    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
 }
 
 #[allow(
@@ -906,7 +879,7 @@ extern "C" fn interp_web_trampoline(
                 crate::default_span(),
             ));
         };
-        crate::execute_web_handler_with_host(
+        let res = crate::execute_web_handler_with_host(
             validated.as_module(),
             function,
             req_addr,
@@ -914,7 +887,21 @@ extern "C" fn interp_web_trampoline(
             &mut input,
             &mut output,
             &task_ctx.host,
-        )
+        );
+        if !output.is_empty() {
+            if let Some(sink) = &task_ctx.output_sink {
+                let mut buffer = sink
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                buffer.extend_from_slice(&output);
+            } else {
+                use std::io::Write as _;
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_all(&output);
+                let _ = stdout.flush();
+            }
+        }
+        res
     });
     match outcome {
         Ok(bn_value::Value::Error { code, message, .. }) => {
@@ -959,9 +946,15 @@ pub(crate) fn build_web_callback(
     module: bn_ir::Module,
     task: String,
     host: crate::HostEnv,
+    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
 ) -> BnCallback {
-    let context =
-        Box::into_raw(Box::new(WebCallbackContext { module, task, host })).cast::<c_void>();
+    let context = Box::into_raw(Box::new(WebCallbackContext {
+        module,
+        task,
+        host,
+        output_sink,
+    }))
+    .cast::<c_void>();
     BnCallback {
         task: Some(interp_web_trampoline),
         context,

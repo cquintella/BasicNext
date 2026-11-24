@@ -106,6 +106,9 @@ pub trait CoreContext {
 
     /// Registers a buffer that captures an `ASYNC` task's `PRINT` output.
     fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+
+    /// Flushes any captured `ASYNC` or callback `PRINT` output into the executor's output stream.
+    fn flush_async_outputs(&mut self) {}
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.

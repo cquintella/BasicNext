@@ -166,9 +166,7 @@ pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *m
     else {
         return std::ptr::null_mut();
     };
-    std::ptr::with_exposed_provenance_mut(
-        usize::try_from(address).expect("a registered address fits usize"),
-    )
+    bn_abi::payload_ptr(address)
 }
 
 /// What a weak binding holding `id` reads: the object while it is alive,
@@ -178,9 +176,7 @@ pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *m
 pub extern "C" fn bn_rt_arc_address(id: u64) -> *mut c_void {
     let id = ObjectId::from_bits(id);
     let address = with_core(|core| core.address(id));
-    std::ptr::with_exposed_provenance_mut(
-        usize::try_from(address).expect("a registered address fits usize"),
-    )
+    bn_abi::payload_ptr(address)
 }
 
 /// One more strong reference: `0`, or `-1` after recording the failure.
@@ -215,12 +211,7 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
     });
     match outcome {
         Ok((true, Some((destructor, payload)))) => {
-            if let Some(destructor) = destructor {
-                let ptr = std::ptr::with_exposed_provenance_mut::<c_void>(
-                    usize::try_from(payload).expect("a registered address fits usize"),
-                );
-                destructor(ptr);
-            }
+            bn_abi::run_library_destructor(destructor, payload);
             if let Err(error) = with_core(|core| core.finish_destroy(id)) {
                 invariant(error);
                 return -1;

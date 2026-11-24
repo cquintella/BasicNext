@@ -269,6 +269,12 @@ fn broken_rule(export: &Export) -> Option<Rule> {
     if written.into_iter().any(|text| text.contains('$')) {
         return Some(Rule::Template);
     }
+    if export.name.ends_with("_destroy")
+        && export.parameters == ["*mut c_void"]
+        && export.result.is_empty()
+    {
+        return None;
+    }
     let (inputs, out) = match export.parameters.split_last() {
         Some((last, inputs)) if last.starts_with("*mut ") => (inputs, Some(last.as_str())),
         _ => (export.parameters.as_slice(), None),

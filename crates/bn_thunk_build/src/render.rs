@@ -277,6 +277,7 @@ fn out_of(result: Return) -> Option<Out> {
         | Return::Float64
         | Return::Boolean
         | Return::String
+        | Return::Address
         | Return::Handle => return None,
     };
     Some(Out { ty, init, value })
@@ -298,7 +299,7 @@ fn return_type(result: Return) -> &'static str {
         Return::Void => "()",
         Return::Int64 => "i64",
         Return::Float64 => "f64",
-        Return::String => "*mut ::std::ffi::c_char",
+        Return::String | Return::Address => "*mut ::std::ffi::c_char",
         Return::Handle => "u64",
         Return::Status
         | Return::VoidOrError
@@ -394,6 +395,10 @@ fn result_code(thunk: &Thunk, call_args: &mut Vec<String>) -> String {
         Return::String => format!(
             "    let result = {call};\n    Ok({})\n",
             value("String(result)")
+        ),
+        Return::Address => format!(
+            "    let result = {call};\n    Ok({})\n",
+            value("Address(result)")
         ),
         Return::Handle => format!(
             "    let result = {call};\n    Ok({})\n",

@@ -229,7 +229,11 @@ impl NativeProvider {
         ready: &Member,
         arguments: &[Value],
         pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
-        callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+        callback_host: Option<(
+            &bn_ir::Module,
+            &crate::HostEnv,
+            std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        )>,
         span: Span,
     ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
         let marshalled = marshal_with_pins(
@@ -364,9 +368,16 @@ impl NativeProvider {
             .parameters()
             .iter()
             .any(|word| matches!(word, Word::Callback));
-        let callback_env =
-            has_callbacks.then(|| (core.module().clone(), core.host().fork_for_task()));
-        let callback_host = callback_env.as_ref().map(|(module, host)| (module, host));
+        let callback_env = has_callbacks.then(|| {
+            (
+                core.module().clone(),
+                core.host().fork_for_task(),
+                core.register_async_output(),
+            )
+        });
+        let callback_host = callback_env
+            .as_ref()
+            .map(|(module, host, sink)| (module, host, std::sync::Arc::clone(sink)));
         let value = if ready.has_regions
             && ready.constructor
             && matches!(
@@ -438,6 +449,7 @@ impl NativeProvider {
             value
         };
         self.flush_pinned_regions(core.memory_mut(), span)?;
+        core.flush_async_outputs();
         Ok(value)
     }
     /// Statelessly invokes a member by optional index or name (`&self`).
@@ -721,6 +733,7 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         ResultConvention::Value(AbiType::Float64) => ResultShape::Float64,
         ResultConvention::Value(AbiType::Boolean) => ResultShape::Boolean,
         ResultConvention::Value(AbiType::String) => ResultShape::String,
+        ResultConvention::Value(AbiType::Address) => ResultShape::Address,
         ResultConvention::Value(AbiType::Handle) => ResultShape::Handle,
         ResultConvention::ValueOrError(AbiType::String) => ResultShape::StringOrError,
         ResultConvention::ValueOrError(AbiType::Address) => ResultShape::AddressOrError,
@@ -806,7 +819,11 @@ fn marshal_with_pins(
     arguments: &[Value],
     fields: FieldLookup,
     pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
-    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+    callback_host: Option<(
+        &bn_ir::Module,
+        &crate::HostEnv,
+        std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    )>,
     span: Span,
 ) -> Result<Marshalled, Diagnostic> {
     if arguments.len() != entry.parameters().len() {
@@ -828,7 +845,14 @@ fn marshal_with_pins(
         let argument = if let Some((_, pinned)) = pinned_args.iter().find(|(i, _)| *i == index) {
             Argument::Region(*pinned)
         } else {
-            one_argument(word, value, fields, callback_host, &mut marshalled, span)?
+            one_argument(
+                word,
+                value,
+                fields,
+                callback_host.as_ref(),
+                &mut marshalled,
+                span,
+            )?
         };
         marshalled.arguments.push(argument);
     }
@@ -839,7 +863,11 @@ fn one_argument(
     word: &Word,
     value: &Value,
     fields: FieldLookup,
-    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+    callback_host: Option<&(
+        &bn_ir::Module,
+        &crate::HostEnv,
+        std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    )>,
     marshalled: &mut Marshalled,
     span: Span,
 ) -> Result<Argument, Diagnostic> {
@@ -1122,7 +1150,11 @@ fn address_argument(
 
 fn callback_argument(
     value: &Value,
-    callback_host: Option<(&bn_ir::Module, &crate::HostEnv)>,
+    callback_host: Option<&(
+        &bn_ir::Module,
+        &crate::HostEnv,
+        std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    )>,
     span: Span,
 ) -> Result<Argument, Diagnostic> {
     let Value::Function(name) = value else {
@@ -1133,7 +1165,7 @@ fn callback_argument(
             span,
         ));
     };
-    let Some((module, host)) = callback_host else {
+    let Some((module, host, sink)) = callback_host else {
         return Err(crate::type_mismatch(
             "FUNCTION",
             "callback",
@@ -1142,9 +1174,10 @@ fn callback_argument(
         ));
     };
     Ok(Argument::Callback(crate::library_call::build_web_callback(
-        module.clone(),
+        (*module).clone(),
         name.to_string(),
         host.fork_for_task(),
+        Some(std::sync::Arc::clone(sink)),
     )))
 }
 

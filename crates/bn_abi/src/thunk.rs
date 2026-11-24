@@ -77,6 +77,8 @@ pub enum ResultShape {
     Boolean,
     /// A STRING the caller owns; the call cannot fail.
     String,
+    /// An `ADDRESS` STRING the caller owns; the call cannot fail.
+    Address,
     /// One handle count the caller owns; the call cannot fail.
     Handle,
     /// `STRING OR Error`. The string is owned by the caller.
