@@ -202,7 +202,7 @@ fn eval_rejects_imports_after_the_leading_import_block() {
             "eval",
             "--format",
             "json",
-            "PRINT 1\nIMPORT BNMath AS M\nPRINT 2",
+            "PRINT 1\nIMPORT HOST.Clock AS C\nPRINT 2",
         ])
         .output()
         .expect("run eval with late import");
@@ -220,10 +220,10 @@ fn eval_rejects_imports_after_the_leading_import_block() {
 #[test]
 fn eval_allows_leading_block_comments_before_imports() {
     for source in [
-        "/* heading */\nIMPORT BNMath AS M\nPRINT 1",
-        "/* heading\ncontinued */\nIMPORT BNMath AS M\nPRINT 1",
-        "/* heading */ IMPORT BNMath AS M\nPRINT 1",
-        "/* heading\n*/ IMPORT BNMath AS M\nPRINT 1",
+        "/* heading */\nIMPORT HOST.Clock AS C\nPRINT 1",
+        "/* heading\ncontinued */\nIMPORT HOST.Clock AS C\nPRINT 1",
+        "/* heading */ IMPORT HOST.Clock AS C\nPRINT 1",
+        "/* heading\n*/ IMPORT HOST.Clock AS C\nPRINT 1",
     ] {
         let output = bni()
             .args(["eval", "--format", "json", source])

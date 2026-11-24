@@ -146,7 +146,7 @@ pub extern "C" fn bn_rt_net_resolve(
             net::resolve_host(
                 host,
                 timeout_ms.into(),
-                bn_limits::web_limits().resolved_addresses_max,
+                bn_limits::net_limits().resolved_addresses_max,
             )
         });
     match addresses {

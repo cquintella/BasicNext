@@ -3,9 +3,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-#![allow(unreachable_pub)]
+#![allow(
+    clippy::uninlined_format_args,
+    clippy::panic,
+    clippy::expect_used,
+    clippy::string_slice,
+    clippy::let_underscore_must_use,
+    clippy::allow_attributes_without_reason,
+    unreachable_pub,
+    reason = "integration tests and test helpers"
+)]
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "shared test support includes unused helpers")]
 mod support;
 
 use bn_frontend::{lexer::lex, parser::parse, semantic::analyze};

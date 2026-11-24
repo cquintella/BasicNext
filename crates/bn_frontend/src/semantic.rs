@@ -654,7 +654,17 @@ fn typed_members(graph: &ModuleGraph) -> HashMap<ModuleId, HashMap<String, usize
                     bn_ir::binding::MemberBinding::Native(native) => {
                         Some((name.clone(), native.parameters.len()))
                     }
-                    bn_ir::binding::MemberBinding::Body => None,
+                    bn_ir::binding::MemberBinding::Body => {
+                        loaded.program.items.iter().find_map(|item| match item {
+                            Item::Declaration {
+                                kind: DeclarationKind::Function,
+                                name: fn_name,
+                                signature: Some(sig),
+                                ..
+                            } if fn_name == name => Some((name.clone(), sig.parameters.len())),
+                            _ => None,
+                        })
+                    }
                 })
                 .collect::<HashMap<_, _>>();
             (!members.is_empty()).then_some((loaded.id, members))

@@ -912,22 +912,6 @@ fn filesystem_open_rejects_invalid_file_mode() {
     assert_eq!(diagnostic.code, "INVALID_FILE_MODE");
 }
 
-#[test]
-fn bnsqlite_import_without_bndata_is_rejected_with_e0450() {
-    // Under CORE-FRONT-1, the ad-hoc check requiring BNData for BNSqlite (E0450)
-    // was eliminated. BNSqlite no longer requires BNData to represent query results.
-    let source = SourceFile::new(
-        "sqlite_missing_bndata.bn",
-        "IMPORT BNSqlite AS Sqlite\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-    );
-    let tokens = lex(&source).expect("lex source");
-    let program = parse(&tokens).expect("parse source");
-    let result = analyze(&program);
-    if let Err(diag) = result {
-        assert_ne!(diag.code, "E0450");
-    }
-}
-
 /// Swift's ARC model (0.6.md, "Memory model (ARC)", "`RELEASE`"): a
 /// parameter is constant, and `RELEASE` takes a local binding or a parameter,
 /// never a field or a `STATIC`. Each fixture fails for that reason.

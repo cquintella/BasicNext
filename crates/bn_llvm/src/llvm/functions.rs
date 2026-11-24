@@ -34,7 +34,7 @@ pub(crate) fn llvm_function_symbol(name: &str) -> String {
 }
 
 pub(crate) fn dispatch_trampoline_symbol(name: &str) -> String {
-    format!("bn_dispatch_trampoline_{}", llvm_function_symbol(name))
+    format!("bn_async_trampoline_{}", llvm_function_symbol(name))
 }
 
 pub(crate) fn string_global(function_name: &str, value: u32) -> String {

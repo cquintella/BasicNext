@@ -18,13 +18,18 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
-use bn_abi::callback::{
-    BnCallback, BnCallbackBytes, BnCallbackError, BnCallbackPayload, BnCallbackValue,
-    BnCallbackValueKind,
-};
+use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackValueKind};
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
+use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
+
+mod callbacks;
+pub(crate) use callbacks::unpack_callback_result;
+use callbacks::{
+    AsyncTaskContext, CallbackContext, callback_handle_params, pack_callback_value, run_async_task,
+    run_library_callback,
+};
 
 /// A host callback refused the operation.
 const HOST_REFUSED: i32 = 1;
@@ -590,14 +595,6 @@ extern "C" fn arc_release(host: *mut c_void, handle: u64) -> i32 {
     0
 }
 
-struct AsyncTaskContext {
-    module: bn_ir::Module,
-    task: String,
-    arguments: Vec<bn_value::Value>,
-    host: crate::HostEnv,
-    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
-}
-
 #[allow(
     unsafe_code,
     reason = "drops heap-allocated AsyncTaskContext passed through C ABI"
@@ -609,6 +606,73 @@ extern "C" fn drop_async_context(context: *mut c_void) {
     // SAFETY: `context` was created by `Box::into_raw(Box::new(AsyncTaskContext { .. }))`
     // and is dropped at most once when the task completes or is cancelled.
     drop(unsafe { Box::from_raw(context.cast::<AsyncTaskContext>()) });
+}
+
+#[allow(
+    unsafe_code,
+    reason = "drops a boxed CallbackContext when the library releases the callback"
+)]
+extern "C" fn drop_callback_context(context: *mut c_void) {
+    if context.is_null() {
+        return;
+    }
+    // SAFETY: `context` was created by `Box::into_raw(Box::new(CallbackContext { .. }))`.
+    drop(unsafe { Box::from_raw(context.cast::<CallbackContext>()) });
+}
+
+#[allow(
+    unsafe_code,
+    reason = "writes error payload to caller-owned BnCallbackError pointer"
+)]
+unsafe fn write_callback_error(out_error: *mut BnCallbackError, code: u32, message: &str) {
+    if out_error.is_null() {
+        return;
+    }
+    let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+    let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
+    // SAFETY: caller guarantees `out_error` is valid for writes when non-null.
+    unsafe {
+        *out_error = BnCallbackError {
+            code,
+            message: text,
+            message_length: len,
+        };
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "writes the outcome of an interpreter callback to caller-owned C ABI pointers"
+)]
+fn write_callback_outcome(
+    outcome: Result<bn_value::Value, bn_diag::Diagnostic>,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> u32 {
+    match outcome {
+        Ok(bn_value::Value::Error { code, message, .. }) => {
+            // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
+            unsafe {
+                write_callback_error(out_error, u32::try_from(code).unwrap_or(1), &message);
+            }
+            1
+        }
+        Ok(value) => {
+            if !out_result.is_null() {
+                let packed = pack_callback_value(&value);
+                // SAFETY: `out_result` was checked non-null and is owned by the caller.
+                unsafe { *out_result = packed };
+            }
+            0
+        }
+        Err(diag) => {
+            // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
+            unsafe {
+                write_callback_error(out_error, 1, diag.message.as_ref());
+            }
+            1
+        }
+    }
 }
 
 #[allow(
@@ -628,145 +692,91 @@ extern "C" fn interp_async_trampoline(
     // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
     // until `drop_async_context` runs after this call returns.
     let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
-    let mut input = std::io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
-    let outcome = crate::execute_named_with_host(
-        &task_ctx.module,
-        &task_ctx.task,
-        task_ctx.arguments.clone(),
-        &mut input,
-        &mut output,
-        &task_ctx.host,
-    );
-    if !output.is_empty() {
-        if let Some(sink) = &task_ctx.output_sink {
-            let mut buffer = sink
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            buffer.extend_from_slice(&output);
-        } else {
-            use std::io::Write as _;
-            let mut stdout = std::io::stdout().lock();
-            let _ = stdout.write_all(&output);
-            let _ = stdout.flush();
-        }
-    }
-    match outcome {
-        Ok(bn_value::Value::Error { code, message, .. }) => {
-            if !out_error.is_null() {
-                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
-                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
-                // SAFETY: `out_error` was checked non-null and is owned by the caller.
-                unsafe {
-                    *out_error = BnCallbackError {
-                        code: u32::try_from(code).unwrap_or(1),
-                        message: text,
-                        message_length: len,
-                    };
-                }
-            }
-            1
-        }
-        Ok(value) => {
-            if !out_result.is_null() {
-                let packed = pack_callback_value(&value);
-                // SAFETY: `out_result` was checked non-null and is owned by the caller.
-                unsafe { *out_result = packed };
-            }
-            0
-        }
-        Err(diag) => {
-            if !out_error.is_null() {
-                let message = diag.message.to_string();
-                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
-                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
-                // SAFETY: `out_error` was checked non-null and is owned by the caller.
-                unsafe {
-                    *out_error = BnCallbackError {
-                        code: 1,
-                        message: text,
-                        message_length: len,
-                    };
-                }
-            }
-            1
-        }
-    }
+    write_callback_outcome(run_async_task(task_ctx), out_result, out_error)
 }
 
-fn pack_callback_value(value: &bn_value::Value) -> BnCallbackValue {
-    match value {
-        bn_value::Value::Null => BnCallbackValue::null(),
-        bn_value::Value::NotAvailable => BnCallbackValue {
-            kind: BnCallbackValueKind::NotAvailable,
-            flags: 0,
-            payload: BnCallbackPayload { integer: 0 },
-        },
-        bn_value::Value::EndOfFile => BnCallbackValue {
-            kind: BnCallbackValueKind::EndOfFile,
-            flags: 0,
-            payload: BnCallbackPayload { integer: 0 },
-        },
-        bn_value::Value::Boolean(flag) => BnCallbackValue {
-            kind: BnCallbackValueKind::Boolean,
-            flags: 0,
-            payload: BnCallbackPayload {
-                boolean: u8::from(*flag),
-            },
-        },
-        bn_value::Value::Integer(number, _) => BnCallbackValue {
-            kind: BnCallbackValueKind::Integer,
-            flags: 0,
-            payload: BnCallbackPayload {
-                integer: i64::try_from(*number).unwrap_or(0),
-            },
-        },
-        bn_value::Value::Float(number, _) => BnCallbackValue {
-            kind: BnCallbackValueKind::Float,
-            flags: 0,
-            payload: BnCallbackPayload { floating: *number },
-        },
-        bn_value::Value::LibraryHandle { id, .. } => BnCallbackValue {
-            kind: BnCallbackValueKind::Handle,
-            flags: 0,
-            payload: BnCallbackPayload { handle: *id },
-        },
-        bn_value::Value::String(text) => {
-            let ptr = bn_rt::string::c_string_from_bytes(text.as_bytes());
-            BnCallbackValue {
-                kind: BnCallbackValueKind::String,
-                flags: 0,
-                payload: BnCallbackPayload {
-                    bytes: BnCallbackBytes {
-                        data: ptr.cast::<u8>(),
-                        length: u32::try_from(text.len()).unwrap_or(u32::MAX),
-                    },
-                },
-            }
-        }
-        bn_value::Value::Date(days) => BnCallbackValue {
-            kind: BnCallbackValueKind::Integer,
-            flags: 0,
-            payload: BnCallbackPayload {
-                integer: i64::from(*days),
-            },
-        },
-        bn_value::Value::Time(time) => BnCallbackValue {
-            kind: BnCallbackValueKind::Integer,
-            flags: 0,
-            payload: BnCallbackPayload {
-                integer: i64::from(*time),
-            },
-        },
-        _ => BnCallbackValue::null(),
+#[allow(
+    unsafe_code,
+    reason = "resolves library handles registered in the thread ARC core"
+)]
+fn resolve_callback_handle(handle_id: u64, qualified_class: &str) -> Option<u64> {
+    let ctx = bn_rt::bn_abi_program_context();
+    if ctx.is_null() {
+        return None;
     }
+    // SAFETY: `ctx` is the live program context for this thread.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return None;
+    }
+    let class_cstr = CString::new(qualified_class).ok()?;
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle_id, class_cstr.as_ptr());
+    if ptr.is_null() {
+        return None;
+    }
+    u64::try_from(ptr.expose_provenance()).ok()
+}
+
+#[allow(
+    unsafe_code,
+    reason = "executes a Basic Next library callback in an isolated interpreter"
+)]
+extern "C" fn interp_callback_trampoline(
+    context: *mut c_void,
+    arguments: *const BnCallbackValue,
+    count: u32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> u32 {
+    if context.is_null() {
+        return 1;
+    }
+    // SAFETY: `context` is a live `CallbackContext` owned by the callback.
+    let task_ctx = unsafe { &*context.cast::<CallbackContext>() };
+    let slice = if arguments.is_null() || count == 0 {
+        &[]
+    } else {
+        // SAFETY: caller guarantees `arguments` points to `count` valid `BnCallbackValue`s.
+        unsafe { std::slice::from_raw_parts(arguments, count as usize) }
+    };
+    let mut resolved_args = Vec::with_capacity(slice.len());
+    for (index, item) in slice.iter().enumerate() {
+        if item.kind == BnCallbackValueKind::Handle {
+            let Some((provider, kind)) = task_ctx.handle_params.get(index).and_then(Option::as_ref)
+            else {
+                return 1;
+            };
+            // SAFETY: caller passes a handle payload when kind == Handle.
+            let handle_id = unsafe { item.payload.handle };
+            let qualified = format!("{provider}.{kind}");
+            let Some(address) = resolve_callback_handle(handle_id, &qualified) else {
+                return 1;
+            };
+            resolved_args.push(crate::CallbackArgument::LibraryHandle {
+                provider: provider.clone(),
+                kind: kind.clone(),
+                address,
+            });
+        } else {
+            resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
+        }
+    }
+    write_callback_outcome(
+        run_library_callback(task_ctx, resolved_args),
+        out_result,
+        out_error,
+    )
 }
 
 /// Builds a [`BnCallback`] that executes `task` in an isolated interpreter on
-/// a `BNDispatch` worker thread.
+/// a worker thread.
 #[must_use]
 pub(crate) fn build_async_callback(
-    module: bn_ir::Module,
+    module: Module,
     task: String,
     arguments: Vec<bn_value::Value>,
     host: crate::HostEnv,
@@ -789,176 +799,28 @@ pub(crate) fn build_async_callback(
     }
 }
 
-/// Context for a `BNWeb` route/filter callback executed in an isolated interpreter.
-struct WebCallbackContext {
-    module: bn_ir::Module,
-    task: String,
-    host: crate::HostEnv,
-    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
-}
-
-#[allow(
-    unsafe_code,
-    reason = "drops a boxed WebCallbackContext when the server releases the callback"
-)]
-extern "C" fn drop_web_context(context: *mut c_void) {
-    if context.is_null() {
-        return;
-    }
-    // SAFETY: `context` was created by `Box::into_raw(Box::new(WebCallbackContext { .. }))`.
-    drop(unsafe { Box::from_raw(context.cast::<WebCallbackContext>()) });
-}
-
-#[allow(
-    unsafe_code,
-    reason = "resolves BNWeb.Request and BNWeb.Response handles registered in the thread ARC core"
-)]
-fn resolve_web_payload_addresses(request_id: u64, response_id: u64) -> Option<(u64, u64)> {
-    let ctx = bn_rt::bn_abi_program_context();
-    if ctx.is_null() {
-        return None;
-    }
-    // SAFETY: `ctx` is the live program context for this thread.
-    let host = unsafe { (*ctx).host };
-    // SAFETY: `ctx` is valid.
-    let host_context = unsafe { (*ctx).host_context };
-    if host.is_null() {
-        return None;
-    }
-    // SAFETY: `host` is a live `bn_host_v1`.
-    let arc_resolve = unsafe { (*host).arc_resolve };
-    let req_ptr = arc_resolve(host_context, request_id, c"BNWeb.Request".as_ptr());
-    let resp_ptr = arc_resolve(host_context, response_id, c"BNWeb.Response".as_ptr());
-    if req_ptr.is_null() || resp_ptr.is_null() {
-        return None;
-    }
-    let req_addr = u64::try_from(req_ptr.expose_provenance()).ok()?;
-    let resp_addr = u64::try_from(resp_ptr.expose_provenance()).ok()?;
-    Some((req_addr, resp_addr))
-}
-
-#[allow(
-    unsafe_code,
-    reason = "executes a Basic Next BNWeb route or filter handler in an isolated interpreter"
-)]
-extern "C" fn interp_web_trampoline(
-    context: *mut c_void,
-    arguments: *const BnCallbackValue,
-    count: u32,
-    _out_result: *mut BnCallbackValue,
-    out_error: *mut BnCallbackError,
-) -> u32 {
-    if context.is_null() || arguments.is_null() || count < 2 {
-        return 1;
-    }
-    // SAFETY: `context` is a live `WebCallbackContext` owned by the callback.
-    let task_ctx = unsafe { &*context.cast::<WebCallbackContext>() };
-    // SAFETY: `count >= 2` and `arguments` points to at least 2 `BnCallbackValue`s.
-    let slice = unsafe { std::slice::from_raw_parts(arguments, 2) };
-    let (request_id, response_id) = (
-        // SAFETY: `BNWeb` passes `Handle` values for `Request` and `Response`.
-        unsafe { slice[0].payload.handle },
-        // SAFETY: as above.
-        unsafe { slice[1].payload.handle },
-    );
-    let Some((req_addr, resp_addr)) = resolve_web_payload_addresses(request_id, response_id) else {
-        return 1;
-    };
-    let mut input = std::io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
-    let outcome = crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
-        let Some(function) = validated
-            .as_module()
-            .functions
-            .iter()
-            .find(|function| function.name == task_ctx.task)
-        else {
-            return Err(crate::runtime_error(
-                bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                format!("function '{}' was not found", task_ctx.task),
-                crate::default_span(),
-            ));
-        };
-        let res = crate::execute_web_handler_with_host(
-            validated.as_module(),
-            function,
-            req_addr,
-            resp_addr,
-            &mut input,
-            &mut output,
-            &task_ctx.host,
-        );
-        if !output.is_empty() {
-            if let Some(sink) = &task_ctx.output_sink {
-                let mut buffer = sink
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                buffer.extend_from_slice(&output);
-            } else {
-                use std::io::Write as _;
-                let mut stdout = std::io::stdout().lock();
-                let _ = stdout.write_all(&output);
-                let _ = stdout.flush();
-            }
-        }
-        res
-    });
-    match outcome {
-        Ok(bn_value::Value::Error { code, message, .. }) => {
-            if !out_error.is_null() {
-                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
-                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
-                // SAFETY: `out_error` was checked non-null.
-                unsafe {
-                    *out_error = BnCallbackError {
-                        code: u32::try_from(code).unwrap_or(1),
-                        message: text,
-                        message_length: len,
-                    };
-                }
-            }
-            1
-        }
-        Ok(_) => 0,
-        Err(diag) => {
-            if !out_error.is_null() {
-                let message = diag.message.to_string();
-                let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
-                let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
-                // SAFETY: `out_error` was checked non-null.
-                unsafe {
-                    *out_error = BnCallbackError {
-                        code: 1,
-                        message: text,
-                        message_length: len,
-                    };
-                }
-            }
-            1
-        }
-    }
-}
-
-/// Builds a [`BnCallback`] that executes a `BNWeb` `(Request, Response) -> VOID`
-/// handler in an isolated interpreter.
+/// Builds a [`BnCallback`] that executes a library callback in an isolated
+/// interpreter.
 #[must_use]
-pub(crate) fn build_web_callback(
-    module: bn_ir::Module,
+pub(crate) fn build_callback(
+    module: Module,
     task: String,
     host: crate::HostEnv,
     output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
 ) -> BnCallback {
-    let context = Box::into_raw(Box::new(WebCallbackContext {
+    let handle_params = callback_handle_params(&module, &task);
+    let context = Box::into_raw(Box::new(CallbackContext {
         module,
         task,
+        handle_params,
         host,
         output_sink,
     }))
     .cast::<c_void>();
     BnCallback {
-        task: Some(interp_web_trampoline),
+        task: Some(interp_callback_trampoline),
         context,
-        drop_context: Some(drop_web_context),
+        drop_context: Some(drop_callback_context),
         arguments: std::ptr::null(),
         argument_count: 0,
     }
@@ -970,48 +832,10 @@ pub(crate) fn build_web_callback(
 )]
 pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value {
     // SAFETY: `value` was populated by a task trampoline with matching `kind` and `payload`.
-    let (bits, ptr) = unsafe {
-        (
-            value.payload.integer.cast_unsigned(),
-            value.payload.bytes.data.cast_mut().cast(),
-        )
-    };
+    let bits = unsafe { value.payload.integer }.cast_unsigned();
+    // SAFETY: union bytes pointer is read only when `value.kind` is `String`.
+    let ptr = unsafe { value.payload.bytes }.data.cast_mut().cast();
     unpack_callback_result(value.kind, bits, ptr)
-}
-
-/// Converts a [`BnCallbackValueKind`] result from `bn_rt_dispatch_await` back
-/// into a [`bn_value::Value`].
-#[must_use]
-#[allow(
-    unsafe_code,
-    reason = "reads a BN string returned by bn_rt_dispatch_await"
-)]
-pub(crate) fn unpack_callback_result(
-    kind: BnCallbackValueKind,
-    bits: u64,
-    ptr: *mut c_void,
-) -> bn_value::Value {
-    match kind {
-        BnCallbackValueKind::Null => bn_value::Value::Null,
-        BnCallbackValueKind::NotAvailable => bn_value::Value::NotAvailable,
-        BnCallbackValueKind::EndOfFile => bn_value::Value::EndOfFile,
-        BnCallbackValueKind::Boolean => bn_value::Value::Boolean(bits != 0),
-        BnCallbackValueKind::Integer => {
-            bn_value::Value::Integer(i128::from(bits.cast_signed()), bn_types::IntegerType::Int64)
-        }
-        BnCallbackValueKind::Float => {
-            bn_value::Value::Float(f64::from_bits(bits), bn_types::FloatType::Float64)
-        }
-        BnCallbackValueKind::Handle => {
-            bn_value::Value::Integer(i128::from(bits.cast_signed()), bn_types::IntegerType::Int64)
-        }
-        BnCallbackValueKind::String => {
-            let text = bn_rt::string::string_text(ptr.cast::<c_char>()).unwrap_or_default();
-            let _ = bn_rt::string::bn_rt_str_release(ptr.cast::<c_char>());
-            bn_value::Value::String(bn_value::shared_string(text))
-        }
-        BnCallbackValueKind::Bytes => bn_value::Value::Null,
-    }
 }
 
 #[cfg(test)]

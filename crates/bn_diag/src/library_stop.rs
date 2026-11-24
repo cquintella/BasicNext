@@ -14,7 +14,7 @@ use crate::DiagId;
 /// `INDEX_OUT_OF_BOUNDS` are both zero.
 const EMPTY_INPUT_POSITION: &str = "0";
 
-/// The facts of `id` named by `member` (`BNMath.ABS`), in the order of the
+/// The facts of `id` named by `member` (`BNAbiShapes.Scale`), in the order of the
 /// id's schema; `None` for an id no host can fill, which a descriptor may not
 /// declare.
 #[must_use]
@@ -56,8 +56,8 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
     })
 }
 
-/// The name a stop names `member` of `library` by: `BNMath.ABS`. A typed
-/// member (`ABS_INT64`) is named by the public member it serves, as the
+/// The name a stop names `member` of `library` by: `BNAbiShapes.Scale`. A typed
+/// member (`Scale_INT64`) is named by the public member it serves, as the
 /// program wrote it.
 #[must_use]
 pub fn member_name(library: &str, member: &str) -> String {
@@ -101,7 +101,7 @@ mod tests {
             DiagId::VECTOR_LENGTH_MISMATCH,
             DiagId::FORMAT_OUT_OF_RANGE,
         ] {
-            let facts = facts(id, "BNMath.Dot").expect("declarable");
+            let facts = facts(id, "BNAbiShapes.Dot").expect("declarable");
             let args = facts
                 .iter()
                 .map(|(name, value)| {
@@ -128,7 +128,9 @@ mod tests {
             };
             crate::Diagnostic::structured(id, args, vec![label]).expect("the schema is filled");
             assert!(
-                facts.iter().any(|(_, value)| value.contains("BNMath.Dot")),
+                facts
+                    .iter()
+                    .any(|(_, value)| value.contains("BNAbiShapes.Dot")),
                 "{id:?} names the member"
             );
             assert!(is_declarable(id));
@@ -137,8 +139,8 @@ mod tests {
 
     #[test]
     fn a_typed_member_is_named_by_its_public_form() {
-        assert_eq!(member_name("BNMath", "ABS_INT64"), "BNMath.ABS");
-        assert_eq!(member_name("BNMath", "Dot"), "BNMath.Dot");
+        assert_eq!(member_name("BNAbiShapes", "ABS_INT64"), "BNAbiShapes.ABS");
+        assert_eq!(member_name("BNAbiShapes", "Dot"), "BNAbiShapes.Dot");
     }
 
     #[test]
@@ -149,8 +151,8 @@ mod tests {
 
     #[test]
     fn a_broken_contract_names_the_member_and_what_it_reported() {
-        let detail = undeclared("BNMath.ABS", "INDEX_OUT_OF_BOUNDS");
-        assert!(detail.contains("BNMath.ABS") && detail.contains("INDEX_OUT_OF_BOUNDS"));
-        assert!(unnamed("BNMath.ABS").contains("BNMath.ABS"));
+        let detail = undeclared("BNAbiShapes.ABS", "INDEX_OUT_OF_BOUNDS");
+        assert!(detail.contains("BNAbiShapes.ABS") && detail.contains("INDEX_OUT_OF_BOUNDS"));
+        assert!(unnamed("BNAbiShapes.ABS").contains("BNAbiShapes.ABS"));
     }
 }

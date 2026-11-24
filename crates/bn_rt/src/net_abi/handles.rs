@@ -141,7 +141,7 @@ mod tests {
     #[test]
     fn udp_packets_do_not_exhaust_socket_quota() {
         let _lock = crate::network_test_lock();
-        let max = bn_limits::web_limits().socket_handles_max;
+        let max = bn_limits::net_limits().socket_handles_max;
         let endpoint = Endpoint::new(Address::parse("127.0.0.1").expect("loopback"), 0);
         let mut packets = Vec::new();
         // Insert more packets than socket_handles_max into the handle table.

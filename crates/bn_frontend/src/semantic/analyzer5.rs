@@ -259,9 +259,7 @@ impl Analyzer {
                         }
                         Type::ImportedNamed { module, name }
                     }
-                    Type::Named(name) if matches!(name.as_str(), "FS.File" | "DataFrame") => {
-                        Type::Named(name)
-                    }
+                    Type::Named(name) if name == "FS.File" => Type::Named(name),
                     _ => {
                         if self.declaration_kinds.get(type_name) != Some(&DeclarationKind::Class) {
                             return Err(error(

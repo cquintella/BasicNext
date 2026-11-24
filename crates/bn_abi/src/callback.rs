@@ -3,11 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! C ABI callback types shared by `BNDispatch`, `bnc`, and `bni`.
+//! C ABI callback types shared by async dispatchers, `bnc`, and `bni`.
 
 use std::ffi::{c_char, c_void};
 
-/// Tag of a [`BnCallbackValue`]. Matches `BNValueKind` in `bn_dispatch`.
+/// Tag of a [`BnCallbackValue`].
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BnCallbackValueKind {

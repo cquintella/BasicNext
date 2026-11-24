@@ -35,7 +35,7 @@ fn checked_integer_overflow_is_a_runtime_error() {
 
 #[test]
 fn executes_vectors_foreach_input_and_math() {
-    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\nLET values AS INTEGER[3] = [1, 2, 3]\nLET total AS INTEGER = 0\nFOR EACH item AS INTEGER IN values\ntotal += item\nEND FOR\nLET line AS STRING OR EOF = INPUT()\nPRINT total, Math.SQRT(9.0), line\nEND FUNCTION\n";
+    let source = "FUNCTION Start() AS VOID\nLET values AS INTEGER[3] = [1, 2, 3]\nLET total AS INTEGER = 0\nFOR EACH item AS INTEGER IN values\ntotal += item\nEND FOR\nLET line AS STRING OR EOF = INPUT()\nPRINT total, 9.0 / 3.0, line\nEND FUNCTION\n";
     let (_, output) = run(source, "ready\n").expect("execute source");
     assert_eq!(output, "6 3.0 ready\n");
 }

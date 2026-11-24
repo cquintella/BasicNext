@@ -4,7 +4,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
 
 use crate::{
     ast::{
@@ -421,10 +420,18 @@ fn lower_graph_unvalidated(
             );
             let declared = qualify::declared_type_names(&loaded.program);
             qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
-            // BNMath's STATIC fields are its range constants, folded where they
-            // are read (`is_bnmath_constant_owner`): they have no storage.
-            let skip_static =
-                matches_library_stem(&loaded.path, bn_catalog::text("modules", "module.math"));
+            // Standard modules exporting `Limits` fold their range constants
+            // where they are read (`is_limits_constant_owner`): no storage.
+            let skip_static = loaded.program.items.iter().any(|item| {
+                matches!(
+                    item,
+                    Item::Declaration {
+                        kind: DeclarationKind::Class,
+                        name,
+                        ..
+                    } if name == helpers::LIMITS_CLASS
+                )
+            });
             let mut data = lower_standard_module_data(
                 &loaded.program,
                 model,
@@ -557,15 +564,12 @@ mod helpers;
 use helpers::{
     capability_constant, class_ir_name, clock_import_span, console_import_span, destructor_name,
     display_type, env_import_span, exec_import_span, filesystem_import_span, folded_constant,
-    host_capability_constant, ir_error, is_bnmath_constant_owner, is_host_or_builtin_owner,
+    host_capability_constant, ir_error, is_host_or_builtin_owner, is_limits_constant_owner,
     is_namespace_type, is_numeric_type_name, is_user_class_name, math_constant, module_constant,
     named_or_void, namespace_function, network_import_span, pointer_test_with_identity,
     random_import_span, static_class_name, type_at, type_test_name, typed_literal_constant,
     user_class_name,
 };
-fn matches_library_stem(path: &Path, expected: &str) -> bool {
-    path.file_stem().is_some_and(|stem| stem == expected)
-}
 
 fn default_span() -> Span {
     Span {

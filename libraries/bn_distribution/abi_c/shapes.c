@@ -439,7 +439,7 @@ int64_t bn_abi_shapes_arc_other_new(const bn_ctx *ctx, int64_t value) {
     return (int64_t)id;
 }
 
-/* Descriptor `handle ArcHandleBox bn_abi_shapes_arc_handle_destroy` (ARC-LIB-2). */
+/* Descriptor `handle ArcHandleBox bn_abi_shapes_arc_handle_destroy`. */
 static int64_t arc_handle_live = 0;
 
 void bn_abi_shapes_arc_handle_destroy(void *payload) {

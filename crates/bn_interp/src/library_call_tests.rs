@@ -94,9 +94,9 @@ fn call_console_write(ctx: *const bn_abi::bn_ctx, bytes: &[u8]) -> i32 {
 fn call_invoke(ctx: &bn_abi::bn_ctx, callback: u64, args: &[u64]) -> i32 {
     // SAFETY: `ctx` is a valid `bn_ctx` from `with_context`.
     unsafe {
-        let func = (*(*ctx).host).invoke;
+        let func = (*ctx.host).invoke;
         func(
-            (*ctx).host_context,
+            ctx.host_context,
             callback,
             args.as_ptr(),
             i64::try_from(args.len()).expect("len"),

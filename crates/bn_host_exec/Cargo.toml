@@ -2,7 +2,7 @@
 name = "bn_host_exec"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next HOST.Exec core: one process-execution implementation shared by the interpreter and the native runtime"
 license.workspace = true
 publish = false

@@ -639,4 +639,22 @@ impl Module {
             .find(|function| function.name == name)
             .map(|function| function.kind)
     }
+
+    /// Declared parameter types of `name`, from the function type a constant
+    /// reference to it carries in the IR.
+    #[must_use]
+    pub fn declared_parameters(&self, name: &str) -> Option<&[Type]> {
+        self.functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .find_map(|instruction| match instruction {
+                Instruction::Constant {
+                    value: Constant::Function(callee),
+                    ty: Type::Function { parameters, .. },
+                    ..
+                } if callee == name => Some(parameters.as_slice()),
+                _ => None,
+            })
+    }
 }

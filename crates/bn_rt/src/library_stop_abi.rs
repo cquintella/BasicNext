@@ -18,7 +18,7 @@ use crate::trap_abi::{RuntimeFailure, record_failure};
 /// The diagnostic of a library that breaks the convention.
 const CONTRACT_BROKEN: &str = "LIBRARY_CONTRACT_BROKEN";
 /// Separates the member from its declared ids in the constant `bnc` passes:
-/// `BNMath.ABS\u{1f}A+B`.
+/// `BNAbiShapes.Scale\u{1f}A+B`.
 const MEMBER_END: char = '\u{1f}';
 /// Separates the declared ids (`A+B`).
 const DECLARED_SEPARATOR: char = '+';
@@ -26,7 +26,7 @@ const DECLARED_SEPARATOR: char = '+';
 /// Records the failure of a `stop` call that returned `status`: the declared
 /// id its report names, or `LIBRARY_CONTRACT_BROKEN`. A zero status records
 /// nothing. `call` is a constant of the compiled program: the member
-/// (`BNMath.ABS`) and its declared ids.
+/// (`BNAbiShapes.Scale`) and its declared ids.
 #[allow(
     unsafe_code,
     reason = "C ABI: the compiled program passes its context and a constant"
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_declared_stop_records_its_own_id() {
-        let recorded = failure("BNMath.Dot", DECLARED, "VECTOR_LENGTH_MISMATCH");
+        let recorded = failure("BNAbiShapes.Dot", DECLARED, "VECTOR_LENGTH_MISMATCH");
         assert_eq!(recorded.code, "VECTOR_LENGTH_MISMATCH");
         assert!(recorded.facts.is_empty(), "the site holds the whole text");
     }
@@ -139,11 +139,11 @@ mod tests {
             "",
             "NUMERIC_OVERFLOW+VECTOR_LENGTH_MISMATCH",
         ] {
-            let recorded = failure("BNMath.ABS", DECLARED, reported);
+            let recorded = failure("BNAbiShapes.Scale", DECLARED, reported);
             assert_eq!(recorded.code, "LIBRARY_CONTRACT_BROKEN", "{reported:?}");
             let (name, detail) = &recorded.facts[0];
             assert_eq!(*name, "detail");
-            assert!(detail.contains("BNMath.ABS"), "{detail}");
+            assert!(detail.contains("BNAbiShapes.Scale"), "{detail}");
         }
     }
 }

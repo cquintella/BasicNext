@@ -296,13 +296,13 @@ mod tests {
         let web_id = ModuleId(42);
         let mut table = BindingTable {
             version: 1,
-            archive: "bn_web".to_string(),
+            archive: "test_lib".to_string(),
             ..Default::default()
         };
         table.handles.insert(
             "Client".to_string(),
             HandleBinding::Arc {
-                destructor: "bn_rt_web_client_destroy".to_string(),
+                destructor: "bn_rt_test_client_destroy".to_string(),
             },
         );
         module.library_bindings.insert(web_id, Arc::new(table));

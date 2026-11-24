@@ -201,35 +201,35 @@ fn imported_class_constructor_uses_the_module_id() {
 }
 
 #[test]
-fn bndata_provider_is_not_lowered_as_executable_bn() {
-    let temp = super::support::TestDir::new("bndata-test").expect("create test dir");
+fn library_provider_is_not_lowered_as_executable_bn() {
+    let temp = super::support::TestDir::new("lib-provider-test").expect("create test dir");
     let bn_dir = temp.path().join("modules/bn");
     std::fs::create_dir_all(&bn_dir).expect("create modules/bn");
     std::fs::write(
-        bn_dir.join("BNData.bn"),
-        "EXPORT CLASS DataFrame\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
+        bn_dir.join("TestData.bn"),
+        "EXPORT CLASS DataBox\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
     )
-    .expect("write BNData.bn");
+    .expect("write TestData.bn");
     std::fs::write(
-        bn_dir.join("BNData.binding"),
-        "binding\t1\narchive\tbn_data\nhandle\tDataFrame\tbn_rt_data_dataframe_retain\tbn_rt_data_dataframe_close\n",
+        bn_dir.join("TestData.binding"),
+        "binding\t1\nabi\t0\narchive\ttest_data\nhandle\tDataBox\tbn_rt_test_data_box_destroy\n",
     )
-    .expect("write BNData.binding");
+    .expect("write TestData.binding");
     let entry = temp.path().join("main.bn");
     std::fs::write(
         &entry,
-        "IMPORT BNData AS Data\nFUNCTION Start() AS VOID\nLET frame AS Data.DataFrame = NEW Data.DataFrame()\nPRINT frame.RowCount(), frame.ColumnCount()\nRELEASE frame\nEND FUNCTION\n",
+        "IMPORT TestData AS Data\nFUNCTION Start() AS VOID\nLET box AS Data.DataBox = NEW Data.DataBox()\nPRINT box.RowCount(), box.ColumnCount()\nRELEASE box\nEND FUNCTION\n",
     )
     .expect("write main.bn");
 
-    let graph = load(&entry).expect("load BNData");
+    let graph = load(&entry).expect("load TestData");
     let provider = graph
         .modules
         .iter()
         .find(|module| module.binding.is_some())
-        .expect("BNData provider");
-    let models = analyze_modules(&graph).expect("analyze BNData");
-    let module = lower_graph(&graph, &models).expect("lower BNData user program");
+        .expect("TestData provider");
+    let models = analyze_modules(&graph).expect("analyze TestData");
+    let module = lower_graph(&graph, &models).expect("lower TestData user program");
     assert!(
         module
             .library_bindings
@@ -245,7 +245,7 @@ fn bndata_provider_is_not_lowered_as_executable_bn() {
     // its `body` members only; this descriptor lists no `body` member.
     assert_eq!(
         lowered,
-        [format!("#{}.DataFrame.$fields", provider.id.0).as_str()],
+        [format!("#{}.DataBox.$fields", provider.id.0).as_str()],
         "only the field initializer of a library class is lowered as BN"
     );
 }

@@ -151,8 +151,8 @@ impl ModuleSource {
         self.structs.get(name)
     }
 
-    /// `ty` with an import alias replaced by its module (`Data.DataFrame` is
-    /// `BNData.DataFrame`); a type of this module is returned as written.
+    /// `ty` with an import alias replaced by its module (`Other.Box` is
+    /// `OtherLib.Box`); a type of this module is returned as written.
     #[must_use]
     pub fn qualified(&self, ty: &str) -> String {
         match ty.split_once('.') {

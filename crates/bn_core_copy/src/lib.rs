@@ -4,9 +4,9 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The resources of one module copy (`0.6.md`, "Isolation and conformance"):
-//! the program's, and a fresh one for each `ASYNC` task and `BNWeb` handler
-//! both backends run. Every handle table — files, sockets, loggers, SQLite
-//! connections, JSON documents, … — belongs to the copy that runs on the
+//! the program's, and a fresh one for each `ASYNC` task and library callback
+//! both backends run. Every handle table — files, sockets, and library
+//! handles — belongs to the copy that runs on the
 //! current thread, created empty on first use ([`table`]). A copy shares no
 //! handle with another, so no table is shared between threads.
 //!

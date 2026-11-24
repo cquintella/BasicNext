@@ -5,9 +5,9 @@
 
 //! Dead C ABI gate. Every C export of `bn_rt`
 //! (`#[unsafe(no_mangle)] pub extern "C" fn`) is reached by code `bnc`
-//! emits (`crates/bn_llvm/src`), by the Wasm host (`bin/`) or by the native
-//! web library (`libraries/bn_web/src`), or is listed
-//! in `tests/abi_exports.list` with a category and a reason:
+//! emits (`crates/bn_llvm/src`), by the Wasm host (`bin/`), or by the
+//! `PROGRAM_HOST` dispatch table (`crates/bn_rt/src/host_abi.rs`), or is
+//! listed in `tests/abi_exports.list` with a category and a reason:
 //!
 //! - `debugger`: called by a person from a native debugger, as the book
 //!   teaches (chapter 20);
@@ -81,18 +81,12 @@ fn archive_exports(archive: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// The C exports of `bn_rt` and `bn_stdlib`, read from the built archives
+/// The C exports of `bn_rt`, read from the built archive
 /// (`nm -g`, as the ABI gate of `compiler_capabilities.rs` does), so the
-/// exports a macro generates are seen too (archives resolved and checked
-/// fresh by the shared support).
+/// exports a macro generates are seen too.
 fn exports() -> BTreeSet<String> {
     let rt_archive = crate::support::runtime_archive("bn_rt");
-    let stdlib_archive = crate::support::runtime_archive("bn_stdlib");
-    let mut symbols = archive_exports(&rt_archive);
-    if stdlib_archive.is_file() {
-        symbols.extend(archive_exports(&stdlib_archive));
-    }
-    symbols
+    archive_exports(&rt_archive)
 }
 
 /// Every word of the code that can reach an export.
@@ -100,18 +94,7 @@ fn reaching_words() -> BTreeSet<String> {
     let mut sources = Vec::new();
     files(Path::new("crates/bn_llvm/src"), &["rs"], &mut sources);
     files(Path::new("bin"), &["rs", "js", "mjs"], &mut sources);
-    // The native web library calls the runtime it links with.
-    files(Path::new("libraries/bn_web/src"), &["rs"], &mut sources);
-    files(
-        Path::new("../bnstandardlibs/libraries/bn_web/src"),
-        &["rs"],
-        &mut sources,
-    );
-    files(
-        Path::new("../bnstd/libraries/bn_web/src"),
-        &["rs"],
-        &mut sources,
-    );
+    sources.push(PathBuf::from("crates/bn_rt/src/host_abi.rs"));
     sources
         .iter()
         .flat_map(|path| {

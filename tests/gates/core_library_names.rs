@@ -16,21 +16,76 @@ use std::path::{Path, PathBuf};
 const CORE: &str = "crates";
 
 /// Each library the core no longer knows, with the words that would name it.
-const LIBRARIES: &[(&str, &[&str])] = &[(
-    "BNLog",
-    &[
+const LIBRARIES: &[(&str, &[&str])] = &[
+    (
         "BNLog",
-        "bnlog",
-        "LogLogger",
-        "LogFields",
-        "LogEntry",
-        "bn_rt_log_",
-        "log_abi",
-        "bn_core_log",
-        "bn_lib_log",
-        "lib-log",
-    ],
-)];
+        &[
+            "BNLog",
+            "bnlog",
+            "LogLogger",
+            "LogFields",
+            "LogEntry",
+            "bn_rt_log_",
+            "log_abi",
+            "bn_core_log",
+            "bn_lib_log",
+            "lib-log",
+        ],
+    ),
+    ("BNWeb", &["BNWeb", "bn_web", "bn_core_web", "bn_lib_web"]),
+    (
+        "BNString",
+        &["BNString", "bn_string", "bn_core_string", "bn_lib_string"],
+    ),
+    (
+        "BNGraphics",
+        &[
+            "BNGraphics",
+            "bn_graphics",
+            "bn_core_graphics",
+            "bn_lib_graphics",
+        ],
+    ),
+    (
+        "BNCrypto",
+        &["BNCrypto", "bn_crypto", "bn_core_crypto", "bn_lib_crypto"],
+    ),
+    (
+        "BNJson",
+        &["BNJson", "bn_json", "bn_core_json", "bn_lib_json"],
+    ),
+    (
+        "BNCompress",
+        &[
+            "BNCompress",
+            "bn_compress",
+            "bn_core_compress",
+            "bn_lib_compress",
+        ],
+    ),
+    (
+        "BNSqlite",
+        &["BNSqlite", "bn_sqlite", "bn_core_sqlite", "bn_lib_sqlite"],
+    ),
+    (
+        "BNData",
+        &["BNData", "bn_data", "bn_core_data", "bn_lib_data"],
+    ),
+    (
+        "BNMath",
+        &["BNMath", "bn_math", "bn_core_math", "bn_lib_math"],
+    ),
+    (
+        "BNDispatch",
+        &[
+            "BNDispatch",
+            "bn_dispatch",
+            "bn_core_dispatch",
+            "bn_lib_dispatch",
+        ],
+    ),
+    ("BNFfi", &["BNFfi", "bn_ffi", "bn_core_ffi", "bn_lib_ffi"]),
+];
 
 /// Production sources: `.rs` files outside test files and test folders,
 /// and every `Cargo.toml`.

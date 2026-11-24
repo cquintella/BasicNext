@@ -2,7 +2,7 @@
 name = "bn_interp"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next interpreter: the language core over validated BN IR, with the provider seam"
 license.workspace = true
 publish = false

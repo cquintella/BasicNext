@@ -339,7 +339,7 @@ impl Builder<'_> {
                         span: expression.span,
                     }
                 } else {
-                    // Only a BNDispatch `Queue.Async` / `Ticket.Wait` is a dispatch
+                    // Only a standard library `Queue.Async` / `Ticket.Wait` is a dispatch
                     // submission or `AWAIT`; any other `Async` or `Wait` is a call.
                     let dispatch_member = |member: &str, class: &str| match &callee.kind {
                         ExpressionKind::Member { object, name } if name == member => {
@@ -487,7 +487,7 @@ impl Builder<'_> {
             }
             ExpressionKind::Member { object, name } => {
                 let object_type = type_at(self.model, object.span)?;
-                if is_bnmath_constant_owner(self.model, &object_type)
+                if is_limits_constant_owner(self.model, &object_type)
                     && let Some(value) = math_constant(name)
                 {
                     let _ = self.expression(object)?;

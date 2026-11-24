@@ -41,41 +41,4 @@ fn abi_shapes_library() -> Box<dyn bn_interp::provider::Provider> {
     )
 }
 
-/// A library served through thunks, or a provider that reports it
-/// unavailable when its descriptor or a thunk does not load.
-fn native_library(
-    name: &'static str,
-    path: &'static str,
-    descriptor: &'static str,
-    thunks: bn_interp::native_provider::ThunkLookup,
-    fields: bn_interp::native_provider::FieldLookup,
-) -> Box<dyn bn_interp::provider::Provider> {
-    let Ok(table) = bn_ir::binding::BindingTable::parse(descriptor) else {
-        return Box::new(Unloaded { name });
-    };
-    match bn_interp::native_provider::NativeProvider::load(name, path, &table, thunks, fields) {
-        Ok(provider) => Box::new(provider),
-        Err(_) => Box::new(Unloaded { name }),
-    }
-}
-
-struct Unloaded {
-    name: &'static str,
-}
-
-impl bn_interp::provider::Provider for Unloaded {
-    fn call(
-        &mut self,
-        _core: &mut dyn bn_interp::provider::CoreContext,
-        _member: &str,
-        _arguments: Vec<bn_value::Value>,
-        span: bn_source::Span,
-    ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
-        let name = self.name;
-        Err(bn_interp::runtime_error(
-            bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
-            bn_catalog::fill("modules", "msg.provider_unavailable", &[("name", &name)]),
-            span,
-        ))
-    }
-}
+use bn_interp::native_provider::native_library;

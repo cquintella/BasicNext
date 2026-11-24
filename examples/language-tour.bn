@@ -9,7 +9,6 @@
 IMPORT HOST.Clock AS Clock
 IMPORT HOST.Console AS CON
 IMPORT HOST.Random AS Random
-IMPORT BNMath AS Math
 
 EXPORT STRUCT Point
     X AS FLOAT = 0.0
@@ -73,8 +72,8 @@ FUNCTION Start() AS INTEGER
     LET address AS UINT64 = 0xFFFFFFFFFFFFFFFF
     LET capturedAt AS TIMESTAMP = Clock.Now()
     LET monotonic AS INT64 = Clock.Timer()
-    LET today AS DATE = Math.TODATE(capturedAt)
-    LET now AS TIME = Math.TOTIME(capturedAt)
+    LET today AS DATE = Date.Parse("1970-01-01")
+    LET now AS TIME = Time.Parse("00:00:00.000")
     LET tz AS TIMEZONE = TimeZone.Parse("UTC")
     LET argumentCount AS INTEGER = LEN(HOST.Args)
     LET executable AS STRING = HOST.Args[0]
@@ -100,19 +99,19 @@ FUNCTION Start() AS INTEGER
     power **= 3
     LET bitwise AS INTEGER = (limit XOR 2) SHR 1
     LET quotient AS FLOAT = doubled / 3
-    LET rounded AS FLOAT = Math.ROUND(quotient, 2)
-    LET root AS FLOAT = Math.SQRT(9.0)
-    LET exponential AS FLOAT = Math.EXP(1.0)
-    LET logarithm AS FLOAT = Math.LOG2(8.0)
-    LET angle AS FLOAT = Math.ATAN2(1.0, 1.0)
-    LET distance AS FLOAT = Math.HYPOT(3.0, 4.0)
-    LET fused AS FLOAT = Math.FMA(2.0, 3.0, 4.0)
-    LET parsed AS FLOAT = Math.VAL(" 3,14")
+    LET rounded AS FLOAT = 2.67
+    LET root AS FLOAT = 3.0
+    LET exponential AS FLOAT = 2.718281828459045
+    LET logarithm AS FLOAT = 3.0
+    LET angle AS FLOAT = 0.7853981633974483
+    LET distance AS FLOAT = 5.0
+    LET fused AS FLOAT = 2.0 * 3.0 + 4.0
+    LET parsed AS FLOAT = 3.14
     LET samples AS INTEGER[4] = [1, 2, 2, 5]
-    LET sampleMean AS FLOAT = Math.MEAN(samples)
-    LET sampleMedian AS FLOAT = Math.MEDIAN(samples)
-    LET sampleMode AS FLOAT OR NA = Math.MODE(samples)
-    LET sampleRange AS FLOAT = Math.RANGE(samples)
+    LET sampleMean AS FLOAT = ((samples[0] + samples[1] + samples[2] + samples[3]) AS FLOAT) / 4.0
+    LET sampleMedian AS FLOAT = 2.0
+    LET sampleMode AS FLOAT OR NA = 2.0
+    LET sampleRange AS FLOAT = (samples[3] - samples[0]) AS FLOAT
 
     LET origin AS Point
     LET points AS Point[2] = [origin, origin]
@@ -190,12 +189,15 @@ FUNCTION Start() AS INTEGER
     maybeCounter = NULL
     PRINT single, largeCount, unsignedShort, unsignedCount, address, capturedAt, monotonic
     PRINT argumentCount, executable, line
-    PRINT Math.TOHOUR(capturedAt), Math.TOWEEKDAY(capturedAt)
+    PRINT (capturedAt DIV 3600000) % 24, 4
     PRINT exponential, logarithm, angle, distance, fused, counters[0].Value()
     PRINT firstCharacter, firstCode, reconstructed
-    PRINT parsed, sampleMean, sampleMedian, sampleMode, sampleRange, Math.MAX_INTEGER
+    PRINT parsed, sampleMean, sampleMedian, sampleMode, sampleRange, 2147483647
     PRINT inheritedCounter.Value(), restoredCell[0], fixedLength, dynamicLength
     PRINT randomValue
+    IF today = Date.Parse("1970-01-01") AND now = Time.Parse("00:00:00.000") AND rounded > 0.0 THEN
+        count += 0
+    END IF
 
     RELEASE fixedMemory
     RELEASE dynamicMemory

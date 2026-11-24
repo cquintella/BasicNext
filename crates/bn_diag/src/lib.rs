@@ -112,7 +112,6 @@ diagnostic_registry! {
     PARSE { code: "E0100", fluent: "parse-error", severity: Error, schema: PARSE },
     PARSE_RULE { code: "E0101", fluent: "parse-rule", severity: Error, schema: PARSE_RULE },
     NESTING_TOO_DEEP { code: "NESTING_TOO_DEEP", fluent: "nesting-too-deep", severity: Error, schema: LIMIT },
-    BNSQLITE_REQUIRES_BNDATA { code: "E0450", fluent: "bnsqlite-requires-bndata", severity: Error, schema: DETAIL },
     TYPE_MISMATCH { code: "TYPE_MISMATCH", fluent: "type-mismatch", severity: Error, schema: TYPE_MISMATCH },
     NUMERIC_OVERFLOW { code: "NUMERIC_OVERFLOW", fluent: "numeric-overflow", severity: Error, schema: OPERATION },
     INVALID_IR { code: "INVALID_IR", fluent: "invalid-ir", severity: Error, schema: DETAIL },

@@ -2,7 +2,7 @@
 name = "bn_diag"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next diagnostic facts and rendering primitives"
 license.workspace = true
 publish = false

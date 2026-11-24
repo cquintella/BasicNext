@@ -189,10 +189,6 @@ fn unused_import_warnings(
         })
         .flatten()
         .collect::<HashSet<_>>();
-    let imports_bnweb = program
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Import { path, .. } if *path == [bn_catalog::text("frontend", "msg.bnweb")]));
     program
         .items
         .iter()
@@ -203,9 +199,7 @@ fn unused_import_warnings(
             else {
                 return None;
             };
-            let grants_capability = grants_library_capability(path, &library_uses)
-                || (imports_bnweb
-                    && matches!(path.as_slice(), [host, cap] if host == bn_catalog::text("frontend", "msg.host_3") && cap == "FileSystem"));
+            let grants_capability = grants_library_capability(path, &library_uses);
             if type_alias_uses.contains(alias) || grants_capability {
                 return None;
             }

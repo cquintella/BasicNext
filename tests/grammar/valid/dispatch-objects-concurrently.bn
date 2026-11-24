@@ -3,10 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Four concurrent tasks each create and release 2,000 objects: the one ARC
+// Four concurrent tasks each create and release 2,000 objects: the ARC
 // core keeps every count exact, and each object is destroyed once.
-IMPORT BNDispatch AS Dispatch
-
 CLASS Cell
     PUBLIC value AS INTEGER = 0
 
@@ -30,24 +28,21 @@ ASYNC FUNCTION Churn() AS VOID OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(4)
-    IF queue IS Error THEN
-        PRINT "queue error"
-        RETURN
-    END IF
-    LET a AS Dispatch.Ticket OR Error = ASYNC queue Churn()
-    LET b AS Dispatch.Ticket OR Error = ASYNC queue Churn()
-    LET c AS Dispatch.Ticket OR Error = ASYNC queue Churn()
-    LET d AS Dispatch.Ticket OR Error = ASYNC queue Churn()
+    LET a AS Task OR Error = ASYNC Churn()
+    LET b AS Task OR Error = ASYNC Churn()
+    LET c AS Task OR Error = ASYNC Churn()
+    LET d AS Task OR Error = ASYNC Churn()
     IF a IS Error OR b IS Error OR c IS Error OR d IS Error THEN
         PRINT "submission error"
-        queue.Close(1000)
         RETURN
     END IF
     AWAIT a(10000)
     AWAIT b(10000)
     AWAIT c(10000)
     AWAIT d(10000)
-    queue.Close(1000)
+    RELEASE a
+    RELEASE b
+    RELEASE c
+    RELEASE d
     PRINT "done"
 END FUNCTION

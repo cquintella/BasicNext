@@ -36,7 +36,7 @@ fn slot_of(value: AbiType) -> (T, O) {
     }
 }
 
-/// How a stop names `binding`: its library and member, `BNMath.ABS`.
+/// How a stop names `binding`: its library and member, `Lib.Member`.
 fn member_name(module: &bn_ir::Module, binding: &NativeBinding) -> Option<String> {
     module.library_bindings.iter().find_map(|(id, table)| {
         let library = module.standard_library_of(*id)?;

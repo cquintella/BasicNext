@@ -6,7 +6,6 @@
 // The end of an ASYNC task ends its copy's program (0.6.md, "Isolation and
 // conformance"): a listener the task keeps in a STATIC
 // closes with the copy, so the program can bind the same port afterwards.
-IMPORT BNDispatch AS Dispatch
 IMPORT HOST.Net AS Net
 
 CLASS Keep
@@ -50,15 +49,12 @@ ASYNC FUNCTION Hold() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN
-    END IF
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Hold()
+    LET ticket AS Task OR Error = ASYNC Hold()
     IF ticket IS Error THEN
         RETURN
     END IF
     LET port AS INTEGER OR Error = AWAIT ticket(5000)
+    RELEASE ticket
     IF port IS Error THEN
         PRINT "task failed", port
         RETURN

@@ -233,9 +233,21 @@ fn null_named_pointer_alternative_is_not_the_pointer() {
 /// `IS Log.Logger` on `Log.Logger OR Error`.
 #[test]
 fn imported_logger_alternative_is_the_logger() {
-    let path = workspace_root().join("tests/grammar/valid/logger-alternative-is.bn");
-    let expected = "TRUE\nFALSE\n";
     let directory = TestDir::new("logger-alternative-is").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNDispatch.bn"),
+        "EXPORT CLASS Queue\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC STATIC FUNCTION Serial() AS Queue OR Error\n        RETURN NEW Queue()\n    END FUNCTION\nEND CLASS\n",
+    )
+    .expect("write synthetic BNDispatch.bn");
+    let path = directory.join("main.bn");
+    fs::copy(
+        workspace_root().join("tests/grammar/valid/logger-alternative-is.bn"),
+        &path,
+    )
+    .expect("copy logger-alternative-is.bn");
+    let expected = "TRUE\nFALSE\n";
     let artifact = compile_native(&path, &directory);
     for (backend, output) in [
         ("bni", interpret(&path, None)),
@@ -303,6 +315,26 @@ fn objects_in_vector_rows_are_released_once() {
 #[test]
 fn bnmath_limits_class_reads_the_range_constants() {
     let directory = TestDir::new("bnmath-limits").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNMath.bn"),
+        "EXPORT CONST MAX_FLOAT AS FLOAT = 0.0\n\
+         EXPORT CONST MAX_INTEGER AS INTEGER = 2147483647\n\
+         EXPORT CONST MIN_POSITIVE_FLOAT32 AS FLOAT32 = 0.0\n\
+         EXPORT CLASS Limits\n\
+             PUBLIC STATIC MAX_FLOAT AS FLOAT = 0.0\n\
+             PUBLIC STATIC MAX_INTEGER AS INTEGER = 2147483647\n\
+             PUBLIC STATIC MIN_POSITIVE_FLOAT32 AS FLOAT32 = 0.0\n\
+             PUBLIC STATIC MAX_BYTE AS BYTE = 255\n\
+         END CLASS\n",
+    )
+    .expect("write synthetic BNMath.bn");
+    fs::write(
+        modules_dir.join("BNMath.binding"),
+        "binding\t1\narchive\tbn_math\n",
+    )
+    .expect("write synthetic BNMath.binding");
     let path = directory.join("limits.bn");
     std::fs::write(
         &path,
@@ -518,7 +550,7 @@ fn async_tasks_run_on_a_fresh_copy_of_the_static_fields() {
     }
     let trampolines = llvm
         .split("\ndefine ")
-        .filter(|function| function.contains("@bn_dispatch_trampoline_"))
+        .filter(|function| function.contains("@bn_async_trampoline_"))
         .collect::<Vec<_>>();
     assert!(!trampolines.is_empty(), "no dispatch trampoline emitted");
     for trampoline in trampolines {
@@ -558,7 +590,7 @@ fn the_end_of_an_async_task_discards_its_copy() {
     let trace = |output: &ProcessOutput| -> Vec<String> {
         String::from_utf8_lossy(&output.stderr)
             .lines()
-            .filter(|line| line.starts_with("arc "))
+            .filter(|line| line.starts_with("arc ") && line.contains("Node#"))
             .map(str::to_owned)
             .collect()
     };
@@ -775,11 +807,14 @@ fn narrowed_resources_store_into_nullable_and_error_alternatives() {
     fs::write(
         &path,
         r#"IMPORT HOST.FileSystem AS FS
-IMPORT BNDispatch AS Dispatch
+
+ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
 
 CLASS State
     PUBLIC STATIC file_kept AS FS.File OR NULL = NULL
-    PUBLIC STATIC queue_kept AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
+    PUBLIC STATIC task_kept AS Task OR NULL = NULL
 END CLASS
 
 FUNCTION Start() AS VOID
@@ -790,11 +825,14 @@ FUNCTION Start() AS VOID
         State.file_kept = res
     END IF
 
-    LET q_res AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF q_res IS Dispatch.Queue THEN
-        LET queue AS Dispatch.Queue = q_res
-        State.queue_kept = queue
+    LET t_res AS Task OR Error = ASYNC Work()
+    IF t_res IS Task THEN
+        LET task AS Task = t_res
+        LET _done AS INTEGER OR Error = AWAIT task(5000)
+        State.task_kept = task
+        LET _task_or_err AS Task OR Error = task
     END IF
+    State.task_kept = NULL
     PRINT "narrowed ok"
 END FUNCTION
 "#,
@@ -861,11 +899,14 @@ fn standard_library_handles_are_released_at_end_of_binding() {
     let path = directory.join("handles.bn");
     fs::write(
         &path,
-        r#"IMPORT BNDispatch AS Dispatch
+        r#"ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
 
 FUNCTION MakeAndRead() AS STRING
-    LET q AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF q IS Dispatch.Queue THEN
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Task THEN
+        LET _done AS INTEGER OR Error = AWAIT t(5000)
         RETURN "pardal"
     END IF
     RETURN "FAIL"

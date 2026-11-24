@@ -63,7 +63,7 @@ pub fn take_error_report() -> (i32, String, String, String) {
 }
 
 /// Sets the recorded report for the next `bn_rt_error_take` from C ABI. The
-/// callers are libraries (`BNWeb`), which pass plain NUL-terminated strings,
+/// callers are external libraries, which pass plain NUL-terminated strings,
 /// not STRING payloads: they are read as C strings. Reading them through
 /// `text` would take the bytes before each pointer for a STRING header.
 #[allow(unsafe_code)]
@@ -183,7 +183,7 @@ pub extern "C" fn bn_rt_error_code(error: *const c_char) -> i64 {
     record.code
 }
 
-fn is_record(pointer: *const c_char) -> bool {
+pub(crate) fn is_record(pointer: *const c_char) -> bool {
     records()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -283,12 +283,11 @@ mod tests {
         );
     }
 
-    /// A library reports its failure with plain NUL-terminated strings (the
-    /// `BNWeb` ABI builds them with `format!`), not STRING payloads: the
-    /// record keeps their text.
+    /// A library reports its failure with plain NUL-terminated strings, not
+    /// STRING payloads: the record keeps their text.
     #[test]
     fn a_report_of_plain_c_strings_keeps_its_texts() {
-        let operation = std::ffi::CString::new("BNWeb.Client.Request").expect("text");
+        let operation = std::ffi::CString::new("SampleLib.Client.Request").expect("text");
         let message =
             std::ffi::CString::new("destination is outside the egress policy").expect("text");
         let cause = std::ffi::CString::new("a private address").expect("text");
@@ -299,7 +298,10 @@ mod tests {
             text(bn_rt_error_field(record, 0)),
             "destination is outside the egress policy"
         );
-        assert_eq!(text(bn_rt_error_field(record, 1)), "BNWeb.Client.Request");
+        assert_eq!(
+            text(bn_rt_error_field(record, 1)),
+            "SampleLib.Client.Request"
+        );
         assert_eq!(text(bn_rt_error_field(record, 2)), "a private address");
     }
 

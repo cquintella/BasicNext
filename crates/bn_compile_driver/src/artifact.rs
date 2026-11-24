@@ -46,7 +46,7 @@ pub(crate) fn native_program_link_args() -> &'static [&'static str] {
 
 /// Link-time removal of runtime code the program never reaches (a program
 /// links only what it uses, so the runtime archive can
-/// hold `BNWeb` without growing other programs). The MSVC linker already
+/// hold unused helpers without growing other programs). The MSVC linker already
 /// applies `/OPT:REF` by default.
 pub(crate) fn dead_code_link_args_for_os(target_os: &str) -> &'static [&'static str] {
     if target_os == "macos" {

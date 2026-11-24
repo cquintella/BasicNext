@@ -517,10 +517,7 @@ fn validate_instruction_types(
                 && let Some(queue_type) = value_types.get(queue)
                 && !contains_named_type(queue_type, "Queue")
             {
-                return Err(invalid_ir(
-                    "dispatch submission requires a BNDispatch.Queue",
-                    span,
-                ));
+                return Err(invalid_ir("dispatch submission requires a Queue", span));
             }
             if let Some(task_type) = value_types.get(task)
                 && !matches!(task_type, Type::Function { .. } | Type::Unknown)
@@ -538,7 +535,7 @@ fn validate_instruction_types(
                 && !is_dispatch_wait_handle(ticket_type)
             {
                 return Err(invalid_ir(
-                    "dispatch wait requires a BNDispatch synchronization handle",
+                    "dispatch wait requires a synchronization handle",
                     span,
                 ));
             }

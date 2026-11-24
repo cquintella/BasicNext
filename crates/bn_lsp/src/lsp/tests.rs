@@ -268,11 +268,15 @@ fn completion_lists_local_functions() {
 }
 
 #[test]
-fn completion_lists_bnmath_exports_on_alias() {
-    // The stdlib is found by walking the document's ancestors for
-    // `modules/bn`; place the document inside the workspace.
-    let uri = super::file_uri::path_to_file_uri(&std::path::Path::new(WORKSPACE).join("test.bn"));
-    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\nMath.AB\nEND FUNCTION\n";
+fn completion_lists_library_exports_on_alias() {
+    let fixture = Fixture::new("completion-alias");
+    let _module = fixture.write(
+        "modules/bn/TestMath.bn",
+        "EXPORT FUNCTION ABS(value AS FLOAT) AS FLOAT\nRETURN value\nEND FUNCTION\n",
+    );
+    let source = "IMPORT TestMath AS Math\nFUNCTION Start() AS VOID\nMath.AB\nEND FUNCTION\n";
+    let path = fixture.write("test.bn", source);
+    let uri = super::file_uri::path_to_file_uri(&path);
     let file = SourceFile::new(uri.clone(), source);
     let documents = HashMap::from([(uri.clone(), file)]);
     let items = completion_items(

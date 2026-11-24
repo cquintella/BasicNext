@@ -2,7 +2,7 @@
 name = "bn_host_env"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.98"
+rust-version.workspace = true
 description = "Basic Next HOST.Env core: one process-environment reader shared by the interpreter and the native runtime"
 license.workspace = true
 publish = false

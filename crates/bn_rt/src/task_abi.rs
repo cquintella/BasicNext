@@ -9,8 +9,6 @@
 //! with its own ARC core (`crate::arc_abi::run_in_fresh_core`) and returns an
 //! ARC-managed `Task` handle.
 
-#![allow(unsafe_code)]
-
 use crate::arc_abi::{bn_rt_arc_register_library, bn_rt_arc_resolve_library};
 use crate::string::{bn_rt_str_release, bn_rt_str_retain};
 use bn_abi::callback::{
@@ -40,6 +38,10 @@ const STATUS_INVALID_HANDLE: i32 = 7;
 #[derive(Clone, Copy, Debug)]
 struct SendValue(BnCallbackValue);
 
+#[allow(
+    unsafe_code,
+    reason = "BnCallbackValue carries scalar bits or atomic-refcounted BN string pointers across worker and caller threads"
+)]
 // SAFETY: `BnCallbackValue` holds scalar values, handles, or retained BN string pointers
 // whose refcounts are atomic in `bn_rt::string`.
 unsafe impl Send for SendValue {}
@@ -47,7 +49,12 @@ unsafe impl Send for SendValue {}
 #[derive(Clone, Copy, Debug)]
 struct SendError(BnCallbackError);
 
-// SAFETY: `BnCallbackError.message` is an immutable NUL-terminated BN string buffer.
+#[allow(
+    unsafe_code,
+    reason = "BnCallbackError.message is null, a process-lifetime ErrorRecord pointer, or an atomic-refcounted BN string buffer"
+)]
+// SAFETY: `BnCallbackError.message` is either null, a process-lifetime `ErrorRecord` pointer
+// (`bn_rt::error_abi`), or an immutable atomic-refcounted BN string buffer.
 unsafe impl Send for SendError {}
 
 struct ContextGuard {
@@ -55,6 +62,10 @@ struct ContextGuard {
     drop_fn: BnCallbackDropFn,
 }
 
+#[allow(
+    unsafe_code,
+    reason = "exclusive ownership of callback context and its drop hook transfers to the worker thread"
+)]
 // SAFETY: ownership of `context` and its `drop_fn` transfers to the worker thread.
 unsafe impl Send for ContextGuard {}
 
@@ -71,6 +82,26 @@ struct TaskOutcome {
     done: bool,
     result: SendValue,
     error: SendError,
+}
+
+impl Drop for TaskOutcome {
+    #[allow(
+        unsafe_code,
+        reason = "releases owned BN string result and non-ErrorRecord error message when CoreTask is destroyed"
+    )]
+    fn drop(&mut self) {
+        if self.result.0.kind == BnCallbackValueKind::String {
+            // SAFETY: when kind is String, `payload.bytes.data` is the task's owned BN string pointer.
+            let ptr = unsafe { self.result.0.payload.bytes.data.cast::<c_char>().cast_mut() };
+            if !ptr.is_null() {
+                bn_rt_str_release(ptr);
+            }
+        }
+        let msg = self.error.0.message;
+        if !msg.is_null() && !crate::error_abi::is_record(msg) {
+            bn_rt_str_release(msg);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -92,7 +123,7 @@ impl CoreTaskPool {
             let _ = std::thread::Builder::new()
                 .name(format!("bn-core-task-{index}"))
                 .spawn(move || {
-                    loop {
+                    for _ in 0..usize::MAX {
                         let job = {
                             let (lock, condvar) = &*worker_queue;
                             let mut guard = lock
@@ -133,8 +164,11 @@ fn core_pool() -> &'static CoreTaskPool {
     POOL.get_or_init(CoreTaskPool::new)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_core_task_destroy(payload: *mut c_void) {
+#[allow(
+    unsafe_code,
+    reason = "ARC destructor reclaiming a heap-allocated CoreTask payload"
+)]
+extern "C" fn bn_rt_core_task_destroy(payload: *mut c_void) {
     if payload.is_null() {
         return;
     }
@@ -150,6 +184,10 @@ impl Drop for ArgsGuard {
     }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "retains BN string arguments stored in BnCallbackValue union payloads"
+)]
 fn retain_string_args(args: &[SendValue]) {
     for arg in args {
         if arg.0.kind == BnCallbackValueKind::String {
@@ -162,6 +200,10 @@ fn retain_string_args(args: &[SendValue]) {
     }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "releases BN string arguments retained by retain_string_args"
+)]
 fn release_string_args(args: &[SendValue]) {
     for arg in args {
         if arg.0.kind == BnCallbackValueKind::String {
@@ -179,10 +221,15 @@ fn record_error(ctx: *const bn_ctx, code: i32, operation: &str, message: &str) -
     code
 }
 
+#[allow(
+    unsafe_code,
+    reason = "registers a CoreTask payload in the active bn_ctx host ARC table or thread-local ARC core"
+)]
 fn register_task_handle(ctx: *const bn_ctx, boxed: *mut c_void) -> u64 {
     if !ctx.is_null() {
         // SAFETY: `ctx` is non-null and provided by the caller (`LibraryCall` or `bn_abi_program_context`).
-        let (host, host_context) = unsafe { ((*ctx).host, (*ctx).host_context) };
+        let ctx_ref = unsafe { &*ctx };
+        let (host, host_context) = (ctx_ref.host, ctx_ref.host_context);
         if !host.is_null() {
             // SAFETY: `host` is valid for the duration of the call.
             let arc_register = unsafe { (*host).arc_register };
@@ -201,10 +248,15 @@ fn register_task_handle(ctx: *const bn_ctx, boxed: *mut c_void) -> u64 {
     )
 }
 
+#[allow(
+    unsafe_code,
+    reason = "resolves a CoreTask handle through the active bn_ctx host ARC table or thread-local ARC core"
+)]
 fn resolve_task_handle(ctx: *const bn_ctx, task_handle: u64) -> *mut c_void {
     if !ctx.is_null() {
         // SAFETY: `ctx` is non-null and provided by the caller.
-        let (host, host_context) = unsafe { ((*ctx).host, (*ctx).host_context) };
+        let ctx_ref = unsafe { &*ctx };
+        let (host, host_context) = (ctx_ref.host, ctx_ref.host_context);
         if !host.is_null() {
             // SAFETY: `host` is valid for the duration of the call.
             let arc_resolve = unsafe { (*host).arc_resolve };
@@ -216,6 +268,10 @@ fn resolve_task_handle(ctx: *const bn_ctx, task_handle: u64) -> *mut c_void {
 
 /// Submits a core `ASYNC Fn(args)` task to the bounded core worker pool and
 /// writes the new ARC-managed `Task` handle to `out_task`.
+#[allow(
+    unsafe_code,
+    reason = "bn_rt C ABI export for core ASYNC task submission"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_core_async_submit(
     ctx: *const bn_ctx,
@@ -332,6 +388,10 @@ pub extern "C" fn bn_rt_core_async_submit(
 
 /// Awaits a core `Task` handle up to `timeout_ms` (`1..=60000`) and writes the
 /// scalar `BnCallbackValue` result or `BnCallbackError`.
+#[allow(
+    unsafe_code,
+    reason = "bn_rt C ABI export for core AWAIT task synchronization"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_core_async_await(
     ctx: *const bn_ctx,
@@ -411,15 +471,14 @@ pub extern "C" fn bn_rt_core_async_await(
         unsafe { *out_error = error };
     }
     if error.code != 0 {
-        let msg = if error.message.is_null() {
+        let (record_code, message) =
+            crate::error_abi::code_and_message(error.message, i64::from(error.code));
+        let msg = if message.is_empty() {
             bn_catalog::text("frontend", "msg.core_task_failed").to_string()
         } else {
-            // SAFETY: `error.message` is a NUL-terminated BN error string.
-            unsafe { CStr::from_ptr(error.message) }
-                .to_string_lossy()
-                .into_owned()
+            message
         };
-        let code = i32::try_from(error.code).unwrap_or(STATUS_TASK_FAILED);
+        let code = i32::try_from(record_code).unwrap_or(STATUS_TASK_FAILED);
         return record_error(ctx, code, OPERATION, &msg);
     }
     STATUS_OK

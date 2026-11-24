@@ -2,7 +2,7 @@
 name = "bn_frontend"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next source frontend and semantic analysis"
 license.workspace = true
 publish = false

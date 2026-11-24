@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The binding descriptor a standard library module ships beside its `.bn`
-//! (`BNWeb.bn` → `BNWeb.binding`). It is read here, once per loaded
+//! The binding descriptor a library module ships beside its `.bn`
+//! (`<Module>.bn` → `<Module>.binding`). It is read here, once per loaded
 //! module, so `bni` and `bnc` see the same table wherever they found the
 //! module. The file is input: it is read only when it is a regular file, and
 //! never past `MAX_BINDING_BYTES`.

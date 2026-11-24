@@ -1,15 +1,9 @@
-IMPORT BNDispatch AS Dispatch
-
 ASYNC FUNCTION Work() AS INTEGER OR Error
     RETURN ASC("")
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN queue
-    END IF
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Work()
+    LET ticket AS Task OR Error = ASYNC Work()
     IF ticket IS Error THEN
         RETURN ticket
     END IF
@@ -20,6 +14,5 @@ FUNCTION Start() AS VOID OR Error
         PRINT "VALUE", result
         STOP 1
     END IF
-    ticket.Close()
-    RETURN queue.Close(1000)
+    RELEASE ticket
 END FUNCTION

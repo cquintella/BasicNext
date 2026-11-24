@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test prerequisites: the one place that builds what tests run or link but
 # `cargo test` does not rebuild — the `bni` and `bnc` executables and the
-# static archives native builds link (`bn_rt`, `bn_stdlib`).
+# static runtime archive native builds link (`bn_rt`).
 # Every other build instruction (CI, the agent brief, `test.sh`,
 # `test-battery.sh`) calls this file instead of repeating the package list.
 #
@@ -10,7 +10,7 @@
 #   source scripts/build-test-prereqs.sh                  # define prepare_test_artifacts
 #
 # Sourced, `prepare_test_artifacts` builds them and exports their paths as
-# BN_INTERPRETER, BN_COMPILER, BN_RT_LIB and BN_STDLIB_LIB.
+# BN_INTERPRETER, BN_COMPILER and BN_RT_LIB.
 # Requires jq and git.
 #
 # Stamp: after a successful build, the stamp of the source tree the build

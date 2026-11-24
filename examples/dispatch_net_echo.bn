@@ -9,7 +9,6 @@
 // accepts both connections and writes every byte back. Messages are ASCII
 // (ASC and CHAR convert text and bytes).
 IMPORT HOST.Net AS Net
-IMPORT BNDispatch AS Dispatch
 
 // The byte of one ASCII character ('?' for anything else).
 FUNCTION ByteOf(character AS STRING) AS BYTE
@@ -90,13 +89,8 @@ FUNCTION Start() AS INTEGER
     END IF
     LET port AS INTEGER = bound.Port() AS INTEGER
 
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(2)
-    IF queue IS Error THEN
-        PRINT queue
-        RETURN 1
-    END IF
-    LET first AS Dispatch.Ticket OR Error = ASYNC queue Client(port, "hello from client 1")
-    LET second AS Dispatch.Ticket OR Error = ASYNC queue Client(port, "hello from client 2")
+    LET first AS Task OR Error = ASYNC Client(port, "hello from client 1")
+    LET second AS Task OR Error = ASYNC Client(port, "hello from client 2")
     IF first IS Error OR second IS Error THEN
         PRINT "submit failed"
         RETURN 1
@@ -123,10 +117,11 @@ FUNCTION Start() AS INTEGER
     RELEASE buffer
     LET one AS STRING OR Error = AWAIT first(10000)
     LET two AS STRING OR Error = AWAIT second(10000)
+    RELEASE first
+    RELEASE second
     PRINT "client 1 got:", one
     PRINT "client 2 got:", two
     PRINT "bytes echoed:", total
     listener.Close()
-    queue.Close(10000)
     RETURN 0
 END FUNCTION

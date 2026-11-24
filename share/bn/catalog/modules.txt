@@ -2,10 +2,9 @@
 # capabilities (bn_catalog: no message or contract name is hard-coded;
 # identifiers live in the catalog). One `key = value` per line.
 
-module.dispatch = BNDispatch
-module.math = BNMath
 type.fs_file = FS.File
 type.host_exec_result = HOST.Exec.Result
+type.host_net_address = HOST.Net.Address
 type.host_net_addresses = HOST.Net.Addresses
 capability.num_procs = HOST.NumProcs
 module.abi_c = BNAbiC
@@ -14,6 +13,9 @@ module.abi_shapes = BNAbiShapes
 binding.abi_shapes = BNAbiShapes.binding
 op.library_call = library call
 msg.unknown_struct = unknown struct
+msg.unknown_element = unknown element
+msg.malformed_address_record = malformed address record
+msg.malformed_record = malformed record
 msg.vector_element = vector element
 msg.provider_unavailable = {name} provider unavailable
 operation.fs_get_current_directory = HOST.FileSystem.GetCurrentDirectory

@@ -4,12 +4,12 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // IS of the declared pointer member. The value is NULL, so the pointer
-// test is false. The name stays `POINTER TO Dispatch.Queue` (a dot in the
+// test is false. The name stays `POINTER TO FS.File` (a dot in the
 // element must not rewrite the pointer words).
-IMPORT BNDispatch AS Dispatch
+IMPORT HOST.FileSystem AS FS
 
 FUNCTION Start() AS VOID
-    LET pointer AS POINTER TO Dispatch.Queue OR NULL = NULL
+    LET pointer AS POINTER TO FS.File OR NULL = NULL
     PRINT pointer IS NULL
-    PRINT pointer IS POINTER TO Dispatch.Queue
+    PRINT pointer IS POINTER TO FS.File
 END FUNCTION

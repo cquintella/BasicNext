@@ -581,18 +581,8 @@ pub(crate) fn analyze_function<'a>(
 /// call of it carries (the IR keeps no parameter types of its own).
 pub(crate) fn declared_parameter(module: &Module, name: &str, index: usize) -> Option<Type> {
     module
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.instructions)
-        .find_map(|instruction| match instruction {
-            Instruction::Constant {
-                value: Constant::Function(callee),
-                ty: Type::Function { parameters, .. },
-                ..
-            } if callee == name => parameters.get(index).cloned(),
-            _ => None,
-        })
+        .declared_parameters(name)
+        .and_then(|parameters| parameters.get(index).cloned())
 }
 
 /// `ty`, or `fallback` when `ty` has no native form of its own (`POINTER TO

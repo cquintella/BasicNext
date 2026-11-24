@@ -127,8 +127,7 @@ impl Analyzer {
                     dimensions: expected_dimensions,
                 },
                 Type::Pointer {
-                    element: actual,
-                    length: _,
+                    element: actual, ..
                 },
             ) if open_first_dimension(expected_dimensions, &[u64::MAX])
                 && (self.compatible(expected, actual)
@@ -361,7 +360,7 @@ fn reject_bracket_open(parts: &[String], allow_open: bool, span: Span) -> Result
                 if empty && !allow_open {
                     return Err(error(
                         DiagId::INVALID_VECTOR_TYPE,
-                        "variable-length vectors are reserved for the BNData library",
+                        "variable-length vectors are only allowed in library declarations",
                         span,
                     ));
                 }

@@ -28,10 +28,10 @@ pub trait CoreContext {
     fn memory(&self) -> &Heap<Value>;
 
     /// Mutable regions, for providers that copy results into a caller's
-    /// buffer (`BNData` `Copy*Column`).
+    /// buffer.
     fn memory_mut(&mut self) -> &mut Heap<Value>;
 
-    /// Calls a BN function by its IR name (web handlers, dispatch tasks).
+    /// Calls a BN function by its IR name (library callbacks, async tasks).
     ///
     /// # Errors
     ///
@@ -72,8 +72,7 @@ pub trait CoreContext {
     fn host(&self) -> &HostEnv;
 
     /// Allocates an ordinary object of `class` in the core heap, for
-    /// libraries whose classes are core objects with provider-side state
-    /// (`BNWeb`).
+    /// libraries whose classes are core objects with provider-side state.
     ///
     /// # Errors
     ///
@@ -96,8 +95,8 @@ pub trait CoreContext {
     /// Removes a library's provider from the registry (`None` = absent or
     /// currently executing). Paired with [`CoreContext::library_insert`]: a
     /// provider that must stay reachable while BN code it invoked runs in this
-    /// same executor (`BNWeb` `Server.Dispatch`) parks its state here first,
-    /// and a library seeding an isolated executor (`BNWeb` callbacks) edits it
+    /// same executor parks its state here first,
+    /// and a library seeding an isolated executor edits it
     /// through this pair.
     fn library_take(&mut self, library: &'static str) -> Option<Box<dyn Provider>>;
 
@@ -151,7 +150,7 @@ pub trait Provider: Send {
     }
 
     /// Serves `member` — the callee with its `#<module>.` prefix removed
-    /// (`MEAN`, `DataFrame.RowCount`) — for this provider's module.
+    /// (`BNAbiShapes.Scale`, `BNAbiShapes.Counter.Get`) — for this provider's module.
     ///
     /// # Errors
     ///
@@ -181,7 +180,7 @@ pub trait Provider: Send {
         self.call(core, member, arguments.to_vec(), span)
     }
 
-    /// `NEW <Class>()` for a class this library owns (`Json`, `DataFrame`).
+    /// `NEW <Class>()` for a class this library owns.
     /// `None` = not a provider-owned class; the core allocates an ordinary
     /// object.
     ///
@@ -299,8 +298,8 @@ pub trait Provider: Send {
 /// shared between executions.
 pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn Provider> + Send + Sync>;
 
-/// Providers registered on a `HostEnv`: one registry for `BN*` libraries,
-/// keyed by standard-module name (`"BNMath"`), and a separate one for `HOST`
+/// Providers registered on a `HostEnv`: one registry for external libraries,
+/// keyed by module name (for example `"BNAbiShapes"`), and a separate one for `HOST`
 /// capabilities, keyed by the segment after `HOST.` (`"Net"`). Absent =
 /// "provider unavailable" `Error` at call time, never a language error.
 #[derive(Clone, Default)]

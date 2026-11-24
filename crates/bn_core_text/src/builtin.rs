@@ -43,6 +43,6 @@ mod tests {
             failure_cause(asc_operation()),
             failure_cause(char_operation())
         );
-        assert_eq!(failure_cause("BNCrypto.FromHex"), "");
+        assert_eq!(failure_cause("SampleLib.FromHex"), "");
     }
 }

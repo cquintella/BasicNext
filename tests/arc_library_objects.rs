@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! ARC-LIB-1: library objects in the core ARC, end-of-program live-object
-//! reporting on both backends, and interpreter ownership fixes (Neon P0-9).
+//! Library objects in the core ARC, end-of-program live-object
+//! reporting on both backends, and interpreter ownership fixes.
 
 #![allow(
     clippy::uninlined_format_args,

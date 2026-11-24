@@ -2,7 +2,7 @@
 name = "bn_catalog_build"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next text catalog generator: turns a folder of catalog files into constants and an entry table, for the core and for each library"
 license.workspace = true
 publish = false

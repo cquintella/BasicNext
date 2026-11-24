@@ -2,7 +2,7 @@
 name = "bn_rt"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next compiled runtime (HOST providers shared with the interpreter)"
 license.workspace = true
 publish = false

@@ -26,7 +26,7 @@ use bn_ir::{Constant, Instruction, Module};
 
 use super::support::{TestDir, bnc, bni, run};
 
-const PROGRAM: &str = "IMPORT BNWeb AS Web
+const PROGRAM: &str = "IMPORT TestLib AS Web
 
 FUNCTION Start() AS VOID
     LET response AS Web.Response = NEW Web.Response()
@@ -38,7 +38,7 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ";
 
-const PLANTED: &str = "binding\t1\narchive\tbn_web\nnative\tResponse.SetStatus\tplanted_set_status\tself\ti64\tvoid|error\n";
+const PLANTED: &str = "binding\t1\narchive\ttest_lib\nnative\tResponse.SetStatus\tplanted_set_status\tself\ti64\tvoid|error\n";
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -55,16 +55,16 @@ fn program_with_library(label: &str) -> TestDir {
         }
     }
     fs::write(
-        library.join("BNWeb.bn"),
+        library.join("TestLib.bn"),
         "EXPORT CLASS Response\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Status() AS INTEGER\n        RETURN 200\n    END FUNCTION\n    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error\n        RETURN\n    END FUNCTION\nEND CLASS\n",
     )
-    .expect("write mock BNWeb.bn");
+    .expect("write mock TestLib.bn");
     fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
     directory
 }
 
 fn descriptor_path(directory: &TestDir) -> std::path::PathBuf {
-    directory.join("modules/bn/BNWeb.binding")
+    directory.join("modules/bn/TestLib.binding")
 }
 
 fn lowered(entry: &Path) -> Module {
@@ -129,7 +129,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
         .library_bindings
         .get(&library)
         .expect("the library's table is in the module");
-    assert_eq!(table.archive, "bn_web");
+    assert_eq!(table.archive, "test_lib");
 
     let Callee::Library { binding, .. } = library_callee(&module, ".Response.Status") else {
         panic!("Response.Status is a library member");
@@ -179,7 +179,7 @@ fn assert_refused_on_both_backends(directory: &TestDir, fragment: &str) {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {stderr}");
         assert!(stderr.contains("BINDING_INVALID"), "{backend}: {stderr}");
-        assert!(stderr.contains("BNWeb.binding"), "{backend}: {stderr}");
+        assert!(stderr.contains("TestLib.binding"), "{backend}: {stderr}");
         assert!(stderr.contains(fragment), "{backend}: {stderr}");
     }
     assert!(!artifact.exists(), "bnc wrote no artifact");
@@ -190,7 +190,7 @@ fn binding_carried_a_malformed_descriptor_stops_both_backends() {
     let directory = program_with_library("binding-malformed");
     fs::write(
         descriptor_path(&directory),
-        "binding\t1\narchive\tbn_web\nnative\tResponse.SetStatus\tsym\tthis\t-\tvoid\n",
+        "binding\t1\narchive\ttest_lib\nnative\tResponse.SetStatus\tsym\tthis\t-\tvoid\n",
     )
     .expect("plant a malformed descriptor");
     assert_refused_on_both_backends(&directory, "line 3");
@@ -199,7 +199,7 @@ fn binding_carried_a_malformed_descriptor_stops_both_backends() {
 #[test]
 fn binding_carried_an_oversized_descriptor_stops_both_backends() {
     let directory = program_with_library("binding-oversized");
-    let mut text = String::from("binding\t1\narchive\tbn_web\n");
+    let mut text = String::from("binding\t1\narchive\ttest_lib\n");
     while text.len() <= bn_ir::binding::MAX_BINDING_BYTES {
         text.push_str("# padding padding padding padding padding padding padding\n");
     }
@@ -233,7 +233,7 @@ fn binding_carried_an_endless_descriptor_stops_both_backends() {
 fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
     let directory = program_with_library("binding-directory");
     fs::create_dir(descriptor_path(&directory)).expect("plant a directory");
-    assert_refused_on_both_backends(&directory, "BNWeb.binding");
+    assert_refused_on_both_backends(&directory, "TestLib.binding");
 }
 
 /// A descriptor form the native emitter has no marshaling for (here an
@@ -242,7 +242,7 @@ fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
 #[test]
 fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
     let directory = program_with_library("binding-unlowered");
-    let planted = "binding\t1\narchive\tbn_web\nhandle\tResponse\tbn_rt_web_response_retain\tbn_rt_web_response_release\nnative\tResponse.CONSTRUCTOR\tbn_web_response_create\tstatic\t-\thandle\nnative\tResponse.SetStatus\tbn_web_response_set_status\tself\ti64\tendpoint|error\n";
+    let planted = "binding\t1\narchive\ttest_lib\nhandle\tResponse\tbn_rt_test_lib_response_destroy\nnative\tResponse.CONSTRUCTOR\tbn_test_lib_response_create\tstatic\t-\thandle\nnative\tResponse.SetStatus\tbn_test_lib_response_set_status\tself\ti64\tendpoint|error\n";
     fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
     let entry = directory.join("main.bn");
     let artifact = directory.join("program");
@@ -255,7 +255,7 @@ fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("TARGET_UNSUPPORTED_OP"), "{stderr}");
     assert!(
-        stderr.contains("BNWeb calls: Response.SetStatus"),
+        stderr.contains("TestLib calls: Response.SetStatus"),
         "{stderr}"
     );
     assert!(stderr.contains("main.bn:5:"), "{stderr}");

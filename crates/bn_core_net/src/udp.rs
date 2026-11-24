@@ -13,7 +13,7 @@ use super::{Endpoint, UdpPacket, UdpSocket};
 /// The largest datagram one `SendTo` or `Receive` moves (`bn_limits`).
 #[must_use]
 pub fn datagram_max() -> usize {
-    bn_limits::web_limits().datagram_max_bytes
+    bn_limits::net_limits().datagram_max_bytes
 }
 
 fn closed(operation: &'static str) -> NetError {

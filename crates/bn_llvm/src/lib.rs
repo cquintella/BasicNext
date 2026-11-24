@@ -482,11 +482,7 @@ pub(crate) fn policy_ceiling(module: &Module) -> u64 {
     if module.network_import.is_some() {
         ceiling |= POLICY_NET;
     }
-    if module
-        .library_modules
-        .values()
-        .any(|name| name == bn_catalog::text("modules", "module.dispatch"))
-    {
+    if !module.library_modules.is_empty() {
         ceiling |= POLICY_DISPATCH;
     }
     ceiling

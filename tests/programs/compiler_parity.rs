@@ -321,7 +321,7 @@ fn native_runtime_traps_print_the_interpreter_diagnostic() {
         .collect::<Vec<_>>();
     paths.sort();
     assert!(
-        paths.len() >= 19,
+        paths.len() >= 16,
         "fixtures missing from {}",
         directory.display()
     );

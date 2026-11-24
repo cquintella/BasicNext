@@ -111,7 +111,7 @@ pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
             {
                 return true;
             }
-            if name == "FS.File" {
+            if name == "FS.File" || name == "Task" {
                 return true;
             }
             if let Some(rest) = name.strip_prefix(HOST_PREFIX) {

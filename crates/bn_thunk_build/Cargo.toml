@@ -2,7 +2,7 @@
 name = "bn_thunk_build"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next thunk generator: turns a library's binding descriptor and module source into the interpreter's thunks, for every library"
 license.workspace = true
 publish = false

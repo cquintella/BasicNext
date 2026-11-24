@@ -6,14 +6,9 @@
 // Imports used only in type positions are used: no UNUSED_IMPORT warning.
 IMPORT HOST.FileSystem AS FS
 IMPORT HOST.Net AS Net
-IMPORT BNDispatch AS Dispatch
 
 FUNCTION Describe(address AS Net.Address) AS STRING
     RETURN "address"
-END FUNCTION
-
-FUNCTION Keep(q AS Dispatch.Queue) AS Dispatch.Queue
-    RETURN q
 END FUNCTION
 
 FUNCTION Start() AS VOID

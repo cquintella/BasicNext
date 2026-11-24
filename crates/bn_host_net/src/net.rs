@@ -1,5 +1,5 @@
 //! Interpreter-side `HOST.Net` primitives: all of them are the shared core,
-//! `bn_rt::net`, re-exported for the provider and `BNWeb`.
+//! `bn_rt::net`, re-exported for the provider and native callers.
 
 pub use bn_rt::net::{
     Address, Cidr, Endpoint, NeighborError, PingError, PingReply, ReverseError, TcpListener,

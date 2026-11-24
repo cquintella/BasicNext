@@ -201,12 +201,7 @@ fn discover_standard_root(root_directory: &Path, bn_home: Option<OsString>) -> M
     let ancestor_stdlib = |start: &Path| {
         start
             .ancestors()
-            .flat_map(|directory| {
-                [
-                    directory.join("modules/bn"),
-                    directory.join("bnstandardlibs/modules/bn"),
-                ]
-            })
+            .map(|directory| directory.join("modules/bn"))
             .find(|directory| contains_bn_modules(directory))
             .or_else(|| {
                 start

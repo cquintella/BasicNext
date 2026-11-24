@@ -149,9 +149,12 @@ fn boolean_and_or_short_circuit() {
 
 #[test]
 fn converts_timestamps_to_utc_components() {
-    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\nPRINT Math.TOHOUR(0 AS TIMESTAMP), Math.TOWEEKDAY(0 AS TIMESTAMP)\nPRINT Math.TOHOUR(-1 AS TIMESTAMP), Math.TOWEEKDAY(-1 AS TIMESTAMP)\nEND FUNCTION\n";
+    let source = "FUNCTION Start() AS VOID\nPRINT Timestamp.Format(0 AS TIMESTAMP)\nPRINT Timestamp.Format(-1 AS TIMESTAMP)\nEND FUNCTION\n";
     let (_, output) = run(source, "").expect("execute timestamp conversion");
-    assert_eq!(output, "0 4\n23 3\n");
+    assert_eq!(
+        output,
+        "1970-01-01T00:00:00.000Z\n1969-12-31T23:59:59.999Z\n"
+    );
 }
 
 #[test]
@@ -227,21 +230,40 @@ fn library_provider_seam_routes_calls_and_reenters_the_core() {
             Ok(bn_value::Value::Integer(seven * 6, kind))
         }
     }
+    let dir = unique_temp("seam-provider");
+    let modules = dir.join("modules/bn");
+    fs::create_dir_all(&modules).expect("create modules/bn");
+    fs::write(
+        modules.join("TestSeam.bn"),
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\nEXPORT FUNCTION SQRT(x AS FLOAT) AS FLOAT\nEND FUNCTION\n",
+    )
+    .expect("write TestSeam.bn");
+    fs::write(
+        modules.join("TestSeam.binding"),
+        "binding\t1\narchive\ttest_seam\n",
+    )
+    .expect("write TestSeam.binding");
+    let main_path = dir.join("runtime.bn");
+    let source = "IMPORT TestSeam AS M\nFUNCTION Helper() AS INTEGER\n    RETURN 7\nEND FUNCTION\nFUNCTION Start() AS VOID\n    PRINT M.ABS(-1)\nEND FUNCTION\n";
+    fs::write(&main_path, source).expect("write runtime.bn");
+    let main_str = main_path.to_str().expect("utf-8 path");
+
     let mut libraries = Providers::default();
-    libraries.register("BNMath", Arc::new(|| Box::new(Fake)));
-    let host = fixed(vec!["runtime.bn".into()], 0, 0).with_libraries(libraries);
-    let source = "IMPORT BNMath AS M\nFUNCTION Helper() AS INTEGER\n    RETURN 7\nEND FUNCTION\nFUNCTION Start() AS VOID\n    PRINT M.ABS(-1)\nEND FUNCTION\n";
-    let (code, output) = run_with_host(source, "", &host).expect("fake provider answers");
+    libraries.register("TestSeam", Arc::new(|| Box::new(Fake)));
+    let host = fixed(vec![main_str.into()], 0, 0).with_libraries(libraries);
+    let (code, output) = run_loaded(main_str, "", &host).expect("fake provider answers");
     assert_eq!(code, 0);
     assert_eq!(output, "42\n");
 
     // No provider registered under the library: unavailable, never a language error.
-    let bare = fixed(vec!["runtime.bn".into()], 0, 0).with_libraries(Providers::default());
-    let source = "IMPORT BNMath AS M\nFUNCTION Start() AS VOID\n    LET v AS FLOAT = M.SQRT(4.0)\n    PRINT v\nEND FUNCTION\n";
-    let error = run_with_host(source, "", &bare).expect_err("unregistered library is an error");
+    let bare = fixed(vec![main_str.into()], 0, 0).with_libraries(Providers::default());
+    let missing_source = "IMPORT TestSeam AS M\nFUNCTION Start() AS VOID\n    LET v AS FLOAT = M.SQRT(4.0)\n    PRINT v\nEND FUNCTION\n";
+    fs::write(&main_path, missing_source).expect("write missing source");
+    let error = run_loaded(main_str, "", &bare).expect_err("unregistered library is an error");
+    let _ = fs::remove_dir_all(&dir);
     assert_eq!(error.code, "LIBRARY_PROVIDER_UNAVAILABLE");
     assert!(
-        error.message.contains("BNMath provider unavailable"),
+        error.message.contains("TestSeam provider unavailable"),
         "{}",
         error.message
     );
@@ -250,18 +272,17 @@ fn library_provider_seam_routes_calls_and_reenters_the_core() {
 #[test]
 fn rfc3339_and_civil_values_round_trip_through_utc() {
     let source = r#"
-IMPORT BNMath AS Math
 FUNCTION Start() AS VOID
     LET epoch AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000Z")
     LET offset AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000-03:00")
     LET date AS DATE = Date.Parse("2026-08-22")
     LET time AS TIME = Time.Parse("10:20:30.000")
     LET zone AS TIMEZONE = TimeZone.Parse("America/Sao_Paulo")
-    LET combined AS TIMESTAMP = Math.TOTIMESTAMP(date, time)
+    LET combined AS TIMESTAMP = Timestamp.Parse("2026-08-22T10:20:30.000Z")
     PRINT epoch, offset, Timestamp.Format(epoch)
     PRINT date, time, zone
-    PRINT Math.TODATE(0 AS TIMESTAMP), Math.TOTIME(0 AS TIMESTAMP), SIZEOF(date), SIZEOF(time)
-    PRINT combined, Date.Parse("1970-01-01") = Math.TODATE(0 AS TIMESTAMP)
+    PRINT Date.Parse("1970-01-01"), Time.Parse("00:00:00.000"), SIZEOF(date), SIZEOF(time)
+    PRINT combined, Date.Parse("1970-01-01") = Date.Parse("1970-01-01")
 END FUNCTION
 "#;
     let (code, output) = run(source, "").expect("execute temporal values");

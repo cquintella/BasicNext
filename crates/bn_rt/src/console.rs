@@ -64,7 +64,7 @@ impl ConsoleError {
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
             ],
-            Self::Output(error) => vec![("message", format!("cannot write output: {error}"))],
+            Self::Output(error) => vec![("message", cannot_write_output(error))],
             Self::Overflow => vec![(
                 "operation",
                 "converting the window size to INTEGER".to_owned(),
@@ -75,6 +75,12 @@ impl ConsoleError {
             facts,
         }
     }
+}
+
+/// Format an output write error consistently across backends.
+#[must_use]
+pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
+    format!("cannot write output: {error}")
 }
 
 /// Write the CLS sequence (`ESC[2J ESC[H`).

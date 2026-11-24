@@ -41,8 +41,8 @@ impl<'a> Executor<'a, '_> {
         callees.method(self.module, runtime_class, method)
     }
 
-    /// Splits a library type into (library name, class): `#3.Json` →
-    /// (`"BNJson"`, `"Json"`) when the IR says module 3 provides `BNJson`.
+    /// Splits a library type into (library name, class): `#3.Box` →
+    /// (`"Lib"`, `"Box"`) when the IR says module 3 provides `Lib`.
     pub(crate) fn library_type<'n>(&self, name: &'n str) -> Option<(&'a str, &'n str)> {
         let rest = name.strip_prefix(bn_ir::names::MODULE_PREFIX)?;
         let (module, member) = rest.split_once('.')?;

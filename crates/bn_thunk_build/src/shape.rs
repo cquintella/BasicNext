@@ -345,9 +345,9 @@ mod tests {
     use super::*;
 
     const SOURCE: &str = "\
-IMPORT BNData AS Data\n\
+IMPORT OtherLib AS Other\n\
 EXPORT CLASS Shapes\n\
-    PUBLIC FUNCTION Frame() AS Data.DataFrame OR Error\n\
+    PUBLIC FUNCTION Frame() AS Other.Box OR Error\n\
     END FUNCTION\n\
     PUBLIC STATIC FUNCTION Sum(values AS INTEGER[], scale AS FLOAT) AS INT64 OR NA OR Error\n\
     END FUNCTION\n\
@@ -399,7 +399,7 @@ END CLASS\n";
     fn a_handle_result_names_its_class_and_the_library_that_owns_it() {
         let thunk = thunk_of("native\tShapes.Frame\tframe\tself\t-\thandle|error").expect("thunk");
         assert_eq!(thunk.result, Return::HandleOrError);
-        assert_eq!(thunk.declared, "BNData.DataFrame");
+        assert_eq!(thunk.declared, "OtherLib.Box");
     }
 
     #[test]

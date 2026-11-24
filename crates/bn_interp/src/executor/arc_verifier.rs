@@ -54,7 +54,7 @@ impl Executor<'_, '_> {
             }
         }
         for info in live {
-            // A library class (`BNWeb`, `BNSqlite`) is held by its provider,
+            // A library class is held by its provider,
             // which the program cannot see.
             let library_object = self.objects.get(handle_of(info.id), 0, span).is_ok()
                 && !self.module.field_layouts.contains_key(&info.class);

@@ -164,7 +164,7 @@ impl Layout {
                     if pointer.is_null() {
                         return Err(crate::runtime_error(
                             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-                            bn_catalog::text("string", "msg.string_size_fits_address_space"),
+                            bn_rt::string::string_size_fits_address_space(),
                             span,
                         ));
                     }

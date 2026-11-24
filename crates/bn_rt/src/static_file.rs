@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! One file a `BNWeb.Server` static mount serves, read under the filesystem
+//! One file a static HTTP mount serves, read under the filesystem
 //! policy. One producer for both backends: the interpreter's opener calls
 //! [`read`], the compiled server reaches it through
 //! [`bn_rt_static_file_read`], so a path gets the same answer on each.
@@ -11,8 +11,6 @@
 //! Only a regular file is served. The open never waits (a FIFO in the
 //! directory would hold a server thread until a writer appeared), and the
 //! type and size come from the opened descriptor, not from the path.
-#![allow(unsafe_code)] // C ABI export for the compiled server.
-
 use std::io::Read as _;
 use std::path::Path;
 
@@ -88,65 +86,17 @@ pub fn read(
     Ok(StaticFile { bytes, mtime_secs })
 }
 
-/// Status of [`bn_rt_static_file_read`].
-pub const STATIC_FILE_OK: u32 = 0;
-pub const STATIC_FILE_NOT_FOUND: u32 = 1;
-pub const STATIC_FILE_FORBIDDEN: u32 = 2;
-pub const STATIC_FILE_TOO_LARGE: u32 = 3;
-pub const STATIC_FILE_ERROR: u32 = 4;
-pub const STATIC_FILE_INVALID: u32 = 5;
-
-/// [`read`] for the compiled server, under the process policy. `path` is
-/// `path_len` UTF-8 bytes. On `STATIC_FILE_OK`, `*out_data` is a `malloc`
-/// block of `*out_len` bytes the caller frees with `free` (null when the
-/// file is empty) and `*out_mtime` the modification time in seconds.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_static_file_read(
-    path: *const u8,
-    path_len: usize,
-    max_bytes: u64,
-    out_data: *mut *mut u8,
-    out_len: *mut u64,
-    out_mtime: *mut u64,
-) -> u32 {
-    if path.is_null() || out_data.is_null() || out_len.is_null() || out_mtime.is_null() {
-        return STATIC_FILE_INVALID;
-    }
-    // SAFETY: the caller passes `path_len` readable bytes at `path`.
-    let bytes = unsafe { std::slice::from_raw_parts(path, path_len) };
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return STATIC_FILE_NOT_FOUND;
-    };
+/// Reads `path` under the current process filesystem policy.
+///
+/// # Errors
+///
+/// [`StaticReadError`]: the reason the file is not served, or
+/// [`StaticReadError::Forbidden`] when the policy denies filesystem access.
+pub fn read_under_policy(path: &Path, max_bytes: usize) -> Result<StaticFile, StaticReadError> {
     if !super::policy::allows(super::policy::POLICY_FILESYSTEM) {
-        return STATIC_FILE_FORBIDDEN;
+        return Err(StaticReadError::Forbidden);
     }
-    let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-    let file = match super::policy::with_fs(|policy| read(policy, Path::new(text), max_bytes)) {
-        Ok(file) => file,
-        Err(StaticReadError::NotFound) => return STATIC_FILE_NOT_FOUND,
-        Err(StaticReadError::Forbidden) => return STATIC_FILE_FORBIDDEN,
-        Err(StaticReadError::TooLarge) => return STATIC_FILE_TOO_LARGE,
-        Err(StaticReadError::Io(_)) => return STATIC_FILE_ERROR,
-    };
-    let data = if file.bytes.is_empty() {
-        std::ptr::null_mut()
-    } else {
-        // SAFETY: a fresh allocation of the file's length; null is checked.
-        let block = unsafe { libc::malloc(file.bytes.len()) }.cast::<u8>();
-        if block.is_null() {
-            return STATIC_FILE_ERROR;
-        }
-        // SAFETY: `block` holds `file.bytes.len()` bytes and does not overlap.
-        unsafe { std::ptr::copy_nonoverlapping(file.bytes.as_ptr(), block, file.bytes.len()) };
-        block
-    };
-    // SAFETY: the three out pointers were checked non-null; the caller owns them.
-    unsafe { out_data.write(data) };
-    // SAFETY: as above.
-    unsafe { out_len.write(u64::try_from(file.bytes.len()).unwrap_or(u64::MAX)) };
-    // SAFETY: as above.
-    unsafe { out_mtime.write(file.mtime_secs) };
-    STATIC_FILE_OK
+    super::policy::with_fs(|policy| read(policy, path, max_bytes))
 }
 
 #[cfg(test)]
@@ -183,10 +133,11 @@ mod tests {
             std::fs::create_dir_all(inside.join("folder")).expect("folder");
             #[cfg(unix)]
             {
-                let fifo = std::ffi::CString::new(inside.join("pipe").to_str().expect("fifo path"))
-                    .expect("fifo name");
-                // SAFETY: `fifo` is a NUL-terminated path for this call.
-                assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo");
+                let status = std::process::Command::new("mkfifo")
+                    .arg(inside.join("pipe"))
+                    .status()
+                    .expect("mkfifo command");
+                assert!(status.success(), "mkfifo");
             }
             Self {
                 base,

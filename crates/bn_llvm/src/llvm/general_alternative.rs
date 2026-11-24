@@ -65,12 +65,7 @@ pub(crate) fn pointer_member(member: &Type) -> bool {
 }
 
 fn is_known_handle_name(name: &str) -> bool {
-    bn_ir::names::is_bncrypto_counted_handle(name)
-        || bn_ir::names::is_bncompress_counted_handle(name)
-        || bn_ir::names::is_counted_host_handle(name)
-        || name == bn_ir::names::BNJSON_COUNTED_CLASS
-        || name == bn_ir::names::BNDATA_COUNTED_CLASS
-        || name == bn_ir::names::BNSQLITE_COUNTED_CLASS
+    bn_ir::names::is_counted_host_handle(name) || name == "Task"
 }
 
 fn stage_one_member(member: &Type) -> bool {

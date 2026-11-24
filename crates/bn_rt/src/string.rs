@@ -170,6 +170,12 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
     }
 }
 
+/// Catalog entry `string` / `msg.string_size_fits_address_space`.
+#[must_use]
+pub fn string_size_fits_address_space() -> &'static str {
+    bn_catalog::text("string", "msg.string_size_fits_address_space")
+}
+
 /// Allocates one heap STRING: header, a copy of `bytes`, and a trailing NUL.
 /// The returned pointer is the payload. Its count starts at 1.
 #[allow(unsafe_code)]
@@ -179,12 +185,7 @@ pub fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
     let total_alloc = HEADER_SIZE
         .checked_add(len)
         .and_then(|size| size.checked_add(1))
-        .unwrap_or_else(|| {
-            panic!(
-                "{}",
-                bn_catalog::text("string", "msg.string_size_fits_address_space",)
-            )
-        });
+        .unwrap_or_else(|| panic!("{}", string_size_fits_address_space(),));
 
     // SAFETY: the size is header + payload + NUL, and malloc returns that many
     // bytes or null.

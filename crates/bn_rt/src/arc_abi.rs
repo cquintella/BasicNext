@@ -27,6 +27,8 @@ use crate::trap_abi::{RuntimeFailure, record_failure};
 
 struct ThreadCore(RefCell<ArcCore>);
 
+const INVALID_IR_CODE: &str = "INVALID_IR";
+
 impl Drop for ThreadCore {
     #[allow(
         unsafe_code,
@@ -37,7 +39,7 @@ impl Drop for ThreadCore {
         if !live.is_empty() {
             for info in &live {
                 record_failure(RuntimeFailure {
-                    code: "INVALID_IR",
+                    code: INVALID_IR_CODE,
                     facts: vec![(
                         "detail",
                         format!("{}{} strong={}", info.class, info.id, info.strong),
@@ -88,7 +90,7 @@ fn site(line: u32, column: u32) -> Site {
 /// A broken ARC invariant is a toolchain defect: the calling site reports it.
 fn invariant(error: ArcError) {
     record_failure(RuntimeFailure {
-        code: "INVALID_IR",
+        code: INVALID_IR_CODE,
         facts: vec![("detail", error.to_string())],
     });
 }

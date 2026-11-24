@@ -39,7 +39,7 @@ fn call_types_compatible_inner(module: Option<&Module>, actual: &Type, expected:
 
     // Standard-library reduction calls use a scalar declaration type for
     // the overloaded one-vector form. Semantic analysis has already
-    // restricted that form to the catalogued BNMath functions; the IR
+    // restricted that form to the catalogued reduction functions; the IR
     // handoff preserves the numeric element/result contract here.
     if matches!(
         actual,

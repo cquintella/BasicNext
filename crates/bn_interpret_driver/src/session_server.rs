@@ -482,16 +482,15 @@ fn handle_complete(
         if let Ok(entries) = std::fs::read_dir(&root.path) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) == Some("bn") {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        if stem.starts_with(prefix) {
-                            candidates.push(json!({
-                                "name": stem,
-                                "kind": "module",
-                                "signature": stem,
-                            }));
-                        }
-                    }
+                if path.extension().and_then(|e| e.to_str()) == Some("bn")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    && stem.starts_with(prefix)
+                {
+                    candidates.push(json!({
+                        "name": stem,
+                        "kind": "module",
+                        "signature": stem,
+                    }));
                 }
             }
         }

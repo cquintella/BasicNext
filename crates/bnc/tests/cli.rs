@@ -109,8 +109,7 @@ fn compiled_sandbox_enforces_read_write_roots_and_symlink_escape() {
     let fixture = base.join("sandbox.bn");
     fs::write(
         &fixture,
-        "IMPORT BNData AS Data\n\
-IMPORT HOST.FileSystem AS FS\n\
+        "IMPORT HOST.FileSystem AS FS\n\
 FUNCTION Start() AS VOID\n\
     LET mode AS STRING = HOST.Args[1]\n\
     LET path AS STRING = HOST.Args[2]\n\
@@ -128,12 +127,12 @@ FUNCTION Start() AS VOID\n\
         IF file IS Error THEN\n\
             PRINT \"open-error\", file.Cause\n\
         ELSE\n\
-            LET frame AS Data.DataFrame = NEW Data.DataFrame()\n\
-            LET names AS STRING[1] = [\"sandbox\"]\n\
-            frame.AddStringColumn(\"value\", names)\n\
-            LET result AS VOID OR Error = Data.WriteCSV(file, frame, TRUE, \",\")\n\
-            PRINT \"write-ok\"\n\
-            RELEASE frame\n\
+            LET written AS VOID OR Error = file.Write(\"sandbox\")\n\
+            IF written IS Error THEN\n\
+                PRINT \"open-error\", written.Cause\n\
+            ELSE\n\
+                PRINT \"write-ok\"\n\
+            END IF\n\
             file.Close()\n\
             RELEASE file\n\
         END IF\n\

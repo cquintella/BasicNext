@@ -732,46 +732,16 @@ pub(crate) fn lower_standard_module_data(
                     *span,
                     method_names,
                 )?);
-                for statement in statements {
-                    let Statement::MemberFunction {
-                        name: method,
-                        is_static,
-                        parameters,
-                        signature,
-                        body: Some(body),
-                        span,
-                        ..
-                    } = statement
-                    else {
-                        continue;
-                    };
-                    if binding.member(&format!("{name}.{method}"))
-                        != Some(&bn_ir::binding::MemberBinding::Body)
-                    {
-                        continue;
-                    }
-                    functions.push(lower_callable(
-                        model,
-                        module_id,
-                        &format!("{prefix}{name}.{method}"),
-                        match method.as_str() {
-                            "CONSTRUCTOR" => FunctionKind::Constructor,
-                            "DESTRUCTOR" => FunctionKind::Destructor,
-                            _ => FunctionKind::User,
-                        },
-                        Some(format!("{prefix}{name}")),
-                        false,
-                        signature.as_ref(),
-                        parameters,
-                        &body.statements,
-                        *span,
-                        (!*is_static).then_some(body.span),
-                        None,
-                        None,
-                        method_names.clone(),
-                        prefix,
-                    )?);
-                }
+                lower_standard_class_methods(
+                    &mut functions,
+                    model,
+                    module_id,
+                    prefix,
+                    name,
+                    statements,
+                    method_names,
+                    binding,
+                )?;
             }
             DeclarationKind::Struct => functions.push(lower_struct_default(
                 model,
@@ -809,4 +779,57 @@ pub(crate) fn lower_standard_module_data(
         }
     }
     Ok(functions)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_standard_class_methods(
+    functions: &mut Vec<Function>,
+    model: &SemanticModel,
+    module_id: FrontendModuleId,
+    prefix: &str,
+    name: &str,
+    statements: &[Statement],
+    method_names: &HashSet<String>,
+    binding: &bn_ir::binding::BindingTable,
+) -> Result<(), Diagnostic> {
+    for statement in statements {
+        let Statement::MemberFunction {
+            name: method,
+            is_static,
+            parameters,
+            signature,
+            body: Some(body),
+            span,
+            ..
+        } = statement
+        else {
+            continue;
+        };
+        if binding.member(&format!("{name}.{method}")) != Some(&bn_ir::binding::MemberBinding::Body)
+        {
+            continue;
+        }
+        functions.push(lower_callable(
+            model,
+            module_id,
+            &format!("{prefix}{name}.{method}"),
+            match method.as_str() {
+                "CONSTRUCTOR" => FunctionKind::Constructor,
+                "DESTRUCTOR" => FunctionKind::Destructor,
+                _ => FunctionKind::User,
+            },
+            Some(format!("{prefix}{name}")),
+            false,
+            signature.as_ref(),
+            parameters,
+            &body.statements,
+            *span,
+            (!*is_static).then_some(body.span),
+            None,
+            None,
+            method_names.clone(),
+            prefix,
+        )?);
+    }
+    Ok(())
 }

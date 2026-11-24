@@ -351,8 +351,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
                 dimensions: expected_dimensions,
             },
             Type::Pointer {
-                element: actual,
-                length: _,
+                element: actual, ..
             },
         ) if open_first_dimension(expected_dimensions, &[u64::MAX])
             && (compatible(expected, actual) || (is_float(expected) && is_numeric(actual))) =>
@@ -476,10 +475,8 @@ pub(crate) fn is_core_task_type(ty: &Type) -> bool {
     }
 }
 
-/// Whether `ty` is the `BNDispatch` class `class` (`Ticket`, `Queue`): a
-/// class of that name exported by a standard module. Only `BNDispatch`
-/// exports `Ticket` or `Queue` today; a standard module that adds a class of
-/// that name would need the module's identity here. Only `AWAIT` on a
+/// Whether `ty` is the standard dispatch class `class` (`Ticket`, `Queue`): a
+/// class of that name exported by a standard module. Only `AWAIT` on a
 /// ticket and `ASYNC` on a queue get the dispatch rules; any other `Wait` or
 /// `Async` is an ordinary method.
 #[must_use]
@@ -497,11 +494,11 @@ pub(crate) fn is_dispatch_class(
     }
 }
 
-/// The six `BNDispatch` handle classes: `Queue`, `Ticket`, `Group`, `Barrier`, `Semaphore`, `Mutex`.
+/// The six dispatch handle classes: `Queue`, `Ticket`, `Group`, `Barrier`, `Semaphore`, `Mutex`.
 /// A class imported from a standard module is matched by its module; a bare name
 /// (`Type::Named`) names a class of the module being analyzed, so it is a
-/// dispatch class only when that module is itself a standard module (`BNDispatch`
-/// declaring its own classes). A user class called `Queue` is a user class.
+/// dispatch class only when that module is itself a standard module
+/// declaring its own classes. A user class called `Queue` is a user class.
 #[must_use]
 pub(crate) fn is_dispatch_sync_class(
     ty: &Type,
@@ -524,7 +521,7 @@ pub(crate) fn is_dispatch_sync_class(
 
 /// Allowed argument types for an `ASYNC` task:
 /// scalar integers (`INT8` through `UINT64`), floats (`FLOAT32`, `FLOAT64`),
-/// `BOOLEAN`, `STRING`, `DATE`, `TIME`, `TIMESTAMP`, and the 6 `BNDispatch` classes.
+/// `BOOLEAN`, `STRING`, `DATE`, `TIME`, `TIMESTAMP`, and the 6 dispatch classes.
 /// Objects, vectors, structs, alternatives, and other library handles are rejected.
 #[must_use]
 pub(crate) fn is_valid_async_parameter_type(

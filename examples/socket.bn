@@ -1,7 +1,6 @@
 // Local TCP/UDP client-server validation example for HOST.Net and HOST.FileSystem.
 IMPORT HOST.Net AS Net
 IMPORT HOST.FileSystem AS FS
-IMPORT BNMath AS M
 
 STRUCT LogRecord
     service AS STRING
@@ -25,11 +24,30 @@ END FUNCTION
 
 // The port number in `text` (1 to 65535), or -1.
 FUNCTION PortNumber(text AS STRING) AS INTEGER
-    LET value AS FLOAT = M.VAL(text)
-    IF value < 1.0 OR value > 65535.0 THEN
+    LET n AS INTEGER = LEN(text)
+    IF n = 0 THEN
         RETURN -1
     END IF
-    RETURN value AS INTEGER
+    LET total AS INTEGER = 0
+    LET i AS INTEGER = 0
+    WHILE i < n
+        LET ch AS INTEGER OR Error = ASC(text[i])
+        IF ch IS Error THEN
+            RETURN -1
+        END IF
+        IF ch < 48 OR ch > 57 THEN
+            RETURN -1
+        END IF
+        total = total * 10 + (ch - 48)
+        IF total > 65535 THEN
+            RETURN -1
+        END IF
+        i = i + 1
+    END WHILE
+    IF total < 1 THEN
+        RETURN -1
+    END IF
+    RETURN total
 END FUNCTION
 
 FUNCTION LogConnection(path AS STRING, protocol AS STRING, peer AS Net.Endpoint) AS INTEGER

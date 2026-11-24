@@ -48,6 +48,8 @@ mod exec_signal_child;
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
 mod host_handle_release;
+#[path = "programs/library_path.rs"]
+mod library_path;
 #[path = "programs/loop_scope.rs"]
 mod loop_scope;
 #[path = "programs/math_expressions.rs"]

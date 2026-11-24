@@ -153,23 +153,24 @@ impl Executor<'_, '_> {
                         *span,
                     ));
                 }
-                if self.emitter.is_none() && !weak {
-                    if let Some(loaded) = symbols.get(symbol) {
-                        match loaded {
-                            Value::Integer(i, k) => {
-                                set(values, *destination, Value::Integer(*i, *k));
-                                return Ok(());
-                            }
-                            Value::Float(f, k) => {
-                                set(values, *destination, Value::Float(*f, *k));
-                                return Ok(());
-                            }
-                            Value::Boolean(b) => {
-                                set(values, *destination, Value::Boolean(*b));
-                                return Ok(());
-                            }
-                            _ => {}
+                if self.emitter.is_none()
+                    && !weak
+                    && let Some(loaded) = symbols.get(symbol)
+                {
+                    match loaded {
+                        Value::Integer(i, k) => {
+                            set(values, *destination, Value::Integer(*i, *k));
+                            return Ok(());
                         }
+                        Value::Float(f, k) => {
+                            set(values, *destination, Value::Float(*f, *k));
+                            return Ok(());
+                        }
+                        Value::Boolean(b) => {
+                            set(values, *destination, Value::Boolean(*b));
+                            return Ok(());
+                        }
+                        _ => {}
                     }
                 }
                 let loaded = symbols.get(symbol).cloned().ok_or_else(|| {
@@ -290,15 +291,19 @@ impl Executor<'_, '_> {
                     Value::Integer(r, bn_types::IntegerType::Int64),
                 ) = (left_value, right_value)
                 {
-                    if matches!(ty, Type::Integer(bn_types::IntegerType::Int64)) {
-                        let (l64, r64) = (*l as i64, *r as i64);
+                    if matches!(ty, Type::Integer(bn_types::IntegerType::Int64))
+                        && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
+                    {
                         match operator.as_str() {
                             "Plus" => {
                                 if let Some(res) = l64.checked_add(r64) {
                                     set(
                                         values,
                                         *destination,
-                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                        Value::Integer(
+                                            i128::from(res),
+                                            bn_types::IntegerType::Int64,
+                                        ),
                                     );
                                     return Ok(());
                                 }
@@ -308,7 +313,7 @@ impl Executor<'_, '_> {
                                 set(
                                     values,
                                     *destination,
-                                    Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                    Value::Integer(i128::from(res), bn_types::IntegerType::Int64),
                                 );
                                 return Ok(());
                             }
@@ -317,7 +322,10 @@ impl Executor<'_, '_> {
                                     set(
                                         values,
                                         *destination,
-                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                        Value::Integer(
+                                            i128::from(res),
+                                            bn_types::IntegerType::Int64,
+                                        ),
                                     );
                                     return Ok(());
                                 }
@@ -327,7 +335,10 @@ impl Executor<'_, '_> {
                                     set(
                                         values,
                                         *destination,
-                                        Value::Integer(res as i128, bn_types::IntegerType::Int64),
+                                        Value::Integer(
+                                            i128::from(res),
+                                            bn_types::IntegerType::Int64,
+                                        ),
                                     );
                                     return Ok(());
                                 }
@@ -463,7 +474,7 @@ impl Executor<'_, '_> {
                     };
                     self.instruction(&call, symbols, values)?;
                 } else if let Some(task_name) = task_name {
-                    let outcome = self.call_core_async(&task_name, task_args, *span)?;
+                    let outcome = self.call_core_async(&task_name, task_args, *span);
                     set(values, *destination, outcome);
                 } else {
                     return Err(crate::runtime_error(
@@ -493,7 +504,7 @@ impl Executor<'_, '_> {
                             ty,
                             *span,
                         ) {
-                            self.flush_async_outputs();
+                            self.drain_async_outputs();
                             set(values, *destination, outcome?);
                             return Ok(());
                         }
@@ -508,7 +519,7 @@ impl Executor<'_, '_> {
                     self.instruction(&call, symbols, values)?;
                 } else {
                     let outcome = self.call_core_await(&ticket_val, &timeout_val, ty, *span)?;
-                    self.flush_async_outputs();
+                    self.drain_async_outputs();
                     set(values, *destination, outcome);
                 }
             }
@@ -523,7 +534,7 @@ impl Executor<'_, '_> {
                         |error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         },
@@ -778,7 +789,7 @@ impl Executor<'_, '_> {
                         write!(self.output, " ").map_err(|error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         })?;
@@ -787,7 +798,7 @@ impl Executor<'_, '_> {
                         |error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         },
@@ -796,7 +807,7 @@ impl Executor<'_, '_> {
                 writeln!(self.output).map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;
@@ -806,7 +817,7 @@ impl Executor<'_, '_> {
                 write!(self.output, "\x1b[2J\x1b[H").map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;
@@ -816,7 +827,7 @@ impl Executor<'_, '_> {
                 write!(self.output, "\x07").map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;

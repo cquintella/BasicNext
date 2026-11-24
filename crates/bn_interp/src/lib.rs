@@ -29,6 +29,7 @@ pub mod temporal;
 mod allocation;
 mod collections;
 mod compare;
+mod diagnostics;
 mod frame_storage;
 mod helpers;
 mod library_call;
@@ -50,21 +51,22 @@ pub use session::{ArcInspection, ExecutionResult, InteractiveSession};
 // core's value/diagnostic vocabulary, not language semantics.
 pub use {
     collections::{
-        collect_indices as collect_indices_pub, dataframe_index_error as dataframe_index_error_pub,
-        unsigned_indices as unsigned_indices_pub,
+        collect_indices as collect_indices_pub, unsigned_indices as unsigned_indices_pub,
     },
     compare::equals as equals_pub,
+    diagnostics::{
+        default_span, index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
+        integer_from_i128_count, integer_from_i128_count as integer_from_i128_count_pub,
+        name_not_found, runtime_error, runtime_error as runtime_error_pub, type_mismatch,
+    },
     executor::{conversion_overflow, integer_from_count_pub, numeric_overflow},
     helpers::require_arity as require_arity_pub,
-    index_out_of_bounds as index_out_of_bounds_pub,
-    integer_from_i128_count as integer_from_i128_count_pub,
     is_not_available as is_not_available_pub,
     numeric::{
         boolean as boolean_pub, integer as integer_pub, number_as_float as number_as_float_pub,
         parse_val as parse_val_pub,
     },
     render::render as render_pub,
-    runtime_error as runtime_error_pub,
 };
 
 use allocation::{add_sizes, display_element, pointer_element_default, pointer_element_size};
@@ -572,7 +574,7 @@ pub fn execute_named_with_host(
         .ok_or_else(|| {
             runtime_error(
                 bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                format!("function '{name}' was not found"),
+                bn_catalog::fill("frontend", "msg.function_not_found", &[("name", &name)]),
                 default_span(),
             )
         })?;
@@ -608,46 +610,51 @@ pub(crate) fn execute_named_shared_with_host(
     }
 }
 
-pub(crate) fn execute_web_handler_with_host(
+pub(crate) enum CallbackArgument {
+    Value(Value),
+    LibraryHandle {
+        provider: String,
+        kind: String,
+        address: u64,
+    },
+}
+
+pub(crate) fn execute_callback_with_host(
     module: &Module,
     function: &bn_ir::Function,
-    request_address: u64,
-    response_address: u64,
+    resolved_arguments: Vec<CallbackArgument>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
     let mut executor = Executor::new(module, input, output, host, None, None, None);
-    let request_id = executor
-        .arc
-        .register_library(
-            std::borrow::Cow::Borrowed("BNWeb.Request"),
-            request_address,
-            None,
-            bn_rt::arc::Site::default(),
-        )
-        .bits();
-    let response_id = executor
-        .arc
-        .register_library(
-            std::borrow::Cow::Borrowed("BNWeb.Response"),
-            response_address,
-            None,
-            bn_rt::arc::Site::default(),
-        )
-        .bits();
-    let arguments = vec![
-        Value::LibraryHandle {
-            provider: bn_value::shared_string("BNWeb"),
-            kind: bn_value::shared_string("Request"),
-            id: request_id,
-        },
-        Value::LibraryHandle {
-            provider: bn_value::shared_string("BNWeb"),
-            kind: bn_value::shared_string("Response"),
-            id: response_id,
-        },
-    ];
+    let mut arguments = Vec::with_capacity(resolved_arguments.len());
+    for arg in resolved_arguments {
+        match arg {
+            CallbackArgument::Value(value) => arguments.push(value),
+            CallbackArgument::LibraryHandle {
+                provider,
+                kind,
+                address,
+            } => {
+                let qualified = format!("{provider}.{kind}");
+                let id = executor
+                    .arc
+                    .register_library(
+                        std::borrow::Cow::Owned(qualified),
+                        address,
+                        None,
+                        bn_rt::arc::Site::default(),
+                    )
+                    .bits();
+                arguments.push(Value::LibraryHandle {
+                    provider: shared_string(provider),
+                    kind: shared_string(kind),
+                    id,
+                });
+            }
+        }
+    }
     let outcome = executor.function(function, arguments);
     executor.drain_library_objects();
     match outcome? {
@@ -865,7 +872,7 @@ fn execute_with_host_inner<'debug>(
 
 /// Runs `f` against a fresh executor for `module` and `host`, with no input
 /// and discarded output. Libraries use it to run BN code off the main
-/// executor (`BNWeb` request callbacks).
+/// executor (library request callbacks).
 pub fn run_isolated<R>(
     module: &Module,
     host: &HostEnv,
@@ -885,146 +892,4 @@ enum Flow {
     Stop(i128),
 }
 mod executor;
-
-/// # Errors
-///
-/// Returns `NUMERIC_OVERFLOW` when the count does not fit the integer type.
-pub fn integer_from_i128_count(count: i128, span: Span) -> Result<Value, Diagnostic> {
-    if !(0..=i128::from(i32::MAX)).contains(&count) {
-        return Err(integer_overflow(span));
-    }
-    Ok(Value::Integer(count, IntegerType::Int32))
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn runtime_error(id: bn_diag::DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let message = message.into();
-    // Only identities with one free-text fact (`message`, `detail`,
-    // `operation`, …); typed identities have their own constructors
-    // (`name_not_found`, `index_out_of_bounds`, `type_mismatch`).
-    let arguments = match id.argument_schema() {
-        [only] => vec![(only.name.into(), message.into())],
-        schema => unreachable!(
-            "{} needs its typed constructor ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        arguments,
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn name_not_found(
-    name: impl Into<String>,
-    context: impl Into<String>,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::NAME_NOT_FOUND,
-        vec![
-            ("name".into(), name.into().into()),
-            ("context".into(), context.into().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("name-not-found diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn index_out_of_bounds(
-    index: impl std::fmt::Display,
-    bound: impl std::fmt::Display,
-    context: impl std::fmt::Display,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::INDEX_OUT_OF_BOUNDS,
-        vec![
-            ("index".into(), index.to_string().into()),
-            ("bound".into(), bound.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("index-out-of-bounds diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn type_mismatch(
-    expected: impl std::fmt::Display,
-    actual: impl std::fmt::Display,
-    context: impl std::fmt::Display,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::TYPE_MISMATCH,
-        vec![
-            ("expected".into(), expected.to_string().into()),
-            ("actual".into(), actual.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("type-mismatch diagnostic schema")
-}
-
-fn integer_overflow(span: Span) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::NUMERIC_OVERFLOW,
-        vec![("operation".into(), "converting a value to INTEGER".into())],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("numeric-overflow diagnostic schema")
-}
-#[must_use]
-pub fn default_span() -> Span {
-    Span {
-        start: bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        end: bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    }
-}
+use diagnostics::integer_overflow;

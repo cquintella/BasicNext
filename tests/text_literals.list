@@ -884,7 +884,7 @@ crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not an alternative of {
 crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not callable
 crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} worker argument(s)
 crates/bn_frontend/src/semantic/analyzer7.rs	prose	type '{name}' is not declared or imported
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	variable-length vectors are reserved for the BNData library
+crates/bn_frontend/src/semantic/analyzer7.rs	prose	variable-length vectors are only allowed in library declarations
 crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Clock
 crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Console
 crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Env
@@ -980,42 +980,15 @@ crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsLinkLocal
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsLoopback
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsMulticast
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsPrivate
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.Parse
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.Parse
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.ToString
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.ToString
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.ToString
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Addresses
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Addresses.Count
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Addresses.Get
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Contains
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Network
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Network
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Parse
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.Parse
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.PrefixLength
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.CIDR.PrefixLength
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Create
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Create
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Port
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Port
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Endpoint.Port
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Neighbor
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Neighbor
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Ping
@@ -1023,12 +996,6 @@ crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Ping
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.RoundTripMicroseconds
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.RoundTripMicroseconds
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.PingReply.RoundTripMicroseconds
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Resolve
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Resolve
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Reverse
@@ -1036,43 +1003,12 @@ crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Reverse
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCP
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPConnect
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPListen
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPListener.Accept
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPListener.Close
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.Close
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.Read
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.SetTimeouts
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.ShutdownRead
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.ShutdownWrite
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.TCPStream.Write
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPBind
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.CopyTo
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.CopyTo
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.CopyTo
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Size
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Size
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Size
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.WasTruncated
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.WasTruncated
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPPacket.WasTruncated
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.Close
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.Close
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.SendTo
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_host_net/src/lib.rs	prose	Address.value STRING
 crates/bn_host_net/src/lib.rs	prose	Address.value STRING
 crates/bn_host_net/src/lib.rs	prose	BYTE buffer
@@ -1102,7 +1038,6 @@ crates/bn_host_net/src/lib.rs	prose	UDPPacket.bytes vector
 crates/bn_host_net/src/lib.rs	prose	UDPPacket.source field
 crates/bn_host_net/src/lib.rs	prose	UDPPacket.truncated field
 crates/bn_host_net/src/lib.rs	prose	copy exceeds the buffer
-crates/bn_host_net/src/lib.rs	prose	datagram exceeds the buffer
 crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
 crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
 crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
@@ -1149,7 +1084,6 @@ crates/bn_host_net/src/lib.rs	prose	non-record value
 crates/bn_host_net/src/lib.rs	prose	non-vector value
 crates/bn_host_net/src/lib.rs	prose	port is outside 0..65535
 crates/bn_host_net/src/lib.rs	prose	read exceeds the buffer
-crates/bn_host_net/src/lib.rs	prose	write exceeds the buffer
 crates/bn_host_net/src/lib.rs	prose	{expected} with its canonical field count
 crates/bn_host_net/src/net_values.rs	identifier	HOST.Net
 crates/bn_host_net/src/net_values.rs	identifier	HOST.Net
@@ -1218,7 +1152,6 @@ crates/bn_interp/src/allocation.rs	prose	non-integer value
 crates/bn_interp/src/allocation.rs	prose	non-numeric type
 crates/bn_interp/src/allocation.rs	prose	numeric pointer element
 crates/bn_interp/src/allocation.rs	prose	pointer allocation
-crates/bn_interp/src/collections.rs	prose	DataFrame index out of bounds
 crates/bn_interp/src/collections.rs	prose	INTEGER vector
 crates/bn_interp/src/collections.rs	prose	index collection
 crates/bn_interp/src/collections.rs	prose	non-vector value
@@ -1349,12 +1282,6 @@ crates/bn_interp/src/executor/part2.rs	prose	binding was released
 crates/bn_interp/src/executor/part2.rs	prose	cannot flush output: {error}
 crates/bn_interp/src/executor/part2.rs	prose	cannot read input: {error}
 crates/bn_interp/src/executor/part2.rs	prose	cannot read the length of a NULL pointer
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot write output: {error}
 crates/bn_interp/src/executor/part2.rs	prose	field path store lacks resolved fields
 crates/bn_interp/src/executor/part2.rs	prose	field path store lacks resolved fields
 crates/bn_interp/src/executor/part2.rs	prose	function call
@@ -1372,17 +1299,16 @@ crates/bn_interp/src/executor/part7.rs	prose	available processor count exceeds I
 crates/bn_interp/src/executor/part7.rs	prose	available processor count is unavailable: {error}
 crates/bn_interp/src/executor/part7.rs	prose	host function '{name}' is not available
 crates/bn_interp/src/helpers.rs	prose	basic block does not exist
+crates/bn_interp/src/diagnostics.rs	prose	converting a value to INTEGER
+crates/bn_interp/src/diagnostics.rs	prose	{} needs its typed constructor ({} arguments)
 crates/bn_interp/src/helpers.rs	prose	invalid integer constant
 crates/bn_interp/src/helpers.rs	prose	value %{} is undefined
 crates/bn_interp/src/lib.rs	identifier	BN_ARC_TRACE
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start cannot declare parameters
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start must return VOID or INTEGER
 crates/bn_interp/src/lib.rs	prose	HOST.FileSystem is not provided by this host
-crates/bn_interp/src/lib.rs	prose	converting a value to INTEGER
 crates/bn_interp/src/lib.rs	prose	executable module requires FUNCTION Start
 crates/bn_interp/src/lib.rs	prose	filesystem policy root cannot be opened
-crates/bn_interp/src/lib.rs	prose	function '{name}' was not found
-crates/bn_interp/src/lib.rs	prose	{} needs its typed constructor ({} arguments)
 crates/bn_interp/src/numeric.rs	prose	boolean operation
 crates/bn_interp/src/numeric.rs	prose	integer operation
 crates/bn_interp/src/numeric.rs	prose	integral value
@@ -1484,9 +1410,9 @@ crates/bn_ir/src/validate.rs	prose	constant value does not match its declared ty
 crates/bn_ir/src/validate.rs	prose	copied value does not match its type
 crates/bn_ir/src/validate.rs	prose	destructor name cannot be empty
 crates/bn_ir/src/validate.rs	prose	dispatch await timeout must have an integer type
-crates/bn_ir/src/validate.rs	prose	dispatch submission requires a BNDispatch.Queue
+crates/bn_ir/src/validate.rs	prose	dispatch submission requires a Queue
 crates/bn_ir/src/validate.rs	prose	dispatch submission task must be a function
-crates/bn_ir/src/validate.rs	prose	dispatch wait requires a BNDispatch synchronization handle
+crates/bn_ir/src/validate.rs	prose	dispatch wait requires a synchronization handle
 crates/bn_ir/src/validate.rs	prose	dynamic vector dimensions must have integer type
 crates/bn_ir/src/validate.rs	prose	field store type does not match its field layout
 crates/bn_ir/src/validate.rs	prose	function entry block does not exist
@@ -1574,7 +1500,6 @@ crates/bn_limits/src/lib.rs	prose	invalid integer for {section}.{key}
 crates/bn_limits/src/lib.rs	prose	invalid registry line: {line}
 crates/bn_limits/src/lib.rs	prose	missing registry value {section}.{key}
 crates/bn_limits/src/lib.rs	prose	registry default exceeds maximum
-crates/bn_limits/src/lib.rs	prose	value too large: {section}.{key}
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Clock
 crates/bn_llvm/src/lib.rs	identifier	HOST.Clock
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Console

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! ARC-LIB-2: descriptor `handle <Type> <destructor>` lowered by `bnc` and
+//! Descriptor `handle <Type> <destructor>` lowered by `bnc` and
 //! run by `bni` with ARC retain/release; legacy `retain`/`release` still works.
 
 #![allow(

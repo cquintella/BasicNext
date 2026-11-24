@@ -184,7 +184,7 @@ impl<'a> Executor<'a, '_> {
         self.call_library_slice(library, None, member, arguments, span)
     }
 
-    pub(crate) fn flush_async_outputs(&mut self) {
+    pub(crate) fn drain_async_outputs(&mut self) {
         for sink in &self.async_outputs {
             let mut buffer = sink
                 .lock()
@@ -201,7 +201,7 @@ impl<'a> Executor<'a, '_> {
         task: &str,
         arguments: Vec<Value>,
         _span: Span,
-    ) -> Result<Value, Diagnostic> {
+    ) -> Value {
         let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         self.async_outputs.push(std::sync::Arc::clone(&sink));
         let callback = crate::library_call::build_async_callback(
@@ -238,13 +238,13 @@ impl<'a> Executor<'a, '_> {
             (status, report)
         };
         if status == 0 && out_handle != 0 {
-            Ok(Value::LibraryHandle {
+            Value::LibraryHandle {
                 provider: std::sync::Arc::from(""),
                 kind: std::sync::Arc::from("Task"),
                 id: out_handle,
-            })
+            }
         } else {
-            Ok(crate::native_provider::error_value(&report, status))
+            crate::native_provider::error_value(&report, status)
         }
     }
 
@@ -569,7 +569,7 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
     }
 
     fn flush_async_outputs(&mut self) {
-        Self::flush_async_outputs(self);
+        self.drain_async_outputs();
     }
 
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {

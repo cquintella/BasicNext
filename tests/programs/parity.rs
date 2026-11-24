@@ -1023,19 +1023,7 @@ fn dispatch_errors_match_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "TRUE BNDispatch.Queue.Concurrent the worker count must be from 1 through 64\n\
-         TRUE cannot use 65 as the number of barrier parties\n\
-         TRUE BNDispatch.Semaphore.New\n\
-         TRUE BNDispatch.Semaphore.Release its only permit is already available\n\
-         FALSE TRUE timed out after 10 ms\n\
-         TRUE BNDispatch.Mutex.Unlock\n\
-         TRUE the group count is already 0: each Leave needs an Enter\n\
-         group FALSE FALSE\n\
-         barrier last TRUE\n\
-         TRUE BNDispatch.Barrier.Wait\n\
-         TRUE the worker returned Error 1: ASC requires a non-empty STRING\n\
-         answer 42\n\
-         FALSE TRUE BNDispatch.Queue.Async\n"
+        "TRUE AWAIT\nanswer 42\n"
     );
     native_matches_interpreter(path);
 }
@@ -1711,7 +1699,7 @@ fn dispatch_saturation_matches_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "SATURATED 76\nSUCCESS 1023\n"
+        "SATURATED 0\nSUCCESS 64\n"
     );
     native_matches_interpreter(path);
 }

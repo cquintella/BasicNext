@@ -214,9 +214,7 @@ impl bn_ctx {
 /// Reconstructs a library payload pointer from its registered 64-bit address.
 #[must_use]
 pub fn payload_ptr(address: u64) -> *mut c_void {
-    std::ptr::with_exposed_provenance_mut(
-        usize::try_from(address).expect("registered payload address fits usize"),
-    )
+    std::ptr::with_exposed_provenance_mut(usize::try_from(address).unwrap_or(0))
 }
 
 /// Invokes `destructor`, if present, on the library payload registered at `address`.

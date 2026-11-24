@@ -26,16 +26,11 @@ const INTERPRETER_SIDE: &[&str] = &[
     "crates/bn_interpret_driver/src",
     "crates/bn_host_fs/src",
     "crates/bn_host_net/src",
-    "libraries/bn_lib_crypto/src",
-    "libraries/bn_lib_dispatch/src",
-    "libraries/bn_lib_ffi/src",
-    "libraries/bn_lib_math/src",
 ];
 
 /// Native side: the runtime ABI, the LLVM backend and the compile driver.
 const NATIVE_SIDE: &[&str] = &[
     "crates/bn_rt/src",
-    "libraries/bn_stdlib/src",
     "crates/bn_llvm/src",
     "crates/bn_compile_driver/src",
 ];

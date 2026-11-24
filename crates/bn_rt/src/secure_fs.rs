@@ -356,7 +356,7 @@ const ROOTED_ACCESS_UNAVAILABLE: &str = "rooted filesystem access is unavailable
 
 /// A refusal of the rooted walk or of the policy itself, as opposed to a
 /// `PermissionDenied` the operating system reports: a caller that has no
-/// separate permission code (`BNCompress`) reports only this one as a policy
+/// separate permission code reports only this one as a policy
 /// denial.
 pub use bn_core_fs::{PolicyRefusal, denied, is_policy_refusal};
 

@@ -23,7 +23,7 @@ pub fn quota_exceeded(operation: &'static str, action: impl Into<String>) -> Net
         action,
         Failure::Limit(format!(
             "the process already holds {} sockets, the quota",
-            bn_limits::web_limits().socket_handles_max
+            bn_limits::net_limits().socket_handles_max
         )),
     )
 }

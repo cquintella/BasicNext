@@ -8,7 +8,7 @@ impl Executor<'_, '_> {
     pub(crate) fn release_value(&mut self, target: Value, span: Span) -> Result<(), Diagnostic> {
         let native = match &target {
             Value::File(_) => return self.host_release(&target, span),
-            // A library class (`BNWeb`, `BNSqlite`) has no field layout.
+            // A library class has no field layout.
             Value::Object { class, .. } => !self.module.field_layouts.contains_key(class.as_ref()),
             // A library handle is counted through its descriptor hooks, as any
             // owned value.

@@ -19,8 +19,8 @@ use std::fmt;
 /// The descriptor format this toolchain reads.
 pub const BINDING_FORMAT_VERSION: u32 = 1;
 
-/// The largest descriptor accepted, in bytes. `BNWeb`, the largest library,
-/// needs about 10 KiB; the ceiling bounds the memory a hostile file can take.
+/// The largest descriptor accepted, in bytes. The ceiling bounds the memory
+/// a hostile descriptor file can take.
 pub const MAX_BINDING_BYTES: usize = 1024 * 1024;
 
 /// Separates the fields of a record.
@@ -280,7 +280,7 @@ pub struct BindingTable {
     /// as the first argument of every native and handle hook. Absent means
     /// the call has no context argument.
     pub abi: Option<u32>,
-    /// The native archive of the library (`bn_web`).
+    /// The native archive of the library (`my_lib`).
     pub archive: String,
     pub link: Vec<LinkRequirement>,
     /// Class → its handle hooks.

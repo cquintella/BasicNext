@@ -598,8 +598,8 @@
     "bn::test/programs::web_server_options::web_server_options_return_their_error_on_bnc",
     "bn::test/programs::web_server_options::web_server_options_return_their_error_on_bni",
     "bn_value::test/value::a_library_handle_names_its_provider_kind_and_id_within_the_budget",
-    "bn_web::rlib/bn_web::web_abi::counted_hook_tests::a_descriptor_hook_counts_the_handle_bnc_counts",
-    "bn_web::rlib/bn_web::web_abi::counted_hook_tests::every_descriptor_handle_hook_is_served",
+    "bn_web::rlib/bn_web::web_abi::tests::server_options_arc_object_resolves_and_releases",
+    "bn_web::rlib/bn_web::web_abi::tests::every_descriptor_handle_names_arc_destructor",
     "bn::test/gates::core_library_names::the_core_names_no_library_that_left_it",
     "bn::test/gates::core_library_names::the_core_ships_no_data_of_a_library_that_left_it",
     "bn_core_log::lib/bn_core_log::codes::tests::the_codes_are_the_module_exports",
@@ -654,7 +654,17 @@
     "bn::test/gates::unsafe_locations::unsafe_code_lives_only_in_approved_files",
     "bn::test/gates::unsafe_locations::the_detector_sees_multi_line_attributes_and_ignores_other_lints",
     "bn::test/gates::spec_decisions::every_decision_the_specification_cites_is_in_its_change_log",
-    "bn::test/gates::spec_decisions::marker_dates_read_one_and_several_dates_and_nothing_else"
+    "bn::test/gates::spec_decisions::marker_dates_read_one_and_several_dates_and_nothing_else",
+    "bn_compile_driver::lib/bn_compile_driver::tests::static_lib_lookup_prefers_release_when_optimized_and_debug_when_unoptimized",
+    "bn_diag::lib/bn_diag::library_stop::tests::a_typed_member_is_named_by_its_public_form",
+    "bn_frontend::lib/bn_frontend::module_binding::tests::a_typed_member_with_its_public_form_is_accepted",
+    "bn_frontend::lib/bn_frontend::module_binding::tests::a_typed_member_without_its_public_form_is_refused",
+    "bn_interp::lib/bn_interp::library_call::tests::reentrant_invoke_can_call_host_without_aliasing",
+    "bn_ir::lib/bn_ir::binding::tests::legacy_four_field_handle_record_is_refused",
+    "bn_types::lib/bn_types::tests::a_typed_member_names_its_public_form",
+    "bn_types::lib/bn_types::tests::any_other_name_is_not_typed",
+    "bn::test/programs::nesting_limits::a_long_postfix_chain_does_not_overflow_the_stack",
+    "bn::test/programs::library_path::bnc_links_a_synthetic_native_library_from_library_path"
   ],
   "matrices": [
     {

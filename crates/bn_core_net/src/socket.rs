@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `HOST.Net` sockets: TCP streams and listeners, UDP sockets and packets.
-//! One implementation for the interpreter provider, `BNWeb`, and the C ABI.
+//! One implementation for the interpreter provider, shared libraries, and the C ABI.
 //! Every fallible method returns the operating-system error unchanged.
 #![allow(clippy::missing_errors_doc)]
 
@@ -23,7 +23,7 @@ pub struct QuotaExceeded;
 
 impl std::fmt::Display for QuotaExceeded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let max = bn_limits::web_limits().socket_handles_max.to_string();
+        let max = bn_limits::net_limits().socket_handles_max.to_string();
         f.write_str(&bn_catalog::fill(
             "net",
             "socket.limit.cause",
@@ -51,7 +51,7 @@ impl SocketPermit {
     ///
     /// Returns `io::ErrorKind::Other` holding `QuotaExceeded` when active sockets reach quota.
     pub fn acquire() -> io::Result<Self> {
-        let max = bn_limits::web_limits().socket_handles_max;
+        let max = bn_limits::net_limits().socket_handles_max;
         let result = ACTIVE_SOCKETS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
             if current < max {
                 Some(current + 1)
@@ -105,7 +105,7 @@ impl TcpStream {
         Ok(Self { inner, permit })
     }
 
-    /// Wraps a connected standard stream (`BNWeb` hands streams back).
+    /// Wraps a connected standard stream.
     ///
     /// # Errors
     ///
@@ -121,7 +121,7 @@ impl TcpStream {
         Self { inner, permit }
     }
 
-    /// The standard stream together with its socket permit, for `BNWeb`'s HTTP layer.
+    /// The standard stream together with its socket permit.
     #[must_use]
     pub fn into_std(self) -> (std::net::TcpStream, SocketPermit) {
         (self.inner, self.permit)
@@ -452,7 +452,7 @@ mod tests {
     #[test]
     fn socket_quota_is_enforced_across_process_and_released_on_drop() {
         let _lock = super::socket_test_lock();
-        let max = bn_limits::web_limits().socket_handles_max;
+        let max = bn_limits::net_limits().socket_handles_max;
         let mut sockets = Vec::new();
         while SocketPermit::active_count() < max {
             sockets.push(loopback_socket());
