@@ -92,6 +92,3 @@ action.tcp_connect = connect
 action.tcp_read = read from the TCP stream
 action.tcp_write = write to the TCP stream
 action.tcp_accept = accept a connection
-policy.env_net = BN_NET_POLICY
-policy.expect_deny = deny
-policy.config_invalid = error[CONFIG_INVALID]: {error}

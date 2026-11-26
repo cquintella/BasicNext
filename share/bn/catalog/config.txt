@@ -11,3 +11,6 @@ policy.expect_fs = deny or read-only
 policy.expect_non_negative_int = a non-negative integer
 policy.invalid_error = invalid {variable} '{value}' (expected {expected})
 policy.invalid_ceiling = execution policy ceiling is not a version 1 capability mask
+policy.env_net = BN_NET_POLICY
+policy.expect_deny = deny
+policy.config_invalid = error[CONFIG_INVALID]: {error}

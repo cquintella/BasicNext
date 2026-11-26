@@ -495,7 +495,7 @@ impl Policy {
                 return Err(PolicyError {
                     variable: env_exec,
                     value: value.to_owned(),
-                    expected: bn_catalog::text("net", "policy.expect_deny"),
+                    expected: bn_catalog::text("config", "policy.expect_deny"),
                 });
             }
         };
@@ -507,18 +507,18 @@ impl Policy {
                 return Err(PolicyError {
                     variable: env_env,
                     value: value.to_owned(),
-                    expected: bn_catalog::text("net", "policy.expect_deny"),
+                    expected: bn_catalog::text("config", "policy.expect_deny"),
                 });
             }
         };
-        let net_denied = match text(bn_catalog::text("net", "policy.env_net")).as_deref() {
+        let net_denied = match text(bn_catalog::text("config", "policy.env_net")).as_deref() {
             None => false,
             Some("deny") => true,
             Some(value) => {
                 return Err(PolicyError {
-                    variable: bn_catalog::text("net", "policy.env_net"),
+                    variable: bn_catalog::text("config", "policy.env_net"),
                     value: value.to_owned(),
-                    expected: bn_catalog::text("net", "policy.expect_deny"),
+                    expected: bn_catalog::text("config", "policy.expect_deny"),
                 });
             }
         };
@@ -637,7 +637,7 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
 pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     if version != POLICY_VERSION || ceiling & !POLICY_ALL != 0 {
         let message = bn_catalog::fill(
-            "net",
+            "config",
             "policy.config_invalid",
             &[(
                 "error",
@@ -647,15 +647,17 @@ pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
         eprintln!("{message}");
         return POLICY_INVALID;
     }
-    let mut next = current().clone();
+    let mut guard = current_mut();
+    let mut next = guard.clone();
     next.install_ceiling(ceiling);
     if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         // The text `bni` prints for the same input.
-        let message = bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)]);
+        let message = bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)]);
         eprintln!("{message}");
         return POLICY_INVALID;
     }
-    *current_mut() = next;
+    *guard = next;
+    drop(guard);
     // The slot exists before user code. `allows` still reads the live policy.
     let _ = crate::host_abi::bn_abi_program_context();
     POLICY_OK
@@ -681,16 +683,17 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    let mut next = current().clone();
+    let mut guard = current_mut();
+    let mut next = guard.clone();
     *next.fs_mut() = FsPolicy::denied();
     if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         eprintln!(
             "{}",
-            bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
+            bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)])
         );
         return POLICY_INVALID;
     }
-    *current_mut() = next;
+    *guard = next;
     POLICY_OK
 }
 
@@ -706,16 +709,17 @@ pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) 
     let Ok(root) = RootedDir::new(Path::new(&path)) else {
         return POLICY_INVALID;
     };
-    let mut next = current().clone();
+    let mut guard = current_mut();
+    let mut next = guard.clone();
     next.fs_mut().add_root(write != 0, root);
     if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         eprintln!(
             "{}",
-            bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
+            bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)])
         );
         return POLICY_INVALID;
     }
-    *current_mut() = next;
+    *guard = next;
     POLICY_OK
 }
 
@@ -898,5 +902,33 @@ mod tests {
                 .to_string(),
             fs_outside_policy()
         );
+    }
+
+    /// Concurrent root installs update the policy under one lock: none is lost.
+    #[test]
+    fn concurrent_filesystem_root_installs_lose_no_update() {
+        const ROOT_COUNT: usize = 8;
+        let _guard = reset_for_tests();
+        let base = std::env::temp_dir().join(format!("bn-policy-roots-{}", std::process::id()));
+        let roots: Vec<_> = (0..ROOT_COUNT)
+            .map(|index| base.join(format!("r{index}")))
+            .collect();
+        for root in &roots {
+            std::fs::create_dir_all(root).expect("create root");
+        }
+        assert_eq!(bn_rt_policy_filesystem_sandboxed(), POLICY_OK);
+        std::thread::scope(|scope| {
+            for root in &roots {
+                scope.spawn(move || {
+                    let text =
+                        std::ffi::CString::new(root.to_str().expect("utf8 path")).expect("no NUL");
+                    assert_eq!(bn_rt_policy_filesystem_root(0, text.as_ptr()), POLICY_OK);
+                });
+            }
+        });
+        for root in &roots {
+            assert!(allows_path(&root.join("f"), false), "{}", root.display());
+        }
+        std::fs::remove_dir_all(&base).expect("remove roots");
     }
 }

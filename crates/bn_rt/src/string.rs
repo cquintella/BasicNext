@@ -413,12 +413,6 @@ pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
     c_string_from_bytes(&bytes[..end])
 }
 
-/// Concatenates two native strings `(left_ptr, left_len)` and `(right_ptr, right_len)`.
-/// Returns an owned buffer holding `left + right` with a trailing NUL byte.
-/// When `left_ptr` is uniquely owned (`ref_count == 1`) with spare capacity in
-/// [`string_capacities`] and `left_ptr != right_ptr`, appends `right` in place
-/// and increments `ref_count` (`1 -> 2`) so the caller's subsequent release of
-/// `left_ptr` balances ownership in O(1) amortized time.
 /// Allocates a heap STRING from a C byte buffer so external libraries cross via C ABI.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -448,7 +442,9 @@ pub extern "C" fn bn_rt_str_utf8_bytes(ptr: *const c_char, out_len: *mut usize) 
     bytes.as_ptr()
 }
 
-/// Concatenates two strings into a newly allocated buffer (never mutating `left_ptr`).
+/// Concatenates two native strings `(left_ptr, left_len)` and `(right_ptr, right_len)`
+/// into a newly allocated buffer holding `left + right` with a trailing NUL byte
+/// (never mutating `left_ptr`).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_concat(
@@ -461,8 +457,10 @@ pub extern "C" fn bn_rt_str_concat(
 }
 
 /// Concatenates two strings, appending in place when `left_ptr` is uniquely
-/// consumed (`ref_count == 1` with tracked spare capacity) and the caller
-/// releases `left_ptr` once afterwards.
+/// consumed (`ref_count == 1` with tracked spare capacity in [`string_capacities`])
+/// and `left_ptr != right_ptr`. The in-place result is `left_ptr` itself with
+/// `ref_count` raised `1 -> 2`, so the caller's single release of `left_ptr`
+/// balances ownership in amortized O(1) time.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_concat_owned(
