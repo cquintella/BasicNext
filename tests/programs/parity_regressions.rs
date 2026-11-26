@@ -1332,6 +1332,11 @@ END FUNCTION
         );
     }
 
+    assert_unsupported_dynamic_vectors(&directory);
+    assert_string_concat_value_semantics(&directory);
+}
+
+fn assert_unsupported_dynamic_vectors(directory: &TestDir) {
     // Unsupported dynamic 1D vector forms (ARC elements, STRUCT elements, escaping/copy) are
     // rejected cleanly at compile time instead of hanging, dereferencing NULL, or UAF.
     for (name, source) in [
@@ -1367,7 +1372,9 @@ END FUNCTION
             "unsupported dynamic vector case {name} must fail cleanly at compile time"
         );
     }
+}
 
+fn assert_string_concat_value_semantics(directory: &TestDir) {
     // String concatenation preserves value immutability for borrowed bindings while still
     // accumulating self-appends in loops identically on both backends.
     let concat_path = directory.join("string_concat_value_semantics.bn");
@@ -1387,7 +1394,7 @@ END FUNCTION
 "#,
     )
     .expect("write string concat parity fixture");
-    let concat_bin = compile_native(&concat_path, &directory);
+    let concat_bin = compile_native(&concat_path, directory);
     for (backend, output) in [
         ("bni", interpret(&concat_path, None)),
         ("native", execute_artifact(&concat_bin, &[], None)),
@@ -1483,7 +1490,7 @@ END FUNCTION
     let local_box_path = directory.join("local_box_is_error.bn");
     fs::write(
         &local_box_path,
-        r#"CLASS Box
+        r"CLASS Box
     PUBLIC value AS INTEGER = 7
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
@@ -1503,7 +1510,7 @@ END FUNCTION
 FUNCTION Start() AS VOID
     PRINT CheckLocal()
 END FUNCTION
-"#,
+",
     )
     .expect("write local_box_is_error.bn");
     let box_bin = compile_native(&local_box_path, &directory);

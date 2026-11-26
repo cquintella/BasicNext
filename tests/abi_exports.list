@@ -2,3 +2,10 @@
 # symbol<TAB>category<TAB>reason. `pending` entries only shrink.
 bn_rt_arc_dump	debugger	book ch. 20: a person calls it from lldb or gdb on a `bnc -g` program
 bn_rt_arc_info	debugger	book ch. 20: prints one object from a native debugger
+bn_rt_net_socket_acquire	library	companion library archives share the single process socket quota via bn_rt
+bn_rt_net_socket_active_count	library	companion library archives query the single process socket quota via bn_rt
+bn_rt_net_socket_release	library	companion library archives release process socket quota slots via bn_rt
+bn_rt_static_file_free	library	companion library archives release policy-checked static file buffers returned by bn_rt
+bn_rt_static_file_read_under_policy	library	companion library archives read static files under the single bn_rt filesystem policy
+bn_rt_str_from_bytes	library	companion library archives allocate native STRING values matching bn_rt layout
+bn_rt_str_utf8_bytes	library	companion library archives borrow UTF-8 payloads of native STRING values from bn_rt

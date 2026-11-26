@@ -1,4 +1,7 @@
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test support helpers are selectively used by integration targets"
+)]
 
 use std::{
     env, fs,
@@ -48,7 +51,7 @@ impl TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        drop(fs::remove_dir_all(&self.path));
     }
 }
 
@@ -64,7 +67,7 @@ pub struct ProcessOutput {
 impl ProcessOutput {
     pub fn accept_expected_status(&mut self) {
         if let Some(path) = self.failure_artifact.take() {
-            let _ = fs::remove_file(path);
+            drop(fs::remove_file(path));
         }
     }
 }

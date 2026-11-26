@@ -14,7 +14,6 @@
     reason = "integration tests and test helpers"
 )]
 
-#[allow(dead_code, reason = "shared test support includes unused helpers")]
 mod support;
 
 use bn_frontend::{lexer::lex, parser::parse, semantic::analyze};

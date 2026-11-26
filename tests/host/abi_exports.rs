@@ -11,6 +11,8 @@
 //!
 //! - `debugger`: called by a person from a native debugger, as the book
 //!   teaches (chapter 20);
+//! - `library`: C ABI entry points called by companion standard library
+//!   archives linking against `bn_rt`;
 //! - `pending`: the half of a feature still to be wired, naming its bucket
 //!   item. The `pending` entries only shrink.
 //!
@@ -125,8 +127,8 @@ fn every_bn_rt_export_is_reached_or_listed() {
             panic!("{LIST}: `{entry}` is not `symbol<TAB>category<TAB>reason`");
         };
         assert!(
-            matches!(category, "debugger" | "pending") && !reason.trim().is_empty(),
-            "{LIST}: `{entry}` needs a category (debugger, pending) and a reason"
+            matches!(category, "debugger" | "library" | "pending") && !reason.trim().is_empty(),
+            "{LIST}: `{entry}` needs a category (debugger, library, pending) and a reason"
         );
         listed.insert(symbol.to_owned(), category.to_owned());
     }
