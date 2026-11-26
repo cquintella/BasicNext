@@ -9,12 +9,22 @@
 //! its message and cause on the thread; emitted code turns that into a record
 //! (`bn_rt_error_take`) or wraps a message it already has
 //! (`bn_rt_error_wrap`), and reads the fields with `bn_rt_error_field`.
+//!
+//! Each record is allocated with a 16-byte [`StringHeader`] immediately before
+//! its address whose `len` field carries [`ERROR_RECORD_TAG`], so
+//! `bn_rt_str_retain` and `bn_rt_str_release` refcount and reclaim the record
+//! and its three owned field strings without a global leak set.
 
-use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::c_string;
+use crate::string::{HEADER_SIZE, StringHeader, bn_rt_str_release};
+
+/// Tag stored in `StringHeader::len` of a heap-allocated [`ErrorRecord`].
+/// A regular `STRING` has `len <= i32::MAX as u64`, so `header_mut` rejects
+/// records while `is_record` identifies them in O(1) without locking.
+pub(crate) const ERROR_RECORD_TAG: u64 = (1_u64 << 63) | 0x4552_524F_5252_4543;
 
 /// The `Error` a failed ABI call reports: code, operation, message, cause.
 #[derive(Default)]
@@ -97,12 +107,55 @@ struct ErrorRecord {
     cause: *mut c_char,
 }
 
-/// Addresses of every record created, so a field read can tell a record from
-/// a plain message pointer. Records live until the process exits, like the
-/// runtime's other owned strings.
-fn records() -> &'static Mutex<HashSet<usize>> {
-    static RECORDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
-    RECORDS.get_or_init(|| Mutex::new(HashSet::new()))
+/// Heap block for a refcounted [`ErrorRecord`]: a 16-byte [`StringHeader`]
+/// followed by the record payload (whose address is `base + HEADER_SIZE`).
+#[repr(C, align(8))]
+struct TaggedErrorRecord {
+    header: StringHeader,
+    record: ErrorRecord,
+}
+
+/// Returns the header of `pointer` when it is a live refcounted [`ErrorRecord`].
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+pub(crate) fn record_header<'a>(pointer: *const c_char) -> Option<&'a StringHeader> {
+    if pointer.is_null() || !(pointer as usize).is_multiple_of(std::mem::align_of::<StringHeader>())
+    {
+        return None;
+    }
+    // SAFETY: every non-null STRING or ErrorRecord pointer is preceded by a 16-byte StringHeader.
+    let header_ptr = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE).cast::<StringHeader>() };
+    // SAFETY: `header_ptr` is aligned and points to the header preceding `pointer`.
+    let header = unsafe { &*header_ptr };
+    if header.len != ERROR_RECORD_TAG {
+        return None;
+    }
+    let rc = header.ref_count.load(Ordering::Relaxed);
+    if rc == 0 || rc > crate::string::MAX_STRING_REF_COUNT {
+        return None;
+    }
+    Some(header)
+}
+
+/// Releases the three owned `STRING` fields and frees the [`TaggedErrorRecord`]
+/// once its reference count drops from 1 to 0.
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+pub(crate) unsafe fn free_record(pointer: *const c_char) {
+    // SAFETY: caller observed the record's reference count transition 1 -> 0.
+    let record = unsafe { &*pointer.cast::<ErrorRecord>() };
+    let (message, operation, cause) = (record.message, record.operation, record.cause);
+    if !message.is_null() {
+        bn_rt_str_release(message);
+    }
+    if !operation.is_null() {
+        bn_rt_str_release(operation);
+    }
+    if !cause.is_null() {
+        bn_rt_str_release(cause);
+    }
+    // SAFETY: `base` was allocated with `libc::malloc(size_of::<TaggedErrorRecord>())`.
+    let base = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE) };
+    // SAFETY: `base` is the start of the `malloc` block for this record.
+    unsafe { libc::free(base.cast::<libc::c_void>().cast_mut()) };
 }
 
 /// A borrowed STRING payload. Null, a pointer whose header is not a STRING's,
@@ -113,18 +166,30 @@ fn text<'a>(ptr: *const c_char) -> &'a str {
         .unwrap_or("")
 }
 
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
 fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_char {
-    let record = Box::into_raw(Box::new(ErrorRecord {
-        code,
-        message: c_string(message),
-        operation: c_string(operation),
-        cause: c_string(cause),
-    }));
-    records()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(record as usize);
-    record.cast()
+    // SAFETY: allocates one `TaggedErrorRecord` block from C heap.
+    let base = unsafe { libc::malloc(std::mem::size_of::<TaggedErrorRecord>()) }
+        .cast::<TaggedErrorRecord>();
+    if base.is_null() {
+        return std::ptr::null_mut();
+    }
+    let tagged = TaggedErrorRecord {
+        header: StringHeader {
+            ref_count: AtomicU64::new(1),
+            len: ERROR_RECORD_TAG,
+        },
+        record: ErrorRecord {
+            code,
+            message: c_string(message),
+            operation: c_string(operation),
+            cause: c_string(cause),
+        },
+    };
+    // SAFETY: `base` is non-null and aligned to 8 from `malloc`.
+    unsafe { base.write(tagged) };
+    // SAFETY: `HEADER_SIZE` is the offset of `record` inside `TaggedErrorRecord`.
+    unsafe { base.cast::<u8>().add(HEADER_SIZE).cast::<c_char>() }
 }
 
 /// The `Error` pointer for a HOST call: null when `failed` is 0, else a
@@ -184,10 +249,7 @@ pub extern "C" fn bn_rt_error_code(error: *const c_char) -> i64 {
 }
 
 pub(crate) fn is_record(pointer: *const c_char) -> bool {
-    records()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(&(pointer as usize))
+    record_header(pointer).is_some()
 }
 
 /// Field `field` of an `Error`'s pointer: 0 `Message`, 1 `Operation`,
@@ -281,6 +343,7 @@ mod tests {
             crate::string::slice_from_raw(bn_rt_error_field(std::ptr::null(), 0)),
             Some(&b""[..])
         );
+        assert_eq!(crate::string::bn_rt_str_release(plain), 0);
     }
 
     /// A library reports its failure with plain NUL-terminated strings, not
@@ -303,6 +366,7 @@ mod tests {
             "SampleLib.Client.Request"
         );
         assert_eq!(text(bn_rt_error_field(record, 2)), "a private address");
+        assert_eq!(crate::string::bn_rt_str_release(record), 0);
     }
 
     #[test]
@@ -326,5 +390,39 @@ mod tests {
         assert_eq!(text(bn_rt_error_field(plain, 0)), "column not found");
         assert_eq!(text(bn_rt_error_field(plain, 1)), "");
         assert_eq!(text(bn_rt_error_field(std::ptr::null(), 0)), "");
+        assert_eq!(crate::string::bn_rt_str_release(record), 0);
+        assert_eq!(crate::string::bn_rt_str_release(wrapped), 0);
+        assert_eq!(crate::string::bn_rt_str_release(plain), 0);
+    }
+
+    #[test]
+    fn error_records_participate_in_refcounted_retain_and_release_without_leaking() {
+        const CHILD: &str = "BN_ERROR_RECORD_LIVE_COUNT_CHILD";
+        const NAME: &str = "error_abi::tests::error_records_participate_in_refcounted_retain_and_release_without_leaking";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--exact", NAME])
+                .env(CHILD, "1")
+                .output()
+                .expect("spawn error_abi test child");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let before = crate::string::live_string_count();
+        for _ in 0..1_000 {
+            set_error_report(5, "HOST.FileSystem.Open", "cannot open file", "not found");
+            let record = bn_rt_error_take(1, std::ptr::null());
+            assert!(!record.is_null());
+            assert_eq!(bn_rt_error_code(record), 5);
+            assert_eq!(crate::string::bn_rt_str_retain(record), 0);
+            assert_eq!(crate::string::bn_rt_str_release(record), 0);
+            assert_eq!(text(bn_rt_error_field(record, 0)), "cannot open file");
+            assert_eq!(crate::string::bn_rt_str_release(record), 0);
+        }
+        assert_eq!(crate::string::live_string_count(), before);
     }
 }

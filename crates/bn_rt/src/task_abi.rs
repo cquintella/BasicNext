@@ -98,7 +98,7 @@ impl Drop for TaskOutcome {
             }
         }
         let msg = self.error.0.message;
-        if !msg.is_null() && !crate::error_abi::is_record(msg) {
+        if !msg.is_null() {
             bn_rt_str_release(msg);
         }
     }

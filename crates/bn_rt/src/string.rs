@@ -15,11 +15,73 @@
 //! no reader may rely on it.
 //! `ref_count == u64::MAX` is immortal (a static literal).
 
+#[cfg(debug_assertions)]
+use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::{LibcStdout, trap_abi};
+
+/// Capacity table for uniquely owned heap strings grown by `bn_rt_str_concat`.
+/// Tracks `(payload_address -> payload_capacity_bytes)` without changing the
+/// 16-byte `[ref_count u64][len u64]` header ABI.
+fn string_capacities() -> &'static Mutex<std::collections::HashMap<usize, usize>> {
+    static CAPACITIES: OnceLock<Mutex<std::collections::HashMap<usize, usize>>> = OnceLock::new();
+    CAPACITIES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn record_string_capacity(ptr: *const c_char, capacity: usize) {
+    string_capacities()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(ptr.expose_provenance(), capacity);
+}
+
+fn take_string_capacity(ptr: *const c_char) -> Option<usize> {
+    string_capacities()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&ptr.expose_provenance())
+}
+
+fn clear_string_capacity(ptr: *const c_char) {
+    string_capacities()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&ptr.expose_provenance());
+}
+
+#[cfg(debug_assertions)]
+fn live_heap_strings() -> &'static Mutex<HashSet<usize>> {
+    static REGISTRY: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+#[cfg(debug_assertions)]
+fn register_heap_string(ptr: *const c_char) {
+    live_heap_strings()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(ptr.expose_provenance());
+}
+
+#[cfg(debug_assertions)]
+fn unregister_heap_string(ptr: *const c_char) -> bool {
+    live_heap_strings()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&ptr.expose_provenance())
+}
+
+#[cfg(debug_assertions)]
+fn is_registered_heap_string(ptr: *const c_char) -> bool {
+    live_heap_strings()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .contains(&ptr.expose_provenance())
+}
 
 /// Sentinel reference count of a static literal. Retain and release leave it.
 pub(crate) const IMMORTAL_REF_COUNT: u64 = u64::MAX;
@@ -113,7 +175,8 @@ fn trap_count(key: &'static str) -> ! {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
-    let Some(header) = header_mut(ptr.cast_mut()) else {
+    let Some(header) = header_mut(ptr.cast_mut()).or_else(|| crate::error_abi::record_header(ptr))
+    else {
         return 0;
     };
     loop {
@@ -139,6 +202,30 @@ pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
+    if let Some(header) = crate::error_abi::record_header(ptr) {
+        loop {
+            let current = header.ref_count.load(Ordering::Relaxed);
+            if current == IMMORTAL_REF_COUNT {
+                return 0;
+            }
+            if current == 0 {
+                trap_count("release-of-zero");
+            }
+            if header
+                .ref_count
+                .compare_exchange_weak(current, current - 1, Ordering::Release, Ordering::Relaxed)
+                .is_err()
+            {
+                continue;
+            }
+            if current == 1 {
+                std::sync::atomic::fence(Ordering::Acquire);
+                // SAFETY: `ptr` is a live `ErrorRecord` whose reference count dropped 1 -> 0.
+                unsafe { crate::error_abi::free_record(ptr) };
+            }
+            return 0;
+        }
+    }
     let Some(header) = header_mut(ptr.cast_mut()) else {
         return 0;
     };
@@ -150,6 +237,10 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
         if current == 0 {
             trap_count("release-of-zero");
         }
+        #[cfg(debug_assertions)]
+        if !is_registered_heap_string(ptr) {
+            trap_count("release-of-zero");
+        }
         if header
             .ref_count
             .compare_exchange_weak(current, current - 1, Ordering::Release, Ordering::Relaxed)
@@ -159,6 +250,11 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
         }
         if current == 1 {
             std::sync::atomic::fence(Ordering::Acquire);
+            #[cfg(debug_assertions)]
+            if !unregister_heap_string(ptr) {
+                trap_count("release-of-zero");
+            }
+            clear_string_capacity(ptr);
             LIVE_STRINGS.fetch_sub(1, Ordering::Release);
             // SAFETY: a non-null STRING is preceded by its header; the allocation is the header, the payload and a trailing NUL, and a null allocation is not read.
             let base = unsafe { ptr.cast::<u8>().sub(HEADER_SIZE) };
@@ -176,49 +272,75 @@ pub fn string_size_fits_address_space() -> &'static str {
     bn_catalog::text("string", "msg.string_size_fits_address_space")
 }
 
-/// Allocates one heap STRING: header, a copy of `bytes`, and a trailing NUL.
-/// The returned pointer is the payload. Its count starts at 1.
+/// Allocates one heap STRING of `len` payload bytes with `capacity >= len` and a trailing NUL.
+/// The caller initializes the `len` payload bytes via `write_payload`.
 #[allow(unsafe_code)]
 #[allow(clippy::cast_ptr_alignment)]
-pub fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
-    let len = bytes.len();
+fn allocate_string_with_capacity(
+    len: usize,
+    capacity: usize,
+    write_payload: impl FnOnce(*mut u8),
+) -> *mut c_char {
+    let cap = capacity.max(len);
     let total_alloc = HEADER_SIZE
-        .checked_add(len)
+        .checked_add(cap)
         .and_then(|size| size.checked_add(1))
         .unwrap_or_else(|| panic!("{}", string_size_fits_address_space(),));
 
-    // SAFETY: the size is header + payload + NUL, and malloc returns that many
+    // SAFETY: the size is header + capacity + NUL, and malloc returns that many
     // bytes or null.
     let base = unsafe { libc::malloc(total_alloc) }.cast::<u8>();
     if base.is_null() {
         return std::ptr::null_mut();
     }
-    let len = u64::try_from(len).unwrap_or_else(|_| {
+    let len_u64 = u64::try_from(len).unwrap_or_else(|_| {
         panic!(
             "{}",
             bn_catalog::text("string", "msg.string_length_fits_u64")
         )
     });
-    // The block is `HEADER_SIZE + len + 1` bytes from `malloc`, aligned for any
+    // The block is `HEADER_SIZE + cap + 1` bytes from `malloc`, aligned for any
     // type: the header, then the payload, then a NUL.
     // SAFETY: the header fits at the start of the block, which is aligned.
     unsafe {
         base.cast::<StringHeader>().write(StringHeader {
             ref_count: AtomicU64::new(INITIAL_REF_COUNT),
-            len,
+            len: len_u64,
         });
     }
     // SAFETY: `HEADER_SIZE` is inside the block.
     let data_ptr = unsafe { base.add(HEADER_SIZE) };
-    // SAFETY: the payload region holds `bytes.len()` bytes and does not overlap
-    // the caller's `bytes`, which the block was just allocated apart from.
-    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr, bytes.len()) };
-    // SAFETY: the NUL byte is the last byte of the block.
-    let terminator = unsafe { data_ptr.add(bytes.len()) };
+    write_payload(data_ptr);
+    // SAFETY: the NUL byte at `len` is inside the block (`len <= cap`).
+    let terminator = unsafe { data_ptr.add(len) };
     // SAFETY: `terminator` is inside the block.
     unsafe { terminator.write(0) };
+    let payload = data_ptr.cast::<c_char>();
+    #[cfg(debug_assertions)]
+    register_heap_string(payload);
+    if cap > len {
+        record_string_capacity(payload, cap);
+    }
     LIVE_STRINGS.fetch_add(1, Ordering::Release);
-    data_ptr.cast::<c_char>()
+    payload
+}
+
+/// Allocates one heap STRING of `len` payload bytes with a trailing NUL.
+/// The caller initializes the `len` payload bytes via `write_payload`.
+#[allow(unsafe_code)]
+fn allocate_string_with(len: usize, write_payload: impl FnOnce(*mut u8)) -> *mut c_char {
+    allocate_string_with_capacity(len, len, write_payload)
+}
+
+/// Allocates one heap STRING: header, a copy of `bytes`, and a trailing NUL.
+/// The returned pointer is the payload. Its count starts at 1.
+#[allow(unsafe_code)]
+pub fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
+    allocate_string_with(bytes.len(), |data_ptr| {
+        // SAFETY: the payload region holds `bytes.len()` bytes and does not overlap
+        // the caller's `bytes`, which the block was just allocated apart from.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr, bytes.len()) };
+    })
 }
 
 /// Copies an operating-system C string (`argv`) into a STRING. The source is
@@ -291,7 +413,11 @@ pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
 
 /// Concatenates two native strings `(left_ptr, left_len)` and `(right_ptr, right_len)`.
 /// Returns an owned buffer holding `left + right` with a trailing NUL byte.
-#[allow(unsafe_code)]
+/// When `left_ptr` is uniquely owned (`ref_count == 1`) with spare capacity in
+/// [`string_capacities`] and `left_ptr != right_ptr`, appends `right` in place
+/// and increments `ref_count` (`1 -> 2`) so the caller's subsequent release of
+/// `left_ptr` balances ownership in O(1) amortized time.
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_concat(
     left_ptr: *const c_char,
@@ -301,10 +427,67 @@ pub extern "C" fn bn_rt_str_concat(
 ) -> *mut c_char {
     let left = slice_from_raw(left_ptr).unwrap_or(&[]);
     let right = slice_from_raw(right_ptr).unwrap_or(&[]);
-    let mut combined = Vec::with_capacity(left.len() + right.len());
-    combined.extend_from_slice(left);
-    combined.extend_from_slice(right);
-    c_string_from_bytes(&combined)
+    let left_len = left.len();
+    let right_len = right.len();
+    let total_len = left_len
+        .checked_add(right_len)
+        .unwrap_or_else(|| panic!("{}", string_size_fits_address_space()));
+
+    if left_ptr != right_ptr
+        && right_len > 0
+        && let Some(header) = header_mut(left_ptr.cast_mut())
+        && header.ref_count.load(Ordering::Acquire) == 1
+        && let Some(cap) = take_string_capacity(left_ptr)
+    {
+        if total_len <= cap {
+            // Append in place into the spare capacity of `left_ptr`.
+            let data_ptr = left_ptr.cast::<u8>().cast_mut();
+            // SAFETY: `left_len` is within the allocated capacity `cap`.
+            let tail_ptr = unsafe { data_ptr.add(left_len) };
+            // SAFETY: `left_ptr` is uniquely owned (`ref_count == 1`), `left_ptr != right_ptr`,
+            // and `tail_ptr` has at least `right_len` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
+            // SAFETY: `total_len <= cap`, and the block holds `cap + 1` payload/NUL bytes.
+            let nul_ptr = unsafe { data_ptr.add(total_len) };
+            // SAFETY: `nul_ptr` is inside the allocation.
+            unsafe { nul_ptr.write(0) };
+            // SAFETY: `data_ptr` is `HEADER_SIZE` bytes past the start of the block.
+            let header_ptr = unsafe { data_ptr.sub(HEADER_SIZE).cast::<StringHeader>() };
+            // SAFETY: `header_ptr` points to the uniquely owned `StringHeader`.
+            let header_mut_ref = unsafe { &mut *header_ptr };
+            header_mut_ref.len = u64::try_from(total_len).unwrap_or(u64::MAX);
+            header_mut_ref.ref_count.store(2, Ordering::Release);
+            record_string_capacity(left_ptr, cap);
+            return left_ptr.cast_mut();
+        }
+        // Not enough spare capacity: allocate geometric growth (`max(total_len, cap * 2)`).
+        let grown_cap = total_len.max(cap.saturating_mul(2)).max(64);
+        return allocate_string_with_capacity(total_len, grown_cap, |data_ptr| {
+            // SAFETY: `data_ptr` has `grown_cap >= total_len` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(left.as_ptr(), data_ptr, left_len) };
+            // SAFETY: `left_len <= total_len`.
+            let tail_ptr = unsafe { data_ptr.add(left_len) };
+            // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
+            unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
+        });
+    }
+
+    let initial_cap = if left_len > 0
+        && right_len > 0
+        && header_mut(left_ptr.cast_mut()).is_some_and(|h| h.ref_count.load(Ordering::Relaxed) == 1)
+    {
+        total_len.saturating_mul(2).max(64)
+    } else {
+        total_len
+    };
+    allocate_string_with_capacity(total_len, initial_cap, |data_ptr| {
+        // SAFETY: `data_ptr` has `initial_cap >= total_len` writable bytes and is freshly allocated.
+        unsafe { std::ptr::copy_nonoverlapping(left.as_ptr(), data_ptr, left_len) };
+        // SAFETY: `left_len <= total_len`.
+        let tail_ptr = unsafe { data_ptr.add(left_len) };
+        // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
+        unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
+    })
 }
 
 /// Orders two strings by Unicode scalar (`-1`, `0`, `1`). Valid UTF-8 byte
@@ -655,5 +838,69 @@ mod tests {
             .ref_count
             .store(MAX_STRING_REF_COUNT, Ordering::Relaxed);
         bn_rt_str_retain(ptr);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn release_of_a_forged_foreign_string_traps_in_debug_builds() {
+        #[repr(C, align(8))]
+        struct ForgedString {
+            header: StringHeader,
+            payload: [u8; 8],
+        }
+
+        const CHILD: &str = "BN_STRING_RELEASE_FORGED_CHILD";
+        const NAME: &str =
+            "string::tests::release_of_a_forged_foreign_string_traps_in_debug_builds";
+        if std::env::var_os(CHILD).is_none() {
+            let result = super::reexec::run_exact_child(NAME, CHILD);
+            assert!(!result.status.success());
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                stderr.contains("released after its count reached zero"),
+                "{stderr}"
+            );
+            return;
+        }
+        let forged = ForgedString {
+            header: StringHeader {
+                ref_count: AtomicU64::new(1),
+                len: 4,
+            },
+            payload: *b"fake\0\0\0\0",
+        };
+        let ptr = forged.payload.as_ptr().cast::<c_char>();
+        bn_rt_str_release(ptr);
+    }
+
+    #[test]
+    fn uniquely_owned_concat_appends_in_place_and_preserves_shared_snapshots() {
+        let mut acc = c_string_from_bytes(b"start");
+        let chunk = c_string_from_bytes(b"-ab");
+        // First append upgrades `acc` to a growable capacity buffer.
+        let next = bn_rt_str_concat(acc, -1, chunk, -1);
+        assert_eq!(bn_rt_str_release(acc), 0);
+        acc = next;
+        let grown_addr = acc as usize;
+        // Second append while uniquely owned reuses `acc` in place.
+        let in_place = bn_rt_str_concat(acc, -1, chunk, -1);
+        assert_eq!(in_place as usize, grown_addr);
+        assert_eq!(bn_rt_str_release(acc), 0);
+        acc = in_place;
+        assert_eq!(slice_from_raw(acc), Some(&b"start-ab-ab"[..]));
+
+        // Sharing `acc` (`let y = acc`) prevents in-place mutation of `y`.
+        assert_eq!(bn_rt_str_retain(acc), 0);
+        let snapshot = acc;
+        let branched = bn_rt_str_concat(acc, -1, chunk, -1);
+        assert_ne!(branched as usize, snapshot as usize);
+        assert_eq!(bn_rt_str_release(acc), 0);
+        acc = branched;
+        assert_eq!(slice_from_raw(snapshot), Some(&b"start-ab-ab"[..]));
+        assert_eq!(slice_from_raw(acc), Some(&b"start-ab-ab-ab"[..]));
+
+        assert_eq!(bn_rt_str_release(snapshot), 0);
+        assert_eq!(bn_rt_str_release(acc), 0);
+        assert_eq!(bn_rt_str_release(chunk), 0);
     }
 }
