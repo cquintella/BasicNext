@@ -248,4 +248,33 @@ fn session_cancel_aborts_running_turn() {
 
     assert_eq!(err.code, "DEBUG_TERMINATED");
     assert!(!session.cancel_flag().load(Ordering::Relaxed));
+
+    // Verify execute_submission installs the session's policy into bn_rt::policy
+    bn_rt::policy::install(&bn_rt::policy::Policy::unrestricted());
+    assert!(bn_rt::policy::allows(bn_rt::policy::POLICY_FILESYSTEM));
+    let sandbox_host = HostEnv::sandbox(Vec::new()).without_filesystem();
+    let mut sandbox_session = InteractiveSession::new(sandbox_host);
+    let nop_fn = Function {
+        name: "Start".to_string(),
+        kind: FunctionKind::Entry,
+        owner: None,
+        asynchronous: false,
+        parameters: Vec::new(),
+        weak_symbols: HashSet::new(),
+        return_type: Type::Named("VOID".into()),
+        entry: BlockId(0),
+        blocks: vec![BasicBlock {
+            id: BlockId(0),
+            instructions: Vec::new(),
+            terminator: Terminator::Return { value: None },
+        }],
+        symbol_names: HashMap::new(),
+        span: dummy_span(),
+    };
+    let nop_val = build_validated_module(vec![nop_fn]);
+    sandbox_session
+        .execute_submission(&nop_val, &var_map, &mut input, &mut output)
+        .expect("nop turn");
+    assert!(!bn_rt::policy::allows(bn_rt::policy::POLICY_FILESYSTEM));
+    bn_rt::policy::install(&bn_rt::policy::Policy::unrestricted());
 }

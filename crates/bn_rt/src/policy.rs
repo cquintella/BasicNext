@@ -21,7 +21,7 @@ pub use bn_core_fs::FsEntryPolicy;
 pub(crate) const POLICY_CLOCK: u64 = 1 << 0;
 pub const POLICY_CONSOLE: u64 = 1 << 1;
 pub const POLICY_FILESYSTEM: u64 = 1 << 2;
-pub(crate) const POLICY_NET: u64 = 1 << 3;
+pub const POLICY_NET: u64 = 1 << 3;
 pub const POLICY_DISPATCH: u64 = 1 << 4;
 pub(crate) const POLICY_RANDOM: u64 = 1 << 5;
 pub(crate) const POLICY_EXEC: u64 = 1 << 6;
@@ -413,6 +413,10 @@ impl Policy {
         self.restrict(!POLICY_EXEC);
     }
 
+    pub const fn deny_net(&mut self) {
+        self.restrict(!POLICY_NET);
+    }
+
     pub(crate) const fn deny_env(&mut self) {
         self.restrict(!POLICY_ENV);
     }
@@ -494,6 +498,17 @@ impl Policy {
                 });
             }
         };
+        let net_denied = match text(bn_catalog::text("net", "policy.env_net")).as_deref() {
+            None => false,
+            Some("deny") => true,
+            Some(value) => {
+                return Err(PolicyError {
+                    variable: bn_catalog::text("net", "policy.env_net"),
+                    value: value.to_owned(),
+                    expected: bn_catalog::text("net", "policy.expect_deny"),
+                });
+            }
+        };
         let capture_limit = integer("BN_EXEC_CAPTURE_LIMIT")?;
         let timeout_ms = integer("BN_EXEC_TIMEOUT_MS")?;
         // `deny` denies every path; the capability stays bound, so each
@@ -509,6 +524,9 @@ impl Policy {
         }
         if env_denied {
             self.deny_env();
+        }
+        if net_denied {
+            self.deny_net();
         }
         if let Some(bytes) = capture_limit {
             self.reduce_exec_capture_limit(usize::try_from(bytes).unwrap_or(usize::MAX));
@@ -637,13 +655,28 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "execution policy init failure is reported on stderr before immediate process exit"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    *current_mut().fs_mut() = FsPolicy::denied();
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut policy = current_mut();
+    *policy.fs_mut() = FsPolicy::denied();
+    if let Err(error) = policy.narrow_from_env(|name| std::env::var(name).ok()) {
+        eprintln!(
+            "{}",
+            bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
+        );
+        return POLICY_INVALID;
+    }
     POLICY_OK
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "execution policy init failure is reported on stderr before immediate process exit"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) -> i32 {
     let Some(path) = path_text(path) else {
@@ -652,8 +685,15 @@ pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) 
     let Ok(root) = RootedDir::new(Path::new(&path)) else {
         return POLICY_INVALID;
     };
-    current_mut().fs_mut().add_root(write != 0, root);
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut policy = current_mut();
+    policy.fs_mut().add_root(write != 0, root);
+    if let Err(error) = policy.narrow_from_env(|name| std::env::var(name).ok()) {
+        eprintln!(
+            "{}",
+            bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
+        );
+        return POLICY_INVALID;
+    }
     POLICY_OK
 }
 
@@ -741,9 +781,10 @@ mod tests {
         assert!(policy.allows(POLICY_ALL));
         assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
 
-        let cases: [(&str, &str, &str); 4] = [
+        let cases: [(&str, &str, &str); 5] = [
             ("BN_FS_POLICY", "bogus", "deny or read-only"),
             ("BN_EXEC_POLICY", "allow", "deny"),
+            ("BN_NET_POLICY", "allow", "deny"),
             ("BN_EXEC_CAPTURE_LIMIT", "abc", "a non-negative integer"),
             ("BN_EXEC_TIMEOUT_MS", "-1", "a non-negative integer"),
         ];
@@ -778,11 +819,13 @@ mod tests {
             .narrow_from_env(env(&[
                 ("BN_FS_POLICY", "read-only"),
                 ("BN_EXEC_POLICY", "deny"),
+                ("BN_NET_POLICY", "deny"),
                 ("BN_EXEC_CAPTURE_LIMIT", "1024"),
                 ("BN_EXEC_TIMEOUT_MS", "200"),
             ]))
             .expect("valid inputs");
         assert!(!policy.allows(POLICY_EXEC));
+        assert!(!policy.allows(POLICY_NET));
         assert!(policy.allows(POLICY_FILESYSTEM));
         assert!(!policy.fs().allows_path(Path::new("/tmp"), true));
         assert!(policy.fs().allows_path(Path::new("/tmp"), false));

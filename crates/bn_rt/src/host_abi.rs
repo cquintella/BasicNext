@@ -62,31 +62,51 @@ extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i
 extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     };
-    crate::libc_write_stdout(slice).map_or(HOST_REFUSED, |()| BN_OK)
+    match crate::libc_write_stdout(slice) {
+        Ok(()) => BN_OK,
+        Err(error) => {
+            bn_abi::set_last_host_io_error(error);
+            HOST_REFUSED
+        }
+    }
 }
 
 extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
-    crate::libc_fflush().map_or(HOST_REFUSED, |()| BN_OK)
+    match crate::libc_fflush() {
+        Ok(()) => BN_OK,
+        Err(error) => {
+            bn_abi::set_last_host_io_error(error);
+            HOST_REFUSED
+        }
+    }
 }
 
 #[allow(unsafe_code, reason = "runtime file open path")]
 extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     }
     // SAFETY: `path` is a NUL-terminated C string from the library call.
     let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     };
     if !allows(POLICY_FILESYSTEM) {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         return HOST_REFUSED;
     }
-    let opened = crate::policy::open_path(Path::new(&text), crate::secure_fs::OpenMode::Append);
-    let Ok(opened) = opened else {
-        return HOST_REFUSED;
-    };
+    let opened =
+        match crate::policy::open_path(Path::new(&text), crate::secure_fs::OpenMode::Append) {
+            Ok(opened) => opened,
+            Err(error) => {
+                bn_abi::set_last_host_io_error(error);
+                return HOST_REFUSED;
+            }
+        };
     let mut files = open_files();
     let handle = files.next;
     files.next = files.next.saturating_add(1);
@@ -105,13 +125,21 @@ extern "C" fn program_file_write(
 ) -> i32 {
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         return HOST_REFUSED;
     };
     let mut files = open_files();
     let Some(opened) = files.files.get_mut(&file) else {
+        bn_abi::set_last_host_io_error(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
         return HOST_REFUSED;
     };
-    opened.write_all(slice).map_or(HOST_REFUSED, |()| BN_OK)
+    match opened.write_all(slice) {
+        Ok(()) => BN_OK,
+        Err(error) => {
+            bn_abi::set_last_host_io_error(error);
+            HOST_REFUSED
+        }
+    }
 }
 
 extern "C" fn program_file_close(_host: *mut c_void, file: u64) -> i32 {
@@ -410,7 +438,29 @@ mod tests {
             status, BN_OK,
             "a ceiling without FileSystem refuses the open"
         );
+        assert_eq!(
+            bn_abi::take_last_host_io_error()
+                .expect("last host io error")
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
         assert!(!created, "the refused open does not create the file");
+
+        drop(_guard);
+        let _guard = crate::policy::reset_for_tests();
+        let missing_dir = std::env::temp_dir()
+            .join(format!("bn-abi-missing-dir-{}", std::process::id()))
+            .join("missing.log");
+        let missing_text = CString::new(missing_dir.to_string_lossy().as_bytes()).expect("path");
+        let missing_status =
+            super::program_file_open(std::ptr::null_mut(), missing_text.as_ptr(), &raw mut handle);
+        assert_ne!(missing_status, BN_OK);
+        assert_eq!(
+            bn_abi::take_last_host_io_error()
+                .expect("last host io error for missing directory")
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
     }
 
     #[test]

@@ -203,7 +203,7 @@ impl<'a> LibraryCall<'a> {
         if status == BN_OK {
             Ok(())
         } else {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            Err(self.take_io_error(io::ErrorKind::BrokenPipe))
         }
     }
 
@@ -216,7 +216,7 @@ impl<'a> LibraryCall<'a> {
         if status == BN_OK {
             Ok(())
         } else {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            Err(self.take_io_error(io::ErrorKind::BrokenPipe))
         }
     }
 
@@ -313,11 +313,16 @@ impl<'a> LibraryCall<'a> {
     }
 
     fn take_error(&mut self) -> io::Error {
+        self.take_io_error(io::ErrorKind::PermissionDenied)
+    }
+
+    fn take_io_error(&mut self, fallback: io::ErrorKind) -> io::Error {
         let frame = frame(std::ptr::from_mut(self.frame.as_mut()).cast::<c_void>());
         frame
             .last_error
             .take()
-            .unwrap_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied))
+            .or_else(bn_abi::take_last_host_io_error)
+            .unwrap_or_else(|| io::Error::from(fallback))
     }
 }
 
@@ -338,7 +343,11 @@ impl Write for AppendFile<'_> {
         if status == BN_OK {
             Ok(buffer.len())
         } else {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            Err(frame(self.host_context)
+                .last_error
+                .take()
+                .or_else(bn_abi::take_last_host_io_error)
+                .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe)))
         }
     }
 
@@ -377,20 +386,33 @@ extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
     if granted { BN_OK } else { HOST_REFUSED }
 }
 
+fn record_host_error(frame: &mut Frame<'_>, error: io::Error) -> i32 {
+    let kind = error.kind();
+    let message = error.to_string();
+    frame.last_error = Some(error);
+    bn_abi::set_last_host_io_error(io::Error::new(kind, message));
+    HOST_REFUSED
+}
+
 #[allow(unsafe_code, reason = "interp console slice")]
 extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return HOST_REFUSED;
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     };
-    frame(host)
-        .output
-        .write_all(slice)
-        .map_or(HOST_REFUSED, |()| BN_OK)
+    let frame = frame(host);
+    match frame.output.write_all(slice) {
+        Ok(()) => BN_OK,
+        Err(error) => record_host_error(frame, error),
+    }
 }
 
 extern "C" fn console_flush(host: *mut c_void) -> i32 {
-    frame(host).output.flush().map_or(HOST_REFUSED, |()| BN_OK)
+    let frame = frame(host);
+    match frame.output.flush() {
+        Ok(()) => BN_OK,
+        Err(error) => record_host_error(frame, error),
+    }
 }
 
 #[allow(
@@ -399,18 +421,16 @@ extern "C" fn console_flush(host: *mut c_void) -> i32 {
 )]
 extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
     if file.is_null() {
-        return HOST_REFUSED;
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     }
     // SAFETY: `path` is a NUL-terminated C string from the library call.
     let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
-        frame(host).last_error = Some(io::Error::from(io::ErrorKind::InvalidInput));
-        return HOST_REFUSED;
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     };
     let handle = {
         let frame = frame(host);
         if !frame.filesystem_import || !frame.policy.allows(POLICY_FILESYSTEM) {
-            frame.last_error = Some(io::Error::from(io::ErrorKind::PermissionDenied));
-            return HOST_REFUSED;
+            return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
         }
         match frame
             .policy
@@ -424,8 +444,7 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
                 handle
             }
             Err(error) => {
-                frame.last_error = Some(error);
-                return HOST_REFUSED;
+                return record_host_error(frame, error);
             }
         }
     };
@@ -438,13 +457,16 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
 extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length: i64) -> i32 {
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return HOST_REFUSED;
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     };
     let frame = frame(host);
     let Some(opened) = frame.files.get_mut(&file) else {
-        return HOST_REFUSED;
+        return record_host_error(frame, io::Error::from(io::ErrorKind::BrokenPipe));
     };
-    opened.write_all(slice).map_or(HOST_REFUSED, |()| BN_OK)
+    match opened.write_all(slice) {
+        Ok(()) => BN_OK,
+        Err(error) => record_host_error(frame, error),
+    }
 }
 
 extern "C" fn file_close(host: *mut c_void, file: u64) -> i32 {

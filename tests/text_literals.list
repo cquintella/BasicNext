@@ -971,8 +971,6 @@ crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
-crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsIPv4
 crates/bn_host_net/src/lib.rs	identifier	HOST.Net.Address.IsIPv6
@@ -1045,11 +1043,6 @@ crates/bn_host_net/src/lib.rs	prose	invalid Address value
 crates/bn_host_net/src/lib.rs	prose	malformed record shape
 crates/bn_host_net/src/lib.rs	prose	matched address predicate
 crates/bn_host_net/src/lib.rs	prose	missing field
-crates/bn_host_net/src/lib.rs	prose	missing field
-crates/bn_host_net/src/lib.rs	prose	missing field
-crates/bn_host_net/src/lib.rs	prose	missing field
-crates/bn_host_net/src/lib.rs	prose	missing field
-crates/bn_host_net/src/lib.rs	prose	missing field
 crates/bn_host_net/src/lib.rs	prose	missing or invalid field
 crates/bn_host_net/src/lib.rs	prose	missing or invalid field
 crates/bn_host_net/src/lib.rs	prose	missing or invalid field
@@ -1064,17 +1057,7 @@ crates/bn_host_net/src/lib.rs	prose	non-STRING value
 crates/bn_host_net/src/lib.rs	prose	non-STRING value
 crates/bn_host_net/src/lib.rs	prose	non-STRING value
 crates/bn_host_net/src/lib.rs	prose	non-TCPListener value
-crates/bn_host_net/src/lib.rs	prose	non-TCPListener value
-crates/bn_host_net/src/lib.rs	prose	non-TCPListener value
 crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-TCPStream value
-crates/bn_host_net/src/lib.rs	prose	non-UDPSocket value
-crates/bn_host_net/src/lib.rs	prose	non-UDPSocket value
-crates/bn_host_net/src/lib.rs	prose	non-UDPSocket value
 crates/bn_host_net/src/lib.rs	prose	non-UDPSocket value
 crates/bn_host_net/src/lib.rs	prose	non-pointer value
 crates/bn_host_net/src/lib.rs	prose	non-pointer value

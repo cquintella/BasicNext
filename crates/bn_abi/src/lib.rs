@@ -22,8 +22,28 @@ pub use report::{
 };
 pub use text::{HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, transfer_slice};
 
+use std::cell::RefCell;
 use std::ffi::c_void;
+use std::io;
 use std::os::raw::c_char;
+
+thread_local! {
+    static LAST_HOST_IO_ERROR: RefCell<Option<io::Error>> = const { RefCell::new(None) };
+}
+
+/// Records the `io::Error` a host callback encountered before returning a
+/// non-zero status, so the calling library sink can inspect the exact error
+/// without changing the v0 host table layout.
+pub fn set_last_host_io_error(error: io::Error) {
+    LAST_HOST_IO_ERROR.with(|slot| *slot.borrow_mut() = Some(error));
+}
+
+/// Takes the `io::Error` recorded by the most recent host callback on this
+/// thread, if any.
+#[must_use]
+pub fn take_last_host_io_error() -> Option<io::Error> {
+    LAST_HOST_IO_ERROR.with(|slot| slot.borrow_mut().take())
+}
 
 /// The ABI version this crate serves. Version 0 may still change.
 pub const ABI_VERSION: u32 = 0;
