@@ -271,14 +271,35 @@ pub(crate) fn lower_scalar_instruction(
                 I::call(
                     T::Ptr,
                     "calloc",
-                    vec![(T::I64, len_i64), (T::I64, O::uint(elem_bytes))],
+                    vec![(T::I64, len_i64.clone()), (T::I64, O::uint(elem_bytes))],
                 ),
             );
-            text.emit(I::store(
-                T::Ptr,
-                O::reg(format!("dynvecbuf{dest}")),
-                owned_slot,
-            ));
+            let buf_reg = O::reg(format!("dynvecbuf{dest}"));
+            let has_len = I::icmp(ICmpCond::Sgt, T::I64, len_i64, O::int(0));
+            let is_null = I::icmp(ICmpCond::Eq, T::Ptr, buf_reg.clone(), O::null());
+            text.assign(format!("dynveclenpos{dest}"), has_len);
+            text.assign(format!("dynvecnull{dest}"), is_null);
+            let alloc_failed = I::binary(
+                BinaryOp::And,
+                T::I1,
+                O::reg(format!("dynveclenpos{dest}")),
+                O::reg(format!("dynvecnull{dest}")),
+            );
+            text.assign(format!("dynvecoom{dest}"), alloc_failed);
+            let alloc_ok_label = format!("dynvecallocok{dest}");
+            traps::emit_trap(
+                text,
+                block_id,
+                state,
+                &O::reg(format!("dynvecoom{dest}")),
+                alloc_ok_label,
+                bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+                vec![(
+                    "detail",
+                    Fact::Text(bn_catalog::text("llvm", "msg.vector_allocation_failed").into()),
+                )],
+            );
+            text.emit(I::store(T::Ptr, buf_reg, owned_slot));
 
             // Construct fat vector { ptr, i32 }
             let fat = T::struct_of([T::Ptr, T::I32]);
@@ -857,6 +878,7 @@ pub(crate) fn lower_scalar_instruction(
                     left_ty,
                     right_ty,
                     ty,
+                    analysis.consumable_string_concats.contains(destination),
                     state,
                 );
             }

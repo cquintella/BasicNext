@@ -281,11 +281,16 @@ fn allocate_string_with_capacity(
     capacity: usize,
     write_payload: impl FnOnce(*mut u8),
 ) -> *mut c_char {
-    let cap = capacity.max(len);
-    let total_alloc = HEADER_SIZE
+    if len > i32::MAX as usize {
+        trap_count("msg.string_size_fits_address_space");
+    }
+    let cap = capacity.max(len).min(i32::MAX as usize);
+    let Some(total_alloc) = HEADER_SIZE
         .checked_add(cap)
         .and_then(|size| size.checked_add(1))
-        .unwrap_or_else(|| panic!("{}", string_size_fits_address_space(),));
+    else {
+        trap_count("msg.string_size_fits_address_space");
+    };
 
     // SAFETY: the size is header + capacity + NUL, and malloc returns that many
     // bytes or null.
@@ -293,12 +298,9 @@ fn allocate_string_with_capacity(
     if base.is_null() {
         return std::ptr::null_mut();
     }
-    let len_u64 = u64::try_from(len).unwrap_or_else(|_| {
-        panic!(
-            "{}",
-            bn_catalog::text("string", "msg.string_length_fits_u64")
-        )
-    });
+    let Ok(len_u64) = u64::try_from(len) else {
+        trap_count("msg.string_length_fits_u64");
+    };
     // The block is `HEADER_SIZE + cap + 1` bytes from `malloc`, aligned for any
     // type: the header, then the payload, then a NUL.
     // SAFETY: the header fits at the start of the block, which is aligned.
@@ -417,7 +419,37 @@ pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
 /// [`string_capacities`] and `left_ptr != right_ptr`, appends `right` in place
 /// and increments `ref_count` (`1 -> 2`) so the caller's subsequent release of
 /// `left_ptr` balances ownership in O(1) amortized time.
-#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+/// Allocates a heap STRING from a C byte buffer so external libraries cross via C ABI.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_str_from_bytes(bytes: *const u8, len: usize) -> *mut c_char {
+    if bytes.is_null() || len == 0 {
+        return c_string_from_bytes(&[]);
+    }
+    // SAFETY: `bytes` is valid for `len` bytes from the caller for this call.
+    let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+    c_string_from_bytes(slice)
+}
+
+/// Returns a pointer to validated UTF-8 bytes inside `ptr` and writes their byte length.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_str_utf8_bytes(ptr: *const c_char, out_len: *mut usize) -> *const u8 {
+    let Some(bytes) = slice_from_raw(ptr) else {
+        return std::ptr::null();
+    };
+    if std::str::from_utf8(bytes).is_err() {
+        return std::ptr::null();
+    }
+    if !out_len.is_null() {
+        // SAFETY: `out_len` was checked non-null and points to a caller-owned slot.
+        unsafe { out_len.write(bytes.len()) };
+    }
+    bytes.as_ptr()
+}
+
+/// Concatenates two strings into a newly allocated buffer (never mutating `left_ptr`).
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_concat(
     left_ptr: *const c_char,
@@ -425,18 +457,44 @@ pub extern "C" fn bn_rt_str_concat(
     right_ptr: *const c_char,
     _right_len: i64,
 ) -> *mut c_char {
-    let left = slice_from_raw(left_ptr).unwrap_or(&[]);
-    let right = slice_from_raw(right_ptr).unwrap_or(&[]);
-    let left_len = left.len();
-    let right_len = right.len();
-    let total_len = left_len
-        .checked_add(right_len)
-        .unwrap_or_else(|| panic!("{}", string_size_fits_address_space()));
+    string_concat(left_ptr, right_ptr, false)
+}
 
-    if left_ptr != right_ptr
+/// Concatenates two strings, appending in place when `left_ptr` is uniquely
+/// consumed (`ref_count == 1` with tracked spare capacity) and the caller
+/// releases `left_ptr` once afterwards.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_str_concat_owned(
+    left_ptr: *const c_char,
+    _left_len: i64,
+    right_ptr: *const c_char,
+    _right_len: i64,
+) -> *mut c_char {
+    string_concat(left_ptr, right_ptr, true)
+}
+
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+fn string_concat(
+    left_ptr: *const c_char,
+    right_ptr: *const c_char,
+    allow_in_place: bool,
+) -> *mut c_char {
+    let left_len = slice_from_raw(left_ptr).map_or(0, <[u8]>::len);
+    let right = slice_from_raw(right_ptr).unwrap_or(&[]);
+    let right_len = right.len();
+    let Some(total_len) = left_len
+        .checked_add(right_len)
+        .filter(|total| i32::try_from(*total).is_ok())
+    else {
+        trap_count("msg.string_size_fits_address_space");
+    };
+
+    let left_rc = header_mut(left_ptr.cast_mut()).map(|h| h.ref_count.load(Ordering::Acquire));
+    if allow_in_place
+        && left_ptr != right_ptr
         && right_len > 0
-        && let Some(header) = header_mut(left_ptr.cast_mut())
-        && header.ref_count.load(Ordering::Acquire) == 1
+        && left_rc == Some(1)
         && let Some(cap) = take_string_capacity(left_ptr)
     {
         if total_len <= cap {
@@ -444,7 +502,7 @@ pub extern "C" fn bn_rt_str_concat(
             let data_ptr = left_ptr.cast::<u8>().cast_mut();
             // SAFETY: `left_len` is within the allocated capacity `cap`.
             let tail_ptr = unsafe { data_ptr.add(left_len) };
-            // SAFETY: `left_ptr` is uniquely owned (`ref_count == 1`), `left_ptr != right_ptr`,
+            // SAFETY: `left_ptr` is uniquely consumed, `left_ptr != right_ptr`,
             // and `tail_ptr` has at least `right_len` writable bytes.
             unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
             // SAFETY: `total_len <= cap`, and the block holds `cap + 1` payload/NUL bytes.
@@ -453,18 +511,26 @@ pub extern "C" fn bn_rt_str_concat(
             unsafe { nul_ptr.write(0) };
             // SAFETY: `data_ptr` is `HEADER_SIZE` bytes past the start of the block.
             let header_ptr = unsafe { data_ptr.sub(HEADER_SIZE).cast::<StringHeader>() };
-            // SAFETY: `header_ptr` points to the uniquely owned `StringHeader`.
+            let Ok(total_u64) = u64::try_from(total_len) else {
+                trap_count("msg.string_length_fits_u64");
+            };
+            // SAFETY: `header_ptr` points to the uniquely consumed `StringHeader`,
+            // and no shared `&StringHeader` reference remains live here.
             let header_mut_ref = unsafe { &mut *header_ptr };
-            header_mut_ref.len = u64::try_from(total_len).unwrap_or(u64::MAX);
+            header_mut_ref.len = total_u64;
             header_mut_ref.ref_count.store(2, Ordering::Release);
             record_string_capacity(left_ptr, cap);
             return left_ptr.cast_mut();
         }
         // Not enough spare capacity: allocate geometric growth (`max(total_len, cap * 2)`).
-        let grown_cap = total_len.max(cap.saturating_mul(2)).max(64);
+        let grown_cap = total_len
+            .max(cap.saturating_mul(2))
+            .max(64)
+            .min(i32::MAX as usize);
+        let left_bytes = slice_from_raw(left_ptr).unwrap_or(&[]);
         return allocate_string_with_capacity(total_len, grown_cap, |data_ptr| {
             // SAFETY: `data_ptr` has `grown_cap >= total_len` writable bytes.
-            unsafe { std::ptr::copy_nonoverlapping(left.as_ptr(), data_ptr, left_len) };
+            unsafe { std::ptr::copy_nonoverlapping(left_bytes.as_ptr(), data_ptr, left_len) };
             // SAFETY: `left_len <= total_len`.
             let tail_ptr = unsafe { data_ptr.add(left_len) };
             // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
@@ -472,17 +538,15 @@ pub extern "C" fn bn_rt_str_concat(
         });
     }
 
-    let initial_cap = if left_len > 0
-        && right_len > 0
-        && header_mut(left_ptr.cast_mut()).is_some_and(|h| h.ref_count.load(Ordering::Relaxed) == 1)
-    {
-        total_len.saturating_mul(2).max(64)
+    let left_bytes = slice_from_raw(left_ptr).unwrap_or(&[]);
+    let initial_cap = if left_len > 0 && right_len > 0 && left_rc == Some(1) {
+        total_len.saturating_mul(2).max(64).min(i32::MAX as usize)
     } else {
         total_len
     };
     allocate_string_with_capacity(total_len, initial_cap, |data_ptr| {
         // SAFETY: `data_ptr` has `initial_cap >= total_len` writable bytes and is freshly allocated.
-        unsafe { std::ptr::copy_nonoverlapping(left.as_ptr(), data_ptr, left_len) };
+        unsafe { std::ptr::copy_nonoverlapping(left_bytes.as_ptr(), data_ptr, left_len) };
         // SAFETY: `left_len <= total_len`.
         let tail_ptr = unsafe { data_ptr.add(left_len) };
         // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
@@ -878,12 +942,18 @@ mod tests {
         let mut acc = c_string_from_bytes(b"start");
         let chunk = c_string_from_bytes(b"-ab");
         // First append upgrades `acc` to a growable capacity buffer.
-        let next = bn_rt_str_concat(acc, -1, chunk, -1);
+        let next = bn_rt_str_concat_owned(acc, -1, chunk, -1);
         assert_eq!(bn_rt_str_release(acc), 0);
         acc = next;
         let grown_addr = acc as usize;
-        // Second append while uniquely owned reuses `acc` in place.
-        let in_place = bn_rt_str_concat(acc, -1, chunk, -1);
+        // Borrowing `bn_rt_str_concat` does NOT mutate `acc` in place even when ref_count == 1.
+        let borrowed = bn_rt_str_concat(acc, -1, chunk, -1);
+        assert_ne!(borrowed as usize, grown_addr);
+        assert_eq!(slice_from_raw(acc), Some(&b"start-ab"[..]));
+        assert_eq!(slice_from_raw(borrowed), Some(&b"start-ab-ab"[..]));
+        assert_eq!(bn_rt_str_release(borrowed), 0);
+        // Owned append while uniquely owned reuses `acc` in place.
+        let in_place = bn_rt_str_concat_owned(acc, -1, chunk, -1);
         assert_eq!(in_place as usize, grown_addr);
         assert_eq!(bn_rt_str_release(acc), 0);
         acc = in_place;
@@ -892,7 +962,7 @@ mod tests {
         // Sharing `acc` (`let y = acc`) prevents in-place mutation of `y`.
         assert_eq!(bn_rt_str_retain(acc), 0);
         let snapshot = acc;
-        let branched = bn_rt_str_concat(acc, -1, chunk, -1);
+        let branched = bn_rt_str_concat_owned(acc, -1, chunk, -1);
         assert_ne!(branched as usize, snapshot as usize);
         assert_eq!(bn_rt_str_release(acc), 0);
         acc = branched;

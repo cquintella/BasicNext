@@ -12,11 +12,54 @@ use super::{Address, Endpoint};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 static ACTIVE_SOCKETS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Clone, Copy)]
+struct QuotaHooks {
+    acquire: fn(usize) -> bool,
+    release: fn(),
+    count: fn() -> usize,
+}
+
+static QUOTA_HOOKS: OnceLock<QuotaHooks> = OnceLock::new();
+
+/// Registers process-wide socket quota callbacks so sibling static archives
+/// share a single counter instead of each maintaining its own `ACTIVE_SOCKETS`.
+pub fn set_quota_hooks(acquire: fn(usize) -> bool, release: fn(), count: fn() -> usize) {
+    let _ = QUOTA_HOOKS.set(QuotaHooks {
+        acquire,
+        release,
+        count,
+    });
+}
+
+/// Attempts to reserve one slot against `max` in this archive's counter.
+#[must_use]
+pub fn try_acquire_local_socket(max: usize) -> bool {
+    ACTIVE_SOCKETS
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
+            (current < max).then_some(current + 1)
+        })
+        .is_ok()
+}
+
+/// Releases one slot reserved via [`try_acquire_local_socket`].
+pub fn release_local_socket() {
+    ACTIVE_SOCKETS.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Number of active slots recorded in this archive's counter.
+#[must_use]
+pub fn local_socket_count() -> usize {
+    ACTIVE_SOCKETS.load(Ordering::SeqCst)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QuotaExceeded;
@@ -52,29 +95,33 @@ impl SocketPermit {
     /// Returns `io::ErrorKind::Other` holding `QuotaExceeded` when active sockets reach quota.
     pub fn acquire() -> io::Result<Self> {
         let max = bn_limits::net_limits().socket_handles_max;
-        let result = ACTIVE_SOCKETS.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
-            if current < max {
-                Some(current + 1)
-            } else {
-                None
-            }
-        });
-        match result {
-            Ok(_) => Ok(Self(())),
-            Err(_) => Err(io::Error::other(QuotaExceeded)),
+        let acquired = match QUOTA_HOOKS.get() {
+            Some(hooks) => (hooks.acquire)(max),
+            None => try_acquire_local_socket(max),
+        };
+        if acquired {
+            Ok(Self(()))
+        } else {
+            Err(io::Error::other(QuotaExceeded))
         }
     }
 
     /// Number of currently active socket permits in the process.
     #[must_use]
     pub fn active_count() -> usize {
-        ACTIVE_SOCKETS.load(Ordering::SeqCst)
+        match QUOTA_HOOKS.get() {
+            Some(hooks) => (hooks.count)(),
+            None => local_socket_count(),
+        }
     }
 }
 
 impl Drop for SocketPermit {
     fn drop(&mut self) {
-        ACTIVE_SOCKETS.fetch_sub(1, Ordering::SeqCst);
+        match QUOTA_HOOKS.get() {
+            Some(hooks) => (hooks.release)(),
+            None => release_local_socket(),
+        }
     }
 }
 

@@ -376,6 +376,107 @@ pub fn c_string(text: &str) -> *mut c_char {
     string::c_string_from_bytes(text.as_bytes())
 }
 
+/// Reads a regular file under the process filesystem policy across FFI boundaries.
+/// Status codes: `0` = ok, `1` = not found, `2` = forbidden, `3` = too large, `4` = I/O error.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_static_file_read_under_policy(
+    path_ptr: *const u8,
+    path_len: usize,
+    max_bytes: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+    out_mtime: *mut u64,
+    err_ptr: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> i32 {
+    if path_ptr.is_null() {
+        return 1;
+    }
+    // SAFETY: `path_ptr` was checked non-null and holds `path_len` bytes from the caller.
+    let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr, path_len) };
+    let Ok(path_text) = std::str::from_utf8(path_bytes) else {
+        return 1;
+    };
+    match static_file::read_under_policy(std::path::Path::new(path_text), max_bytes) {
+        Ok(file) => {
+            if !out_mtime.is_null() {
+                // SAFETY: `out_mtime` was checked non-null and is caller-owned.
+                unsafe { out_mtime.write(file.mtime_secs) };
+            }
+            let len = file.bytes.len();
+            let raw = if len == 0 {
+                std::ptr::null_mut()
+            } else {
+                Box::into_raw(file.bytes.into_boxed_slice()).cast::<u8>()
+            };
+            if !out_ptr.is_null() {
+                // SAFETY: `out_ptr` was checked non-null and is caller-owned.
+                unsafe { out_ptr.write(raw) };
+            }
+            if !out_len.is_null() {
+                // SAFETY: `out_len` was checked non-null and is caller-owned.
+                unsafe { out_len.write(len) };
+            }
+            0
+        }
+        Err(static_file::StaticReadError::NotFound) => 1,
+        Err(static_file::StaticReadError::Forbidden) => 2,
+        Err(static_file::StaticReadError::TooLarge) => 3,
+        Err(static_file::StaticReadError::Io(message)) => {
+            let bytes = message.as_bytes();
+            let count = bytes.len().min(err_cap);
+            if !err_ptr.is_null() && count > 0 {
+                // SAFETY: `err_ptr` holds at least `err_cap >= count` writable bytes.
+                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), err_ptr, count) };
+            }
+            if !err_len.is_null() {
+                // SAFETY: `err_len` was checked non-null and is caller-owned.
+                unsafe { err_len.write(count) };
+            }
+            4
+        }
+    }
+}
+
+/// Frees a byte buffer returned by [`bn_rt_static_file_read_under_policy`].
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_static_file_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
+        // SAFETY: `(ptr, len)` was allocated via `Box<[u8]>::into_raw` in
+        // `bn_rt_static_file_read_under_policy` and has not yet been freed.
+        drop(unsafe { Box::from_raw(slice) });
+    }
+}
+
+/// Reserves one slot against `max_sockets` in `bn_rt`'s `bn_core_net` quota counter.
+/// Sibling static archives call this over the C ABI so all sockets share one quota.
+#[cfg(feature = "net")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_net_socket_acquire(max_sockets: usize) -> i32 {
+    i32::from(bn_core_net::try_acquire_local_socket(max_sockets))
+}
+
+/// Releases one slot reserved via [`bn_rt_net_socket_acquire`].
+#[cfg(feature = "net")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_net_socket_release() {
+    bn_core_net::release_local_socket();
+}
+
+/// Returns the active socket count tracked by `bn_rt`'s `bn_core_net` quota counter.
+#[cfg(feature = "net")]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_net_socket_active_count() -> usize {
+    bn_core_net::local_socket_count()
+}
+
 #[cfg(test)]
 pub(crate) fn network_test_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();

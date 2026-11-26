@@ -87,6 +87,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     released_symbols: HashSet<SymbolId>,
     owned_struct_results: HashSet<ValueId>,
     dynamic_vector_defaults: HashSet<ValueId>,
+    consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
     uses_bn_rt: bool,
     /// The function counts references through the ARC core (`arc_runtime`).

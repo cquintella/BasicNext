@@ -32,6 +32,7 @@ mod udp;
 
 pub use socket::{
     QuotaExceeded, SocketPermit, TcpListener, TcpStream, UdpPacket, UdpSocket, is_quota_error,
+    local_socket_count, release_local_socket, set_quota_hooks, try_acquire_local_socket,
 };
 pub use tcp::{
     listener_endpoint, quota_exceeded, tcp_accept, tcp_connect, tcp_endpoint, tcp_listen, tcp_read,

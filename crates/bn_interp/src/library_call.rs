@@ -321,7 +321,6 @@ impl<'a> LibraryCall<'a> {
         frame
             .last_error
             .take()
-            .or_else(bn_abi::take_last_host_io_error)
             .unwrap_or_else(|| io::Error::from(fallback))
     }
 }
@@ -346,8 +345,9 @@ impl Write for AppendFile<'_> {
             Err(frame(self.host_context)
                 .last_error
                 .take()
-                .or_else(bn_abi::take_last_host_io_error)
-                .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe)))
+                .unwrap_or_else(|| {
+                    bn_abi::io_error_from_host_status(status, io::ErrorKind::BrokenPipe)
+                }))
         }
     }
 
@@ -387,11 +387,9 @@ extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
 }
 
 fn record_host_error(frame: &mut Frame<'_>, error: io::Error) -> i32 {
-    let kind = error.kind();
-    let message = error.to_string();
+    let status = bn_abi::host_status_from_io_error(&error);
     frame.last_error = Some(error);
-    bn_abi::set_last_host_io_error(io::Error::new(kind, message));
-    HOST_REFUSED
+    status
 }
 
 #[allow(unsafe_code, reason = "interp console slice")]

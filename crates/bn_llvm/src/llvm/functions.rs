@@ -259,7 +259,12 @@ pub(crate) fn emit_function(
                     text.emit(I::call(T::Void, "bn_rt_policy_check", status));
                     if policy.sandboxed {
                         let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
-                        text.emit(sandbox);
+                        text.assign("bn_sandbox_status", sandbox);
+                        text.emit(I::call(
+                            T::Void,
+                            "bn_rt_policy_check",
+                            vec![(T::I32, O::reg("bn_sandbox_status"))],
+                        ));
                         // Read roots (mode 0) come first, then write roots (mode 1).
                         let modes = policy
                             .read_roots
@@ -269,7 +274,16 @@ pub(crate) fn emit_function(
                         for (index, mode) in modes.enumerate() {
                             let root = O::global(format!(".bn_policy_root{index}"));
                             let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
-                            text.emit(I::call(T::I32, "bn_rt_policy_filesystem_root", args));
+                            let root_status = format!("bn_root_status{index}");
+                            text.assign(
+                                &root_status,
+                                I::call(T::I32, "bn_rt_policy_filesystem_root", args),
+                            );
+                            text.emit(I::call(
+                                T::Void,
+                                "bn_rt_policy_check",
+                                vec![(T::I32, O::reg(root_status))],
+                            ));
                         }
                     }
                 }

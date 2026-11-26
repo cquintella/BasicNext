@@ -491,18 +491,98 @@ pub(crate) fn analyze_function<'a>(
     }
 
     let mut input_targets = std::collections::HashSet::new();
+    let mut dynamic_vector_targets = std::collections::HashSet::new();
+    let mut value_uses = HashMap::<ValueId, usize>::new();
     for block in &function.blocks {
         for instruction in &block.instructions {
-            if let Instruction::Store { value, .. } = instruction
-                && input_values.contains(value)
-                && !input_targets.insert(*value)
+            for used in bn_ir::instruction_uses(instruction) {
+                *value_uses.entry(used).or_insert(0) += 1;
+            }
+            if let Instruction::Store { value, ty, .. } = instruction {
+                if input_values.contains(value) && !input_targets.insert(*value) {
+                    return Err(unsupported_instruction(
+                        module,
+                        function,
+                        instruction,
+                        "INPUT result stored more than once",
+                    ));
+                }
+                if vectors::is_dynamic_vector(ty)
+                    && (!dynamic_vector_defaults.contains(value)
+                        || !dynamic_vector_targets.insert(*value))
+                {
+                    return Err(unsupported_instruction(
+                        module,
+                        function,
+                        instruction,
+                        bn_catalog::text("llvm", "msg.dynamic_vector_copy_or_alias"),
+                    ));
+                }
+            }
+        }
+        if let bn_ir::Terminator::Return {
+            value: Some(returned),
+        } = &block.terminator
+        {
+            *value_uses.entry(*returned).or_insert(0) += 1;
+            if (vectors::is_dynamic_vector(&function.return_type)
+                || values.get(returned).is_some_and(vectors::is_dynamic_vector))
+                && let Some(instruction) = block.instructions.last()
             {
                 return Err(unsupported_instruction(
                     module,
                     function,
                     instruction,
-                    "INPUT result stored more than once",
+                    bn_catalog::text("llvm", "msg.dynamic_vector_return"),
                 ));
+            }
+        }
+    }
+    let mut consumable_string_concats = HashSet::new();
+    for block in &function.blocks {
+        for (idx, instruction) in block.instructions.iter().enumerate() {
+            let Instruction::Binary {
+                destination,
+                operator,
+                left,
+                right,
+                ty,
+                ..
+            } = instruction
+            else {
+                continue;
+            };
+            if operator != "Plus" || *ty != Type::String || left == right {
+                continue;
+            }
+            let next_store_overwrites_loaded_symbol = idx > 0
+                && matches!(
+                    (&block.instructions[idx - 1], block.instructions.get(idx + 1)),
+                    (
+                        Instruction::Load {
+                            destination: loaded,
+                            symbol: load_sym,
+                            ..
+                        },
+                        Some(Instruction::Store {
+                            symbol: store_sym,
+                            value: stored,
+                            previous: Some(_),
+                            ..
+                        }),
+                    ) if loaded == left
+                        && load_sym == store_sym
+                        && stored == destination
+                        && value_uses.get(left) == Some(&1)
+                        && value_uses.get(destination) == Some(&1)
+                );
+            let released_right_after = value_uses.get(left) == Some(&2)
+                && matches!(
+                    block.instructions.get(idx + 1),
+                    Some(Instruction::Release { value: released, .. }) if released == left
+                );
+            if next_store_overwrites_loaded_symbol || released_right_after {
+                consumable_string_concats.insert(*destination);
             }
         }
     }
@@ -564,6 +644,7 @@ pub(crate) fn analyze_function<'a>(
         released_symbols,
         owned_struct_results,
         dynamic_vector_defaults,
+        consumable_string_concats,
         uses_string_concat,
         uses_bn_rt,
         uses_temporal,

@@ -508,6 +508,11 @@ pub(crate) fn extract_optional_float(
     );
 }
 
+/// Whether `ty` is a dynamically sized vector (`u64::MAX` dimension).
+pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
+    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&u64::MAX))
+}
+
 /// The storage of a fixed vector and its outermost count: `[count x element]`
 /// for one dimension, the block of [`nested_vectors`] for more.
 pub(crate) fn fixed_vector_array(ty: &Type) -> Option<(T, u64)> {

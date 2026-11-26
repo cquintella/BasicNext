@@ -40,3 +40,6 @@ msg.validated_power_operand = validated power operand
 msg.validated_exit_code_type = validated exit code type
 msg.fits_usize_3 = fits usize
 msg.vector_field_store_on_non_vector_type = vector field store on non-vector type
+msg.vector_allocation_failed = vector allocation failed
+msg.dynamic_vector_copy_or_alias = copy or alias of a dynamically sized vector
+msg.dynamic_vector_return = returning a dynamically sized vector

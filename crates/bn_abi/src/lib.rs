@@ -22,27 +22,57 @@ pub use report::{
 };
 pub use text::{HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, transfer_slice};
 
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::io;
 use std::os::raw::c_char;
 
-thread_local! {
-    static LAST_HOST_IO_ERROR: RefCell<Option<io::Error>> = const { RefCell::new(None) };
-}
+/// Host callback refusal codes returned directly across `bn_host_v1` function
+/// pointers so `staticlib` and interpreted boundaries preserve `io::ErrorKind`
+/// without cross-archive thread-local state.
+pub const HOST_ERR_NOT_FOUND: i32 = -1;
+pub const HOST_ERR_PERMISSION_DENIED: i32 = -2;
+pub const HOST_ERR_INVALID_INPUT: i32 = -3;
+pub const HOST_ERR_ALREADY_EXISTS: i32 = -4;
+pub const HOST_ERR_IS_A_DIRECTORY: i32 = -5;
+pub const HOST_ERR_BROKEN_PIPE: i32 = -6;
+pub const HOST_ERR_TIMED_OUT: i32 = -7;
+pub const HOST_ERR_INTERRUPTED: i32 = -8;
+pub const HOST_ERR_WRITE_ZERO: i32 = -9;
+pub const HOST_ERR_OTHER: i32 = -10;
 
-/// Records the `io::Error` a host callback encountered before returning a
-/// non-zero status, so the calling library sink can inspect the exact error
-/// without changing the v0 host table layout.
-pub fn set_last_host_io_error(error: io::Error) {
-    LAST_HOST_IO_ERROR.with(|slot| *slot.borrow_mut() = Some(error));
-}
-
-/// Takes the `io::Error` recorded by the most recent host callback on this
-/// thread, if any.
+/// Maps an [`io::Error`] from a host callback to a portable non-`BN_OK` status.
 #[must_use]
-pub fn take_last_host_io_error() -> Option<io::Error> {
-    LAST_HOST_IO_ERROR.with(|slot| slot.borrow_mut().take())
+pub fn host_status_from_io_error(error: &io::Error) -> i32 {
+    match error.kind() {
+        io::ErrorKind::NotFound => HOST_ERR_NOT_FOUND,
+        io::ErrorKind::PermissionDenied => HOST_ERR_PERMISSION_DENIED,
+        io::ErrorKind::InvalidInput => HOST_ERR_INVALID_INPUT,
+        io::ErrorKind::AlreadyExists => HOST_ERR_ALREADY_EXISTS,
+        io::ErrorKind::IsADirectory => HOST_ERR_IS_A_DIRECTORY,
+        io::ErrorKind::BrokenPipe => HOST_ERR_BROKEN_PIPE,
+        io::ErrorKind::TimedOut => HOST_ERR_TIMED_OUT,
+        io::ErrorKind::Interrupted => HOST_ERR_INTERRUPTED,
+        io::ErrorKind::WriteZero => HOST_ERR_WRITE_ZERO,
+        _ => HOST_ERR_OTHER,
+    }
+}
+
+/// Reconstructs an [`io::Error`] from a non-`BN_OK` host callback status.
+#[must_use]
+pub fn io_error_from_host_status(status: i32, fallback: io::ErrorKind) -> io::Error {
+    let kind = match status {
+        HOST_ERR_NOT_FOUND => io::ErrorKind::NotFound,
+        HOST_ERR_PERMISSION_DENIED => io::ErrorKind::PermissionDenied,
+        HOST_ERR_INVALID_INPUT => io::ErrorKind::InvalidInput,
+        HOST_ERR_ALREADY_EXISTS => io::ErrorKind::AlreadyExists,
+        HOST_ERR_IS_A_DIRECTORY => io::ErrorKind::IsADirectory,
+        HOST_ERR_BROKEN_PIPE => io::ErrorKind::BrokenPipe,
+        HOST_ERR_TIMED_OUT => io::ErrorKind::TimedOut,
+        HOST_ERR_INTERRUPTED => io::ErrorKind::Interrupted,
+        HOST_ERR_WRITE_ZERO => io::ErrorKind::WriteZero,
+        _ => fallback,
+    };
+    io::Error::from(kind)
 }
 
 /// The ABI version this crate serves. Version 0 may still change.

@@ -1331,6 +1331,74 @@ END FUNCTION
             "{backend} overflow stderr: {stderr}"
         );
     }
+
+    // Unsupported dynamic 1D vector forms (ARC elements, STRUCT elements, escaping/copy) are
+    // rejected cleanly at compile time instead of hanging, dereferencing NULL, or UAF.
+    for (name, source) in [
+        (
+            "dynvec_string.bn",
+            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS STRING[n]\nPRINT LEN(v)\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_struct.bn",
+            "STRUCT Pair\n    PUBLIC a AS INTEGER\n    PUBLIC b AS INTEGER\nEND STRUCT\nFUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS Pair[n]\nPRINT v[0].a\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_return.bn",
+            "FUNCTION Make(n AS INTEGER) AS INT64[]\nLET v AS INT64[n]\nRETURN v\nEND FUNCTION\nFUNCTION Start() AS VOID\nLET w AS INT64[] = Make(2)\nPRINT LEN(w)\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_copy.bn",
+            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS INT64[n]\nLET w AS INT64[] = v\nPRINT LEN(w)\nEND FUNCTION\n",
+        ),
+    ] {
+        let bad_path = directory.join(name);
+        fs::write(&bad_path, source).expect("write unsupported dynvec case");
+        let built = execute(
+            bnc().args([
+                bad_path.to_str().expect("path"),
+                "-o",
+                directory.join("bad_dynvec.out").to_str().expect("out"),
+            ]),
+            None,
+        );
+        assert!(
+            !built.status.success(),
+            "unsupported dynamic vector case {name} must fail cleanly at compile time"
+        );
+    }
+
+    // String concatenation preserves value immutability for borrowed bindings while still
+    // accumulating self-appends in loops identically on both backends.
+    let concat_path = directory.join("string_concat_value_semantics.bn");
+    fs::write(
+        &concat_path,
+        r#"FUNCTION Start() AS VOID
+    LET acc AS STRING = ("start" + "-1") + "-2"
+    LET other AS STRING = acc + "-3"
+    PRINT acc
+    PRINT other
+    LET loop_acc AS STRING = "seed"
+    FOR i AS INTEGER = 1 TO 4
+        loop_acc = loop_acc + "-x"
+    END FOR
+    PRINT loop_acc
+END FUNCTION
+"#,
+    )
+    .expect("write string concat parity fixture");
+    let concat_bin = compile_native(&concat_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&concat_path, None)),
+        ("native", execute_artifact(&concat_bin, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start-1-2\nstart-1-2-3\nseed-x-x-x-x\n",
+            "{backend}"
+        );
+    }
 }
 
 /// An owned temporary tested with `IS Error` (including a library handle from an
@@ -1411,4 +1479,39 @@ END FUNCTION
     let interpreted = interpret(&path, None);
     assert_success(&interpreted, "bni run owned temporary IS Error");
     assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "0\n");
+
+    let local_box_path = directory.join("local_box_is_error.bn");
+    fs::write(
+        &local_box_path,
+        r#"CLASS Box
+    PUBLIC value AS INTEGER = 7
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeBox(fail AS BOOLEAN) AS Box OR Error
+    RETURN NEW Box()
+END FUNCTION
+
+FUNCTION CheckLocal() AS INTEGER
+    IF MakeBox(FALSE) IS Error THEN
+        RETURN 3
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT CheckLocal()
+END FUNCTION
+"#,
+    )
+    .expect("write local_box_is_error.bn");
+    let box_bin = compile_native(&local_box_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&local_box_path, None)),
+        ("native", execute_artifact(&box_bin, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n", "{backend}");
+    }
 }

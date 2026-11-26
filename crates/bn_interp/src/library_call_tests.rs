@@ -31,11 +31,9 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
             .join("nested.log");
         let missing_c = std::ffi::CString::new(missing.to_string_lossy().as_bytes()).expect("cstr");
         let open_status = call.with_context(|ctx| call_file_open_append(ctx, &missing_c));
-        assert_eq!(open_status, super::HOST_REFUSED);
+        assert_ne!(open_status, bn_abi::BN_OK);
         assert_eq!(
-            bn_abi::take_last_host_io_error()
-                .expect("preserved io::Error")
-                .kind(),
+            bn_abi::io_error_from_host_status(open_status, std::io::ErrorKind::Other).kind(),
             std::io::ErrorKind::PermissionDenied
         );
     }
@@ -47,10 +45,9 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
             .join("nested.log");
         let missing_c = std::ffi::CString::new(missing.to_string_lossy().as_bytes()).expect("cstr");
         let open_status = call.with_context(|ctx| call_file_open_append(ctx, &missing_c));
-        assert_eq!(open_status, super::HOST_REFUSED);
+        assert_ne!(open_status, bn_abi::BN_OK);
         assert_eq!(
-            bn_abi::take_last_host_io_error()
-                .expect("preserved NotFound io::Error")
+            bn_abi::io_error_from_host_status(open_status, std::io::ErrorKind::PermissionDenied)
                 .kind(),
             std::io::ErrorKind::NotFound
         );

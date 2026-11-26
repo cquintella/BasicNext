@@ -23,7 +23,7 @@ use fields::{
 };
 use index::index_result_matches;
 pub use operands::instruction_result;
-pub(crate) use operands::instruction_uses;
+pub use operands::instruction_uses;
 use operands::{instruction_defines, instruction_type};
 pub use ownership::yields_new_string;
 #[cfg(test)]

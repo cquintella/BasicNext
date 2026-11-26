@@ -681,15 +681,16 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    let mut policy = current_mut();
-    *policy.fs_mut() = FsPolicy::denied();
-    if let Err(error) = policy.narrow_from_env(|name| std::env::var(name).ok()) {
+    let mut next = current().clone();
+    *next.fs_mut() = FsPolicy::denied();
+    if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         eprintln!(
             "{}",
             bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
         );
         return POLICY_INVALID;
     }
+    *current_mut() = next;
     POLICY_OK
 }
 
@@ -705,15 +706,16 @@ pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) 
     let Ok(root) = RootedDir::new(Path::new(&path)) else {
         return POLICY_INVALID;
     };
-    let mut policy = current_mut();
-    policy.fs_mut().add_root(write != 0, root);
-    if let Err(error) = policy.narrow_from_env(|name| std::env::var(name).ok()) {
+    let mut next = current().clone();
+    next.fs_mut().add_root(write != 0, root);
+    if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         eprintln!(
             "{}",
             bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)])
         );
         return POLICY_INVALID;
     }
+    *current_mut() = next;
     POLICY_OK
 }
 

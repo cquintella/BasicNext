@@ -423,7 +423,9 @@ impl NetProvider {
             bn_rt::net::OP_ADDRESSES_COUNT => {
                 require_arity(name, arguments, 1, span)?;
                 let values = net_addresses(&arguments[0], span)?;
-                integer_from_i128_count(values.len() as i128, span)
+                let ok = authorized(core, bn_rt::net::OP_ADDRESSES_COUNT, "action.addresses_get")
+                    .is_ok();
+                integer_from_i128_count(if ok { values.len() as i128 } else { -2 }, span)
             }
             bn_rt::net::OP_ADDRESSES_GET => {
                 require_arity(name, arguments, 2, span)?;

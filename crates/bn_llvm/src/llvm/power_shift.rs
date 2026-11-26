@@ -345,11 +345,17 @@ pub(crate) fn emit_string_concat(
     destination: ValueId,
     left: ValueId,
     right: ValueId,
+    consume_left: bool,
 ) {
     let dest = destination.0;
+    let symbol = if consume_left {
+        "bn_rt_str_concat_owned"
+    } else {
+        "bn_rt_str_concat"
+    };
     let call = I::call(
         T::Ptr,
-        "bn_rt_str_concat",
+        symbol,
         vec![
             (T::Ptr, v(left)),
             (T::I64, O::int(-1)),

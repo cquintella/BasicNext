@@ -148,6 +148,7 @@ signatures! {
     STR_ASC = "bn_rt_str_asc"(Ptr) -> I64;
     STR_CHAR_UTF8 = "bn_rt_str_char_utf8"(I64) -> I64;
     STR_CONCAT = "bn_rt_str_concat"(Ptr, I64, Ptr, I64) -> Ptr;
+    STR_CONCAT_OWNED = "bn_rt_str_concat_owned"(Ptr, I64, Ptr, I64) -> Ptr;
     STR_CMP = "bn_rt_str_cmp"(Ptr, Ptr) -> I32;
     STR_EQ = "bn_rt_str_eq"(Ptr, Ptr) -> I32;
     STR_FROM_CHAR = "bn_rt_str_from_char"(I64) -> Ptr;
@@ -205,7 +206,7 @@ declarations! {
     TEMPORAL_TIMEZONE_OFFSET TEMPORAL_TIMEZONE_IS_DST TEMPORAL_TIMESTAMP_AT_ZONE TEMPORAL_TIMESTAMP_FROM_LOCAL
     ;
     STRING_CONCAT_DECLARATIONS =
-    STR_CONCAT MALLOC LLVM_MEMCPY_P0_P0_I64
+    STR_CONCAT STR_CONCAT_OWNED MALLOC LLVM_MEMCPY_P0_P0_I64
     ;
     ARC_DECLARATIONS = ARC_REGISTER ARC_RETAIN ARC_RELEASE ARC_FINISH_DESTROY ARC_ADDRESS;
     PRINT_DECLARATIONS = PRINTF PUTCHAR PRINT_STR;
