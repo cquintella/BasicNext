@@ -59,43 +59,44 @@ pub(crate) fn lower_terminator(
         {
             cleanup_owned_memory(text, module, analysis, symbols, state);
             let union = union_ty();
-            let insert = |text: &mut crate::ir::LlvmModule,
-                          name: &str,
-                          from: LlvmOperand,
-                          ty,
-                          value,
-                          index| {
-                text.assign(
-                    name,
-                    LlvmInst::insert(union.clone(), from, ty, value, index),
-                );
-            };
-            insert(
-                text,
-                "implicitret0",
-                LlvmOperand::undef(),
-                LlvmType::I1,
-                LlvmOperand::bool(false),
-                0,
+            let tag = text.fresh_tag();
+            let (r0, r1, r2) = (
+                format!("implicitret0_{tag}"),
+                format!("implicitret1_{tag}"),
+                format!("implicitret2_{tag}"),
             );
-            insert(
-                text,
-                "implicitret1",
-                LlvmOperand::reg("implicitret0"),
-                LlvmType::Ptr,
-                LlvmOperand::null(),
-                1,
+            text.assign(
+                &r0,
+                LlvmInst::insert(
+                    union.clone(),
+                    LlvmOperand::undef(),
+                    LlvmType::I1,
+                    LlvmOperand::bool(false),
+                    0,
+                ),
             );
-            insert(
-                text,
-                "implicitret2",
-                LlvmOperand::reg("implicitret1"),
-                LlvmType::I64,
-                LlvmOperand::int(0),
-                2,
+            text.assign(
+                &r1,
+                LlvmInst::insert(
+                    union.clone(),
+                    LlvmOperand::reg(&r0),
+                    LlvmType::Ptr,
+                    LlvmOperand::null(),
+                    1,
+                ),
+            );
+            text.assign(
+                &r2,
+                LlvmInst::insert(
+                    union,
+                    LlvmOperand::reg(&r1),
+                    LlvmType::I64,
+                    LlvmOperand::int(0),
+                    2,
+                ),
             );
             text.emit(LlvmInst::Ret {
-                val: Some((union_ty(), LlvmOperand::reg("implicitret2"))),
+                val: Some((union_ty(), LlvmOperand::reg(&r2))),
             });
         }
         Terminator::Return { value: None } => text.emit(LlvmInst::Unreachable),
@@ -419,6 +420,18 @@ pub(crate) fn cleanup_owned_memory(
                 vec![(LlvmType::Ptr, reg(pointer.clone()))],
             ));
         }
+        free(text, pointer);
+    }
+    let mut dynamic_vectors = analysis
+        .dynamic_vector_defaults
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    dynamic_vectors.sort_by_key(|value| value.0);
+    for value in dynamic_vectors {
+        let pointer = format!("dynvecfree{cleanup}_{}", value.0);
+        let load = LlvmInst::load(LlvmType::Ptr, reg(format!("dynvecowned{}", value.0)));
+        text.assign(pointer.clone(), load);
         free(text, pointer);
     }
 }
@@ -901,48 +914,32 @@ pub(crate) fn emit_checked_integer_op(
 }
 
 pub(crate) fn checked_intrinsic_name(ty: &Type, operator: &str) -> Option<&'static str> {
-    let width = match llvm_type(ty)? {
-        LlvmType::I8 => "i8",
-        LlvmType::I16 => "i16",
-        LlvmType::I32 => "i32",
-        LlvmType::I64 => "i64",
-        _ => return None,
-    };
     let signed = !is_unsigned(ty);
-    match operator {
-        "Plus" => Some(match (signed, width) {
-            (true, "i8") => "llvm.sadd.with.overflow.i8",
-            (true, "i16") => "llvm.sadd.with.overflow.i16",
-            (true, "i32") => "llvm.sadd.with.overflow.i32",
-            (true, "i64") => "llvm.sadd.with.overflow.i64",
-            (false, "i8") => "llvm.uadd.with.overflow.i8",
-            (false, "i16") => "llvm.uadd.with.overflow.i16",
-            (false, "i32") => "llvm.uadd.with.overflow.i32",
-            (false, "i64") => "llvm.uadd.with.overflow.i64",
-            _ => unreachable!(),
-        }),
-        "Minus" => Some(match (signed, width) {
-            (true, "i8") => "llvm.ssub.with.overflow.i8",
-            (true, "i16") => "llvm.ssub.with.overflow.i16",
-            (true, "i32") => "llvm.ssub.with.overflow.i32",
-            (true, "i64") => "llvm.ssub.with.overflow.i64",
-            (false, "i8") => "llvm.usub.with.overflow.i8",
-            (false, "i16") => "llvm.usub.with.overflow.i16",
-            (false, "i32") => "llvm.usub.with.overflow.i32",
-            (false, "i64") => "llvm.usub.with.overflow.i64",
-            _ => unreachable!(),
-        }),
-        "Star" | "Multiply" => Some(match (signed, width) {
-            (true, "i8") => "llvm.smul.with.overflow.i8",
-            (true, "i16") => "llvm.smul.with.overflow.i16",
-            (true, "i32") => "llvm.smul.with.overflow.i32",
-            (true, "i64") => "llvm.smul.with.overflow.i64",
-            (false, "i8") => "llvm.umul.with.overflow.i8",
-            (false, "i16") => "llvm.umul.with.overflow.i16",
-            (false, "i32") => "llvm.umul.with.overflow.i32",
-            (false, "i64") => "llvm.umul.with.overflow.i64",
-            _ => unreachable!(),
-        }),
+    match (operator, signed, llvm_type(ty)?) {
+        ("Plus", true, LlvmType::I8) => Some("llvm.sadd.with.overflow.i8"),
+        ("Plus", true, LlvmType::I16) => Some("llvm.sadd.with.overflow.i16"),
+        ("Plus", true, LlvmType::I32) => Some("llvm.sadd.with.overflow.i32"),
+        ("Plus", true, LlvmType::I64) => Some("llvm.sadd.with.overflow.i64"),
+        ("Plus", false, LlvmType::I8) => Some("llvm.uadd.with.overflow.i8"),
+        ("Plus", false, LlvmType::I16) => Some("llvm.uadd.with.overflow.i16"),
+        ("Plus", false, LlvmType::I32) => Some("llvm.uadd.with.overflow.i32"),
+        ("Plus", false, LlvmType::I64) => Some("llvm.uadd.with.overflow.i64"),
+        ("Minus", true, LlvmType::I8) => Some("llvm.ssub.with.overflow.i8"),
+        ("Minus", true, LlvmType::I16) => Some("llvm.ssub.with.overflow.i16"),
+        ("Minus", true, LlvmType::I32) => Some("llvm.ssub.with.overflow.i32"),
+        ("Minus", true, LlvmType::I64) => Some("llvm.ssub.with.overflow.i64"),
+        ("Minus", false, LlvmType::I8) => Some("llvm.usub.with.overflow.i8"),
+        ("Minus", false, LlvmType::I16) => Some("llvm.usub.with.overflow.i16"),
+        ("Minus", false, LlvmType::I32) => Some("llvm.usub.with.overflow.i32"),
+        ("Minus", false, LlvmType::I64) => Some("llvm.usub.with.overflow.i64"),
+        ("Star" | "Multiply", true, LlvmType::I8) => Some("llvm.smul.with.overflow.i8"),
+        ("Star" | "Multiply", true, LlvmType::I16) => Some("llvm.smul.with.overflow.i16"),
+        ("Star" | "Multiply", true, LlvmType::I32) => Some("llvm.smul.with.overflow.i32"),
+        ("Star" | "Multiply", true, LlvmType::I64) => Some("llvm.smul.with.overflow.i64"),
+        ("Star" | "Multiply", false, LlvmType::I8) => Some("llvm.umul.with.overflow.i8"),
+        ("Star" | "Multiply", false, LlvmType::I16) => Some("llvm.umul.with.overflow.i16"),
+        ("Star" | "Multiply", false, LlvmType::I32) => Some("llvm.umul.with.overflow.i32"),
+        ("Star" | "Multiply", false, LlvmType::I64) => Some("llvm.umul.with.overflow.i64"),
         _ => None,
     }
 }

@@ -391,6 +391,15 @@ pub(crate) fn emit_function(
             for value in owned_struct_results {
                 emit_flag_slot(text, &format!("structowned{}", value.0), T::Ptr, O::null());
             }
+            let mut dynamic_vector_defaults = analysis
+                .dynamic_vector_defaults
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            dynamic_vector_defaults.sort_by_key(|value| value.0);
+            for value in dynamic_vector_defaults {
+                emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
+            }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();
             multi_defs.sort_by_key(|value| value.0);
             for value in multi_defs {

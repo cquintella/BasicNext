@@ -197,7 +197,7 @@ fn align_to(offset: u32, alignment: u32) -> u32 {
     }
 }
 
-fn llvm_storage_layout(module: &Module, ty: &Type) -> Option<(u32, u32)> {
+pub(crate) fn llvm_storage_layout(module: &Module, ty: &Type) -> Option<(u32, u32)> {
     let mut visited = std::collections::HashSet::new();
     llvm_storage_layout_inner(module, ty, &mut visited)
 }

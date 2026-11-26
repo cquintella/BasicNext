@@ -153,13 +153,6 @@ pub(crate) fn lower_scalar_instruction(
                     bn_catalog::text("llvm", "msg.validated_dynamic_default_type")
                 );
             };
-            let element_llvm = llvm_type(element).unwrap_or_else(|| {
-                panic!(
-                    "{}",
-                    bn_catalog::text("llvm", "msg.validated_vector_element_type",)
-                )
-            });
-            let element_ty = element_llvm.clone();
             let dest = destination.0;
             let dim_id = dynamic_dimensions[0];
             let dim_ty = analysis.values.get(&dim_id).unwrap_or_else(|| {
@@ -176,8 +169,23 @@ pub(crate) fn lower_scalar_instruction(
             });
             let dim_op = O::reg(format!("v{}", dim_id.0));
 
+            let wide_op = if dim_llvm == T::I128 {
+                dim_op.clone()
+            } else {
+                let op = if is_unsigned(dim_ty) {
+                    CastOp::ZExt
+                } else {
+                    CastOp::SExt
+                };
+                text.assign(
+                    format!("dynvecwide{dest}"),
+                    I::cast(op, dim_llvm.clone(), dim_op.clone(), T::I128),
+                );
+                O::reg(format!("dynvecwide{dest}"))
+            };
+
             // Check if dimension < 0 -> trap INVALID_VECTOR_DIMENSION
-            let is_neg = I::icmp(ICmpCond::Slt, dim_llvm.clone(), dim_op.clone(), O::int(0));
+            let is_neg = I::icmp(ICmpCond::Slt, T::I128, wide_op.clone(), O::int(0));
             text.assign(format!("dynvecneg{dest}"), is_neg);
             let ok_label = format!("dynvecok{dest}");
             let neg_op = O::reg(format!("dynvecneg{dest}"));
@@ -197,6 +205,25 @@ pub(crate) fn lower_scalar_instruction(
                         )
                         .into(),
                     ),
+                )],
+            );
+
+            // Check if dimension > i32::MAX -> trap NUMERIC_OVERFLOW
+            let is_too_large =
+                I::icmp(ICmpCond::Sgt, T::I128, wide_op, O::int(i64::from(i32::MAX)));
+            text.assign(format!("dynvecbig{dest}"), is_too_large);
+            let fits_label = format!("dynvecfits{dest}");
+            let big_op = O::reg(format!("dynvecbig{dest}"));
+            traps::emit_trap(
+                text,
+                block_id,
+                state,
+                &big_op,
+                fits_label,
+                bn_diag::DiagId::NUMERIC_OVERFLOW,
+                vec![(
+                    "operation",
+                    Fact::Text(bn_diag::trap_texts::CONVERTING_TO_INTEGER.into()),
                 )],
             );
 
@@ -221,32 +248,37 @@ pub(crate) fn lower_scalar_instruction(
                 O::reg(format!("dynveclen64_{dest}"))
             };
 
-            let elem_bytes: u64 = match element_ty {
-                T::I1 | T::I8 => 1,
-                T::I16 => 2,
-                T::I32 | T::Float => 4,
-                T::I64 | T::Double | T::Ptr => 8,
-                _ => 8,
-            };
-
-            // Allocate buffer on stack with dynamic count
-            text.assign(
-                format!("dynvecbuf{dest}"),
-                I::alloca_counted(element_ty, T::I64, len_i64.clone()),
+            let elem_bytes = u64::from(
+                llvm_storage_layout(module, element)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{}",
+                            bn_catalog::text("llvm", "msg.validated_vector_element_type")
+                        )
+                    })
+                    .0,
             );
 
-            // Compute byte size = len_i64 * elem_bytes
-            let byte_count = I::binary(BinaryOp::Mul, T::I64, len_i64, O::uint(elem_bytes));
-            text.assign(format!("dynvecbytes{dest}"), byte_count);
+            // Free any previous buffer owned by this Default site (e.g. inside a loop)
+            let owned_slot = O::reg(format!("dynvecowned{dest}"));
+            let prev_ptr = format!("dynvecprev{dest}");
+            text.assign(&prev_ptr, I::load(T::Ptr, owned_slot.clone()));
+            text.emit(I::call(T::Void, "free", vec![(T::Ptr, O::reg(prev_ptr))]));
 
-            // Zero-initialize buffer via llvm.memset.p0.i64
-            let memset_args = vec![
-                (T::Ptr, O::reg(format!("dynvecbuf{dest}"))),
-                (T::I8, O::int(0)),
-                (T::I64, O::reg(format!("dynvecbytes{dest}"))),
-                (T::I1, O::bool(false)),
-            ];
-            text.emit(I::call(T::Void, "llvm.memset.p0.i64", memset_args));
+            // Allocate zero-initialized buffer on the heap via calloc(len_i64, elem_bytes)
+            text.assign(
+                format!("dynvecbuf{dest}"),
+                I::call(
+                    T::Ptr,
+                    "calloc",
+                    vec![(T::I64, len_i64), (T::I64, O::uint(elem_bytes))],
+                ),
+            );
+            text.emit(I::store(
+                T::Ptr,
+                O::reg(format!("dynvecbuf{dest}")),
+                owned_slot,
+            ));
 
             // Construct fat vector { ptr, i32 }
             let fat = T::struct_of([T::Ptr, T::I32]);

@@ -158,13 +158,6 @@ pub(crate) fn emit_preamble(
             class_names.insert(class.to_string());
         }
     }
-    if !class_names.is_empty()
-        && !functions
-            .iter()
-            .any(|(_, analysis)| analysis.uses_string_ops)
-    {
-        write_declarations(text, &[&runtime_abi::STR_EQ]);
-    }
     if uses_arc {
         // The classes `NEW` creates: the destruction dispatches on them, and
         // their destructors and field releases are emitted.

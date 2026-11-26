@@ -14,7 +14,6 @@ use crate::{
     },
     layout::{handle_result_ty, vector_ty},
 };
-use runtime_abi::STR_EQ;
 
 /// A call argument: its LLVM type and operand.
 type Argument = (LlvmType, LlvmOperand);
@@ -386,17 +385,8 @@ fn emit_virtual_method_call(
         };
         let class_global = LlvmOperand::global(format!(".bn_cls_{}", sanitize_symbol(class)));
         text.assign(
-            format!("veq{n}_{index}"),
-            STR_EQ.call([reg(format!("vcls{n}")), class_global]),
-        );
-        text.assign(
             format!("vhit{n}_{index}"),
-            LlvmInst::icmp(
-                ICmpCond::Ne,
-                I32,
-                reg(format!("veq{n}_{index}")),
-                LlvmOperand::int(0),
-            ),
+            LlvmInst::icmp(ICmpCond::Eq, Ptr, reg(format!("vcls{n}")), class_global),
         );
         text.emit(LlvmInst::CondBr {
             cond: reg(format!("vhit{n}_{index}")),

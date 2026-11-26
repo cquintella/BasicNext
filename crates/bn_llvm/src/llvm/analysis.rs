@@ -31,6 +31,7 @@ pub(crate) fn analyze_function<'a>(
     let mut def_counts = HashMap::<ValueId, usize>::new();
     let mut input_values = HashSet::new();
     let mut owned_struct_results = HashSet::new();
+    let mut dynamic_vector_defaults = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
         .blocks
@@ -161,7 +162,8 @@ pub(crate) fn analyze_function<'a>(
                     || vectors::nested_default(ty, dimensions, dynamic_dimensions) =>
                 {
                     if !dynamic_dimensions.is_empty() {
-                        intrinsics.insert(crate::runtime_abi::memset());
+                        uses_heap = true;
+                        dynamic_vector_defaults.insert(*destination);
                     }
                     if function.kind == FunctionKind::Default
                         && llvm_type(ty) == Some(LlvmType::Ptr)
@@ -561,6 +563,7 @@ pub(crate) fn analyze_function<'a>(
         input_count,
         released_symbols,
         owned_struct_results,
+        dynamic_vector_defaults,
         uses_string_concat,
         uses_bn_rt,
         uses_temporal,

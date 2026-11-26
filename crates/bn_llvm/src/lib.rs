@@ -86,6 +86,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     input_count: usize,
     released_symbols: HashSet<SymbolId>,
     owned_struct_results: HashSet<ValueId>,
+    dynamic_vector_defaults: HashSet<ValueId>,
     uses_string_concat: bool,
     uses_bn_rt: bool,
     /// The function counts references through the ARC core (`arc_runtime`).
@@ -1008,5 +1009,5 @@ use helpers::{
 };
 use layout::{
     OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, field_byte_offset, field_type,
-    is_struct_type, struct_copy_supported, struct_owner, vector_field_offsets,
+    is_struct_type, llvm_storage_layout, struct_copy_supported, struct_owner, vector_field_offsets,
 };

@@ -239,16 +239,6 @@ pub(crate) fn memmove() -> Intrinsic {
     }
 }
 
-/// `llvm.memset.p0.i64`: zero-initialization of dynamic vector buffers.
-pub(crate) fn memset() -> Intrinsic {
-    let params = vec![LlvmType::Ptr, LlvmType::I8, LlvmType::I64, LlvmType::I1];
-    Intrinsic {
-        name: "llvm.memset.p0.i64",
-        ret: LlvmType::Void,
-        params,
-    }
-}
-
 /// `llvm.frameaddress.p0`: the current frame, for the stack check.
 pub(crate) fn frame_address() -> Intrinsic {
     let params = vec![LlvmType::I32];

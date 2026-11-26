@@ -1165,3 +1165,250 @@ END FUNCTION
         );
     }
 }
+
+/// Virtual dispatch compares class tags by pointer (`icmp eq ptr`) without reading
+/// 16 bytes before `.bn_cls_*`, and multiple bare `RETURN`s in a `VOID OR Error`
+/// function emit distinct SSA names.
+#[test]
+fn virtual_dispatch_and_multiple_bare_returns_match_on_both_backends() {
+    let directory = TestDir::new("virtual-dispatch-and-bare-returns").expect("create directory");
+    let path = directory.join("main.bn");
+    fs::write(
+        &path,
+        r#"CLASS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Describe() AS STRING
+        RETURN "base"
+    END FUNCTION
+END CLASS
+
+CLASS ChildA EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Describe() AS STRING
+        RETURN "child-a"
+    END FUNCTION
+END CLASS
+
+CLASS ChildB EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Describe() AS STRING
+        RETURN "child-b"
+    END FUNCTION
+END CLASS
+
+FUNCTION CheckBareReturns(n AS INTEGER) AS VOID OR Error
+    IF n = 0 THEN
+        RETURN
+    END IF
+    IF n = 1 THEN
+        RETURN
+    END IF
+    RETURN
+END FUNCTION
+
+FUNCTION CallDescribe(item AS Base) AS STRING
+    RETURN item.Describe()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET base AS Base = NEW Base()
+    LET a AS Base = NEW ChildA()
+    LET b AS Base = NEW ChildB()
+    PRINT CallDescribe(base), CallDescribe(a), CallDescribe(b)
+    PRINT CheckBareReturns(0) IS Error, CheckBareReturns(1) IS Error, CheckBareReturns(2) IS Error
+END FUNCTION
+"#,
+    )
+    .expect("write virtual-dispatch-and-bare-returns fixture");
+
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
+    assert_success(&emitted, "emit llvm for virtual dispatch");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    assert!(
+        !llvm
+            .lines()
+            .any(|line| line.contains("@bn_rt_str_eq(") && line.contains("@.bn_cls_")),
+        "virtual dispatch must not pass @.bn_cls_* to bn_rt_str_eq"
+    );
+    assert!(
+        llvm.lines()
+            .any(|line| line.contains("icmp eq ptr") && line.contains("@.bn_cls_")),
+        "virtual dispatch must compare @.bn_cls_* with icmp eq ptr"
+    );
+
+    let artifact = compile_native(&path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "base child-a child-b\nFALSE FALSE FALSE\n",
+            "{backend}"
+        );
+    }
+}
+
+/// Dynamic 1D vectors allocate bounded heap storage instead of unbounded stack
+/// `alloca`s and reject negative or overflowing dimensions.
+#[test]
+fn dynamic_vector_bounds_and_heap_storage_match_on_both_backends() {
+    let directory = TestDir::new("dynamic-vector-bounds-heap").expect("create directory");
+    let loop_path = directory.join("loop_dynvec.bn");
+    fs::write(
+        &loop_path,
+        r"FUNCTION RunStep(n AS INTEGER) AS INTEGER
+    LET v AS INT64[n]
+    v[0] = 7
+    v[n - 1] = 11
+    RETURN (v[0] + v[n - 1]) AS INTEGER
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET total AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 200
+        LET local_vec AS INT64[4096]
+        local_vec[4095] = 1
+        total = total + RunStep(1024) + (local_vec[4095] AS INTEGER)
+    END FOR
+    PRINT total
+END FUNCTION
+",
+    )
+    .expect("write loop_dynvec.bn");
+
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&loop_path), None);
+    assert_success(&emitted, "emit llvm for dynamic vector");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    assert!(
+        !llvm
+            .lines()
+            .any(|line| line.contains("dynvecbuf") && line.contains("alloca i64, i64")),
+        "dynamic 1D vector must not emit unbounded counted stack alloca"
+    );
+
+    let artifact = compile_native(&loop_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&loop_path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "3800\n",
+            "{backend}"
+        );
+    }
+
+    let overflow_path = directory.join("overflow_dynvec.bn");
+    fs::write(
+        &overflow_path,
+        r"FUNCTION Start() AS VOID
+    LET n AS UINT64 = 9223372036854775808
+    LET v AS INTEGER[n]
+    PRINT LEN(v)
+END FUNCTION
+",
+    )
+    .expect("write overflow_dynvec.bn");
+    let overflow_bin = compile_native(&overflow_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&overflow_path, None)),
+        ("native", execute_artifact(&overflow_bin, &[], None)),
+    ] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{backend} overflow exit code"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("NUMERIC_OVERFLOW"),
+            "{backend} overflow stderr: {stderr}"
+        );
+    }
+}
+
+/// An owned temporary tested with `IS Error` (including a library handle from an
+/// indirectly imported standard module) is released on every return path.
+#[test]
+fn owned_temporary_tested_with_is_error_is_released_on_return() {
+    let directory = TestDir::new("owned-temporary-is-error").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNData.bn"),
+        r"EXPORT CLASS DataFrame
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write synthetic BNData.bn");
+    fs::write(
+        modules_dir.join("BNData.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_data\nhandle\tDataFrame\tbn_rt_dataframe_destroy\nbody\tDataFrame.CONSTRUCTOR\n",
+    )
+    .expect("write synthetic BNData.binding");
+    fs::write(
+        modules_dir.join("BNSqlite.bn"),
+        r"IMPORT BNData AS Data
+
+EXPORT CLASS Connection
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
+        RETURN NEW Data.DataFrame()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write synthetic BNSqlite.bn");
+    fs::write(
+        modules_dir.join("BNSqlite.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_sqlite\nhandle\tConnection\tbn_rt_sqlite_destroy\nbody\tConnection.CONSTRUCTOR\nbody\tConnection.Query\n",
+    )
+    .expect("write synthetic BNSqlite.binding");
+
+    let path = directory.join("main.bn");
+    fs::write(
+        &path,
+        r#"IMPORT BNSqlite AS Sqlite
+
+CLASS Box
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeBox(fail AS BOOLEAN) AS Box OR Error
+    RETURN NEW Box()
+END FUNCTION
+
+FUNCTION CheckTemp() AS INTEGER
+    LET conn AS Sqlite.Connection = NEW Sqlite.Connection()
+    IF conn.Query("SELECT 1;") IS Error THEN
+        RETURN 2
+    END IF
+    IF MakeBox(FALSE) IS Error THEN
+        RETURN 3
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT CheckTemp()
+END FUNCTION
+"#,
+    )
+    .expect("write main.bn");
+
+    let checked = execute(bni().arg("check").arg(&path), None);
+    assert_success(&checked, "bni check owned temporary IS Error");
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "bni run owned temporary IS Error");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "0\n");
+}

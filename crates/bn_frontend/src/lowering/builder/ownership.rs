@@ -42,9 +42,22 @@ impl Builder<'_> {
             Type::Named(name) if name == "Task" || bn_ir::names::is_counted_host_handle(name) => {
                 true
             }
-            Type::Named(name) => declared(name),
             // A class its library's binding descriptor counts (`handle`): a
             // copy retains it and the end of its last binding releases it.
+            // `qualify_local_type` leaves a library return of an imported
+            // library class as `Type::Named("<Alias>.<Class>")`, so also
+            // check the unqualified class name against counted library handles.
+            Type::Named(name)
+                if name.split_once('.').is_some_and(|(_, class)| {
+                    self.model
+                        .counted_library_classes
+                        .iter()
+                        .any(|(_, counted)| counted == class)
+                }) =>
+            {
+                true
+            }
+            Type::Named(name) => declared(name),
             Type::ImportedNamed { module, name }
                 if self
                     .model
