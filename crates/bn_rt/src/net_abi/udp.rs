@@ -39,7 +39,10 @@ fn with_socket_ref<T>(
     }) {
         return result;
     }
-    f.take().expect("socket operation not yet run")(None)
+    f.take().map_or_else(
+        || Err(NetError::new("", "", Failure::Closed)),
+        |run| run(None),
+    )
 }
 
 /// Runs `f` on the packet behind `handle` (packets do no I/O).

@@ -42,8 +42,13 @@ pub(crate) const POLICY_INVALID: i32 = 2;
 pub(crate) const EXEC_CAPTURE_DEFAULT: usize = 16 * 1024 * 1024;
 pub(crate) const EXEC_TIMEOUT_DEFAULT: Duration = Duration::from_secs(60);
 
-const FS_OUTSIDE_POLICY: &str = "filesystem path is outside execution policy";
-const FS_WRITES_DENIED: &str = "filesystem writes are denied by execution policy";
+fn fs_outside_policy() -> &'static str {
+    bn_catalog::text("file", "policy.outside_roots")
+}
+
+fn fs_writes_denied() -> &'static str {
+    bn_catalog::text("file", "policy.writes_denied")
+}
 /// Clears `O_NONBLOCK` on `file`, so reads wait for data as usual.
 #[cfg(unix)]
 fn blocking(file: &File) -> io::Result<()> {
@@ -91,7 +96,7 @@ impl Scope {
                 .filter(|root| root.covers(path))
                 .max_by_key(|root| root.path().components().count())
                 .map(Some)
-                .ok_or_else(|| denied(FS_OUTSIDE_POLICY)),
+                .ok_or_else(|| denied(fs_outside_policy())),
         }
     }
 }
@@ -195,7 +200,7 @@ impl FsPolicy {
     pub fn open(&self, path: &Path, mode: OpenMode) -> io::Result<File> {
         let write = mode != OpenMode::Read;
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -227,7 +232,7 @@ impl FsPolicy {
     /// the path is outside the write roots, or it traverses a symlink.
     pub fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.create_dir_all(path),
@@ -239,7 +244,7 @@ impl FsPolicy {
     /// when the scope is rooted, a plain open otherwise.
     fn anchor(&self, path: &Path, write: bool) -> io::Result<Anchor> {
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -263,11 +268,11 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
     fn denial_reason(&self, write: bool) -> &'static str {
         let scope = if write { &self.write } else { &self.read };
         if write && self.read_only {
-            "the execution policy allows reads only"
+            bn_catalog::text("file", "policy.reads_only.cause")
         } else if scope.denies_everything() {
-            "the execution policy denies file access"
+            bn_catalog::text("file", "policy.denied.cause")
         } else {
-            "the path is outside the directories the execution policy allows"
+            bn_catalog::text("file", "policy.outside_roots.cause")
         }
     }
 
@@ -301,7 +306,7 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.remove_file(path),
@@ -332,11 +337,16 @@ pub struct PolicyError {
 
 impl std::fmt::Display for PolicyError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "invalid {} '{}' (expected {})",
-            self.variable, self.value, self.expected
-        )
+        let message = bn_catalog::fill(
+            "config",
+            "policy.invalid_error",
+            &[
+                ("variable", &self.variable),
+                ("value", &self.value),
+                ("expected", &self.expected),
+            ],
+        );
+        formatter.write_str(&message)
     }
 }
 
@@ -459,42 +469,45 @@ impl Policy {
                     value.parse::<u64>().map_err(|_| PolicyError {
                         variable,
                         value,
-                        expected: "a non-negative integer",
+                        expected: bn_catalog::text("config", "policy.expect_non_negative_int"),
                     })
                 })
                 .transpose()
         };
-        let fs = match text("BN_FS_POLICY").as_deref() {
+        let env_fs = bn_catalog::text("config", "policy.env_fs");
+        let fs = match text(env_fs).as_deref() {
             None => None,
             Some("deny") => Some(true),
             Some("read-only") => Some(false),
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_FS_POLICY",
+                    variable: env_fs,
                     value: value.to_owned(),
-                    expected: "deny or read-only",
+                    expected: bn_catalog::text("config", "policy.expect_fs"),
                 });
             }
         };
-        let exec_denied = match text("BN_EXEC_POLICY").as_deref() {
+        let env_exec = bn_catalog::text("config", "policy.env_exec");
+        let exec_denied = match text(env_exec).as_deref() {
             None => false,
             Some("deny") => true,
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_EXEC_POLICY",
+                    variable: env_exec,
                     value: value.to_owned(),
-                    expected: "deny",
+                    expected: bn_catalog::text("net", "policy.expect_deny"),
                 });
             }
         };
-        let env_denied = match text("BN_ENV_POLICY").as_deref() {
+        let env_env = bn_catalog::text("config", "policy.env_env");
+        let env_denied = match text(env_env).as_deref() {
             None => false,
             Some("deny") => true,
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_ENV_POLICY",
+                    variable: env_env,
                     value: value.to_owned(),
-                    expected: "deny",
+                    expected: bn_catalog::text("net", "policy.expect_deny"),
                 });
             }
         };
@@ -509,8 +522,8 @@ impl Policy {
                 });
             }
         };
-        let capture_limit = integer("BN_EXEC_CAPTURE_LIMIT")?;
-        let timeout_ms = integer("BN_EXEC_TIMEOUT_MS")?;
+        let capture_limit = integer(bn_catalog::text("config", "policy.env_exec_capture_limit"))?;
+        let timeout_ms = integer(bn_catalog::text("config", "policy.env_exec_timeout_ms"))?;
         // `deny` denies every path; the capability stays bound, so each
         // operation returns `Error(FS.POLICY_DENIED)` (0.6.md: a denied
         // operation returns Error; deny is not unavailability).
@@ -623,16 +636,23 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     if version != POLICY_VERSION || ceiling & !POLICY_ALL != 0 {
-        eprintln!(
-            "error[CONFIG_INVALID]: execution policy ceiling is not a version 1 capability mask"
+        let message = bn_catalog::fill(
+            "net",
+            "policy.config_invalid",
+            &[(
+                "error",
+                &bn_catalog::text("config", "policy.invalid_ceiling"),
+            )],
         );
+        eprintln!("{message}");
         return POLICY_INVALID;
     }
     let mut next = current().clone();
     next.install_ceiling(ceiling);
     if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         // The text `bni` prints for the same input.
-        eprintln!("error[CONFIG_INVALID]: {error}");
+        let message = bn_catalog::fill("net", "policy.config_invalid", &[("error", &error)]);
+        eprintln!("{message}");
         return POLICY_INVALID;
     }
     *current_mut() = next;
@@ -874,7 +894,7 @@ mod tests {
                 .open(Path::new("/nonexistent/x"), OpenMode::Read)
                 .unwrap_err()
                 .to_string(),
-            FS_OUTSIDE_POLICY
+            fs_outside_policy()
         );
     }
 }

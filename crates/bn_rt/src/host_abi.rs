@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
-        let _guard = crate::policy::reset_for_tests();
+        let guard = crate::policy::reset_for_tests();
         let path =
             std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));
         let text = CString::new(path.to_string_lossy().as_bytes()).expect("path");
@@ -446,7 +446,7 @@ mod tests {
         );
         assert!(!created, "the refused open does not create the file");
 
-        drop(_guard);
+        drop(guard);
         let _guard = crate::policy::reset_for_tests();
         let missing_dir = std::env::temp_dir()
             .join(format!("bn-abi-missing-dir-{}", std::process::id()))

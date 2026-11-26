@@ -925,15 +925,6 @@ crates/bn_frontend/src/semantic/module_analysis.rs	prose	the imports of this mod
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
-crates/bn_host_env/src/lib.rs	identifier	HOST.Env.Get
-crates/bn_host_env/src/lib.rs	identifier	HOST.Env.Get
-crates/bn_host_env/src/lib.rs	identifier	HOST.Env.Has
-crates/bn_host_env/src/lib.rs	prose	cannot access environment variable with invalid name {name:?}
-crates/bn_host_env/src/lib.rs	prose	cannot read environment variable
-crates/bn_host_env/src/lib.rs	prose	os string conversion to UTF-8 failed
-crates/bn_host_env/src/lib.rs	prose	the execution policy denies environment access
-crates/bn_host_env/src/lib.rs	prose	variable is not defined in the process environment
-crates/bn_host_env/src/lib.rs	prose	variable name is empty, contains '=', or contains NUL
 crates/bn_host_exec/src/lib.rs	identifier	HOST.Exec.Run
 crates/bn_host_exec/src/lib.rs	prose	a stream wrote more than the {capture_limit} bytes captured per stream
 crates/bn_host_exec/src/lib.rs	prose	an argument contains NUL
@@ -1936,24 +1927,6 @@ crates/bn_rt/src/net_abi/udp.rs	prose	read the datagram's source
 crates/bn_rt/src/net_abi/udp.rs	prose	receive a datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	send a datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	send a datagram
-crates/bn_rt/src/policy.rs	identifier	BN_ENV_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_ENV_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_CAPTURE_LIMIT
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_TIMEOUT_MS
-crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
-crates/bn_rt/src/policy.rs	prose	a non-negative integer
-crates/bn_rt/src/policy.rs	prose	deny or read-only
-crates/bn_rt/src/policy.rs	prose	error[CONFIG_INVALID]: execution policy ceiling is not a version 1 capability mask
-crates/bn_rt/src/policy.rs	prose	error[CONFIG_INVALID]: {error}
-crates/bn_rt/src/policy.rs	prose	filesystem path is outside execution policy
-crates/bn_rt/src/policy.rs	prose	filesystem writes are denied by execution policy
-crates/bn_rt/src/policy.rs	prose	invalid {} '{}' (expected {})
-crates/bn_rt/src/policy.rs	prose	the execution policy allows reads only
-crates/bn_rt/src/policy.rs	prose	the execution policy denies file access
-crates/bn_rt/src/policy.rs	prose	the path is outside the directories the execution policy allows
 crates/bn_rt/src/secure_fs.rs	prose	filesystem deletion target is not a regular file
 crates/bn_rt/src/secure_fs.rs	prose	filesystem path contains NUL
 crates/bn_rt/src/secure_fs.rs	prose	filesystem path contains invalid traversal

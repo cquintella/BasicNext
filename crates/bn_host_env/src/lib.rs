@@ -62,11 +62,12 @@ impl Failure {
 
 fn check_name(name: &str, operation: &'static str) -> Result<(), Failure> {
     if name.is_empty() || name.contains('=') || name.contains('\0') {
+        let quoted = format!("{name:?}");
         return Err(Failure::new(
             INVALID_NAME,
             operation,
-            format!("cannot access environment variable with invalid name {name:?}"),
-            "variable name is empty, contains '=', or contains NUL",
+            bn_catalog::fill("env", "invalid_name.message", &[("name", &quoted)]),
+            bn_catalog::text("env", "invalid_name.cause"),
         ));
     }
     Ok(())
@@ -78,8 +79,8 @@ fn check_policy(policy: &Policy, operation: &'static str) -> Result<(), Failure>
         return Err(Failure::new(
             POLICY_DENIED,
             operation,
-            "cannot read environment variable",
-            "the execution policy denies environment access",
+            bn_catalog::text("env", "policy_denied.message"),
+            bn_catalog::text("env", "policy_denied.cause"),
         ));
     }
     Ok(())
@@ -98,9 +99,9 @@ fn check_policy(policy: &Policy, operation: &'static str) -> Result<(), Failure>
 /// Returns a [`Failure`] if the name is invalid, policy is denied, variable
 /// is not set, or the value is not valid UTF-8.
 pub fn get(name: &str, policy: &Policy) -> Result<String, Failure> {
-    const OP: &str = "HOST.Env.Get";
-    check_name(name, OP)?;
-    check_policy(policy, OP)?;
+    let op = bn_catalog::text("env", "op.get");
+    check_name(name, op)?;
+    check_policy(policy, op)?;
     value_of(name, env::var_os(name))
 }
 
@@ -108,22 +109,22 @@ pub fn get(name: &str, policy: &Policy) -> Result<String, Failure> {
 /// absent → `NOT_SET`, not UTF-8 → `INVALID_UTF8`. Separate from the read so
 /// both outcomes are testable without changing the process environment.
 fn value_of(name: &str, value: Option<OsString>) -> Result<String, Failure> {
-    const OP: &str = "HOST.Env.Get";
+    let op = bn_catalog::text("env", "op.get");
     let val = value.ok_or_else(|| {
         Failure::new(
             NOT_SET,
-            OP,
+            op,
             bn_catalog::fill("env", "variable.unset.message", &[("name", &name)]),
-            "variable is not defined in the process environment",
+            bn_catalog::text("env", "variable.unset.cause"),
         )
     })?;
 
     val.into_string().map_err(|_| {
         Failure::new(
             INVALID_UTF8,
-            OP,
+            op,
             bn_catalog::fill("env", "variable.not_utf8.message", &[("name", &name)]),
-            "os string conversion to UTF-8 failed",
+            bn_catalog::text("env", "variable.not_utf8.cause"),
         )
     })
 }
@@ -137,9 +138,9 @@ fn value_of(name: &str, value: Option<OsString>) -> Result<String, Failure> {
 ///
 /// Returns a [`Failure`] if the name is invalid or policy is denied.
 pub fn has(name: &str, policy: &Policy) -> Result<bool, Failure> {
-    const OP: &str = "HOST.Env.Has";
-    check_name(name, OP)?;
-    check_policy(policy, OP)?;
+    let op = bn_catalog::text("env", "op.has");
+    check_name(name, op)?;
+    check_policy(policy, op)?;
 
     Ok(env::var_os(name).is_some())
 }
@@ -155,6 +156,11 @@ mod tests {
             let get_err = get(bad, &policy).unwrap_err();
             assert_eq!(get_err.code, INVALID_NAME);
             assert_eq!(get_err.operation, "HOST.Env.Get");
+            assert_eq!(
+                get_err.message,
+                format!("cannot access environment variable with invalid name {bad:?}")
+            );
+            assert_eq!(get_err.cause, bn_catalog::text("env", "invalid_name.cause"));
 
             let has_err = has(bad, &policy).unwrap_err();
             assert_eq!(has_err.code, INVALID_NAME);
@@ -168,6 +174,14 @@ mod tests {
         let get_err = get("PATH", &denied).unwrap_err();
         assert_eq!(get_err.code, POLICY_DENIED);
         assert_eq!(get_err.operation, "HOST.Env.Get");
+        assert_eq!(
+            get_err.message,
+            bn_catalog::text("env", "policy_denied.message")
+        );
+        assert_eq!(
+            get_err.cause,
+            bn_catalog::text("env", "policy_denied.cause")
+        );
 
         let has_err = has("PATH", &denied).unwrap_err();
         assert_eq!(has_err.code, POLICY_DENIED);
@@ -181,6 +195,10 @@ mod tests {
         let get_err = get(name, &policy).unwrap_err();
         assert_eq!(get_err.code, NOT_SET);
         assert_eq!(get_err.operation, "HOST.Env.Get");
+        assert_eq!(
+            get_err.cause,
+            bn_catalog::text("env", "variable.unset.cause")
+        );
 
         let has_res = has(name, &policy).unwrap();
         assert!(!has_res);
