@@ -5,7 +5,7 @@
 
 //! Core bounded multitasking runtime for queue-less `ASYNC` / `AWAIT` (`DEC-75`).
 //!
-//! Runs each submitted task on an isolated module copy (`bn_core_copy::run`)
+//! Runs each submitted task on an isolated module copy (`bn_copy_abi::run`)
 //! with its own ARC core (`crate::arc_abi::run_in_fresh_core`) and returns an
 //! ARC-managed `Task` handle.
 
@@ -335,7 +335,7 @@ pub extern "C" fn bn_rt_core_async_submit(
         let args_guard = args_guard;
         let mut result = BnCallbackValue::null();
         let mut error = BnCallbackError::empty();
-        let status = bn_core_copy::run(|| {
+        let status = bn_copy_abi::run(|| {
             crate::arc_abi::run_in_fresh_core(|| {
                 task_fn(
                     context_guard.context,

@@ -5,7 +5,7 @@
 # only shrinks: a file that no longer allows unsafe code must be removed.
 crates/bn_abi/src/report.rs	report strings copied into runtime storage, bounded by MAX_REPORT_TEXT_BYTES (2026-11-13)
 crates/bn_abi/src/text.rs	report strings copied into runtime storage, bounded by MAX_REPORT_TEXT_BYTES (2026-11-13)
-crates/bn_core_copy/src/lib.rs	C ABI with no safe API: clone and drop function pointers of a copied handle (2026-10-09)
+crates/bn_copy_abi/src/lib.rs	C ABI with no safe API: clone and drop function pointers of a copied handle (2026-10-09)
 crates/bn_core_fs/src/secure.rs	OS call with no safe API: openat and descriptor ownership (2026-10-09)
 crates/bn_core_net/src/icmp.rs	OS call with no safe API: raw ICMP receive buffer (2026-10-09)
 crates/bn_interp/src/library_call.rs	interpreter's per-call library context: callbacks read bounded spans and paths (2026-11-13)

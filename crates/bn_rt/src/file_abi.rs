@@ -49,7 +49,7 @@ impl FileRegistry {
 }
 
 /// The open files of the module copy that runs on this thread
-/// (`bn_core_copy`): a task's close when the task ends.
+/// (`bn_copy_abi`): a task's close when the task ends.
 struct FileTable(Mutex<FileRegistry>);
 
 impl Default for FileTable {
@@ -62,7 +62,7 @@ impl Default for FileTable {
 }
 
 fn files() -> Arc<FileTable> {
-    bn_core_copy::table::<FileTable>()
+    bn_copy_abi::table::<FileTable>()
 }
 
 fn text(ptr: *const c_char) -> Option<String> {

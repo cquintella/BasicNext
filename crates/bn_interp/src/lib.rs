@@ -582,7 +582,7 @@ pub fn execute_named_with_host(
         })?;
     // A fresh module copy: the handles it opens end with it (0.6.md,
     // "Isolation and conformance").
-    bn_core_copy::run(|| {
+    bn_copy_abi::run(|| {
         execute_named_shared_with_host(
             validated.as_module(),
             function,
@@ -881,7 +881,7 @@ pub fn run_isolated<R>(
     f: impl FnOnce(&mut dyn provider::CoreContext) -> R,
 ) -> R {
     // A fresh module copy, as for an `ASYNC` task.
-    bn_core_copy::run(|| {
+    bn_copy_abi::run(|| {
         let mut input = std::io::Cursor::new(Vec::<u8>::new());
         let mut output = Vec::<u8>::new();
         let mut executor = Executor::new(module, &mut input, &mut output, host, None, None, None);

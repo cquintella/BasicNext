@@ -18,7 +18,7 @@ pub(super) enum Handle {
 
 static NEXT_COPY_TAG: AtomicU32 = AtomicU32::new(1);
 
-/// The sockets of the module copy that runs on this thread (`bn_core_copy`):
+/// The sockets of the module copy that runs on this thread (`bn_copy_abi`):
 /// a task's close when the task ends.
 struct Sockets(Mutex<GenerationTable<Handle>>);
 
@@ -31,7 +31,7 @@ impl Default for Sockets {
 }
 
 fn table() -> Arc<Sockets> {
-    bn_core_copy::table::<Sockets>()
+    bn_copy_abi::table::<Sockets>()
 }
 
 pub(super) fn insert(handle: Handle) -> Result<i64, &'static str> {
@@ -112,10 +112,10 @@ mod tests {
     #[test]
     fn a_handle_cannot_be_accessed_or_closed_across_task_copies() {
         let _lock = crate::network_test_lock();
-        let first = bn_core_copy::run(|| {
+        let first = bn_copy_abi::run(|| {
             insert(Handle::UdpSocket(loopback_socket())).expect("insert in first task")
         });
-        bn_core_copy::run(|| {
+        bn_copy_abi::run(|| {
             let second =
                 insert(Handle::UdpSocket(loopback_socket())).expect("insert in second task");
             assert_ne!(

@@ -1,5 +1,5 @@
 [package]
-name = "bn_core_copy"
+name = "bn_copy_abi"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

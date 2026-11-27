@@ -53,9 +53,9 @@ thread_local! {
 ///
 /// # Safety
 ///
-/// Must be paired with a subsequent call to [`bn_core_copy_leave`] on the same thread.
+/// Must be paired with a subsequent call to [`bn_copy_abi_leave`] on the same thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bn_core_copy_enter() -> *mut c_void {
+pub unsafe extern "C" fn bn_copy_abi_enter() -> *mut c_void {
     let old = COPY_TABLES.take();
     Box::into_raw(Box::new(old)).cast()
 }
@@ -64,13 +64,13 @@ pub unsafe extern "C" fn bn_core_copy_enter() -> *mut c_void {
 ///
 /// # Safety
 ///
-/// `previous` must be a pointer returned by a preceding call to [`bn_core_copy_enter`] on the same thread.
+/// `previous` must be a pointer returned by a preceding call to [`bn_copy_abi_enter`] on the same thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bn_core_copy_leave(previous: *mut c_void) {
+pub unsafe extern "C" fn bn_copy_abi_leave(previous: *mut c_void) {
     let old = if previous.is_null() {
         HashMap::new()
     } else {
-        // SAFETY: previous was returned by a preceding bn_core_copy_enter on the same thread.
+        // SAFETY: previous was returned by a preceding bn_copy_abi_enter on the same thread.
         unsafe { *Box::from_raw(previous.cast::<CopyTables>()) }
     };
     let finished = COPY_TABLES.replace(old);
@@ -84,7 +84,7 @@ pub unsafe extern "C" fn bn_core_copy_leave(previous: *mut c_void) {
 /// The function pointers `create`, `clone`, and `drop` must be valid and conform to the
 /// memory layout of the table associated with the given type ID.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bn_core_copy_table(
+pub unsafe extern "C" fn bn_copy_abi_table(
     type_id_low: u64,
     type_id_high: u64,
     create: unsafe extern "C" fn() -> *mut c_void,
@@ -143,9 +143,9 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
     std::any::type_name::<T>().hash(&mut hasher2);
     let high = hasher2.finish();
 
-    // SAFETY: bn_core_copy_table calls create_table, clone_table, drop_table with matching types T.
+    // SAFETY: bn_copy_abi_table calls create_table, clone_table, drop_table with matching types T.
     let ptr = unsafe {
-        bn_core_copy_table(
+        bn_copy_abi_table(
             low,
             high,
             create_table::<T>,
@@ -162,8 +162,8 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
 /// own copy comes back.
 pub fn run<R>(task: impl FnOnce() -> R) -> R {
     let _copy = FreshCopy {
-        // SAFETY: bn_core_copy_enter captures outer copy tables and resets thread state.
-        outer: unsafe { bn_core_copy_enter() },
+        // SAFETY: bn_copy_abi_enter captures outer copy tables and resets thread state.
+        outer: unsafe { bn_copy_abi_enter() },
     };
     task()
 }
@@ -175,8 +175,8 @@ struct FreshCopy {
 
 impl Drop for FreshCopy {
     fn drop(&mut self) {
-        // SAFETY: bn_core_copy_leave restores outer copy tables and drops the task tables.
-        unsafe { bn_core_copy_leave(self.outer) };
+        // SAFETY: bn_copy_abi_leave restores outer copy tables and drops the task tables.
+        unsafe { bn_copy_abi_leave(self.outer) };
     }
 }
 
