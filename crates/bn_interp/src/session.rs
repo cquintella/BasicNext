@@ -125,6 +125,25 @@ impl InteractiveSession {
         }
     }
 
+    /// The carried variables and `STATIC` fields whose value reaches an object
+    /// of `class`: held itself, or through a field, an element or a pointer
+    /// (ide-tooling.md, "Interactive sessions"). Variables come first, in
+    /// name order, then fields as `Class.field`.
+    #[must_use]
+    pub fn holders_of_class(&self, class: &str) -> Vec<String> {
+        let mut reach = crate::class_reach::ClassReach::new(&self.state, class);
+        let variables = self
+            .state
+            .variable_values
+            .iter()
+            .map(|(name, value)| (name.clone(), value));
+        variables
+            .chain(self.state.statics.named_values())
+            .filter(|(_, value)| reach.reaches(value))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     /// Forgets a name the session does not own (a block's binding, already
     /// released by its block), without releasing its value.
     pub fn forget_variable(&mut self, name: &str) {

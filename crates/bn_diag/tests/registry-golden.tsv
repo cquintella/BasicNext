@@ -88,6 +88,7 @@ RETAIN_OVERFLOW	RETAIN_OVERFLOW	Error	message:Text
 SCRAPER_INPUT	SCRAPER_INPUT	Error	message:Text
 SERVER_STATE	SERVER_STATE	Error	message:Text
 SESSION_CONFIG	SESSION_CONFIG	Error	message:Text
+SESSION_REDEFINITION_IN_USE	SESSION_REDEFINITION_IN_USE	Error	name:Text,context:Text
 SOURCE_TOO_LARGE	source-too-large	Error	path:Text,limit:Text
 STACK_OVERFLOW	stack-overflow	Error	name:Text
 STALE_HANDLE	STALE_HANDLE	Error	message:Text

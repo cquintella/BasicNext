@@ -12,11 +12,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Read, Write};
 
-use bn_diag::Diagnostic;
+use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_frontend::{SessionAccumulator, SubmissionKind};
 use bn_interp::session::InteractiveSession;
 use bn_ir::SymbolId;
-use bn_source::SourceFile;
+use bn_source::{Position, Revision, SourceFile, SourceId, Span};
 use bn_value::Value;
 
 /// Result of a successfully executed interactive turn.
@@ -84,25 +84,23 @@ impl InteractiveCoordinator {
             Err(diag) => return TurnOutcome::CompilationFailure(diag),
         };
 
+        // A CLASS is not defined again while a carried value reaches one of
+        // its objects; the session stays as it was (ide-tooling.md,
+        // "Interactive sessions"; BDFL decision, 2026-11-27).
+        if prepared_sub.kind == SubmissionKind::Declaration
+            && let Some(diagnostic) = class_in_use(accumulator, session, source)
+        {
+            return TurnOutcome::CompilationFailure(diagnostic);
+        }
+
         // A name the turn defines again starts afresh: its earlier value is
         // not restored (ide-tooling.md, "Interactive sessions").
         for name in accumulator.redefined() {
             session.remove_variable(name);
         }
 
-        if prepared_sub.kind == SubmissionKind::Expression {
-            let uses_underscore = source.contains('_')
-                && {
-                    let sf = SourceFile::new("check_underscore.bn", source);
-                    bn_frontend::lexer::lex(&sf).is_ok_and(|toks| {
-                        toks.iter().any(|t| {
-                            matches!(&t.kind, bn_frontend::token::TokenKind::Identifier(name) if name == "_")
-                        })
-                    })
-                };
-            if !uses_underscore {
-                session.remove_variable("_");
-            }
+        if prepared_sub.kind == SubmissionKind::Expression && !reads_underscore(source) {
+            session.remove_variable("_");
         }
 
         let mut var_symbol_map = HashMap::new();
@@ -275,6 +273,55 @@ fn top_level_bindings(program: &bn_frontend::ast::Program) -> std::collections::
     names
 }
 
+/// `SESSION_REDEFINITION_IN_USE` when the turn defines again a `CLASS` one of
+/// whose objects a carried value reaches, at the turn's first character.
+fn class_in_use(
+    accumulator: &SessionAccumulator,
+    session: &InteractiveSession,
+    source: &str,
+) -> Option<Diagnostic> {
+    let (class, holders) = accumulator
+        .replaced_classes()
+        .into_iter()
+        .map(|class| {
+            let holders = session.holders_of_class(&class);
+            (class, holders)
+        })
+        .find(|(_, holders)| !holders.is_empty())?;
+    let offset = source.len() - source.trim_start().len();
+    let leading = &source[..offset];
+    let line = leading.matches('\n').count() + 1;
+    let column = leading
+        .rsplit('\n')
+        .next()
+        .map_or(0, |tail| tail.chars().count())
+        + 1;
+    let position = Position {
+        source_id: SourceId::UNKNOWN,
+        revision: Revision::UNKNOWN,
+        offset,
+        line,
+        column,
+    };
+    let diagnostic = Diagnostic::structured(
+        DiagId::SESSION_REDEFINITION_IN_USE,
+        vec![
+            ("name".into(), class.into()),
+            ("context".into(), holders.join(", ").into()),
+        ],
+        vec![Label {
+            span: Span {
+                start: position,
+                end: position,
+            },
+            style: LabelStyle::Primary,
+            text: None,
+        }],
+    );
+    // The schema (`name`, `context`) and the primary label are fixed here.
+    Some(diagnostic.unwrap_or_else(|reason| unreachable!("{reason}")))
+}
+
 /// Releases the carried variables whose type names a declaration the turn
 /// just defined again, and returns their names in order.
 fn release_replaced_types(
@@ -297,6 +344,18 @@ fn release_replaced_types(
         session.remove_variable(name);
     }
     released
+}
+
+/// Whether an expression turn reads `_`, the previous expression's value.
+fn reads_underscore(source: &str) -> bool {
+    source.contains('_') && {
+        let sf = SourceFile::new("check_underscore.bn", source);
+        bn_frontend::lexer::lex(&sf).is_ok_and(|toks| {
+            toks.iter().any(|t| {
+                matches!(&t.kind, bn_frontend::token::TokenKind::Identifier(name) if name == "_")
+            })
+        })
+    }
 }
 
 #[cfg(test)]

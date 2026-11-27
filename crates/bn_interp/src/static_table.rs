@@ -53,4 +53,20 @@ impl StaticTable {
     pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
         self.values.iter().flatten()
     }
+
+    /// Every field that holds a value, as `Class.field`, in name order.
+    pub(crate) fn named_values(&self) -> Vec<(String, &Value)> {
+        let mut named: Vec<(String, &Value)> = self
+            .slots
+            .iter()
+            .flat_map(|(class, fields)| {
+                fields.iter().filter_map(move |(field, index)| {
+                    let value = self.values.get(*index)?.as_ref()?;
+                    Some((format!("{class}.{field}"), value))
+                })
+            })
+            .collect();
+        named.sort_by(|left, right| left.0.cmp(&right.0));
+        named
+    }
 }

@@ -214,6 +214,7 @@ diagnostic_registry! {
     SCRAPER_INPUT { code: "SCRAPER_INPUT", fluent: "SCRAPER_INPUT", severity: Error, schema: LEGACY_MESSAGE },
     SERVER_STATE { code: "SERVER_STATE", fluent: "SERVER_STATE", severity: Error, schema: LEGACY_MESSAGE },
     SESSION_CONFIG { code: "SESSION_CONFIG", fluent: "SESSION_CONFIG", severity: Error, schema: LEGACY_MESSAGE },
+    SESSION_REDEFINITION_IN_USE { code: "SESSION_REDEFINITION_IN_USE", fluent: "SESSION_REDEFINITION_IN_USE", severity: Error, schema: NAME_CONTEXT },
     STALE_HANDLE { code: "STALE_HANDLE", fluent: "STALE_HANDLE", severity: Error, schema: LEGACY_MESSAGE },
     START_NOT_FOUND { code: "START_NOT_FOUND", fluent: "START_NOT_FOUND", severity: Error, schema: LEGACY_MESSAGE },
     STATIC_INITIALIZATION_CYCLE { code: "STATIC_INITIALIZATION_CYCLE", fluent: "STATIC_INITIALIZATION_CYCLE", severity: Error, schema: LEGACY_MESSAGE },

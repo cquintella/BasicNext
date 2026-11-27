@@ -84,9 +84,18 @@ not BN syntax: each turn is checked by the same frontend as a program.
   value bound to a replaced variable is released. Within one turn a repeated
   name is `DUPLICATE_NAME`, as in a program.
   A carried variable whose type names a declaration that a later turn
-  replaces (a `CLASS` defined again while a variable holds an object of it)
+  replaces (a `STRUCT` defined again while a variable holds a value of it)
   is released and leaves the session, with a notice that names it (BDFL
   decision, 2026-11-27).
+  A turn that defines a `CLASS` again is refused with
+  `SESSION_REDEFINITION_IN_USE` while a carried value reaches an object of
+  that class: a variable or a `STATIC` field that holds the object itself,
+  through an `INTERFACE`, in a field, in a vector element or in an
+  alternative. The diagnostic names the class and the variable or field; the
+  session stays as it was, and the class can be defined again once no
+  carried value reaches one of its objects (the variable defined again or
+  released). An object keeps the methods and fields of the class that made
+  it (BDFL decision, 2026-11-27).
 - **Standalone expressions.** An expression turn is checked as an expression:
   a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
   `TYPE_MISMATCH`, ...), never a syntax error from another reading of the

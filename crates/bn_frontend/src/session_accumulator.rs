@@ -427,6 +427,19 @@ impl SessionAccumulator {
         &self.redefined
     }
 
+    /// The `CLASS` declarations of earlier turns that the last compiled turn
+    /// defines again, by name: the session refuses the turn while a carried
+    /// value reaches one of their objects (ide-tooling.md, "Interactive
+    /// sessions").
+    #[must_use]
+    pub fn replaced_classes(&self) -> Vec<String> {
+        self.declarations
+            .iter()
+            .filter_map(|declaration| declared_class_name(declaration))
+            .filter(|name| self.redefined.contains(name))
+            .collect()
+    }
+
     /// Whether a stored constant or declaration names something the current
     /// turn defines again.
     fn is_redefined(&self, source: &str) -> bool {
@@ -740,6 +753,21 @@ fn extract_decl_name(source: &str) -> Option<String> {
         name
     } else {
         None
+    }
+}
+
+/// The name a `CLASS` declaration declares, `None` for any other source.
+fn declared_class_name(source: &str) -> Option<String> {
+    let tokens = lex(&SourceFile::new("class_probe.bn", source)).ok()?;
+    let mut words = tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
+        .skip_while(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "EXPORT"));
+    match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
+        (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(name))) if word == "CLASS" => {
+            Some(name.clone())
+        }
+        _ => None,
     }
 }
 

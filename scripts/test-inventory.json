@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_is_not_redefined_while_an_interface_variable_reaches_its_object",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_is_not_redefined_while_a_variable_holds_its_object",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_statement_turn_reports_in_its_own_lines_and_columns",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_run_time_stop_reports_in_the_turn",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_declaration_and_an_expression_turn_report_in_the_turn",
@@ -39,7 +41,6 @@
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_mistyped_expression_is_type_mismatch",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_imported_type_binding_carries_to_later_turns",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_interface_with_methods_is_one_turn",
-    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::redefining_a_class_releases_its_carried_variables",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_pointer_binding_carries_to_later_turns",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_expression_of_an_imported_type_carries_as_underscore",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_const_that_reads_a_variable_is_local_and_carries",

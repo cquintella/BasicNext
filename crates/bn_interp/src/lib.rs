@@ -27,6 +27,7 @@ use bn_value::{RecordValue, Value, shared_string};
 pub mod temporal;
 
 mod allocation;
+mod class_reach;
 mod collections;
 mod compare;
 mod diagnostics;

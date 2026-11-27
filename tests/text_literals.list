@@ -329,6 +329,8 @@ crates/bn_diag/src/lib.rs	identifier	SERVER_STATE
 crates/bn_diag/src/lib.rs	identifier	SERVER_STATE
 crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
 crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
+crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
+crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
 crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
 crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
 crates/bn_diag/src/lib.rs	identifier	START_NOT_FOUND

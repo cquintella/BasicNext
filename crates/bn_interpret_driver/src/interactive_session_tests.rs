@@ -130,19 +130,35 @@ fn an_interface_with_methods_is_one_turn() {
     assert_eq!(s.ok("PRINT 1"), "1\n");
 }
 
-/// Redefining a `CLASS` releases a carried variable of the old class: it
-/// leaves the session (ide-tooling.md, "Interactive sessions").
+const BOX_V1: &str = "CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS";
+const BOX_V2: &str = "CLASS Box\n    PUBLIC size AS INTEGER = 1\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS";
+
+/// A `CLASS` is not defined again while a carried variable holds one of its
+/// objects; once the variable is defined again, it can be (ide-tooling.md,
+/// "Interactive sessions"; BDFL decision, 2026-11-27).
 #[test]
-fn redefining_a_class_releases_its_carried_variables() {
+fn a_class_is_not_redefined_while_a_variable_holds_its_object() {
     let mut s = Session::new();
-    s.ok("CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok(BOX_V1);
     s.ok("LET b AS Box = NEW Box()");
-    match s.turn("CLASS Box\n    PUBLIC size AS INTEGER = 1\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS") {
-        TurnOutcome::Success(result) => assert_eq!(result.released, ["b"]),
-        other => panic!("redefinition failed: {other:?}"),
-    }
-    assert!(!s.accumulator.variables().contains_key("b"));
-    assert_eq!(s.code("PRINT b.label"), "NAME_NOT_FOUND");
+    assert_eq!(s.code(BOX_V2), "SESSION_REDEFINITION_IN_USE");
+    assert_eq!(s.ok("PRINT b.label"), "b\n", "the session stays as it was");
+    s.ok("LET b AS INTEGER = 0");
+    s.ok(BOX_V2);
+    assert_eq!(s.ok("PRINT (NEW Box()).size"), "1\n");
+}
+
+/// An object reached through an `INTERFACE` variable keeps its class: the
+/// redefinition is refused and the object still answers with its own methods.
+#[test]
+fn a_class_is_not_redefined_while_an_interface_variable_reaches_its_object() {
+    let mut s = Session::new();
+    s.ok("INTERFACE Named\n    FUNCTION Size() AS INTEGER\nEND INTERFACE");
+    s.ok("CLASS Box IMPLEMENTS Named\n    PRIVATE v AS STRING = \"old\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Size() AS INTEGER\n        RETURN LEN(SELF.v)\n    END FUNCTION\nEND CLASS");
+    s.ok("LET n AS Named = NEW Box()");
+    let redefined = "CLASS Box IMPLEMENTS Named\n    PRIVATE v AS INTEGER = 1\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Size() AS INTEGER\n        RETURN SELF.v * 1000\n    END FUNCTION\nEND CLASS";
+    assert_eq!(s.code(redefined), "SESSION_REDEFINITION_IN_USE");
+    assert_eq!(s.ok("PRINT n.Size()"), "3\n");
 }
 
 /// The type of a `POINTER` binding carries: the next turn compiles. That the
