@@ -64,6 +64,34 @@ expose those snapshots.
 - Network transports, collaborative editing, remote debugging, language
   plugins, and a formatter are outside 0.3.
 
+## Interactive sessions
+
+`bnr` and `bni eval --session` run a program one turn at a time. A turn is
+an `IMPORT`, a constant, a declaration (`FUNCTION`, `CLASS`, `STRUCT`,
+`INTERFACE`), statements, or one standalone expression. A session is a tool,
+not BN syntax: each turn is checked by the same frontend as a program.
+
+- **Carried bindings** (BDFL decision, 2026-11-27). A top-level `LET` of a
+  turn stays in scope for the later turns, with its type and its value. The
+  session supplies it to the next turn already initialized, outside the
+  program text, so a type that a `LET` must initialize (an alternative such
+  as `T OR Error`, a `CLASS`, an `INTERFACE`, a `POINTER`, a `FUNCTION` value)
+  carries over like any other. A binding local to a block or a loop of a turn
+  does not carry over.
+- **Redefinition** (BDFL decision, 2026-11-27). A turn may define again a
+  name an earlier turn defined: a variable, a constant or a declaration. The
+  newest definition replaces the earlier one for the turns that follow, and a
+  value bound to a replaced variable is released. Within one turn a repeated
+  name is `DUPLICATE_NAME`, as in a program.
+  A carried variable whose type names a declaration that a later turn
+  replaces (a `CLASS` defined again while a variable holds an object of it)
+  is released and leaves the session, with a notice that names it (BDFL
+  decision, 2026-11-27).
+- **Standalone expressions.** An expression turn is checked as an expression:
+  a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
+  `TYPE_MISMATCH`, ...), never a syntax error from another reading of the
+  turn.
+
 ## Consistency requirements
 
 The services must report the same source spans and diagnostics as `bni check`
