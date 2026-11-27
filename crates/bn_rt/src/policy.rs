@@ -423,10 +423,6 @@ impl Policy {
         self.restrict(!POLICY_EXEC);
     }
 
-    pub const fn deny_net(&mut self) {
-        self.restrict(!POLICY_NET);
-    }
-
     pub(crate) const fn deny_env(&mut self) {
         self.restrict(!POLICY_ENV);
     }
@@ -511,17 +507,6 @@ impl Policy {
                 });
             }
         };
-        let net_denied = match text(bn_catalog::text("config", "policy.env_net")).as_deref() {
-            None => false,
-            Some("deny") => true,
-            Some(value) => {
-                return Err(PolicyError {
-                    variable: bn_catalog::text("config", "policy.env_net"),
-                    value: value.to_owned(),
-                    expected: bn_catalog::text("config", "policy.expect_deny"),
-                });
-            }
-        };
         let capture_limit = integer(bn_catalog::text("config", "policy.env_exec_capture_limit"))?;
         let timeout_ms = integer(bn_catalog::text("config", "policy.env_exec_timeout_ms"))?;
         // `deny` denies every path; the capability stays bound, so each
@@ -537,9 +522,6 @@ impl Policy {
         }
         if env_denied {
             self.deny_env();
-        }
-        if net_denied {
-            self.deny_net();
         }
         if let Some(bytes) = capture_limit {
             self.reduce_exec_capture_limit(usize::try_from(bytes).unwrap_or(usize::MAX));
@@ -807,10 +789,9 @@ mod tests {
         assert!(policy.allows(POLICY_ALL));
         assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
 
-        let cases: [(&str, &str, &str); 5] = [
+        let cases: [(&str, &str, &str); 4] = [
             ("BN_FS_POLICY", "bogus", "deny or read-only"),
             ("BN_EXEC_POLICY", "allow", "deny"),
-            ("BN_NET_POLICY", "allow", "deny"),
             ("BN_EXEC_CAPTURE_LIMIT", "abc", "a non-negative integer"),
             ("BN_EXEC_TIMEOUT_MS", "-1", "a non-negative integer"),
         ];
@@ -845,13 +826,14 @@ mod tests {
             .narrow_from_env(env(&[
                 ("BN_FS_POLICY", "read-only"),
                 ("BN_EXEC_POLICY", "deny"),
-                ("BN_NET_POLICY", "deny"),
+                ("BN_NET_POLICY", "bogus"),
                 ("BN_EXEC_CAPTURE_LIMIT", "1024"),
                 ("BN_EXEC_TIMEOUT_MS", "200"),
             ]))
             .expect("valid inputs");
         assert!(!policy.allows(POLICY_EXEC));
-        assert!(!policy.allows(POLICY_NET));
+        // BN_NET_POLICY is not a policy input: any value leaves the network allowed.
+        assert!(policy.allows(POLICY_NET));
         assert!(policy.allows(POLICY_FILESYSTEM));
         assert!(!policy.fs().allows_path(Path::new("/tmp"), true));
         assert!(policy.fs().allows_path(Path::new("/tmp"), false));
