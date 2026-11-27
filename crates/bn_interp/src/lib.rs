@@ -40,6 +40,7 @@ pub mod provider;
 mod render;
 pub mod session;
 mod stack;
+mod static_table;
 pub use stack::set_stack_budget;
 pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
 mod temporal_ops;
@@ -410,7 +411,7 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) host: &'a HostEnv,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
-    pub(crate) statics: HashMap<(String, String), Value>,
+    pub(crate) statics: crate::static_table::StaticTable,
     pub(crate) class_init: HashMap<String, ClassInit>,
     pub(crate) arc: bn_rt::arc::ArcCore,
     pub(crate) objects: Heap<Instance>,
@@ -453,7 +454,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             host,
             stop_code: None,
             unwinding: None,
-            statics: HashMap::new(),
+            statics: crate::static_table::StaticTable::default(),
             class_init: HashMap::new(),
             arc: {
                 let mut arc = bn_rt::arc::ArcCore::new();

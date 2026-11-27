@@ -41,7 +41,7 @@ pub struct ArcInspection {
 /// Transactional persistent state of an interactive session.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SessionState {
-    pub(crate) statics: HashMap<(String, String), Value>,
+    pub(crate) statics: crate::static_table::StaticTable,
     pub(crate) class_init: HashMap<String, ClassInit>,
     pub(crate) arc: bn_rt::arc::ArcCore,
     pub(crate) objects: Heap<Instance>,

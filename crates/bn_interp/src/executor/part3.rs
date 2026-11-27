@@ -20,12 +20,15 @@ impl<'a> Executor<'a, '_> {
     ) -> Result<Value, Diagnostic> {
         const STACK_ARGS: usize = 16;
         let callees = std::rc::Rc::clone(self.callees());
+        // One lookup of `name` serves the library case here and the rest of
+        // the dispatch in `call_named_resolved`.
+        let resolved = callees.callee(name);
         if let Some(bn_ir::callee::Callee::Library {
             module,
             member,
             member_id,
             ..
-        }) = callees.callee(name)
+        }) = resolved
         {
             let program: &'a Module = self.module;
             let Some(library) = program.standard_library_of(*module) else {
@@ -54,7 +57,7 @@ impl<'a> Executor<'a, '_> {
             .iter()
             .map(|id| value(values, *id, span).cloned())
             .collect::<Result<Vec<_>, _>>()?;
-        self.call_named(name, arguments, span)
+        self.call_named_resolved(name, arguments, span, &callees, resolved)
     }
 
     pub(crate) fn call_named(
@@ -62,6 +65,20 @@ impl<'a> Executor<'a, '_> {
         name: &str,
         arguments: Vec<Value>,
         span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let callees = std::rc::Rc::clone(self.callees());
+        let resolved = callees.callee(name);
+        self.call_named_resolved(name, arguments, span, &callees, resolved)
+    }
+
+    /// `call_named` with the callee of `name` already looked up in `callees`.
+    fn call_named_resolved(
+        &mut self,
+        name: &str,
+        arguments: Vec<Value>,
+        span: Span,
+        callees: &std::rc::Rc<bn_ir::callee::CalleeTable>,
+        resolved: Option<&bn_ir::callee::Callee>,
     ) -> Result<Value, Diagnostic> {
         // The language intrinsics first: a counted FOR calls two of them on
         // every iteration, and none has a dot, a `HOST.` or `#` prefix, or a
@@ -97,8 +114,7 @@ impl<'a> Executor<'a, '_> {
             return temporal_call(name, &arguments, span);
         }
         let not_found = || super::super::name_not_found(name, FUNCTION_DISPATCH, span);
-        let callees = std::rc::Rc::clone(self.callees());
-        let index = match callees.callee(name) {
+        let index = match resolved {
             // A standard module's members are supplied by its provider; the
             // data it declares (a STRUCT default, a STATIC initializer) is
             // lowered and resolves to a function instead.
@@ -116,10 +132,10 @@ impl<'a> Executor<'a, '_> {
             }
             Some(bn_ir::callee::Callee::Super(id)) => id.index(),
             Some(bn_ir::callee::Callee::Function { id, method }) => {
-                self.dispatch_index(&callees, *id, method.as_deref(), &arguments)
+                self.dispatch_index(callees, *id, method.as_deref(), &arguments)
             }
             Some(bn_ir::callee::Callee::Virtual { method }) => self
-                .receiver_method(&callees, method, &arguments)
+                .receiver_method(callees, method, &arguments)
                 .ok_or_else(not_found)?
                 .index(),
             _ => {

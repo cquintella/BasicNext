@@ -1,0 +1,21 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// bni benchmark: write every element of a 16000-element vector that is a
+// field of an object; each write must mutate the vector in place, so the
+// whole run is linear in n.
+CLASS Holder
+    PUBLIC values AS INTEGER[16000]
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET h AS Holder = NEW Holder()
+    FOR j AS INTEGER = 0 TO 15999
+        h.values[j] = j
+    END FOR
+    PRINT h.values[15999]
+END FUNCTION

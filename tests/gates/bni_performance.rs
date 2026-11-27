@@ -21,7 +21,9 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(120);
 /// near 4, quadratic work reaches 16.
 const LINEAR_RATIO_CEILING: f64 = 6.0;
 
-const TABLE: [&str; 6] = [
+const TABLE: [&str; 8] = [
+    "tests/bench/field_vector_write_4000.bn",
+    "tests/bench/field_vector_write_16000.bn",
     "tests/bench/for_counted.bn",
     "tests/bench/while_loop.bn",
     "tests/bench/vector_read_4000.bn",
@@ -68,6 +70,15 @@ fn bni_performance_vector_read_is_linear() {
     assert_linear(
         "tests/bench/vector_read_4000.bn",
         "tests/bench/vector_read_16000.bn",
+    );
+}
+
+#[test]
+#[ignore = "wall-clock measurement; run in release (module doc)"]
+fn bni_performance_field_vector_write_is_linear() {
+    assert_linear(
+        "tests/bench/field_vector_write_4000.bn",
+        "tests/bench/field_vector_write_16000.bn",
     );
 }
 

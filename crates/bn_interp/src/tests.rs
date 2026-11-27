@@ -289,7 +289,8 @@ fn the_arc_verifier_reports_a_count_without_references() {
         )
         .expect("payload");
     executor.statics.insert(
-        ("Holder".into(), "slot".into()),
+        "Holder",
+        "slot",
         Value::Object {
             handle: held,
             class: shared_string("Box"),

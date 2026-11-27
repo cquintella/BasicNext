@@ -185,6 +185,39 @@ impl Executor<'_, '_> {
         }
     }
 
+    /// Takes field `slot` of object `handle` out, leaving `NULL`: a container
+    /// the field alone holds is then mutated in place, not copied whole on
+    /// every write. [`Self::put_object_field`] puts it back.
+    fn take_object_field(
+        &mut self,
+        handle: Handle,
+        slot: usize,
+        name: &str,
+        context: &'static str,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.objects
+            .get_mut(handle, 0, span)?
+            .fields
+            .get_mut(slot)
+            .map(|field| std::mem::replace(field, Value::Null))
+            .ok_or_else(|| super::name_not_found(name, context, span))
+    }
+
+    /// Puts back a field [`Self::take_object_field`] took out.
+    fn put_object_field(
+        &mut self,
+        handle: Handle,
+        slot: usize,
+        value: Value,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if let Some(field) = self.objects.get_mut(handle, 0, span)?.fields.get_mut(slot) {
+            *field = value;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)] // Carries the resolved field and index operation without allocating a command object.
     pub(crate) fn set_member_index_value(
         &mut self,
@@ -198,21 +231,12 @@ impl Executor<'_, '_> {
     ) -> Result<(), Diagnostic> {
         match values.get_mut(object) {
             Some(Value::Object { handle, .. }) => {
-                let mut target = self
-                    .objects
-                    .get(*handle, 0, span)?
-                    .fields
-                    .get(field_slot(field, span)?)
-                    .cloned()
-                    .ok_or_else(|| super::name_not_found(name, "object member", span))?;
-                self.set_index(&mut target, indices, stored, span)?;
-                self.objects
-                    .get_mut(*handle, 0, span)?
-                    .fields
-                    .get_mut(field_slot(field, span)?)
-                    .map(|destination| *destination = target)
-                    .ok_or_else(|| super::name_not_found(name, "object member", span))?;
-                Ok(())
+                let (handle, slot) = (*handle, field_slot(field, span)?);
+                let mut target =
+                    self.take_object_field(handle, slot, name, "object member", span)?;
+                let written = self.set_index(&mut target, indices, stored, span);
+                self.put_object_field(handle, slot, target, span)?;
+                written
             }
             Some(Value::Record { record }) => {
                 let slot = field
@@ -226,10 +250,9 @@ impl Executor<'_, '_> {
                     .slot
                     .value() as usize;
                 let mut target = record
-                    .get(slot)
-                    .cloned()
+                    .replace(slot, Value::Null)
                     .ok_or_else(|| super::name_not_found(name, "record member", span))?;
-                self.set_index(&mut target, indices, stored, span)?;
+                let written = self.set_index(&mut target, indices, stored, span);
                 record.replace(slot, target).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::INVALID_IR,
@@ -237,7 +260,7 @@ impl Executor<'_, '_> {
                         span,
                     )
                 })?;
-                Ok(())
+                written
             }
             _ => Err(super::name_not_found(
                 name,
@@ -270,17 +293,16 @@ impl Executor<'_, '_> {
             Value::Record { record } => {
                 let slot = field.slot.value() as usize;
                 let mut nested = record
-                    .get(slot)
-                    .cloned()
+                    .replace(slot, Value::Null)
                     .ok_or_else(|| super::name_not_found(name, "nested record member", span))?;
-                self.set_field_index_path(
+                let written = self.set_field_index_path(
                     &mut nested,
                     rest,
                     remaining_fields,
                     indices,
                     stored,
                     span,
-                )?;
+                );
                 record.replace(slot, nested).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::INVALID_IR,
@@ -288,32 +310,23 @@ impl Executor<'_, '_> {
                         span,
                     )
                 })?;
-                Ok(())
+                written
             }
             Value::Object { handle, .. } => {
                 let handle = *handle;
-                let mut nested = self
-                    .objects
-                    .get(handle, 0, span)?
-                    .fields
-                    .get(field.slot.value() as usize)
-                    .cloned()
-                    .ok_or_else(|| super::name_not_found(name, "nested object member", span))?;
-                self.set_field_index_path(
+                let slot = field.slot.value() as usize;
+                let mut nested =
+                    self.take_object_field(handle, slot, name, "nested object member", span)?;
+                let written = self.set_field_index_path(
                     &mut nested,
                     rest,
                     remaining_fields,
                     indices,
                     stored,
                     span,
-                )?;
-                self.objects
-                    .get_mut(handle, 0, span)?
-                    .fields
-                    .get_mut(field.slot.value() as usize)
-                    .map(|destination| *destination = nested)
-                    .ok_or_else(|| super::name_not_found(name, "nested object member", span))?;
-                Ok(())
+                );
+                self.put_object_field(handle, slot, nested, span)?;
+                written
             }
             _ => Err(super::type_mismatch(
                 "record or object",
@@ -357,10 +370,10 @@ impl Executor<'_, '_> {
                     return Ok(());
                 }
                 let mut nested = record
-                    .get(slot)
-                    .cloned()
+                    .replace(slot, Value::Null)
                     .ok_or_else(|| super::name_not_found(name, "nested record member", span))?;
-                self.set_field_path(&mut nested, rest, remaining_fields, stored, span)?;
+                let written =
+                    self.set_field_path(&mut nested, rest, remaining_fields, stored, span);
                 record.replace(slot, nested).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::INVALID_IR,
@@ -368,7 +381,7 @@ impl Executor<'_, '_> {
                         span,
                     )
                 })?;
-                Ok(())
+                written
             }
             Value::Object { handle, .. } => {
                 let handle = *handle;
@@ -381,21 +394,13 @@ impl Executor<'_, '_> {
                         .ok_or_else(|| super::name_not_found(name, "object member", span))?;
                     return Ok(());
                 }
-                let mut nested = self
-                    .objects
-                    .get(handle, 0, span)?
-                    .fields
-                    .get(field.slot.value() as usize)
-                    .cloned()
-                    .ok_or_else(|| super::name_not_found(name, "nested object member", span))?;
-                self.set_field_path(&mut nested, rest, remaining_fields, stored, span)?;
-                self.objects
-                    .get_mut(handle, 0, span)?
-                    .fields
-                    .get_mut(field.slot.value() as usize)
-                    .map(|destination| *destination = nested)
-                    .ok_or_else(|| super::name_not_found(name, "nested object member", span))?;
-                Ok(())
+                let slot = field.slot.value() as usize;
+                let mut nested =
+                    self.take_object_field(handle, slot, name, "nested object member", span)?;
+                let written =
+                    self.set_field_path(&mut nested, rest, remaining_fields, stored, span);
+                self.put_object_field(handle, slot, nested, span)?;
+                written
             }
             _ => Err(super::type_mismatch(
                 "record or object",

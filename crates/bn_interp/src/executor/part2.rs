@@ -283,64 +283,38 @@ impl Executor<'_, '_> {
             } => {
                 let left_value = value(values, *left, *span)?;
                 let right_value = value(values, *right, *span)?;
-                if let (
-                    Value::Integer(l, bn_types::IntegerType::Int64),
-                    Value::Integer(r, bn_types::IntegerType::Int64),
-                ) = (left_value, right_value)
+                // Fast path: two operands of one machine integer kind (INT32 or
+                // INT64). A result that leaves the kind takes the general path,
+                // which reports the overflow.
+                if let (Value::Integer(l, left_kind), Value::Integer(r, right_kind)) =
+                    (left_value, right_value)
+                    && left_kind == right_kind
+                    && matches!(
+                        left_kind,
+                        bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64
+                    )
                 {
-                    if matches!(ty, Type::Integer(bn_types::IntegerType::Int64))
+                    let kind = *left_kind;
+                    if matches!(ty, Type::Integer(result_kind) if *result_kind == kind)
                         && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
                     {
-                        match operator.as_str() {
-                            "Plus" => {
-                                if let Some(res) = l64.checked_add(r64) {
-                                    set(
-                                        values,
-                                        *destination,
-                                        Value::Integer(
-                                            i128::from(res),
-                                            bn_types::IntegerType::Int64,
-                                        ),
-                                    );
-                                    return Ok(());
-                                }
-                            }
-                            "Percent" if r64 != 0 => {
-                                let res = l64.rem_euclid(r64);
-                                set(
-                                    values,
-                                    *destination,
-                                    Value::Integer(i128::from(res), bn_types::IntegerType::Int64),
-                                );
-                                return Ok(());
-                            }
-                            "Minus" => {
-                                if let Some(res) = l64.checked_sub(r64) {
-                                    set(
-                                        values,
-                                        *destination,
-                                        Value::Integer(
-                                            i128::from(res),
-                                            bn_types::IntegerType::Int64,
-                                        ),
-                                    );
-                                    return Ok(());
-                                }
-                            }
-                            "Star" => {
-                                if let Some(res) = l64.checked_mul(r64) {
-                                    set(
-                                        values,
-                                        *destination,
-                                        Value::Integer(
-                                            i128::from(res),
-                                            bn_types::IntegerType::Int64,
-                                        ),
-                                    );
-                                    return Ok(());
-                                }
-                            }
-                            _ => {}
+                        let result = match operator.as_str() {
+                            "Plus" => l64.checked_add(r64),
+                            "Minus" => l64.checked_sub(r64),
+                            "Star" => l64.checked_mul(r64),
+                            "Percent" if r64 != 0 => Some(l64.rem_euclid(r64)),
+                            _ => None,
+                        };
+                        if let Some(result) = result
+                            && (kind == bn_types::IntegerType::Int64
+                                || i32::try_from(result).is_ok())
+                        {
+                            set(
+                                values,
+                                *destination,
+                                Value::Integer(i128::from(result), kind),
+                            );
+                            return Ok(());
                         }
                     }
                     if matches!(ty, Type::Boolean) {
@@ -934,7 +908,7 @@ impl Executor<'_, '_> {
                 span,
                 ..
             } => {
-                let loaded = self.statics.get(&(class.clone(), field.clone())).cloned();
+                let loaded = self.statics.get(class, field).cloned();
                 let loaded = loaded.ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
@@ -955,7 +929,7 @@ impl Executor<'_, '_> {
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = self
                     .statics
-                    .insert((class.clone(), field.clone()), stored)
+                    .insert(class, field, stored)
                     .unwrap_or(Value::Null);
                 if let Some(previous) = previous {
                     set(values, *previous, replaced);
@@ -975,20 +949,23 @@ impl Executor<'_, '_> {
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
                     .collect::<Result<Vec<_>, _>>()?;
                 let source = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
-                let key = (class.clone(), field.clone());
-                let mut target = self.statics.get(&key).cloned().ok_or_else(|| {
+                // Taken out of the table, so a vector the static alone holds is
+                // written in place instead of copied whole; it always goes back.
+                let mut target = self.statics.remove(class, field).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         format!("STATIC {class}.{field} has no value"),
                         *span,
                     )
                 })?;
-                if let Some(previous) = previous {
-                    let replaced = self.element_at(&target, &indices, *span)?;
-                    set(values, *previous, replaced);
-                }
-                self.set_index(&mut target, &indices, source, *span)?;
-                self.statics.insert(key, target);
+                let written = previous
+                    .map_or(Ok(()), |previous| {
+                        self.element_at(&target, &indices, *span)
+                            .map(|replaced| set(values, previous, replaced))
+                    })
+                    .and_then(|()| self.set_index(&mut target, &indices, source, *span));
+                self.statics.insert(class, field, target);
+                written?;
             }
         }
         Ok(())
