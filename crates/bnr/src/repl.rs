@@ -362,6 +362,48 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     ExitCode::SUCCESS
 }
 
+/// Prints what a piped turn printed, its preview or its diagnostic; `true`
+/// when the turn failed.
+fn report_piped_turn(outcome: ExecutionOutcome) -> bool {
+    match outcome {
+        ExecutionOutcome::Success {
+            stdout,
+            result_value,
+            result_type,
+            structured_preview,
+            notices,
+        } => {
+            for notice in &notices {
+                eprintln!("{notice}");
+            }
+            if let Some(preview) = structured_preview {
+                if let Some(ty) = result_type {
+                    println!("{preview} : {ty}");
+                } else {
+                    println!("{preview}");
+                }
+            } else {
+                if !stdout.is_empty() {
+                    print!("{stdout}");
+                }
+                if let (Some(val), Some(ty)) = (result_value, result_type) {
+                    println!("{val} : {ty}");
+                }
+            }
+            false
+        }
+        ExecutionOutcome::Failure { stdout, diagnostic } => {
+            if !stdout.is_empty() {
+                print!("{stdout}");
+            }
+            if let Some(diag) = diagnostic {
+                eprintln!("{diag}");
+            }
+            true
+        }
+    }
+}
+
 fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode {
     let stdin = io::stdin();
     let mut buffer = String::new();
@@ -396,48 +438,20 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
                 had_error = true;
             }
             SubmissionCompleteness::Complete { .. } => {
-                match session.execute(&buffer, options) {
-                    ExecutionOutcome::Success {
-                        stdout,
-                        result_value,
-                        result_type,
-                        structured_preview,
-                        notices,
-                    } => {
-                        for notice in &notices {
-                            eprintln!("{notice}");
-                        }
-                        if let Some(preview) = structured_preview {
-                            if let Some(ty) = result_type {
-                                println!("{preview} : {ty}");
-                            } else {
-                                println!("{preview}");
-                            }
-                        } else {
-                            if !stdout.is_empty() {
-                                print!("{stdout}");
-                            }
-                            if let (Some(val), Some(ty)) = (result_value, result_type) {
-                                println!("{val} : {ty}");
-                            }
-                        }
-                    }
-                    ExecutionOutcome::Failure { stdout, diagnostic } => {
-                        if !stdout.is_empty() {
-                            print!("{stdout}");
-                        }
-                        if let Some(diag) = diagnostic {
-                            eprintln!("{diag}");
-                        }
-                        had_error = true;
-                    }
-                }
+                had_error |= report_piped_turn(session.execute(&buffer, options));
                 buffer.clear();
             }
         }
     }
 
-    if had_error || !buffer.trim().is_empty() {
+    // A turn still incomplete at the end of the input is checked as it
+    // stands, so its syntax error is reported instead of dropped.
+    if !buffer.trim().is_empty() {
+        report_piped_turn(session.execute(&buffer, options));
+        had_error = true;
+    }
+
+    if had_error {
         tool_error()
     } else {
         ExitCode::SUCCESS

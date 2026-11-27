@@ -576,3 +576,16 @@ fn a_failed_turn_is_reported_in_the_turn_and_ends_its_line() {
     assert!(stderr.contains("1 | PRINT zz"), "{stderr}");
     assert!(stderr.ends_with('\n'), "{stderr:?}");
 }
+
+/// A turn still incomplete at the end of the input is checked as it stands:
+/// its syntax error is reported, as `bni check` reports it for a program,
+/// never dropped in silence.
+#[test]
+fn an_incomplete_turn_at_end_of_input_reports_its_syntax_error() {
+    let (status, stdout, stderr) =
+        run_piped_session("PRINT 1\nFOR i AS INTEGER = 1 TO 2\n    PRINT i\nNEXT i\n");
+    assert_eq!(stdout, "1\n");
+    assert_ne!(status, 0);
+    assert!(stderr.contains("error["), "{stderr}");
+    assert!(stderr.ends_with('\n'), "{stderr:?}");
+}

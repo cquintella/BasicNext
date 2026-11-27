@@ -17,6 +17,7 @@
     "bn_os_process::lib/bn_os_process::unix_tests::releasing_twice_or_dropping_after_release_keeps_another_trees_slot",
     "bn_os_process::lib/bn_os_process::unix_tests::an_ignored_interrupt_stays_ignored",
     "bnr::test/integration::a_failed_turn_is_reported_in_the_turn_and_ends_its_line",
+    "bnr::test/integration::an_incomplete_turn_at_end_of_input_reports_its_syntax_error",
     "bn::test/programs::float32_literals::a_negated_float_literal_beside_float32_stays_float32_on_both_backends",
     "bn::test/programs::float32_literals::a_float_literal_past_float32_beside_a_float32_operand_is_type_mismatch",
     "bn::test/gates::bni_performance::bni_performance_field_vector_write_is_linear",
