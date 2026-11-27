@@ -62,6 +62,11 @@ pub struct SessionAccumulator {
     /// Whether the last compiled `CONST` turn was compiled as a local constant
     /// of the turn (its value reads the session) instead of a module constant.
     local_constant: bool,
+    /// How the last compiled turn reads inside `Start`, for `export_program`:
+    /// its statements, or an expression turn as the `PRINT` that shows it.
+    last_entry_body: Option<String>,
+    /// The `Start` body of every committed turn, in order.
+    entry_lines: Vec<String>,
 }
 
 impl SessionAccumulator {
@@ -119,6 +124,8 @@ impl SessionAccumulator {
         self.declarations.clear();
         self.variables.clear();
         self.constant_variables.clear();
+        self.entry_lines.clear();
+        self.last_entry_body = None;
         self.history.clear();
         self.turn = 0;
         self.frontend_session = FrontendSession::default();
@@ -153,6 +160,9 @@ impl SessionAccumulator {
         for (name, ty) in new_variables {
             self.variables.insert(name, ty);
         }
+        if let Some(body) = self.last_entry_body.take() {
+            self.entry_lines.push(body);
+        }
         self.history.push(source.to_string());
         self.turn += 1;
     }
@@ -178,11 +188,22 @@ impl SessionAccumulator {
     /// # Errors
     ///
     /// Returns a diagnostic if the submission fails parsing, semantic analysis, or IR validation.
-    #[allow(clippy::too_many_lines)]
     pub fn compile_submission(
         &mut self,
         submission_source: &str,
     ) -> Result<PreparedSubmission, Diagnostic> {
+        let prepared = self.compile_turn(submission_source)?;
+        let trimmed = submission_source.trim();
+        self.last_entry_body = match prepared.kind {
+            SubmissionKind::Statement => Some(indented(submission_source)),
+            SubmissionKind::Expression => Some(format!("    PRINT ({trimmed})\n")),
+            _ => None,
+        };
+        Ok(prepared)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn compile_turn(&mut self, submission_source: &str) -> Result<PreparedSubmission, Diagnostic> {
         let trimmed = submission_source.trim();
         let (top_kind, _) = classify_top_level_source(submission_source);
         self.redefined = defined_names(submission_source);
@@ -480,22 +501,11 @@ impl SessionAccumulator {
         let has_user_start = self
             .declarations
             .iter()
-            .any(|d| extract_decl_name(d).as_deref() == Some("START"));
+            .any(|d| extract_decl_name(d).as_deref() == Some(bn_ir::names::ENTRY));
         if !has_user_start {
             push_export_start_header(&mut buffer);
-            for turn_code in &self.history {
-                let (kind, _) = classify_top_level_source(turn_code);
-                if matches!(
-                    kind,
-                    TopLevelKind::Import | TopLevelKind::Constant | TopLevelKind::Declaration
-                ) {
-                    continue;
-                }
-                for line in turn_code.lines() {
-                    buffer.push_str("    ");
-                    buffer.push_str(line);
-                    buffer.push('\n');
-                }
+            for body in &self.entry_lines {
+                buffer.push_str(body);
             }
             push_end_function(&mut buffer);
         }
@@ -688,6 +698,16 @@ fn defined_names(source: &str) -> BTreeSet<String> {
         }
     }
     names
+}
+
+/// `source` with each line indented one level, as a statement of `Start`.
+fn indented(source: &str) -> String {
+    source.lines().fold(String::new(), |mut body, line| {
+        body.push_str("    ");
+        body.push_str(line);
+        body.push('\n');
+        body
+    })
 }
 
 fn extract_decl_name(source: &str) -> Option<String> {

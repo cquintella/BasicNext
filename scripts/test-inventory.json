@@ -7,6 +7,11 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bnr::test/session_commands::a_block_turn_reads_the_last_result",
+    "bnr::test/session_commands::an_export_after_expression_turns_is_a_program",
+    "bnr::test/session_commands::doc_names_the_members_of_a_host_capability",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_turn_reads_input_and_writes_its_output_through",
+    "bn_os_process::test/interrupt::an_interrupt_sets_the_flag_and_the_process_goes_on",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_object_survives_its_turn_with_its_mutations",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_allocation_survives_its_turn",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_string_vector_keeps_its_element_mutations",

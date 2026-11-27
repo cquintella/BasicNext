@@ -417,6 +417,7 @@ dependencies = [
  "bn_interpret_driver",
  "bn_ir",
  "bn_lsp",
+ "bn_os_process",
  "bn_source",
  "bn_value",
  "rustyline",

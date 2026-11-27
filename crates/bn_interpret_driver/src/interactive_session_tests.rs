@@ -244,3 +244,23 @@ fn a_block_object_is_released_once_by_its_block() {
     s.ok("PRINT 1");
     assert_eq!(s.session.arc_inspection().total_live_objects, 0);
 }
+
+/// A turn reads INPUT from the input it is given and writes its output, the
+/// prompt included, to the output it is given (a terminal session).
+#[test]
+fn a_turn_reads_input_and_writes_its_output_through() {
+    let mut accumulator = SessionAccumulator::new();
+    let mut session = InteractiveSession::new(HostEnv::sandbox(Vec::new()));
+    let mut output = Vec::new();
+    let outcome = InteractiveCoordinator::execute_turn_with_io(
+        &mut accumulator,
+        &mut session,
+        "LET name AS STRING = \"\"\nINPUT \"name? \", name\nPRINT \"hi \" + name",
+        std::io::Cursor::new(b"Ada\n".to_vec()),
+        &mut output,
+    );
+    assert!(matches!(outcome, TurnOutcome::Success(_)), "{outcome:?}");
+    let written = String::from_utf8(output).expect("utf-8");
+    assert!(written.starts_with("name? "), "{written:?}");
+    assert!(written.ends_with("hi Ada\n"), "{written:?}");
+}

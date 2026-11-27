@@ -112,16 +112,19 @@ impl InteractiveCoordinator {
             }
         }
 
-        let mut stdout_buf = Vec::new();
+        // The program's output reaches `output` as it is written (a prompt is
+        // shown before INPUT reads), and the turn keeps a copy of it.
+        let mut tee = Tee {
+            copy: Vec::new(),
+            output: &mut output,
+        };
         let exec_res = session.execute_submission(
             &prepared_sub.prepared.validated,
             &var_symbol_map,
             &mut BufReader::new(input),
-            &mut stdout_buf,
+            &mut tee,
         );
-
-        let _ = output.write_all(&stdout_buf);
-        let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
+        let stdout = String::from_utf8_lossy(&tee.copy).into_owned();
 
         match exec_res {
             Err(diag) => TurnOutcome::RuntimeFailure {
@@ -179,6 +182,25 @@ impl InteractiveCoordinator {
                 })
             }
         }
+    }
+}
+
+/// Writes through to `output`, flushing each write, and keeps a copy.
+struct Tee<'a, W: Write> {
+    copy: Vec<u8>,
+    output: &'a mut W,
+}
+
+impl<W: Write> Write for Tee<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.output.write_all(bytes)?;
+        self.output.flush()?;
+        self.copy.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
     }
 }
 

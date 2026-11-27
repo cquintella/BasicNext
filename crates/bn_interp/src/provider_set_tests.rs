@@ -3,7 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A provider set closes its providers when it is dropped (B98).
+//! A provider set closes its providers when it is dropped: the resources a
+//! program still holds are released at program end and worker teardown.
 
 use std::sync::{
     Arc,

@@ -181,6 +181,9 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     if !io::stdin().is_terminal() {
         return run_non_interactive(&mut session, options);
     }
+    session.set_live(true);
+    // Ctrl-C while a turn runs cancels that turn; the session goes on.
+    bn_os_process::cancel_on_interrupt(session.cancel_token());
 
     let target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
     println!(
@@ -314,7 +317,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                         println!("{preview}");
                                     }
                                 } else {
-                                    if !stdout.is_empty() {
+                                    if !stdout.is_empty() && !session.is_live() {
                                         print!("{stdout}");
                                     }
                                     if let (Some(val), Some(ty)) = (result_value, result_type) {
@@ -324,7 +327,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                             }
                             ExecutionOutcome::Failure { stdout, diagnostic } => {
                                 rl.history_mut().record_failure(&submission);
-                                if !stdout.is_empty() {
+                                if !stdout.is_empty() && !session.is_live() {
                                     print!("{stdout}");
                                 }
                                 if let Some(diag) = diagnostic {

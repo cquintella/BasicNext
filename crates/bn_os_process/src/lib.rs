@@ -65,12 +65,23 @@ impl ContainedTree for ProcessTree {
     }
 }
 
+/// Makes the terminal's interrupt (Ctrl-C) stop the running work instead of
+/// ending the program: it sets `flag`, and on Unix also ends the live
+/// `HOST.Exec` process groups. For an interactive session (`bnr`), which
+/// checks `flag` while a turn runs; `flag` lives until the process ends.
+pub fn cancel_on_interrupt(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    #[cfg(unix)]
+    unix::cancel_on_interrupt(flag);
+    #[cfg(windows)]
+    windows::cancel_on_interrupt(flag);
+}
+
 #[cfg(unix)]
 mod unix {
     use super::{Child, KillResult};
     use std::io;
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
+    use std::sync::{Arc, Once};
 
     /// Process groups of `HOST.Exec` calls that can be live at once and still
     /// be ended by a signal to the program; a group past this many is ended by
@@ -94,6 +105,18 @@ mod unix {
     /// raised again. It calls only async-signal-safe functions.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_reraise(signal: libc::c_int) {
+        kill_live_groups();
+        // SAFETY: `signal` and `raise` are async-signal-safe; the signal is
+        // blocked while this handler runs, so it is delivered with its
+        // default action as soon as the handler returns.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+        // SAFETY: as above.
+        unsafe { libc::raise(signal) };
+    }
+
+    /// Ends every live group. Async-signal-safe: atomics and `kill` only.
+    #[allow(unsafe_code)]
+    fn kill_live_groups() {
         for slot in &LIVE_GROUPS {
             let group = slot.load(Ordering::Acquire);
             if group != NO_GROUP {
@@ -103,12 +126,41 @@ mod unix {
                 unsafe { libc::kill(-group, libc::SIGKILL) };
             }
         }
-        // SAFETY: `signal` and `raise` are async-signal-safe; the signal is
-        // blocked while this handler runs, so it is delivered with its
-        // default action as soon as the handler returns.
-        unsafe { libc::signal(signal, libc::SIG_DFL) };
-        // SAFETY: as above.
-        unsafe { libc::raise(signal) };
+    }
+
+    /// The flag the terminal's interrupt sets once [`cancel_on_interrupt`]
+    /// ran: a leaked `Arc`, so it lives until the process ends.
+    static INTERRUPT_FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
+
+    /// Ctrl-C in an interactive session: ends the live groups and asks the
+    /// running work to stop, and the program goes on. Async-signal-safe.
+    #[allow(unsafe_code)]
+    extern "C" fn end_groups_then_cancel(_signal: libc::c_int) {
+        kill_live_groups();
+        let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+        if !flag.is_null() {
+            // SAFETY: `flag` came from `Arc::into_raw` and is never released,
+            // so it points to a live `AtomicBool`; a store is lock-free.
+            unsafe { &*flag }.store(true, Ordering::Release);
+        }
+    }
+
+    /// See [`super::cancel_on_interrupt`].
+    #[allow(unsafe_code)]
+    pub(crate) fn cancel_on_interrupt(flag: Arc<AtomicBool>) {
+        // A second call replaces the flag; the first one stays leaked, as the
+        // handler may be reading it right now.
+        INTERRUPT_FLAG.store(Arc::into_raw(flag).cast_mut(), Ordering::Release);
+        // The Exec handler must not take SIGINT over later: it installs only
+        // where the disposition is still the default.
+        INSTALL.call_once(install_handler);
+        // SAFETY: an all-zero `sigaction` is a valid value to fill in.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = (end_groups_then_cancel as *const ()).expose_provenance();
+        action.sa_flags = libc::SA_RESTART;
+        // SAFETY: `action` is a live, fully initialised local; the handler
+        // is a plain `extern "C"` function that lives forever.
+        unsafe { libc::sigaction(libc::SIGINT, &raw const action, std::ptr::null_mut()) };
     }
 
     /// Installs the handler for each ending signal whose disposition is still
@@ -201,6 +253,40 @@ mod windows {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::ptr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+    use windows_sys::Win32::Foundation::{FALSE, TRUE};
+    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+
+    /// The flag Ctrl-C sets once [`cancel_on_interrupt`] ran: a leaked `Arc`,
+    /// so it lives until the process ends.
+    static INTERRUPT_FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
+
+    /// Ctrl-C in an interactive session asks the running work to stop and
+    /// keeps the program; other console events keep their default handling.
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn on_console_event(event: u32) -> windows_sys::core::BOOL {
+        if event != CTRL_C_EVENT {
+            return FALSE;
+        }
+        let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+        if flag.is_null() {
+            return FALSE;
+        }
+        // SAFETY: `flag` came from `Arc::into_raw` and is never released, so
+        // it points to a live `AtomicBool`.
+        unsafe { &*flag }.store(true, Ordering::Release);
+        TRUE
+    }
+
+    /// See [`super::cancel_on_interrupt`].
+    #[allow(unsafe_code)]
+    pub(crate) fn cancel_on_interrupt(flag: Arc<AtomicBool>) {
+        INTERRUPT_FLAG.store(Arc::into_raw(flag).cast_mut(), Ordering::Release);
+        // SAFETY: the handler is a plain function that lives forever; adding
+        // it only appends to the process's console handler list.
+        unsafe { SetConsoleCtrlHandler(Some(on_console_event), TRUE) };
+    }
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
