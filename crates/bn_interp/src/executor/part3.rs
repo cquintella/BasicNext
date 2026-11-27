@@ -154,15 +154,28 @@ impl<'a> Executor<'a, '_> {
         // A stop inside a library member written in BN is reported at the
         // program's call (error.md; BDFL decision, 2026-11-26): the outermost
         // call from program code into a library body takes the location.
-        let enters_library =
-            !self.in_library_body && self.module.is_library_body(&self.module.functions[index]);
-        if enters_library {
-            self.in_library_body = true;
+        // A library body that calls program code back (a FUNCTION value) runs
+        // program code again: a stop there keeps its own location, and the
+        // library boundary it unwinds through does not move it.
+        let callee_in_library = self.module.is_library_body(&self.module.functions[index]);
+        let enters_library = !self.in_library_body && callee_in_library;
+        let returns_to_program = self.in_library_body && !callee_in_library;
+        if enters_library || returns_to_program {
+            self.in_library_body = enters_library;
         }
         let mut result = self.function(&self.module.functions[index], arguments);
+        if returns_to_program {
+            self.in_library_body = true;
+            if result.is_err() {
+                self.stop_in_program = true;
+            }
+        }
         if enters_library {
             self.in_library_body = false;
-            if let Err(diagnostic) = &mut result {
+            let located = std::mem::take(&mut self.stop_in_program);
+            if let Err(diagnostic) = &mut result
+                && !located
+            {
                 relocate(diagnostic, span);
             }
         }

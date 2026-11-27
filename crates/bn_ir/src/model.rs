@@ -631,6 +631,13 @@ impl Module {
         self.library_modules.get(&id).map(String::as_str)
     }
 
+    /// Whether the program imports a library, so a FUNCTION value may name a
+    /// member that library writes in BN.
+    #[must_use]
+    pub fn has_library_body(&self) -> bool {
+        !self.library_modules.is_empty()
+    }
+
     /// Whether `function` is a member a standard library writes in BN (a
     /// `body` member): its name carries the library module's `#<id>.` prefix.
     #[must_use]

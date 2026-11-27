@@ -30,7 +30,15 @@ pub(crate) fn lower_call_instruction(
     if !analysis.functions.contains_key(callee)
         && matches!(analysis.values.get(callee), Some(Type::Function { .. }))
     {
+        // A FUNCTION value may name a library member written in BN: program
+        // code names this call as the place a stop inside it is reported
+        // (error.md; BDFL decision, 2026-11-26).
+        let may_enter_library = !state.library_body && analysis.module.has_library_body();
+        let previous = may_enter_library.then(|| crate::traps::enter_library_call(text, state));
         lower_indirect_call(text, *destination, *callee, arguments, analysis);
+        if let Some(previous) = previous {
+            crate::traps::leave_library_call(text, &previous);
+        }
         return Ok(());
     }
     if let Some(binding) = analysis.native_binding(*callee) {

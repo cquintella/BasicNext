@@ -229,6 +229,7 @@ impl InteractiveSession {
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
             in_library_body: false,
+            stop_in_program: false,
             session_bindings,
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),

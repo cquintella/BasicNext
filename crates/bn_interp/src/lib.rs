@@ -427,6 +427,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) frame_pool: FramePool,
     /// The run is inside a library member written in BN (see `call_named_resolved`).
     pub(crate) in_library_body: bool,
+    /// A run-time error left program code that a library body had called:
+    /// it keeps its own location (see `call_named_resolved`).
+    pub(crate) stop_in_program: bool,
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -477,6 +480,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
             in_library_body: false,
+            stop_in_program: false,
             session_bindings: HashMap::new(),
             session_captured_symbols: None,
             cancel_flag: None,
