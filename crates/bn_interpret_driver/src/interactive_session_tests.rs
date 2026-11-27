@@ -61,7 +61,7 @@ fn an_alternative_binding_carries_to_later_turns() {
 }
 
 /// The type of a `CLASS` binding carries: the next turn compiles. That the
-/// object itself survives the turn that made it is the ARC part (SESS-ARC-1).
+/// object survives the turn that made it is tested with the ARC cases below.
 #[test]
 fn a_class_binding_carries_to_later_turns() {
     let mut s = Session::new();
@@ -146,7 +146,7 @@ fn redefining_a_class_releases_its_carried_variables() {
 }
 
 /// The type of a `POINTER` binding carries: the next turn compiles. That the
-/// allocation survives the turn that made it is the ARC part (SESS-ARC-1).
+/// allocation survives the turn that made it is tested with the ARC cases below.
 #[test]
 fn a_pointer_binding_carries_to_later_turns() {
     let mut s = Session::new();
@@ -183,4 +183,64 @@ fn a_carried_constant_cannot_be_assigned() {
     let code = s.code("y = 5");
     assert_ne!(code, "", "assigning a carried constant is refused");
     assert_eq!(s.ok("PRINT y"), "2\n");
+}
+
+/// An object made by one turn survives it, with its mutations.
+#[test]
+fn a_class_object_survives_its_turn_with_its_mutations() {
+    let mut s = Session::new();
+    s.ok("CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("LET b AS Box = NEW Box()");
+    s.ok("b.label = \"changed\"");
+    assert_eq!(s.ok("PRINT b.label"), "changed\n");
+}
+
+#[test]
+fn an_allocation_survives_its_turn() {
+    let mut s = Session::new();
+    s.ok("LET p AS POINTER TO INTEGER[] = NEW INTEGER[3]");
+    s.ok("p[1] = 7");
+    assert_eq!(s.ok("PRINT p[1]"), "7\n");
+}
+
+#[test]
+fn a_string_vector_keeps_its_element_mutations() {
+    let mut s = Session::new();
+    s.ok("LET v AS STRING[2]");
+    s.ok("v[0] = \"a\"");
+    assert_eq!(s.ok("PRINT v[0]"), "a\n");
+}
+
+/// A loop counter or a block variable is not a session binding.
+#[test]
+fn loop_and_block_variables_do_not_carry() {
+    let mut s = Session::new();
+    s.ok("FOR i AS INTEGER = 1 TO 2\n    LET inner AS INTEGER = i\nEND FOR");
+    assert!(!s.accumulator.variables().contains_key("i"));
+    assert!(!s.accumulator.variables().contains_key("inner"));
+    s.ok("FOR i AS INTEGER = 1 TO 2\n    PRINT i\nEND FOR");
+}
+
+/// A variable the session drops releases its object.
+#[test]
+fn a_dropped_object_is_released() {
+    let mut s = Session::new();
+    s.ok("CLASS Box\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("LET b AS Box = NEW Box()");
+    assert_eq!(s.session.arc_inspection().total_live_objects, 1);
+    s.ok("LET b AS INTEGER = 1");
+    s.ok("PRINT 1");
+    assert_eq!(s.session.arc_inspection().total_live_objects, 0);
+}
+
+/// An object bound inside a block is released by its block, once: the
+/// session does not carry it nor release it again.
+#[test]
+fn a_block_object_is_released_once_by_its_block() {
+    let mut s = Session::new();
+    s.ok("CLASS Box\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("IF TRUE THEN\n    LET o AS Box = NEW Box()\nEND IF");
+    assert!(!s.accumulator.variables().contains_key("o"));
+    s.ok("PRINT 1");
+    assert_eq!(s.session.arc_inspection().total_live_objects, 0);
 }

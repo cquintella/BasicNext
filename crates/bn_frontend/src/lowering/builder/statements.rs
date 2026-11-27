@@ -34,8 +34,9 @@ impl Builder<'_> {
             } => {
                 let ty = type_at(self.model, *span)?;
                 if *supplied {
-                    // The session holds and owns the value: the turn stores
-                    // nothing and releases nothing for this binding.
+                    // The session holds the value: the turn stores nothing. The
+                    // binding still owns it for `RELEASE`; the session entry's
+                    // outer scope is never released at the end of the turn.
                     let symbol = self.symbol(*span)?;
                     if type_ref
                         .alternatives
@@ -43,6 +44,8 @@ impl Builder<'_> {
                         .is_some_and(|atom| atom.name == "WEAK")
                     {
                         self.weak_locals.insert(symbol);
+                    } else if self.is_arc(&ty) {
+                        self.declare_owner(symbol, ty, *span);
                     }
                     return Ok(());
                 }

@@ -277,6 +277,10 @@ struct Builder<'a> {
     // Ownership (proposal `arc-shared-core-0.6.5`), decided here only.
     /// The ARC locals of each open block, in declaration order.
     scopes: Vec<Vec<(SymbolId, Type, Span)>>,
+    /// The function is an interactive session's entry: its outer scope belongs
+    /// to the session, which keeps those locals for later turns, so the turn
+    /// never releases it (ide-tooling.md, "Interactive sessions").
+    session_owned_scope: bool,
     /// Owned values nothing has consumed yet, with the span that made them.
     owned: Vec<(ValueId, Span)>,
     /// Owned values a loop still uses after the jump that would release a

@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_object_survives_its_turn_with_its_mutations",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_allocation_survives_its_turn",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_string_vector_keeps_its_element_mutations",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::loop_and_block_variables_do_not_carry",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_dropped_object_is_released",
+    "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_block_object_is_released_once_by_its_block",
+    "bn_interp::lib/bn_interp::provider::provider_set_tests::dropping_a_provider_set_closes_each_provider",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_alternative_binding_carries_to_later_turns",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_binding_carries_to_later_turns",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_function_value_binding_carries_to_later_turns",

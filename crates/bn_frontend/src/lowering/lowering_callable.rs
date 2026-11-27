@@ -56,7 +56,13 @@ pub(crate) fn lower_callable(
         builder.emit_derived_fields(receiver, span);
     }
     // The body is the function's outer scope: its ARC locals are released
-    // when it ends (parameters and SELF are borrowed).
+    // when it ends (parameters and SELF are borrowed). The top-level bindings
+    // of an interactive session's entry belong to the session, which keeps
+    // them for later turns and releases them when it drops them
+    // (ide-tooling.md, "Interactive sessions"); its inner blocks stay scoped.
+    if name == bn_ir::names::SESSION_ENTRY {
+        builder.own_outer_scope_by_session();
+    }
     builder.scoped_statements(statements)?;
     if let Some(base) = parent_destructor
         && !builder.terminated()

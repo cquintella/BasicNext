@@ -76,6 +76,7 @@ impl<'a> Builder<'a> {
             receiver: None,
             derived_fields: None,
             scopes: Vec::new(),
+            session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),
             value_types: HashMap::new(),

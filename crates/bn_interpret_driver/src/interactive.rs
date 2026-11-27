@@ -129,8 +129,12 @@ impl InteractiveCoordinator {
                 diagnostic: diag,
             },
             Ok(res) => {
-                let new_var_types =
-                    turn_bindings(accumulator, &prepared_sub.prepared, &res.updated_variables);
+                let new_var_types = turn_bindings(
+                    accumulator,
+                    session,
+                    &prepared_sub.prepared,
+                    &res.updated_variables,
+                );
                 accumulator.commit_turn(source, new_var_types);
                 let released = if prepared_sub.kind == SubmissionKind::Declaration {
                     release_replaced_types(accumulator, session)
@@ -182,6 +186,7 @@ impl InteractiveCoordinator {
 /// which are constants and forgets the turn's symbols that did not survive.
 fn turn_bindings(
     accumulator: &mut SessionAccumulator,
+    session: &mut InteractiveSession,
     prepared: &bn_frontend::prepare::Prepared,
     updated: &BTreeMap<String, Value>,
 ) -> BTreeMap<String, String> {
@@ -189,7 +194,13 @@ fn turn_bindings(
     let Some(model) = prepared.root_model() else {
         return types;
     };
+    let top_level = top_level_bindings(prepared.root_program());
     for name in updated.keys() {
+        // A loop counter or a block's binding is not a session binding.
+        if !top_level.contains(name.as_str()) {
+            session.forget_variable(name);
+            continue;
+        }
         if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
             accumulator.set_variable_constant(name, sym.constant);
             types.insert(
@@ -204,6 +215,35 @@ fn turn_bindings(
         }
     }
     types
+}
+
+/// The names bound at the top level of the session entry function: the
+/// bindings a session carries (ide-tooling.md, "Interactive sessions").
+fn top_level_bindings(program: &bn_frontend::ast::Program) -> std::collections::BTreeSet<&str> {
+    let mut names = std::collections::BTreeSet::new();
+    for item in &program.items {
+        let bn_frontend::ast::Item::Declaration {
+            name, statements, ..
+        } = item
+        else {
+            continue;
+        };
+        if name != bn_ir::names::SESSION_ENTRY {
+            continue;
+        }
+        for statement in statements {
+            if let bn_frontend::ast::Statement::Binding {
+                name,
+                additional_names,
+                ..
+            } = statement
+            {
+                names.insert(name.as_str());
+                names.extend(additional_names.iter().map(String::as_str));
+            }
+        }
+    }
+    names
 }
 
 /// Releases the carried variables whose type names a declaration the turn

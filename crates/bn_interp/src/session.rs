@@ -17,8 +17,8 @@ use bn_runtime::Heap;
 use bn_value::{Handle, Value};
 
 use crate::{
-    ClassInit, Executor, Flow, FramePool, HostEnv, Instance, default_span, provider::Provider,
-    runtime_error, stack_address, stack_budget,
+    ClassInit, Executor, Flow, FramePool, HostEnv, Instance, default_span, runtime_error,
+    stack_address, stack_budget,
 };
 
 /// Result of an executed interactive submission.
@@ -48,14 +48,17 @@ pub(crate) struct SessionState {
     pub(crate) memory: Heap<Value>,
     pub(crate) pinned_dispatch: Vec<(Handle, String)>,
     pub(crate) variable_values: BTreeMap<String, Value>,
+    /// Values the session dropped (a variable redefined or released); the
+    /// next turn releases them before it runs.
+    pub(crate) pending_release: Vec<Value>,
 }
 
 /// Persistent interpreter execution session holding memory and providers across turns.
 pub struct InteractiveSession {
     host: HostEnv,
     state: SessionState,
-    libraries: HashMap<&'static str, Box<dyn Provider>>,
-    hosts: HashMap<&'static str, Box<dyn Provider>>,
+    libraries: crate::provider::ProviderSet,
+    hosts: crate::provider::ProviderSet,
     cancel_flag: Arc<AtomicBool>,
 }
 
@@ -114,8 +117,17 @@ impl InteractiveSession {
         &self.state.variable_values
     }
 
-    /// Removes a variable from the active session state.
+    /// Drops a variable the session owns: its value is released before the
+    /// next turn runs (ide-tooling.md, "Interactive sessions").
     pub fn remove_variable(&mut self, name: &str) {
+        if let Some(value) = self.state.variable_values.remove(name) {
+            self.state.pending_release.push(value);
+        }
+    }
+
+    /// Forgets a name the session does not own (a block's binding, already
+    /// released by its block), without releasing its value.
+    pub fn forget_variable(&mut self, name: &str) {
         self.state.variable_values.remove(name);
     }
 
@@ -217,8 +229,18 @@ impl InteractiveSession {
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
         };
 
-        // 4. Run the turn
-        let flow_result = executor.function(start, Vec::new());
+        // 4. Release what the session dropped, then run the turn.
+        let released = std::mem::take(&mut self.state.pending_release);
+        let mut flow_result = Ok(Flow::Return(None));
+        for value in released {
+            if let Err(diagnostic) = executor.release_value(value, default_span()) {
+                flow_result = Err(diagnostic);
+                break;
+            }
+        }
+        if flow_result.is_ok() {
+            flow_result = executor.function(start, Vec::new());
+        }
 
         // 5. Restore providers back to session
         self.libraries = executor.libraries;

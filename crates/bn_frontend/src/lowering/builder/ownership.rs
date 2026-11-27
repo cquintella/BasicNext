@@ -270,6 +270,11 @@ impl Builder<'_> {
     }
 
     /// Records an ARC local of the innermost scope.
+    /// Marks the function as a session entry (see `session_owned_scope`).
+    pub(crate) const fn own_outer_scope_by_session(&mut self) {
+        self.session_owned_scope = true;
+    }
+
     pub(crate) fn declare_owner(&mut self, symbol: SymbolId, ty: Type, span: Span) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push((symbol, ty, span));
@@ -281,6 +286,11 @@ impl Builder<'_> {
     /// open: an early exit (`RETURN`, `EXIT`, `CONTINUE`) leaves them for the
     /// other paths.
     pub(crate) fn release_scopes(&mut self, depth: usize) {
+        let depth = if self.session_owned_scope {
+            depth.max(1).min(self.scopes.len())
+        } else {
+            depth
+        };
         let locals = self.scopes[depth..]
             .iter()
             .rev()

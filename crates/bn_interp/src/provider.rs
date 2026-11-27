@@ -321,11 +321,13 @@ impl Providers {
     }
 
     #[must_use]
-    pub fn instantiate(&self) -> HashMap<&'static str, Box<dyn Provider>> {
-        self.factories
-            .iter()
-            .map(|(name, factory)| (*name, factory()))
-            .collect()
+    pub fn instantiate(&self) -> ProviderSet {
+        ProviderSet(
+            self.factories
+                .iter()
+                .map(|(name, factory)| (*name, factory()))
+                .collect(),
+        )
     }
 
     #[must_use]
@@ -333,3 +335,41 @@ impl Providers {
         self.factories.is_empty()
     }
 }
+
+/// The providers one interpreter, session or worker holds. Dropping the set
+/// closes each provider ([`Provider::close_all`]): resources a program still
+/// holds are released at program end, worker teardown and session reset.
+#[derive(Default)]
+pub struct ProviderSet(HashMap<&'static str, Box<dyn Provider>>);
+
+impl std::fmt::Debug for ProviderSet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
+impl std::ops::Deref for ProviderSet {
+    type Target = HashMap<&'static str, Box<dyn Provider>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ProviderSet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ProviderSet {
+    fn drop(&mut self) {
+        for provider in self.0.values_mut() {
+            provider.close_all();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "provider_set_tests.rs"]
+mod provider_set_tests;
