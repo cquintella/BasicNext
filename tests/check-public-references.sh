@@ -30,7 +30,7 @@ command -v rg > /dev/null 2>&1 || {
 GAP='(?:\s|//[/!]?|#)+'
 # Identifiers of private plans and findings: bucket items and sections,
 # activity IDs, review and audit findings, decision and gate labels.
-IDS='[A-Z]{1,2}\.S[0-9]+(\.[a-z])?|S[0-9]+\.[0-9a-z]+|P\.[0-9]+|P[0-9]{1,2}[a-z]?|D[0-9]+|[DG]-[0-9]+|D-[0-9]{3}-[0-9]+|H-D[0-9]+|CRY-[0-9]+|[A-Z]{2,5}-[A-Z]{2,5}-[0-9]+|R[0-9]+|B[0-9]{1,2}|[A-Z]\.[0-9]+(\.[A-Z0-9]+)*|AUDIT-[A-Z0-9-]+'
+IDS='[A-Z]{1,2}\.S[0-9]+(\.[a-z])?|S[0-9]+\.[0-9a-z]+|P\.[0-9]+|P[0-9]{1,2}[a-z]?|D[0-9]+|[DG]-[0-9]+|D-[0-9]{3}-[0-9]+|H-D[0-9]+|CRY-[0-9]+|[A-Z]{2,5}-[A-Z]{2,5}-[0-9]+|R[0-9]+|B[0-9]{1,4}|[A-Z]\.[0-9]+(\.[A-Z0-9]+)*|AUDIT-[A-Z0-9-]+'
 
 # Always private, wherever they appear.
 ALWAYS=(

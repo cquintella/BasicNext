@@ -279,7 +279,7 @@ impl SessionAccumulator {
                 let synthetic_probe = self.synthesize_program(&probe_body);
                 let expr_offset = synthetic_probe.rfind(trimmed).unwrap_or(0);
                 // The probe is analyzed only, to learn the expression's type; the
-                // program that runs is lowered once (B102).
+                // program that runs is lowered once.
                 match self.analyze_synthetic(synthetic_probe) {
                     Err(diagnostic) => probe_error = Some(diagnostic),
                     Ok(analyzed_probe) => {
