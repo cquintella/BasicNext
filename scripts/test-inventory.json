@@ -7,6 +7,11 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_frontend::lib/bn_frontend::module_graph::tests::a_session_parses_each_unchanged_file_once",
+    "bn_frontend::lib/bn_frontend::session_accumulator::tests::an_expression_turn_is_prepared_once",
+    "bn_frontend::lib/bn_frontend::session_accumulator::tests::a_statement_turn_is_prepared_once",
+    "bn_dap::lib/bn_dap::tests::a_launch_is_compiled_once",
+    "bn_dap::lib/bn_dap::tests::a_breakpoint_in_an_imported_module_stops",
     "bn_dap::lib/bn_dap::tests::a_header_line_past_its_ceiling_is_refused_without_buffering_it",
     "bn_dap::lib/bn_dap::tests::the_event_thread_ends_with_the_session",
     "bn_lsp::lib/bn_lsp::tests::a_framed_message_under_the_ceilings_is_read",

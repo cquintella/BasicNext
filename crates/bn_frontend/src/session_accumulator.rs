@@ -36,6 +36,9 @@ pub struct PreparedSubmission {
     pub result_expression: Option<Expression>,
 }
 
+/// The in-memory file a session program is synthesized as.
+const SESSION_FILE: &str = "session.bn";
+
 /// State of variable and symbol bindings across turns in an interactive session.
 #[derive(Debug, Default)]
 pub struct SessionAccumulator {
@@ -196,10 +199,10 @@ impl SessionAccumulator {
                 let probe_body = format!("    PRINT ({trimmed})\n");
                 let synthetic_probe = self.synthesize_program(&probe_body);
                 let expr_offset = synthetic_probe.rfind(trimmed).unwrap_or(0);
-                if let Ok(prepared_probe) =
-                    self.prepare_synthetic(synthetic_probe, SubmissionKind::Expression, None)
-                {
-                    let ty_str = prepared_probe.prepared.root_model().and_then(|m| {
+                // The probe is analyzed only, to learn the expression's type; the
+                // program that runs is lowered once (B102).
+                if let Ok(analyzed_probe) = self.analyze_synthetic(synthetic_probe) {
+                    let ty_str = analyzed_probe.root_model().and_then(|m| {
                         m.expressions
                             .iter()
                             .filter(|e| e.span.start.offset >= expr_offset)
@@ -256,11 +259,15 @@ impl SessionAccumulator {
                             return Ok(prepared_final);
                         }
                     }
-                    return Ok(PreparedSubmission {
-                        kind: SubmissionKind::Expression,
-                        prepared: prepared_probe.prepared,
-                        result_expression: Some(expr),
-                    });
+                    if let Ok(prepared) =
+                        crate::prepare::lower_analyzed(analyzed_probe, &mut self.frontend_session)
+                    {
+                        return Ok(PreparedSubmission {
+                            kind: SubmissionKind::Expression,
+                            prepared,
+                            result_expression: Some(expr),
+                        });
+                    }
                 }
             }
         }
@@ -318,13 +325,30 @@ impl SessionAccumulator {
         buffer
     }
 
+    /// Loads and analyzes a synthesized session program without lowering it.
+    fn analyze_synthetic(
+        &mut self,
+        synthetic_source: String,
+    ) -> Result<crate::prepare::Analyzed, Diagnostic> {
+        let entry_path = PathBuf::from(SESSION_FILE);
+        let mut overlays = BTreeMap::new();
+        overlays.insert(entry_path.clone(), synthetic_source);
+        crate::prepare::analyze_entry(
+            &entry_path,
+            &mut self.frontend_session,
+            &overlays,
+            &self.module_roots,
+        )
+        .map_err(crate::prepare::PrepareError::into_diagnostic)
+    }
+
     fn prepare_synthetic(
         &mut self,
         synthetic_source: String,
         kind: SubmissionKind,
         result_expression: Option<Expression>,
     ) -> Result<PreparedSubmission, Diagnostic> {
-        let entry_path = PathBuf::from("session.bn");
+        let entry_path = PathBuf::from(SESSION_FILE);
         let mut overlays = BTreeMap::new();
         overlays.insert(entry_path.clone(), synthetic_source);
 
@@ -526,3 +550,7 @@ fn extract_decl_name(source: &str) -> Option<String> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "session_accumulator_tests.rs"]
+mod tests;

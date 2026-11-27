@@ -3,6 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsString,
@@ -73,7 +74,7 @@ pub struct LoadedModule {
     pub id: ModuleId,
     pub path: PathBuf,
     pub source: SourceFile,
-    pub program: Program,
+    pub program: std::sync::Arc<Program>,
     pub imports: Vec<ModuleId>,
     /// Parallel to `imports`: `Some(E)` when `IMPORT M.E AS A` resolved to
     /// export `E` of module `M` (0.5.2 I1) instead of a nested module.
@@ -327,6 +328,29 @@ struct Loader<'a> {
 }
 
 impl Loader<'_> {
+    /// The tree of `source`: the one this session parsed at the same
+    /// revision, or a fresh lex and parse that the session then keeps.
+    fn program_of(&mut self, source: &SourceFile) -> Result<Arc<Program>, ModuleError> {
+        if let Some(program) = self
+            .session
+            .cached_program(source.source_id, source.revision)
+        {
+            return Ok(program);
+        }
+        let tokens = lex(source).map_err(|diagnostic| ModuleError {
+            source: Box::new(source.clone()),
+            diagnostic: Box::new(diagnostic),
+        })?;
+        let program = parse_named(&tokens, &source.name).map_err(|diagnostic| ModuleError {
+            source: Box::new(source.clone()),
+            diagnostic: Box::new(diagnostic),
+        })?;
+        let program = Arc::new(program);
+        self.session
+            .store_program(source.source_id, source.revision, Arc::clone(&program));
+        Ok(program)
+    }
+
     fn visit(
         &mut self,
         path: &Path,
@@ -362,14 +386,7 @@ impl Loader<'_> {
             };
         }
         let source = read_source(&path, importer, self.session, &self.overlays)?;
-        let tokens = lex(&source).map_err(|diagnostic| ModuleError {
-            source: Box::new(source.clone()),
-            diagnostic: Box::new(diagnostic),
-        })?;
-        let program = parse_named(&tokens, &source.name).map_err(|diagnostic| ModuleError {
-            source: Box::new(source.clone()),
-            diagnostic: Box::new(diagnostic),
-        })?;
+        let program = self.program_of(&source)?;
         self.states.insert(path.clone(), State::Visiting);
 
         let mut imports = Vec::new();

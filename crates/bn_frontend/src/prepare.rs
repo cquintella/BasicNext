@@ -116,17 +116,75 @@ pub fn prepare(
     overlays: &BTreeMap<PathBuf, String>,
     extras: &[ModuleRoot],
 ) -> Result<Prepared, PrepareError> {
+    let analyzed = analyze_entry(entry, session, overlays, extras)?;
+    lower_analyzed(analyzed, session)
+}
+
+/// A program loaded and analyzed, not yet lowered: what a caller needs to
+/// know the types of a program without building its IR.
+#[derive(Debug)]
+pub struct Analyzed {
+    pub graph: ModuleGraph,
+    pub models: Vec<SemanticModel>,
+    pub warnings: Vec<ModuleAnalysisError>,
+}
+
+impl Analyzed {
+    /// The executable (root) module's semantic model.
+    #[must_use]
+    pub fn root_model(&self) -> Option<&SemanticModel> {
+        let index = self
+            .graph
+            .modules
+            .iter()
+            .position(|module| module.id == self.graph.root)?;
+        self.models.get(index)
+    }
+}
+
+/// Loads `entry` (with in-memory `overlays` and extra module roots) and
+/// analyzes every module, without lowering.
+///
+/// # Errors
+///
+/// The load or semantic phase that failed, with its diagnostic.
+pub fn analyze_entry(
+    entry: impl AsRef<Path>,
+    session: &mut FrontendSession,
+    overlays: &BTreeMap<PathBuf, String>,
+    extras: &[ModuleRoot],
+) -> Result<Analyzed, PrepareError> {
     let graph = module_graph::load_with_overlays_and_paths(entry, session, overlays, extras)
         .map_err(PrepareError::Load)?;
-    let analysis = match analyze_modules_with_warnings(&graph) {
-        Ok(analysis) => analysis,
-        Err(error) => {
-            return Err(PrepareError::Semantic {
-                graph: Box::new(graph),
-                error,
-            });
-        }
-    };
+    match analyze_modules_with_warnings(&graph) {
+        Ok(analysis) => Ok(Analyzed {
+            graph,
+            models: analysis.models,
+            warnings: analysis.warnings,
+        }),
+        Err(error) => Err(PrepareError::Semantic {
+            graph: Box::new(graph),
+            error,
+        }),
+    }
+}
+
+/// Lowers an analyzed program to validated IR.
+///
+/// # Errors
+///
+/// The lowering or language-validation diagnostic.
+pub fn lower_analyzed(
+    analyzed: Analyzed,
+    session: &mut FrontendSession,
+) -> Result<Prepared, PrepareError> {
+    session.note_lowering();
+    let Analyzed {
+        graph,
+        models,
+        warnings,
+    } = analyzed;
+    let analysis = crate::semantic::ModuleAnalysis { models, warnings };
     let validated = match lower_graph_validated(&graph, &analysis.models) {
         Ok(validated) => validated,
         Err(diagnostic) => {

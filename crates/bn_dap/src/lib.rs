@@ -40,7 +40,9 @@ struct DebugFrame {
     function: String,
     depth: usize,
     line: u64,
-    view: bn_interp::DebugView,
+    /// The bindings, captured only when the program stops: a running program
+    /// does not copy them at every statement.
+    view: Option<bn_interp::DebugView>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -144,7 +146,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 None,
             ),
             "launch" => match validate_launch(&message) {
-                Ok(()) if !launched && !terminated => {
+                Ok(prepared) if !launched && !terminated => {
                     launched = true;
                     let stop_on_entry = message
                         .get("arguments")
@@ -162,7 +164,8 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     let breakpoints_for_thread = Arc::clone(&breakpoints);
                     let event_state = Arc::clone(&state);
                     execution = Some(thread::spawn(move || {
-                        let result = execute_program(&program, &state, &breakpoints_for_thread);
+                        let result =
+                            execute_prepared(&prepared, &program, &state, &breakpoints_for_thread);
                         let (lock, condvar) = &*event_state;
                         if let Ok(mut state) = lock.lock() {
                             state.events.push(json!({
@@ -178,7 +181,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     }));
                     (true, json!({}), None)
                 }
-                Ok(()) => (
+                Ok(_) => (
                     false,
                     json!({}),
                     Some("launch is not valid in the current state".into()),
@@ -291,7 +294,7 @@ impl Drop for EventPump {
     }
 }
 
-fn validate_launch(message: &Value) -> Result<(), String> {
+fn validate_launch(message: &Value) -> Result<Prepared, String> {
     let program = message
         .get("arguments")
         .and_then(|arguments| arguments.get("program"))
@@ -337,7 +340,7 @@ fn validate_launch(message: &Value) -> Result<(), String> {
     if prepared.graph.modules.len() > 256 {
         return Err("launch module graph exceeds 256 modules".into());
     }
-    Ok(())
+    Ok(prepared)
 }
 
 /// The DAP has no options: the entry file alone names the program.
@@ -346,13 +349,78 @@ fn prepare_program(path: &str) -> Result<Prepared, PrepareError> {
     prepare(path, &mut session, &BTreeMap::new(), &[])
 }
 
+#[cfg(test)]
 fn execute_program(
     path: &str,
     session: &SharedSession,
     breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
+    execute_prepared(&prepared, path, session, breakpoints)
+}
+
+/// The breakpoint keys of each source of the program: the canonical path the
+/// loader resolved (the key [`breakpoint_response`] files under) and, for the
+/// entry module, the path `launch` named.
+fn breakpoint_keys(prepared: &Prepared, entry: &str) -> HashMap<bn_source::SourceId, Vec<String>> {
+    prepared
+        .graph
+        .modules
+        .iter()
+        .map(|module| {
+            let mut keys = vec![module.path.to_string_lossy().into_owned()];
+            if module.id == prepared.graph.root && keys[0] != entry {
+                keys.push(entry.to_owned());
+            }
+            (module.source.source_id, keys)
+        })
+        .collect()
+}
+
+/// A `setBreakpoints` path as breakpoints are filed: canonical, as the loader
+/// names the module, when the file exists.
+fn breakpoint_key(path: &str) -> String {
+    std::fs::canonicalize(path).map_or_else(
+        |_| path.to_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    )
+}
+
+/// Moves `frame` to the statement the hook reports and tells whether that is
+/// a new line, depth or function. The frame is updated in place: the name is
+/// copied only when the function changes, the bindings only when the program
+/// stops.
+fn advance_frame(frame: &mut Option<DebugFrame>, function: &str, depth: usize, line: u64) -> bool {
+    if let Some(current) = frame.as_mut() {
+        let same_function = current.function == function;
+        let changed = line != current.line || depth != current.depth || !same_function;
+        if !same_function {
+            function.clone_into(&mut current.function);
+        }
+        current.depth = depth;
+        current.line = line;
+        current.view = None;
+        return changed;
+    }
+    *frame = Some(DebugFrame {
+        function: function.to_owned(),
+        depth,
+        line,
+        view: None,
+    });
+    true
+}
+
+/// Runs a program `launch` already prepared, under the debug hook: it stops
+/// at breakpoints of any of its sources, at steps and on pause requests.
+fn execute_prepared(
+    prepared: &Prepared,
+    path: &str,
+    session: &SharedSession,
+    breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+) -> Result<u8, String> {
     let module = &prepared.validated;
+    let keys = breakpoint_keys(prepared, path);
     let mut input = io::Cursor::new(Vec::<u8>::new());
     // The adapter does not forward program output; it is discarded, never
     // buffered (DEC-71).
@@ -366,29 +434,19 @@ fn execute_program(
         let Ok(mut state) = lock.lock() else {
             return bn_interp::DebugDecision::Terminate;
         };
-        let prev_line = state.frame.as_ref().map_or(0, |f| f.line);
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
-        let prev_func = state
-            .frame
-            .as_ref()
-            .map(|f| f.function.clone())
-            .unwrap_or_default();
-
         let cur_line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
-        let line_changed = cur_line != prev_line || depth != prev_depth || function != prev_func;
-
-        state.frame = Some(DebugFrame {
-            function: function.to_owned(),
-            depth,
-            line: cur_line,
-            view: view.clone(),
-        });
+        let line_changed = advance_frame(&mut state.frame, function, depth, cur_line);
         let at_breakpoint = line_changed
-            && breakpoints
-                .lock()
-                .ok()
-                .and_then(|registry| registry.get(path).cloned())
-                .is_some_and(|lines| lines.contains(&cur_line));
+            && keys.get(&span.start.source_id).is_some_and(|keys| {
+                breakpoints.lock().is_ok_and(|registry| {
+                    keys.iter().any(|key| {
+                        registry
+                            .get(key)
+                            .is_some_and(|lines| lines.contains(&cur_line))
+                    })
+                })
+            });
         let pause_requested = state.pause_requested;
         let step_pause = match state.step {
             Some(StepMode::Next(target)) => (depth < target) || (depth <= target && line_changed),
@@ -402,6 +460,9 @@ fn execute_program(
             state.step = None;
             state.pause_requested = false;
             state.paused = true;
+            if let Some(frame) = state.frame.as_mut() {
+                frame.view = Some(view.clone());
+            }
             let reason = if at_breakpoint {
                 "breakpoint"
             } else if pause_requested {
@@ -483,14 +544,19 @@ fn terminate_session(session: &SharedSession) {
 
 fn stack_response(session: &SharedSession) -> Value {
     let (lock, _) = &**session;
-    let frame = lock.lock().ok().and_then(|state| state.frame.clone());
+    let frame = lock.lock().ok().and_then(|state| {
+        state
+            .frame
+            .as_ref()
+            .map(|frame| (frame.function.clone(), frame.line))
+    });
     let frames = frame
         .into_iter()
-        .map(|frame| {
+        .map(|(function, line)| {
             json!({
                 "id": 1,
-                "name": frame.function,
-                "line": frame.line,
+                "name": function,
+                "line": line,
                 "column": 1,
                 "source": {"name": "Basic Next"}
             })
@@ -511,8 +577,7 @@ fn frame_view(session: &SharedSession) -> bn_interp::DebugView {
     let (lock, _) = &**session;
     lock.lock()
         .ok()
-        .and_then(|state| state.frame.clone())
-        .map(|frame| frame.view)
+        .and_then(|state| state.frame.as_ref().and_then(|frame| frame.view.clone()))
         .unwrap_or_default()
 }
 
@@ -632,7 +697,7 @@ fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<
         .copied()
         .filter(|line| executable.as_ref().is_none_or(|lines| lines.contains(line)))
         .collect::<BTreeSet<_>>();
-    registry.insert(source, accepted.clone());
+    registry.insert(breakpoint_key(&source), accepted.clone());
     json!({"breakpoints": requested.into_iter().map(|line| {
         let verified = executable.as_ref().is_some_and(|lines| lines.contains(&line));
         let message = if verified {

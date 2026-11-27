@@ -183,3 +183,39 @@ fn imported_type_names_use_the_diagnosing_modules_spelling() {
         "a#0.Box HOST.Net"
     );
 }
+
+/// A session parses a file once per revision: loading the same graph again
+/// reuses every tree, and changing one file reparses that file only.
+#[test]
+fn a_session_parses_each_unchanged_file_once() {
+    let directory =
+        std::env::temp_dir().join(format!("bn-frontend-ast-cache-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create fixture directory");
+    std::fs::write(
+        directory.join("Helper.bn"),
+        "EXPORT FUNCTION One() AS INTEGER\n    RETURN 1\nEND FUNCTION\n",
+    )
+    .expect("write module");
+    let entry = directory.join("main.bn");
+    let text = |value: &str| {
+        format!(
+            "IMPORT Helper AS Helper\n\nFUNCTION Start() AS INTEGER\n    PRINT Helper.One() + {value}\n    RETURN 0\nEND FUNCTION\n"
+        )
+    };
+    let mut session = FrontendSession::default();
+    let mut overlays = BTreeMap::new();
+    overlays.insert(entry.clone(), text("1"));
+    let first = load_with_overlays(&entry, &mut session, &overlays).expect("first load");
+    assert_eq!(first.modules.len(), 2);
+    assert_eq!(session.parse_count(), 2);
+    load_with_overlays(&entry, &mut session, &overlays).expect("second load");
+    assert_eq!(
+        session.parse_count(),
+        2,
+        "an unchanged graph is not reparsed"
+    );
+    overlays.insert(entry.clone(), text("2"));
+    load_with_overlays(&entry, &mut session, &overlays).expect("edited load");
+    assert_eq!(session.parse_count(), 3, "only the edited file is reparsed");
+    std::fs::remove_dir_all(&directory).expect("remove fixture directory");
+}

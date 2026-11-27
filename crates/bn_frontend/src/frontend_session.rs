@@ -1,6 +1,9 @@
 //! Snapshot and freshness boundary shared by frontend clients.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use crate::ast::Program;
 
 use crate::source::{Revision, SourceId};
 
@@ -24,6 +27,16 @@ pub struct FrontendSession {
     snapshots: BTreeMap<SourceId, Snapshot>,
     dependents: BTreeMap<SourceId, BTreeSet<SourceId>>,
     stale: BTreeSet<SourceId>,
+    /// The parsed tree of each source at the revision it was parsed from. A
+    /// tree is shared, never copied: the AST is not `Clone` (its drop is
+    /// iterative so a long operator chain cannot overflow the stack).
+    programs: BTreeMap<SourceId, (Revision, Arc<Program>)>,
+    /// Sources lexed and parsed by this session, for the cache tests.
+    #[cfg(test)]
+    parses: u64,
+    /// Programs lowered to IR through this session, for the preparation tests.
+    #[cfg(test)]
+    lowerings: u64,
 }
 
 impl FrontendSession {
@@ -65,6 +78,53 @@ impl FrontendSession {
             return snapshot;
         }
         self.upsert(source, text)
+    }
+
+    /// The tree parsed from `source` at `revision`, when this session holds it.
+    pub(crate) fn cached_program(
+        &self,
+        source: SourceId,
+        revision: Revision,
+    ) -> Option<Arc<Program>> {
+        self.programs
+            .get(&source)
+            .filter(|(parsed, _)| *parsed == revision)
+            .map(|(_, program)| Arc::clone(program))
+    }
+
+    /// Keeps the tree parsed from `source` at `revision`, replacing an older one.
+    pub(crate) fn store_program(
+        &mut self,
+        source: SourceId,
+        revision: Revision,
+        program: Arc<Program>,
+    ) {
+        #[cfg(test)]
+        {
+            self.parses = self.parses.saturating_add(1);
+        }
+        self.programs.insert(source, (revision, program));
+    }
+
+    /// Records one lowering of a program prepared through this session.
+    #[allow(clippy::unused_self, reason = "counts only in test builds")]
+    pub(crate) const fn note_lowering(&mut self) {
+        #[cfg(test)]
+        {
+            self.lowerings = self.lowerings.saturating_add(1);
+        }
+    }
+
+    /// How many programs this session has lowered.
+    #[cfg(test)]
+    pub(crate) const fn lowering_count(&self) -> u64 {
+        self.lowerings
+    }
+
+    /// How many sources this session has parsed (cache hits excluded).
+    #[cfg(test)]
+    pub(crate) const fn parse_count(&self) -> u64 {
+        self.parses
     }
 
     pub fn register_import(&mut self, importer: SourceId, imported_source: SourceId) {
@@ -115,6 +175,7 @@ impl FrontendSession {
     #[must_use]
     pub fn remove(&mut self, source: SourceId) -> Option<Snapshot> {
         let snapshot = self.snapshots.remove(&source);
+        self.programs.remove(&source);
         if snapshot.is_some() {
             self.invalidate(source);
         }

@@ -459,3 +459,76 @@ fn the_event_thread_ends_with_the_session() {
         "the event thread still holds the writer after the session ended"
     );
 }
+
+/// The program `launch` validated is the one that runs: it is compiled
+/// once, so removing the file after validation does not stop it.
+#[test]
+fn a_launch_is_compiled_once() {
+    let directory = std::env::temp_dir().join(format!("bn-dap-once-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("once.bn");
+    std::fs::write(
+        &path,
+        "FUNCTION Start() AS INTEGER\n    RETURN 0\nEND FUNCTION\n",
+    )
+    .unwrap();
+    let program = path.to_string_lossy().into_owned();
+    let prepared =
+        validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");
+    std::fs::remove_dir_all(&directory).unwrap();
+    let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
+    let breakpoints = Arc::new(Mutex::new(HashMap::new()));
+    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints);
+    assert_eq!(exit, Ok(0));
+}
+
+/// A breakpoint set in an imported module's file stops there, not only in
+/// the entry file.
+#[test]
+fn a_breakpoint_in_an_imported_module_stops() {
+    let directory = std::env::temp_dir().join(format!("bn-dap-import-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let helper = directory.join("Helper.bn");
+    std::fs::write(
+        &helper,
+        "EXPORT FUNCTION One() AS INTEGER\n    RETURN 1\nEND FUNCTION\n",
+    )
+    .unwrap();
+    let entry = directory.join("main.bn");
+    std::fs::write(
+        &entry,
+        "IMPORT Helper AS Helper\n\nFUNCTION Start() AS INTEGER\n    PRINT Helper.One()\n    RETURN 0\nEND FUNCTION\n",
+    )
+    .unwrap();
+    let program = entry.to_string_lossy().into_owned();
+    let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
+    let mut registry = HashMap::new();
+    breakpoint_response(
+        &json!({"arguments": {
+            "source": {"path": helper.to_string_lossy()},
+            "breakpoints": [{"line": 2}]
+        }}),
+        &mut registry,
+    );
+    let breakpoints = Arc::new(Mutex::new(registry));
+    let worker_session = Arc::clone(&session);
+    let worker_breakpoints = Arc::clone(&breakpoints);
+    let worker =
+        std::thread::spawn(move || execute_program(&program, &worker_session, &worker_breakpoints));
+    let (lock, condvar) = &*session;
+    let state = lock.lock().unwrap();
+    let (state, waited) = condvar
+        .wait_timeout_while(state, std::time::Duration::from_secs(30), |state| {
+            !state.paused && !state.terminate
+        })
+        .unwrap();
+    assert!(!waited.timed_out(), "the program never stopped");
+    let frame = state.frame.clone().expect("a stopped frame");
+    assert_eq!(frame.line, 2, "stopped in Helper.bn at line 2");
+    assert!(frame.function.ends_with("One"), "{}", frame.function);
+    assert!(frame.view.is_some(), "a stopped frame shows its bindings");
+    drop(state);
+    resume_session(&session, None);
+    assert_eq!(worker.join().unwrap(), Ok(0));
+    std::fs::remove_dir_all(&directory).unwrap();
+}
