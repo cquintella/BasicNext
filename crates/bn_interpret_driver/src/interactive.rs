@@ -283,8 +283,15 @@ fn class_in_use(
     let (class, holders) = accumulator
         .replaced_classes()
         .into_iter()
-        .map(|class| {
-            let holders = session.holders_of_class(&class);
+        .map(|(class, family)| {
+            let mut holders: Vec<String> = Vec::new();
+            for member in &family {
+                for holder in session.holders_of_class(member) {
+                    if !holders.contains(&holder) {
+                        holders.push(holder);
+                    }
+                }
+            }
             (class, holders)
         })
         .find(|(_, holders)| !holders.is_empty())?;

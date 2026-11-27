@@ -161,6 +161,24 @@ fn a_class_is_not_redefined_while_an_interface_variable_reaches_its_object() {
     assert_eq!(s.ok("PRINT n.Size()"), "3\n");
 }
 
+/// An object of a subclass is an object of its base class: the base class is
+/// not defined again while a carried value reaches one, directly or through a
+/// subclass of a subclass.
+#[test]
+fn a_base_class_is_not_redefined_while_a_variable_holds_a_subclass_object() {
+    let base_v1 = "CLASS A\n    PROTECTED v AS STRING = \"old\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Size() AS INTEGER\n        RETURN LEN(SELF.v)\n    END FUNCTION\nEND CLASS";
+    let base_v2 = "CLASS A\n    PROTECTED v AS INTEGER = 7\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Size() AS INTEGER\n        RETURN SELF.v * 1000\n    END FUNCTION\nEND CLASS";
+    let mut s = Session::new();
+    s.ok(base_v1);
+    s.ok("CLASS B EXTENDS A\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("CLASS C EXTENDS B\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("LET c AS C = NEW C()");
+    assert_eq!(s.code(base_v2), "SESSION_REDEFINITION_IN_USE");
+    assert_eq!(s.ok("PRINT c.Size()"), "3\n", "the session stays as it was");
+    s.ok("LET c AS INTEGER = 0");
+    s.ok(base_v2);
+}
+
 /// The type of a `POINTER` binding carries: the next turn compiles. That the
 /// allocation survives the turn that made it is tested with the ARC cases below.
 #[test]

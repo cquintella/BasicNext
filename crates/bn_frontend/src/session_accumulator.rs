@@ -428,15 +428,33 @@ impl SessionAccumulator {
     }
 
     /// The `CLASS` declarations of earlier turns that the last compiled turn
-    /// defines again, by name: the session refuses the turn while a carried
-    /// value reaches one of their objects (ide-tooling.md, "Interactive
-    /// sessions").
+    /// defines again, each with the classes whose objects are objects of it:
+    /// itself and every class that extends it, directly or through another.
+    /// The session refuses the turn while a carried value reaches an object
+    /// of one of them (ide-tooling.md, "Interactive sessions").
     #[must_use]
-    pub fn replaced_classes(&self) -> Vec<String> {
-        self.declarations
+    pub fn replaced_classes(&self) -> Vec<(String, Vec<String>)> {
+        let classes: Vec<(String, Option<String>)> = self
+            .declarations
             .iter()
-            .filter_map(|declaration| declared_class_name(declaration))
-            .filter(|name| self.redefined.contains(name))
+            .filter_map(|declaration| declared_class(declaration))
+            .collect();
+        classes
+            .iter()
+            .filter(|(name, _)| self.redefined.contains(name))
+            .map(|(name, _)| {
+                let mut family = vec![name.clone()];
+                let mut next = 0;
+                while let Some(ancestor) = family.get(next).cloned() {
+                    next += 1;
+                    for (class, base) in &classes {
+                        if base.as_deref() == Some(ancestor.as_str()) && !family.contains(class) {
+                            family.push(class.clone());
+                        }
+                    }
+                }
+                (name.clone(), family)
+            })
             .collect()
     }
 
@@ -756,8 +774,9 @@ fn extract_decl_name(source: &str) -> Option<String> {
     }
 }
 
-/// The name a `CLASS` declaration declares, `None` for any other source.
-fn declared_class_name(source: &str) -> Option<String> {
+/// The name a `CLASS` declaration declares and the class it extends, `None`
+/// for any other source.
+fn declared_class(source: &str) -> Option<(String, Option<String>)> {
     let tokens = lex(&SourceFile::new("class_probe.bn", source)).ok()?;
     let mut words = tokens
         .iter()
@@ -765,7 +784,15 @@ fn declared_class_name(source: &str) -> Option<String> {
         .skip_while(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "EXPORT"));
     match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
         (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(name))) if word == "CLASS" => {
-            Some(name.clone())
+            let base = match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
+                (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(base)))
+                    if word == "EXTENDS" =>
+                {
+                    Some(base.clone())
+                }
+                _ => None,
+            };
+            Some((name.clone(), base))
         }
         _ => None,
     }
