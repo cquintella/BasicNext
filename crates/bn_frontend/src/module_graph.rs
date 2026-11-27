@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -169,6 +169,8 @@ pub(crate) fn load_with_overlays_and_paths(
         session,
         overlays: normalized_overlays(overlays),
         roots: &roots,
+        exported_names: HashMap::new(),
+        directories: HashMap::new(),
     };
     let root = loader.visit(&entry, None, None)?;
     Ok(ModuleGraph {
@@ -325,6 +327,12 @@ struct Loader<'a> {
     session: &'a mut FrontendSession,
     overlays: BTreeMap<PathBuf, String>,
     roots: &'a [ModuleRoot],
+    /// The `EXPORT` names of each module a selective import looked into,
+    /// by path: a module is read and parsed for this once per graph.
+    exported_names: HashMap<PathBuf, HashSet<String>>,
+    /// The entry names of each directory an import looked into, read once
+    /// per graph (`None` when it cannot be read).
+    directories: HashMap<PathBuf, Option<HashSet<OsString>>>,
 }
 
 impl Loader<'_> {
@@ -472,22 +480,37 @@ impl Loader<'_> {
         if parent_root.is_none() {
             return Ok((nested_path, nested_root, None));
         }
-        let parent = read_source(
-            &normalize(&parent_path),
-            Some((importer, span)),
-            self.session,
-            &self.overlays,
-        )?;
-        let exports_name = lex(&parent)
-            .ok()
-            .and_then(|tokens| parse_named(&tokens, &parent.name).ok())
-            .is_some_and(|program| {
-                program.items.iter().any(|item| match item {
-                    Item::Declaration { exported, name, .. }
-                    | Item::Constant { exported, name, .. } => *exported && name == export,
-                    Item::Import { .. } => false,
+        let parent_key = normalize(&parent_path);
+        if !self.exported_names.contains_key(&parent_key) {
+            let parent = read_source(
+                &parent_key,
+                Some((importer, span)),
+                self.session,
+                &self.overlays,
+            )?;
+            let names = lex(&parent)
+                .ok()
+                .and_then(|tokens| parse_named(&tokens, &parent.name).ok())
+                .map(|program| {
+                    program
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            Item::Declaration { exported, name, .. }
+                            | Item::Constant { exported, name, .. } => {
+                                exported.then(|| name.clone())
+                            }
+                            Item::Import { .. } => None,
+                        })
+                        .collect()
                 })
-            });
+                .unwrap_or_default();
+            self.exported_names.insert(parent_key.clone(), names);
+        }
+        let exports_name = self
+            .exported_names
+            .get(&parent_key)
+            .is_some_and(|names| names.contains(export));
         if exports_name {
             return Ok((parent_path, parent_root, Some(export.clone())));
         }
@@ -506,49 +529,25 @@ impl Loader<'_> {
         ))
     }
 
-    fn import_path(&self, parts: &[String]) -> (PathBuf, Option<ModuleRoot>) {
+    fn import_path(&mut self, parts: &[String]) -> (PathBuf, Option<ModuleRoot>) {
         let mut fallback = self.root_directory.clone();
         for part in parts {
             fallback.push(part);
         }
         fallback.set_extension("bn");
-        for root in self.roots {
+        let roots = self.roots;
+        for root in roots {
             let mut candidate = root.path.clone();
             for part in parts {
                 candidate.push(part);
             }
             candidate.set_extension("bn");
-            if exact_module_exists(&root.path, parts) {
+            if self.exact_module_exists(&root.path, parts) {
                 return (candidate, Some(root.clone()));
             }
         }
         (fallback, None)
     }
-}
-
-/// Whether `root` holds the module `parts` with every directory and the file
-/// named letter for letter (0.6.md, "Module names and files"), even on a file
-/// system that ignores case.
-fn exact_module_exists(root: &Path, parts: &[String]) -> bool {
-    let Some((file, directories)) = parts.split_last() else {
-        return false;
-    };
-    let mut directory = root.to_path_buf();
-    for name in directories {
-        if !has_exact_entry(&directory, name) {
-            return false;
-        }
-        directory.push(name);
-    }
-    has_exact_entry(&directory, &format!("{file}.bn"))
-}
-
-fn has_exact_entry(directory: &Path, name: &str) -> bool {
-    fs::read_dir(directory).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name() == std::ffi::OsStr::new(name))
-    })
 }
 
 /// Marks as supplied each top-level `LET` of the session entry function
@@ -865,6 +864,9 @@ fn normalize(path: &Path) -> PathBuf {
         }
     })
 }
+
+#[path = "module_graph_paths.rs"]
+mod paths;
 
 #[cfg(test)]
 #[path = "module_graph_tests.rs"]

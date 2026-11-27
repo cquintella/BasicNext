@@ -26,11 +26,7 @@ mod typed_call;
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
         let qualified = qualified_class_name(&self.prefix, &owner);
-        if self.methods.iter().any(|method| {
-            method
-                .strip_prefix(&qualified)
-                .is_some_and(|suffix| suffix.starts_with('.'))
-        }) {
+        if self.methods.owns(&qualified) {
             qualified
         } else {
             owner
@@ -57,7 +53,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn new(
         model: &'a SemanticModel,
-        methods: HashSet<String>,
+        methods: &'a MethodIndex,
         prefix: &str,
         module_id: FrontendModuleId,
     ) -> Self {

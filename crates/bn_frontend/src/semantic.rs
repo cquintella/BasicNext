@@ -4,6 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bn_types::class_model::ClassModel;
 
@@ -127,7 +128,7 @@ pub struct SemanticModel {
     pub library_capabilities: HashMap<String, Vec<String>>,
     /// The standard (`modules/bn/`) modules this module imports.
     pub standard_modules: HashSet<ModuleId>,
-    pub module_constants: HashMap<(ModuleId, String), ConstantValue>,
+    pub module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     /// Instance data members known to semantic analysis for imported and HOST
     /// record-like types. Lowering projects these into IR layouts without
     /// leaking semantic identities into `bn_ir`.
@@ -377,9 +378,9 @@ struct Analyzer {
     members: HashMap<String, HashMap<String, Member>>,
     /// The typed members (`ABS_INT64`) each library module's descriptor
     /// serves.
-    typed_members: HashMap<ModuleId, HashMap<String, usize>>,
+    typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
     typed_calls: HashMap<Span, TypedCall>,
-    module_exports: HashMap<ModuleId, HashMap<String, Type>>,
+    module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
     current_class: Option<String>,
@@ -390,7 +391,7 @@ struct Analyzer {
     /// subtype relation (`bn_types::class_model`).
     class_model: ClassModel,
     declared_members: HashMap<String, std::collections::HashSet<String>>,
-    imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
+    imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
     standard_modules: HashSet<ModuleId>,
     is_standard_module: bool,
     next_symbol: u32,
@@ -501,8 +502,12 @@ fn analyze_modules_with_warnings_mode(
     for module in &graph.modules {
         exports.insert(module.id, exported_declarations(module, &exports));
     }
-    let imported_types = imported_type_catalog(graph);
-    let module_constants = exported_constants(graph);
+    // Built once for the graph and shared by every module's analysis.
+    let exports = Arc::new(exports);
+    let imported_types = Arc::new(imported_type_catalog(graph));
+    let module_constants = Arc::new(exported_constants(graph));
+    let capabilities = library_capabilities(graph);
+    let typed = Arc::new(typed_members(graph));
     let mut models = Vec::with_capacity(graph.modules.len());
     let mut warnings = Vec::new();
     for module in &graph.modules {
@@ -540,14 +545,14 @@ fn analyze_modules_with_warnings_mode(
             .collect();
         let analysis = analyze_with_modules_mode(
             &module.program,
-            exports.clone(),
+            Arc::clone(&exports),
             imported_modules,
             module_analysis::export_selectors(module),
-            imported_types.clone(),
-            module_constants.clone(),
+            Arc::clone(&imported_types),
+            Arc::clone(&module_constants),
             standard_modules,
-            library_capabilities(graph),
-            typed_members(graph),
+            capabilities.clone(),
+            Arc::clone(&typed),
             module.id == graph.root,
             module.binding.is_some(),
             module.binding.is_some(),

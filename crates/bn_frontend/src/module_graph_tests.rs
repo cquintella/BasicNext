@@ -38,6 +38,8 @@ fn loader_reuses_a_module_across_equivalent_path_spellings() {
         session: &mut session,
         overlays: BTreeMap::new(),
         roots: &roots,
+        exported_names: HashMap::new(),
+        directories: HashMap::new(),
     };
     let first = loader
         .visit(&graph.join("main.bn"), None, None)

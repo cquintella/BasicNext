@@ -108,7 +108,7 @@ pub(crate) fn lower_program(
     model: &SemanticModel,
     module_id: FrontendModuleId,
     prefix: &str,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Vec<Function>, Diagnostic> {
     let mut functions = Vec::new();
     for item in &program.items {
@@ -199,7 +199,7 @@ pub(crate) fn lower_program(
                             .then(|| resolved_base.clone())
                             .flatten()
                             .filter(|base| method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))),
-                        method_names.clone(),
+                        method_names,
                         prefix,
                     )?);
                 }
@@ -293,7 +293,7 @@ pub(crate) fn lower_program(
             None,
             None,
             None,
-            method_names.clone(),
+            method_names,
             prefix,
         )?);
     }
@@ -307,7 +307,7 @@ pub(crate) fn lower_static_init(
     class_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Option<Function>, Diagnostic> {
     let statics: Vec<_> = statements
         .iter()
@@ -324,7 +324,7 @@ pub(crate) fn lower_static_init(
     if statics.is_empty() {
         return Ok(None);
     }
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let class = format!("{prefix}{class_name}");
     for statement in statics {
         let Statement::Binding {
@@ -390,9 +390,9 @@ pub(crate) fn lower_instance_fields(
     class_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     builder.receiver = Some((SYNTHETIC_SELF, Type::Named(class_name.into())));
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     emit_field_inits(
@@ -439,7 +439,7 @@ pub(crate) fn lower_field_release(
     model: &SemanticModel,
     module_id: FrontendModuleId,
     class: &ClassBody<'_>,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
     let ClassBody {
         prefix,
@@ -450,7 +450,7 @@ pub(crate) fn lower_field_release(
     } = *class;
     let owner = qualified_class_name(prefix, class_name);
     let self_type = Type::Named(class_name.into());
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let receiver = builder.load(SYNTHETIC_SELF, self_type, span);
     for statement in statements.iter().rev() {
         let Statement::Binding {
@@ -523,10 +523,10 @@ pub(crate) fn lower_inherited_constructor(
     class_name: &str,
     base_class: &str,
     span: Span,
-    methods: &HashSet<String>,
+    methods: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
     let empty_model = SemanticModel::default();
-    let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
+    let mut builder = Builder::new(&empty_model, methods, prefix, module_id);
     builder.derived_fields = Some(format!("{prefix}{class_name}.$fields"));
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     builder.emit_super_construction(base_class, receiver, Vec::new(), span);
@@ -553,10 +553,10 @@ pub(crate) fn lower_inherited_destructor(
     class_name: &str,
     base_class: &str,
     span: Span,
-    methods: &HashSet<String>,
+    methods: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
     let empty_model = SemanticModel::default();
-    let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
+    let mut builder = Builder::new(&empty_model, methods, prefix, module_id);
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     let callee = builder.function_constant(
         &format!(
@@ -596,9 +596,9 @@ pub(crate) fn lower_struct_default(
     struct_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let storage_ty = Type::Named(qualified_class_name(prefix, struct_name));
     let record = builder.value();
     builder.emit(Instruction::Default {
@@ -690,7 +690,7 @@ pub(crate) fn lower_standard_module_data(
     model: &SemanticModel,
     module_id: FrontendModuleId,
     prefix: &str,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
     binding: &bn_ir::binding::BindingTable,
     skip_static: bool,
 ) -> Result<Vec<Function>, Diagnostic> {
@@ -770,7 +770,7 @@ pub(crate) fn lower_standard_module_data(
                         None,
                         None,
                         None,
-                        method_names.clone(),
+                        method_names,
                         prefix,
                     )?);
                 }
@@ -789,7 +789,7 @@ fn lower_standard_class_methods(
     prefix: &str,
     name: &str,
     statements: &[Statement],
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
     binding: &bn_ir::binding::BindingTable,
 ) -> Result<(), Diagnostic> {
     for statement in statements {
@@ -827,7 +827,7 @@ fn lower_standard_class_methods(
             (!*is_static).then_some(body.span),
             None,
             None,
-            method_names.clone(),
+            method_names,
             prefix,
         )?);
     }

@@ -14,14 +14,14 @@ pub(crate) fn analyze_with_modules(
 ) -> Result<SemanticModel, Diagnostic> {
     Ok(analyze_with_modules_mode(
         program,
-        module_exports,
+        Arc::new(module_exports),
         module_imports,
         HashMap::new(),
-        imported_types,
-        module_constants,
+        Arc::new(imported_types),
+        Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
-        HashMap::new(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -43,14 +43,14 @@ pub(crate) fn analyze_with_modules_collecting(
 ) -> Result<SemanticAnalysis, Diagnostic> {
     analyze_with_modules_mode(
         program,
-        module_exports,
+        Arc::new(module_exports),
         module_imports,
         HashMap::new(),
-        imported_types,
-        module_constants,
+        Arc::new(imported_types),
+        Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
-        HashMap::new(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -61,14 +61,14 @@ pub(crate) fn analyze_with_modules_collecting(
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn analyze_with_modules_mode(
     program: &Program,
-    module_exports: HashMap<ModuleId, HashMap<String, Type>>,
+    module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
-    imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
-    module_constants: HashMap<(ModuleId, String), ConstantValue>,
+    imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     standard_modules: HashSet<ModuleId>,
     library_capabilities: HashMap<String, Vec<String>>,
-    typed_members: HashMap<ModuleId, HashMap<String, usize>>,
+    typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
     executable_module: bool,
     allow_variable_vectors: bool,
     is_standard_module: bool,
@@ -154,7 +154,7 @@ pub(crate) fn analyze_with_modules_mode(
                 clippy::iter_over_hash_type,
                 reason = "each imported STRUCT inserts its own key: the order changes nothing"
             )]
-            for ((module, name), info) in &analyzer.imported_types {
+            for ((module, name), info) in analyzer.imported_types.iter() {
                 if info.kind == DeclarationKind::Struct {
                     fields.insert(format!("#{}.{}", module.0, name), info.field_order.clone());
                 }

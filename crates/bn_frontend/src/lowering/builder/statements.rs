@@ -413,7 +413,7 @@ impl Builder<'_> {
         if !owner && borrowed {
             return Ok(());
         }
-        let destructor = destructor_name(self.model, value, &self.methods, &self.prefix);
+        let destructor = destructor_name(self.model, value, self.methods, &self.prefix);
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,

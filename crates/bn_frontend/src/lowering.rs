@@ -19,6 +19,9 @@ use crate::{
 
 pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
+#[path = "lowering/method_index.rs"]
+mod method_index;
+use method_index::MethodIndex;
 #[path = "lowering/builder.rs"]
 mod builder;
 #[path = "lowering/field_layouts.rs"]
@@ -269,7 +272,7 @@ enum AssignPlace {
 
 struct Builder<'a> {
     model: &'a SemanticModel,
-    methods: HashSet<String>,
+    methods: &'a MethodIndex,
     prefix: String,
     module_id: FrontendModuleId,
     blocks: Vec<OpenBlock>,
@@ -317,7 +320,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         model,
         FrontendModuleId(0),
         "",
-        &collect_methods(program, ""),
+        &MethodIndex::new(collect_methods(program, "")),
     )?;
     let class_model = lowered_class_model(model, "");
     let mut pending_layouts = HashMap::new();
@@ -388,7 +391,7 @@ fn lower_graph_unvalidated(
     graph: &ModuleGraph,
     models: &[SemanticModel],
 ) -> Result<Module, Diagnostic> {
-    let mut method_names = HashSet::new();
+    let mut method_names = MethodIndex::default();
     for loaded in &graph.modules {
         let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
         method_names.extend(collect_methods(&loaded.program, &prefix));

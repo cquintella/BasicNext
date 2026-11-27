@@ -14,7 +14,7 @@
 //! consumed. `STOP` ends the process, so values still owned there are not a
 //! leak.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use bn_types::Type;
 
@@ -26,40 +26,41 @@ use crate::{
 /// Whether values of `ty` carry a strong reference: a class instance, a
 /// pointer region, a STRING buffer, or an alternative with one of those
 /// members. The STRING count is the value copy; it does not make STRING a class.
-pub(super) fn is_arc_type(module: &Module, ty: &Type) -> bool {
+pub(super) fn is_arc_type(types: &ArcTypes<'_>, ty: &Type) -> bool {
     match ty {
         Type::String | Type::Pointer { .. } => true,
         // A counted HOST handle (`FS.File`, an Exec result, an address list):
         // the count lives in a runtime table.
         Type::Named(name) if name == "Task" || crate::names::is_counted_host_handle(name) => true,
-        Type::Named(name) => is_declared(module, name),
+        Type::Named(name) => is_declared(types, name),
         // A class a library's binding descriptor counts (`handle`) carries a count.
         Type::ImportedNamed { module: id, name }
-            if module.standard_library_of((*id).into()).is_some() =>
+            if types.module.standard_library_of((*id).into()).is_some() =>
         {
-            module
+            types
+                .module
                 .library_bindings
                 .get(&(*id).into())
                 .is_some_and(|table| table.handle(name).is_some())
-                || is_declared(module, &format!("#{}.{name}", id.0))
+                || is_declared(types, &format!("#{}.{name}", id.0))
         }
         Type::ImportedNamed { module: id, name } => {
-            is_declared(module, &format!("#{}.{name}", id.0))
+            is_declared(types, &format!("#{}.{name}", id.0))
         }
-        Type::Vector { element, .. } => is_arc_type(module, element),
-        Type::Alternative(members) => members.iter().any(|member| is_arc_type(module, member)),
+        Type::Vector { element, .. } => is_arc_type(types, element),
+        Type::Alternative(members) => members.iter().any(|member| is_arc_type(types, member)),
         _ => false,
     }
 }
 
 /// A phi may carry a STRING buffer. A phi of a class, region, or struct may not.
-fn counts_only_string_buffers(module: &Module, ty: &Type) -> bool {
+fn counts_only_string_buffers(types: &ArcTypes<'_>, ty: &Type) -> bool {
     match ty {
         Type::String => true,
-        Type::Vector { element, .. } => counts_only_string_buffers(module, element),
-        Type::Alternative(members) => members.iter().all(|member| {
-            !is_arc_type(module, member) || counts_only_string_buffers(module, member)
-        }),
+        Type::Vector { element, .. } => counts_only_string_buffers(types, element),
+        Type::Alternative(members) => members
+            .iter()
+            .all(|member| !is_arc_type(types, member) || counts_only_string_buffers(types, member)),
         _ => false,
     }
 }
@@ -67,33 +68,49 @@ fn counts_only_string_buffers(module: &Module, ty: &Type) -> bool {
 /// A class (its `FieldInit`), an `INTERFACE` (it holds an object), or a
 /// `STRUCT` (its `Default`). Every `STRUCT` counts, as in the lowering: one
 /// without strong fields makes `Retain` and `Release` do nothing.
-fn is_declared(module: &Module, name: &str) -> bool {
+fn is_declared(types: &ArcTypes<'_>, name: &str) -> bool {
     let unadorned = name.rsplit('.').next().unwrap_or(name);
-    module.interfaces.contains(name)
-        || module.interfaces.contains(unadorned)
-        || module
-            .function_of_kind(FunctionKind::FieldInit, name)
-            .is_some()
-        || module
-            .function_of_kind(FunctionKind::FieldInit, unadorned)
-            .is_some()
-        || module
-            .function_of_kind(FunctionKind::Default, name)
-            .is_some()
-        || module
-            .function_of_kind(FunctionKind::Default, unadorned)
-            .is_some()
-        || module
+    types.declared.contains(name)
+        || types.declared.contains(unadorned)
+        || types
+            .module
             .library_bindings
             .values()
             .any(|table| table.handle(unadorned).is_some() || table.handle(name).is_some())
+}
+
+/// The module and, built once, the names of its classes (`FieldInit`),
+/// `INTERFACE`s and `STRUCT`s (`Default`): a type question is a set lookup,
+/// not a scan of every function.
+pub(super) struct ArcTypes<'a> {
+    module: &'a Module,
+    declared: HashSet<&'a str>,
+}
+
+impl<'a> ArcTypes<'a> {
+    fn new(module: &'a Module) -> Self {
+        let mut declared: HashSet<&'a str> = module.interfaces.iter().map(String::as_str).collect();
+        declared.extend(
+            module
+                .functions
+                .iter()
+                .filter(|function| {
+                    matches!(
+                        function.kind,
+                        FunctionKind::FieldInit | FunctionKind::Default
+                    )
+                })
+                .filter_map(|function| function.owner.as_deref()),
+        );
+        Self { module, declared }
+    }
 }
 
 /// The values an instruction consumes: ARC values (by their own type:
 /// storing `NULL` moves no reference) that it releases, stores, or puts in a
 /// vector. A store into a weak binding or a weak field consumes nothing.
 fn consumed(
-    module: &Module,
+    types: &ArcTypes<'_>,
     function: &Function,
     instruction: &Instruction,
     value_types: &HashMap<ValueId, Type>,
@@ -104,13 +121,13 @@ fn consumed(
         }
         Instruction::SetMember {
             field: Some(field), ..
-        } if module.field_is_weak(field) => return Vec::new(),
+        } if types.module.field_is_weak(field) => return Vec::new(),
         Instruction::SetField {
             fields: Some(fields),
             ..
         } if fields
             .last()
-            .is_some_and(|field| module.field_is_weak(field)) =>
+            .is_some_and(|field| types.module.field_is_weak(field)) =>
         {
             return Vec::new();
         }
@@ -131,7 +148,7 @@ fn consumed(
         .filter(|value| {
             value_types
                 .get(value)
-                .is_some_and(|ty| is_arc_type(module, ty))
+                .is_some_and(|ty| is_arc_type(types, ty))
         })
         .collect()
 }
@@ -155,7 +172,7 @@ pub fn yields_new_string(instruction: &Instruction, source: Option<&Type>) -> bo
 
 /// Whether the value an instruction defines is owned.
 fn produces_owned(
-    module: &Module,
+    types: &ArcTypes<'_>,
     instruction: &Instruction,
     value_types: &HashMap<ValueId, Type>,
 ) -> bool {
@@ -170,9 +187,9 @@ fn produces_owned(
         | Instruction::Default { ty, .. }
         | Instruction::Take { ty, .. }
         | Instruction::TakeMember { ty, .. }
-        | Instruction::Input { ty, .. } => is_arc_type(module, ty),
+        | Instruction::Input { ty, .. } => is_arc_type(types, ty),
         Instruction::Index { object, ty, .. } => {
-            is_arc_type(module, ty)
+            is_arc_type(types, ty)
                 && value_types
                     .get(object)
                     .is_some_and(|object| matches!(object, Type::HostArgs | Type::String))
@@ -204,8 +221,9 @@ fn produces_owned(
 
 /// Checks every function of `module`.
 pub(super) fn validate_ownership(module: &Module) -> Result<(), Diagnostic> {
+    let types = ArcTypes::new(module);
     for function in &module.functions {
-        validate_function(module, function)?;
+        validate_function(&types, function)?;
     }
     Ok(())
 }
@@ -222,7 +240,7 @@ struct State {
     consumed: BTreeSet<u32>,
 }
 
-fn validate_function(module: &Module, function: &Function) -> Result<(), Diagnostic> {
+fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Diagnostic> {
     let mut value_types = HashMap::new();
     for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
         if let (Some(value), Some(ty)) = (
@@ -232,7 +250,13 @@ fn validate_function(module: &Module, function: &Function) -> Result<(), Diagnos
             value_types.insert(value, ty.clone());
         }
     }
-    let index_of = |id: u32| function.blocks.iter().position(|block| block.id.0 == id);
+    // The first block of an id, as a scan would find it (ids are checked
+    // dense later, by `validate`).
+    let mut positions: HashMap<u32, usize> = HashMap::new();
+    for (index, block) in function.blocks.iter().enumerate() {
+        positions.entry(block.id.0).or_insert(index);
+    }
+    let index_of = |id: u32| positions.get(&id).copied();
     let mut entry_state: HashMap<usize, State> = HashMap::new();
     let entry = index_of(function.entry.0)
         .ok_or_else(|| invalid_ir("entry block is missing", function.span))?;
@@ -249,7 +273,7 @@ fn validate_function(module: &Module, function: &Function) -> Result<(), Diagnos
             mut owned,
             consumed: consumed_values,
         } = check_instructions(
-            module,
+            types,
             function,
             &block.instructions,
             &value_types,
@@ -260,7 +284,7 @@ fn validate_function(module: &Module, function: &Function) -> Result<(), Diagnos
                 if let Some(value) = value
                     && value_types
                         .get(value)
-                        .is_some_and(|ty| is_arc_type(module, ty))
+                        .is_some_and(|ty| is_arc_type(types, ty))
                     && !owned.remove(&value.0)
                 {
                     return Err(invalid_ir(
@@ -320,7 +344,7 @@ fn validate_function(module: &Module, function: &Function) -> Result<(), Diagnos
 
 /// Applies one block's instructions to the ownership `state`.
 fn check_instructions(
-    module: &Module,
+    types: &ArcTypes<'_>,
     function: &Function,
     instructions: &[Instruction],
     value_types: &HashMap<ValueId, Type>,
@@ -333,8 +357,8 @@ fn check_instructions(
     for instruction in instructions {
         let span = instruction.span();
         if let Instruction::Phi { ty, .. } = instruction
-            && is_arc_type(module, ty)
-            && !counts_only_string_buffers(module, ty)
+            && is_arc_type(types, ty)
+            && !counts_only_string_buffers(types, ty)
         {
             return Err(invalid_ir(
                 "a phi of ARC values is not supported under explicit ownership",
@@ -357,7 +381,7 @@ fn check_instructions(
                 span,
             ));
         }
-        for value in consumed(module, function, instruction, value_types) {
+        for value in consumed(types, function, instruction, value_types) {
             if !owned.remove(&value.0) {
                 return Err(invalid_ir(
                     "a consumed value must be owned and not yet consumed (retain a borrowed value first)",
@@ -367,7 +391,7 @@ fn check_instructions(
             consumed_values.insert(value.0);
         }
         if let Some(value) = instruction_defines(instruction)
-            && produces_owned(module, instruction, value_types)
+            && produces_owned(types, instruction, value_types)
         {
             owned.insert(value.0);
         }

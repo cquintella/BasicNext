@@ -455,7 +455,7 @@ pub(crate) fn is_numeric_type_name(name: &str) -> bool {
 pub(crate) fn destructor_name(
     model: &SemanticModel,
     value: &Expression,
-    methods: &HashSet<String>,
+    methods: &MethodIndex,
     prefix: &str,
 ) -> Option<String> {
     let ty = expression_type(model, value).ok()?;

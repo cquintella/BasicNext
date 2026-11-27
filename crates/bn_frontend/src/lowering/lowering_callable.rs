@@ -16,7 +16,7 @@ pub(crate) fn lower_callable(
     self_span: Option<Span>,
     implicit_super: Option<String>,
     parent_destructor: Option<String>,
-    methods: HashSet<String>,
+    methods: &MethodIndex,
     prefix: &str,
 ) -> Result<Function, Diagnostic> {
     let mut builder = Builder::new(model, methods, prefix, module_id);
