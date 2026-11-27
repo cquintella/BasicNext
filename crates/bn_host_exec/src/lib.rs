@@ -76,6 +76,20 @@ pub trait ContainedTree {
     ///
     /// The operating-system error.
     fn kill(&self) -> io::Result<()>;
+
+    /// Whether the child ended, without reaping it. Until the core reaps
+    /// it, an ended Unix child keeps its process-group id from reuse, so
+    /// [`ContainedTree::kill`] and the signal handlers cannot reach another
+    /// program's group.
+    ///
+    /// # Errors
+    ///
+    /// The operating-system error.
+    fn exited(&self, child: &mut Child) -> io::Result<bool>;
+
+    /// Stops naming the tree to the signal handlers. The core calls it
+    /// before it reaps the child, and dropping the tree calls it too.
+    fn release(&self);
 }
 
 /// The operating system's side of a call (process groups, job objects,
@@ -302,6 +316,7 @@ fn end_tree(
     // The child is killed and reaped even when the tree could not be ended,
     // so a failure never leaves it running unreaped.
     let tree_ended = tree.kill();
+    tree.release();
     terminate(child, Child::kill)?;
     tree_ended.map_err(|error| {
         Failure::new(
@@ -395,10 +410,11 @@ fn run_checked(
     }
 
     let deadline = Instant::now() + policy.timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
+    // The child is reaped only after the tree stopped naming its group.
+    loop {
+        match tree.exited(&mut child) {
+            Ok(true) => break,
+            Ok(false) if Instant::now() >= deadline => {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
                 return Err(Failure::new(
                     TIMEOUT,
@@ -408,10 +424,10 @@ fn run_checked(
                     ),
                 ));
             }
-            Ok(None) => thread::sleep(Duration::from_millis(2)),
+            Ok(false) => thread::sleep(Duration::from_millis(2)),
             Err(error) => return Err(Failure::new(WAIT_FAILED, error.to_string())),
         }
-    };
+    }
 
     let collected = collect(&out_rx, deadline, policy)
         .and_then(|stdout| collect(&err_rx, deadline, policy).map(|stderr| (stdout, stderr)));
@@ -419,13 +435,20 @@ fn run_checked(
         Ok(streams) => streams,
         Err(failure) => {
             // A process the child started still holds a pipe: it is in the
-            // tree, and the timeout ends it too.
+            // tree, and the timeout ends it too (and reaps the child).
             if failure.code == TIMEOUT {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
+            } else {
+                tree.release();
+                let _ = child.wait();
             }
             return Err(failure);
         }
     };
+    tree.release();
+    let status = child
+        .wait()
+        .map_err(|error| Failure::new(WAIT_FAILED, error.to_string()))?;
 
     // D-H1-02: count bytes before UTF-8 validation; overflow is a stable Error, not truncation.
     if stdout.overflow || stderr.overflow {
