@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_ir::lib/bn_ir::validate::dominance::tests::the_dominator_tree_of_a_diamond_with_an_unreachable_block",
+    "bn_ir::lib/bn_ir::validate::dominance::tests::a_value_of_one_branch_is_not_defined_after_the_join",
+    "bn_ir::lib/bn_ir::validate::dominance::tests::a_value_defined_in_a_loop_body_is_not_defined_at_the_loop_header",
+    "bn_ir::lib/bn_ir::validate::dominance::tests::a_value_defined_before_the_branch_is_defined_after_the_join",
+    "bn_ir::lib/bn_ir::validate::dominance::tests::a_phi_joins_a_value_from_each_branch",
+    "bn_ir::lib/bn_ir::validate::dominance::tests::a_phi_cannot_take_a_value_of_the_other_branch",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_is_not_redefined_while_an_interface_variable_reaches_its_object",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_is_not_redefined_while_a_variable_holds_its_object",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_base_class_is_not_redefined_while_a_variable_holds_a_subclass_object",

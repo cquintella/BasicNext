@@ -5,6 +5,8 @@ use bn_types::{IntegerType, Type};
 
 use super::{Diagnostic, Module, Terminator, invalid_ir};
 
+#[path = "validate/dominance.rs"]
+mod dominance;
 #[path = "validate/fields.rs"]
 mod fields;
 #[path = "validate/index.rs"]
@@ -17,6 +19,7 @@ mod operands;
 mod ownership;
 #[path = "validate/upcast.rs"]
 mod upcast;
+use dominance::{Availability, Dominators};
 use fields::{
     receiver_matches_owner, validate_class_bases, validate_field_layouts, validate_field_reference,
     validate_resolved_field_path,
@@ -84,12 +87,12 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
         }
 
         let reachable = reachable_blocks(entry, &successors);
-        let mut all_values = HashSet::new();
+        let mut definitions: HashMap<super::ValueId, usize> = HashMap::new();
         let mut value_types = HashMap::new();
-        for block in &function.blocks {
+        for (index, block) in function.blocks.iter().enumerate() {
             for instruction in &block.instructions {
                 if let Some(destination) = instruction_defines(instruction)
-                    && !all_values.insert(destination)
+                    && definitions.insert(destination, index).is_some()
                 {
                     return Err(invalid_ir(
                         format!(
@@ -111,60 +114,23 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
                 }
             }
         }
-        let mut incoming = vec![HashSet::new(); function.blocks.len()];
-        let mut outgoing = vec![HashSet::new(); function.blocks.len()];
-        for index in 0..function.blocks.len() {
-            if reachable[index] && index != entry {
-                incoming[index].clone_from(&all_values);
-                outgoing[index].clone_from(&all_values);
-            }
-        }
-        loop {
-            let mut changed = false;
-            for index in 0..function.blocks.len() {
-                if !reachable[index] {
-                    continue;
-                }
-                let mut next_incoming = if index == entry {
-                    HashSet::new()
-                } else {
-                    let mut paths = predecessors[index]
-                        .iter()
-                        .copied()
-                        .filter(|predecessor| reachable[*predecessor]);
-                    match paths.next() {
-                        Some(first) => {
-                            let mut intersection = outgoing[first].clone();
-                            for predecessor in paths {
-                                intersection.retain(|value| outgoing[predecessor].contains(value));
-                            }
-                            intersection
-                        }
-                        None => HashSet::new(),
-                    }
-                };
-                if next_incoming != incoming[index] {
-                    incoming[index].clone_from(&next_incoming);
-                    changed = true;
-                }
-                for instruction in &function.blocks[index].instructions {
-                    if let Some(destination) = instruction_defines(instruction) {
-                        next_incoming.insert(destination);
-                    }
-                }
-                if next_incoming != outgoing[index] {
-                    outgoing[index] = next_incoming;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
+        let edges: Vec<Vec<usize>> = successors
+            .iter()
+            .map(|targets| {
+                targets
+                    .iter()
+                    .filter_map(|target| usize::try_from(*target).ok())
+                    .collect()
+            })
+            .collect();
+        let availability = Availability {
+            definitions: &definitions,
+            dominators: Dominators::new(entry, &edges, &predecessors, &reachable),
+        };
         let phi_context = PhiContext {
             predecessors: &predecessors,
             reachable: &reachable,
-            outgoing: &outgoing,
+            availability: &availability,
             value_types: &value_types,
         };
 
@@ -172,7 +138,10 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
             if !reachable[index] {
                 continue;
             }
-            let mut defined = incoming[index].clone();
+            let mut local = HashSet::new();
+            let defined = |local: &HashSet<super::ValueId>, value: &super::ValueId| {
+                local.contains(value) || availability.at_entry(*value, index)
+            };
             let mut saw_non_phi = false;
             for instruction in &block.instructions {
                 if let super::Instruction::Phi {
@@ -194,13 +163,13 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
                         function.span,
                     )?;
                     if let Some(destination) = instruction_defines(instruction) {
-                        defined.insert(destination);
+                        local.insert(destination);
                     }
                     continue;
                 }
                 saw_non_phi = true;
                 for used in instruction_uses(instruction) {
-                    if !defined.contains(&used)
+                    if !defined(&local, &used)
                         && !instruction_defines(instruction)
                             .is_some_and(|defined_id| defined_id == used)
                     {
@@ -212,12 +181,12 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
                 }
                 validate_instruction_types(module, instruction, &value_types)?;
                 if let Some(destination) = instruction_defines(instruction) {
-                    defined.insert(destination);
+                    local.insert(destination);
                 }
             }
             match &block.terminator {
                 Terminator::Branch { condition, .. } => {
-                    if !defined.contains(condition) {
+                    if !defined(&local, condition) {
                         return Err(invalid_ir("branch condition is not defined", function.span));
                     }
                     if !is_boolean(value_types.get(condition)) {
@@ -228,7 +197,7 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
                     }
                 }
                 Terminator::Return { value: Some(value) } | Terminator::Stop { code: value }
-                    if !defined.contains(value) =>
+                    if !defined(&local, value) =>
                 {
                     return Err(invalid_ir("terminator value is not defined", function.span));
                 }
@@ -265,7 +234,7 @@ fn default_module_span() -> Span {
 struct PhiContext<'a> {
     predecessors: &'a [Vec<usize>],
     reachable: &'a [bool],
-    outgoing: &'a [HashSet<super::ValueId>],
+    availability: &'a Availability<'a>,
     value_types: &'a HashMap<super::ValueId, Type>,
 }
 
@@ -288,7 +257,7 @@ fn validate_phi(
         if predecessor >= context.predecessors.len()
             || !context.reachable[predecessor]
             || !actual.insert(predecessor)
-            || !context.outgoing[predecessor].contains(value)
+            || !context.availability.through(*value, predecessor)
         {
             return Err(invalid_ir(
                 format!(

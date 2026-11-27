@@ -10,7 +10,7 @@
 
 use std::fmt::{self, Write as _};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::{
     abi::{ExternalSignature, Signature},
@@ -114,6 +114,9 @@ pub(crate) struct LlvmModule {
     /// Declarations made while a function was open, written after every
     /// piece (`add_declaration`).
     late_declarations: Vec<Piece>,
+    /// The names declared so far, so a repeated declaration is found without
+    /// a scan of every piece.
+    declared: HashSet<String>,
 }
 
 impl LlvmModule {
@@ -164,7 +167,7 @@ impl LlvmModule {
 
     /// Declares a function if not already declared.
     pub(crate) fn declare(&mut self, signature: Signature) {
-        if self.is_declared(signature.name) {
+        if !self.declared.insert(signature.name.to_string()) {
             return;
         }
         self.add_declaration(Piece::Declaration(signature));
@@ -172,21 +175,10 @@ impl LlvmModule {
 
     /// Declares an external function with a dynamic signature if not already declared.
     pub(crate) fn declare_external(&mut self, signature: ExternalSignature) {
-        if self.is_declared(&signature.name) {
+        if !self.declared.insert(signature.name.clone()) {
             return;
         }
         self.add_declaration(Piece::ExternalDeclaration(signature));
-    }
-
-    fn is_declared(&self, name: &str) -> bool {
-        self.pieces
-            .iter()
-            .chain(&self.late_declarations)
-            .any(|piece| match piece {
-                Piece::Declaration(signature) => signature.name == name,
-                Piece::ExternalDeclaration(signature) => signature.name == name,
-                _ => false,
-            })
     }
 
     /// Outside a function a declaration stands where it is made. Inside one
