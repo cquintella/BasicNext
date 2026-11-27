@@ -425,7 +425,6 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
     pub(crate) frame_pool: FramePool,
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
-    pub(crate) session_restored_symbols: IdSet<SymbolId>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -475,7 +474,6 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
             session_bindings: HashMap::new(),
-            session_restored_symbols: IdSet::default(),
             session_captured_symbols: None,
             cancel_flag: None,
         }

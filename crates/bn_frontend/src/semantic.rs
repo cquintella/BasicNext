@@ -286,8 +286,11 @@ impl From<crate::host_spec::SpecType> for Type {
     }
 }
 
+#[path = "semantic/spelling.rs"]
+mod spelling;
 #[path = "semantic/type_ops.rs"]
 mod type_ops;
+pub use spelling::source_type_text;
 pub(crate) use type_ops::*;
 #[derive(Clone)]
 struct Symbol {

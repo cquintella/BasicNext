@@ -198,9 +198,6 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                if self.session_restored_symbols.remove(symbol) {
-                    return Ok(());
-                }
                 let source_val = value(values, *source, *span)?;
                 if self.emitter.is_none()
                     && previous.is_none()

@@ -38,6 +38,7 @@ impl Analyzer {
                     name,
                     type_ref,
                     initialized,
+                    supplied,
                     initializer,
                     additional_names,
                     additional_name_spans,
@@ -84,6 +85,7 @@ impl Analyzer {
                         }
                     }
                     if !initialized
+                        && !supplied
                         && (requires_initializer(type_ref) || self.type_requires_initializer(&ty))
                     {
                         return Err(type_mismatch(

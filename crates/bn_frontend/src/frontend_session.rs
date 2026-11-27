@@ -31,6 +31,11 @@ pub struct FrontendSession {
     /// tree is shared, never copied: the AST is not `Clone` (its drop is
     /// iterative so a long operator chain cannot overflow the stack).
     programs: BTreeMap<SourceId, (Revision, Arc<Program>)>,
+    /// The names an interactive session supplies to its entry module, already
+    /// initialized (ide-tooling.md, "Interactive sessions").
+    carried: BTreeSet<String>,
+    /// The carried names that are constants.
+    carried_constants: BTreeSet<String>,
     /// Sources lexed and parsed by this session, for the cache tests.
     #[cfg(test)]
     parses: u64,
@@ -78,6 +83,24 @@ impl FrontendSession {
             return snapshot;
         }
         self.upsert(source, text)
+    }
+
+    /// Names the bindings an interactive session supplies to the entry module:
+    /// a top-level `LET` of the session entry function with one of these names and no initializer
+    /// is a supplied binding.
+    pub(crate) fn set_carried(&mut self, names: BTreeSet<String>, constants: BTreeSet<String>) {
+        self.carried = names;
+        self.carried_constants = constants;
+    }
+
+    /// The carried names that are constants.
+    pub(crate) const fn carried_constants(&self) -> &BTreeSet<String> {
+        &self.carried_constants
+    }
+
+    /// The names the session supplies to its entry module.
+    pub(crate) const fn carried(&self) -> &BTreeSet<String> {
+        &self.carried
     }
 
     /// The tree parsed from `source` at `revision`, when this session holds it.

@@ -42,6 +42,8 @@ pub enum ExecutionOutcome {
         result_value: Option<String>,
         result_type: Option<String>,
         structured_preview: Option<String>,
+        /// One line per carried variable the turn released.
+        notices: Vec<String>,
     },
     Failure {
         stdout: String,
@@ -144,6 +146,11 @@ impl ReplSession {
                     result_value: res.result_value,
                     result_type: res.result_type,
                     structured_preview,
+                    notices: res
+                        .released
+                        .iter()
+                        .map(|name| bn_catalog::fill("cli", "session.released", &[("name", name)]))
+                        .collect(),
                 }
             }
         }

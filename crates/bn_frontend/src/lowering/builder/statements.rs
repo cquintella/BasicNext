@@ -28,10 +28,24 @@ impl Builder<'_> {
                 additional_name_spans,
                 additional_initializers,
                 type_ref,
+                supplied,
                 span,
                 ..
             } => {
                 let ty = type_at(self.model, *span)?;
+                if *supplied {
+                    // The session holds and owns the value: the turn stores
+                    // nothing and releases nothing for this binding.
+                    let symbol = self.symbol(*span)?;
+                    if type_ref
+                        .alternatives
+                        .first()
+                        .is_some_and(|atom| atom.name == "WEAK")
+                    {
+                        self.weak_locals.insert(symbol);
+                    }
+                    return Ok(());
+                }
                 let mut bindings = vec![(self.symbol(*span)?, initializer.as_ref(), *span)];
                 bindings.extend(additional_names.iter().enumerate().map(|(index, _)| {
                     let binding_span = additional_name_spans[index];

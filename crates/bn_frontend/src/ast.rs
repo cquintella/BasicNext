@@ -113,6 +113,10 @@ pub enum Statement {
         initialized: bool,
         initializer: Option<Expression>,
         additional_initializers: Vec<Expression>,
+        /// An interactive session supplies the value of this binding, already
+        /// initialized, from an earlier turn (ide-tooling.md, "Interactive
+        /// sessions"): it has no initializer and lowers to no store.
+        supplied: bool,
         span: Span,
     },
     /// `LET [name AS type, ...] = source` (0.6.5). Lowering turns it into

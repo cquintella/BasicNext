@@ -36,6 +36,9 @@ pub struct TurnSuccess {
     pub updated_variables: BTreeMap<String, Value>,
     /// Classification of the submission (e.g. Expression, Statement, Declaration).
     pub submission_kind: SubmissionKind,
+    /// Carried variables the turn released because it defined their type again
+    /// (ide-tooling.md, "Interactive sessions"); a host reports each by name.
+    pub released: Vec<String>,
 }
 
 /// Outcome of attempting to execute an interactive turn.
@@ -81,6 +84,12 @@ impl InteractiveCoordinator {
             Err(diag) => return TurnOutcome::CompilationFailure(diag),
         };
 
+        // A name the turn defines again starts afresh: its earlier value is
+        // not restored (ide-tooling.md, "Interactive sessions").
+        for name in accumulator.redefined() {
+            session.remove_variable(name);
+        }
+
         if prepared_sub.kind == SubmissionKind::Expression {
             let uses_underscore = source.contains('_')
                 && {
@@ -120,20 +129,14 @@ impl InteractiveCoordinator {
                 diagnostic: diag,
             },
             Ok(res) => {
-                let mut new_var_types = BTreeMap::new();
-                if let Some(model) = prepared_sub.prepared.root_model() {
-                    for name in res.updated_variables.keys() {
-                        if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
-                            new_var_types.insert(name.clone(), sym.type_name.clone());
-                        }
-                    }
-                    for sym in &model.symbols {
-                        if !res.updated_variables.contains_key(&sym.name) {
-                            accumulator.remove_variable(&sym.name);
-                        }
-                    }
-                }
+                let new_var_types =
+                    turn_bindings(accumulator, &prepared_sub.prepared, &res.updated_variables);
                 accumulator.commit_turn(source, new_var_types);
+                let released = if prepared_sub.kind == SubmissionKind::Declaration {
+                    release_replaced_types(accumulator, session)
+                } else {
+                    Vec::new()
+                };
 
                 let result_type = if prepared_sub.kind == SubmissionKind::Expression {
                     prepared_sub.prepared.root_model().and_then(|m| {
@@ -168,10 +171,63 @@ impl InteractiveCoordinator {
                     returned_value: res.returned_value,
                     updated_variables: res.updated_variables,
                     submission_kind: prepared_sub.kind,
+                    released,
                 })
             }
         }
     }
+}
+
+/// The type, in source syntax, of each variable the turn left bound; records
+/// which are constants and forgets the turn's symbols that did not survive.
+fn turn_bindings(
+    accumulator: &mut SessionAccumulator,
+    prepared: &bn_frontend::prepare::Prepared,
+    updated: &BTreeMap<String, Value>,
+) -> BTreeMap<String, String> {
+    let mut types = BTreeMap::new();
+    let Some(model) = prepared.root_model() else {
+        return types;
+    };
+    for name in updated.keys() {
+        if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
+            accumulator.set_variable_constant(name, sym.constant);
+            types.insert(
+                name.clone(),
+                bn_frontend::semantic::source_type_text(&sym.ty, &prepared.graph),
+            );
+        }
+    }
+    for sym in &model.symbols {
+        if !updated.contains_key(&sym.name) {
+            accumulator.remove_variable(&sym.name);
+        }
+    }
+    types
+}
+
+/// Releases the carried variables whose type names a declaration the turn
+/// just defined again, and returns their names in order.
+fn release_replaced_types(
+    accumulator: &mut SessionAccumulator,
+    session: &mut InteractiveSession,
+) -> Vec<String> {
+    let replaced = accumulator.redefined().clone();
+    let names_a_replaced_type = |ty: &str| {
+        ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| replaced.contains(word))
+    };
+    let released: Vec<String> = accumulator
+        .variables()
+        .iter()
+        .filter(|(_, ty)| names_a_replaced_type(ty))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in &released {
+        accumulator.remove_variable(name);
+        session.remove_variable(name);
+    }
+    released
 }
 
 #[cfg(test)]
@@ -346,3 +402,7 @@ mod tests {
         assert!(accumulator.variables().contains_key("_"));
     }
 }
+
+#[cfg(test)]
+#[path = "interactive_session_tests.rs"]
+mod session_tests;

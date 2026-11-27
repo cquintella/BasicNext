@@ -330,7 +330,11 @@ struct Loader<'a> {
 impl Loader<'_> {
     /// The tree of `source`: the one this session parsed at the same
     /// revision, or a fresh lex and parse that the session then keeps.
-    fn program_of(&mut self, source: &SourceFile) -> Result<Arc<Program>, ModuleError> {
+    fn program_of(
+        &mut self,
+        source: &SourceFile,
+        entry: bool,
+    ) -> Result<Arc<Program>, ModuleError> {
         if let Some(program) = self
             .session
             .cached_program(source.source_id, source.revision)
@@ -341,10 +345,17 @@ impl Loader<'_> {
             source: Box::new(source.clone()),
             diagnostic: Box::new(diagnostic),
         })?;
-        let program = parse_named(&tokens, &source.name).map_err(|diagnostic| ModuleError {
+        let mut program = parse_named(&tokens, &source.name).map_err(|diagnostic| ModuleError {
             source: Box::new(source.clone()),
             diagnostic: Box::new(diagnostic),
         })?;
+        if entry {
+            mark_supplied(
+                &mut program,
+                self.session.carried(),
+                self.session.carried_constants(),
+            );
+        }
         let program = Arc::new(program);
         self.session
             .store_program(source.source_id, source.revision, Arc::clone(&program));
@@ -386,7 +397,7 @@ impl Loader<'_> {
             };
         }
         let source = read_source(&path, importer, self.session, &self.overlays)?;
-        let program = self.program_of(&source)?;
+        let program = self.program_of(&source, importer.is_none())?;
         self.states.insert(path.clone(), State::Visiting);
 
         let mut imports = Vec::new();
@@ -538,6 +549,51 @@ fn has_exact_entry(directory: &Path, name: &str) -> bool {
             .flatten()
             .any(|entry| entry.file_name() == std::ffi::OsStr::new(name))
     })
+}
+
+/// Marks as supplied each top-level `LET` of the session entry function
+/// (`bn_ir::names::SESSION_ENTRY`) that names a binding an
+/// interactive session carries and has no initializer (ide-tooling.md,
+/// "Interactive sessions"). Nothing changes when `carried` is empty, so a
+/// program outside a session is never touched.
+fn mark_supplied(
+    program: &mut Program,
+    carried: &std::collections::BTreeSet<String>,
+    constants: &std::collections::BTreeSet<String>,
+) {
+    if carried.is_empty() {
+        return;
+    }
+    for item in &mut program.items {
+        let Item::Declaration {
+            kind: crate::ast::DeclarationKind::Function,
+            name,
+            statements,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if name != bn_ir::names::SESSION_ENTRY {
+            continue;
+        }
+        for statement in statements {
+            if let crate::ast::Statement::Binding {
+                name,
+                initializer: None,
+                additional_names,
+                supplied,
+                constant,
+                ..
+            } = statement
+                && additional_names.is_empty()
+                && carried.contains(name.as_str())
+            {
+                *supplied = true;
+                *constant = constants.contains(name.as_str());
+            }
+        }
+    }
 }
 
 fn read_source(

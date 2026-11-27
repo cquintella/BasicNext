@@ -1,0 +1,186 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Interactive sessions (ide-tooling.md, "Interactive sessions"): carried
+//! bindings of every type, redefinition across turns, expression diagnostics.
+
+use super::{InteractiveCoordinator, TurnOutcome};
+use bn_frontend::SessionAccumulator;
+use bn_interp::{HostEnv, session::InteractiveSession};
+
+struct Session {
+    accumulator: SessionAccumulator,
+    session: InteractiveSession,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            accumulator: SessionAccumulator::new(),
+            session: InteractiveSession::new(HostEnv::sandbox(Vec::new())),
+        }
+    }
+
+    /// A session whose host has the default providers (`HOST.Net` included).
+    fn with_providers() -> Self {
+        use crate::environment::HostEnvDefaults as _;
+        Self {
+            accumulator: SessionAccumulator::new(),
+            session: InteractiveSession::new(HostEnv::sandbox(Vec::new()).with_default_providers()),
+        }
+    }
+
+    fn turn(&mut self, source: &str) -> TurnOutcome {
+        InteractiveCoordinator::execute_turn(&mut self.accumulator, &mut self.session, source)
+    }
+
+    /// Runs `source` and returns what it printed; panics on any failure.
+    fn ok(&mut self, source: &str) -> String {
+        match self.turn(source) {
+            TurnOutcome::Success(result) => result.stdout,
+            other => panic!("turn {source:?} failed: {other:?}"),
+        }
+    }
+
+    fn code(&mut self, source: &str) -> String {
+        match self.turn(source) {
+            TurnOutcome::CompilationFailure(diagnostic) => diagnostic.code.to_string(),
+            other => panic!("turn {source:?} must not compile: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_alternative_binding_carries_to_later_turns() {
+    let mut s = Session::new();
+    s.ok("LET r AS INTEGER OR Error = 5");
+    s.ok("PRINT 1");
+    assert_eq!(s.ok("IF r IS INTEGER THEN\n    PRINT r + 1\nEND IF"), "6\n");
+}
+
+/// The type of a `CLASS` binding carries: the next turn compiles. That the
+/// object itself survives the turn that made it is the ARC part (SESS-ARC-1).
+#[test]
+fn a_class_binding_carries_to_later_turns() {
+    let mut s = Session::new();
+    s.ok("CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("LET b AS Box = NEW Box()");
+    assert_eq!(s.ok("PRINT 1"), "1\n");
+}
+
+#[test]
+fn a_function_value_binding_carries_to_later_turns() {
+    let mut s = Session::new();
+    s.ok("FUNCTION Twice(n AS INTEGER) AS INTEGER\n    RETURN n * 2\nEND FUNCTION");
+    s.ok("LET f AS FUNCTION(INTEGER) AS INTEGER = Twice");
+    assert_eq!(s.ok("PRINT f(4)"), "8\n");
+}
+
+#[test]
+fn a_variable_can_be_redefined_by_a_later_turn() {
+    let mut s = Session::new();
+    s.ok("LET x AS INTEGER = 1");
+    s.ok("LET x AS STRING = \"one\"");
+    assert_eq!(s.ok("PRINT x"), "one\n");
+}
+
+#[test]
+fn a_function_can_be_redefined_by_a_later_turn() {
+    let mut s = Session::new();
+    s.ok("FUNCTION F() AS INTEGER\n    RETURN 1\nEND FUNCTION");
+    s.ok("FUNCTION F() AS INTEGER\n    RETURN 2\nEND FUNCTION");
+    assert_eq!(s.ok("PRINT F()"), "2\n");
+}
+
+#[test]
+fn a_repeated_name_within_one_turn_is_still_duplicate() {
+    let mut s = Session::new();
+    assert_eq!(
+        s.code("LET y AS INTEGER = 1\nLET y AS INTEGER = 2"),
+        "DUPLICATE_NAME"
+    );
+}
+
+#[test]
+fn an_unknown_name_in_an_expression_is_name_not_found() {
+    let mut s = Session::new();
+    assert_eq!(s.code("unknown_var"), "NAME_NOT_FOUND");
+}
+
+#[test]
+fn a_mistyped_expression_is_type_mismatch() {
+    let mut s = Session::new();
+    assert_eq!(s.code("1 + \"a\""), "TYPE_MISMATCH");
+}
+
+#[test]
+fn an_imported_type_binding_carries_to_later_turns() {
+    let mut s = Session::with_providers();
+    s.ok("IMPORT HOST.Net AS Net");
+    s.ok("LET a AS Net.Address OR Error = Net.Address.Parse(\"127.0.0.1\")");
+    assert_eq!(s.ok("PRINT 1"), "1\n");
+}
+
+#[test]
+fn an_interface_with_methods_is_one_turn() {
+    let mut s = Session::new();
+    s.ok("INTERFACE Greeter\n    FUNCTION Greet() AS STRING\nEND INTERFACE");
+    assert_eq!(s.ok("PRINT 1"), "1\n");
+}
+
+/// Redefining a `CLASS` releases a carried variable of the old class: it
+/// leaves the session (ide-tooling.md, "Interactive sessions").
+#[test]
+fn redefining_a_class_releases_its_carried_variables() {
+    let mut s = Session::new();
+    s.ok("CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS");
+    s.ok("LET b AS Box = NEW Box()");
+    match s.turn("CLASS Box\n    PUBLIC size AS INTEGER = 1\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS") {
+        TurnOutcome::Success(result) => assert_eq!(result.released, ["b"]),
+        other => panic!("redefinition failed: {other:?}"),
+    }
+    assert!(!s.accumulator.variables().contains_key("b"));
+    assert_eq!(s.code("PRINT b.label"), "NAME_NOT_FOUND");
+}
+
+/// The type of a `POINTER` binding carries: the next turn compiles. That the
+/// allocation survives the turn that made it is the ARC part (SESS-ARC-1).
+#[test]
+fn a_pointer_binding_carries_to_later_turns() {
+    let mut s = Session::new();
+    s.ok("LET p AS POINTER TO INTEGER[] = NEW INTEGER[3]");
+    assert_eq!(s.ok("PRINT 1"), "1\n");
+}
+
+/// An expression of an imported type binds `_` with a type the next turn
+/// can read through the import alias.
+#[test]
+fn an_expression_of_an_imported_type_carries_as_underscore() {
+    let mut s = Session::with_providers();
+    s.ok("IMPORT HOST.Net AS Net");
+    s.ok("Net.Address.Parse(\"127.0.0.1\")");
+    assert_eq!(s.ok("PRINT 1"), "1\n");
+}
+
+/// A `CONST` whose value reads a carried variable is a local constant of the
+/// turn, as in a function body, and carries like a variable.
+#[test]
+fn a_const_that_reads_a_variable_is_local_and_carries() {
+    let mut s = Session::new();
+    s.ok("LET x AS INTEGER = 1");
+    s.ok("CONST y AS INTEGER = x + 1");
+    assert_eq!(s.ok("PRINT y"), "2\n");
+}
+
+/// A carried constant stays constant: a later turn cannot assign it.
+#[test]
+fn a_carried_constant_cannot_be_assigned() {
+    let mut s = Session::new();
+    s.ok("LET x AS INTEGER = 1");
+    s.ok("CONST y AS INTEGER = x + 1");
+    let code = s.code("y = 5");
+    assert_ne!(code, "", "assigning a carried constant is refused");
+    assert_eq!(s.ok("PRINT y"), "2\n");
+}

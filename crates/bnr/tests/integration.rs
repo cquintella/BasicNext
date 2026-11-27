@@ -417,6 +417,7 @@ fn run_fixture(path: &std::path::Path) {
                             result_value,
                             result_type,
                             structured_preview,
+                            ..
                         } => {
                             if let Some(preview) = structured_preview {
                                 if let Some(ty) = result_type {

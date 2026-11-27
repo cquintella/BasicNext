@@ -109,6 +109,7 @@ impl<'a> Parser<'a> {
                 initialized: initializer.is_some(),
                 initializer,
                 additional_initializers: Vec::new(),
+                supplied: false,
                 span,
             });
         }
@@ -149,6 +150,7 @@ impl<'a> Parser<'a> {
                     initialized: true,
                     initializer: Some(initializer),
                     additional_initializers: Vec::new(),
+                    supplied: false,
                     span,
                 });
             }
@@ -220,6 +222,7 @@ impl<'a> Parser<'a> {
                 initialized: has_initializer,
                 initializer,
                 additional_initializers,
+                supplied: false,
                 span,
             })
         } else if self.keyword("RETURN") {

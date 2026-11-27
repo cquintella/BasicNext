@@ -300,7 +300,11 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                 result_value,
                                 result_type,
                                 structured_preview,
+                                notices,
                             } => {
+                                for notice in &notices {
+                                    eprintln!("{notice}");
+                                }
                                 let _ = rl.add_history_entry(&submission);
                                 update_context(&repl_context, &session);
                                 if let Some(preview) = structured_preview {
@@ -395,7 +399,11 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
                         result_value,
                         result_type,
                         structured_preview,
+                        notices,
                     } => {
+                        for notice in &notices {
+                            eprintln!("{notice}");
+                        }
                         if let Some(preview) = structured_preview {
                             if let Some(ty) = result_type {
                                 println!("{preview} : {ty}");
