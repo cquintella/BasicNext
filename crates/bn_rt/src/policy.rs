@@ -908,7 +908,7 @@ mod tests {
     #[test]
     fn concurrent_filesystem_root_installs_lose_no_update() {
         const ROOT_COUNT: usize = 8;
-        let _guard = reset_for_tests();
+        let guard = reset_for_tests();
         let base = std::env::temp_dir().join(format!("bn-policy-roots-{}", std::process::id()));
         let roots: Vec<_> = (0..ROOT_COUNT)
             .map(|index| base.join(format!("r{index}")))
@@ -929,6 +929,9 @@ mod tests {
         for root in &roots {
             assert!(allows_path(&root.join("f"), false), "{}", root.display());
         }
+        // The installed roots hold their directories open (on Windows a held
+        // directory cannot be removed): restore the policy first.
+        drop(guard);
         std::fs::remove_dir_all(&base).expect("remove roots");
     }
 }
