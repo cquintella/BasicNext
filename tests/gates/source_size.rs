@@ -17,7 +17,6 @@ const SCAN_GROUPS: [&str; 2] = ["crates", "libraries"];
 /// Files over `MAX_LINES` when the gate was added, with their size then.
 /// Lower a ceiling when its file shrinks; drop the entry once it fits.
 const CEILINGS: &[(&str, usize)] = &[
-    ("crates/bn_diag/src/lib.rs", 2200),
     ("crates/bn_ir/src/validate.rs", 1024),
     ("crates/bn_llvm/src/lib.rs", 1065),
 ];

@@ -184,7 +184,7 @@ crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
 crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
 crates/bn_diag/src/lib.rs	identifier	BNC
 crates/bn_diag/src/lib.rs	identifier	BNC_ENGINE
-crates/bn_diag/src/lib.rs	identifier	BN_DIAGNOSTICS_DIR
+crates/bn_diag/src/catalog.rs	identifier	BN_DIAGNOSTICS_DIR
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_TOOLCHAIN_UNAVAILABLE
@@ -360,46 +360,46 @@ crates/bn_diag/src/lib.rs	identifier	VECTOR_LENGTH_MISMATCH
 crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
 crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
 crates/bn_diag/src/lib.rs	prose	DiagId index is u16
-crates/bn_diag/src/lib.rs	prose	Fluent code attribute cannot be multiline
-crates/bn_diag/src/lib.rs	prose	Fluent code does not match registry: {value}
-crates/bn_diag/src/lib.rs	prose	Fluent continuation has no preceding value
+crates/bn_diag/src/catalog.rs	prose	Fluent code attribute cannot be multiline
+crates/bn_diag/src/catalog.rs	prose	Fluent code does not match registry: {value}
+crates/bn_diag/src/catalog.rs	prose	Fluent continuation has no preceding value
 crates/bn_diag/src/lib.rs	prose	a valid Basic Next token
 crates/bn_diag/src/lib.rs	prose	allowed diagnostics return before storage
 crates/bn_diag/src/lib.rs	prose	an incompatible value
-crates/bn_diag/src/lib.rs	prose	attribute names checked above
-crates/bn_diag/src/lib.rs	prose	attribute without message: {line}
-crates/bn_diag/src/lib.rs	prose	cannot read diagnostic overlay {}: {error}
-crates/bn_diag/src/lib.rs	prose	diagnostic overlay is not a readable directory: {}
+crates/bn_diag/src/catalog.rs	prose	attribute names checked above
+crates/bn_diag/src/catalog.rs	prose	attribute without message: {line}
+crates/bn_diag/src/catalog.rs	prose	cannot read diagnostic overlay {}: {error}
+crates/bn_diag/src/catalog.rs	prose	diagnostic overlay is not a readable directory: {}
 crates/bn_diag/src/lib.rs	prose	diagnostic {} has no primary label
-crates/bn_diag/src/lib.rs	prose	duplicate Fluent attribute: {name}
-crates/bn_diag/src/lib.rs	prose	duplicate diagnostic argument: {name}
-crates/bn_diag/src/lib.rs	prose	duplicate diagnostic code
-crates/bn_diag/src/lib.rs	prose	duplicate diagnostic id
-crates/bn_diag/src/lib.rs	prose	duplicate diagnostic id in overlay: {}
-crates/bn_diag/src/lib.rs	prose	duplicate diagnostics configuration key: dir
-crates/bn_diag/src/lib.rs	prose	empty message for {}
-crates/bn_diag/src/lib.rs	prose	empty or missing title for {}
-crates/bn_diag/src/lib.rs	prose	found '{}', expected {}
+crates/bn_diag/src/catalog.rs	prose	duplicate Fluent attribute: {name}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic argument: {name}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic code
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id in overlay: {}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostics configuration key: dir
+crates/bn_diag/src/catalog.rs	prose	empty message for {}
+crates/bn_diag/src/catalog.rs	prose	empty or missing title for {}
+crates/bn_diag/src/catalog.rs	prose	found '{}', expected {}
 crates/bn_diag/src/lib.rs	prose	hard diagnostics cannot be allowed
-crates/bn_diag/src/lib.rs	prose	invalid type for diagnostic argument {}.{name}: expected {:?}, got {:?}
-crates/bn_diag/src/lib.rs	prose	malformed Fluent attribute: {line}
-crates/bn_diag/src/lib.rs	prose	malformed Fluent message: {line}
-crates/bn_diag/src/lib.rs	prose	malformed diagnostics configuration: {line}
-crates/bn_diag/src/lib.rs	prose	missing Fluent argument: {name}
-crates/bn_diag/src/lib.rs	prose	missing catalog entry for {}
-crates/bn_diag/src/lib.rs	prose	missing catalog entry for {}
-crates/bn_diag/src/lib.rs	prose	missing code for {}
-crates/bn_diag/src/lib.rs	prose	missing diagnostic argument for {}: {}
+crates/bn_diag/src/catalog.rs	prose	invalid type for diagnostic argument {}.{name}: expected {:?}, got {:?}
+crates/bn_diag/src/catalog.rs	prose	malformed Fluent attribute: {line}
+crates/bn_diag/src/catalog.rs	prose	malformed Fluent message: {line}
+crates/bn_diag/src/catalog.rs	prose	malformed diagnostics configuration: {line}
+crates/bn_diag/src/catalog.rs	prose	missing Fluent argument: {name}
+crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
+crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
+crates/bn_diag/src/catalog.rs	prose	missing code for {}
+crates/bn_diag/src/catalog.rs	prose	missing diagnostic argument for {}: {}
 crates/bn_diag/src/lib.rs	prose	the current declaration or statement
 crates/bn_diag/src/lib.rs	prose	the current declaration or statement
 crates/bn_diag/src/lib.rs	prose	the operation's expected type
-crates/bn_diag/src/lib.rs	prose	unknown Fluent attribute: {name}
-crates/bn_diag/src/lib.rs	prose	unknown Fluent diagnostic id: {}
-crates/bn_diag/src/lib.rs	prose	unknown catalog argument for {}: {argument}
-crates/bn_diag/src/lib.rs	prose	unknown diagnostic argument for {}: {name}
-crates/bn_diag/src/lib.rs	prose	unknown diagnostics key: {}
-crates/bn_diag/src/lib.rs	prose	unterminated Fluent argument in {pattern}
-crates/bn_diag/src/lib.rs	prose	unterminated Fluent argument in {pattern}
+crates/bn_diag/src/catalog.rs	prose	unknown Fluent attribute: {name}
+crates/bn_diag/src/catalog.rs	prose	unknown Fluent diagnostic id: {}
+crates/bn_diag/src/catalog.rs	prose	unknown catalog argument for {}: {argument}
+crates/bn_diag/src/catalog.rs	prose	unknown diagnostic argument for {}: {name}
+crates/bn_diag/src/catalog.rs	prose	unknown diagnostics key: {}
+crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
+crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/policy.rs	prose	cannot allow hard diagnostic {}
 crates/bn_diag/src/policy.rs	prose	configuration value must be a quoted string: {value}
 crates/bn_diag/src/policy.rs	prose	duplicate warning configuration key: {}
