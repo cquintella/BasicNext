@@ -195,6 +195,21 @@ pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
     crate::types::dimension_product(dimensions)
 }
 
+/// The canonical type a HOST capability alias names: `Net.Address` through
+/// `IMPORT HOST.Net AS Net` is `HOST.Net.Address`, and `Disk.File` through
+/// `IMPORT HOST.FileSystem AS Disk` is `FS.File`, whatever the alias. One rule
+/// for the entry program and for the signatures an imported module exports,
+/// so both name one type identity.
+pub(crate) fn canonical_host_member_type(capability: &Type, exported: &str) -> Option<Type> {
+    match capability {
+        Type::HostNet => Some(Type::Named(format!("HOST.Net.{exported}"))),
+        Type::HostExec => Some(Type::Named(format!("HOST.Exec.{exported}"))),
+        Type::HostEnv => Some(Type::Named(format!("HOST.Env.{exported}"))),
+        Type::HostFileSystem if exported == "File" => Some(Type::Named("FS.File".into())),
+        _ => None,
+    }
+}
+
 pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagnostic> {
     match crate::host_spec::capability(name) {
         Some(crate::host_spec::Capability::Args) => Ok(Type::HostArgs),

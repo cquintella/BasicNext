@@ -14,39 +14,12 @@ impl Analyzer {
                     self.type_alias_uses.borrow_mut().insert(alias.to_owned());
                 }
                 if let Some((alias, exported_name)) = name.split_once('.')
-                    && self
+                    && let Some(canonical) = self
                         .globals
                         .get(alias)
-                        .is_some_and(|symbol| symbol.ty == Type::HostNet)
+                        .and_then(|symbol| canonical_host_member_type(&symbol.ty, exported_name))
                 {
-                    return Type::Named(format!("HOST.Net.{exported_name}"));
-                }
-                if let Some((alias, exported_name)) = name.split_once('.')
-                    && self
-                        .globals
-                        .get(alias)
-                        .is_some_and(|symbol| symbol.ty == Type::HostExec)
-                {
-                    return Type::Named(format!("HOST.Exec.{exported_name}"));
-                }
-                if let Some((alias, exported_name)) = name.split_once('.')
-                    && self
-                        .globals
-                        .get(alias)
-                        .is_some_and(|symbol| symbol.ty == Type::HostEnv)
-                {
-                    return Type::Named(format!("HOST.Env.{exported_name}"));
-                }
-                if let Some((alias, exported_name)) = name.split_once('.')
-                    && exported_name == "File"
-                    && self
-                        .globals
-                        .get(alias)
-                        .is_some_and(|symbol| symbol.ty == Type::HostFileSystem)
-                {
-                    // The canonical file type whatever the alias (`AS Disk`
-                    // → `Disk.File`), as HOST.Net types are canonical.
-                    return Type::Named("FS.File".into());
+                    return canonical;
                 }
                 if let Some((alias, exported_name)) = name.split_once('.')
                     && let Some(Type::Module(module)) =
