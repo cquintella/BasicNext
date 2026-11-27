@@ -10,6 +10,8 @@ use std::{
 use bn_diag::Diagnostic;
 use bn_source::SourceFile;
 
+use super::session_locator::{TurnLocator, indented};
+
 use crate::{
     ast::Expression,
     frontend_session::FrontendSession,
@@ -37,6 +39,8 @@ pub struct PreparedSubmission {
     pub kind: SubmissionKind,
     pub prepared: Prepared,
     pub result_expression: Option<Expression>,
+    /// Maps a run-time diagnostic of `prepared` back to the turn.
+    pub locator: Option<TurnLocator>,
 }
 
 /// The in-memory file a session program is synthesized as.
@@ -67,6 +71,10 @@ pub struct SessionAccumulator {
     last_entry_body: Option<String>,
     /// The `Start` body of every committed turn, in order.
     entry_lines: Vec<String>,
+    /// The turn being compiled, as typed: diagnostics are reported in it.
+    turn_text: String,
+    /// The locator of the last program analyzed or prepared without error.
+    last_locator: Option<TurnLocator>,
 }
 
 impl SessionAccumulator {
@@ -207,6 +215,7 @@ impl SessionAccumulator {
         let trimmed = submission_source.trim();
         let (top_kind, _) = classify_top_level_source(submission_source);
         self.redefined = defined_names(submission_source);
+        submission_source.clone_into(&mut self.turn_text);
 
         if top_kind == TopLevelKind::Empty {
             let synthetic = self.synthesize_program("");
@@ -274,6 +283,7 @@ impl SessionAccumulator {
                 match self.analyze_synthetic(synthetic_probe) {
                     Err(diagnostic) => probe_error = Some(diagnostic),
                     Ok(analyzed_probe) => {
+                        let probe_locator = self.last_locator.clone();
                         let ty_str = analyzed_probe.root_model().and_then(|m| {
                             m.expressions
                                 .iter()
@@ -343,6 +353,7 @@ impl SessionAccumulator {
                                 kind: SubmissionKind::Expression,
                                 prepared,
                                 result_expression: Some(expr),
+                                locator: probe_locator,
                             });
                         }
                     }
@@ -442,13 +453,17 @@ impl SessionAccumulator {
         let entry_path = PathBuf::from(SESSION_FILE);
         let mut overlays = BTreeMap::new();
         overlays.insert(entry_path.clone(), synthetic_source);
-        crate::prepare::analyze_entry(
+        let analyzed = crate::prepare::analyze_entry(
             &entry_path,
             &mut self.frontend_session,
             &overlays,
             &self.module_roots,
-        )
-        .map_err(crate::prepare::PrepareError::into_diagnostic)
+        );
+        let locator = self.locator_of(&overlays[&entry_path]);
+        let analyzed =
+            analyzed.map_err(|error| located(error.into_diagnostic(), locator.as_ref()))?;
+        self.last_locator = locator;
+        Ok(analyzed)
     }
 
     fn prepare_synthetic(
@@ -468,14 +483,25 @@ impl SessionAccumulator {
             &mut self.frontend_session,
             &overlays,
             &self.module_roots,
-        )
-        .map_err(crate::prepare::PrepareError::into_diagnostic)?;
+        );
+        let locator = self.locator_of(&overlays[&entry_path]);
+        let prepared =
+            prepared.map_err(|error| located(error.into_diagnostic(), locator.as_ref()))?;
+        self.last_locator.clone_from(&locator);
 
         Ok(PreparedSubmission {
             kind,
             prepared,
             result_expression,
+            locator,
         })
+    }
+
+    /// The locator of `synthetic` once the frontend session holds it: the
+    /// source its spans name.
+    fn locator_of(&self, synthetic: &str) -> Option<TurnLocator> {
+        let source = self.frontend_session.source_with_text(synthetic)?;
+        TurnLocator::new(synthetic, &self.turn_text, source)
     }
 
     /// Reconstructs a full Basic Next source file representing the accumulated session.
@@ -700,14 +726,12 @@ fn defined_names(source: &str) -> BTreeSet<String> {
     names
 }
 
-/// `source` with each line indented one level, as a statement of `Start`.
-fn indented(source: &str) -> String {
-    source.lines().fold(String::new(), |mut body, line| {
-        body.push_str("    ");
-        body.push_str(line);
-        body.push('\n');
-        body
-    })
+/// `diagnostic` with its spans in the turn, when `locator` knows the program.
+fn located(mut diagnostic: Diagnostic, locator: Option<&TurnLocator>) -> Diagnostic {
+    if let Some(locator) = locator {
+        locator.locate(&mut diagnostic);
+    }
+    diagnostic
 }
 
 fn extract_decl_name(source: &str) -> Option<String> {

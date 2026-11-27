@@ -564,3 +564,15 @@ fn bnr_history_retains_last_error_and_subsequent_successes() {
         "LET a = 10"
     );
 }
+
+/// A failed turn is reported at its own line and column, shows the turn's
+/// source line, and ends its report with a newline (ide-tooling.md: the same
+/// spans as `bni check`).
+#[test]
+fn a_failed_turn_is_reported_in_the_turn_and_ends_its_line() {
+    let (_, stdout, stderr) = run_piped_session("PRINT 1\nPRINT zz\nPRINT 2\n");
+    assert_eq!(stdout, "1\n2\n");
+    assert!(stderr.contains("<session>:1:7"), "{stderr}");
+    assert!(stderr.contains("1 | PRINT zz"), "{stderr}");
+    assert!(stderr.ends_with('\n'), "{stderr:?}");
+}

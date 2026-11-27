@@ -166,7 +166,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                         print!("{stdout}");
                     }
                     if let Some(diag) = diagnostic {
-                        eprint!("{diag}");
+                        eprintln!("{diag}");
                     }
                     return tool_error();
                 }
@@ -291,7 +291,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                         let source_file = SourceFile::new("<session-classify>", &buffer);
                         let formatted =
                             present_diagnostic(&diagnostic, &source_file, None, options);
-                        eprint!("{formatted}");
+                        eprintln!("{formatted}");
                         rl.history_mut().record_failure(buffer.trim_end());
                         buffer.clear();
                     }
@@ -331,7 +331,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                     print!("{stdout}");
                                 }
                                 if let Some(diag) = diagnostic {
-                                    eprint!("{diag}");
+                                    eprintln!("{diag}");
                                 }
                             }
                         }
@@ -391,7 +391,7 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
             SubmissionCompleteness::Invalid { diagnostic, .. } => {
                 let source_file = SourceFile::new("<session-classify>", &buffer);
                 let formatted = present_diagnostic(&diagnostic, &source_file, None, options);
-                eprint!("{formatted}");
+                eprintln!("{formatted}");
                 buffer.clear();
                 had_error = true;
             }
@@ -427,7 +427,7 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
                             print!("{stdout}");
                         }
                         if let Some(diag) = diagnostic {
-                            eprint!("{diag}");
+                            eprintln!("{diag}");
                         }
                         had_error = true;
                     }

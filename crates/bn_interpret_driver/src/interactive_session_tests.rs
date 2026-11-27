@@ -264,3 +264,49 @@ fn a_turn_reads_input_and_writes_its_output_through() {
     assert!(written.starts_with("name? "), "{written:?}");
     assert!(written.ends_with("hi Ada\n"), "{written:?}");
 }
+
+/// The line and column of a turn's failure, in the turn as typed.
+fn failure_position(outcome: TurnOutcome) -> (usize, usize, usize) {
+    let diagnostic = match outcome {
+        TurnOutcome::CompilationFailure(diagnostic)
+        | TurnOutcome::RuntimeFailure { diagnostic, .. } => diagnostic,
+        other @ TurnOutcome::Success(_) => panic!("the turn must fail: {other:?}"),
+    };
+    let start = diagnostic.span.start;
+    (start.line, start.column, start.offset)
+}
+
+/// A diagnostic names the line and column of the turn the user typed, not
+/// of the program the session builds around it (ide-tooling.md: the same
+/// spans as `bni check`).
+#[test]
+fn a_statement_turn_reports_in_its_own_lines_and_columns() {
+    let mut s = Session::new();
+    assert_eq!(failure_position(s.turn("PRINT zz")), (1, 7, 6));
+    s.ok("LET a AS INTEGER = 1");
+    assert_eq!(
+        failure_position(s.turn("IF a = 1 THEN\n    PRINT qq\nEND IF")),
+        (2, 11, 24)
+    );
+}
+
+#[test]
+fn a_run_time_stop_reports_in_the_turn() {
+    let mut s = Session::new();
+    s.ok("LET z AS INTEGER = 0");
+    let (line, column, _) = failure_position(s.turn("PRINT 1\nPRINT 1 DIV z"));
+    assert_eq!(line, 2);
+    assert!(
+        column >= 7,
+        "column {column} lies in the second line's expression"
+    );
+}
+
+#[test]
+fn a_declaration_and_an_expression_turn_report_in_the_turn() {
+    let mut s = Session::new();
+    let (line, column, _) =
+        failure_position(s.turn("FUNCTION F() AS INTEGER\n    RETURN qq\nEND FUNCTION"));
+    assert_eq!((line, column), (2, 12));
+    assert_eq!(failure_position(s.turn("zz + 1")), (1, 1, 0));
+}

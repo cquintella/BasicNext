@@ -772,6 +772,8 @@ fn scan_classified_tokens(source: &str) -> (Vec<ClassifiedToken>, Option<String>
 
 #[path = "session_accumulator.rs"]
 pub mod session_accumulator;
+#[path = "session_locator.rs"]
+pub mod session_locator;
 pub use session_accumulator::*;
 
 #[cfg(test)]

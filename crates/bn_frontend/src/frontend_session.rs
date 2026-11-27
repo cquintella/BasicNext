@@ -178,6 +178,15 @@ impl FrontendSession {
         self.snapshots.get(&source)
     }
 
+    /// The source whose current text is `text`, if one is held.
+    #[must_use]
+    pub(crate) fn source_with_text(&self, text: &str) -> Option<SourceId> {
+        self.snapshots
+            .values()
+            .find(|snapshot| snapshot.text == text)
+            .map(|snapshot| snapshot.source)
+    }
+
     /// Discards work for the current revision when it matches the request.
     ///
     /// Returns `true` only when the request represented the current fresh

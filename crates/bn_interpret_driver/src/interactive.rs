@@ -127,10 +127,17 @@ impl InteractiveCoordinator {
         let stdout = String::from_utf8_lossy(&tee.copy).into_owned();
 
         match exec_res {
-            Err(diag) => TurnOutcome::RuntimeFailure {
-                stdout,
-                diagnostic: diag,
-            },
+            Err(mut diag) => {
+                // Reported in the turn as typed, not in the program the
+                // session built around it.
+                if let Some(locator) = &prepared_sub.locator {
+                    locator.locate(&mut diag);
+                }
+                TurnOutcome::RuntimeFailure {
+                    stdout,
+                    diagnostic: diag,
+                }
+            }
             Ok(res) => {
                 let new_var_types = turn_bindings(
                     accumulator,
