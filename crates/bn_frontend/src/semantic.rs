@@ -626,7 +626,9 @@ mod destructuring;
 mod float_literal;
 #[path = "semantic/literal_settle.rs"]
 mod literal_settle;
-use float_literal::{check_float_literal, float32_destination};
+use float_literal::{
+    check_float_literal, float_literal_leaf, float32_destination, float32_operand_literal,
+};
 #[path = "semantic/host_defaults.rs"]
 mod host_defaults;
 pub(crate) use analyzer8::{declaration_type, function_type, type_from_atom, type_from_reference};

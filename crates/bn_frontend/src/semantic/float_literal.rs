@@ -91,3 +91,18 @@ pub(crate) fn check_float_literal(
         _ => Ok(()),
     }
 }
+
+/// A floating-point literal beside a `FLOAT32` operand takes `FLOAT32`, so
+/// one past its range is a `TYPE_MISMATCH` (0.6.md, "Floating-point literals
+/// out of range"; BDFL decision, 2026-11-26).
+pub(crate) fn float32_operand_literal(
+    operand: &Expression,
+    operand_type: &Type,
+    other_type: &Type,
+    context: &str,
+) -> Result<(), Diagnostic> {
+    if *operand_type == Type::FloatLiteral && *other_type == Type::Float(FloatType::Float32) {
+        check_float_literal(operand, FloatType::Float32, context)?;
+    }
+    Ok(())
+}

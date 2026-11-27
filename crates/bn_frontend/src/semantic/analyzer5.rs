@@ -336,6 +336,13 @@ impl Analyzer {
                             && let Some(value) = parse_integer(text).and_then(i128::checked_neg)
                         {
                             Ok(Type::IntegerLiteral(value.to_string()))
+                        } else if operand_type == Type::FloatLiteral
+                            && float_literal_leaf(expression).is_some()
+                        {
+                            // A negated float literal is a literal: it takes the
+                            // type of the operand beside it (0.6.md, "Floating-point
+                            // literals out of range").
+                            Ok(Type::FloatLiteral)
                         } else {
                             Ok(default_literal_type(operand_type))
                         }
@@ -384,6 +391,13 @@ impl Analyzer {
                     let (left_type, right_type) =
                         self.settle_undestined_operands(expression, left_type, right_type)?;
                     let result = binary_type(operator, &left_type, &right_type, expression)?;
+                    let context = bn_catalog::fill(
+                        "frontend",
+                        "msg.binary_operator",
+                        &[("operator", &operator)],
+                    );
+                    float32_operand_literal(left, &left_type, &right_type, &context)?;
+                    float32_operand_literal(right, &right_type, &left_type, &context)?;
                     self.literal_takes_float_type(left, &left_type, &right_type);
                     self.literal_takes_float_type(right, &right_type, &left_type);
                     Ok(result)

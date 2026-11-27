@@ -749,6 +749,8 @@ impl Analyzer {
                     }
                     _ => numeric_result(&left_type, &right_type).map(default_literal_type),
                 };
+                float32_operand_literal(left, &left_type, &right_type, name)?;
+                float32_operand_literal(right, &right_type, &left_type, name)?;
                 let Some(promoted) = promoted else {
                     return Err(type_mismatch(
                         display(&left_type),

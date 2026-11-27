@@ -47,6 +47,11 @@ stop without naming one, stops the program at the call with
 reported: the defect is in the library, not in the program
 (BDFL decision, 2026-11-19).
 
+The same holds for a member a library implements in BN (a `body` member of
+its module): a run-time stop inside that body is reported at the program's
+call to the member, with the stop's own diagnostic, not at a line of the
+library's module file (BDFL decision, 2026-11-26).
+
 ## No default value
 
 Decided (BDFL decision, 2026-10-05). Because a program cannot

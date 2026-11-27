@@ -44,6 +44,8 @@ mod conformance;
 mod destructuring;
 #[path = "programs/exec_signal_child.rs"]
 mod exec_signal_child;
+#[path = "programs/float32_literals.rs"]
+mod float32_literals;
 #[path = "programs/fs_directories_policy.rs"]
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
