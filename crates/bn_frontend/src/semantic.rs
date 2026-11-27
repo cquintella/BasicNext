@@ -9,8 +9,8 @@ use bn_types::class_model::ClassModel;
 
 use crate::{
     ast::{
-        Block, DeclarationKind, DestructuringBinding, Expression, ExpressionKind, ForHeader,
-        FunctionSignature, Item, Literal, Program, Statement, TypeReference,
+        Block, DeclarationKind, DestructuringBinding, ExprId, Expression, ExpressionKind,
+        ForHeader, FunctionSignature, Item, Literal, Program, Statement, TypeReference,
     },
     diagnostic::{DiagId, Diagnostic, DiagnosticValue, Label, LabelStyle},
     module_graph::{ModuleGraph, ModuleId},
@@ -76,10 +76,16 @@ impl SymbolId {
 
 impl SemanticModel {
     #[must_use]
-    pub fn expression(&self, span: Span) -> Option<&ResolvedExpression> {
+    pub fn expression(&self, id: ExprId) -> Option<&ResolvedExpression> {
         self.expression_index
-            .get(&span)
+            .get(&id)
             .and_then(|&index| self.expressions.get(index))
+    }
+
+    /// The resolved type of the function return type reference at `span`.
+    #[must_use]
+    pub(crate) fn return_type(&self, span: Span) -> Option<&Type> {
+        self.return_types.get(&span)
     }
 
     #[must_use]
@@ -103,9 +109,12 @@ pub struct ResolvedSymbol {
 pub struct SemanticModel {
     pub symbols: Vec<ResolvedSymbol>,
     pub expressions: Vec<ResolvedExpression>,
-    /// The position of each entry of `expressions`, by span: a lookup per
+    /// The position of each entry of `expressions`, by node id: a lookup per
     /// node stays O(1) on a long expression.
-    expression_index: HashMap<Span, usize>,
+    expression_index: HashMap<ExprId, usize>,
+    /// The resolved type of each function return type reference, by its span
+    /// (a type reference is source text, never desugared).
+    return_types: HashMap<Span, Type>,
     pub layouts: HashMap<String, u64>,
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
@@ -198,6 +207,7 @@ impl SemanticModel {
 
 #[derive(Debug)]
 pub struct ResolvedExpression {
+    pub id: ExprId,
     pub span: Span,
     pub type_name: String,
     pub ty: Type,
@@ -384,8 +394,10 @@ struct Analyzer {
     next_type: u32,
     symbols: Vec<ResolvedSymbol>,
     expressions: Vec<ResolvedExpression>,
-    /// The position of each entry of `expressions`, by span.
-    expression_index: HashMap<Span, usize>,
+    /// The position of each entry of `expressions`, by node id.
+    expression_index: HashMap<ExprId, usize>,
+    /// Resolved function return types, by the span of their type reference.
+    return_types: HashMap<Span, Type>,
     layouts: HashMap<String, u64>,
     executable_module: bool,
     allow_variable_vectors: bool,

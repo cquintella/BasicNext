@@ -671,6 +671,7 @@
     "bn_rt::lib/bn_rt::error_abi::tests::error_records_participate_in_refcounted_retain_and_release_without_leaking",
     "bn_rt::lib/bn_rt::string::tests::release_of_a_forged_foreign_string_traps_in_debug_builds",
     "bn::test/programs::web_peer_address_binding::library_host_net_result_binds_to_the_program_host_net_type_on_both_backends",
+    "bn_frontend::test/lowering::compound_assignment_read_and_target_are_distinct_model_entries",
     "bn_rt::lib/bn_rt::policy::tests::concurrent_filesystem_root_installs_lose_no_update",
     "bn_rt::lib/bn_rt::string::tests::uniquely_owned_concat_appends_in_place_and_preserves_shared_snapshots"
   ],

@@ -4,7 +4,9 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use crate::{
-    ast::{DeclarationKind, Expression, ExpressionKind, Item, Literal, Program, TypeReference},
+    ast::{
+        DeclarationKind, ExprId, Expression, ExpressionKind, Item, Literal, Program, TypeReference,
+    },
     diagnostic::Diagnostic,
     source::Span,
     token::{Symbol, Token, TokenKind},
@@ -147,6 +149,7 @@ fn negative_literal(initializer: Expression) -> Expression {
         _ => return initializer,
     };
     Expression {
+        id: ExprId::fresh(),
         kind: ExpressionKind::Literal(literal),
         span: initializer.span,
     }
@@ -177,6 +180,7 @@ fn float_literal_initializer(type_ref: &TypeReference, initializer: Expression) 
         return initializer;
     };
     Expression {
+        id: ExprId::fresh(),
         kind: ExpressionKind::Literal(Literal::Float(float_text)),
         span: initializer.span,
     }

@@ -88,7 +88,7 @@ impl Builder<'_> {
                 // HOST types are tested under the canonical name semantic
                 // analysis resolved (`HOST.Net.Address` for `N.Address`,
                 // `FS.File` for `Disk.File`).
-                match self.model.expression(expression.span) {
+                match self.model.expression(expression.id) {
                     Some(resolved)
                         if resolved.type_name.starts_with("HOST.")
                             || resolved.type_name == "FS.File" =>
@@ -358,7 +358,7 @@ impl Builder<'_> {
                     .map_or(*variable_span, |type_ref| type_ref.span);
                 let symbol = self.symbol(binding_span)?;
                 let vector = self.expression(iterable)?;
-                let vector_ty = type_at(self.model, iterable.span)?;
+                let vector_ty = expression_type(self.model, iterable)?;
                 let element_type = type_at(self.model, binding_span)?;
                 let exit = self.block();
                 let each = Each {

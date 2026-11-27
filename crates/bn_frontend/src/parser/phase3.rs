@@ -55,6 +55,7 @@ impl<'a> Parser<'a> {
                 target,
                 operator.into(),
                 Expression {
+                    id: ExprId::fresh(),
                     kind: ExpressionKind::Literal(crate::ast::Literal::Integer("1".into())),
                     span: operator_token.span,
                 },

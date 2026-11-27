@@ -20,7 +20,7 @@ impl Builder<'_> {
         source: &Expression,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        let source_type = type_at(self.model, source.span)?;
+        let source_type = expression_type(self.model, source)?;
         let mut value = self.expression(source)?;
         if self.is_arc(&source_type) {
             value = self.owned_value(value, span);

@@ -1,12 +1,29 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
+/// The type semantic analysis recorded for `expression`, by its node id.
+pub(crate) fn expression_type(
+    model: &SemanticModel,
+    expression: &Expression,
+) -> Result<Type, Diagnostic> {
+    model
+        .expression(expression.id)
+        .map(|resolved| resolved.ty.clone())
+        .ok_or_else(|| missing_type(expression.span))
+}
+
+/// The type of the declaration at `span`: a binding's symbol, or a
+/// function's resolved return type reference.
 pub(crate) fn type_at(model: &SemanticModel, span: Span) -> Result<Type, Diagnostic> {
     model
-        .expression(span)
-        .map(|expression| expression.ty.clone())
+        .return_type(span)
+        .cloned()
         .or_else(|| model.symbol_at(span).map(|symbol| symbol.ty.clone()))
-        .ok_or_else(|| ir_error("type information is missing for IR lowering", span))
+        .ok_or_else(|| missing_type(span))
+}
+
+fn missing_type(span: Span) -> Diagnostic {
+    ir_error("type information is missing for IR lowering", span)
 }
 
 pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constant, Diagnostic> {
@@ -437,11 +454,11 @@ pub(crate) fn is_numeric_type_name(name: &str) -> bool {
 
 pub(crate) fn destructor_name(
     model: &SemanticModel,
-    span: Span,
+    value: &Expression,
     methods: &HashSet<String>,
     prefix: &str,
 ) -> Option<String> {
-    let ty = type_at(model, span).ok()?;
+    let ty = expression_type(model, value).ok()?;
     let name = match ty {
         Type::Named(name) => format!("{prefix}{name}.DESTRUCTOR"),
         Type::ImportedNamed { module, name } => format!("#{}.{name}.DESTRUCTOR", module.0),

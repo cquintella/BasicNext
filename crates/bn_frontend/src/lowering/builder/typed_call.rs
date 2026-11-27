@@ -24,7 +24,7 @@ impl Builder<'_> {
         for argument in arguments {
             let value = self.expression(argument)?;
             let value = match &typed.operand {
-                Some(operand) if type_at(self.model, argument.span)? != *operand => {
+                Some(operand) if expression_type(self.model, argument)? != *operand => {
                     let destination = self.value();
                     self.emit(Instruction::Cast {
                         destination,

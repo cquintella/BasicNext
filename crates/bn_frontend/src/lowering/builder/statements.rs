@@ -85,7 +85,7 @@ impl Builder<'_> {
                 } else {
                     // The place first, then the value (0.6.md, "Evaluation
                     // order"); the write uses that one place.
-                    let target_type = type_at(self.model, target.span)?;
+                    let target_type = expression_type(self.model, target)?;
                     let place = self.resolve_place(target)?;
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
@@ -111,7 +111,7 @@ impl Builder<'_> {
                     .as_ref()
                     .map(|prompt| self.expression(prompt))
                     .transpose()?;
-                let ty = type_at(self.model, target.span)?;
+                let ty = expression_type(self.model, target)?;
                 let destination = self.value();
                 self.emit(Instruction::Input {
                     destination,
@@ -221,10 +221,10 @@ impl Builder<'_> {
             operator: operator.clone(),
             left: current,
             right: operand,
-            ty: type_at(self.model, value.span)?,
+            ty: expression_type(self.model, value)?,
             span,
         });
-        let target_type = type_at(self.model, target.span)?;
+        let target_type = expression_type(self.model, target)?;
         self.assign_place(place, result, &target_type, span)
     }
 
@@ -235,7 +235,7 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(), Diagnostic> {
         let place = self.resolve_place(target)?;
-        let target_type = type_at(self.model, target.span)?;
+        let target_type = expression_type(self.model, target)?;
         self.assign_place(place, value, &target_type, span)
     }
 
@@ -379,7 +379,7 @@ impl Builder<'_> {
         if !indices.is_empty() {
             return Err(ir_error("RELEASE target is not a binding", span));
         }
-        let ty = type_at(self.model, value.span)?;
+        let ty = expression_type(self.model, value)?;
         // The diagnostics of a released binding point at its name.
         self.emit(Instruction::EndBinding {
             symbol,
@@ -396,7 +396,7 @@ impl Builder<'_> {
         if !owner && borrowed {
             return Ok(());
         }
-        let destructor = destructor_name(self.model, value.span, &self.methods, &self.prefix);
+        let destructor = destructor_name(self.model, value, &self.methods, &self.prefix);
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,

@@ -90,7 +90,7 @@ impl Builder<'_> {
             return false;
         };
         self.model
-            .expression(target.span)
+            .expression(target.id)
             .and_then(|resolved| resolved.member_target.as_ref())
             .and_then(|member| member.owner.as_deref())
             .is_some_and(|owner| {

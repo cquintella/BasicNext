@@ -28,7 +28,7 @@ impl Analyzer {
         expression: &Expression,
         context: &str,
     ) -> Result<Type, Diagnostic> {
-        let Some(ty) = self.recorded_type(expression.span) else {
+        let Some(ty) = self.recorded_type(expression.id) else {
             return Ok(Type::Unknown);
         };
         if !matches!(ty, Type::IntegerLiteral(_)) {
@@ -51,7 +51,7 @@ impl Analyzer {
         context: &str,
     ) -> Result<(), Diagnostic> {
         if !matches!(
-            self.recorded_type(expression.span),
+            self.recorded_type(expression.id),
             Some(Type::IntegerLiteral(_))
         ) {
             return Ok(());
@@ -75,7 +75,12 @@ impl Analyzer {
             }
             _ => return Ok(()),
         }
-        self.record_expression(expression.span, &Type::Integer(UNDESTINED_INTEGER), None);
+        self.record_expression(
+            expression.id,
+            expression.span,
+            &Type::Integer(UNDESTINED_INTEGER),
+            None,
+        );
         Ok(())
     }
 
@@ -130,8 +135,8 @@ impl Analyzer {
         Ok((left_type, right_type))
     }
 
-    pub(crate) fn recorded_type(&self, span: Span) -> Option<Type> {
-        self.resolved(span).map(|expression| expression.ty.clone())
+    pub(crate) fn recorded_type(&self, id: ExprId) -> Option<Type> {
+        self.resolved(id).map(|expression| expression.ty.clone())
     }
 }
 

@@ -3,7 +3,31 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::source::Span;
+
+/// The identity of one expression node: the key semantic analysis records
+/// its type under and lowering reads it back with. A span is not an
+/// identity: a desugared node (the read of a compound assignment) shares its
+/// source text with another node. Ids come from one process-wide counter, so
+/// the nodes of separate parses analysed together (imported modules, session
+/// turns, cached ASTs) never share one; a `u64` never wraps in practice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ExprId(u64);
+
+impl ExprId {
+    /// The id of a node moved out of the tree while it is dropped; it is
+    /// never analysed or looked up.
+    const DETACHED: Self = Self(0);
+
+    /// A new id, distinct from every id handed out before in this process.
+    #[must_use]
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 #[derive(Debug)]
 pub struct Program {
@@ -237,6 +261,19 @@ pub enum DeclarationKind {
 pub struct Expression {
     pub kind: ExpressionKind,
     pub span: Span,
+    pub id: ExprId,
+}
+
+impl Expression {
+    /// A new node with a fresh [`ExprId`].
+    #[must_use]
+    pub fn new(kind: ExpressionKind, span: Span) -> Self {
+        Self {
+            kind,
+            span,
+            id: ExprId::fresh(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -339,9 +376,8 @@ impl Statement {
     /// assignment"), so analysis applies the one rule of `=`. The statement
     /// keeps the compound `operator` because lowering still evaluates the
     /// place once and first. The left operand of the binary reads the place;
-    /// its span is the empty span just after the target, so the type the
-    /// analyzer gives that read (possibly narrowed) never overwrites the
-    /// target's.
+    /// it is its own node (its own [`ExprId`]), so the type the analyzer gives
+    /// that read (possibly narrowed) never overwrites the target's.
     #[must_use]
     pub fn assignment(target: Expression, operator: String, value: Expression, span: Span) -> Self {
         let Some(binary_operator) = compound_binary_operator(&operator) else {
@@ -352,14 +388,9 @@ impl Statement {
                 span,
             };
         };
-        let read = Expression {
-            span: Span {
-                start: target.span.end,
-                end: target.span.end,
-            },
-            kind: target.kind.clone(),
-        };
+        let read = Expression::new(target.kind.clone(), target.span);
         let binary = Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: target.span.start,
                 end: value.span.end,
@@ -451,6 +482,7 @@ fn take_operand(slot: &mut Expression) -> Expression {
         Expression {
             kind: ExpressionKind::Super,
             span,
+            id: ExprId::DETACHED,
         },
     )
 }

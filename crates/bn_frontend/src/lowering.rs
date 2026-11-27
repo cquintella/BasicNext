@@ -563,12 +563,12 @@ use program_lowering::{
 mod helpers;
 use helpers::{
     capability_constant, class_ir_name, clock_import_span, console_import_span, destructor_name,
-    display_type, env_import_span, exec_import_span, filesystem_import_span, folded_constant,
-    host_capability_constant, ir_error, is_host_or_builtin_owner, is_limits_constant_owner,
-    is_namespace_type, is_numeric_type_name, is_user_class_name, math_constant, module_constant,
-    named_or_void, namespace_function, network_import_span, pointer_test_with_identity,
-    random_import_span, static_class_name, type_at, type_test_name, typed_literal_constant,
-    user_class_name,
+    display_type, env_import_span, exec_import_span, expression_type, filesystem_import_span,
+    folded_constant, host_capability_constant, ir_error, is_host_or_builtin_owner,
+    is_limits_constant_owner, is_namespace_type, is_numeric_type_name, is_user_class_name,
+    math_constant, module_constant, named_or_void, namespace_function, network_import_span,
+    pointer_test_with_identity, random_import_span, static_class_name, type_at, type_test_name,
+    typed_literal_constant, user_class_name,
 };
 
 fn default_span() -> Span {

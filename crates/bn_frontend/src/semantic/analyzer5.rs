@@ -529,11 +529,11 @@ impl Analyzer {
             ExpressionKind::Name { name } => self.lookup(name, locals).map(|symbol| symbol.id),
             _ => None,
         };
-        self.record_expression(expression.span, &ty, symbol_id);
+        self.record_expression(expression.id, expression.span, &ty, symbol_id);
         if let ExpressionKind::Member { object, name } = &expression.kind {
             if matches!(object.kind, ExpressionKind::Super)
                 && let Ok(base) = self.direct_base(expression.span)
-                && let Some(resolved) = self.resolved_mut(expression.span)
+                && let Some(resolved) = self.resolved_mut(expression.id)
             {
                 resolved.member_target = Some(MemberTarget {
                     module: None,
@@ -541,9 +541,7 @@ impl Analyzer {
                     name: name.clone(),
                 });
             }
-            let object_type = self
-                .resolved(object.span)
-                .map(|resolved| resolved.ty.clone());
+            let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
                 let resolved_owner = target
                     .owner
@@ -552,21 +550,21 @@ impl Analyzer {
                 if let Some(owner) = resolved_owner {
                     target.owner = Some(owner);
                 }
-                if let Some(resolved) = self.resolved_mut(expression.span) {
+                if let Some(resolved) = self.resolved_mut(expression.id) {
                     resolved.member_target = Some(target);
                 }
             }
         }
         if matches!(expression.kind, ExpressionKind::New { .. })
             && let Some(target) = constructor_target(&ty)
-            && let Some(resolved) = self.resolved_mut(expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.id)
         {
             resolved.member_target = Some(target);
         }
         if let ExpressionKind::Call { callee, .. } = &expression.kind
             && matches!(callee.kind, ExpressionKind::Super)
             && let Ok(base) = self.direct_base(expression.span)
-            && let Some(resolved) = self.resolved_mut(expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.id)
         {
             resolved.member_target = Some(MemberTarget {
                 module: None,

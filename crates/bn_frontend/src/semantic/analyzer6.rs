@@ -2,18 +2,25 @@
 use super::*;
 
 impl Analyzer {
-    pub(crate) fn record_expression(&mut self, span: Span, ty: &Type, symbol_id: Option<SymbolId>) {
+    pub(crate) fn record_expression(
+        &mut self,
+        id: ExprId,
+        span: Span,
+        ty: &Type,
+        symbol_id: Option<SymbolId>,
+    ) {
         let resolved = ResolvedExpression {
+            id,
             span,
             type_name: display(ty),
             ty: ty.clone(),
             symbol_id,
             member_target: None,
         };
-        if let Some(existing) = self.resolved_mut(span) {
+        if let Some(existing) = self.resolved_mut(id) {
             *existing = resolved;
         } else {
-            self.expression_index.insert(span, self.expressions.len());
+            self.expression_index.insert(id, self.expressions.len());
             self.expressions.push(resolved);
         }
     }
@@ -28,7 +35,8 @@ impl Analyzer {
         if let (Some(signature), Some(ty)) = (signature, ty)
             && !signature.return_type.alternatives.is_empty()
         {
-            self.record_expression(signature.return_type.span, ty, None);
+            self.return_types
+                .insert(signature.return_type.span, ty.clone());
         }
     }
 
@@ -197,7 +205,7 @@ impl Analyzer {
         // Lowering reads the resolved test type, so an alias-qualified HOST
         // type (`Net.Address`, `N.Address`) reaches the IR under its canonical
         // name (`HOST.Net.Address`), the name runtime values carry.
-        self.record_expression(test.span, &test_type, None);
+        self.record_expression(test.id, test.span, &test_type, None);
         if is_float(&test_type)
             && matches!(&test.kind, ExpressionKind::Literal(Literal::Special(_)))
             && is_float(subject)
@@ -328,7 +336,7 @@ impl Analyzer {
             return;
         };
         if crate::types::literals::integer_literal_as_float(value, kind).is_some() {
-            self.record_expression(operand.span, &Type::Float(kind), None);
+            self.record_expression(operand.id, operand.span, &Type::Float(kind), None);
         }
     }
 
@@ -553,7 +561,7 @@ impl Analyzer {
         }
         let callee_type = self.expression(callee, locals)?;
         if let ExpressionKind::Member { object, name } = &callee.kind
-            && let Some(Type::Module(module)) = self.recorded_type(object.span)
+            && let Some(Type::Module(module)) = self.recorded_type(object.id)
             && let Some(result) = self.typed_call(module, name, arguments, locals, callee.span)?
         {
             return Ok(result);
@@ -561,7 +569,7 @@ impl Analyzer {
 
         let dispatch_receiver = |class: &str| match &callee.kind {
             ExpressionKind::Member { object, .. } => {
-                self.resolved(object.span).is_some_and(|expression| {
+                self.resolved(object.id).is_some_and(|expression| {
                     is_dispatch_class(&expression.ty, &self.standard_modules, class)
                 })
             }
@@ -571,7 +579,7 @@ impl Analyzer {
         let on_ticket = dispatch_receiver("Ticket");
         let on_filesystem = match &callee.kind {
             ExpressionKind::Member { object, .. } => self
-                .resolved(object.span)
+                .resolved(object.id)
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
@@ -670,17 +678,17 @@ impl Analyzer {
 }
 
 impl Analyzer {
-    /// The expression resolved at `span`, found through the span index.
-    pub(crate) fn resolved(&self, span: Span) -> Option<&ResolvedExpression> {
+    /// The expression resolved for node `id`.
+    pub(crate) fn resolved(&self, id: ExprId) -> Option<&ResolvedExpression> {
         self.expression_index
-            .get(&span)
+            .get(&id)
             .and_then(|&index| self.expressions.get(index))
     }
 
-    /// The expression resolved at `span`, to update in place.
-    pub(crate) fn resolved_mut(&mut self, span: Span) -> Option<&mut ResolvedExpression> {
+    /// The expression resolved for node `id`, to update in place.
+    pub(crate) fn resolved_mut(&mut self, id: ExprId) -> Option<&mut ResolvedExpression> {
         self.expression_index
-            .get(&span)
+            .get(&id)
             .and_then(|&index| self.expressions.get_mut(index))
     }
 }

@@ -69,6 +69,7 @@ impl<'a> ExpressionParser<'a> {
                 end: right.span.end,
             };
             left = Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Binary {
                     operator,
                     left: Box::new(left),
@@ -118,6 +119,7 @@ impl<'a> ExpressionParser<'a> {
             }
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::Increment {
                 target: Box::new(target),
                 delta,
@@ -149,6 +151,7 @@ impl<'a> ExpressionParser<'a> {
             self.expect_symbol(Symbol::LeftParen)?;
             let end = self.expect_symbol(Symbol::RightParen)?.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Input { prompt: None },
                 span: Span { start, end },
             });
@@ -168,6 +171,7 @@ impl<'a> ExpressionParser<'a> {
             };
             require_host_capability_name(name).map_err(|message| self.error(message))?;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::HostCapability { name: name.clone() },
                 span: Span {
                     start,
@@ -215,6 +219,7 @@ impl<'a> ExpressionParser<'a> {
                 arguments.push(self.expression(0)?);
                 let end = self.expect_symbol(Symbol::RightBracket)?.end;
                 return Ok(Expression {
+                    id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
@@ -238,6 +243,7 @@ impl<'a> ExpressionParser<'a> {
                 }
                 let end = self.expect_symbol(Symbol::RightParen)?.end;
                 return Ok(Expression {
+                    id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
@@ -249,6 +255,7 @@ impl<'a> ExpressionParser<'a> {
                 return Err(self.error("CLASS construction requires parentheses"));
             }
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::New {
                     type_name,
                     arguments,
@@ -273,6 +280,7 @@ impl<'a> ExpressionParser<'a> {
             }
             let end = self.expect_symbol(Symbol::RightBracket)?.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Vector { values },
                 span: Span { start, end },
             });
@@ -282,6 +290,7 @@ impl<'a> ExpressionParser<'a> {
             let operand = self.expression(POWER_PRECEDENCE)?;
             let end = operand.span.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Unary {
                     operator: text(token),
                     operand: Box::new(operand),
@@ -316,6 +325,7 @@ impl<'a> ExpressionParser<'a> {
         {
             let token = self.take();
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: expression_atom(token),
                 span: token.span,
             });
@@ -346,6 +356,7 @@ impl<'a> ExpressionParser<'a> {
                 )));
             }
             return Ok(Expression {
+                id: ExprId::fresh(),
                 span: Span { start, end },
                 kind: ExpressionKind::AsyncCoreSubmit {
                     target: callee,
@@ -361,6 +372,7 @@ impl<'a> ExpressionParser<'a> {
         };
         self.expect_symbol(Symbol::LeftParen)?;
         let mut arguments = vec![Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::Name { name: target_name },
             span: target.span,
         }];
@@ -375,6 +387,7 @@ impl<'a> ExpressionParser<'a> {
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         let member = Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: queue.span.start,
                 end: target.span.end,
@@ -385,6 +398,7 @@ impl<'a> ExpressionParser<'a> {
             },
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span { start, end },
             kind: ExpressionKind::Call {
                 callee: Box::new(member),
@@ -400,18 +414,15 @@ impl<'a> ExpressionParser<'a> {
         let timeout = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         let member = Expression {
-            // Keep a distinct span from the receiver: the IR model indexes
-            // resolved expression types by span.
-            span: Span {
-                start: ticket.span.start,
-                end: timeout.span.start,
-            },
+            id: ExprId::fresh(),
+            span: ticket.span,
             kind: ExpressionKind::Member {
                 object: Box::new(ticket),
                 name: "Wait".into(),
             },
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span { start, end },
             kind: ExpressionKind::Call {
                 callee: Box::new(member),
@@ -433,6 +444,7 @@ impl<'a> ExpressionParser<'a> {
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: callee.span.start,
                 end,
@@ -448,6 +460,7 @@ impl<'a> ExpressionParser<'a> {
         let token = self.identifier_token()?;
         let end = token.span.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: object.span.start,
                 end,
@@ -466,6 +479,7 @@ impl<'a> ExpressionParser<'a> {
         let index = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightBracket)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: object.span.start,
                 end,
@@ -485,6 +499,7 @@ impl<'a> ExpressionParser<'a> {
         let type_token = self.take();
         let end = type_token.span.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: value.span.start,
                 end,
@@ -586,6 +601,7 @@ impl<'a> ExpressionParser<'a> {
             span,
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::TypeTest {
                 type_ref: crate::ast::TypeReference {
                     alternatives: vec![atom],
@@ -626,6 +642,7 @@ impl<'a> ExpressionParser<'a> {
         let operand = Box::new(self.expression(0)?);
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: wrap(operand),
             span: Span { start, end },
         })

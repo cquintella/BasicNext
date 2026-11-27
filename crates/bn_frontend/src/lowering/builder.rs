@@ -40,7 +40,7 @@ impl<'a> Builder<'a> {
     fn resolved_member_owner(&self, expression: &Expression) -> String {
         let target = self
             .model
-            .expression(expression.span)
+            .expression(expression.id)
             .and_then(|resolved| resolved.member_target.as_ref());
         let owner = target
             .and_then(|target| {
@@ -229,7 +229,7 @@ impl<'a> Builder<'a> {
     ) -> Result<SymbolId, Diagnostic> {
         let sym_id = self
             .model
-            .expression(expression.span)
+            .expression(expression.id)
             .and_then(|expression| expression.symbol_id)
             .ok_or_else(|| ir_error("expression has no resolved SymbolId", expression.span))?;
         let symbol_id = super::ir_symbol_id(sym_id);
@@ -269,11 +269,11 @@ impl<'a> Builder<'a> {
                 }
                 path.reverse();
                 if let ExpressionKind::Name { .. } = &base.kind {
-                    let object_type = type_at(self.model, base.span)?;
+                    let object_type = expression_type(self.model, base)?;
                     if is_namespace_type(&object_type) {
                         let class = self
                             .model
-                            .expression(current.span)
+                            .expression(current.id)
                             .and_then(|resolved| resolved.member_target.as_ref())
                             .and_then(|target| target.owner.clone())
                             .map_or_else(
@@ -324,11 +324,11 @@ impl<'a> Builder<'a> {
                         indices,
                     });
                 }
-                let object_type = type_at(self.model, object.span)?;
+                let object_type = expression_type(self.model, object)?;
                 if is_namespace_type(&object_type) {
                     let class = self
                         .model
-                        .expression(current.span)
+                        .expression(current.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .map_or_else(
@@ -390,7 +390,7 @@ impl<'a> Builder<'a> {
             if matches!(object.kind, ExpressionKind::Super) {
                 let owner = self
                     .model
-                    .expression(callee.span)
+                    .expression(callee.id)
                     .and_then(|resolved| resolved.member_target.as_ref())
                     .and_then(|target| target.owner.clone())
                     .ok_or_else(|| {
@@ -413,13 +413,13 @@ impl<'a> Builder<'a> {
                     values,
                 ));
             }
-            let object_type = type_at(self.model, object.span)?;
-            let member_type = type_at(self.model, callee.span)?;
+            let object_type = expression_type(self.model, object)?;
+            let member_type = expression_type(self.model, callee)?;
             if matches!(member_type, Type::Function { .. }) && !is_namespace_type(&object_type) {
                 let receiver = self.expression(object)?;
                 let owner = self
                     .model
-                    .expression(callee.span)
+                    .expression(callee.id)
                     .and_then(|resolved| resolved.member_target.as_ref())
                     .and_then(|target| target.owner.clone())
                     .unwrap_or_else(|| display_type(&object_type));
