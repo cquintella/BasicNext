@@ -13,7 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[test]
+#[allow(unsafe_code, reason = "a signal disposition is set before the test")]
 fn an_interrupt_sets_the_flag_and_the_process_goes_on() {
+    // A terminal session starts with the default disposition; a test run as
+    // a background job inherits SIGINT ignored, which the session keeps
+    // ignored on purpose (unit test `an_ignored_interrupt_stays_ignored`).
+    // SAFETY: setting a disposition touches no memory of ours.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
     let flag = Arc::new(AtomicBool::new(false));
     bn_os_process::cancel_on_interrupt(Arc::clone(&flag));
     let status = std::process::Command::new("kill")
