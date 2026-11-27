@@ -393,6 +393,7 @@ bn_rt_str_concat
 bn_rt_str_concat_owned
 bn_rt_str_eq
 bn_rt_str_len
+bn_rt_library_call_site
 bn_rt_log_client_access
 bn_rt_log_logger_access
 bn_rt_log_logger_close
