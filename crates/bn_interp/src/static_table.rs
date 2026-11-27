@@ -3,44 +3,54 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The values of the `STATIC` fields of a program, by class and field. A
-//! read or a write of a field that has a value builds no key: the table has
-//! one map per class, looked up by the borrowed names.
+//! The values of the `STATIC` fields of a program. Each field that ever held
+//! a value owns one slot; the names only resolve to that slot, one map per
+//! class looked up by the borrowed names, so an access builds no key and no
+//! value is stored by name.
 
 use std::collections::HashMap;
 
 use bn_value::Value;
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct StaticTable(HashMap<String, HashMap<String, Value>>);
+pub(crate) struct StaticTable {
+    /// Class name, then field name, to the field's index in `values`.
+    slots: HashMap<String, HashMap<String, usize>>,
+    /// One entry per field that ever held a value; `None` once taken out.
+    values: Vec<Option<Value>>,
+}
 
 impl StaticTable {
+    fn slot(&self, class: &str, field: &str) -> Option<usize> {
+        self.slots.get(class)?.get(field).copied()
+    }
+
     pub(crate) fn get(&self, class: &str, field: &str) -> Option<&Value> {
-        self.0.get(class)?.get(field)
+        self.values.get(self.slot(class, field)?)?.as_ref()
     }
 
     /// Stores `value`; returns the value it replaces. Allocates the names only
     /// for a field that never had a value.
     pub(crate) fn insert(&mut self, class: &str, field: &str, value: Value) -> Option<Value> {
-        if let Some(slot) = self
-            .0
-            .get_mut(class)
-            .and_then(|fields| fields.get_mut(field))
-        {
-            return Some(std::mem::replace(slot, value));
+        if let Some(index) = self.slot(class, field) {
+            return self.values.get_mut(index)?.replace(value);
         }
-        self.0
+        let index = self.values.len();
+        self.values.push(Some(value));
+        self.slots
             .entry(class.to_owned())
             .or_default()
-            .insert(field.to_owned(), value)
+            .insert(field.to_owned(), index);
+        None
     }
 
     /// Takes the value out, leaving the field without one.
     pub(crate) fn remove(&mut self, class: &str, field: &str) -> Option<Value> {
-        self.0.get_mut(class)?.remove(field)
+        let index = self.slot(class, field)?;
+        self.values.get_mut(index)?.take()
     }
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
-        self.0.values().flat_map(HashMap::values)
+        self.values.iter().flatten()
     }
 }
