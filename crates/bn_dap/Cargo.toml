@@ -11,7 +11,9 @@ publish = false
 workspace = true
 
 [dependencies]
+bn_catalog = { path = "../bn_catalog" }
 bn_frontend = { path = "../bn_frontend" }
+bn_limits = { path = "../bn_limits" }
 bn_interp = { path = "../bn_interp" }
 bn_interpret_driver = { path = "../bn_interpret_driver" }
 bn_runtime_instrumentation = { path = "../bn_runtime_instrumentation" }

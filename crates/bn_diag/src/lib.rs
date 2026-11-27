@@ -57,6 +57,7 @@ mod schema {
     pub(super) const PARSE: &[ArgumentSpec] = &[text("expected"), text("context")];
     pub(super) const PARSE_RULE: &[ArgumentSpec] = &[text("rule")];
     pub(super) const LIMIT: &[ArgumentSpec] = &[text("limit")];
+    pub(super) const PATH_LIMIT: &[ArgumentSpec] = &[text("path"), text("limit")];
     pub(super) const NAME_CONTEXT: &[ArgumentSpec] = &[text("name"), text("context")];
     pub(super) const OPERATION: &[ArgumentSpec] = &[text("operation")];
     pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] =
@@ -112,6 +113,7 @@ diagnostic_registry! {
     PARSE { code: "E0100", fluent: "parse-error", severity: Error, schema: PARSE },
     PARSE_RULE { code: "E0101", fluent: "parse-rule", severity: Error, schema: PARSE_RULE },
     NESTING_TOO_DEEP { code: "NESTING_TOO_DEEP", fluent: "nesting-too-deep", severity: Error, schema: LIMIT },
+    SOURCE_TOO_LARGE { code: "SOURCE_TOO_LARGE", fluent: "source-too-large", severity: Error, schema: PATH_LIMIT },
     TYPE_MISMATCH { code: "TYPE_MISMATCH", fluent: "type-mismatch", severity: Error, schema: TYPE_MISMATCH },
     NUMERIC_OVERFLOW { code: "NUMERIC_OVERFLOW", fluent: "numeric-overflow", severity: Error, schema: OPERATION },
     INVALID_IR { code: "INVALID_IR", fluent: "invalid-ir", severity: Error, schema: DETAIL },

@@ -29,6 +29,12 @@ use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
+/// Bytes of one transport header line, its `\r\n` included (DEC-71).
+const MAX_HEADER_LINE_BYTES: usize = 1024;
+
+/// Bytes of a launch program or a breakpoint source the adapter reads.
+const MAX_SOURCE_BYTES: usize = bn_limits::source::SOURCE_BYTES;
+
 #[derive(Clone, Debug)]
 struct DebugFrame {
     function: String,
@@ -48,6 +54,8 @@ struct SessionState {
     stop_on_entry: bool,
     frame: Option<DebugFrame>,
     events: Vec<Value>,
+    /// Set when the session ends: the event thread drains the queue and stops.
+    events_closed: bool,
 }
 
 pub use bn_runtime_instrumentation::StepMode;
@@ -84,12 +92,20 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     let event_output = Arc::clone(&output);
     let event_session = Arc::clone(&session);
     let event_sequence = Arc::clone(&sequence);
-    thread::spawn(move || {
+    let pump = thread::spawn(move || {
         loop {
-            thread::sleep(std::time::Duration::from_millis(5));
             let events = {
-                let (lock, _) = &*event_session;
+                let (lock, condvar) = &*event_session;
                 let Ok(mut state) = lock.lock() else { break };
+                while state.events.is_empty() && !state.events_closed {
+                    state = match condvar.wait(state) {
+                        Ok(state) => state,
+                        Err(_) => return,
+                    };
+                }
+                if state.events.is_empty() {
+                    break;
+                }
                 std::mem::take(&mut state.events)
             };
             if let Ok(mut output) = event_output.lock() {
@@ -109,6 +125,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             }
         }
     });
+    let pump = EventPump {
+        session: Arc::clone(&session),
+        handle: Some(pump),
+    };
     let mut execution = None;
     while let Some(message) = read_message(&mut input)? {
         let request_seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
@@ -143,7 +163,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     let event_state = Arc::clone(&state);
                     execution = Some(thread::spawn(move || {
                         let result = execute_program(&program, &state, &breakpoints_for_thread);
-                        let (lock, _) = &*event_state;
+                        let (lock, condvar) = &*event_state;
                         if let Ok(mut state) = lock.lock() {
                             state.events.push(json!({
                                 "type": "event",
@@ -154,6 +174,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                                 .events
                                 .push(json!({"type": "event", "event": "terminated", "body": {}}));
                         }
+                        condvar.notify_all();
                     }));
                     (true, json!({}), None)
                 }
@@ -246,7 +267,28 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     if let Some(handle) = execution {
         let _ = handle.join();
     }
+    drop(pump);
     Ok(())
+}
+
+/// Ends the event thread when the session ends, on every exit path: it
+/// closes the queue, wakes the thread, which writes what is left, and joins it.
+struct EventPump {
+    session: SharedSession,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for EventPump {
+    fn drop(&mut self) {
+        let (lock, condvar) = &*self.session;
+        if let Ok(mut state) = lock.lock() {
+            state.events_closed = true;
+        }
+        condvar.notify_all();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 fn validate_launch(message: &Value) -> Result<(), String> {
@@ -266,7 +308,7 @@ fn validate_launch(message: &Value) -> Result<(), String> {
     if !metadata.is_file() {
         return Err("launch program is not a regular file".into());
     }
-    if metadata.len() > 8 * 1024 * 1024 {
+    if metadata.len() > u64::try_from(MAX_SOURCE_BYTES).unwrap_or(u64::MAX) {
         return Err("launch program exceeds 8 MiB".into());
     }
     let prepared = prepare_program(program).map_err(|error| match error {
@@ -312,7 +354,9 @@ fn execute_program(
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
     let module = &prepared.validated;
     let mut input = io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
+    // The adapter does not forward program output; it is discarded, never
+    // buffered (DEC-71).
+    let mut output = io::sink();
     let session_for_hook = Arc::clone(session);
     let mut control = move |function: &str,
                             depth: usize,
@@ -579,8 +623,9 @@ fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<
                 .collect::<BTreeSet<_>>()
         })
         .unwrap_or_default();
-    let executable = std::fs::read_to_string(&source)
+    let executable = bn_frontend::module_graph::read_source_text(std::path::Path::new(&source))
         .ok()
+        .flatten()
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
     let accepted = requested
         .iter()
@@ -602,7 +647,7 @@ fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<
 }
 
 fn executable_lines_from_source(source: &str, name: String) -> Result<BTreeSet<u64>, String> {
-    if source.len() > 8 * 1024 * 1024 {
+    if source.len() > MAX_SOURCE_BYTES {
         return Err("source exceeds 8 MiB".into());
     }
     let tokens = bn_frontend::lexer::lex(&bn_source::SourceFile::new(name.clone(), source))
@@ -668,12 +713,20 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {
     let mut length = None;
     loop {
         let mut line = String::new();
-        if input
+        // A header line is read at most one byte past its ceiling (DEC-71).
+        let cap = u64::try_from(MAX_HEADER_LINE_BYTES).unwrap_or(u64::MAX);
+        let read = io::Read::take(&mut *input, cap.saturating_add(1))
             .read_line(&mut line)
-            .map_err(|error| error.to_string())?
-            == 0
-        {
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
             return Ok(None);
+        }
+        if read > MAX_HEADER_LINE_BYTES {
+            return Err(bn_catalog::fill(
+                "protocol",
+                "transport.header_too_long",
+                &[("protocol", &"DAP"), ("limit", &MAX_HEADER_LINE_BYTES)],
+            ));
         }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {

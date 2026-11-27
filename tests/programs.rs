@@ -66,6 +66,8 @@ mod parity_regressions;
 mod runtime_locks;
 #[path = "programs/signed_zero.rs"]
 mod signed_zero;
+#[path = "programs/source_limits.rs"]
+mod source_limits;
 #[path = "programs/spec_0_6_5_s13.rs"]
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]

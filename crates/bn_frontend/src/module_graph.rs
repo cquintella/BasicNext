@@ -21,6 +21,9 @@ use crate::{
 
 pub use crate::types::ModuleId;
 
+/// The environment variable that names the standard-library home.
+const BN_HOME_VARIABLE: &str = "BN_HOME";
+
 /// Where an effective import root came from. Logged per root and per resolved
 /// module so a stray ancestor `modules/bn` can never hijack resolution silently.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,7 +51,7 @@ impl RootProvenance {
     pub const fn label(self) -> &'static str {
         match self {
             Self::EntryDir => "entry-dir",
-            Self::BnHome => "BN_HOME",
+            Self::BnHome => BN_HOME_VARIABLE,
             Self::EntryAncestor => "entry-ancestor",
             Self::Cwd => "cwd-ancestor",
             Self::ExeInstall => "exe-install",
@@ -156,7 +159,7 @@ pub(crate) fn load_with_overlays_and_paths(
 ) -> Result<ModuleGraph, ModuleError> {
     let entry = normalize(entry.as_ref());
     let root_directory = entry.parent().map_or_else(PathBuf::new, PathBuf::from);
-    let standard = discover_standard_root(&root_directory, std::env::var_os("BN_HOME"));
+    let standard = discover_standard_root(&root_directory, configured_bn_home());
     let roots = effective_module_paths(&root_directory, &standard, extras);
     let mut loader = Loader {
         root_directory,
@@ -251,6 +254,28 @@ fn discover_standard_root(root_directory: &Path, bn_home: Option<OsString>) -> M
         path: root_directory.join("modules/bn"),
         provenance: RootProvenance::StdlibDefault,
     }
+}
+
+/// The standard-library home this process names (`BN_HOME`), when set.
+#[must_use]
+pub fn configured_bn_home() -> Option<OsString> {
+    std::env::var_os(BN_HOME_VARIABLE)
+}
+
+/// The roots an `IMPORT` in the file `entry` is resolved against, in search
+/// order: the entry's directory, its `modules/` folder, the standard root
+/// (`bn_home` when given, as `BN_HOME`), then `extras`. The same search
+/// [`load`] runs, for tools that list what a document can import.
+#[must_use]
+pub fn import_roots(
+    entry: &Path,
+    bn_home: Option<OsString>,
+    extras: &[ModuleRoot],
+) -> Vec<ModuleRoot> {
+    let entry = normalize(entry);
+    let root_directory = entry.parent().map_or_else(PathBuf::new, PathBuf::from);
+    let standard = discover_standard_root(&root_directory, bn_home);
+    effective_module_paths(&root_directory, &standard, extras)
 }
 
 /// Computes the ordered import roots. Earlier roots win when the same module
@@ -505,10 +530,17 @@ fn read_source(
     overlays: &BTreeMap<PathBuf, String>,
 ) -> Result<SourceFile, ModuleError> {
     let name = path.display().to_string();
-    let text = overlays
-        .get(path)
-        .cloned()
-        .map_or_else(|| fs::read_to_string(path), Ok);
+    let text = match overlays.get(path) {
+        Some(text) if text.len() > bn_limits::source::SOURCE_BYTES => {
+            return Err(source_too_large(&name, importer));
+        }
+        Some(text) => Ok(text.clone()),
+        None => match read_source_text(path) {
+            Ok(Some(text)) => Ok(text),
+            Ok(None) => return Err(source_too_large(&name, importer)),
+            Err(error) => Err(error),
+        },
+    };
     match text {
         Ok(text) => {
             let identity = SourceFile::new(name.clone(), "").source_id;
@@ -521,6 +553,72 @@ fn read_source(
             })
         }
         Err(error) => Err(module_not_found(&name, importer, &error)),
+    }
+}
+
+/// The text of `path`, or `None` when the file holds more than
+/// `bn_limits::source::SOURCE_BYTES` bytes. The size is checked on the open
+/// descriptor and the read is capped one byte past the ceiling, so a file
+/// that grows after the check is still refused without buffering it whole.
+///
+/// # Errors
+///
+/// The open or read error, or `InvalidData` when the text is not UTF-8.
+pub fn read_source_text(path: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read as _;
+    let limit = bn_limits::source::SOURCE_BYTES;
+    let cap = u64::try_from(limit).unwrap_or(u64::MAX);
+    let file = fs::File::open(path)?;
+    if file.metadata()?.len() > cap {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Ok(None);
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
+/// `SOURCE_TOO_LARGE` for the file `name`, at the importing span when an
+/// import names it.
+fn source_too_large(name: &str, importer: Option<(&SourceFile, Span)>) -> ModuleError {
+    let (source, span) = importer.map_or_else(
+        || (SourceFile::new(name.to_owned(), ""), default_span()),
+        |(source, span)| {
+            (
+                SourceFile::new(source.name.clone(), source.text.clone()),
+                span,
+            )
+        },
+    );
+    let id = crate::diagnostic::DiagId::SOURCE_TOO_LARGE;
+    let diagnostic = Diagnostic::structured(
+        id,
+        vec![
+            ("path".into(), name.to_owned().into()),
+            (
+                "limit".into(),
+                bn_limits::source::SOURCE_BYTES.to_string().into(),
+            ),
+        ],
+        vec![crate::diagnostic::Label {
+            span,
+            style: crate::diagnostic::LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .unwrap_or_else(|reason| Diagnostic {
+        code: id.code(),
+        message: reason.into(),
+        span,
+        structured: None,
+    });
+    ModuleError {
+        source: Box::new(source),
+        diagnostic: Box::new(diagnostic),
     }
 }
 
@@ -696,187 +794,8 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-#[allow(clippy::items_after_test_module)]
-mod tests {
-    use super::{
-        BTreeMap, HashMap, Item, Loader, ModuleRoot, PathBuf, RootProvenance,
-        discover_standard_root, effective_module_paths, load_with_overlays, load_with_session,
-        source_of, spell_diagnostic_text,
-    };
-    use crate::frontend_session::FrontendSession;
-
-    #[test]
-    fn loader_reuses_a_module_across_equivalent_path_spellings() {
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let repository = if manifest.join("tests/modules").is_dir() {
-            manifest
-        } else {
-            manifest
-                .parent()
-                .and_then(|parent| parent.parent())
-                .expect("frontend crate lives below the repository root")
-                .to_path_buf()
-        };
-        let graph = repository.join("tests/modules/graph");
-        let mut session = FrontendSession::default();
-        let standard = ModuleRoot {
-            path: repository.join("modules/bn"),
-            provenance: RootProvenance::EntryAncestor,
-        };
-        let roots = effective_module_paths(&graph, &standard, &[]);
-        let mut loader = Loader {
-            root_directory: graph.clone(),
-            states: HashMap::new(),
-            modules: Vec::new(),
-            session: &mut session,
-            overlays: BTreeMap::new(),
-            roots: &roots,
-        };
-        let first = loader
-            .visit(&graph.join("main.bn"), None, None)
-            .expect("load module");
-        let second = loader
-            .visit(&graph.join("./main.bn"), None, None)
-            .expect("reuse module");
-        assert_eq!(first, second);
-    }
-
-    #[test]
-    fn bn_home_overrides_ancestor_search_even_when_empty() {
-        let scratch = std::env::temp_dir().join(format!("bn-home-{}", std::process::id()));
-        let home = scratch.join("home");
-        std::fs::create_dir_all(home.join("modules/bn")).expect("home stdlib");
-        // Entry lives under a directory that has its own ancestor modules/bn.
-        // Created explicitly: Windows resolves `..` before creating, so the
-        // `modules/bn` inside the entry path would not exist there.
-        std::fs::create_dir_all(scratch.join("hijack/modules/bn")).expect("ancestor stdlib");
-        let project = scratch.join("hijack/modules/bn/../../src");
-        std::fs::create_dir_all(&project).expect("project dir");
-        let root = discover_standard_root(&project, Some(home.clone().into_os_string()));
-        assert_eq!(root.provenance, RootProvenance::BnHome);
-        assert_eq!(root.path, home.join("modules/bn"));
-
-        let missing = scratch.join("nowhere");
-        let root = discover_standard_root(&project, Some(missing.clone().into_os_string()));
-        assert_eq!(root.provenance, RootProvenance::BnHome);
-        assert_eq!(
-            root.path,
-            missing.join("modules/bn"),
-            "BN_HOME never falls through"
-        );
-
-        let root = discover_standard_root(&project, None);
-        assert_eq!(root.provenance, RootProvenance::EntryAncestor);
-        std::fs::remove_dir_all(&scratch).ok();
-    }
-
-    #[test]
-    fn effective_roots_keep_first_provenance_for_duplicate_paths() {
-        let entry = PathBuf::from("/tmp/bn-roots/app");
-        let standard = ModuleRoot {
-            path: PathBuf::from("/tmp/bn-roots/modules/bn"),
-            provenance: RootProvenance::Cwd,
-        };
-        let extras = [
-            ModuleRoot {
-                path: PathBuf::from("/tmp/bn-roots/app"),
-                provenance: RootProvenance::CliFlag,
-            },
-            ModuleRoot {
-                path: PathBuf::from("/opt/bn"),
-                provenance: RootProvenance::Config,
-            },
-        ];
-        let roots = effective_module_paths(&entry, &standard, &extras);
-        let labels: Vec<_> = roots.iter().map(|root| root.provenance.label()).collect();
-        assert_eq!(
-            labels,
-            ["entry-dir", "entry-dir", "cwd-ancestor", "config"],
-            "duplicate entry dir from CLI is dropped, keeping entry-dir provenance"
-        );
-    }
-
-    #[test]
-    fn load_with_session_propagates_snapshot_identity_to_module_spans() {
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let repository = if manifest.join("tests/modules").is_dir() {
-            manifest
-        } else {
-            manifest
-                .parent()
-                .and_then(|parent| parent.parent())
-                .expect("frontend crate lives below the repository root")
-                .to_path_buf()
-        };
-        let entry = repository.join("tests/modules/graph/main.bn");
-        let mut session = FrontendSession::default();
-        let graph = load_with_session(&entry, &mut session).expect("load module graph");
-        let root = graph
-            .modules
-            .iter()
-            .find(|module| module.id == graph.root)
-            .expect("graph root");
-        let snapshot = session
-            .snapshot(root.source.source_id)
-            .expect("root snapshot");
-        assert_eq!(root.source.source_id, snapshot.source);
-        assert_eq!(root.source.revision, snapshot.revision);
-        let span = match &root.program.items[0] {
-            Item::Import { span, .. }
-            | Item::Constant { span, .. }
-            | Item::Declaration { span, .. } => *span,
-        };
-        assert_ne!(span.source_id(), crate::source::SourceId::UNKNOWN);
-        assert_eq!(span.revision(), snapshot.revision);
-    }
-
-    #[test]
-    fn imported_type_names_use_the_diagnosing_modules_spelling() {
-        let entry = PathBuf::from("/bn-module-spelling/main.bn");
-        let library = PathBuf::from("/bn-module-spelling/lib.bn");
-        let mut overlays = BTreeMap::new();
-        overlays.insert(library.clone(), "EXPORT CONST Answer = 1\n".into());
-        overlays.insert(
-            entry.clone(),
-            "IMPORT lib AS L\nFUNCTION Start() AS VOID\nEND FUNCTION\n".into(),
-        );
-        let mut session = FrontendSession::default();
-        let graph = load_with_overlays(&entry, &mut session, &overlays).expect("load overlays");
-        let main = graph
-            .modules
-            .iter()
-            .find(|module| module.id == graph.root)
-            .expect("entry module");
-        let library_module = graph
-            .modules
-            .iter()
-            .find(|module| module.id != graph.root)
-            .expect("imported module");
-        let stored = &source_of(&graph, library_module.source.source_id)
-            .expect("library source")
-            .name;
-        // Windows may spell the same path with `\` or `/`.
-        assert_eq!(
-            std::path::Path::new(stored)
-                .components()
-                .collect::<Vec<_>>(),
-            super::normalize(&library).components().collect::<Vec<_>>()
-        );
-        let internal = "POINTER TO MODULE#0.Box OR NULL, and #0.Box";
-        assert_eq!(
-            spell_diagnostic_text(internal, main.source.source_id, &graph),
-            "POINTER TO L.Box OR NULL, and L.Box"
-        );
-        assert_eq!(
-            spell_diagnostic_text(internal, library_module.source.source_id, &graph),
-            "POINTER TO Box OR NULL, and Box"
-        );
-        assert_eq!(
-            spell_diagnostic_text("a#0.Box HOST.Net", main.source.source_id, &graph),
-            "a#0.Box HOST.Net"
-        );
-    }
-}
+#[path = "module_graph_tests.rs"]
+mod tests;
 
 fn module_error(
     source: &SourceFile,

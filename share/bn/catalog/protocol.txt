@@ -1,0 +1,6 @@
+# Transport texts of the language server and the debug adapter (bn_lsp,
+# bn_dap; bn_catalog: no message is hard-coded).
+# One `key = value` per line; `{name}` is filled by the code.
+
+transport.header_too_long = {protocol} header line exceeds {limit} bytes
+transport.threads_failed = {protocol} transport threads failed to start: {error}

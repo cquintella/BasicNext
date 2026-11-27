@@ -284,6 +284,7 @@ crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
 crates/bn_diag/src/lib.rs	identifier	NESTING_TOO_DEEP
+crates/bn_diag/src/lib.rs	identifier	SOURCE_TOO_LARGE
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_NOT_FOUND
@@ -608,7 +609,6 @@ crates/bn_frontend/src/lowering/helpers.rs	prose	HOST.{name} cannot be lowered
 crates/bn_frontend/src/lowering/helpers.rs	prose	type information is missing for IR lowering
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	destructor has no receiver
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	implicit SUPER call has no receiver
-crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_CYCLE
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_EXPORT_NOT_FOUND

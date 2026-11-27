@@ -11,7 +11,7 @@
     reason = "DEC-55 tier 3"
 )]
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::{
@@ -57,41 +57,43 @@ use diagnostics::{lsp_range, publish_diagnostics, uri_to_path};
 #[cfg(test)]
 pub(crate) use lsp_types::NumberOrString;
 
-const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: usize = bn_limits::source::SOURCE_BYTES;
 
-fn bounded_transport() -> (
+/// Bytes of one transport header line, its `\r\n` included.
+const MAX_HEADER_LINE_BYTES: usize = 1024;
+
+/// The stdio connection and its reader and writer threads.
+type Transport = (
     Connection,
     std::thread::JoinHandle<std::io::Result<()>>,
     std::thread::JoinHandle<std::io::Result<()>>,
-) {
+);
+
+fn bounded_transport() -> std::io::Result<Transport> {
     let (client, server) = Connection::memory();
-    let reader = std::thread::Builder::new()
-        .spawn(move || {
-            let stdin = std::io::stdin();
-            let mut input = stdin.lock();
-            while let Some(msg) = read_bounded_message(&mut input)? {
-                let is_exit = matches!(&msg, Message::Notification(n) if n.method == "exit");
-                if client.sender.send(msg).is_err() {
-                    break;
-                }
-                if is_exit {
-                    break;
-                }
+    let reader = std::thread::Builder::new().spawn(move || {
+        let stdin = std::io::stdin();
+        let mut input = stdin.lock();
+        while let Some(msg) = read_bounded_message(&mut input)? {
+            let is_exit = matches!(&msg, Message::Notification(n) if n.method == "exit");
+            if client.sender.send(msg).is_err() {
+                break;
             }
-            Ok(())
-        })
-        .expect("reader");
-    let writer = std::thread::Builder::new()
-        .spawn(move || {
-            let stdout = std::io::stdout();
-            let mut output = stdout.lock();
-            for msg in client.receiver {
-                write_bounded_message(&mut output, &msg)?;
+            if is_exit {
+                break;
             }
-            Ok(())
-        })
-        .expect("writer");
-    (server, reader, writer)
+        }
+        Ok(())
+    })?;
+    let writer = std::thread::Builder::new().spawn(move || {
+        let stdout = std::io::stdout();
+        let mut output = stdout.lock();
+        for msg in client.receiver {
+            write_bounded_message(&mut output, &msg)?;
+        }
+        Ok(())
+    })?;
+    Ok((server, reader, writer))
 }
 
 fn read_bounded_message(input: &mut impl std::io::BufRead) -> std::io::Result<Option<Message>> {
@@ -99,8 +101,17 @@ fn read_bounded_message(input: &mut impl std::io::BufRead) -> std::io::Result<Op
     let mut line = String::new();
     loop {
         line.clear();
-        if input.read_line(&mut line)? == 0 {
+        // A header line is read at most one byte past its ceiling (DEC-71).
+        let cap = u64::try_from(MAX_HEADER_LINE_BYTES).unwrap_or(u64::MAX);
+        let read = std::io::BufRead::read_line(
+            &mut std::io::Read::take(&mut *input, cap.saturating_add(1)),
+            &mut line,
+        )?;
+        if read == 0 {
             return Ok(None);
+        }
+        if read > MAX_HEADER_LINE_BYTES {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
         }
         if !line.ends_with("\r\n") {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
@@ -148,7 +159,13 @@ fn write_bounded_message(output: &mut impl std::io::Write, msg: &Message) -> std
 /// processing fails.
 #[allow(clippy::too_many_lines)]
 pub fn run_stdio() -> Result<(), String> {
-    let (connection, reader_thread, writer_thread) = bounded_transport();
+    let (connection, reader_thread, writer_thread) = bounded_transport().map_err(|error| {
+        bn_catalog::fill(
+            "protocol",
+            "transport.threads_failed",
+            &[("protocol", &"LSP"), ("error", &error)],
+        )
+    })?;
     let (initialize_id, initialize_value) = connection
         .initialize_start()
         .map_err(|error| format!("LSP initialize read failed: {error}"))?;
@@ -376,10 +393,29 @@ fn respond_document_symbols(
 ) -> Result<(), String> {
     let params: lsp_types::DocumentSymbolParams = serde_json::from_value(request.params)
         .map_err(|error| format!("invalid document symbol params: {error}"))?;
-    let symbols = if let Some(source) = documents.get(&params.text_document.uri.to_string()) {
-        let tokens = lex(source).map_err(|error| error.message)?;
-        let program = parse_named(&tokens, source.name.clone()).map_err(|error| error.message)?;
-        program.items.into_iter().filter_map(|item| match item {
+    let symbols = documents
+        .get(&params.text_document.uri.to_string())
+        .map_or_else(Vec::new, document_symbols);
+    connection
+        .sender
+        .send(Message::Response(Response::new_ok(
+            request.id,
+            serde_json::Value::Array(symbols),
+        )))
+        .map_err(|error| error.to_string())
+}
+
+/// The top-level declarations of `source` as LSP document symbols. A buffer
+/// that does not lex or parse yet (the user is typing) has none: the error is
+/// the diagnostics' to report, never the server's to die of.
+fn document_symbols(source: &SourceFile) -> Vec<serde_json::Value> {
+    let Ok(tokens) = lex(source) else {
+        return Vec::new();
+    };
+    let Ok(program) = parse_named(&tokens, source.name.clone()) else {
+        return Vec::new();
+    };
+    program.items.into_iter().filter_map(|item| match item {
                 bn_frontend::ast::Item::Declaration { kind, name, span, .. } => Some(serde_json::json!({
                     "name": name,
                     "kind": match kind {
@@ -393,16 +429,6 @@ fn respond_document_symbols(
                 })),
                 bn_frontend::ast::Item::Import { .. } | bn_frontend::ast::Item::Constant { .. } => None,
             }).collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(
-            request.id,
-            serde_json::Value::Array(symbols),
-        )))
-        .map_err(|error| error.to_string())
 }
 
 fn respond_definition(

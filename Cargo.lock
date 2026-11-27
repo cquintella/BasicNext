@@ -140,9 +140,11 @@ dependencies = [
 name = "bn_dap"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog",
  "bn_frontend",
  "bn_interp",
  "bn_interpret_driver",
+ "bn_limits",
  "bn_runtime_instrumentation",
  "bn_source",
  "serde_json",
@@ -303,8 +305,10 @@ dependencies = [
 name = "bn_lsp"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog",
  "bn_diag",
  "bn_frontend",
+ "bn_limits",
  "bn_source",
  "bn_types",
  "lsp-server",

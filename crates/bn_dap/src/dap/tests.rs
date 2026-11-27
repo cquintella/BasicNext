@@ -410,3 +410,52 @@ fn line_breakpoint_stops_once_per_iteration_in_a_loop() {
     );
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn a_header_line_past_its_ceiling_is_refused_without_buffering_it() {
+    let long = format!(
+        "X-Pad: {}\r\n\r\n",
+        "a".repeat(super::MAX_HEADER_LINE_BYTES * 4)
+    );
+    let mut input = Cursor::new(long.into_bytes());
+    assert!(read_message(&mut input).is_err());
+    let consumed = usize::try_from(input.position()).expect("position");
+    assert!(
+        consumed <= super::MAX_HEADER_LINE_BYTES + 1,
+        "read {consumed} bytes of one header line"
+    );
+}
+
+/// A writer that records when it is dropped: the event thread holds the
+/// session's writer, so the writer outlives the session only if that thread
+/// does.
+struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+impl std::io::Write for DropFlag {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for DropFlag {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_event_thread_ends_with_the_session() {
+    let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let payload =
+        serde_json::to_vec(&json!({"seq": 1, "type": "request", "command": "initialize"})).unwrap();
+    let framed = format!("Content-Length: {}\r\n\r\n", payload.len());
+    let input = Cursor::new([framed.as_bytes(), payload.as_slice()].concat());
+    super::run_session(input, DropFlag(Arc::clone(&dropped))).expect("session");
+    assert!(
+        dropped.load(std::sync::atomic::Ordering::SeqCst),
+        "the event thread still holds the writer after the session ended"
+    );
+}

@@ -16,6 +16,12 @@ pub mod source {
     /// literal each opens one level. A chain of binary operators is not
     /// nesting. Past it the parser reports `NESTING_TOO_DEEP`.
     pub const NESTING_DEPTH: usize = 256;
+
+    /// Bytes of one source file the toolchain reads: the executable module,
+    /// an imported module or an editor buffer. Past it the file is
+    /// `SOURCE_TOO_LARGE`, refused before its text is buffered (BDFL decision,
+    /// 2026-11-26: the LSP document ceiling, 8 MiB).
+    pub const SOURCE_BYTES: usize = 8 * 1024 * 1024;
 }
 
 const LIMITS_REGISTRY: &str = include_str!("../../../config/limits.toml");
