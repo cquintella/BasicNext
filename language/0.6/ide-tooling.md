@@ -89,9 +89,10 @@ not BN syntax: each turn is checked by the same frontend as a program.
   decision, 2026-11-27).
   A turn that defines a `CLASS` again is refused with
   `SESSION_REDEFINITION_IN_USE` while a carried value reaches an object of
-  that class: a variable or a `STATIC` field that holds the object itself,
-  through an `INTERFACE`, in a field, in a vector element or in an
-  alternative. The diagnostic names the class and the variable or field; the
+  that class or of a class that extends it, directly or through another: a
+  variable or a `STATIC` field that holds the object itself, through an
+  `INTERFACE`, in a field, in a vector element, in an alternative or in the
+  allocation a `POINTER` points to. The diagnostic names the class and the variable or field; the
   session stays as it was, and the class can be defined again once no
   carried value reaches one of its objects (the variable defined again or
   released). An object keeps the methods and fields of the class that made
