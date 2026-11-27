@@ -19,8 +19,8 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::io::Write as _;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Once, OnceLock};
 
 use crate::arc::{ArcCore, ArcError, LibraryDestructor, ObjectId, ObjectInfo, Site, trace_enabled};
 use crate::trap_abi::{RuntimeFailure, record_failure};
@@ -29,13 +29,19 @@ struct ThreadCore(RefCell<ArcCore>);
 
 const INVALID_IR_CODE: &str = "INVALID_IR";
 
-impl Drop for ThreadCore {
+impl ThreadCore {
+    /// Ends the process with `INVALID_IR` when a library object of this
+    /// core is still live: the program ended without releasing it.
     #[allow(
         unsafe_code,
         reason = "exits non-zero if library objects remain live at teardown"
     )]
-    fn drop(&mut self) {
-        let live = self.0.borrow().live_library_objects();
+    fn report_live_library_objects(&self) {
+        let Ok(core) = self.0.try_borrow() else {
+            return;
+        };
+        let live = core.live_library_objects();
+        drop(core);
         if !live.is_empty() {
             for info in &live {
                 record_failure(RuntimeFailure {
@@ -53,6 +59,31 @@ impl Drop for ThreadCore {
     }
 }
 
+impl Drop for ThreadCore {
+    fn drop(&mut self) {
+        self.report_live_library_objects();
+    }
+}
+
+/// The check of the exiting thread's core, run by `exit`: a thread-local
+/// destructor of the main thread does not run at process exit on every
+/// platform (Windows), so the end of `Start` is checked here too. A second
+/// check (the destructor where it runs) finds the same state.
+extern "C" fn report_live_library_objects_at_exit() {
+    let _ = CORE.try_with(ThreadCore::report_live_library_objects);
+}
+
+/// Registers [`report_live_library_objects_at_exit`] once per process.
+#[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
+fn register_exit_check() {
+    static REGISTERED: Once = Once::new();
+    REGISTERED.call_once(|| {
+        // SAFETY: the handler is a plain `extern "C" fn` with no arguments
+        // that lives for the whole process.
+        unsafe { libc::atexit(report_live_library_objects_at_exit) };
+    });
+}
+
 thread_local! {
     /// The core of the module copy that runs on this thread.
     static CORE: ThreadCore = ThreadCore(RefCell::new(new_core()));
@@ -67,6 +98,7 @@ const GENERATION_SPREAD: u32 = 0x9E37_79B9;
 fn new_core() -> ArcCore {
     static TRACE: OnceLock<bool> = OnceLock::new();
     static CORES: AtomicU32 = AtomicU32::new(0);
+    register_exit_check();
     let first = CORES
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_mul(GENERATION_SPREAD)
