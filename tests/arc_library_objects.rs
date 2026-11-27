@@ -93,21 +93,21 @@ END FUNCTION
     let directory = setup_shapes_program("arc-lib-lifecycle", program);
     let expected = "42\n0\n0\n42\n0\n0\n1\n-1\n-1\n0\n";
 
-    let bni_out = run_on_backend(&directory, "bni");
+    let interpreted = run_on_backend(&directory, "bni");
     assert!(
-        bni_out.status.success(),
+        interpreted.status.success(),
         "bni failed: {}",
-        String::from_utf8_lossy(&bni_out.stderr)
+        String::from_utf8_lossy(&interpreted.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&bni_out.stdout), expected);
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), expected);
 
-    let bnc_out = run_on_backend(&directory, "bnc");
+    let compiled = run_on_backend(&directory, "bnc");
     assert!(
-        bnc_out.status.success(),
+        compiled.status.success(),
         "bnc failed: {}",
-        String::from_utf8_lossy(&bnc_out.stderr)
+        String::from_utf8_lossy(&compiled.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&bnc_out.stdout), expected);
+    assert_eq!(String::from_utf8_lossy(&compiled.stdout), expected);
 }
 
 #[test]

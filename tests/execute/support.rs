@@ -20,163 +20,112 @@ pub(crate) use bn_frontend::semantic::analyze_modules;
 pub(crate) use bn_interp::{HostEnv, execute_with_host, execute_with_host_debug};
 pub(crate) use bn_interpret_driver::environment::HostEnvDefaults;
 
+/// A BN numeric argument as `FLOAT64`; 0.0 when absent or not numeric.
+fn float_argument(arguments: &[bn_value::Value], index: usize) -> f64 {
+    arguments.get(index).map_or(0.0, value_as_float)
+}
+
+/// `INTEGER` to `FLOAT64` rounds to the nearest double, as the runtime does.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "INTEGER to FLOAT64 is a rounding conversion in BN"
+)]
+fn value_as_float(value: &bn_value::Value) -> f64 {
+    match value {
+        bn_value::Value::Integer(i, _) => *i as f64,
+        bn_value::Value::Float(f, _) => *f,
+        _ => 0.0,
+    }
+}
+
+/// The digits argument of `ROUND`: an integer, or a float truncated toward zero.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "FLOAT64 to INT32 saturates, the digits of ROUND are small"
+)]
+fn digits_argument(arguments: &[bn_value::Value]) -> i32 {
+    match arguments.get(1) {
+        Some(bn_value::Value::Integer(i, _)) => i32::try_from(*i).unwrap_or(0),
+        Some(bn_value::Value::Float(f, _)) => *f as i32,
+        _ => 0,
+    }
+}
+
 fn extract_floats(val: &bn_value::Value) -> Vec<f64> {
     match val {
-        bn_value::Value::Vector(elems) => elems
-            .iter()
-            .map(|e| match e {
-                bn_value::Value::Integer(i, _) => *i as f64,
-                bn_value::Value::Float(f, _) => *f,
-                _ => 0.0,
-            })
-            .collect(),
+        bn_value::Value::Vector(elems) => elems.iter().map(value_as_float).collect(),
         _ => Vec::new(),
     }
 }
 
+/// The first argument as a millisecond timestamp split into day and time.
+fn civil_argument(arguments: &[bn_value::Value]) -> Option<(i32, u32)> {
+    match arguments.first() {
+        Some(bn_value::Value::Integer(ms, _)) => i64::try_from(*ms)
+            .ok()
+            .and_then(bn_core_text::civil::split)
+            .or(Some((0, 0))),
+        _ => None,
+    }
+}
+
+fn float64(value: f64) -> bn_value::Value {
+    bn_value::Value::Float(value, bn_types::FloatType::Float64)
+}
+
 struct TestMathProvider;
 
-impl bn_interp::provider::Provider for TestMathProvider {
-    fn call(
-        &mut self,
-        _core: &mut dyn bn_interp::provider::CoreContext,
-        member: &str,
-        arguments: Vec<bn_value::Value>,
-        span: bn_source::Span,
-    ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
-        match member {
-            "SQRT" => {
-                if let Some(bn_value::Value::Float(f, kind)) = arguments.first() {
-                    Ok(bn_value::Value::Float(f.sqrt(), *kind))
-                } else {
-                    Ok(bn_value::Value::Float(0.0, bn_types::FloatType::Float64))
-                }
-            }
+impl TestMathProvider {
+    fn numeric(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let first = float_argument(arguments, 0);
+        let second = float_argument(arguments, 1);
+        Some(match member {
+            "SQRT" => match arguments.first() {
+                Some(bn_value::Value::Float(f, kind)) => bn_value::Value::Float(f.sqrt(), *kind),
+                _ => float64(0.0),
+            },
             "ROUND" => {
-                let val = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                let digits = match arguments.get(1) {
-                    Some(bn_value::Value::Integer(i, _)) => *i as i32,
-                    Some(bn_value::Value::Float(f, _)) => *f as i32,
-                    _ => 0,
-                };
-                let factor = 10f64.powi(digits);
-                let rounded = (val * factor).round() / factor;
-                Ok(bn_value::Value::Float(
-                    rounded,
-                    bn_types::FloatType::Float64,
-                ))
+                let factor = 10f64.powi(digits_argument(arguments));
+                float64((first * factor).round() / factor)
             }
-            "EXP" => {
-                let val = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                Ok(bn_value::Value::Float(
-                    val.exp(),
-                    bn_types::FloatType::Float64,
-                ))
-            }
-            "LOG2" => {
-                let val = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                Ok(bn_value::Value::Float(
-                    val.log2(),
-                    bn_types::FloatType::Float64,
-                ))
-            }
-            "ATAN2" => {
-                let y = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                let x = match arguments.get(1) {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                Ok(bn_value::Value::Float(
-                    y.atan2(x),
-                    bn_types::FloatType::Float64,
-                ))
-            }
-            "HYPOT" => {
-                let a = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                let b = match arguments.get(1) {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                Ok(bn_value::Value::Float(
-                    a.hypot(b),
-                    bn_types::FloatType::Float64,
-                ))
-            }
-            "FMA" => {
-                let a = match arguments.first() {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                let b = match arguments.get(1) {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                let c = match arguments.get(2) {
-                    Some(bn_value::Value::Float(f, _)) => *f,
-                    Some(bn_value::Value::Integer(i, _)) => *i as f64,
-                    _ => 0.0,
-                };
-                Ok(bn_value::Value::Float(
-                    a.mul_add(b, c),
-                    bn_types::FloatType::Float64,
-                ))
-            }
+            "EXP" => float64(first.exp()),
+            "LOG2" => float64(first.log2()),
+            "ATAN2" => float64(first.atan2(second)),
+            "HYPOT" => float64(first.hypot(second)),
+            "FMA" => float64(first.mul_add(second, float_argument(arguments, 2))),
             "VAL" => {
                 let s = match arguments.first() {
                     Some(bn_value::Value::String(s)) => s.trim().replace(',', "."),
                     _ => String::new(),
                 };
-                let f = s.parse::<f64>().unwrap_or(0.0);
-                Ok(bn_value::Value::Float(f, bn_types::FloatType::Float64))
+                float64(s.parse::<f64>().unwrap_or(0.0))
             }
+            _ => return None,
+        })
+    }
+
+    fn statistic(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let mut nums = arguments.first().map(extract_floats).unwrap_or_default();
+        Some(match member {
             "MEAN" => {
-                let nums = arguments.first().map(extract_floats).unwrap_or_default();
                 let sum: f64 = nums.iter().sum();
-                let mean = if nums.is_empty() {
-                    0.0
-                } else {
-                    sum / nums.len() as f64
-                };
-                Ok(bn_value::Value::Float(mean, bn_types::FloatType::Float64))
+                match u32::try_from(nums.len()) {
+                    Ok(0) | Err(_) => float64(0.0),
+                    Ok(count) => float64(sum / f64::from(count)),
+                }
             }
             "MEDIAN" => {
-                let mut nums = arguments.first().map(extract_floats).unwrap_or_default();
                 nums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                 let median = if nums.is_empty() {
                     0.0
                 } else if nums.len() % 2 == 1 {
                     nums[nums.len() / 2]
                 } else {
-                    (nums[nums.len() / 2 - 1] + nums[nums.len() / 2]) / 2.0
+                    f64::midpoint(nums[nums.len() / 2 - 1], nums[nums.len() / 2])
                 };
-                Ok(bn_value::Value::Float(median, bn_types::FloatType::Float64))
+                float64(median)
             }
             "MODE" => {
-                let nums = arguments.first().map(extract_floats).unwrap_or_default();
                 let mut counts = std::collections::BTreeMap::new();
                 for &n in &nums {
                     *counts.entry(n.to_bits()).or_insert(0) += 1;
@@ -190,78 +139,69 @@ impl bn_interp::provider::Provider for TestMathProvider {
                     }
                 }
                 match mode_val {
-                    Some(m) if max_count > 1 => {
-                        Ok(bn_value::Value::Float(m, bn_types::FloatType::Float64))
-                    }
-                    _ => Ok(bn_value::Value::NotAvailable),
+                    Some(m) if max_count > 1 => float64(m),
+                    _ => bn_value::Value::NotAvailable,
                 }
             }
             "RANGE" => {
-                let nums = arguments.first().map(extract_floats).unwrap_or_default();
                 let min = nums.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let range = if nums.is_empty() { 0.0 } else { max - min };
-                Ok(bn_value::Value::Float(range, bn_types::FloatType::Float64))
+                float64(if nums.is_empty() { 0.0 } else { max - min })
             }
+            _ => return None,
+        })
+    }
+
+    fn civil(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let int32 = |value: i128| bn_value::Value::Integer(value, bn_types::IntegerType::Int32);
+        Some(match member {
             "TODATE" => {
-                if let Some(bn_value::Value::Integer(ms, _)) = arguments.first() {
-                    let (days, _) = bn_core_text::civil::split(*ms as i64).unwrap_or((0, 0));
-                    Ok(bn_value::Value::Date(days))
-                } else {
-                    Ok(bn_value::Value::Date(0))
-                }
+                bn_value::Value::Date(civil_argument(arguments).map_or(0, |(days, _)| days))
             }
             "TOTIME" => {
-                if let Some(bn_value::Value::Integer(ms, _)) = arguments.first() {
-                    let (_, millis) = bn_core_text::civil::split(*ms as i64).unwrap_or((0, 0));
-                    Ok(bn_value::Value::Time(millis))
-                } else {
-                    Ok(bn_value::Value::Time(0))
-                }
+                bn_value::Value::Time(civil_argument(arguments).map_or(0, |(_, millis)| millis))
             }
             "TOTIMESTAMP" => {
-                if let (Some(bn_value::Value::Date(days)), Some(bn_value::Value::Time(millis))) =
-                    (arguments.get(0), arguments.get(1))
-                {
-                    let ts = bn_core_text::civil::totimestamp(*days, *millis as i32);
-                    Ok(bn_value::Value::Integer(
-                        ts as i128,
-                        bn_types::IntegerType::Int64,
-                    ))
-                } else {
-                    Ok(bn_value::Value::Integer(0, bn_types::IntegerType::Int64))
-                }
+                let ts = match (arguments.first(), arguments.get(1)) {
+                    (Some(bn_value::Value::Date(days)), Some(bn_value::Value::Time(millis))) => {
+                        i32::try_from(*millis)
+                            .map_or(0, |millis| bn_core_text::civil::totimestamp(*days, millis))
+                    }
+                    _ => 0,
+                };
+                bn_value::Value::Integer(i128::from(ts), bn_types::IntegerType::Int64)
             }
-            "TOHOUR" => {
-                if let Some(bn_value::Value::Integer(ms, _)) = arguments.first() {
-                    let (_, millis) = bn_core_text::civil::split(*ms as i64).unwrap_or((0, 0));
-                    let (hour, _, _, _) = bn_core_text::civil::civil_time(millis);
-                    Ok(bn_value::Value::Integer(
-                        hour as i128,
-                        bn_types::IntegerType::Int32,
-                    ))
-                } else {
-                    Ok(bn_value::Value::Integer(0, bn_types::IntegerType::Int32))
-                }
-            }
-            "TOWEEKDAY" => {
-                if let Some(bn_value::Value::Integer(ms, _)) = arguments.first() {
-                    let (days, _) = bn_core_text::civil::split(*ms as i64).unwrap_or((0, 0));
-                    let weekday = ((days + 3).rem_euclid(7) + 1) as i128;
-                    Ok(bn_value::Value::Integer(
-                        weekday,
-                        bn_types::IntegerType::Int32,
-                    ))
-                } else {
-                    Ok(bn_value::Value::Integer(0, bn_types::IntegerType::Int32))
-                }
-            }
-            _ => Err(bn_interp::runtime_error(
-                bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
-                format!("BNMath.{member} not implemented in test harness"),
-                span,
-            )),
-        }
+            "TOHOUR" => int32(civil_argument(arguments).map_or(0, |(_, millis)| {
+                let (hour, _, _, _) = bn_core_text::civil::civil_time(millis);
+                i128::from(hour)
+            })),
+            "TOWEEKDAY" => int32(
+                civil_argument(arguments)
+                    .map_or(0, |(days, _)| i128::from((days + 3).rem_euclid(7) + 1)),
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl bn_interp::provider::Provider for TestMathProvider {
+    fn call(
+        &mut self,
+        _core: &mut dyn bn_interp::provider::CoreContext,
+        member: &str,
+        arguments: Vec<bn_value::Value>,
+        span: bn_source::Span,
+    ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+        Self::numeric(member, &arguments)
+            .or_else(|| Self::statistic(member, &arguments))
+            .or_else(|| Self::civil(member, &arguments))
+            .ok_or_else(|| {
+                bn_interp::runtime_error(
+                    bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
+                    format!("BNMath.{member} not implemented in test harness"),
+                    span,
+                )
+            })
     }
 }
 
