@@ -631,6 +631,18 @@ impl Module {
         self.library_modules.get(&id).map(String::as_str)
     }
 
+    /// Whether `function` is a member a standard library writes in BN (a
+    /// `body` member): its name carries the library module's `#<id>.` prefix.
+    #[must_use]
+    pub fn is_library_body(&self, function: &Function) -> bool {
+        function
+            .name
+            .strip_prefix('#')
+            .and_then(|rest| rest.split_once('.'))
+            .and_then(|(id, _)| id.parse::<u32>().ok())
+            .is_some_and(|id| self.library_modules.contains_key(&ModuleId(id)))
+    }
+
     /// Kind of the function named `name`, if it exists in this module.
     #[must_use]
     pub fn kind_of(&self, name: &str) -> Option<FunctionKind> {

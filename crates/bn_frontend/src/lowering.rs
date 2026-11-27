@@ -167,6 +167,10 @@ fn collect_semantic_record_layouts(
     prefix: &str,
     layouts: &mut HashMap<String, PendingLayout>,
 ) {
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each owner fills its own layout entry: the order changes nothing"
+    )]
     for (owner, members) in &model.record_members {
         let owner = qualified_class_name(prefix, owner);
         layouts

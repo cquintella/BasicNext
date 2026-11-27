@@ -138,6 +138,10 @@ impl<'a> Executor<'a, '_> {
                     if self.call_depth == 0
                         && let Some(captured) = &mut self.session_captured_symbols
                     {
+                        #[expect(
+                            clippy::iter_over_hash_type,
+                            reason = "inserts into a map: the order changes nothing"
+                        )]
                         for (sym, val) in symbols {
                             captured.insert(sym, val);
                         }

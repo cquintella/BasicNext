@@ -205,6 +205,10 @@ impl ReplSession {
             &mut io::BufReader::new(io::empty()),
             &mut stdout_buf,
         );
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each name is forgotten on its own: the order changes nothing"
+        )]
         for name in var_symbol_map.keys() {
             if !self.accumulator.variables().contains_key(name) {
                 self.session.forget_variable(name);

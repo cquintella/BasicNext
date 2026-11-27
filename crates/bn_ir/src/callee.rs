@@ -93,7 +93,11 @@ impl CalleeTable {
                 }
             }
         }
-        for (name, id) in &functions {
+        // In function order: when two names share an owner and method, the
+        // first function keeps it on every compile.
+        let mut ordered = functions.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|(_, id)| id.index());
+        for (name, id) in ordered {
             if !table.by_name.contains_key(name) {
                 let callee = resolve(module, &functions, name);
                 table.by_name.insert(name.clone(), callee);

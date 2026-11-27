@@ -364,6 +364,10 @@ impl std::ops::DerefMut for ProviderSet {
 
 impl Drop for ProviderSet {
     fn drop(&mut self) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each provider closes only what it holds: the order changes nothing"
+        )]
         for provider in self.0.values_mut() {
             provider.close_all();
         }

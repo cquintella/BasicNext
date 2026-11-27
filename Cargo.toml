@@ -34,6 +34,8 @@ trivial_casts = "deny"
 unreachable_pub = "deny"
 
 [workspace.lints.clippy]
+# Output is deterministic (DEC-72): a hash iteration is ordered or justified.
+iter_over_hash_type = "deny"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Restriction lints adopted as the project standard (secure, readable code).

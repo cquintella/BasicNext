@@ -36,7 +36,11 @@ pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a N
             MemberBinding::Body => None,
         }
     } else {
-        for table in module.library_bindings.values() {
+        // In module order, so a member two libraries name resolves the same
+        // way on every compile.
+        let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+        tables.sort_by_key(|(module, _)| module.0);
+        for (_, table) in tables {
             if let Some(MemberBinding::Native(binding)) = table.member(name) {
                 return Some(binding);
             }

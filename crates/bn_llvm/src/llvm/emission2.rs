@@ -383,6 +383,10 @@ pub(crate) fn cleanup_owned_memory(
         ));
     };
     let mut struct_symbols = Vec::new();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "collected, then sorted by symbol id below"
+    )]
     for (symbol, ty) in &analysis.symbols {
         if let Some(owner) = struct_owner(module, ty) {
             struct_symbols.push((symbol.0, *symbol, owner));

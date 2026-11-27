@@ -324,7 +324,20 @@ pub(crate) fn lower_call_instruction(
                 name.strip_prefix("@super:").unwrap_or(name),
                 state,
             );
+            // A call from program code into a library member written in BN
+            // names the program's call as the place a stop inside it is
+            // reported (error.md; BDFL decision, 2026-11-26).
+            let target = name.strip_prefix("@super:").unwrap_or(name);
+            let enters_library = !state.library_body
+                && module
+                    .functions
+                    .iter()
+                    .any(|function| function.name == target && module.is_library_body(function));
+            let previous = enters_library.then(|| crate::traps::enter_library_call(text, state));
             lower_user_call(text, module, *destination, name, arguments, analysis, state);
+            if let Some(previous) = previous {
+                crate::traps::leave_library_call(text, &previous);
+            }
         }
         "HOST.Random.Seed" => {
             let seed = extend_to_i64(

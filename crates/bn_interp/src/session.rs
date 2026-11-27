@@ -181,6 +181,10 @@ impl InteractiveSession {
 
         // 2. Prepare restored symbols
         let mut session_bindings = HashMap::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "inserts into and removes from maps by name: the order changes nothing"
+        )]
         for (name, symbol_id) in variable_symbol_map {
             if let Some(val) = self.state.variable_values.get(name) {
                 session_bindings.insert(*symbol_id, val.clone());
@@ -224,6 +228,7 @@ impl InteractiveSession {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
+            in_library_body: false,
             session_bindings,
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
@@ -284,6 +289,10 @@ impl InteractiveSession {
         // 7. Extract updated variable bindings
         let captured = executor.session_captured_symbols.take().unwrap_or_default();
         let mut updated_variables = BTreeMap::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "inserts into and removes from maps by name: the order changes nothing"
+        )]
         for (name, symbol_id) in variable_symbol_map {
             if let Some(val) = captured.get(symbol_id) {
                 updated_variables.insert(name.clone(), val.clone());

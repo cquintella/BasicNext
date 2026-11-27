@@ -563,7 +563,11 @@ fn publish(
     };
     let analyzed = analyze_documents(&entry, documents, session);
     *navigation = analyzed.navigation;
-    for (open_uri, diagnostics) in analyzed.diagnostics {
+    // In URI order, so the client receives the notifications in the same
+    // order on every run.
+    let mut published = analyzed.diagnostics.into_iter().collect::<Vec<_>>();
+    published.sort_by(|left, right| left.0.cmp(&right.0));
+    for (open_uri, diagnostics) in published {
         let open_uri = open_uri
             .parse::<Uri>()
             .map_err(|error| format!("invalid open document URI: {error}"))?;

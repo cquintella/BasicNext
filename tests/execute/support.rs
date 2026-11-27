@@ -177,7 +177,7 @@ impl bn_interp::provider::Provider for TestMathProvider {
             }
             "MODE" => {
                 let nums = arguments.first().map(extract_floats).unwrap_or_default();
-                let mut counts = std::collections::HashMap::new();
+                let mut counts = std::collections::BTreeMap::new();
                 for &n in &nums {
                     *counts.entry(n.to_bits()).or_insert(0) += 1;
                 }

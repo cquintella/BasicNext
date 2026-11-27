@@ -355,6 +355,10 @@ impl Analyzer {
     /// Ends the narrowing of every binding in `written` (the writes of a
     /// nested block) that `locals` knows.
     pub(crate) fn end_narrowings(written: &HashSet<String>, locals: &mut HashMap<String, Symbol>) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each name ends its own narrowing: the order changes nothing"
+        )]
         for name in written {
             Self::end_narrowing_of(name, locals);
         }

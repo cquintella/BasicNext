@@ -425,6 +425,8 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) call_depth: usize,
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
     pub(crate) frame_pool: FramePool,
+    /// The run is inside a library member written in BN (see `call_named_resolved`).
+    pub(crate) in_library_body: bool,
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -474,6 +476,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
+            in_library_body: false,
             session_bindings: HashMap::new(),
             session_captured_symbols: None,
             cancel_flag: None,

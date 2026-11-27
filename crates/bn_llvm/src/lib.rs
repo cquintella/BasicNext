@@ -118,6 +118,9 @@ struct BlockState {
 
 #[allow(clippy::struct_excessive_bools)]
 struct EmissionState {
+    /// The function is a library member written in BN: its traps are
+    /// reported at the program's call (`traps::enter_library_call`).
+    library_body: bool,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -141,6 +144,7 @@ impl EmissionState {
     #[cfg(test)]
     fn for_tests() -> Self {
         Self {
+            library_body: false,
             print_count: 0,
             input_cleanup_count: 0,
             continuation_count: 0,
@@ -330,7 +334,10 @@ pub fn lower_validated_module_with_link_metadata(
     define_trap_globals(&mut text, render);
     let referenced = text.referenced_globals();
     let mut metadata = NativeLinkMetadata::default();
-    for table in module.library_bindings.values() {
+    // In module order: the link list reaches the linker in this order.
+    let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+    tables.sort_by_key(|(module, _)| module.0);
+    for (_, table) in tables {
         let used = table.members.values().any(|member| match member {
             bn_ir::binding::MemberBinding::Native(native) => referenced.contains(&native.symbol),
             bn_ir::binding::MemberBinding::Body => false,

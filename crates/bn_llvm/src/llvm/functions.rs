@@ -216,6 +216,7 @@ pub(crate) fn emit_function(
         span: traps::unknown_span(),
         is_start,
         synchronize_prints,
+        library_body: module.is_library_body(function),
         return_llvm: if is_start {
             T::I32
         } else {

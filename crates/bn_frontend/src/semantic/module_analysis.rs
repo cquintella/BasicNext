@@ -150,6 +150,10 @@ pub(crate) fn analyze_with_modules_mode(
             .collect(),
         struct_fields: {
             let mut fields = analyzer.struct_fields;
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "each imported STRUCT inserts its own key: the order changes nothing"
+            )]
             for ((module, name), info) in &analyzer.imported_types {
                 if info.kind == DeclarationKind::Struct {
                     fields.insert(format!("#{}.{}", module.0, name), info.field_order.clone());

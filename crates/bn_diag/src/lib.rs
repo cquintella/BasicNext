@@ -28,7 +28,7 @@ pub mod trap_texts;
 /// [`REGISTRY`] table. Every identity is a `const` on this type
 /// (`DiagId::TYPE_MISMATCH`); there is no way to construct an identity whose
 /// code is not a registry row.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct DiagId(u16);
 
 /// One registry row: machine code, Fluent message id, default severity and the
@@ -415,7 +415,7 @@ pub struct RenderedDiagnostic {
 
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
-    entries: HashMap<DiagId, CatalogEntry>,
+    entries: std::collections::BTreeMap<DiagId, CatalogEntry>,
 }
 
 impl Catalog {
@@ -557,7 +557,7 @@ impl Catalog {
     }
 
     fn from_shards<const N: usize>(shards: [&str; N]) -> Result<Self, String> {
-        let mut entries = HashMap::new();
+        let mut entries = std::collections::BTreeMap::new();
         let mut codes = HashSet::new();
         for shard in shards {
             let parsed = parse_shard(shard)?;

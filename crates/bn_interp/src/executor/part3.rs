@@ -151,7 +151,21 @@ impl<'a> Executor<'a, '_> {
             self.pinned_dispatch.push(pinned);
         }
         self.call_depth += 1;
-        let result = self.function(&self.module.functions[index], arguments);
+        // A stop inside a library member written in BN is reported at the
+        // program's call (error.md; BDFL decision, 2026-11-26): the outermost
+        // call from program code into a library body takes the location.
+        let enters_library =
+            !self.in_library_body && self.module.is_library_body(&self.module.functions[index]);
+        if enters_library {
+            self.in_library_body = true;
+        }
+        let mut result = self.function(&self.module.functions[index], arguments);
+        if enters_library {
+            self.in_library_body = false;
+            if let Err(diagnostic) = &mut result {
+                relocate(diagnostic, span);
+            }
+        }
         self.call_depth = self.call_depth.saturating_sub(1);
         if pinned.is_some() {
             let _ = self.pinned_dispatch.pop();
@@ -520,6 +534,10 @@ impl<'a> Executor<'a, '_> {
 
     /// Tells every library the core destroyed the object at `handle`.
     pub(crate) fn notify_object_destroyed(&mut self, handle: Handle) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each library forgets only its own handle: the order changes nothing"
+        )]
         for provider in self.libraries.values_mut() {
             provider.object_destroyed(handle);
         }
@@ -611,5 +629,15 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
 
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn provider::Provider>) {
         self.libraries.insert(library, provider);
+    }
+}
+
+/// Moves `diagnostic` and its labels to `span`, the program's call.
+fn relocate(diagnostic: &mut Diagnostic, span: Span) {
+    diagnostic.span = span;
+    if let Some(structured) = &mut diagnostic.structured {
+        for label in &mut structured.labels {
+            label.span = span;
+        }
     }
 }

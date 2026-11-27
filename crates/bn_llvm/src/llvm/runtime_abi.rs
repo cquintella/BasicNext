@@ -167,6 +167,7 @@ signatures! {
     TEXT_UINT = "bn_rt_text_uint"(I64) -> Ptr;
     TRAP_REPORT = "bn_rt_trap_report"(Ptr, I64, I64, I64, I64) -> Void;
     TRAP_REPORT_FAILURE = "bn_rt_trap_report_failure"(Ptr) -> Void;
+    LIBRARY_CALL_SITE = "bn_rt_library_call_site"(Ptr) -> Ptr;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
 }

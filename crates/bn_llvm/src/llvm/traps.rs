@@ -52,6 +52,15 @@ const FACT: char = '\u{1c}';
 /// The constant a `stop` call passes `bn_rt_library_stop`: the member's
 /// name and its declared ids, `member\u{1f}A+B`.
 const STOP_CALL_PREFIX: &str = "@.bn_stopcall_";
+/// The rendered location of a program call into a library member written in
+/// BN, `block\u{1f}indent`, which `bn_rt_library_call_site` holds while the
+/// member runs.
+const CALL_SITE_PREFIX: &str = "@.bn_callsite_";
+/// Starts the payload of a trap raised inside such a member, and, in its
+/// rendered text, stands for the call site's location block.
+const CALL_SITE: char = '\u{3}';
+/// Starts a note line of such a trap: it takes the call site's indent.
+const NOTE_INDENT: char = '\u{4}';
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
 
@@ -106,7 +115,11 @@ pub(crate) fn trap_symbol(
     facts: Vec<(&'static str, Fact)>,
 ) -> (String, Vec<O>) {
     let mut runtime = Vec::new();
-    let mut payload = id.code().to_owned();
+    let mut payload = String::new();
+    if state.library_body {
+        payload.push(CALL_SITE);
+    }
+    payload.push_str(id.code());
     payload.push_str(&span_payload(state));
     for (name, fact) in facts {
         let value = match fact {
@@ -460,6 +473,11 @@ pub(crate) fn define_trap_globals(
         let payload = unhex(&hex).unwrap_or_default();
         text.global(message(format!("{STOP_CALL_PREFIX}{hex}"), &payload));
     }
+    let call_sites = referenced(CALL_SITE_PREFIX);
+    if !call_sites.is_empty() {
+        define_call_sites(text, &call_sites, render);
+        report_function(text, &crate::runtime_abi::LIBRARY_CALL_SITE);
+    }
     // The ARC glue reports a broken core invariant with the null set.
     let failure = &crate::runtime_abi::TRAP_REPORT_FAILURE;
     if !sets.is_empty() || globals.contains(failure.name) {
@@ -469,15 +487,112 @@ pub(crate) fn define_trap_globals(
         return;
     }
     for hex in symbols {
-        let rendered = unhex(&hex)
-            .and_then(|payload| decode(&payload))
-            .map_or_else(
-                || "error: runtime failure".into(),
-                |diagnostic| render(&diagnostic),
-            );
+        let payload = unhex(&hex).unwrap_or_default();
+        let (library, payload) = payload
+            .strip_prefix(CALL_SITE)
+            .map_or((false, payload.as_str()), |rest| (true, rest));
+        let rendered = decode(payload).map_or_else(
+            || "error: runtime failure".into(),
+            |diagnostic| {
+                let text = render(&diagnostic);
+                if library { at_call_site(&text) } else { text }
+            },
+        );
         text.global(message(format!("{PREFIX}{hex}"), &rendered));
     }
     report_function(text, &crate::runtime_abi::TRAP_REPORT);
+}
+/// Defines every call-site constant the module references: the location
+/// block a diagnostic at that call would show, and the indent of its notes.
+fn define_call_sites(
+    text: &mut crate::ir::LlvmModule,
+    hexes: &std::collections::BTreeSet<String>,
+    render: &dyn Fn(&Diagnostic) -> String,
+) {
+    for hex in hexes {
+        let site = unhex(hex)
+            .and_then(|payload| {
+                let mut fields = payload.split(FIELD);
+                let _ = fields.next();
+                decode_span(&mut fields)
+            })
+            .and_then(|span| {
+                Diagnostic::structured(
+                    DiagId::NUMERIC_OVERFLOW,
+                    vec![("operation".into(), DiagnosticValue::Text(String::new()))],
+                    primary(span),
+                )
+                .ok()
+            })
+            .map(|diagnostic| location_block(&render(&diagnostic)))
+            .unwrap_or_default();
+        let bytes = site.bytes().chain(std::iter::once(0)).collect();
+        text.global(crate::ir::LlvmGlobal::c_string(
+            format!("{CALL_SITE_PREFIX}{hex}"),
+            bytes,
+            true,
+        ));
+    }
+}
+
+/// The location lines of a rendered diagnostic (after its first line, before
+/// its notes) and, after `\u{1f}`, the indent its notes take.
+fn location_block(rendered: &str) -> String {
+    let mut block = String::new();
+    let mut indent = String::from("  ");
+    for line in rendered.lines().skip(1) {
+        if line.trim_start().starts_with("= ") {
+            break;
+        }
+        if let Some(arrow) = line.find("-->") {
+            indent = " ".repeat(arrow + 1);
+        }
+        block.push_str(line);
+        block.push('\n');
+    }
+    format!("{block}{FIELD}{indent}")
+}
+
+/// `rendered` with its location lines replaced by [`CALL_SITE`] and each
+/// note line starting with [`NOTE_INDENT`] instead of its own indent.
+fn at_call_site(rendered: &str) -> String {
+    let mut lines = rendered.lines();
+    let mut text = lines.next().unwrap_or_default().to_owned();
+    text.push('\n');
+    text.push(CALL_SITE);
+    let mut notes = Vec::new();
+    for line in lines {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("= ") || !notes.is_empty() {
+            notes.push(format!("{NOTE_INDENT}{trimmed}"));
+        }
+    }
+    text.push_str(&notes.join("\n"));
+    text
+}
+
+/// Names the program's call at the current span as the place a stop inside
+/// the library member it calls is reported; returns the register holding
+/// the previous call site, for [`leave_library_call`].
+pub(crate) fn enter_library_call(
+    text: &mut crate::ir::LlvmModule,
+    state: &EmissionState,
+) -> String {
+    let symbol = format!("{CALL_SITE_PREFIX}{}", hex(&span_payload(state)));
+    let previous = format!("callsite{}", text.fresh_tag());
+    text.assign(
+        previous.clone(),
+        crate::runtime_abi::LIBRARY_CALL_SITE.call([O::global(symbol)]),
+    );
+    previous
+}
+
+/// Restores the call site [`enter_library_call`] replaced.
+pub(crate) fn leave_library_call(text: &mut crate::ir::LlvmModule, previous: &str) {
+    text.assign(
+        format!("{previous}.restored"),
+        crate::runtime_abi::LIBRARY_CALL_SITE.call([O::reg(previous)]),
+    );
 }
 
 /// Declares the `bn_rt` report function `report`. The native link provides it.
