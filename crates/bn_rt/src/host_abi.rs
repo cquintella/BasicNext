@@ -66,7 +66,7 @@ extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return bn_abi::HOST_ERR_INVALID_INPUT;
     };
-    match crate::c_stdio::libc_write_stdout(slice) {
+    match crate::console::libc_write_stdout(slice) {
         Ok(()) => BN_OK,
         Err(error) => bn_abi::host_status_from_io_error(&error),
     }

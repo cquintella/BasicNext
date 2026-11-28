@@ -196,7 +196,7 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     // What the program printed comes first, as under `bni`: the report
     // follows it and the stop loses nothing.
-    let _ = crate::c_stdio::libc_fflush();
+    let _ = crate::console::libc_fflush();
     let mut stderr = std::io::stderr().lock();
     let _ = writeln!(stderr, "{}", at_call_site(&fill(&text, [first, second])));
 }
