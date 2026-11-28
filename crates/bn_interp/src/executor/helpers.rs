@@ -1,4 +1,4 @@
-#![allow(clippy::wildcard_imports, dead_code)]
+#![allow(clippy::wildcard_imports)]
 use super::*;
 
 /// While a constructor, destructor or field initialiser of `function` runs on
@@ -83,30 +83,4 @@ pub fn conversion_overflow(value: i128, kind: IntegerType, span: Span) -> Diagno
         ),
         span,
     )
-}
-
-pub(super) fn runtime_error(
-    id: bn_diag::DiagId,
-    message: impl Into<String>,
-    span: Span,
-) -> Diagnostic {
-    let message: String = message.into();
-    let argument = match id.argument_schema() {
-        [only] => (only.name, message.into()),
-        schema => unreachable!(
-            "{} needs an explicit argument mapping ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        vec![(argument.0.into(), argument.1)],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
 }

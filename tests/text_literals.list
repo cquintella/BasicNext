@@ -1172,7 +1172,6 @@ crates/bn_interp/src/executor/debug_view.rs	prose	→ dead (NULL)
 crates/bn_interp/src/executor/helpers.rs	identifier	HOST.Console
 crates/bn_interp/src/executor/helpers.rs	prose	console operation
 crates/bn_interp/src/executor/helpers.rs	prose	non-console value
-crates/bn_interp/src/executor/helpers.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_interp/src/executor/ownership.rs	prose	field path slot is absent
 crates/bn_interp/src/executor/helpers.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor/part1.rs	prose	Phi cannot execute in the function entry block
