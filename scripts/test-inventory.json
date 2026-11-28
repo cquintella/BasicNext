@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::parity::a_logger_released_twice_is_double_release_on_both_backends",
     "bn::test/suppressions::an_allow_is_read_on_one_line_or_several",
     "bn_rt::lib/bn_rt::host_abi::tests::a_busy_file_does_not_hold_up_a_write_to_another",
     "bn::test/codegen_tests::fixed_vector_ownership_is_one_loop_whatever_the_length",
