@@ -10,7 +10,7 @@ use crate::terminal::terminal_dimensions;
 const CLS: &str = "\x1b[2J\x1b[H";
 const BEEP: &str = "\x07";
 
-/// Console provider failure, with the same codes/messages as `bn run`.
+/// Console provider failure, with the same codes/messages as `bni run`.
 #[derive(Debug)]
 pub enum ConsoleError {
     Unavailable(&'static str),

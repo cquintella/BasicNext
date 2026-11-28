@@ -99,7 +99,7 @@ pub fn is_not_available(value: &Value) -> bool {
     matches!(value, Value::NotAvailable)
 }
 
-/// Host-supplied arguments and clocks for one `bn run` execution.
+/// Host-supplied arguments and clocks for one `bni run` execution.
 pub struct HostEnv {
     arguments: Vec<String>,
     clock: ClockKind,

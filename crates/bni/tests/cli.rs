@@ -1000,7 +1000,7 @@ fn eval_host_exec_produces_structured_json_without_channel_corruption() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// 4.4 — a restricted profile denies HOST.Exec in eval exactly as in `bn run`
+/// 4.4 — a restricted profile denies HOST.Exec in eval exactly as in `bni run`
 /// and native artifacts: the call returns Error 11 and the child side-effect
 /// marker is never produced (GC-POL: denial is observed, not just reported).
 #[test]
