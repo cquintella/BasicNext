@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_void};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 
@@ -29,7 +29,9 @@ const CAPABILITY_FILESYSTEM: &str = "FileSystem";
 
 struct OpenFiles {
     next: u64,
-    files: HashMap<u64, File>,
+    /// Each file behind its own lock: a write holds that file only, never the
+    /// table, so a slow write does not stall the other files.
+    files: HashMap<u64, Arc<Mutex<File>>>,
 }
 
 fn open_files() -> std::sync::MutexGuard<'static, OpenFiles> {
@@ -97,7 +99,7 @@ extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *
     let mut files = open_files();
     let handle = files.next;
     files.next = files.next.saturating_add(1);
-    drop(files.files.insert(handle, opened));
+    drop(files.files.insert(handle, Arc::new(Mutex::new(opened))));
     // SAFETY: `file` was checked non-null. The caller owns the slot.
     unsafe { file.write(handle) };
     BN_OK
@@ -114,10 +116,10 @@ extern "C" fn program_file_write(
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return bn_abi::HOST_ERR_INVALID_INPUT;
     };
-    let mut files = open_files();
-    let Some(opened) = files.files.get_mut(&file) else {
+    let Some(opened) = open_files().files.get(&file).map(Arc::clone) else {
         return bn_abi::HOST_ERR_BROKEN_PIPE;
     };
+    let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
     match opened.write_all(slice) {
         Ok(()) => BN_OK,
         Err(error) => bn_abi::host_status_from_io_error(&error),
@@ -317,6 +319,46 @@ fn report_text(text: *const c_char) -> String {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
+
+    /// A write holds only its own file: while one file is busy (its lock
+    /// held, as by a slow write), a write to another file goes through.
+    #[test]
+    fn a_busy_file_does_not_hold_up_a_write_to_another() {
+        let directory = std::env::temp_dir().join(format!("bn-rt-files-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create directory");
+        let open = |name: &str| {
+            let file = std::fs::File::create(directory.join(name)).expect("create file");
+            let mut files = super::open_files();
+            let handle = files.next;
+            files.next += 1;
+            files
+                .files
+                .insert(handle, std::sync::Arc::new(std::sync::Mutex::new(file)));
+            handle
+        };
+        let (busy, other) = (open("busy.log"), open("other.log"));
+        let held = std::sync::Arc::clone(&super::open_files().files[&busy]);
+        let busy_guard = held.lock().expect("hold the busy file");
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let bytes = b"line\n";
+            let status = super::program_file_write(
+                std::ptr::null_mut(),
+                other,
+                bytes.as_ptr(),
+                i64::try_from(bytes.len()).expect("length"),
+            );
+            let _ = sent.send(status);
+        });
+        let status = received
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the other file's write went through");
+        assert_eq!(status, BN_OK);
+        drop(busy_guard);
+        super::program_file_close(std::ptr::null_mut(), busy);
+        super::program_file_close(std::ptr::null_mut(), other);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     use bn_abi::{BN_OK, bn_ctx, bn_report, bn_report_set};
 
