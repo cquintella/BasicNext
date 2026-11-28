@@ -859,6 +859,8 @@ fn binary_supported(operator: &str, left: &Type, right: &Type, result: &Type) ->
 
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
+#[path = "llvm/counted_loop.rs"]
+mod counted_loop;
 
 #[path = "llvm/arc.rs"]
 mod arc;

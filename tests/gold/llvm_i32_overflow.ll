@@ -115,7 +115,7 @@ declare i32 @bn_rt_net_udp_packet_source(i64, ptr, ptr)
 declare i32 @bn_rt_host_num_procs(ptr)
 declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
 
-define i32 @main(i32 %argc, ptr %argv) {
+define i32 @main(i32 %argc, ptr %argv) nounwind {
 b0:
   store i32 %argc, ptr @.bn_argc
   store ptr %argv, ptr @.bn_argv

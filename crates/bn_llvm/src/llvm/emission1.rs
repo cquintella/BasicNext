@@ -360,51 +360,77 @@ pub(crate) fn lower_scalar_instruction(
                     O::zero_initializer(),
                     O::reg(struct_data.clone()),
                 ));
-                for index in 0..len {
-                    let elem_ptr = format!("vecdefelemptr{dest}_{index}");
-                    let offset = (index as u64).saturating_mul(bytes);
+                // One loop: each element points at its block of the data.
+                let data = O::reg(struct_data);
+                let (array_ty, base_ptr) = (array.clone(), base.clone());
+                let tag = format!("vecdefstruct{dest}");
+                super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
+                    let offset = format!("{tag}_offset");
                     text.assign(
-                        elem_ptr.clone(),
+                        &offset,
+                        I::Binary {
+                            op: crate::ir::BinaryOp::Mul,
+                            ty: T::I64,
+                            lhs: at.clone(),
+                            rhs: O::uint(bytes),
+                        },
+                    );
+                    let elem_ptr = format!("{tag}_element");
+                    text.assign(
+                        &elem_ptr,
+                        I::gep(T::I8, data.clone(), vec![(T::I64, O::reg(&offset))]),
+                    );
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
                         I::gep(
-                            T::I8,
-                            O::reg(struct_data.clone()),
-                            vec![(T::I64, O::uint(offset))],
+                            array_ty.clone(),
+                            base_ptr.clone(),
+                            vec![(T::I32, O::int(0)), (T::I64, at.clone())],
                         ),
                     );
-                    let slot = format!("vecdefaultslot{dest}_{index}");
-                    text.assign(slot.clone(), I::gep(array.clone(), base.clone(), at(index)));
                     text.emit(I::store(T::Ptr, O::reg(elem_ptr), O::reg(slot)));
-                }
-            } else {
-                for index in 0..len {
-                    let slot = format!("vecdefaultslot{dest}_{index}");
-                    text.assign(slot.clone(), I::gep(array.clone(), base.clone(), at(index)));
-                    let zero = match element_llvm.clone() {
-                        T::I1 | T::I8 | T::I16 | T::I32 | T::I64 => O::int(0),
-                        T::Float | T::Double => O::float(0.0),
-                        // A STRING element defaults to "", as a scalar STRING does.
-                        T::Ptr if **element == Type::String => {
-                            crate::layout::string_payload(".bn_empty")
-                        }
-                        T::Ptr => O::null(),
-                        other
-                            if crate::layout::is_one_of(
-                                &other,
-                                &[
-                                    crate::layout::handle_result_ty(),
-                                    crate::layout::status_pointer_ty(),
-                                ],
-                            ) =>
-                        {
-                            O::zero_initializer()
-                        }
-                        _ => unreachable!(
-                            "{}",
-                            bn_catalog::text("llvm", "msg.validated_vector_element_type")
+                });
+            } else if **element == Type::String {
+                // A STRING element defaults to "", as a scalar STRING does:
+                // one loop stores the empty payload in every slot.
+                let (array_ty, base_ptr) = (array.clone(), base.clone());
+                let tag = format!("vecdefstring{dest}");
+                super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
+                        I::gep(
+                            array_ty.clone(),
+                            base_ptr.clone(),
+                            vec![(T::I32, O::int(0)), (T::I64, at.clone())],
                         ),
-                    };
-                    text.emit(I::store(element_ty.clone(), zero, O::reg(slot)));
+                    );
+                    text.emit(I::store(
+                        T::Ptr,
+                        crate::layout::string_payload(".bn_empty"),
+                        O::reg(slot),
+                    ));
+                });
+            } else {
+                // Every other element defaults to all-zero bits (0, 0.0,
+                // null, an empty handle or status): one store of the array.
+                match element_llvm {
+                    T::I1 | T::I8 | T::I16 | T::I32 | T::I64 | T::Float | T::Double | T::Ptr => {}
+                    other
+                        if crate::layout::is_one_of(
+                            &other,
+                            &[
+                                crate::layout::handle_result_ty(),
+                                crate::layout::status_pointer_ty(),
+                            ],
+                        ) => {}
+                    _ => unreachable!(
+                        "{}",
+                        bn_catalog::text("llvm", "msg.validated_vector_element_type")
+                    ),
                 }
+                text.emit(I::store(array.clone(), O::zero_initializer(), base.clone()));
             }
             text.assign(format!("vecdefaultptr{dest}"), I::gep(array, base, at(0)));
             let fat = T::struct_of([T::Ptr, T::I32]);

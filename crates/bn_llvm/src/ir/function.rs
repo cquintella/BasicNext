@@ -35,7 +35,10 @@ impl LlvmFunction {
             params,
             blocks: Vec::new(),
             linkage: None,
-            attributes: Vec::new(),
+            // Nothing unwinds through Basic Next code: a panic in the Rust
+            // runtime stops at its `extern "C"` boundary (it aborts), so every
+            // function bnc defines is `nounwind`.
+            attributes: vec!["nounwind".into()],
         }
     }
 
@@ -128,8 +131,6 @@ mod tests {
                 (LlvmType::I32, "b".to_string()),
             ],
         );
-        def.add_attribute("nounwind");
-
         let entry = def.add_block("entry");
         entry.push_assign(
             "res",

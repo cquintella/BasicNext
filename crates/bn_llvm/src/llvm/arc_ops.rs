@@ -214,18 +214,21 @@ pub(crate) fn emit_ownership(
         );
         // An emptied slot (`Take` after `RELEASE`) holds no elements.
         let done = skip_if_null(text, &LlvmOperand::reg(format!("{tag}_data")), state);
-        for index in 0..count {
-            let element_reg = format!("{tag}_{index}");
+        // One loop over the elements, whatever their number: unrolling grew
+        // the code with the vector's length on every retain and release.
+        let data = LlvmOperand::reg(format!("{tag}_data"));
+        let count_len = usize::try_from(count).expect("vector length fits usize");
+        let walk = format!("{tag}_walk");
+        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+            let element_reg = format!("{walk}_element");
             text.assign(
                 format!("{element_reg}_ptr"),
                 LlvmInst::GetElementPtr {
-                    inbounds: false,
+                    // The index stays below the vector's length.
+                    inbounds: true,
                     elem_ty: llvm(element),
-                    ptr: LlvmOperand::reg(format!("{tag}_data")),
-                    indices: vec![(
-                        I64,
-                        LlvmOperand::int(i64::try_from(index).expect("vector index fits i64")),
-                    )],
+                    ptr: data.clone(),
+                    indices: vec![(I64, at.clone())],
                 },
             );
             text.assign(
@@ -243,7 +246,7 @@ pub(crate) fn emit_ownership(
                 &LlvmOperand::reg(&element_reg),
                 state,
             );
-        }
+        });
         join(text, done, state);
     } else if *ty == Type::String {
         emit_string_buffer(text, op, operand);

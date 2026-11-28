@@ -414,7 +414,7 @@ mod tests {
         };
         module.insert_assign(position, "x", phi);
         module.end_function();
-        let expected = "define void @f() {\n; prologue\nb0:\n  %early = alloca i32\n  %slot = alloca ptr\n  br label %loop\nloop:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\n";
+        let expected = "define void @f() nounwind {\n; prologue\nb0:\n  %early = alloca i32\n  %slot = alloca ptr\n  br label %loop\nloop:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\n";
         assert_eq!(module.render(), expected);
     }
 
@@ -431,7 +431,8 @@ mod tests {
         };
         module.insert_assign(position, "x", phi);
         module.end_function();
-        let expected = "define void @f() {\nb0:\n  %x = phi i32 [ 1, %b1 ]\n  ret void\n}\n";
+        let expected =
+            "define void @f() nounwind {\nb0:\n  %x = phi i32 [ 1, %b1 ]\n  ret void\n}\n";
         assert_eq!(module.render(), expected);
         let typed = LlvmInst::store(LlvmType::I32, LlvmOperand::int(1), LlvmOperand::reg("s"));
         module.emit(typed);
@@ -462,7 +463,7 @@ mod tests {
         };
         module.insert_assign(position, "x", phi);
         module.end_function();
-        let expected = "define void @f() {\nb0:\nb1:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\ndeclare i32 @bn_test_member(ptr)\n";
+        let expected = "define void @f() nounwind {\nb0:\nb1:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\ndeclare i32 @bn_test_member(ptr)\n";
         assert_eq!(module.render(), expected);
     }
 }

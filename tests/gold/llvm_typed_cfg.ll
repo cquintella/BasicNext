@@ -114,7 +114,7 @@ declare i32 @bn_rt_net_udp_packet_copy_to(i64, ptr, i32, ptr)
 declare i32 @bn_rt_net_udp_packet_source(i64, ptr, ptr)
 declare i32 @bn_rt_host_num_procs(ptr)
 
-define i32 @main(i32 %argc, ptr %argv) {
+define i32 @main(i32 %argc, ptr %argv) nounwind {
 b0:
   store i32 %argc, ptr @.bn_argc
   store ptr %argv, ptr @.bn_argv
