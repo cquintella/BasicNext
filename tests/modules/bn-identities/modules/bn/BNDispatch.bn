@@ -1,0 +1,5 @@
+EXPORT CLASS Queue
+    PUBLIC STATIC FUNCTION Serial() AS Queue OR Error
+        RETURN NEW Queue()
+    END FUNCTION
+END CLASS

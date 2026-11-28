@@ -1,0 +1,97 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! A source file larger than `bn_limits::source::SOURCE_BYTES` is the
+//! diagnostic `SOURCE_TOO_LARGE` on `bni check`, `bni run` and `bnc`, for the
+//! executable module and for an imported one; a file of exactly the ceiling
+//! is read.
+
+use super::support::{TestDir, bnc, bni, run};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const LIMIT: usize = bn_limits::source::SOURCE_BYTES;
+const SOURCE_CODE: &str = "SOURCE_TOO_LARGE";
+const TIMEOUT: Duration = Duration::from_secs(300);
+const PROGRAM: &str = "FUNCTION Start() AS INTEGER\n    PRINT 1\n    RETURN 0\nEND FUNCTION\n";
+const IMPORTER: &str = "IMPORT Big AS Big\n\nFUNCTION Start() AS INTEGER\n    PRINT Big.One()\n    RETURN 0\nEND FUNCTION\n";
+const MODULE: &str = "EXPORT FUNCTION One() AS INTEGER\n    RETURN 1\nEND FUNCTION\n";
+
+/// `text` followed by comment lines until the file holds exactly `size` bytes.
+fn padded(text: &str, size: usize) -> String {
+    const LINE: usize = 64;
+    let mut out = String::with_capacity(size);
+    out.push_str(text);
+    while size - out.len() > LINE {
+        out.push_str("//");
+        out.push_str(&"x".repeat(LINE - 3));
+        out.push('\n');
+    }
+    let rest = size - out.len();
+    if rest >= 3 {
+        out.push_str("//");
+        out.push_str(&"x".repeat(rest - 3));
+        out.push('\n');
+    } else {
+        out.push_str(&"\n".repeat(rest));
+    }
+    assert_eq!(out.len(), size, "padding must reach the requested size");
+    out
+}
+
+fn write(directory: &TestDir, name: &str, text: &str) -> PathBuf {
+    let path = directory.join(name);
+    fs::write(&path, text).expect("write program");
+    path
+}
+
+fn assert_too_large(mut output: super::support::ProcessOutput, what: &str) {
+    output.accept_expected_status();
+    assert!(output.status.code().is_some(), "{what}: killed by a signal");
+    assert!(!output.status.success(), "{what} must be refused");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(SOURCE_CODE),
+        "{what} must report {SOURCE_CODE}: {stderr}"
+    );
+}
+
+fn assert_refused_everywhere(directory: &TestDir, entry: &Path) {
+    let checked = run(bni().arg("check").arg(entry), None, TIMEOUT).expect("bni check");
+    assert_too_large(checked, "bni check");
+    let ran = run(bni().arg("run").arg(entry), None, TIMEOUT).expect("bni run");
+    assert_too_large(ran, "bni run");
+    let artifact = directory.join("program");
+    let built = run(bnc().arg(entry).arg("-o").arg(&artifact), None, TIMEOUT).expect("bnc");
+    assert_too_large(built, "bnc");
+}
+
+#[test]
+fn a_source_of_exactly_the_ceiling_is_read() {
+    let directory = TestDir::new("source-at-limit").expect("directory");
+    let path = write(&directory, "limit.bn", &padded(PROGRAM, LIMIT));
+    let output = run(bni().arg("check").arg(&path), None, TIMEOUT).expect("bni check");
+    assert!(
+        output.status.success(),
+        "a file of {LIMIT} bytes must pass: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn an_executable_module_over_the_ceiling_is_source_too_large() {
+    let directory = TestDir::new("source-over-limit").expect("directory");
+    let path = write(&directory, "big.bn", &padded(PROGRAM, LIMIT + 1));
+    assert_refused_everywhere(&directory, &path);
+}
+
+#[test]
+fn an_imported_module_over_the_ceiling_is_source_too_large() {
+    let directory = TestDir::new("import-over-limit").expect("directory");
+    write(&directory, "Big.bn", &padded(MODULE, LIMIT + 1));
+    let entry = write(&directory, "main.bn", IMPORTER);
+    assert_refused_everywhere(&directory, &entry);
+}

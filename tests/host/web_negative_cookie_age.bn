@@ -1,0 +1,32 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// A negative cookie age is INVALID_ARGUMENT in CookieJar.Set and
+// CookieJar.SetWithPolicy, on both backends; the jar keeps no cookie. The
+// error names the member called, WithPolicy included.
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS INTEGER
+    LET jar AS Web.CookieJar = NEW Web.CookieJar()
+    LET plain AS VOID OR Error = jar.Set("sid", "1", "example.com", "/", -1)
+    IF plain IS Error THEN
+        PRINT plain.Code = Web.INVALID_ARGUMENT, plain.Operation
+    ELSE
+        PRINT "negative age accepted"
+    END IF
+    LET policy AS VOID OR Error = jar.SetWithPolicy("sid", "1", "example.com", "/", -1, FALSE, TRUE, "Lax")
+    IF policy IS Error THEN
+        PRINT policy.Code = Web.INVALID_ARGUMENT, policy.Operation
+    ELSE
+        PRINT "negative age accepted"
+    END IF
+    PRINT "cookies", jar.Count()
+    LET res AS Web.Response = NEW Web.Response()
+    LET sameSite AS VOID OR Error = res.SetCookieWithPolicy("sid", "1", "example.com", "/", 60000, FALSE, TRUE, "Sometimes")
+    IF sameSite IS Error THEN
+        PRINT sameSite.Code = Web.INVALID_ARGUMENT, sameSite.Operation
+    END IF
+    RETURN 0
+END FUNCTION

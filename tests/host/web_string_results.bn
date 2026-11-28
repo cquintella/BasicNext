@@ -1,0 +1,80 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Every `STRING OR Error` member bnc lowers on a value it can build alone:
+// the value and the failure cross the C ABI as a status and an
+// out-parameter, and both backends print the same lines. A BOOLEAN crosses
+// as an i32: SameSite=None needs secure TRUE, HttpOnly shows in the
+// header, and a cleartext response refuses a secure cookie.
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS INTEGER
+    LET res AS Web.Response = NEW Web.Response()
+    LET setHeader AS VOID OR Error = res.SetHeader("X-Kind", "abi")
+    PRINT "set header", setHeader IS Error
+    LET header AS STRING OR Error = res.Header("X-Kind")
+    IF header IS STRING THEN
+        PRINT "response header", header
+    END IF
+    LET noHeader AS STRING OR Error = res.Header("X-None")
+    IF noHeader IS Error THEN
+        PRINT "response header missing", noHeader.Operation
+    END IF
+
+    LET req AS Web.Request = NEW Web.Request()
+    LET param AS STRING OR Error = req.Param("id")
+    IF param IS Error THEN
+        PRINT "request param missing", param.Operation
+    END IF
+    LET cookie AS STRING OR Error = req.Cookie("sid")
+    IF cookie IS Error THEN
+        PRINT "request cookie missing", cookie.Operation
+    END IF
+    LET body AS STRING OR Error = req.Body(16)
+    IF body IS STRING THEN
+        PRINT "request body", LEN(body)
+    END IF
+    LET tooSmall AS STRING OR Error = req.Body(-1)
+    IF tooSmall IS Error THEN
+        PRINT "request body refused", tooSmall.Operation
+    END IF
+
+    LET jar AS Web.CookieJar = NEW Web.CookieJar()
+    LET setCookie AS VOID OR Error = jar.Set("sid", "123", "example.com", "/", 60000)
+    PRINT "set cookie", setCookie IS Error
+    LET found AS STRING OR Error = jar.Get("sid", "example.com", "/")
+    IF found IS STRING THEN
+        PRINT "cookie", found
+    END IF
+    LET missing AS STRING OR Error = jar.Get("none", "example.com", "/")
+    IF missing IS Error THEN
+        PRINT "cookie missing", missing.Operation
+    END IF
+
+    LET insecure AS VOID OR Error = jar.SetWithPolicy("a", "1", "example.com", "/", 60000, FALSE, TRUE, "None")
+    PRINT "jar none insecure", insecure IS Error
+    LET secure AS VOID OR Error = jar.SetWithPolicy("b", "2", "example.com", "/", 60000, TRUE, FALSE, "None")
+    PRINT "jar none secure", secure IS Error
+    LET flagged AS Web.Response = NEW Web.Response()
+    LET httpOnly AS VOID OR Error = flagged.SetCookieWithPolicy("a", "1", "example.com", "/", 60000, FALSE, TRUE, "Lax")
+    PRINT "response http only", httpOnly IS Error
+    LET setCookieHeader AS STRING OR Error = flagged.Header("Set-Cookie")
+    IF setCookieHeader IS STRING THEN
+        PRINT setCookieHeader
+    END IF
+    LET secureOnCleartext AS VOID OR Error = flagged.SetCookieWithPolicy("b", "2", "example.com", "/", 60000, TRUE, FALSE, "Lax")
+    PRINT "response secure on cleartext", secureOnCleartext IS Error
+
+    LET sc AS Web.Scraper = NEW Web.Scraper("<p>hello</p>")
+    LET text AS STRING OR Error = sc.Text("p")
+    IF text IS STRING THEN
+        PRINT "scraper", text
+    END IF
+    LET none AS STRING OR Error = sc.Text("div")
+    IF none IS Error THEN
+        PRINT "scraper missing", none.Operation
+    END IF
+    RETURN 0
+END FUNCTION

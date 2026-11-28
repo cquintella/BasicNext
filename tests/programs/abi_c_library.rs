@@ -1,0 +1,643 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! One library written in C calls `console_write` through `bn_ctx`. The
+//! header it includes is generated. Both backends print the same line.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use super::support::{TestDir, bnc, bni, run, workspace_root};
+
+const LINE: &str = "abi-c\n";
+const HEADER_MARK: &str = "/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */";
+const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+
+const MODULE: &str = "\
+EXPORT CLASS Probe\n\
+    PUBLIC STATIC FUNCTION Write() AS VOID OR Error\n\
+    END FUNCTION\n\
+END CLASS\n";
+
+const PROGRAM: &str = "\
+IMPORT BNAbiC AS Abi\n\
+FUNCTION Start() AS VOID\n\
+    LET wrote AS VOID OR Error = Abi.Probe.Write()\n\
+    IF wrote IS Error THEN\n\
+        RETURN\n\
+    END IF\n\
+END FUNCTION\n";
+
+fn header_path() -> PathBuf {
+    workspace_root().join("target/debug/bn_abi.h")
+}
+
+fn probe_source() -> PathBuf {
+    workspace_root().join("libraries/bn_distribution/abi_c/probe.c")
+}
+
+fn binding_text() -> String {
+    fs::read_to_string(workspace_root().join("libraries/bn_distribution/fixtures/abi_c.binding"))
+        .expect("read the C probe descriptor")
+}
+
+fn assert_generated_header(header: &Path) {
+    assert!(
+        header.is_file(),
+        "generated bn_abi.h is missing: {}",
+        header.display()
+    );
+    let text = fs::read_to_string(header).expect("read the generated header");
+    assert!(
+        text.starts_with(HEADER_MARK),
+        "the header is not the generated file"
+    );
+    assert!(
+        text.contains("bn_ctx") && text.contains("console_write"),
+        "the header does not publish the context and console_write"
+    );
+    assert!(
+        !workspace_root().join("crates/bn_abi/bn_abi.h").exists(),
+        "bn_abi.h is a source file"
+    );
+    assert!(
+        !workspace_root()
+            .join("crates/bn_abi/include/bn_abi.h")
+            .exists(),
+        "bn_abi.h is a source file"
+    );
+}
+
+fn assert_c_caller(source: &Path) {
+    let text = fs::read_to_string(source).expect("read the C library");
+    assert!(
+        text.contains("#include \"bn_abi.h\""),
+        "the C file does not include the generated header"
+    );
+    assert!(
+        text.contains("ctx->host->console_write"),
+        "the C file does not call console_write through bn_ctx"
+    );
+}
+
+fn compile_probe(header: &Path, source: &Path, object: &Path) {
+    let compiler = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let include = header.parent().expect("the header has a directory");
+    let output = Command::new(&compiler)
+        .args(["-Wall", "-Werror", "-c"])
+        .arg("-I")
+        .arg(include)
+        .arg(source)
+        .arg("-o")
+        .arg(object)
+        .output()
+        .expect("compile the C library");
+    assert!(
+        output.status.success(),
+        "the generated header did not compile the C library: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn program() -> TestDir {
+    let directory = TestDir::new("abi-c").expect("create a test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("create the library directory");
+    fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
+    fs::write(library.join("BNAbiC.bn"), MODULE).expect("write the module");
+    fs::write(library.join("BNAbiC.binding"), binding_text()).expect("write the descriptor");
+    directory
+}
+
+fn stdout_of(directory: &TestDir, backend: &str) -> Vec<u8> {
+    let entry = directory.join("main.bn");
+    let mut command = if backend == "bni" {
+        let mut command = bni();
+        command.arg("run").arg(&entry);
+        command
+    } else {
+        let artifact = directory.join("program");
+        let mut compile = bnc();
+        compile
+            .arg(&entry)
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(directory.path());
+        let compiled = run(&mut compile, None, TOOL_TIMEOUT).expect("run bnc");
+        assert!(
+            compiled.status.success(),
+            "bnc: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        Command::new(artifact)
+    };
+    command.current_dir(directory.path());
+    let output = run(&mut command, None, TOOL_TIMEOUT).expect("run the program");
+    assert!(
+        output.status.success(),
+        "{backend}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+#[test]
+fn a_c_library_prints_the_same_line_on_both_backends() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let source = probe_source();
+    assert_c_caller(&source);
+    let directory = program();
+    compile_probe(&header, &source, &directory.join("probe.o"));
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(interpreted, LINE.as_bytes(), "bni");
+    assert_eq!(compiled, interpreted, "bni and bnc differ");
+}
+
+#[test]
+fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = program();
+    let root = directory.path();
+    let source = root.join("generic.c");
+    let object = root.join("generic.o");
+    let archive_dir = root.join("share/bn/lib");
+    fs::create_dir_all(&archive_dir).expect("create installed archive directory");
+    let archive_name = if cfg!(windows) {
+        "bn_generic_probe.lib"
+    } else {
+        "libbn_generic_probe.a"
+    };
+    let archive = archive_dir.join(archive_name);
+    let text = fs::read_to_string(probe_source()).expect("read real C probe");
+    fs::write(
+        &source,
+        text.replace("bn_abi_c_probe_write", "bn_generic_probe_write"),
+    )
+    .expect("write independently named probe");
+    compile_probe(&header, &source, &object);
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object)
+        .output()
+        .expect("create native archive");
+    assert!(
+        archived.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    let binding = binding_text()
+        .replace("archive\tbn_abi_c", "archive\tbn_generic_probe")
+        .replace("bn_abi_c_probe_write", "bn_generic_probe_write");
+    fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
+    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .env("BN_HOME", root)
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let output = run(&mut Command::new(artifact), None, TOOL_TIMEOUT).expect("run native program");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, LINE.as_bytes());
+}
+
+#[test]
+fn a_missing_descriptor_archive_reports_toolchain_unavailability() {
+    let directory = program();
+    let root = directory.path();
+    let binding = binding_text()
+        .replace("archive\tbn_abi_c", "archive\tbn_missing_archive")
+        .replace("bn_abi_c_probe_write", "bn_missing_archive_write");
+    fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
+    let result = run(
+        bnc()
+            .env("BN_HOME", root)
+            .env_remove("BN_MISSING_ARCHIVE_LIB")
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(root.join("program")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "missing archive must be refused");
+    assert!(stderr.contains("BUILD_TOOLCHAIN_UNAVAILABLE"), "{stderr}");
+    assert!(stderr.contains("bn_missing_archive"), "{stderr}");
+}
+
+#[test]
+fn an_unused_library_import_does_not_require_its_native_archive() {
+    let directory = TestDir::new("unused-library-archive").expect("test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("library");
+    fs::write(library.join("BNWeb.bn"), "EXPORT CLASS Web\nEND CLASS\n")
+        .expect("write mock module");
+    fs::write(
+        library.join("BNWeb.binding"),
+        "binding\t1\narchive\tbn_web\n",
+    )
+    .expect("write mock binding");
+    let source = directory.join("main.bn");
+    fs::write(
+        &source,
+        "IMPORT BNWeb AS Web\nFUNCTION Start() AS VOID\n    PRINT \"ok\"\nEND FUNCTION\n",
+    )
+    .expect("write source");
+    let artifact = directory.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let missing = directory.join("missing-web.lib");
+    let result = run(
+        bnc()
+            .env("BN_HOME", directory.path())
+            .env("BN_WEB_LIB", missing)
+            .arg(&source)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let output = run(&mut Command::new(artifact), None, TOOL_TIMEOUT).expect("execute");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok\n");
+}
+
+const SHAPES_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    PRINT S.Shapes.AddInt32(2, 3), S.Shapes.AddInt64(4000000000, 5)\n\
+    PRINT S.Shapes.Half(5.0), S.Shapes.Negate(TRUE), S.Shapes.Shout(\"abc\")\n\
+    S.Shapes.Touch()\n\
+    S.Shapes.Touch()\n\
+    PRINT S.Shapes.Touches()\n\
+    LET ints AS INTEGER[3] = [1, 2, 3]\n\
+    LET floats AS FLOAT[2] = [1.5, 2.0]\n\
+    LET flags AS BOOLEAN[3] = [TRUE, FALSE, TRUE]\n\
+    LET words AS STRING[2] = [\"ab\", \"cde\"]\n\
+    PRINT S.Shapes.SumInt32(ints), S.Shapes.SumFloat(floats), S.Shapes.CountTrue(flags), S.Shapes.TotalLength(words)\n\
+    LET ratio AS FLOAT OR Error = S.Shapes.Ratio(3.0, 2.0)\n\
+    LET parsed AS INT64 OR Error = S.Shapes.Parse(\"120\")\n\
+    LET even AS BOOLEAN OR Error = S.Shapes.IsEven(4)\n\
+    PRINT ratio, parsed, even\n\
+    LET badRatio AS FLOAT OR Error = S.Shapes.Ratio(1.0, 0.0)\n\
+    IF badRatio IS Error THEN\n\
+        PRINT \"ratio\", badRatio.Code\n\
+    END IF\n\
+    LET badParse AS INT64 OR Error = S.Shapes.Parse(\"x1\")\n\
+    IF badParse IS Error THEN\n\
+        PRINT \"parse\", badParse.Code\n\
+    END IF\n\
+    LET badEven AS BOOLEAN OR Error = S.Shapes.IsEven(-1)\n\
+    IF badEven IS Error THEN\n\
+        PRINT \"even\", badEven.Code\n\
+    END IF\n\
+    LET half AS FLOAT OR NA = S.Shapes.PositiveHalf(3.0)\n\
+    LET noHalf AS FLOAT OR NA = S.Shapes.PositiveHalf(-3.0)\n\
+    PRINT half\n\
+    IF noHalf IS NA THEN\n\
+        PRINT \"half na\"\n\
+    END IF\n\
+    FOR mode AS INT64 = 0 TO 2\n\
+        LET i AS INT64 OR NA OR Error = S.Shapes.PickInt(mode)\n\
+        LET f AS FLOAT OR NA OR Error = S.Shapes.PickFloat(mode)\n\
+        LET t AS STRING OR NA OR Error = S.Shapes.PickText(mode)\n\
+        LET b AS BOOLEAN OR NA OR Error = S.Shapes.PickFlag(mode)\n\
+        IF i IS Error AND f IS Error AND t IS Error AND b IS Error THEN\n\
+            PRINT \"pick error\", i.Code, f.Code, t.Code, b.Code\n\
+        ELSE\n\
+            IF i IS NA AND f IS NA AND t IS NA AND b IS NA THEN\n\
+                PRINT \"pick na\"\n\
+            ELSE\n\
+                PRINT \"pick\", i, f, t, b\n\
+            END IF\n\
+        END IF\n\
+    END FOR\n\
+    LET counter AS S.Counter = NEW S.Counter(41)\n\
+    PRINT counter.Value(), S.Shapes.LiveCounters()\n\
+    RELEASE counter\n\
+    PRINT S.Shapes.LiveCounters()\n\
+END FUNCTION\n";
+
+const SHAPES_OUTPUT: &str = "\
+5 4000000005\n\
+2.5 FALSE ABC\n\
+2\n\
+6 3.5 2 5\n\
+1.5 120 TRUE\n\
+ratio 7\n\
+parse 7\n\
+even 7\n\
+1.5\n\
+half na\n\
+pick 42 0.25 picked TRUE\n\
+pick na\n\
+pick error 7 7 7 7\n\
+41 1\n\
+0\n";
+
+fn shapes_program() -> TestDir {
+    let directory = TestDir::new("abi-shapes").expect("create a test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("create the library directory");
+    let fixtures = workspace_root().join("libraries/bn_distribution/fixtures");
+    fs::write(directory.join("main.bn"), SHAPES_PROGRAM).expect("write the program");
+    fs::copy(
+        fixtures.join("BNAbiShapes.bn"),
+        library.join("BNAbiShapes.bn"),
+    )
+    .expect("copy the shapes module");
+    fs::copy(
+        fixtures.join("abi_shapes.binding"),
+        library.join("BNAbiShapes.binding"),
+    )
+    .expect("copy the shapes descriptor");
+    directory
+}
+
+#[test]
+fn every_thunk_shape_round_trips_on_both_backends() {
+    let directory = shapes_program();
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), SHAPES_OUTPUT, "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), SHAPES_OUTPUT, "bnc");
+}
+
+const FILE_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+IMPORT HOST.FileSystem AS FS\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET file AS FS.File OR Error = FS.Open(\"data.txt\", FS.READ)\n\
+    IF file IS Error THEN\n\
+        PRINT \"open\", file.Code\n\
+        RETURN\n\
+    END IF\n\
+    LET length AS INT64 OR Error = S.Shapes.FileLength(file)\n\
+    PRINT length\n\
+    LET closing AS VOID OR Error = file.Close()\n\
+    IF closing IS Error THEN\n\
+        PRINT \"close\", closing.Code\n\
+    END IF\n\
+    LET closed AS INT64 OR Error = S.Shapes.FileLength(file)\n\
+    IF closed IS Error THEN\n\
+        PRINT \"closed\", closed.Code\n\
+    END IF\n\
+END FUNCTION\n";
+
+/// A program's `FS.File` reaches a native library as one handle of the
+/// runtime's file table on both backends.
+#[test]
+fn a_library_reads_a_program_file_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), FILE_PROGRAM).expect("write the program");
+    fs::write(directory.join("data.txt"), "hello").expect("write the data file");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        "5\nclosed 7\n",
+        "bni"
+    );
+    assert_eq!(String::from_utf8_lossy(&compiled), "5\nclosed 7\n", "bnc");
+}
+
+const REGION_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET squares AS POINTER TO INTEGER[] = NEW INTEGER[4]\n\
+    LET halves AS POINTER TO FLOAT[] = NEW FLOAT[3]\n\
+    LET filled AS VOID OR Error = S.Shapes.FillSquares(squares)\n\
+    LET halved AS VOID OR Error = S.Shapes.FillHalves(halves)\n\
+    IF filled IS Error OR halved IS Error THEN\n\
+        PRINT \"fill failed\"\n\
+    ELSE\n\
+        PRINT squares[0], squares[1], squares[2], squares[3]\n\
+        PRINT halves[0], halves[1], halves[2]\n\
+    END IF\n\
+    RELEASE squares\n\
+    RELEASE halves\n\
+END FUNCTION\n";
+
+/// A library writes into a program's `POINTER TO T[]` region; the program
+/// reads what it wrote on both backends.
+#[test]
+fn a_library_writes_a_program_region_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), REGION_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        "0 1 4 9\n0.0 0.5 1.0\n",
+        "bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled),
+        "0 1 4 9\n0.0 0.5 1.0\n",
+        "bnc"
+    );
+}
+
+const TEMPORAL_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET date AS DATE = S.Shapes.MakeDate(19000)\n\
+    LET time AS TIME = S.Shapes.MakeTime(3600)\n\
+    PRINT S.Shapes.DateDays(date), S.Shapes.TimeSeconds(time)\n\
+END FUNCTION\n";
+
+/// `DATE` and `TIME` cross the library ABI as `int32_t` on both backends.
+#[test]
+fn date_and_time_cross_as_int32_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), TEMPORAL_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), "19000 3600\n", "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), "19000 3600\n", "bnc");
+}
+
+const ELEMENT_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET ints AS INTEGER[3] = [1, 2, 3]\n\
+    LET floats AS FLOAT[2] = [0.5, 0.25]\n\
+    PRINT S.Shapes.SumAny(ints), S.Shapes.SumAny(floats)\n\
+END FUNCTION\n";
+
+/// A vector crosses with its own element type, not the declared one, as
+/// `bnc` passes the argument's element code.
+#[test]
+fn a_vector_crosses_with_its_own_element_type_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), ELEMENT_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(String::from_utf8_lossy(&interpreted), "6.0 0.75\n", "bni");
+    assert_eq!(String::from_utf8_lossy(&compiled), "6.0 0.75\n", "bnc");
+}
+
+/// Exit code, stdout and stderr of `main.bn` in `directory` on `backend`.
+fn outcome_of(directory: &TestDir, backend: &str) -> (Option<i32>, String, String) {
+    let entry = directory.join("main.bn");
+    let mut command = if backend == "bni" {
+        let mut command = bni();
+        command.arg("run").arg(&entry);
+        command
+    } else {
+        let artifact = directory.join("program");
+        let mut compile = bnc();
+        compile
+            .arg(&entry)
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(directory.path());
+        let compiled = run(&mut compile, None, TOOL_TIMEOUT).expect("run bnc");
+        assert!(
+            compiled.status.success(),
+            "bnc: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        Command::new(artifact)
+    };
+    command.current_dir(directory.path());
+    let output = run(&mut command, None, TOOL_TIMEOUT).expect("run the program");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+const NARROW_FITS_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    PRINT S.Shapes.Narrow8(-128), S.Shapes.Narrow8(127), S.Shapes.Narrow32(-2147483648)\n\
+END FUNCTION\n";
+
+/// A native `int64_t` result declared `INT8` or `INTEGER` keeps its value
+/// when it fits, on both backends.
+#[test]
+fn a_narrow_native_result_that_fits_is_the_same_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), NARROW_FITS_PROGRAM).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (code, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(code, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "-128 127 -2147483648\n", "{backend}");
+    }
+}
+
+/// A native result outside its declared type stops the program with
+/// `NUMERIC_OVERFLOW` at the call, the same diagnostic on both backends.
+#[test]
+fn a_native_result_outside_its_declared_type_stops_at_the_call_on_both_backends() {
+    for call in ["S.Shapes.Narrow8(128)", "S.Shapes.Narrow32(2147483648)"] {
+        let directory = shapes_program();
+        let program = format!(
+            "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    PRINT {call}\n    PRINT \"after\"\nEND FUNCTION\n"
+        );
+        fs::write(directory.join("main.bn"), program).expect("write the program");
+        let interpreted = outcome_of(&directory, "bni");
+        let compiled = outcome_of(&directory, "bnc");
+        for (backend, (code, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+            assert_eq!(*code, Some(1), "{backend} {call}: {stderr}");
+            assert_eq!(stdout, "before\n", "{backend} {call}");
+            assert!(
+                stderr.contains("error[NUMERIC_OVERFLOW]"),
+                "{backend} {call}: {stderr}"
+            );
+            assert!(
+                stderr.contains("main.bn:5:11"),
+                "{backend} {call}: {stderr}"
+            );
+        }
+        assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
+    }
+}
+
+/// A program that prints `before`, then `call`, then `after`; the call is at
+/// `main.bn:5:11`.
+fn stop_program(call: &str) -> TestDir {
+    let directory = shapes_program();
+    let program = format!(
+        "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    PRINT {call}\n    PRINT \"after\"\nEND FUNCTION\n"
+    );
+    fs::write(directory.join("main.bn"), program).expect("write the program");
+    directory
+}
+
+/// Both backends stop at the call with `error[code]`, keep the output printed
+/// before it, print nothing after it and print the same diagnostic.
+fn assert_stops_at_the_call(call: &str, code: &str) {
+    let directory = stop_program(call);
+    let interpreted = outcome_of(&directory, "bni");
+    let compiled = outcome_of(&directory, "bnc");
+    for (backend, (status, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+        assert_eq!(*status, Some(1), "{backend} {call}: {stderr}");
+        assert_eq!(stdout, "before\n", "{backend} {call}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")),
+            "{backend} {call}: {stderr}"
+        );
+        assert!(
+            stderr.contains("main.bn:5:11"),
+            "{backend} {call}: {stderr}"
+        );
+    }
+    assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
+}
+
+#[test]
+fn a_member_that_does_not_stop_returns_its_value_on_both_backends() {
+    let directory = stop_program("S.Shapes.StopDeclared(7)");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\n7\nafter\n", "{backend}");
+    }
+}
+
+#[test]
+fn a_declared_stop_reports_its_diagnostic_at_the_call_on_both_backends() {
+    assert_stops_at_the_call("S.Shapes.StopDeclared(-1)", "NUMERIC_OVERFLOW");
+    assert_stops_at_the_call("S.Shapes.StopDeclared(-2)", "VECTOR_LENGTH_MISMATCH");
+}
+
+#[test]
+fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
+    assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");
+    assert_stops_at_the_call("S.Shapes.StopSilent(0)", "LIBRARY_CONTRACT_BROKEN");
+}

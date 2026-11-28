@@ -1,12 +1,29 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
+/// The type semantic analysis recorded for `expression`, by its node id.
+pub(crate) fn expression_type(
+    model: &SemanticModel,
+    expression: &Expression,
+) -> Result<Type, Diagnostic> {
+    model
+        .expression(expression.id)
+        .map(|resolved| resolved.ty.clone())
+        .ok_or_else(|| missing_type(expression.span))
+}
+
+/// The type of the declaration at `span`: a binding's symbol, or a
+/// function's resolved return type reference.
 pub(crate) fn type_at(model: &SemanticModel, span: Span) -> Result<Type, Diagnostic> {
     model
-        .expression(span)
-        .map(|expression| expression.ty.clone())
+        .return_type(span)
+        .cloned()
         .or_else(|| model.symbol_at(span).map(|symbol| symbol.ty.clone()))
-        .ok_or_else(|| ir_error("type information is missing for IR lowering", span))
+        .ok_or_else(|| missing_type(span))
+}
+
+fn missing_type(span: Span) -> Diagnostic {
+    ir_error("type information is missing for IR lowering", span)
 }
 
 pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constant, Diagnostic> {
@@ -203,21 +220,21 @@ pub(crate) fn math_constant(name: &str) -> Option<Constant> {
     Some(value)
 }
 
-/// True for what owns the `BNMath` range constants: the module itself
-/// (`Math.MAX_FLOAT`) or its `Limits` class (`Math.Limits.MAX_FLOAT`), which
-/// math.md says is one storage location, so both fold to the same constant.
-pub(crate) fn is_bnmath_constant_owner(model: &SemanticModel, owner: &Type) -> bool {
+/// True for what owns the folded range constants: a standard library module
+/// itself (`M.MAX_FLOAT`) or its `Limits` class (`M.Limits.MAX_FLOAT`), which
+/// collapse to the same constant without storage.
+pub(crate) fn is_limits_constant_owner(model: &SemanticModel, owner: &Type) -> bool {
     match owner {
-        Type::Module(module) => model.bnmath_modules.contains(module),
+        Type::Module(module) => model.standard_modules.contains(module),
         Type::ImportedTypeName { module, name } => {
-            name == BNMATH_LIMITS_CLASS && model.bnmath_modules.contains(module)
+            name == LIMITS_CLASS && model.standard_modules.contains(module)
         }
         _ => false,
     }
 }
 
-/// The `BNMath` class that repeats the range constants as `STATIC` fields.
-const BNMATH_LIMITS_CLASS: &str = "Limits";
+/// The library class that repeats the range constants as `STATIC` fields.
+pub(crate) const LIMITS_CLASS: &str = "Limits";
 
 pub(crate) fn filesystem_import_span(program: &Program) -> Option<Span> {
     program.items.iter().find_map(|item| match item {
@@ -292,13 +309,6 @@ pub(crate) fn env_import_span(program: &Program) -> Option<Span> {
         {
             Some(*span)
         }
-        _ => None,
-    })
-}
-
-pub(crate) fn standard_import_span(program: &Program, name: &str) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. } if path.len() == 1 && path[0] == name => Some(*span),
         _ => None,
     })
 }
@@ -444,11 +454,11 @@ pub(crate) fn is_numeric_type_name(name: &str) -> bool {
 
 pub(crate) fn destructor_name(
     model: &SemanticModel,
-    span: Span,
-    methods: &HashSet<String>,
+    value: &Expression,
+    methods: &MethodIndex,
     prefix: &str,
 ) -> Option<String> {
-    let ty = type_at(model, span).ok()?;
+    let ty = expression_type(model, value).ok()?;
     let name = match ty {
         Type::Named(name) => format!("{prefix}{name}.DESTRUCTOR"),
         Type::ImportedNamed { module, name } => format!("#{}.{name}.DESTRUCTOR", module.0),

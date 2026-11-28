@@ -2,7 +2,7 @@
 name = "bn_llvm"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next LLVM textual backend"
 license.workspace = true
 publish = false
@@ -12,14 +12,6 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
-
-# Default on so a normal `bnc` still emits `bn_rt_sqlite_*` and `bn_rt_json_*`.
-# Off, `validate_for` rejects that module before link. The features carry no
-# crate of their own.
-[features]
-default = ["sqlite", "json"]
-sqlite = []
-json = []
 
 [dependencies]
 bn_catalog = { path = "../bn_catalog" }

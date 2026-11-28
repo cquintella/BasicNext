@@ -201,26 +201,52 @@ fn imported_class_constructor_uses_the_module_id() {
 }
 
 #[test]
-fn bndata_provider_is_not_lowered_as_executable_bn() {
-    let graph =
-        load(std::path::Path::new("tests/grammar/valid/bndata-import.bn")).expect("load BNData");
+fn library_provider_is_not_lowered_as_executable_bn() {
+    let temp = super::support::TestDir::new("lib-provider-test").expect("create test dir");
+    let bn_dir = temp.path().join("modules/bn");
+    std::fs::create_dir_all(&bn_dir).expect("create modules/bn");
+    std::fs::write(
+        bn_dir.join("TestData.bn"),
+        "EXPORT CLASS DataBox\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
+    )
+    .expect("write TestData.bn");
+    std::fs::write(
+        bn_dir.join("TestData.binding"),
+        "binding\t1\nabi\t0\narchive\ttest_data\nhandle\tDataBox\tbn_rt_test_data_box_destroy\n",
+    )
+    .expect("write TestData.binding");
+    let entry = temp.path().join("main.bn");
+    std::fs::write(
+        &entry,
+        "IMPORT TestData AS Data\nFUNCTION Start() AS VOID\nLET box AS Data.DataBox = NEW Data.DataBox()\nPRINT box.RowCount(), box.ColumnCount()\nRELEASE box\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+
+    let graph = load(&entry).expect("load TestData");
     let provider = graph
         .modules
         .iter()
-        .find(|module| module.standard_module.is_some())
-        .expect("BNData provider");
-    let models = analyze_modules(&graph).expect("analyze BNData");
-    let module = lower_graph(&graph, &models).expect("lower BNData user program");
+        .find(|module| module.binding.is_some())
+        .expect("TestData provider");
+    let models = analyze_modules(&graph).expect("analyze TestData");
+    let module = lower_graph(&graph, &models).expect("lower TestData user program");
     assert!(
         module
-            .bndata_providers
-            .contains(&ModuleId::from(provider.id))
+            .library_bindings
+            .contains_key(&ModuleId::from(provider.id))
     );
-    assert!(
-        !module
-            .functions
-            .iter()
-            .any(|function| function.name.starts_with(&format!("#{}.", provider.id.0)))
+    let lowered: Vec<&str> = module
+        .functions
+        .iter()
+        .map(|function| function.name.as_str())
+        .filter(|name| name.starts_with(&format!("#{}.", provider.id.0)))
+        .collect();
+    // A library module lowers its data (the instance-field initializer) and
+    // its `body` members only; this descriptor lists no `body` member.
+    assert_eq!(
+        lowered,
+        [format!("#{}.DataBox.$fields", provider.id.0).as_str()],
+        "only the field initializer of a library class is lowered as BN"
     );
 }
 

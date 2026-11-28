@@ -2,21 +2,25 @@
 use super::*;
 
 impl Analyzer {
-    pub(crate) fn record_expression(&mut self, span: Span, ty: &Type, symbol_id: Option<SymbolId>) {
+    pub(crate) fn record_expression(
+        &mut self,
+        id: ExprId,
+        span: Span,
+        ty: &Type,
+        symbol_id: Option<SymbolId>,
+    ) {
         let resolved = ResolvedExpression {
+            id,
             span,
             type_name: display(ty),
             ty: ty.clone(),
             symbol_id,
             member_target: None,
         };
-        if let Some(existing) = self
-            .expressions
-            .iter_mut()
-            .find(|existing| existing.span == span)
-        {
+        if let Some(existing) = self.resolved_mut(id) {
             *existing = resolved;
         } else {
+            self.expression_index.insert(id, self.expressions.len());
             self.expressions.push(resolved);
         }
     }
@@ -31,7 +35,8 @@ impl Analyzer {
         if let (Some(signature), Some(ty)) = (signature, ty)
             && !signature.return_type.alternatives.is_empty()
         {
-            self.record_expression(signature.return_type.span, ty, None);
+            self.return_types
+                .insert(signature.return_type.span, ty.clone());
         }
     }
 
@@ -200,7 +205,7 @@ impl Analyzer {
         // Lowering reads the resolved test type, so an alias-qualified HOST
         // type (`Net.Address`, `N.Address`) reaches the IR under its canonical
         // name (`HOST.Net.Address`), the name runtime values carry.
-        self.record_expression(test.span, &test_type, None);
+        self.record_expression(test.id, test.span, &test_type, None);
         if is_float(&test_type)
             && matches!(&test.kind, ExpressionKind::Literal(Literal::Special(_)))
             && is_float(subject)
@@ -331,7 +336,7 @@ impl Analyzer {
             return;
         };
         if crate::types::literals::integer_literal_as_float(value, kind).is_some() {
-            self.record_expression(operand.span, &Type::Float(kind), None);
+            self.record_expression(operand.id, operand.span, &Type::Float(kind), None);
         }
     }
 
@@ -350,6 +355,10 @@ impl Analyzer {
     /// Ends the narrowing of every binding in `written` (the writes of a
     /// nested block) that `locals` knows.
     pub(crate) fn end_narrowings(written: &HashSet<String>, locals: &mut HashMap<String, Symbol>) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each name ends its own narrowing: the order changes nothing"
+        )]
         for name in written {
             Self::end_narrowing_of(name, locals);
         }
@@ -411,6 +420,115 @@ impl Analyzer {
         Ok(Type::Named("VOID".into()))
     }
 
+    pub(crate) fn core_async_submit(
+        &mut self,
+        target: &Expression,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        self.validate_async_submit_args(target, arguments, locals, span)?;
+        Ok(Type::Alternative(vec![
+            Type::Named("Task".into()),
+            Type::Named("Error".into()),
+        ]))
+    }
+
+    fn validate_async_submit_args(
+        &mut self,
+        target: &Expression,
+        rest: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if !matches!(target.kind, ExpressionKind::Name { .. }) {
+            return Err(error(
+                DiagId::ASYNC_TARGET,
+                "ASYNC submission requires a named function target",
+                span,
+            ));
+        }
+        let target_type = self.expression(target, locals)?;
+        let Type::Function { parameters, .. } = target_type else {
+            return Err(type_mismatch(
+                "FUNCTION",
+                display(&target_type),
+                "Async target",
+                target.span,
+            ));
+        };
+        if rest.len() != parameters.len() {
+            return Err(type_mismatch(
+                format!("{} worker argument(s)", parameters.len()),
+                format!("{} argument(s)", rest.len()),
+                bn_catalog::text("frontend", "msg.async_call"),
+                span,
+            ));
+        }
+        if rest.len() > 8 {
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.at_most_8_worker_arguments"),
+                format!("{} arguments", rest.len()),
+                bn_catalog::text("frontend", "msg.async_call"),
+                span,
+            ));
+        }
+        for (argument, parameter) in rest.iter().zip(parameters) {
+            if !is_valid_async_parameter_type(
+                &parameter,
+                &self.standard_modules,
+                self.is_standard_module,
+            ) {
+                return Err(type_mismatch(
+                    bn_catalog::text(
+                        "frontend",
+                        "msg.scalar_string_date_time_or_dispatch_handle_2",
+                    ),
+                    display(&parameter),
+                    bn_catalog::text("frontend", "msg.async_worker_argument"),
+                    argument.span,
+                ));
+            }
+            let actual = self.expression_as(argument, &parameter, locals)?;
+            if !self.compatible(&parameter, &actual) {
+                return Err(value_mismatch(
+                    &parameter,
+                    &actual,
+                    bn_catalog::text("frontend", "msg.async_worker_argument"),
+                    argument.span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_await_call(
+        &mut self,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        if arguments.len() != 1 {
+            return Err(type_mismatch(
+                "1 timeout argument",
+                format!("{} arguments", arguments.len()),
+                "AWAIT",
+                span,
+            ));
+        }
+        if let Some(timeout) = arguments.first().and_then(constant_integer)
+            && !(1..=60_000).contains(&timeout)
+        {
+            return Err(error(
+                DiagId::AWAIT_TIMEOUT,
+                "AWAIT timeout must be between 1 and 60000 milliseconds",
+                arguments[0].span,
+            ));
+        }
+        self.expression(&arguments[0], locals)?;
+        Ok(Type::Unknown)
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn call(
         &mut self,
@@ -437,34 +555,35 @@ impl Analyzer {
             )?;
             return Ok(Type::String);
         }
+        if let ExpressionKind::Member { object, name } = &callee.kind
+            && name == "Wait"
+        {
+            let receiver_ty = self.expression(object, locals)?;
+            if is_core_task_type(&receiver_ty) {
+                return self.validate_await_call(arguments, locals, span);
+            }
+        }
         let callee_type = self.expression(callee, locals)?;
         if let ExpressionKind::Member { object, name } = &callee.kind
-            && let Some(Type::Module(module)) = self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
-                .map(|expression| &expression.ty)
-            && self.bnmath_modules.contains(module)
+            && let Some(Type::Module(module)) = self.recorded_type(object.id)
+            && let Some(result) = self.typed_call(module, name, arguments, locals, callee.span)?
         {
-            return self.math_call(name, arguments, locals, span);
+            return Ok(result);
         }
+
         let dispatch_receiver = |class: &str| match &callee.kind {
-            ExpressionKind::Member { object, .. } => self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
-                .is_some_and(|expression| {
+            ExpressionKind::Member { object, .. } => {
+                self.resolved(object.id).is_some_and(|expression| {
                     is_dispatch_class(&expression.ty, &self.standard_modules, class)
-                }),
+                })
+            }
             _ => false,
         };
         let on_queue = dispatch_receiver("Queue");
         let on_ticket = dispatch_receiver("Ticket");
         let on_filesystem = match &callee.kind {
             ExpressionKind::Member { object, .. } => self
-                .expressions
-                .iter()
-                .find(|expression| expression.span == object.span)
+                .resolved(object.id)
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
@@ -478,64 +597,7 @@ impl Analyzer {
                         span,
                     ));
                 };
-                if !matches!(target.kind, ExpressionKind::Name { .. }) {
-                    return Err(error(
-                        DiagId::ASYNC_TARGET,
-                        "ASYNC submission requires a named function target",
-                        span,
-                    ));
-                }
-                let target_type = self.expression(target, locals)?;
-                let Type::Function { parameters, .. } = target_type else {
-                    return Err(type_mismatch(
-                        "FUNCTION",
-                        display(&target_type),
-                        "Async target",
-                        target.span,
-                    ));
-                };
-                if rest.len() != parameters.len() {
-                    return Err(type_mismatch(
-                        format!("{} worker argument(s)", parameters.len()),
-                        format!("{} argument(s)", rest.len()),
-                        bn_catalog::text("frontend", "msg.async_call"),
-                        span,
-                    ));
-                }
-                if rest.len() > 8 {
-                    return Err(type_mismatch(
-                        bn_catalog::text("frontend", "msg.at_most_8_worker_arguments"),
-                        format!("{} arguments", rest.len()),
-                        bn_catalog::text("frontend", "msg.async_call"),
-                        span,
-                    ));
-                }
-                for (argument, parameter) in rest.iter().zip(parameters) {
-                    if !is_valid_async_parameter_type(
-                        &parameter,
-                        &self.standard_modules,
-                        self.is_standard_module,
-                    ) {
-                        return Err(type_mismatch(
-                            bn_catalog::text(
-                                "frontend",
-                                "msg.scalar_string_date_time_or_dispatch_handle_2",
-                            ),
-                            display(&parameter),
-                            bn_catalog::text("frontend", "msg.async_worker_argument"),
-                            argument.span,
-                        ));
-                    }
-                    let actual = self.expression_as(argument, &parameter, locals)?;
-                    if !self.compatible(&parameter, &actual) {
-                        return Err(value_mismatch(
-                            &parameter,
-                            &actual,
-                            bn_catalog::text("frontend", "msg.async_worker_argument"),
-                            argument.span,
-                        ));
-                    }
-                }
+                self.validate_async_submit_args(target, rest, locals, span)?;
                 let Type::Function { return_type, .. } = callee_type.clone() else {
                     return Err(type_mismatch(
                         "callable Async provider",
@@ -547,25 +609,7 @@ impl Analyzer {
                 return Ok(*return_type);
             }
             if name == "Wait" && on_ticket {
-                if arguments.len() != 1 {
-                    return Err(type_mismatch(
-                        "1 timeout argument",
-                        format!("{} arguments", arguments.len()),
-                        "AWAIT",
-                        span,
-                    ));
-                }
-                if let Some(timeout) = arguments.first().and_then(constant_integer)
-                    && !(1..=60_000).contains(&timeout)
-                {
-                    return Err(error(
-                        DiagId::AWAIT_TIMEOUT,
-                        "AWAIT timeout must be between 1 and 60000 milliseconds",
-                        arguments[0].span,
-                    ));
-                }
-                self.expression(&arguments[0], locals)?;
-                return Ok(Type::Unknown);
+                return self.validate_await_call(arguments, locals, span);
             }
         }
         let Type::Function {
@@ -634,5 +678,130 @@ impl Analyzer {
                 None => return false,
             }
         }
+    }
+}
+
+impl Analyzer {
+    /// The expression resolved for node `id`.
+    pub(crate) fn resolved(&self, id: ExprId) -> Option<&ResolvedExpression> {
+        self.expression_index
+            .get(&id)
+            .and_then(|&index| self.expressions.get(index))
+    }
+
+    /// The expression resolved for node `id`, to update in place.
+    pub(crate) fn resolved_mut(&mut self, id: ExprId) -> Option<&mut ResolvedExpression> {
+        self.expression_index
+            .get(&id)
+            .and_then(|&index| self.expressions.get_mut(index))
+    }
+}
+
+impl Analyzer {
+    /// A call to a polymorphic form of a library module (`Math.ABS(x)`,
+    /// `Math.MIN(a, b)`, `Math.MIN(values)`), served by the typed member its
+    /// descriptor declares for the argument types (`ABS_INT64`,
+    /// `MIN_INT64`, `MIN_INT64_VECTOR`). Returns the result type and records
+    /// the member for lowering; `None` when no typed member serves the call,
+    /// which the module's own signature then checks.
+    fn typed_call(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Option<Type>, Diagnostic> {
+        if !self.typed_members.get(&module).is_some_and(|members| {
+            members
+                .keys()
+                .any(|member| bn_types::typed_member_public_name(member) == Some(name))
+        }) {
+            return Ok(None);
+        }
+        let (operand, vector) = match arguments {
+            [value] => match self.expression(value, locals)? {
+                Type::Vector { element, .. } | Type::Pointer { element, .. }
+                    if is_numeric(&element) =>
+                {
+                    (*element, true)
+                }
+                ty if is_numeric(&ty)
+                    || matches!(ty, Type::IntegerLiteral(_) | Type::FloatLiteral) =>
+                {
+                    (
+                        default_literal_type(self.settle_integer_constant(value, name)?),
+                        false,
+                    )
+                }
+                _ => return Ok(None),
+            },
+            [left, right] => {
+                let left_type = self.expression(left, locals)?;
+                let right_type = self.expression(right, locals)?;
+                let numeric = |ty: &Type| {
+                    is_numeric(ty) || matches!(ty, Type::IntegerLiteral(_) | Type::FloatLiteral)
+                };
+                if !numeric(&left_type) || !numeric(&right_type) {
+                    return Ok(None);
+                }
+                let promoted = match (&left_type, &right_type) {
+                    (Type::IntegerLiteral(_), Type::IntegerLiteral(_)) => {
+                        let left_type = self.settle_integer_constant(left, name)?;
+                        let right_type = self.settle_integer_constant(right, name)?;
+                        numeric_result(&left_type, &right_type)
+                    }
+                    _ => numeric_result(&left_type, &right_type).map(default_literal_type),
+                };
+                float32_operand_literal(left, &left_type, &right_type, name)?;
+                float32_operand_literal(right, &right_type, &left_type, name)?;
+                let Some(promoted) = promoted else {
+                    return Err(type_mismatch(
+                        display(&left_type),
+                        display(&right_type),
+                        name,
+                        span,
+                    ));
+                };
+                (promoted, false)
+            }
+            _ => return Ok(None),
+        };
+        let Some(word) = typed_member_word(&operand) else {
+            return Ok(None);
+        };
+        let member = if vector {
+            format!("{name}_{word}_VECTOR")
+        } else {
+            format!("{name}_{word}")
+        };
+        let served = self
+            .typed_members
+            .get(&module)
+            .and_then(|members| members.get(&member))
+            .is_some_and(|parameters| *parameters == arguments.len());
+        if !served {
+            return Ok(None);
+        }
+        self.typed_calls.insert(
+            span,
+            TypedCall {
+                module,
+                member,
+                operand: (!vector).then(|| operand.clone()),
+            },
+        );
+        Ok(Some(operand))
+    }
+}
+
+/// The type word a typed member names a numeric type by (`INT64`): the
+/// canonical spelling, never an alias.
+fn typed_member_word(ty: &Type) -> Option<&'static str> {
+    match ty {
+        Type::Integer(kind) => Some(bn_types::integer_type_name(*kind)),
+        Type::Float(FloatType::Float32) => Some("FLOAT32"),
+        Type::Float(FloatType::Float64) => Some("FLOAT64"),
+        _ => None,
     }
 }

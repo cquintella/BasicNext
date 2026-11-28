@@ -268,11 +268,15 @@ fn completion_lists_local_functions() {
 }
 
 #[test]
-fn completion_lists_bnmath_exports_on_alias() {
-    // The stdlib is found by walking the document's ancestors for
-    // `modules/bn`; place the document inside the workspace.
-    let uri = super::file_uri::path_to_file_uri(&std::path::Path::new(WORKSPACE).join("test.bn"));
-    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\nMath.AB\nEND FUNCTION\n";
+fn completion_lists_library_exports_on_alias() {
+    let fixture = Fixture::new("completion-alias");
+    let _module = fixture.write(
+        "modules/bn/TestMath.bn",
+        "EXPORT FUNCTION ABS(value AS FLOAT) AS FLOAT\nRETURN value\nEND FUNCTION\n",
+    );
+    let source = "IMPORT TestMath AS Math\nFUNCTION Start() AS VOID\nMath.AB\nEND FUNCTION\n";
+    let path = fixture.write("test.bn", source);
+    let uri = super::file_uri::path_to_file_uri(&path);
     let file = SourceFile::new(uri.clone(), source);
     let documents = HashMap::from([(uri.clone(), file)]);
     let items = completion_items(
@@ -729,4 +733,65 @@ fn completion_lists_class_and_variable_members_after_a_dot() {
     assert_eq!(start2, 7);
     assert!(items2.contains(&"name".to_string()), "{items2:?}");
     assert!(items2.contains(&"Greet".to_string()), "{items2:?}");
+}
+
+#[test]
+fn document_symbols_of_an_incomplete_buffer_are_empty_not_an_error() {
+    for text in [
+        "FUNCTION Start(",
+        "FUNCTION Start() AS INTEGER\n    PRINT (",
+        "\"unterminated",
+    ] {
+        let source = SourceFile::new("typing.bn", text);
+        assert!(super::document_symbols(&source).is_empty(), "{text:?}");
+    }
+    let source = SourceFile::new(
+        "ok.bn",
+        "FUNCTION Start() AS INTEGER\n    RETURN 0\nEND FUNCTION\n",
+    );
+    assert_eq!(super::document_symbols(&source).len(), 1);
+}
+
+#[test]
+fn a_header_line_past_its_ceiling_is_refused_without_buffering_it() {
+    let long = format!(
+        "X-Pad: {}\r\n\r\n",
+        "a".repeat(super::MAX_HEADER_LINE_BYTES * 4)
+    );
+    let mut input = std::io::Cursor::new(long.into_bytes());
+    let error = super::read_bounded_message(&mut input).expect_err("refused");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    let consumed = usize::try_from(input.position()).expect("position");
+    assert!(
+        consumed <= super::MAX_HEADER_LINE_BYTES + 1,
+        "read {consumed} bytes of one header line"
+    );
+}
+
+#[test]
+fn a_framed_message_under_the_ceilings_is_read() {
+    let body = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+    let framed = format!("Content-Length: {}\r\n\r\n{body}", body.len());
+    let mut input = std::io::Cursor::new(framed.into_bytes());
+    assert!(
+        super::read_bounded_message(&mut input)
+            .expect("read")
+            .is_some()
+    );
+}
+
+#[test]
+fn import_completion_lists_the_modules_of_bn_home_and_beside_the_document() {
+    let fixture = Fixture::new("import-roots");
+    fixture.write(
+        "home/share/bn/modules/bn/Alpha.bn",
+        "EXPORT CONST A AS INTEGER = 1\n",
+    );
+    fixture.write("project/Local.bn", "EXPORT CONST L AS INTEGER = 1\n");
+    let entry = fixture.write("project/main.bn", "IMPORT \n");
+    // A `modules/bn` folder above the document must not win over BN_HOME.
+    fixture.write("modules/bn/Stray.bn", "EXPORT CONST S AS INTEGER = 1\n");
+    let home = fixture.directory.join("home");
+    let names = super::completion::importable_module_names(&entry, Some(home.into_os_string()));
+    assert_eq!(names, ["Alpha", "Local"]);
 }

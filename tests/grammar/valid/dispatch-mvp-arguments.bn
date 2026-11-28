@@ -1,5 +1,3 @@
-IMPORT BNDispatch AS Dispatch
-
 ASYNC FUNCTION Add(left AS INTEGER, right AS INTEGER) AS INTEGER OR Error
     RETURN left + right
 END FUNCTION
@@ -17,12 +15,7 @@ ASYNC FUNCTION EchoBoolean(value AS BOOLEAN) AS BOOLEAN OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN queue
-    END IF
-
-    LET integerTicket AS Dispatch.Ticket OR Error = ASYNC queue Add(4, 5)
+    LET integerTicket AS Task OR Error = ASYNC Add(4, 5)
     IF integerTicket IS Error THEN
         RETURN integerTicket
     END IF
@@ -31,9 +24,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN integerResult
     END IF
     PRINT "INTEGER", integerResult
-    integerTicket.Close()
+    RELEASE integerTicket
 
-    LET floatTicket AS Dispatch.Ticket OR Error = ASYNC queue EchoFloat(2.5)
+    LET floatTicket AS Task OR Error = ASYNC EchoFloat(2.5)
     IF floatTicket IS Error THEN
         RETURN floatTicket
     END IF
@@ -42,9 +35,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN floatResult
     END IF
     PRINT "FLOAT", floatResult
-    floatTicket.Close()
+    RELEASE floatTicket
 
-    LET stringTicket AS Dispatch.Ticket OR Error = ASYNC queue EchoString("ready")
+    LET stringTicket AS Task OR Error = ASYNC EchoString("ready")
     IF stringTicket IS Error THEN
         RETURN stringTicket
     END IF
@@ -53,9 +46,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN stringResult
     END IF
     PRINT "STRING", stringResult
-    stringTicket.Close()
+    RELEASE stringTicket
 
-    LET booleanTicket AS Dispatch.Ticket OR Error = ASYNC queue EchoBoolean(TRUE)
+    LET booleanTicket AS Task OR Error = ASYNC EchoBoolean(TRUE)
     IF booleanTicket IS Error THEN
         RETURN booleanTicket
     END IF
@@ -64,7 +57,5 @@ FUNCTION Start() AS VOID OR Error
         RETURN booleanResult
     END IF
     PRINT "BOOLEAN", booleanResult
-    booleanTicket.Close()
-
-    RETURN queue.Close(1000)
+    RELEASE booleanTicket
 END FUNCTION

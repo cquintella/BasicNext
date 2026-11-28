@@ -15,52 +15,14 @@ use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::vector_ty;
 use std::collections::HashSet;
 
-/// LLVM symbol for a BN function name. The entry name is fixed by the
-/// language (`FUNCTION Start`), so mapping it to `main` is spec, not a
-/// lowering convention.
-pub(crate) fn llvm_function_symbol(name: &str) -> String {
-    if name == bn_ir::names::ENTRY {
-        return "main".into();
-    }
-    let mut symbol = String::from("bn_");
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || byte == b'_' {
-            symbol.push(byte as char);
-        } else {
-            let _ = write!(symbol, "_{byte:02x}");
-        }
-    }
-    symbol
-}
-
 pub(crate) fn dispatch_trampoline_symbol(name: &str) -> String {
-    format!("bn_dispatch_trampoline_{}", llvm_function_symbol(name))
-}
-
-pub(crate) fn string_global(function_name: &str, value: u32) -> String {
-    if function_name == bn_ir::names::ENTRY {
-        format!("@.bn_str{value}")
-    } else {
-        format!("@.bn_str_{}_{value}", llvm_function_symbol(function_name))
-    }
-}
-
-pub(crate) fn is_void_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "VOID")
-}
-
-pub(crate) fn function_return_llvm(ty: &Type) -> Option<T> {
-    if is_void_type(ty) {
-        Some(T::Void)
-    } else {
-        llvm_type(ty)
-    }
+    format!("bn_async_trampoline_{}", llvm_function_symbol(name))
 }
 
 pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
-) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, String> {
+) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, LoweringError> {
     let module_functions = module
         .functions
         .iter()
@@ -216,6 +178,7 @@ pub(crate) fn emit_function(
         span: traps::unknown_span(),
         is_start,
         synchronize_prints,
+        library_body: module.is_library_body(function),
         return_llvm: if is_start {
             T::I32
         } else {
@@ -259,7 +222,12 @@ pub(crate) fn emit_function(
                     text.emit(I::call(T::Void, "bn_rt_policy_check", status));
                     if policy.sandboxed {
                         let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
-                        text.emit(sandbox);
+                        text.assign("bn_sandbox_status", sandbox);
+                        text.emit(I::call(
+                            T::Void,
+                            "bn_rt_policy_check",
+                            vec![(T::I32, O::reg("bn_sandbox_status"))],
+                        ));
                         // Read roots (mode 0) come first, then write roots (mode 1).
                         let modes = policy
                             .read_roots
@@ -269,7 +237,16 @@ pub(crate) fn emit_function(
                         for (index, mode) in modes.enumerate() {
                             let root = O::global(format!(".bn_policy_root{index}"));
                             let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
-                            text.emit(I::call(T::I32, "bn_rt_policy_filesystem_root", args));
+                            let root_status = format!("bn_root_status{index}");
+                            text.assign(
+                                &root_status,
+                                I::call(T::I32, "bn_rt_policy_filesystem_root", args),
+                            );
+                            text.emit(I::call(
+                                T::Void,
+                                "bn_rt_policy_check",
+                                vec![(T::I32, O::reg(root_status))],
+                            ));
                         }
                     }
                 }
@@ -391,6 +368,15 @@ pub(crate) fn emit_function(
             for value in owned_struct_results {
                 emit_flag_slot(text, &format!("structowned{}", value.0), T::Ptr, O::null());
             }
+            let mut dynamic_vector_defaults = analysis
+                .dynamic_vector_defaults
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            dynamic_vector_defaults.sort_by_key(|value| value.0);
+            for value in dynamic_vector_defaults {
+                emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
+            }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();
             multi_defs.sort_by_key(|value| value.0);
             for value in multi_defs {
@@ -499,17 +485,6 @@ fn emit_traps(
             text.emit(I::Unreachable);
         }
     }
-}
-
-/// The register of the flag that says the binding `symbol`, which a
-/// `RELEASE` ends, is live.
-fn live_flag_name(symbol: SymbolId) -> String {
-    format!("slive.sym{}", symbol.0)
-}
-
-/// The flag of [`live_flag_name`] as an operand.
-pub(crate) fn live_flag(symbol: SymbolId) -> crate::ir::LlvmOperand {
-    O::reg(live_flag_name(symbol))
 }
 
 /// `%{name} = alloca ty` holding `initial`.

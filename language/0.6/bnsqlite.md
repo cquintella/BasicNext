@@ -17,8 +17,8 @@ IMPORT BNData AS Data
 
 `BNSqlite` query operations produce instances of `Data.DataFrame`.
 
-* Any Basic Next program that imports `BNSqlite` **must** also import `BNData` in its module imports.
-* If a program imports `BNSqlite` without importing `BNData`, the semantic analyzer rejects the program with diagnostic `E0450` (`BNSqlite requires BNData`).
+* `BNSqlite` imports `BNData` internally, so programs that only open connections or execute non-row operations (`Open`, `Exec`, `Begin`, `Commit`, `Rollback`, `Changes`, `LastInsertRowId`, `Close`) need not import `BNData` (BDFL decision, 2026-11-23; the former `E0450` import-time check is withdrawn).
+* A program that consumes the result of `Connection.Query` must import `BNData` to name `Data.DataFrame`; binding a `Query` result to any other type without `BNData` is rejected by ordinary type checking (`TYPE_MISMATCH`, or `UNKNOWN_TYPE` if `Data.DataFrame` is written without importing `BNData`).
 
 The host environment does not embed an SQL database engine. All database capability is mediated through `BNSqlite`.
 

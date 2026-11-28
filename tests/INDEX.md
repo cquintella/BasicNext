@@ -1,0 +1,232 @@
+# Test index
+
+The integration suite of package `bn` lives in this directory, apart from
+the crates. One row is one module wired into a Cargo target. A test function
+keeps its name in the source; filter it as `<target>::<module>::<function>`.
+
+This index says whether a module is wired into a default run. It does not
+yet say whether that module still matches the architecture. Nothing here is
+marked retired for that reason.
+
+Crate-local tests stay beside their crate. `migration-ledger.csv` is their
+migration record, not this index.
+
+## Status and when
+
+| Status | Meaning |
+| --- | --- |
+| wired | Compiled into the target and run by `cargo test --locked -p bn --test <target>`. |
+| ignored | Present, excluded from the default run. The reason is on the `#[ignore]`. |
+| helper | Code the harness compiles or spawns. Not a case. |
+| fixture | Source or data a harness reads. Not a case by itself. |
+
+| When | Command, from `basicnext/` |
+| --- | --- |
+| activity | `cargo test --locked -p bn --test <target> <module>` after `scripts/build-test-prereqs.sh` when the test runs `bni` or `bnc`. |
+| sprint gate | `bash scripts/test-battery.sh --gates` (format, clippy, `scripts/repository-gates.sh`, then `gates`, `codegen`, `frontend`, `ffi`, and two filters of `programs`). |
+| bucket close | `bash scripts/test-battery.sh` (every test binary of the workspace). |
+| release | `bash scripts/test.sh --release --test gates -- --ignored bni_performance`. |
+| manual | Named in the row. Not part of either battery. |
+
+## Targets
+
+### `gates` — repository gates
+
+Type: gate. When: sprint gate and bucket close. Status: wired, except the
+two modules below.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `binding_table` | `gates/binding_table.rs` | Binding table against the module. |
+| `binding_table_descriptor` | `gates/binding_table_descriptor.rs` | Descriptor file against exports and signatures. |
+| `callee_names` | `gates/callee_names.rs` | Callee names in the IR. |
+| `catalog_keys` | `gates/catalog_keys.rs` | Catalog keys. |
+| `core_library_names` | `gates/core_library_names.rs` | The core does not name a library. |
+| `crypto_surface` | `gates/crypto_surface.rs` | Crypto surface stays inside its library. |
+| `dependency_gate` | `gates/dependency_gate.rs` | Crate edges. |
+| `migration_ledger` | `gates/migration_ledger.rs` | The ledger matches the suite. |
+| `no_python` | `gates/no_python.rs` | No Python in the tree. |
+| `pre_commit` | `gates/pre_commit.rs` | The pre-commit hook. |
+| `public_references` | `gates/public_references.rs` | No private path in a public file. Drives `check-public-references.sh`. |
+| `shared_cores` | `gates/shared_cores.rs` | Shared cores. Drives `check-shared-cores.sh`. |
+| `shared_logic` | `gates/shared_logic.rs` | No lock-unwrap in production. |
+| `source_size` | `gates/source_size.rs` | Source-size ratchet. |
+| `suppressions` | `gates/suppressions.rs` | The suppression list. |
+| `test_prereqs` | `gates/test_prereqs.rs` | Test prerequisites. |
+| `text_literals` | `gates/text_literals.rs` | User-visible text is catalogued. |
+| `web_failures` | `gates/web_failures.rs` | Web failure surface. |
+| `web_surface` | `gates/web_surface.rs` | Web surface stays inside its library. |
+
+| Module | File | Status | When |
+| --- | --- | --- | --- |
+| `bni_performance` | `gates/bni_performance.rs` | ignored | release. Four wall-clock measurements. Fixtures in `bench/`. |
+| `test_support` | `gates/test_support.rs` | mixed | The selector test is wired. Five `support_*_child` functions are ignored and spawned by that selector. |
+
+Shell gates called by `scripts/repository-gates.sh`, so they run at the
+sprint gate: `check-advisories.sh`, `check-forbidden-deps.sh`,
+`check-licenses.sh`, `check-shared-cores.sh`, `check-value-layout.sh`.
+`check-forbidden-deps.sh` also runs from `scripts/pre-commit`.
+`windows-console-evidence.ps1` is manual, on the Windows host.
+
+### `frontend` — shared frontend
+
+Type: unit and integration, in process. When: sprint gate and bucket close.
+Status: wired.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `lexer` | `frontend/lexer.rs` | Tokens. |
+| `parser` | `frontend/parser.rs` | Grammar. |
+| `precedence` | `frontend/precedence.rs` | Expression precedence. |
+| `semantic` | `frontend/semantic.rs` | Names, types, diagnostics. |
+| `module_graph` | `frontend/module_graph.rs` | Imports and the module graph. |
+| `ir` | `frontend/ir.rs` | Lowering. |
+| `ir_names` | `frontend/ir_names.rs` | Names in the lowered IR. |
+| `validated_ir` | `frontend/validated_ir.rs` | IR validation. |
+| `compound_assignment` | `frontend/compound_assignment.rs` | Compound assignment. |
+| `inexact_integer_literal` | `frontend/inexact_integer_literal.rs` | Inexact integer literals. |
+| `numeric_literal_range` | `frontend/numeric_literal_range.rs` | Literal range. |
+| `loop_scope` | `frontend/loop_scope.rs` | Loop scope. |
+| `narrowing_scope` | `frontend/narrowing_scope.rs` | Narrowing scope. |
+| `unused_struct_field` | `frontend/unused_struct_field.rs` | Unused struct fields. |
+| `u1` | `frontend/u1.rs` | `U1`. |
+| `host_fs_directories` | `frontend/host_fs_directories.rs` | Directory operations at the frontend. |
+
+### `codegen` — native lowering
+
+Type: integration. When: sprint gate and bucket close. Status: wired.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `codegen_tests` | `codegen/codegen_tests.rs` | Lowering to LLVM text. Gold files in `gold/`. |
+| `compiler_capabilities` | `codegen/compiler_capabilities.rs` | What the native toolchain accepts. Data: `compiler-capabilities.json`. |
+
+### `execute` — interpreter in process
+
+Type: integration. When: bucket close; during an activity, the one module.
+Status: wired. `execute/support.rs` is a helper.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `language` | `execute/language.rs` | Language behaviour through `HostEnv`. |
+| `values` | `execute/values.rs` | Values. |
+| `strings` | `execute/strings.rs` | Strings. |
+| `host_env` | `execute/host_env.rs` | `HOST.Env`. |
+| `host_exec` | `execute/host_exec.rs` | `HOST.Exec`. |
+| `host_fs` | `execute/host_fs.rs` | `HOST.FileSystem`. |
+| `host_net` | `execute/host_net.rs` | `HOST.Net`. |
+| `host_dispatch` | `execute/host_dispatch.rs` | `BNDispatch`. |
+| `bn_log` | `execute/bn_log.rs` | `BNLog`. |
+| `bn_math` | `execute/bn_math.rs` | `BNMath`. |
+| `bn_json` | `execute/bn_json.rs` | `BNJson`. |
+| `bn_data` | `execute/bn_data.rs` | `BNData`. |
+| `bn_sqlite` | `execute/bn_sqlite.rs` | `BNSqlite`. |
+| `bn_web` | `execute/bn_web.rs` | `BNWeb`. |
+
+### `programs` — both backends
+
+Type: parity, and two snapshot modules. When: bucket close. The sprint gate
+runs only `cli_snapshots` and `help_and_man_page_document_the_same_options`.
+Status: wired.
+
+| Module | File | Type | What it holds |
+| --- | --- | --- | --- |
+| `parity` | `programs/parity.rs` | parity | The cross-backend matrix. Reads `grammar/`, `host/` and `conformance/`. |
+| `parity_regressions` | `programs/parity_regressions.rs` | parity | Regressions that stay as programs. |
+| `compiler_parity` | `programs/compiler_parity.rs` | parity | Compiler-side parity. |
+| `conformance` | `programs/conformance.rs` | conformance | `conformance/<scope>/*.bn` against its `.expected`. |
+| `cli_snapshots` | `programs/cli_snapshots.rs` | snapshot | CLI text. Expected text in `snapshots/`. Sprint gate. |
+| `binding_carried` | `programs/binding_carried.rs` | parity | A binding carried across a call. |
+| `compound_assignment` | `programs/compound_assignment.rs` | parity | Compound assignment. |
+| `destructuring` | `programs/destructuring.rs` | parity | Destructuring. |
+| `narrowing` | `programs/narrowing.rs` | parity | Narrowing conversions. |
+| `signed_zero` | `programs/signed_zero.rs` | parity | Signed zero. |
+| `loop_scope` | `programs/loop_scope.rs` | parity | Loop scope. |
+| `out_slot_loop` | `programs/out_slot_loop.rs` | parity | Out-slot in a loop. |
+| `struct_vector_literals` | `programs/struct_vector_literals.rs` | parity | Struct and vector literals. |
+| `math_expressions` | `programs/math_expressions.rs` | parity | Math expressions. |
+| `bnmath_angles` | `programs/bnmath_angles.rs` | parity | `BNMath` angles. |
+| `spec_0_6_5_s13` | `programs/spec_0_6_5_s13.rs` | parity | The 0.6.5 S13 cases. |
+| `runtime_locks` | `programs/runtime_locks.rs` | parity | Runtime locks. |
+| `library_handle_release` | `programs/library_handle_release.rs` | parity | Library handle release. |
+| `host_handle_release` | `programs/host_handle_release.rs` | parity | Host handle release. |
+| `crypto_handle_release` | `programs/crypto_handle_release.rs` | parity | Crypto handle release. |
+| `crypto_limits` | `programs/crypto_limits.rs` | parity | Crypto limits. |
+| `crypto_tour` | `programs/crypto_tour.rs` | parity | Crypto tour. |
+| `compress_module` | `programs/compress_module.rs` | parity | `BNCompress`. |
+| `compress_policy` | `programs/compress_policy.rs` | parity | Compress policy. |
+| `fs_directories_policy` | `programs/fs_directories_policy.rs` | parity | Directory policy. |
+| `exec_signal_child` | `programs/exec_signal_child.rs` | parity | A child that raises a signal. |
+| `net_quota` | `programs/net_quota.rs` | parity | Net quota. |
+| `https_trust_roots` | `programs/https_trust_roots.rs` | parity | HTTPS trust roots. |
+| `web_client_tour` | `programs/web_client_tour.rs` | parity | Web client tour. |
+| `web_server_members` | `programs/web_server_members.rs` | parity | Web server members. |
+| `web_server_options` | `programs/web_server_options.rs` | parity | Web server options. |
+| `web_static_policy` | `programs/web_static_policy.rs` | parity | Static web policy. |
+| `web_string_results` | `programs/web_string_results.rs` | parity | Web string results. |
+| `web_error_fields` | `programs/web_error_fields.rs` | parity | Web error fields. |
+| `web_cookie_set_errors` | `programs/web_cookie_set_errors.rs` | parity | Cookie errors. |
+| `web_default_cookie_policy` | `programs/web_default_cookie_policy.rs` | parity | Default cookie policy. |
+| `web_duplicate_header` | `programs/web_duplicate_header.rs` | parity | Duplicate header. |
+| `web_egress_policy_bounds` | `programs/web_egress_policy_bounds.rs` | parity | Egress bounds. |
+| `web_narrowed_handles` | `programs/web_narrowed_handles.rs` | parity | Narrowed web handles. |
+| `web_refused_connection` | `programs/web_refused_connection.rs` | parity | Refused connection. |
+| `web_crypto_bytes` | `programs/web_crypto_bytes.rs` | parity | Shared crypto bytes. |
+
+### `host` — HOST programs
+
+Type: conformance. When: bucket close. Status: wired. The `.bn` files in
+`host/` are fixtures; `host_conformance` runs them.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `host_conformance` | `host/host_conformance.rs` | Every `host/*.bn` program. |
+| `abi_exports` | `host/abi_exports.rs` | Runtime exports. List: `abi_exports.list`. |
+
+### `values` — value model
+
+Type: integration. When: bucket close. Status: wired.
+
+| Module | File | What it holds |
+| --- | --- | --- |
+| `value_matrix` | `values/value_matrix.rs` | Value cases. |
+| `alternatives_matrix` | `values/alternatives_matrix.rs` | Alternatives. |
+| `ownership_matrix` | `values/ownership_matrix.rs` | Ownership. |
+| `arc_differential` | `values/arc_differential.rs` | ARC counts. |
+| `heap` | `values/heap.rs` | Heap behaviour. |
+
+### `ffi` — `BNFfi`
+
+Type: parity. When: sprint gate and bucket close. Status: wired. The target
+is `ffi.rs` itself; `ffi/*.c` and `ffi/*.bn` are fixtures.
+
+### `instrumentation` — runtime events
+
+Type: integration. When: bucket close. Status: wired. The target is
+`instrumentation.rs` itself.
+
+## Fixture directories
+
+Read by a harness above. Status: fixture. Not run on their own.
+
+| Directory | Read by | What it holds |
+| --- | --- | --- |
+| `grammar/valid/`, `grammar/invalid/` | `frontend`, `programs::parity` | One construct per file. The table of required results is `grammar/README.md`. |
+| `conformance/` | `programs::conformance` | A program and its `.expected` output. |
+| `modules/` | `frontend::module_graph`, `programs` | Multi-file programs. |
+| `native-nul/` | `programs::compiler_parity` | A NUL inside a length-delimited string. |
+| `runtime-traps/` | `programs::compiler_parity`, `programs::parity_regressions` | Inputs that must become a diagnostic, not a panic. |
+| `bench/` | `gates::bni_performance` | Programs for the release measurement. |
+| `gold/` | `codegen` | LLVM text. |
+| `snapshots/` | `programs::cli_snapshots` | CLI text. |
+| `fixtures/` | host, crypto and web programs | CSV, JSON vectors, TLS material, the `HOST.Exec` helper. |
+
+## Helpers
+
+| File | Status | Used by |
+| --- | --- | --- |
+| `support/` | helper | Every target that links it. |
+| `execute/support.rs` | helper | `execute`. |
+| `fixtures/host_exec_helper.rs` | helper | Compiled with `rustc` and run as a real child. |
+| `*.allow`, `*.list`, `suppressions.list` | fixture | The gate of the same name. |
+| `migration-ledger.csv` | fixture | `gates::migration_ledger` and each target's ledger check. |

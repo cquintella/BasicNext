@@ -13,7 +13,7 @@ pub(crate) fn validate_instruction(
     strings: &[(ValueId, String)],
     module_functions: &std::collections::HashSet<&str>,
     intrinsics: &mut BTreeSet<crate::ir::Intrinsic>,
-) -> Result<(), String> {
+) -> Result<(), LoweringError> {
     let supported = match instruction {
         // Explicit ownership (proposal arc-shared-core-0.6.5) is lowered only
         // once the native backend executes it.
@@ -65,6 +65,8 @@ pub(crate) fn validate_instruction(
                 if ty_dimensions.len() == 1
                     && dimensions.is_empty()
                     && dynamic_dimensions.len() == 1
+                    && !arc_ops::holds_references(module, element)
+                    && crate::layout::struct_owner(module, element).is_none()
                     && llvm_type(ty).is_some()
                     && llvm_type(element).is_some_and(|element| matches!(
                     element,
@@ -87,7 +89,9 @@ pub(crate) fn validate_instruction(
                     .is_none_or(|ty| struct_copy_supported(module, ty))
         }
         Instruction::Copy { source, ty, .. } => {
-            values.get(source).and_then(llvm_type).is_some() && llvm_type(ty).is_some()
+            !vectors::is_dynamic_vector(ty)
+                && values.get(source).and_then(llvm_type).is_some()
+                && llvm_type(ty).is_some()
         }
         Instruction::Unary {
             operator,
@@ -440,7 +444,9 @@ pub(crate) fn validate_instruction(
                 _ => None,
             });
             llvm_type(ty) == Some(crate::layout::handle_result_ty())
-                && values.get(queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                && queue.is_none_or(|queue| {
+                    values.get(&queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                })
                 && signature.is_some_and(|parameters| {
                     parameters.len() == arguments.len()
                         && arguments
@@ -545,32 +551,134 @@ pub(crate) fn validate_instruction(
     }
 }
 
-pub(crate) fn for_condition_supported(
-    arguments: &[ValueId],
-    values: &HashMap<ValueId, Type>,
-) -> bool {
-    if arguments.len() != 3 {
-        return false;
-    }
-    let Some(types) = arguments
-        .iter()
-        .map(|argument| values.get(argument))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    types.iter().all(|ty| {
-        matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_)) && llvm_type(ty).is_some()
-    })
+pub(crate) fn printable_type(ty: &Type) -> bool {
+    (matches!(
+        ty,
+        Type::Boolean
+            | Type::String
+            | Type::Integer(_)
+            | Type::IntegerLiteral(_)
+            | Type::Float(_)
+            | Type::FloatLiteral
+            | Type::Named(_)
+            | Type::ImportedNamed { .. }
+            | Type::NotAvailable
+            | Type::EndOfFile
+            | Type::Null
+            | Type::Alternative(_)
+    ) && llvm_type(ty).is_some())
+        || matches!(
+            ty,
+            Type::Vector { element, dimensions }
+                if dimensions.len() == 1
+                    && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
+        )
 }
 
-pub(crate) fn for_fits_supported(arguments: &[ValueId], values: &HashMap<ValueId, Type>) -> bool {
-    if arguments.len() != 2 {
+pub(crate) fn unary_supported(operator: &str, operand: Option<&Type>, ty: &Type) -> bool {
+    let Some(operand) = operand else {
         return false;
+    };
+    matches!(
+        (operator, llvm_type(operand), llvm_type(ty)),
+        (
+            "Plus" | "Minus" | "NOT",
+            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64),
+            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64)
+        ) | (
+            "Plus" | "Minus",
+            Some(LlvmType::Float),
+            Some(LlvmType::Float)
+        ) | (
+            "Plus" | "Minus",
+            Some(LlvmType::Double),
+            Some(LlvmType::Double)
+        ) | ("NOT", Some(LlvmType::I1), Some(LlvmType::I1))
+    )
+}
+
+pub(crate) fn binary_supported(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
+    let Some(left_llvm) = llvm_type(left) else {
+        return false;
+    };
+    let Some(right_llvm) = llvm_type(right) else {
+        return false;
+    };
+    let Some(result_llvm) = llvm_type(result) else {
+        return false;
+    };
+    // `=` / `<>` between a general alternative and a value of one of its
+    // members; two alternatives are not compared here.
+    if matches!(operator, "Assign" | "NotEqual")
+        && (comparable_alternative(left).is_some() != comparable_alternative(right).is_some())
+    {
+        return !matches!((left, right), (Type::Alternative(_), Type::Alternative(_)));
     }
-    arguments.iter().all(|argument| {
-        values.get(argument).is_some_and(|ty| {
-            matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_)) && llvm_type(ty).is_some()
-        })
-    })
+    match operator {
+        "Plus" | "Minus" | "Star" | "Multiply" => {
+            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
+                || left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
+                || integer_union_payload(left).is_some()
+                    && integer_union_payload(right).is_some()
+                    && result_llvm.is_integer()
+                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
+                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
+                    && result_llvm.is_integer()
+                || (float_union_payload(left).is_some() && right_llvm.is_floating()
+                    || float_union_payload(right).is_some() && left_llvm.is_floating())
+                    && result_llvm.is_floating()
+                || float_union_payload(left).is_some()
+                    && float_union_payload(right).is_some()
+                    && result_llvm.is_floating()
+                || operator == "Plus"
+                    && left_llvm == LlvmType::Ptr
+                    && right_llvm == LlvmType::Ptr
+                    && result_llvm == LlvmType::Ptr
+        }
+        "Slash" | "Divide" => {
+            left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
+                || left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_floating()
+                || integer_union_payload(left).is_some()
+                    && integer_union_payload(right).is_some()
+                    && result_llvm.is_floating()
+                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
+                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
+                    && result_llvm.is_floating()
+                || (float_union_payload(left).is_some() && right_llvm.is_floating()
+                    || float_union_payload(right).is_some() && left_llvm.is_floating())
+                    && result_llvm.is_floating()
+                || float_union_payload(left).is_some()
+                    && float_union_payload(right).is_some()
+                    && result_llvm.is_floating()
+        }
+        // IntegerLiteral is i64; expression results may be narrower INTEGER/BYTE/….
+        // Emission coerces operands to the result width.
+        "DIV" | "Percent" | "SHL" | "SHR" | "Power" => {
+            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
+                || operator == "Power"
+                    && left_llvm.is_floating()
+                    && right_llvm.is_floating()
+                    && result_llvm.is_floating()
+                || operator == "Power"
+                    && left_llvm.is_integer()
+                    && right_llvm.is_integer()
+                    && result_llvm.is_floating()
+        }
+        "AND" | "OR" | "XOR" => {
+            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
+                || left_llvm == LlvmType::I1
+                    && right_llvm == LlvmType::I1
+                    && result_llvm == LlvmType::I1
+        }
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal" | "Assign" | "NotEqual" => {
+            result_llvm == LlvmType::I1
+                && (left_llvm == right_llvm
+                    || left_llvm.is_integer() && right_llvm.is_integer()
+                    || left_llvm.is_floating() && right_llvm.is_floating())
+                || result_llvm == LlvmType::I1
+                    && (integer_union_payload(left).is_some() && right_llvm.is_integer()
+                        || integer_union_payload(right).is_some() && left_llvm.is_integer())
+        }
+        _ => false,
+    }
 }

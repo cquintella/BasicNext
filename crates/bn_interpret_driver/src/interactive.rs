@@ -12,11 +12,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Read, Write};
 
-use bn_diag::Diagnostic;
+use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_frontend::{SessionAccumulator, SubmissionKind};
 use bn_interp::session::InteractiveSession;
 use bn_ir::SymbolId;
-use bn_source::SourceFile;
+use bn_source::{Position, Revision, SourceFile, SourceId, Span};
 use bn_value::Value;
 
 /// Result of a successfully executed interactive turn.
@@ -36,6 +36,9 @@ pub struct TurnSuccess {
     pub updated_variables: BTreeMap<String, Value>,
     /// Classification of the submission (e.g. Expression, Statement, Declaration).
     pub submission_kind: SubmissionKind,
+    /// Carried variables the turn released because it defined their type again
+    /// (ide-tooling.md, "Interactive sessions"); a host reports each by name.
+    pub released: Vec<String>,
 }
 
 /// Outcome of attempting to execute an interactive turn.
@@ -81,19 +84,23 @@ impl InteractiveCoordinator {
             Err(diag) => return TurnOutcome::CompilationFailure(diag),
         };
 
-        if prepared_sub.kind == SubmissionKind::Expression {
-            let uses_underscore = source.contains('_')
-                && {
-                    let sf = SourceFile::new("check_underscore.bn", source);
-                    bn_frontend::lexer::lex(&sf).is_ok_and(|toks| {
-                        toks.iter().any(|t| {
-                            matches!(&t.kind, bn_frontend::token::TokenKind::Identifier(name) if name == "_")
-                        })
-                    })
-                };
-            if !uses_underscore {
-                session.remove_variable("_");
-            }
+        // A CLASS is not defined again while a carried value reaches one of
+        // its objects; the session stays as it was (ide-tooling.md,
+        // "Interactive sessions"; BDFL decision, 2026-11-27).
+        if prepared_sub.kind == SubmissionKind::Declaration
+            && let Some(diagnostic) = class_in_use(accumulator, session, source)
+        {
+            return TurnOutcome::CompilationFailure(diagnostic);
+        }
+
+        // A name the turn defines again starts afresh: its earlier value is
+        // not restored (ide-tooling.md, "Interactive sessions").
+        for name in accumulator.redefined() {
+            session.remove_variable(name);
+        }
+
+        if prepared_sub.kind == SubmissionKind::Expression && !reads_underscore(source) {
+            session.remove_variable("_");
         }
 
         let mut var_symbol_map = HashMap::new();
@@ -103,37 +110,45 @@ impl InteractiveCoordinator {
             }
         }
 
-        let mut stdout_buf = Vec::new();
+        // The program's output reaches `output` as it is written (a prompt is
+        // shown before INPUT reads), and the turn keeps a copy of it.
+        let mut tee = Tee {
+            copy: Vec::new(),
+            output: &mut output,
+        };
         let exec_res = session.execute_submission(
             &prepared_sub.prepared.validated,
             &var_symbol_map,
             &mut BufReader::new(input),
-            &mut stdout_buf,
+            &mut tee,
         );
-
-        let _ = output.write_all(&stdout_buf);
-        let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
+        let stdout = String::from_utf8_lossy(&tee.copy).into_owned();
 
         match exec_res {
-            Err(diag) => TurnOutcome::RuntimeFailure {
-                stdout,
-                diagnostic: diag,
-            },
-            Ok(res) => {
-                let mut new_var_types = BTreeMap::new();
-                if let Some(model) = prepared_sub.prepared.root_model() {
-                    for name in res.updated_variables.keys() {
-                        if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
-                            new_var_types.insert(name.clone(), sym.type_name.clone());
-                        }
-                    }
-                    for sym in &model.symbols {
-                        if !res.updated_variables.contains_key(&sym.name) {
-                            accumulator.remove_variable(&sym.name);
-                        }
-                    }
+            Err(mut diag) => {
+                // Reported in the turn as typed, not in the program the
+                // session built around it.
+                if let Some(locator) = &prepared_sub.locator {
+                    locator.locate(&mut diag);
                 }
+                TurnOutcome::RuntimeFailure {
+                    stdout,
+                    diagnostic: diag,
+                }
+            }
+            Ok(res) => {
+                let new_var_types = turn_bindings(
+                    accumulator,
+                    session,
+                    &prepared_sub.prepared,
+                    &res.updated_variables,
+                );
                 accumulator.commit_turn(source, new_var_types);
+                let released = if prepared_sub.kind == SubmissionKind::Declaration {
+                    release_replaced_types(accumulator, session)
+                } else {
+                    Vec::new()
+                };
 
                 let result_type = if prepared_sub.kind == SubmissionKind::Expression {
                     prepared_sub.prepared.root_model().and_then(|m| {
@@ -168,9 +183,185 @@ impl InteractiveCoordinator {
                     returned_value: res.returned_value,
                     updated_variables: res.updated_variables,
                     submission_kind: prepared_sub.kind,
+                    released,
                 })
             }
         }
+    }
+}
+
+/// Writes through to `output`, flushing each write, and keeps a copy.
+struct Tee<'a, W: Write> {
+    copy: Vec<u8>,
+    output: &'a mut W,
+}
+
+impl<W: Write> Write for Tee<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.output.write_all(bytes)?;
+        self.output.flush()?;
+        self.copy.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+/// The type, in source syntax, of each variable the turn left bound; records
+/// which are constants and forgets the turn's symbols that did not survive.
+fn turn_bindings(
+    accumulator: &mut SessionAccumulator,
+    session: &mut InteractiveSession,
+    prepared: &bn_frontend::prepare::Prepared,
+    updated: &BTreeMap<String, Value>,
+) -> BTreeMap<String, String> {
+    let mut types = BTreeMap::new();
+    let Some(model) = prepared.root_model() else {
+        return types;
+    };
+    let top_level = top_level_bindings(prepared.root_program());
+    for name in updated.keys() {
+        // A loop counter or a block's binding is not a session binding.
+        if !top_level.contains(name.as_str()) {
+            session.forget_variable(name);
+            continue;
+        }
+        if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
+            accumulator.set_variable_constant(name, sym.constant);
+            types.insert(
+                name.clone(),
+                bn_frontend::semantic::source_type_text(&sym.ty, &prepared.graph),
+            );
+        }
+    }
+    for sym in &model.symbols {
+        if !updated.contains_key(&sym.name) {
+            accumulator.remove_variable(&sym.name);
+        }
+    }
+    types
+}
+
+/// The names bound at the top level of the session entry function: the
+/// bindings a session carries (ide-tooling.md, "Interactive sessions").
+fn top_level_bindings(program: &bn_frontend::ast::Program) -> std::collections::BTreeSet<&str> {
+    let mut names = std::collections::BTreeSet::new();
+    for item in &program.items {
+        let bn_frontend::ast::Item::Declaration {
+            name, statements, ..
+        } = item
+        else {
+            continue;
+        };
+        if name != bn_ir::names::SESSION_ENTRY {
+            continue;
+        }
+        for statement in statements {
+            if let bn_frontend::ast::Statement::Binding {
+                name,
+                additional_names,
+                ..
+            } = statement
+            {
+                names.insert(name.as_str());
+                names.extend(additional_names.iter().map(String::as_str));
+            }
+        }
+    }
+    names
+}
+
+/// `SESSION_REDEFINITION_IN_USE` when the turn defines again a `CLASS` one of
+/// whose objects a carried value reaches, at the turn's first character.
+fn class_in_use(
+    accumulator: &SessionAccumulator,
+    session: &InteractiveSession,
+    source: &str,
+) -> Option<Diagnostic> {
+    let (class, holders) = accumulator
+        .replaced_classes()
+        .into_iter()
+        .map(|(class, family)| {
+            let mut holders: Vec<String> = Vec::new();
+            for member in &family {
+                for holder in session.holders_of_class(member) {
+                    if !holders.contains(&holder) {
+                        holders.push(holder);
+                    }
+                }
+            }
+            (class, holders)
+        })
+        .find(|(_, holders)| !holders.is_empty())?;
+    let offset = source.len() - source.trim_start().len();
+    let leading = &source[..offset];
+    let line = leading.matches('\n').count() + 1;
+    let column = leading
+        .rsplit('\n')
+        .next()
+        .map_or(0, |tail| tail.chars().count())
+        + 1;
+    let position = Position {
+        source_id: SourceId::UNKNOWN,
+        revision: Revision::UNKNOWN,
+        offset,
+        line,
+        column,
+    };
+    let diagnostic = Diagnostic::structured(
+        DiagId::SESSION_REDEFINITION_IN_USE,
+        vec![
+            ("name".into(), class.into()),
+            ("context".into(), holders.join(", ").into()),
+        ],
+        vec![Label {
+            span: Span {
+                start: position,
+                end: position,
+            },
+            style: LabelStyle::Primary,
+            text: None,
+        }],
+    );
+    // The schema (`name`, `context`) and the primary label are fixed here.
+    Some(diagnostic.unwrap_or_else(|reason| unreachable!("{reason}")))
+}
+
+/// Releases the carried variables whose type names a declaration the turn
+/// just defined again, and returns their names in order.
+fn release_replaced_types(
+    accumulator: &mut SessionAccumulator,
+    session: &mut InteractiveSession,
+) -> Vec<String> {
+    let replaced = accumulator.redefined().clone();
+    let names_a_replaced_type = |ty: &str| {
+        ty.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| replaced.contains(word))
+    };
+    let released: Vec<String> = accumulator
+        .variables()
+        .iter()
+        .filter(|(_, ty)| names_a_replaced_type(ty))
+        .map(|(name, _)| name.clone())
+        .collect();
+    for name in &released {
+        accumulator.remove_variable(name);
+        session.remove_variable(name);
+    }
+    released
+}
+
+/// Whether an expression turn reads `_`, the previous expression's value.
+fn reads_underscore(source: &str) -> bool {
+    source.contains('_') && {
+        let sf = SourceFile::new("check_underscore.bn", source);
+        bn_frontend::lexer::lex(&sf).is_ok_and(|toks| {
+            toks.iter().any(|t| {
+                matches!(&t.kind, bn_frontend::token::TokenKind::Identifier(name) if name == "_")
+            })
+        })
     }
 }
 
@@ -346,3 +537,7 @@ mod tests {
         assert!(accumulator.variables().contains_key("_"));
     }
 }
+
+#[cfg(test)]
+#[path = "interactive_session_tests.rs"]
+mod session_tests;

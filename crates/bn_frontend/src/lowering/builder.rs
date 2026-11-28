@@ -20,15 +20,13 @@ pub(crate) mod ownership;
 mod places;
 #[path = "builder/statements.rs"]
 mod statements;
+#[path = "builder/typed_call.rs"]
+mod typed_call;
 
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
         let qualified = qualified_class_name(&self.prefix, &owner);
-        if self.methods.iter().any(|method| {
-            method
-                .strip_prefix(&qualified)
-                .is_some_and(|suffix| suffix.starts_with('.'))
-        }) {
+        if self.methods.owns(&qualified) {
             qualified
         } else {
             owner
@@ -38,7 +36,7 @@ impl<'a> Builder<'a> {
     fn resolved_member_owner(&self, expression: &Expression) -> String {
         let target = self
             .model
-            .expression(expression.span)
+            .expression(expression.id)
             .and_then(|resolved| resolved.member_target.as_ref());
         let owner = target
             .and_then(|target| {
@@ -55,7 +53,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn new(
         model: &'a SemanticModel,
-        methods: HashSet<String>,
+        methods: &'a MethodIndex,
         prefix: &str,
         module_id: FrontendModuleId,
     ) -> Self {
@@ -74,6 +72,7 @@ impl<'a> Builder<'a> {
             receiver: None,
             derived_fields: None,
             scopes: Vec::new(),
+            session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),
             value_types: HashMap::new(),
@@ -227,7 +226,7 @@ impl<'a> Builder<'a> {
     ) -> Result<SymbolId, Diagnostic> {
         let sym_id = self
             .model
-            .expression(expression.span)
+            .expression(expression.id)
             .and_then(|expression| expression.symbol_id)
             .ok_or_else(|| ir_error("expression has no resolved SymbolId", expression.span))?;
         let symbol_id = super::ir_symbol_id(sym_id);
@@ -267,11 +266,11 @@ impl<'a> Builder<'a> {
                 }
                 path.reverse();
                 if let ExpressionKind::Name { .. } = &base.kind {
-                    let object_type = type_at(self.model, base.span)?;
+                    let object_type = expression_type(self.model, base)?;
                     if is_namespace_type(&object_type) {
                         let class = self
                             .model
-                            .expression(current.span)
+                            .expression(current.id)
                             .and_then(|resolved| resolved.member_target.as_ref())
                             .and_then(|target| target.owner.clone())
                             .map_or_else(
@@ -322,11 +321,11 @@ impl<'a> Builder<'a> {
                         indices,
                     });
                 }
-                let object_type = type_at(self.model, object.span)?;
+                let object_type = expression_type(self.model, object)?;
                 if is_namespace_type(&object_type) {
                     let class = self
                         .model
-                        .expression(current.span)
+                        .expression(current.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .map_or_else(
@@ -381,11 +380,14 @@ impl<'a> Builder<'a> {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok((self.function_constant(name, callee.span), values));
         }
+        if let Some(typed) = self.model.typed_calls.get(&callee.span).cloned() {
+            return self.typed_call_operands(&typed, arguments, callee.span);
+        }
         if let ExpressionKind::Member { object, name } = &callee.kind {
             if matches!(object.kind, ExpressionKind::Super) {
                 let owner = self
                     .model
-                    .expression(callee.span)
+                    .expression(callee.id)
                     .and_then(|resolved| resolved.member_target.as_ref())
                     .and_then(|target| target.owner.clone())
                     .ok_or_else(|| {
@@ -408,13 +410,13 @@ impl<'a> Builder<'a> {
                     values,
                 ));
             }
-            let object_type = type_at(self.model, object.span)?;
-            let member_type = type_at(self.model, callee.span)?;
+            let object_type = expression_type(self.model, object)?;
+            let member_type = expression_type(self.model, callee)?;
             if matches!(member_type, Type::Function { .. }) && !is_namespace_type(&object_type) {
                 let receiver = self.expression(object)?;
                 let owner = self
                     .model
-                    .expression(callee.span)
+                    .expression(callee.id)
                     .and_then(|resolved| resolved.member_target.as_ref())
                     .and_then(|target| target.owner.clone())
                     .unwrap_or_else(|| display_type(&object_type));

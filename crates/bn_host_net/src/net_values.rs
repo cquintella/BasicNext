@@ -11,7 +11,7 @@ use bn_value::{RecordValue, Value, shared_string};
 
 use bn_interp::{runtime_error_pub as runtime_error, type_mismatch};
 
-/// Canonical positional layouts shared by HOST.Net providers and `BNWeb`.
+/// Canonical positional layouts shared by HOST.Net providers and native callers.
 pub mod slots {
     pub(crate) const UDP_PACKET_SOURCE: usize = 0;
     pub(crate) const UDP_PACKET_BYTES: usize = 1;

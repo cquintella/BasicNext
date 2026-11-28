@@ -10,6 +10,9 @@
     reason = "integration tests and test helpers"
 )]
 
+#[path = "support/mod.rs"]
+mod support;
+
 #[path = "support/migration_target.rs"]
 mod migration_target;
 

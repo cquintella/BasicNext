@@ -26,14 +26,16 @@ pub(crate) fn lower_dispatch_emission(
                 .get(task)
                 .copied()
                 .expect("validated async task target");
-            let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
-            text.assign(format!("dispatchqueue{d}"), queue);
-            text.assign(format!("dispatchticket{d}"), I::alloca(T::I64));
+            if let Some(queue) = queue {
+                let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
+                text.assign(format!("dispatchqueue{d}"), queue);
+            }
+            text.entry_alloca(format!("dispatchticket{d}"), T::I64);
             let (arg_ptr, arg_count) = if arguments.is_empty() {
                 (O::null(), 0)
             } else {
                 let block = T::Array(arguments.len() * 16, Box::new(T::I8));
-                text.assign(format!("dispatchargs{d}"), I::alloca(block.clone()));
+                text.entry_alloca(format!("dispatchargs{d}"), block.clone());
                 let zero = vec![(T::I64, O::int(0)), (T::I64, O::int(0))];
                 text.assign(
                     format!("dispatchargbase{d}"),
@@ -131,16 +133,54 @@ pub(crate) fn lower_dispatch_emission(
                 }
                 (r("argbase"), arguments.len())
             };
-            let args = vec![
-                (T::I64, r("queue")),
-                (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
-                (T::Ptr, O::null()),
-                (T::Ptr, arg_ptr),
-                (T::I32, O::uint(arg_count as u64)),
-                (T::Ptr, r("ticket")),
-            ];
-            let submit = I::call(T::I32, "bn_rt_dispatch_submit", args);
+            let ctx_arg = crate::native_call::emit_program_context(text, &format!("abictx{d}"));
+            let submit = if queue.is_some() {
+                let args = vec![
+                    ctx_arg,
+                    (T::I64, r("queue")),
+                    (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, arg_ptr),
+                    (T::I32, O::uint(arg_count as u64)),
+                    (T::Ptr, r("ticket")),
+                ];
+                text.declare_external(crate::ir::ExternalSignature {
+                    name: "bn_rt_dispatch_submit".to_string(),
+                    ret: T::I32,
+                    params: vec![
+                        T::Ptr,
+                        T::I64,
+                        T::Ptr,
+                        T::Ptr,
+                        T::Ptr,
+                        T::Ptr,
+                        T::I32,
+                        T::Ptr,
+                    ],
+                    variadic: false,
+                });
+                I::call(T::I32, "bn_rt_dispatch_submit", args)
+            } else {
+                let args = vec![
+                    ctx_arg,
+                    (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, O::null()),
+                    (T::Ptr, arg_ptr),
+                    (T::I32, O::uint(arg_count as u64)),
+                    (T::Ptr, r("ticket")),
+                ];
+                text.declare_external(crate::ir::ExternalSignature {
+                    name: "bn_rt_core_async_submit".to_string(),
+                    ret: T::I32,
+                    params: vec![T::Ptr, T::Ptr, T::Ptr, T::Ptr, T::Ptr, T::I32, T::Ptr],
+                    variadic: false,
+                });
+                I::call(T::I32, "bn_rt_core_async_submit", args)
+            };
             text.assign(format!("dispatchrc{d}"), submit);
+            crate::native_call::emit_adopt_report(text, d);
             text.assign(format!("dispatchhandle{d}"), I::load(T::I64, r("ticket")));
             emit_handle_result(
                 text,
@@ -158,6 +198,10 @@ pub(crate) fn lower_dispatch_emission(
         } => {
             let d = destination.0;
             let r = |name: &str| O::reg(format!("dispatch{name}{d}"));
+            let is_core_task = analysis.values.get(ticket).is_some_and(|handle_ty| {
+                matches!(handle_ty, Type::Named(name) if name == "Task")
+                    || matches!(handle_ty, Type::Alternative(alts) if alts.iter().any(|t| matches!(t, Type::Named(name) if name == "Task")))
+            });
             let ticket = I::extract(handle_result_ty(), O::reg(format!("v{}", ticket.0)), 2);
             text.assign(format!("dispatchticket{d}"), ticket);
             let timeout_ty = analysis
@@ -166,18 +210,28 @@ pub(crate) fn lower_dispatch_emission(
                 .expect("validated timeout type");
             let timeout = extend_to_i64(text, *timeout, timeout_ty);
             let result = T::Array(32, Box::new(T::I8));
-            text.assign(format!("dispatchresult{d}"), I::alloca(result));
-            text.assign(
-                format!("dispatcherror{d}"),
-                I::alloca(T::Array(24, Box::new(T::I8))),
-            );
+            text.entry_alloca(format!("dispatchresult{d}"), result);
+            text.entry_alloca(format!("dispatcherror{d}"), T::Array(24, Box::new(T::I8)));
+            let ctx_arg = crate::native_call::emit_program_context(text, &format!("abictx{d}"));
             let args = vec![
+                ctx_arg,
                 (T::I64, r("ticket")),
                 (T::I64, timeout),
                 (T::Ptr, r("result")),
                 (T::Ptr, r("error")),
             ];
-            let call = I::call(T::I32, "bn_rt_dispatch_await", args);
+            let await_fn = if is_core_task {
+                "bn_rt_core_async_await"
+            } else {
+                "bn_rt_dispatch_await"
+            };
+            text.declare_external(crate::ir::ExternalSignature {
+                name: await_fn.to_string(),
+                ret: T::I32,
+                params: vec![T::Ptr, T::I64, T::I64, T::Ptr, T::Ptr],
+                variadic: false,
+            });
+            let call = I::call(T::I32, await_fn, args);
             let alternatives = match ty {
                 Type::Alternative(alternatives)
                     if llvm_type(ty) == Some(crate::layout::handle_result_ty()) =>
@@ -216,9 +270,23 @@ pub(crate) fn lower_dispatch_emission(
             } else {
                 None
             };
+            text.assign(format!("dispatchrc{d}"), call);
+            crate::native_call::emit_adopt_report(text, d);
             match kind {
-                Some((kind, payload)) => emit_dispatch_result(text, d, call, kind, &payload),
-                None => emit_void_call_result(text, *destination, call),
+                Some((kind, payload)) => {
+                    emit_dispatch_result(
+                        text,
+                        d,
+                        &O::reg(format!("dispatchrc{d}")),
+                        kind,
+                        &payload,
+                    );
+                }
+                None => crate::host_results::emit_void_result(
+                    text,
+                    *destination,
+                    &O::reg(format!("dispatchrc{d}")),
+                ),
             }
         }
         _ => return false,
@@ -229,10 +297,9 @@ pub(crate) fn lower_dispatch_emission(
 /// The `T OR Error` of an `AWAIT`: `%dispatchresult{d}` holds the value of
 /// `kind` 8 bytes in. On failure slot 1 is the `Error` the runtime recorded
 /// and slot 2 its code, as `emit_status_result` builds them.
-fn emit_dispatch_result(text: &mut crate::ir::LlvmModule, d: u32, call: I, kind: i64, payload: &T) {
+fn emit_dispatch_result(text: &mut crate::ir::LlvmModule, d: u32, rc: &O, kind: i64, payload: &T) {
     let r = |name: &str| O::reg(format!("dispatch{name}{d}"));
     let union = handle_result_ty();
-    text.assign(format!("dispatchrc{d}"), call);
     text.assign(format!("dispatchkind{d}"), I::load(T::I32, r("result")));
     text.assign(
         format!("dispatchok{d}"),
@@ -240,7 +307,7 @@ fn emit_dispatch_result(text: &mut crate::ir::LlvmModule, d: u32, call: I, kind:
     );
     text.assign(
         format!("dispatchrcok{d}"),
-        I::icmp(ICmpCond::Eq, T::I32, r("rc"), O::int(0)),
+        I::icmp(ICmpCond::Eq, T::I32, rc.clone(), O::int(0)),
     );
     text.assign(
         format!("dispatchgood{d}"),

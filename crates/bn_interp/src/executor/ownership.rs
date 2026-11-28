@@ -75,9 +75,16 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                provider,
+                kind,
+                *id,
+                super::library_handle::HandleHook::Retain,
+                span,
+            ),
             // `FS.File` is counted by `HOST.FileSystem`, not by a seam library.
             Value::File(_) => self.host_retain(value, span),
-            // A counted library handle (`BNLog.Logger`) is counted by its library.
+            // A counted handle of a seam library is counted by its library.
             other => self.library_retain(other, span).unwrap_or(Ok(())),
         }
     }
@@ -93,6 +100,15 @@ impl Executor<'_, '_> {
     ) -> Result<(), Diagnostic> {
         match value {
             Value::Object { handle, class } => {
+                if !self.module.field_layouts.contains_key(class.as_ref()) {
+                    let target = Value::Object {
+                        handle,
+                        class: std::sync::Arc::clone(&class),
+                    };
+                    if let Some(released) = self.release_from_library(&target, span) {
+                        released?;
+                    }
+                }
                 if self
                     .arc
                     .release(id_of(handle), site(span))
@@ -130,15 +146,15 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            // A counted crypto value inside a record (`KeyPair`). A handle on
-            // its own is released by `release_value` before it reaches here.
-            Value::CryptoBytes(_)
-            | Value::CryptoKey(_)
-            | Value::CryptoSecret(_)
-            | Value::CryptoSecretKey(_) => {
-                self.release_from_library(&value, span).unwrap_or(Ok(()))
-            }
-            _ => Ok(()),
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                &provider,
+                &kind,
+                id,
+                super::library_handle::HandleHook::Release,
+                span,
+            ),
+            Value::File(_) => self.host_release(&value, span),
+            other => self.release_from_library(&other, span).unwrap_or(Ok(())),
         }
     }
 

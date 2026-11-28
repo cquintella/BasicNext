@@ -130,6 +130,10 @@ pub(crate) fn constant_integer_from_type(ty: &Type) -> Option<i128> {
 }
 
 pub(crate) fn constant_integer(expression: &Expression) -> Option<i128> {
+    crate::stack::guarded(|| constant_integer_unguarded(expression))
+}
+
+fn constant_integer_unguarded(expression: &Expression) -> Option<i128> {
     match &expression.kind {
         ExpressionKind::Literal(Literal::Integer(value)) => parse_integer(value),
         ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
@@ -139,24 +143,26 @@ pub(crate) fn constant_integer(expression: &Expression) -> Option<i128> {
             operator,
             left,
             right,
-        } => {
-            let left = constant_integer(left)?;
-            let right = constant_integer(right)?;
-            match operator.as_str() {
-                "Plus" => left.checked_add(right),
-                "Minus" => left.checked_sub(right),
-                "Star" => left.checked_mul(right),
-                "DIV" if right != 0 => left.checked_div_euclid(right),
-                "Percent" if right != 0 => left.checked_rem_euclid(right),
-                "AND" => Some(left & right),
-                "OR" => Some(left | right),
-                "XOR" => Some(left ^ right),
-                "Power" if right >= 0 => left.checked_pow(u32::try_from(right).ok()?),
-                "SHL" if (0..128).contains(&right) => left.checked_shl(u32::try_from(right).ok()?),
-                "SHR" if (0..128).contains(&right) => left.checked_shr(u32::try_from(right).ok()?),
-                _ => None,
-            }
-        }
+        } => fold_integer(operator, constant_integer(left)?, constant_integer(right)?),
+        _ => None,
+    }
+}
+
+/// The value of `left operator right` on two integer constants, or `None` when
+/// the operator does not fold or the result leaves `i128`.
+pub(crate) fn fold_integer(operator: &str, left: i128, right: i128) -> Option<i128> {
+    match operator {
+        "Plus" => left.checked_add(right),
+        "Minus" => left.checked_sub(right),
+        "Star" => left.checked_mul(right),
+        "DIV" if right != 0 => left.checked_div_euclid(right),
+        "Percent" if right != 0 => left.checked_rem_euclid(right),
+        "AND" => Some(left & right),
+        "OR" => Some(left | right),
+        "XOR" => Some(left ^ right),
+        "Power" if right >= 0 => left.checked_pow(u32::try_from(right).ok()?),
+        "SHL" if (0..128).contains(&right) => left.checked_shl(u32::try_from(right).ok()?),
+        "SHR" if (0..128).contains(&right) => left.checked_shr(u32::try_from(right).ok()?),
         _ => None,
     }
 }
@@ -187,6 +193,21 @@ pub(crate) fn static_len(ty: &Type) -> Option<u64> {
 #[must_use]
 pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
     crate::types::dimension_product(dimensions)
+}
+
+/// The canonical type a HOST capability alias names: `Net.Address` through
+/// `IMPORT HOST.Net AS Net` is `HOST.Net.Address`, and `Disk.File` through
+/// `IMPORT HOST.FileSystem AS Disk` is `FS.File`, whatever the alias. One rule
+/// for the entry program and for the signatures an imported module exports,
+/// so both name one type identity.
+pub(crate) fn canonical_host_member_type(capability: &Type, exported: &str) -> Option<Type> {
+    match capability {
+        Type::HostNet => Some(Type::Named(format!("HOST.Net.{exported}"))),
+        Type::HostExec => Some(Type::Named(format!("HOST.Exec.{exported}"))),
+        Type::HostEnv => Some(Type::Named(format!("HOST.Env.{exported}"))),
+        Type::HostFileSystem if exported == "File" => Some(Type::Named("FS.File".into())),
+        _ => None,
+    }
 }
 
 pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagnostic> {
@@ -334,7 +355,23 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
         ) => {
             (expected_dimensions == actual_dimensions
                 || open_first_dimension(expected_dimensions, actual_dimensions))
-                && compatible(expected, actual)
+                && (compatible(expected, actual)
+                    || (open_first_dimension(expected_dimensions, actual_dimensions)
+                        && is_float(expected)
+                        && is_numeric(actual)))
+        }
+        (
+            Type::Vector {
+                element: expected,
+                dimensions: expected_dimensions,
+            },
+            Type::Pointer {
+                element: actual, ..
+            },
+        ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+            && (compatible(expected, actual) || (is_float(expected) && is_numeric(actual))) =>
+        {
+            true
         }
         (
             Type::Pointer {
@@ -443,10 +480,18 @@ pub(crate) fn vector_shape_to_depth(expression: &Expression, depth: usize) -> Op
     }
     Some(shape)
 }
-/// Whether `ty` is the `BNDispatch` class `class` (`Ticket`, `Queue`): a
-/// class of that name exported by a standard module. Only `BNDispatch`
-/// exports `Ticket` or `Queue` today; a standard module that adds a class of
-/// that name would need the module's identity here. Only `AWAIT` on a
+/// Whether `ty` is the built-in `Task` handle (or an alternative holding it).
+#[must_use]
+pub(crate) fn is_core_task_type(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) | Type::TypeName(name) => name == "Task",
+        Type::Alternative(alternatives) => alternatives.iter().any(is_core_task_type),
+        _ => false,
+    }
+}
+
+/// Whether `ty` is the standard dispatch class `class` (`Ticket`, `Queue`): a
+/// class of that name exported by a standard module. Only `AWAIT` on a
 /// ticket and `ASYNC` on a queue get the dispatch rules; any other `Wait` or
 /// `Async` is an ordinary method.
 #[must_use]
@@ -464,11 +509,11 @@ pub(crate) fn is_dispatch_class(
     }
 }
 
-/// The six `BNDispatch` handle classes: `Queue`, `Ticket`, `Group`, `Barrier`, `Semaphore`, `Mutex`.
+/// The six dispatch handle classes: `Queue`, `Ticket`, `Group`, `Barrier`, `Semaphore`, `Mutex`.
 /// A class imported from a standard module is matched by its module; a bare name
 /// (`Type::Named`) names a class of the module being analyzed, so it is a
-/// dispatch class only when that module is itself a standard module (`BNDispatch`
-/// declaring its own classes). A user class called `Queue` is a user class.
+/// dispatch class only when that module is itself a standard module
+/// declaring its own classes. A user class called `Queue` is a user class.
 #[must_use]
 pub(crate) fn is_dispatch_sync_class(
     ty: &Type,
@@ -491,7 +536,7 @@ pub(crate) fn is_dispatch_sync_class(
 
 /// Allowed argument types for an `ASYNC` task:
 /// scalar integers (`INT8` through `UINT64`), floats (`FLOAT32`, `FLOAT64`),
-/// `BOOLEAN`, `STRING`, `DATE`, `TIME`, `TIMESTAMP`, and the 6 `BNDispatch` classes.
+/// `BOOLEAN`, `STRING`, `DATE`, `TIME`, `TIMESTAMP`, and the 6 dispatch classes.
 /// Objects, vectors, structs, alternatives, and other library handles are rejected.
 #[must_use]
 pub(crate) fn is_valid_async_parameter_type(

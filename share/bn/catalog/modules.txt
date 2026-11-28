@@ -2,20 +2,22 @@
 # capabilities (bn_catalog: no message or contract name is hard-coded;
 # identifiers live in the catalog). One `key = value` per line.
 
-module.compress = BNCompress
-module.json = BNJson
-file.compress = BNCompress.bn
-type.compress_bytes = BNCompress.Bytes
-type.compress_zip_archive = BNCompress.ZipArchive
-type.crypto_bytes = BNCrypto.Bytes
-type.crypto_key = BNCrypto.Key
-type.crypto_secret = BNCrypto.Secret
-type.crypto_secret_key = BNCrypto.SecretKey
 type.fs_file = FS.File
 type.host_exec_result = HOST.Exec.Result
+type.host_net_address = HOST.Net.Address
 type.host_net_addresses = HOST.Net.Addresses
 capability.num_procs = HOST.NumProcs
-module.crypto = BNCrypto
+module.abi_c = BNAbiC
+binding.abi_c = BNAbiC.binding
+module.abi_shapes = BNAbiShapes
+binding.abi_shapes = BNAbiShapes.binding
+op.library_call = library call
+msg.unknown_struct = unknown struct
+msg.unknown_element = unknown element
+msg.malformed_address_record = malformed address record
+msg.malformed_record = malformed record
+msg.vector_element = vector element
+msg.provider_unavailable = {name} provider unavailable
 operation.fs_get_current_directory = HOST.FileSystem.GetCurrentDirectory
 operation.fs_set_current_directory = HOST.FileSystem.SetCurrentDirectory
 operation.fs_create_directory = HOST.FileSystem.CreateDirectory
@@ -24,3 +26,47 @@ operation.fs_is_directory = HOST.FileSystem.IsDirectory
 operation.fs_open_new = HOST.FileSystem.OpenNew
 operation.fs_copy = HOST.FileSystem.Copy
 operation.fs_move = HOST.FileSystem.Move
+
+# IR validation (bn_ir callee).
+ir.callee_unresolved = callee `{name}` names no function or library member
+# The prefix of a HOST capability member: `HOST.<capability>.<member>`.
+callee.host_prefix = HOST.
+
+# Library binding descriptor (bn_ir binding): the reasons a
+# `<Module>.binding` file is refused, each with its line.
+binding.error.too_large = the descriptor is larger than {limit} bytes
+binding.error.missing_version = the first record must be `binding<TAB>{version}`
+binding.error.unsupported_version = descriptor format version `{found}` is not {version}
+binding.error.unknown_record = `{record}` is not a descriptor record
+binding.error.field_count = record `{record}` needs {expected} fields, found {found}
+binding.error.typed_member_without_public = typed member `{member}` serves `{public}`, which the module does not declare
+binding.error.unknown_word = `{word}` is not a {category}
+binding.error.invalid_name = `{name}` is not a valid {category}
+binding.error.duplicate_member = member `{name}` has more than one record
+binding.error.duplicate_handle = class `{name}` has more than one handle record
+binding.error.duplicate_archive = the descriptor names more than one archive
+binding.error.duplicate_abi = the descriptor names more than one abi version
+binding.error.abi_too_new = the descriptor needs ABI {needed}; this host serves ABI {host}
+binding.error.missing_archive = the descriptor names no archive
+binding.error.missing_thunk = no thunk for symbol `{symbol}`
+binding.error.thunk_shape = thunk `{symbol}` does not match its descriptor record
+binding.error.line = line {line}: {reason}
+binding.error.not_a_file = it is not a regular file
+binding.error.not_utf8 = it is not UTF-8 text
+binding.category.type = parameter type
+binding.category.result = result convention
+binding.category.receiver = receiver
+binding.category.platform = platform
+binding.category.link_kind = link kind
+binding.category.symbol = native symbol
+binding.category.member = member name
+binding.category.class = class name
+binding.category.archive = archive name
+binding.category.capability = HOST capability name
+binding.category.diagnostic = run-time diagnostic
+library_stop.operation = evaluating {member}
+library_stop.empty_input = the input of {member}
+library_stop.lengths_differ = the vectors passed to {member} differ in length
+library_stop.civil_range = {member} needs a timestamp in the years 0001 through 9999
+library_stop.undeclared = {member} stopped with {reported}, which its binding does not declare
+library_stop.unnamed = {member} signalled a stop without naming a run-time error

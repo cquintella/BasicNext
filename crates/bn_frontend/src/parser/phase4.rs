@@ -156,7 +156,7 @@ impl<'a> Parser<'a> {
         if tokens.is_empty() {
             return Err(self.error("expected expression"));
         }
-        parse_expression(tokens)
+        parse_expression_at(tokens, self.depth)
     }
 
     pub(crate) fn error(&self, message: impl Into<String>) -> Diagnostic {

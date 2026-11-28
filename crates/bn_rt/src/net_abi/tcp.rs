@@ -32,7 +32,10 @@ fn with_stream<T>(
     }) {
         return result;
     }
-    f.take().expect("stream operation not yet run")(None)
+    f.take().map_or_else(
+        || Err(NetError::new("", "", Failure::Closed)),
+        |run| run(None),
+    )
 }
 
 /// Runs `f` on the stream behind `handle` by reference under the lock:
@@ -51,7 +54,10 @@ fn with_stream_ref<T>(
     }) {
         return result;
     }
-    f.take().expect("stream operation not yet run")(None)
+    f.take().map_or_else(
+        || Err(NetError::new("", "", Failure::Closed)),
+        |run| run(None),
+    )
 }
 
 /// Runs `f` on the listener behind `handle`, as a one-listener set, on a
@@ -73,7 +79,10 @@ fn with_listener<T>(
     }) {
         return result;
     }
-    f.take().expect("listener operation not yet run")(None)
+    f.take().map_or_else(
+        || Err(NetError::new("", "", Failure::Closed)),
+        |run| run(None),
+    )
 }
 
 /// Runs `f` on the listener behind `handle` by reference under the lock
@@ -89,7 +98,10 @@ fn with_listener_ref<T>(
     }) {
         return result;
     }
-    f.take().expect("listener operation not yet run")(None)
+    f.take().map_or_else(
+        || Err(NetError::new("", "", Failure::Closed)),
+        |run| run(None),
+    )
 }
 
 /// `HOST.Net.TCPConnect`: `out` receives the stream handle.

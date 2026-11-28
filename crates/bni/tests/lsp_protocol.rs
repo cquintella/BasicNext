@@ -381,3 +381,50 @@ fn closed_import_resolves_from_disk_under_an_encoded_path() {
     client.shutdown(2);
     fs::remove_dir_all(root).expect("remove LSP test directory");
 }
+
+/// Hostile buffers are diagnostics, never the end of the server: an
+/// incomplete buffer answers `documentSymbol` with no symbols, and 20 000
+/// nested parentheses publish `NESTING_TOO_DEEP`; the server still answers.
+#[test]
+fn hostile_buffers_keep_the_server_up() {
+    let mut client = LspClient::spawn();
+    initialize(&mut client, 1);
+    let directory = test_directory();
+    let uri = &file_uri(&directory.join("typing.bn"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "languageId": "basicnext", "version": 1, "text": "FUNCTION Start("}}
+    }));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    assert_eq!(client.receive_id(2)["result"], json!([]));
+
+    let deep = format!(
+        "FUNCTION Start() AS INTEGER\n    PRINT {}1{}\n    RETURN 0\nEND FUNCTION\n",
+        "(".repeat(20_000),
+        ")".repeat(20_000)
+    );
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": deep}]
+        }
+    }));
+    client.receive_diagnostics(uri, Some("NESTING_TOO_DEEP"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    assert!(client.receive_id(3)["result"].is_array());
+    client.shutdown(4);
+    fs::remove_dir_all(&directory).expect("remove LSP test directory");
+}

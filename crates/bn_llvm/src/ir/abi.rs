@@ -16,11 +16,8 @@ use super::{instructions::LlvmInst, operands::LlvmOperand, types::LlvmType};
 pub(crate) enum AbiType {
     Void,
     I1,
-    I8,
-    I16,
     I32,
     I64,
-    Float,
     Double,
     Ptr,
 }
@@ -30,11 +27,8 @@ impl From<AbiType> for LlvmType {
         match ty {
             AbiType::Void => Self::Void,
             AbiType::I1 => Self::I1,
-            AbiType::I8 => Self::I8,
-            AbiType::I16 => Self::I16,
             AbiType::I32 => Self::I32,
             AbiType::I64 => Self::I64,
-            AbiType::Float => Self::Float,
             AbiType::Double => Self::Double,
             AbiType::Ptr => Self::Ptr,
         }
@@ -83,6 +77,32 @@ pub struct Signature {
 }
 
 impl fmt::Display for Signature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut params: Vec<String> = self.params.iter().map(ToString::to_string).collect();
+        if self.variadic {
+            params.push("...".into());
+        }
+        write!(
+            f,
+            "declare {} @{}({})",
+            self.ret,
+            self.name,
+            params.join(", ")
+        )
+    }
+}
+
+/// An external function signature whose symbol name is dynamic (e.g. read
+/// from a library's binding descriptor).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalSignature {
+    pub name: String,
+    pub ret: LlvmType,
+    pub params: Vec<LlvmType>,
+    pub variadic: bool,
+}
+
+impl fmt::Display for ExternalSignature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut params: Vec<String> = self.params.iter().map(ToString::to_string).collect();
         if self.variadic {

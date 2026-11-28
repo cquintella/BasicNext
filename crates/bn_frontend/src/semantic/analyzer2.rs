@@ -121,11 +121,16 @@ impl Analyzer {
 
     pub(crate) fn inherit_members(&mut self) -> Result<(), Diagnostic> {
         // A class without EXTENDS has nothing to override (0.5.2 O2).
-        for (class, members) in &self.members {
+        // In name order, so the reported class and member are always the same.
+        let mut classes = self.members.iter().collect::<Vec<_>>();
+        classes.sort_by(|left, right| left.0.cmp(right.0));
+        for (class, members) in classes {
             if self.class_model.bases.contains_key(class) {
                 continue;
             }
-            if let Some((name, member)) = members.iter().find(|(_, member)| member.overrides) {
+            let mut members = members.iter().collect::<Vec<_>>();
+            members.sort_by(|left, right| left.0.cmp(right.0));
+            if let Some((name, member)) = members.into_iter().find(|(_, member)| member.overrides) {
                 return Err(error(
                     DiagId::OVERRIDE_WITHOUT_BASE,
                     format!(
@@ -168,6 +173,11 @@ impl Analyzer {
                     .into_iter()
                     .filter(|(_, member)| member.visibility != MemberVisibility::Private)
                     .collect::<HashMap<_, _>>();
+                // In name order, so the first override error a class reports is
+                // always the same one.
+                let own = own
+                    .into_iter()
+                    .collect::<std::collections::BTreeMap<_, _>>();
                 for (name, member) in own {
                     Self::check_override(&class, &name, &member, inherited.get(&name))?;
                     inherited.insert(name, member);

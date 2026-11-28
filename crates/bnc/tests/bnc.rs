@@ -307,11 +307,22 @@ fn bnc_g_writes_debug_information_into_the_native_artifact() {
             contains(&with_bytes, "debug_line"),
             "-g writes a line table"
         );
+        assert!(
+            contains(
+                &with_bytes,
+                concat!("Basic Next ", env!("CARGO_PKG_VERSION"))
+            ),
+            "-g names the producer"
+        );
     }
     // Trap reports name the source even without `-g`. Debug information is
-    // the compile-unit producer, which `-g` is what writes.
+    // the compile-unit producer, which `-g` is what writes. The producer is
+    // matched whole: the runtime's message catalog, linked into the program
+    // (and read here on Linux, where the debug information is the program
+    // itself), says "Basic Next" in other words.
+    let producer = concat!("Basic Next ", env!("CARGO_PKG_VERSION"));
     assert!(
-        !contains(&without_bytes, "Basic Next "),
+        !contains(&without_bytes, producer),
         "without -g the artifact has no Basic Next debug information"
     );
 }

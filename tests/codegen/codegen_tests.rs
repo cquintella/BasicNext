@@ -692,3 +692,34 @@ fn scalar_default_lowers_optional_scalar_tuples_without_panicking() {
         "{llvm}"
     );
 }
+
+/// The native code lowered for a program whose `Start` releases a fixed
+/// vector of `length` STRINGs.
+fn llvm_for_string_vector(length: usize) -> String {
+    let directory =
+        super::support::TestDir::new("codegen-vector-arc").expect("create test directory");
+    let path = directory.join("main.bn");
+    let source = format!(
+        "FUNCTION Start() AS VOID\n    LET words AS STRING[{length}]\n    words[0] = \"a\"\n    PRINT words[0]\nEND FUNCTION\n"
+    );
+    fs::write(&path, source).expect("write main.bn");
+    let graph = bn_frontend::module_graph::load(&path).expect("load program");
+    let models = bn_frontend::semantic::analyze_modules(&graph).expect("analyze program");
+    let module =
+        bn_frontend::lowering::lower_graph_validated(&graph, &models).expect("lower program");
+    lower_module(module.as_module()).expect("lower to LLVM")
+}
+
+/// Retaining and releasing a fixed vector walks its elements in one loop:
+/// the native code does not grow with the vector's length.
+#[test]
+fn fixed_vector_ownership_is_one_loop_whatever_the_length() {
+    let short = llvm_for_string_vector(3);
+    let long = llvm_for_string_vector(3000);
+    assert_eq!(
+        short.lines().count(),
+        long.lines().count(),
+        "the lowered program grew with the vector's length"
+    );
+    assert!(long.contains("getelementptr inbounds"), "{long}");
+}

@@ -1,5 +1,4 @@
-// Basic Next 0.5.0 BNDispatch example: typed parallel reductions.
-IMPORT BNDispatch AS Dispatch
+// Basic Next 0.5.0 core ASYNC example: typed parallel reductions.
 
 ASYNC FUNCTION WorkA() AS INTEGER OR Error
     LET total AS INTEGER = 0
@@ -42,15 +41,10 @@ ASYNC FUNCTION WorkD() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(4)
-    IF queue IS Error THEN
-        PRINT "queue error"
-        RETURN
-    END IF
-    LET a AS Dispatch.Ticket OR Error = queue.Async(WorkA)
-    LET b AS Dispatch.Ticket OR Error = queue.Async(WorkB)
-    LET c AS Dispatch.Ticket OR Error = queue.Async(WorkC)
-    LET d AS Dispatch.Ticket OR Error = queue.Async(WorkD)
+    LET a AS Task OR Error = ASYNC WorkA()
+    LET b AS Task OR Error = ASYNC WorkB()
+    LET c AS Task OR Error = ASYNC WorkC()
+    LET d AS Task OR Error = ASYNC WorkD()
     IF a IS Error THEN
         RETURN
     END IF
@@ -80,5 +74,4 @@ FUNCTION Start() AS VOID
         RETURN
     END IF
     PRINT "sum 1..4000 = ", av + bv + cv + dv
-    queue.Close(60000)
 END FUNCTION

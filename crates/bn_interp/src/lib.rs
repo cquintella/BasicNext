@@ -27,40 +27,52 @@ use bn_value::{RecordValue, Value, shared_string};
 pub mod temporal;
 
 mod allocation;
+mod class_reach;
 mod collections;
 mod compare;
+mod diagnostics;
 mod frame_storage;
 mod helpers;
+mod library_call;
+pub mod native_provider;
+mod native_vector;
 mod numeric;
 pub mod provider;
 mod render;
 pub mod session;
+mod stack;
+mod static_table;
+pub use stack::set_stack_budget;
+pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
 mod temporal_ops;
 
+pub use library_call::LibraryCall;
 pub use session::{ArcInspection, ExecutionResult, InteractiveSession};
 
 // Helpers a provider (the `bn` crate's `libraries`/`hosts`) may use. They are the
 // core's value/diagnostic vocabulary, not language semantics.
 pub use {
     collections::{
-        collect_indices as collect_indices_pub, dataframe_index_error as dataframe_index_error_pub,
-        unsigned_indices as unsigned_indices_pub,
+        collect_indices as collect_indices_pub, unsigned_indices as unsigned_indices_pub,
     },
     compare::equals as equals_pub,
-    executor::{integer_from_count_pub, numeric_overflow},
+    diagnostics::{
+        default_span, index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
+        integer_from_i128_count, integer_from_i128_count as integer_from_i128_count_pub,
+        name_not_found, runtime_error, runtime_error as runtime_error_pub, type_mismatch,
+    },
+    executor::{conversion_overflow, integer_from_count_pub, numeric_overflow},
     helpers::require_arity as require_arity_pub,
-    index_out_of_bounds as index_out_of_bounds_pub,
-    integer_from_i128_count as integer_from_i128_count_pub,
     is_not_available as is_not_available_pub,
     numeric::{
-        integer as integer_pub, number_as_float as number_as_float_pub, parse_val as parse_val_pub,
+        boolean as boolean_pub, integer as integer_pub, number_as_float as number_as_float_pub,
+        parse_val as parse_val_pub,
     },
     render::render as render_pub,
-    runtime_error as runtime_error_pub,
 };
 
 use allocation::{add_sizes, display_element, pointer_element_default, pointer_element_size};
-use compare::{equals, is_host_file_method, is_host_file_type, is_value, value_matches_type};
+use compare::{equals, host_file_member, is_host_file_type, is_value, value_matches_type};
 use frame_storage::{FramePool, IdMap, IdSet, ValueSlots};
 use helpers::{
     constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,
@@ -73,8 +85,9 @@ use render::render;
 use temporal_ops::{is_temporal_builtin, temporal_call};
 
 use bn_diag::Diagnostic;
+pub use bn_ir::Module;
 use bn_ir::{
-    Function, Instruction, Module, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
+    Function, Instruction, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
     validate_module,
 };
 use bn_runtime::{Handle, Heap};
@@ -86,7 +99,7 @@ pub fn is_not_available(value: &Value) -> bool {
     matches!(value, Value::NotAvailable)
 }
 
-/// Host-supplied arguments and clocks for one `bn run` execution.
+/// Host-supplied arguments and clocks for one `bni run` execution.
 pub struct HostEnv {
     arguments: Vec<String>,
     clock: ClockKind,
@@ -389,41 +402,38 @@ impl<'a> OwnershipFrame<'a> {
 
 pub(crate) struct Executor<'a, 'debug> {
     pub(crate) module: &'a Module,
-    pub(crate) function_index: HashMap<&'a str, usize>,
+    /// Every callee of the module, resolved on the first call (`bn_ir::callee`).
+    pub(crate) callees: std::cell::OnceCell<std::rc::Rc<bn_ir::callee::CalleeTable>>,
     pub(crate) stack_base: usize,
     pub(crate) stack_budget: usize,
     pub(crate) input: &'a mut dyn BufRead,
     pub(crate) output: &'a mut dyn Write,
+    pub(crate) async_outputs: Vec<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
     pub(crate) host: &'a HostEnv,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
-    pub(crate) statics: HashMap<(String, String), Value>,
+    pub(crate) statics: crate::static_table::StaticTable,
     pub(crate) class_init: HashMap<String, ClassInit>,
     pub(crate) arc: bn_rt::arc::ArcCore,
     pub(crate) objects: Heap<Instance>,
     pub(crate) memory: Heap<Value>,
     pub(crate) pinned_dispatch: Vec<(Handle, String)>,
-    pub(crate) libraries: HashMap<&'static str, Box<dyn provider::Provider>>,
-    pub(crate) hosts: HashMap<&'static str, Box<dyn provider::Provider>>,
+    pub(crate) libraries: provider::ProviderSet,
+    pub(crate) hosts: provider::ProviderSet,
     pub(crate) debug_hook: Option<DebugHook<'debug>>,
     pub(crate) debug_control: Option<DebugControl<'debug>>,
     pub(crate) emitter: Option<&'debug mut EventEmitter>,
     pub(crate) call_depth: usize,
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
     pub(crate) frame_pool: FramePool,
+    /// The run is inside a library member written in BN (see `call_named_resolved`).
+    pub(crate) in_library_body: bool,
+    /// A run-time error left program code that a library body had called:
+    /// it keeps its own location (see `call_named_resolved`).
+    pub(crate) stop_in_program: bool,
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
-    pub(crate) session_restored_symbols: IdSet<SymbolId>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-}
-
-/// Each function of `module` by name (the first one, as the IR keeps names unique).
-pub(crate) fn function_index(module: &Module) -> HashMap<&str, usize> {
-    let mut index = HashMap::new();
-    for (position, function) in module.functions.iter().enumerate() {
-        index.entry(function.name.as_str()).or_insert(position);
-    }
-    index
 }
 
 impl<'a, 'debug> Executor<'a, 'debug> {
@@ -436,17 +446,21 @@ impl<'a, 'debug> Executor<'a, 'debug> {
         debug_control: Option<DebugControl<'debug>>,
         emitter: Option<&'debug mut EventEmitter>,
     ) -> Self {
+        // A library that reaches the runtime by handle (a file) is checked
+        // against the program's policy, as in a compiled program.
+        bn_rt::policy::install(host.policy());
         Self {
             module,
-            function_index: function_index(module),
+            callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
             output,
+            async_outputs: Vec::new(),
             host,
             stop_code: None,
             unwinding: None,
-            statics: HashMap::new(),
+            statics: crate::static_table::StaticTable::default(),
             class_init: HashMap::new(),
             arc: {
                 let mut arc = bn_rt::arc::ArcCore::new();
@@ -466,8 +480,9 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
+            in_library_body: false,
+            stop_in_program: false,
             session_bindings: HashMap::new(),
-            session_restored_symbols: IdSet::default(),
             session_captured_symbols: None,
             cancel_flag: None,
         }
@@ -566,21 +581,94 @@ pub fn execute_named_with_host(
         .ok_or_else(|| {
             runtime_error(
                 bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                format!("function '{name}' was not found"),
+                bn_catalog::fill("frontend", "msg.function_not_found", &[("name", &name)]),
                 default_span(),
             )
         })?;
     // A fresh module copy: the handles it opens end with it (0.6.md,
     // "Isolation and conformance").
-    bn_core_copy::run(|| {
-        let mut executor =
-            Executor::new(validated.as_module(), input, output, host, None, None, None);
-        match executor.function(function, arguments)? {
-            Flow::Return(Some(value)) => Ok(value),
-            Flow::Return(None) => Ok(Value::Null),
-            Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
-        }
+    bn_copy_abi::run(|| {
+        execute_named_shared_with_host(
+            validated.as_module(),
+            function,
+            arguments,
+            input,
+            output,
+            host,
+        )
     })
+}
+
+pub(crate) fn execute_named_shared_with_host(
+    module: &Module,
+    function: &bn_ir::Function,
+    arguments: Vec<Value>,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Value, Diagnostic> {
+    let mut executor = Executor::new(module, input, output, host, None, None, None);
+    let outcome = executor.function(function, arguments);
+    executor.drain_library_objects();
+    match outcome? {
+        Flow::Return(Some(value)) => Ok(value),
+        Flow::Return(None) => Ok(Value::Null),
+        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
+    }
+}
+
+pub(crate) enum CallbackArgument {
+    Value(Value),
+    LibraryHandle {
+        provider: String,
+        kind: String,
+        address: u64,
+    },
+}
+
+pub(crate) fn execute_callback_with_host(
+    module: &Module,
+    function: &bn_ir::Function,
+    resolved_arguments: Vec<CallbackArgument>,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Value, Diagnostic> {
+    let mut executor = Executor::new(module, input, output, host, None, None, None);
+    let mut arguments = Vec::with_capacity(resolved_arguments.len());
+    for arg in resolved_arguments {
+        match arg {
+            CallbackArgument::Value(value) => arguments.push(value),
+            CallbackArgument::LibraryHandle {
+                provider,
+                kind,
+                address,
+            } => {
+                let qualified = format!("{provider}.{kind}");
+                let id = executor
+                    .arc
+                    .register_library(
+                        std::borrow::Cow::Owned(qualified),
+                        address,
+                        None,
+                        bn_rt::arc::Site::default(),
+                    )
+                    .bits();
+                arguments.push(Value::LibraryHandle {
+                    provider: shared_string(provider),
+                    kind: shared_string(kind),
+                    id,
+                });
+            }
+        }
+    }
+    let outcome = executor.function(function, arguments);
+    executor.drain_library_objects();
+    match outcome? {
+        Flow::Return(Some(value)) => Ok(value),
+        Flow::Return(None) => Ok(Value::Null),
+        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
+    }
 }
 
 /// Executes a module after the language validator has produced its proof
@@ -791,14 +879,14 @@ fn execute_with_host_inner<'debug>(
 
 /// Runs `f` against a fresh executor for `module` and `host`, with no input
 /// and discarded output. Libraries use it to run BN code off the main
-/// executor (`BNWeb` request callbacks).
+/// executor (library request callbacks).
 pub fn run_isolated<R>(
     module: &Module,
     host: &HostEnv,
     f: impl FnOnce(&mut dyn provider::CoreContext) -> R,
 ) -> R {
     // A fresh module copy, as for an `ASYNC` task.
-    bn_core_copy::run(|| {
+    bn_copy_abi::run(|| {
         let mut input = std::io::Cursor::new(Vec::<u8>::new());
         let mut output = Vec::<u8>::new();
         let mut executor = Executor::new(module, &mut input, &mut output, host, None, None, None);
@@ -811,190 +899,4 @@ enum Flow {
     Stop(i128),
 }
 mod executor;
-
-/// # Errors
-///
-/// Returns `NUMERIC_OVERFLOW` when the count does not fit the integer type.
-pub fn integer_from_i128_count(count: i128, span: Span) -> Result<Value, Diagnostic> {
-    if !(0..=i128::from(i32::MAX)).contains(&count) {
-        return Err(integer_overflow(span));
-    }
-    Ok(Value::Integer(count, IntegerType::Int32))
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn runtime_error(id: bn_diag::DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let message = message.into();
-    // Only identities with one free-text fact (`message`, `detail`,
-    // `operation`, …); typed identities have their own constructors
-    // (`name_not_found`, `index_out_of_bounds`, `type_mismatch`).
-    let arguments = match id.argument_schema() {
-        [only] => vec![(only.name.into(), message.into())],
-        schema => unreachable!(
-            "{} needs its typed constructor ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        arguments,
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn name_not_found(
-    name: impl Into<String>,
-    context: impl Into<String>,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::NAME_NOT_FOUND,
-        vec![
-            ("name".into(), name.into().into()),
-            ("context".into(), context.into().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("name-not-found diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn index_out_of_bounds(
-    index: impl std::fmt::Display,
-    bound: impl std::fmt::Display,
-    context: impl std::fmt::Display,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::INDEX_OUT_OF_BOUNDS,
-        vec![
-            ("index".into(), index.to_string().into()),
-            ("bound".into(), bound.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("index-out-of-bounds diagnostic schema")
-}
-
-/// # Panics
-///
-/// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
-pub fn type_mismatch(
-    expected: impl std::fmt::Display,
-    actual: impl std::fmt::Display,
-    context: impl std::fmt::Display,
-    span: Span,
-) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::TYPE_MISMATCH,
-        vec![
-            ("expected".into(), expected.to_string().into()),
-            ("actual".into(), actual.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("type-mismatch diagnostic schema")
-}
-
-fn integer_overflow(span: Span) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::NUMERIC_OVERFLOW,
-        vec![("operation".into(), "converting a value to INTEGER".into())],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("numeric-overflow diagnostic schema")
-}
-#[must_use]
-pub fn default_span() -> Span {
-    Span {
-        start: bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        end: bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    }
-}
-
-/// Stack the interpreter lets BN calls use on a thread whose size nobody
-/// told it: a thread Rust spawns has 2 MiB, so 1 MiB leaves the rest for
-/// the frames of one more call and the error report.
-pub(crate) const DEFAULT_STACK_BUDGET: usize = 1024 * 1024;
-
-thread_local! {
-    static STACK_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_STACK_BUDGET) };
-}
-
-/// Sets the stack BN calls may use on this thread: a driver that runs the
-/// program on a thread of known size gives its size less a margin.
-pub fn set_stack_budget(bytes: usize) {
-    STACK_BUDGET.with(|budget| budget.set(bytes));
-}
-
-pub(crate) fn stack_budget() -> usize {
-    STACK_BUDGET.with(std::cell::Cell::get)
-}
-
-/// An address on the current stack: how deep the thread's stack is, by the
-/// distance to an address taken earlier on the same thread.
-#[inline(never)]
-pub(crate) fn stack_address() -> usize {
-    let marker = 0_u8;
-    std::ptr::addr_of!(marker) as usize
-}
-
-/// `STACK_OVERFLOW` for the call to `name` at `span` (0.6.md, "Recursion
-/// depth"): the program stops instead of the interpreter aborting.
-#[must_use]
-pub(crate) fn stack_overflow(name: impl Into<String>, span: Span) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::STACK_OVERFLOW,
-        vec![("name".into(), name.into().into())],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    // The schema (one `name`) and the primary label are fixed here.
-    .unwrap_or_else(|reason| unreachable!("{reason}"))
-}
+use diagnostics::integer_overflow;

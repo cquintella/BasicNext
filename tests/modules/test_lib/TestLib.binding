@@ -1,0 +1,4 @@
+binding	1
+abi	0
+archive	test_lib
+native	MathBox.Add	bn_test_lib_add	static	i64,i64	i64

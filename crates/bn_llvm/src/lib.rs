@@ -34,7 +34,6 @@ use bn_source::{Position, Span};
 use bn_types::{FloatType, IntegerType, Type};
 
 pub mod ir;
-use ir::LlvmType;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
@@ -56,88 +55,8 @@ impl CompiledPolicy {
     }
 }
 
-fn display_type(ty: &Type) -> String {
-    match ty {
-        Type::Named(name) | Type::TypeName(name) => name.clone(),
-        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
-            format!("MODULE#{}.{}", module.0, name)
-        }
-        Type::Boolean => "BOOLEAN".into(),
-        Type::Integer(kind) => bn_types::integer_type_name(*kind).into(),
-        Type::IntegerLiteral(_) => "INT32".into(),
-        Type::Float(FloatType::Float32) => "FLOAT32".into(),
-        Type::Float(FloatType::Float64) | Type::FloatLiteral => "FLOAT64".into(),
-        Type::String => "STRING".into(),
-        Type::Null => "NULL".into(),
-        Type::NotAvailable => "NA".into(),
-        Type::EndOfFile => "EOF".into(),
-        Type::HostArgs => bn_catalog::text("llvm", "msg.host_args").into(),
-        Type::HostEnv => bn_catalog::text("llvm", "msg.host_env").into(),
-        Type::Unknown => "UNKNOWN".into(),
-        Type::HostClock => "HOST.Clock".into(),
-        Type::HostRandom => "HOST.Random".into(),
-        Type::HostConsole => "HOST.Console".into(),
-        Type::HostFileSystem => "HOST.FileSystem".into(),
-        Type::HostNet => "HOST.Net".into(),
-        Type::Module(id) => format!("MODULE {}", id.0),
-        Type::Alternative(alternatives) => alternatives
-            .iter()
-            .map(display_type)
-            .collect::<Vec<_>>()
-            .join(" OR "),
-        Type::Function {
-            parameters,
-            return_type,
-        } => format!(
-            "FUNCTION({}) AS {}",
-            parameters
-                .iter()
-                .map(display_type)
-                .collect::<Vec<_>>()
-                .join(", "),
-            display_type(return_type)
-        ),
-        Type::Vector {
-            element,
-            dimensions,
-        } => format!(
-            "{}{}",
-            display_type(element),
-            dimensions
-                .iter()
-                .fold(String::new(), |mut name, dimension| {
-                    use std::fmt::Write as _;
-                    if *dimension == u64::MAX {
-                        name.push_str("[]");
-                    } else {
-                        let _ = write!(name, "[{dimension}]");
-                    }
-                    name
-                })
-        ),
-        Type::Pointer { element, length } => match length {
-            bn_types::PointerLength::One => format!("POINTER TO {}", display_type(element)),
-            bn_types::PointerLength::Fixed(length) => {
-                format!("POINTER TO {}[{length}]", display_type(element))
-            }
-            bn_types::PointerLength::Dynamic => format!("POINTER TO {}[]", display_type(element)),
-        },
-        other => format!("{other:?}").to_uppercase(),
-    }
-}
-
-pub(crate) fn is_bndata_dataframe_type(module: &Module, ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::ImportedNamed {
-            module: module_id,
-            name
-        } if name == "DataFrame"
-            && module
-                .bndata_providers
-                .contains(&bn_ir::ModuleId::from(*module_id))
-    )
-}
+mod display_type;
+use display_type::display_type;
 
 const POLICY_CLOCK: u64 = 1;
 const POLICY_EXEC: u64 = 1 << 6;
@@ -166,17 +85,29 @@ pub(crate) struct LoweringAnalysis<'a> {
     input_count: usize,
     released_symbols: HashSet<SymbolId>,
     owned_struct_results: HashSet<ValueId>,
+    dynamic_vector_defaults: HashSet<ValueId>,
+    consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
     uses_bn_rt: bool,
     /// The function counts references through the ARC core (`arc_runtime`).
     uses_arc: bool,
-    uses_bn_rt_math: bool,
+    uses_temporal: bool,
     uses_float_print: bool,
     uses_string_ops: bool,
     uses_temporal_print: bool,
     uses_heap: bool,
     multi_defs: HashSet<ValueId>,
     intrinsics: BTreeSet<crate::ir::Intrinsic>,
+}
+
+impl<'a> LoweringAnalysis<'a> {
+    pub(crate) fn native_binding(
+        &self,
+        callee: ValueId,
+    ) -> Option<&'a bn_ir::binding::NativeBinding> {
+        let name = self.functions.get(&callee)?;
+        native_call::native_binding(self.module, name)
+    }
 }
 
 struct BlockState {
@@ -186,6 +117,9 @@ struct BlockState {
 
 #[allow(clippy::struct_excessive_bools)]
 struct EmissionState {
+    /// The function is a library member written in BN: its traps are
+    /// reported at the program's call (`traps::enter_library_call`).
+    library_body: bool,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -205,6 +139,26 @@ struct EmissionState {
 }
 
 impl EmissionState {
+    /// The state at the start of a function, for unit tests of one emitter.
+    #[cfg(test)]
+    fn for_tests() -> Self {
+        Self {
+            library_body: false,
+            print_count: 0,
+            input_cleanup_count: 0,
+            continuation_count: 0,
+            control_flow: control_flow::EmittedControlFlow::default(),
+            md_temp: 0,
+            needs_numeric_overflow_trap: false,
+            needs_bn_rt_trap: false,
+            span: traps::unknown_span(),
+            is_start: false,
+            synchronize_prints: false,
+            return_llvm: crate::ir::LlvmType::Void,
+            next_synthetic_value: 0,
+        }
+    }
+
     /// A value id that names no instruction of the function being lowered.
     fn fresh_value(&mut self) -> ValueId {
         let id = ValueId(self.next_synthetic_value);
@@ -225,6 +179,12 @@ impl EmissionState {
 /// executable entry point.
 pub fn lower_module(module: &Module) -> Result<String, String> {
     lower_module_for_target(module)
+}
+
+/// Whether the native emitter supports the descriptor's calling convention.
+#[must_use]
+pub fn native_binding_is_supported(binding: &bn_ir::binding::NativeBinding) -> bool {
+    native_call::lowering_supported(binding)
 }
 
 /// Lowers a module for the native LLVM target.
@@ -295,6 +255,55 @@ pub fn lower_validated_module_with_diagnostics(
     render: &dyn Fn(&bn_diag::Diagnostic) -> String,
     debug: Option<&DebugInfo>,
 ) -> Result<String, String> {
+    lower_validated_module_with_archives(validated, policy, render, debug).map(|(llvm, _)| llvm)
+}
+
+pub use bn_ir::binding::{LinkKind, LinkRequirement, Platform};
+
+/// Native link metadata collected from the `.binding` descriptors of
+/// libraries actually referenced by the lowered LLVM module.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NativeLinkMetadata {
+    pub archives: BTreeSet<String>,
+    pub links: Vec<bn_ir::binding::LinkRequirement>,
+}
+
+/// Lowers validated IR and returns the descriptor archives actually referenced
+/// by emitted instructions, before the LLVM module is rendered.
+///
+/// # Errors
+///
+/// Returns a diagnostic when the validated module is outside target support.
+///
+/// # Panics
+///
+/// Panics if the validated module has no `Start` entry point.
+pub fn lower_validated_module_with_archives(
+    validated: &ValidatedModule,
+    policy: &CompiledPolicy,
+    render: &dyn Fn(&bn_diag::Diagnostic) -> String,
+    debug: Option<&DebugInfo>,
+) -> Result<(String, BTreeSet<String>), String> {
+    lower_validated_module_with_link_metadata(validated, policy, render, debug)
+        .map(|(llvm, metadata)| (llvm, metadata.archives))
+}
+
+/// Lowers validated IR and returns the archive names and OS link requirements
+/// from the `.binding` descriptors actually referenced by emitted instructions.
+///
+/// # Errors
+///
+/// Returns a diagnostic when the validated module is outside target support.
+///
+/// # Panics
+///
+/// Panics if the validated module has no `Start` entry point.
+pub fn lower_validated_module_with_link_metadata(
+    validated: &ValidatedModule,
+    policy: &CompiledPolicy,
+    render: &dyn Fn(&bn_diag::Diagnostic) -> String,
+    debug: Option<&DebugInfo>,
+) -> Result<(String, NativeLinkMetadata), String> {
     validate_for(validated, Target::Native)
         .map_err(|error| format!("{}: {}", error.code, error.message))?;
     let module = validated.as_module();
@@ -307,14 +316,7 @@ pub fn lower_validated_module_with_diagnostics(
         let name = format!(".bn_policy_root{index}");
         text.global(crate::ir::LlvmGlobal::text(name, root, false));
     }
-    emit_preamble(
-        &mut text,
-        module,
-        &functions,
-        true,
-        !module.bndata_providers.is_empty(),
-        true,
-    );
+    emit_preamble(&mut text, module, &functions, true, false, true);
     for (function, analysis) in &functions {
         emit_function(
             &mut text,
@@ -329,10 +331,28 @@ pub fn lower_validated_module_with_diagnostics(
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
-    Ok(match debug {
+    let referenced = text.referenced_globals();
+    let mut metadata = NativeLinkMetadata::default();
+    // In module order: the link list reaches the linker in this order.
+    let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+    tables.sort_by_key(|(module, _)| module.0);
+    for (_, table) in tables {
+        let used = table.members.values().any(|member| match member {
+            bn_ir::binding::MemberBinding::Native(native) => referenced.contains(&native.symbol),
+            bn_ir::binding::MemberBinding::Body => false,
+        });
+        if used {
+            if !table.archive.is_empty() {
+                metadata.archives.insert(table.archive.clone());
+            }
+            metadata.links.extend(table.link.iter().cloned());
+        }
+    }
+    let llvm = match debug {
         Some(info) => attach_debug_info(&text, info),
         None => text.render(),
-    })
+    };
+    Ok((llvm, metadata))
 }
 
 /// Checks LLVM target support after language validation and before emission.
@@ -379,10 +399,11 @@ pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), D
             start.span,
         ));
     }
-    analyze_reachable(module, start).map_err(|message| {
-        let (code, message) = support_diagnostic(&message);
+    analyze_reachable(module, start).map_err(|error| {
+        let (code, message) = support_diagnostic(error.message());
         let id = DiagId::from_code(code).unwrap_or(DiagId::TARGET_UNSUPPORTED_LLVM);
-        support_fact(id, target, message, start.span)
+        let span = error.span().unwrap_or(start.span);
+        support_fact(id, target, message, span)
     })?;
     Ok(())
 }
@@ -469,7 +490,7 @@ pub(crate) fn policy_ceiling(module: &Module) -> u64 {
     if module.network_import.is_some() {
         ceiling |= POLICY_NET;
     }
-    if !module.bndispatch_providers.is_empty() {
+    if !module.library_modules.is_empty() {
         ceiling |= POLICY_DISPATCH;
     }
     ceiling
@@ -512,13 +533,10 @@ mod analysis;
 use analysis::analyze_function;
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
-use alternatives::{
-    Sentinel, alternative_is, emit_narrowed_load, emit_sentinel_is, imported_or_error, loaded_type,
-    narrows, opaque_or_error, string_eof_or_error,
-};
+use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
 #[path = "llvm/general_alternative.rs"]
 mod general_alternative;
-use general_alternative::{comparable_alternative, general_alternative, general_members};
+use general_alternative::{comparable_alternative, general_alternative};
 #[path = "llvm/analysis_calls.rs"]
 mod analysis_calls;
 #[path = "llvm/general_alternative_equality.rs"]
@@ -529,323 +547,21 @@ mod analysis_helpers;
 use analysis_helpers::{instruction_destination, llvm_vector_dimension_supported};
 #[path = "llvm/analysis_validate.rs"]
 mod analysis_validate;
-use analysis_validate::{for_condition_supported, for_fits_supported, validate_instruction};
+use analysis_validate::validate_instruction;
 
-fn is_error_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "Error")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Error")
-}
-
-fn is_net_address_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Address" || name == "Address")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Address")
-}
-
-fn is_net_ping_reply_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply" || name == "PingReply")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "PingReply")
-}
-
-fn is_net_addresses_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses" || name == "Addresses")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Addresses")
-}
-
-fn is_net_endpoint_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint" || name == "Endpoint")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Endpoint")
-}
-
-fn is_net_handle_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if matches!(name.as_str(), "HOST.Net.TCPStream" | "HOST.Net.TCPListener" | "HOST.Net.UDPSocket" | "HOST.Net.UDPPacket"))
-        || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
-}
-
-fn net_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(is_error_type)
-        && alternatives.iter().any(|ty| {
-            is_net_address_type(ty)
-                || is_net_cidr_type(ty)
-                || is_net_ping_reply_type(ty)
-                || is_net_addresses_type(ty)
-                || is_net_endpoint_type(ty)
-                || is_net_handle_type(ty)
-                || matches!(ty, Type::String)
-        })
-}
-
-fn void_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Named(name) if name == "VOID"))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn boolean_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Boolean))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_union_payload(ty: &Type) -> Option<&Type> {
-    let Type::Alternative(alternatives) = ty else {
-        return None;
-    };
-    if !(integer_or_error(alternatives) || integer_eof_or_error(alternatives)) {
-        return None;
-    }
-    alternatives
-        .iter()
-        .find(|alternative| matches!(alternative, Type::Integer(_)))
-}
-
-fn float_union_payload(ty: &Type) -> Option<&Type> {
-    let Type::Alternative(alternatives) = ty else {
-        return None;
-    };
-    if !float_or_error(alternatives) {
-        return None;
-    }
-    alternatives
-        .iter()
-        .find(|alternative| matches!(alternative, Type::Float(_)))
-}
-
-fn string_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::String))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn string_na_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives.iter().any(|ty| matches!(ty, Type::String))
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn scalar_na_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Integer(_) | Type::Float(_) | Type::Boolean))
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-        && alternatives.iter().any(is_error_type)
-}
-
-pub(crate) fn error_or_na(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(is_error_type)
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-}
-
-fn float_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Float(_)))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_eof_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
-        && alternatives.iter().any(|ty| matches!(ty, Type::EndOfFile))
-        && alternatives.iter().any(is_error_type)
-}
-
-pub(crate) fn dispatch_handle_name(name: &str) -> bool {
-    matches!(
-        name,
-        "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
-    )
-}
-
-fn is_native_vector(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vector { element, dimensions }
-            if !dimensions.is_empty()
-                && (dimensions.iter().all(|dimension| *dimension != u64::MAX) || dimensions.len() == 1)
-                && llvm_type(element).is_some()
-    )
-}
-
-fn is_int_vector(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vector { element, dimensions }
-            if dimensions.len() == 1
-                && matches!(element.as_ref(), Type::Integer(IntegerType::Int32) | Type::IntegerLiteral(_))
-    )
-}
-
-fn is_native_pointer(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Pointer { element, .. }
-            if llvm_type(element).is_some()
-                || matches!(element.as_ref(), Type::Vector { dimensions, .. } if dimensions.len() == 1)
-    ) || matches!(ty, Type::Named(name) if name == "POINTER")
-}
-
-/// `POINTER TO T OR NULL`: the region fat pointer, null when the alternative
-/// holds `NULL`. Indexing it is a region index; a definite `Type::Null`
-/// value is not this type.
-fn is_region_alternative(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Alternative(members)
-            if layout::AlternativeLayout::of(members) == Some(layout::AlternativeLayout::Region)
-    )
-}
-
-fn printable_type(ty: &Type) -> bool {
-    (matches!(
-        ty,
-        Type::Boolean
-            | Type::String
-            | Type::Integer(_)
-            | Type::IntegerLiteral(_)
-            | Type::Float(_)
-            | Type::FloatLiteral
-            | Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::NotAvailable
-            | Type::EndOfFile
-            | Type::Null
-            | Type::Alternative(_)
-    ) && llvm_type(ty).is_some())
-        || matches!(
-            ty,
-            Type::Vector { element, dimensions }
-                if dimensions.len() == 1
-                    && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
-        )
-}
-
-fn unary_supported(operator: &str, operand: Option<&Type>, ty: &Type) -> bool {
-    let Some(operand) = operand else {
-        return false;
-    };
-    matches!(
-        (operator, llvm_type(operand), llvm_type(ty)),
-        (
-            "Plus" | "Minus" | "NOT",
-            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64),
-            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64)
-        ) | (
-            "Plus" | "Minus",
-            Some(LlvmType::Float),
-            Some(LlvmType::Float)
-        ) | (
-            "Plus" | "Minus",
-            Some(LlvmType::Double),
-            Some(LlvmType::Double)
-        ) | ("NOT", Some(LlvmType::I1), Some(LlvmType::I1))
-    )
-}
-
-fn binary_supported(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
-    let Some(left_llvm) = llvm_type(left) else {
-        return false;
-    };
-    let Some(right_llvm) = llvm_type(right) else {
-        return false;
-    };
-    let Some(result_llvm) = llvm_type(result) else {
-        return false;
-    };
-    // `=` / `<>` between a general alternative and a value of one of its
-    // members; two alternatives are not compared here.
-    if matches!(operator, "Assign" | "NotEqual")
-        && (comparable_alternative(left).is_some() != comparable_alternative(right).is_some())
-    {
-        return !matches!((left, right), (Type::Alternative(_), Type::Alternative(_)));
-    }
-    match operator {
-        "Plus" | "Minus" | "Star" | "Multiply" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
-                || integer_union_payload(left).is_some()
-                    && integer_union_payload(right).is_some()
-                    && result_llvm.is_integer()
-                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
-                    && result_llvm.is_integer()
-                || (float_union_payload(left).is_some() && right_llvm.is_floating()
-                    || float_union_payload(right).is_some() && left_llvm.is_floating())
-                    && result_llvm.is_floating()
-                || float_union_payload(left).is_some()
-                    && float_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-                || operator == "Plus"
-                    && left_llvm == LlvmType::Ptr
-                    && right_llvm == LlvmType::Ptr
-                    && result_llvm == LlvmType::Ptr
-        }
-        "Slash" | "Divide" => {
-            left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
-                || left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_floating()
-                || integer_union_payload(left).is_some()
-                    && integer_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
-                    && result_llvm.is_floating()
-                || (float_union_payload(left).is_some() && right_llvm.is_floating()
-                    || float_union_payload(right).is_some() && left_llvm.is_floating())
-                    && result_llvm.is_floating()
-                || float_union_payload(left).is_some()
-                    && float_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-        }
-        // IntegerLiteral is i64; expression results may be narrower INTEGER/BYTE/….
-        // Emission coerces operands to the result width.
-        "DIV" | "Percent" | "SHL" | "SHR" | "Power" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || operator == "Power"
-                    && left_llvm.is_floating()
-                    && right_llvm.is_floating()
-                    && result_llvm.is_floating()
-                || operator == "Power"
-                    && left_llvm.is_integer()
-                    && right_llvm.is_integer()
-                    && result_llvm.is_floating()
-        }
-        "AND" | "OR" | "XOR" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || left_llvm == LlvmType::I1
-                    && right_llvm == LlvmType::I1
-                    && result_llvm == LlvmType::I1
-        }
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal" | "Assign" | "NotEqual" => {
-            result_llvm == LlvmType::I1
-                && (left_llvm == right_llvm
-                    || left_llvm.is_integer() && right_llvm.is_integer()
-                    || left_llvm.is_floating() && right_llvm.is_floating())
-                || result_llvm == LlvmType::I1
-                    && (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                        || integer_union_payload(right).is_some() && left_llvm.is_integer())
-        }
-        _ => false,
-    }
-}
-
+#[path = "llvm/type_names.rs"]
+mod type_names;
+use type_names::{
+    HOST_PREFIX, Sentinel, alternative_is, boolean_or_error, dispatch_handle_name, error_or_na,
+    float_or_error, float_union_payload, imported_or_error, integer_eof_or_error, integer_or_error,
+    integer_union_payload, is_error_type, is_integer_handle_type, is_net_address_type,
+    is_net_addresses_type, is_net_endpoint_type, is_unsigned, is_void_type, net_or_error,
+    scalar_na_or_error, string_eof_or_error, string_na_or_error, string_or_error, void_or_error,
+};
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
+#[path = "llvm/counted_loop.rs"]
+mod counted_loop;
 
 #[path = "llvm/arc.rs"]
 mod arc;
@@ -856,6 +572,7 @@ mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
 use layout::llvm_type;
+use layout::{function_return_llvm, is_native_pointer, is_native_vector, is_region_alternative};
 
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines)]
@@ -866,46 +583,22 @@ use emission1::lower_scalar_instruction;
 mod emission2;
 use emission2::{
     checked_intrinsic, cleanup_owned_memory, emit_checked_integer_op, float_compare_cond,
-    integer_compare_cond, lower_print_value, lower_terminator,
+    integer_compare_cond, lower_terminator,
 };
 #[path = "llvm/loop_emission.rs"]
 mod loop_emission;
 use loop_emission::{lower_for_condition, lower_for_fits};
-#[path = "llvm/bndata_columns.rs"]
-mod bndata_columns;
-use bndata_columns::{
-    lower_bndata_add_integer_column, lower_bndata_add_simple_column, lower_bndata_column_name,
-    lower_bndata_count, lower_bndata_status_call,
-};
-#[path = "llvm/bndata_ops.rs"]
-mod bndata_ops;
-use bndata_ops::{
-    lower_bndata_binary_transform, lower_bndata_copy, lower_bndata_join, lower_bndata_reduce,
-    lower_bndata_select, lower_bndata_set_label, lower_bndata_transform, lower_bndata_zscore,
-};
-#[path = "llvm/bndata_convert.rs"]
-mod bndata_convert;
-use bndata_convert::{
-    lower_bndata_convert, lower_bndata_count_na, lower_bndata_fill_na, lower_bndata_slice,
-};
-#[path = "llvm/log_emission.rs"]
-mod log_emission;
-use log_emission::{
-    bnlog_arguments_supported, bnlog_release_symbol, bnlog_resource_kind, lower_bnlog_call,
-};
-#[cfg(feature = "sqlite")]
-#[path = "llvm/sqlite_ops.rs"]
-mod sqlite_ops;
-#[cfg(feature = "sqlite")]
-use sqlite_ops::{lower_sqlite_call, sqlite_call_supported};
 #[path = "llvm/indirect_call.rs"]
 mod indirect_call;
 use indirect_call::lower_indirect_call;
-#[path = "llvm/ffi_calls.rs"]
-mod ffi_calls;
-use ffi_calls::{bnffi_method, bnffi_type_code, is_bnffi_type, lower_bnffi_call};
 #[path = "llvm/call_emission.rs"]
 mod call_emission;
+#[path = "llvm/native_args.rs"]
+mod native_args;
+#[path = "llvm/native_call.rs"]
+mod native_call;
+#[path = "llvm/native_stop.rs"]
+mod native_stop;
 use call_emission::lower_call_instruction;
 #[path = "llvm/dispatch_emission.rs"]
 mod dispatch_emission;
@@ -921,10 +614,7 @@ mod access_emission;
 use access_emission::lower_access_emission;
 #[path = "llvm/print_emission.rs"]
 mod print_emission;
-use print_emission::{
-    define_type_name_globals, lower_print_emission, lower_print_handle_error_union,
-    lower_print_language_error_union,
-};
+use print_emission::{define_type_name_globals, lower_print_emission};
 #[path = "llvm/casts.rs"]
 mod casts;
 use casts::{cast_supported, i128_bounds, is_text_cast, lower_cast};
@@ -942,22 +632,26 @@ mod binary;
 use binary::emit_runtime_binary;
 #[path = "llvm/runtime.rs"]
 mod runtime;
-use runtime::{
-    bn_rt_call_supported, bndata_dataframe_method, bnlog_method, emit_checked_i32,
-    emit_checked_i32_eq_zero, extend_to_i32, is_bn_rt_host_call, is_bndata_dataframe_call,
-    lower_bn_rt_call, take_continuation, value_reg,
+use runtime::{bn_rt_call_supported, is_bn_rt_host_call, lower_bn_rt_call};
+#[path = "llvm/checked_status.rs"]
+mod checked_status;
+use checked_status::{emit_checked_i32, emit_checked_i32_eq_zero};
+#[path = "llvm/names.rs"]
+mod names;
+#[path = "llvm/weak_ref.rs"]
+mod weak_ref;
+use names::{
+    fresh, live_flag, live_flag_name, llvm_function_symbol, string_global, take_continuation,
+    value_reg,
 };
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]
 mod runtime_net;
-use runtime_net::{is_net_cidr_type, lower_net_call};
+use runtime_net::lower_net_call;
 #[path = "llvm/runtime_process.rs"]
 mod runtime_process;
 use runtime_process::lower_process_call;
-#[path = "llvm/runtime_dispatch.rs"]
-mod runtime_dispatch;
-use runtime_dispatch::lower_bn_dispatch_call;
 #[path = "llvm/fs_emission.rs"]
 mod fs_emission;
 use fs_emission::{DirectoryCall, FS_CALLS, fs_call_supported, lower_fs_call};
@@ -977,16 +671,8 @@ use index_bounds::{LoweredIndex, emit_index_check, emit_null_region_check, lower
 mod host_results;
 use host_results::{
     declare_error_abi, emit_buffer_bound, emit_endpoint_result, emit_handle_result,
-    emit_status_result, emit_void_call_result, emit_void_result,
+    emit_status_result, emit_void_call_result,
 };
-#[path = "llvm/web_ops.rs"]
-mod web_ops;
-pub(crate) use web_ops::{
-    bnweb_arguments_supported, bnweb_method, is_bnweb_resource_type, lower_bnweb_call,
-};
-#[path = "llvm/math.rs"]
-mod math;
-use math::{bnmath_call_supported, bnmath_method, lower_bnmath_call};
 #[path = "llvm/vectors.rs"]
 mod vectors;
 use vectors::{
@@ -1002,10 +688,7 @@ mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};
 #[path = "llvm/functions.rs"]
 mod functions;
-use functions::{
-    analyze_reachable, dispatch_trampoline_symbol, emit_function, function_return_llvm,
-    is_void_type, live_flag, llvm_function_symbol, string_global,
-};
+use functions::{analyze_reachable, dispatch_trampoline_symbol, emit_function};
 #[path = "llvm/preamble.rs"]
 mod preamble;
 #[path = "llvm/statics.rs"]
@@ -1024,28 +707,22 @@ use load_emission::lower_load;
 #[path = "llvm/constant_fold.rs"]
 mod constant_fold;
 use constant_fold::{fold_binary, fold_cast, fold_unary, typed_constant};
+#[path = "llvm/lowering_error.rs"]
+mod lowering_error;
+use lowering_error::LoweringError;
 #[path = "llvm/helpers.rs"]
 mod helpers;
 #[path = "llvm/platform_stdio.rs"]
 mod platform_stdio;
 use arc::{REGION_HEADER_BYTES, held_object, is_class_type, is_region_type, object_class};
 use helpers::{
-    CryptoAlternativeRelease, bncompress_method, bncrypto_alternative_release,
-    bncrypto_handle_release, bncrypto_method, carries_bncompress_bytes, carries_bncompress_zip,
-    carries_bncrypto_bytes, carries_bncrypto_key, carries_bncrypto_private_key,
-    carries_bncrypto_public_key, carries_bncrypto_secret, carries_bncrypto_secret_key,
     class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
     float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
-    is_bncompress_bytes_type, is_bncompress_zip_type, is_bncrypto_bytes_type, is_bncrypto_key_type,
-    is_bncrypto_secret_key_type, is_bncrypto_secret_type, is_unsigned, parse_float_constant,
-    parse_integer, sanitize_symbol, static_global_name, unsupported_call_detail,
-    unsupported_instruction, unsupported_instruction_detail,
+    parse_float_constant, parse_integer, sanitize_symbol, static_global_name,
+    unsupported_call_detail, unsupported_instruction, unsupported_instruction_detail,
 };
-#[cfg(feature = "json")]
-use helpers::{bnjson_member, carries_bnjson};
-#[cfg(feature = "sqlite")]
-use helpers::{bnsqlite_method, carries_bnsqlite_connection, is_bnsqlite_connection_type};
 use layout::{
-    OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, field_byte_offset, field_type,
-    is_struct_type, struct_copy_supported, struct_owner, vector_field_offsets,
+    OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, extend_to_i32,
+    field_byte_offset, field_type, is_struct_type, llvm_storage_layout, struct_copy_supported,
+    struct_owner, vector_field_offsets,
 };

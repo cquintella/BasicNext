@@ -132,3 +132,97 @@ fn write_new_refuses_a_planted_symlink() {
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn link_requirement_args_follow_binding_os_directives_without_duplicates() {
+    use bn_llvm::{LinkKind, LinkRequirement, Platform};
+
+    let links = vec![
+        LinkRequirement {
+            platform: Platform::MacOs,
+            kind: LinkKind::Framework,
+            name: "Security".into(),
+        },
+        LinkRequirement {
+            platform: Platform::MacOs,
+            kind: LinkKind::Framework,
+            name: "Security".into(),
+        },
+        LinkRequirement {
+            platform: Platform::MacOs,
+            kind: LinkKind::Library,
+            name: "z".into(),
+        },
+        LinkRequirement {
+            platform: Platform::Linux,
+            kind: LinkKind::Library,
+            name: "dl".into(),
+        },
+        LinkRequirement {
+            platform: Platform::Windows,
+            kind: LinkKind::Library,
+            name: "secur32".into(),
+        },
+    ];
+
+    assert_eq!(
+        crate::artifact::link_requirement_args_for_os(&links, "macos"),
+        vec!["-framework", "Security", "-lz"]
+    );
+    assert_eq!(
+        crate::artifact::link_requirement_args_for_os(&links, "linux"),
+        vec!["-ldl"]
+    );
+    assert_eq!(
+        crate::artifact::link_requirement_args_for_os(&links, "windows"),
+        vec!["-lsecur32"]
+    );
+}
+
+#[test]
+fn configured_library_archive_resolves_from_library_path() {
+    let directory = std::env::temp_dir().join(format!("bn-lib-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let file_name = if cfg!(windows) {
+        "bn_custom_test.lib"
+    } else {
+        "libbn_custom_test.a"
+    };
+    let archive = directory.join(file_name);
+    std::fs::write(&archive, b"!<arch>\n").unwrap();
+
+    let resolved = crate::toolchain::configured_library_archive(
+        "bn_custom_test",
+        std::slice::from_ref(&directory),
+        false,
+    )
+    .expect("resolve archive from --library-path");
+    assert_eq!(resolved, archive);
+
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn static_lib_lookup_prefers_release_when_optimized_and_debug_when_unoptimized() {
+    let root = std::env::temp_dir().join(format!("bn-profile-pref-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let debug_lib = root.join("debug").join("libbn_rt.a");
+    let release_lib = root.join("release").join("libbn_rt.a");
+    std::fs::create_dir_all(debug_lib.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(release_lib.parent().unwrap()).unwrap();
+    std::fs::write(&debug_lib, b"!<arch>\n").unwrap();
+    std::fs::write(&release_lib, b"!<arch>\n").unwrap();
+
+    let roots = std::slice::from_ref(&root);
+    assert_eq!(
+        crate::toolchain::find_static_lib_in_roots(roots, "libbn_rt.a", true),
+        Some(release_lib)
+    );
+    assert_eq!(
+        crate::toolchain::find_static_lib_in_roots(roots, "libbn_rt.a", false),
+        Some(debug_lib)
+    );
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

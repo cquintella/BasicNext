@@ -6,9 +6,13 @@
 use super::*;
 
 impl Builder<'_> {
-    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     pub(crate) fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
-        let ty = type_at(self.model, expression.span)?;
+        crate::stack::guarded(|| self.expression_unguarded(expression))
+    }
+
+    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
+    fn expression_unguarded(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        let ty = expression_type(self.model, expression)?;
         if let ExpressionKind::New {
             type_name,
             arguments,
@@ -51,7 +55,7 @@ impl Builder<'_> {
             ExpressionKind::Name { name } => {
                 let symbol_id = self
                     .model
-                    .expression(expression.span)
+                    .expression(expression.id)
                     .and_then(|e| e.symbol_id);
                 let is_constant = symbol_id
                     .is_some_and(|id| self.model.symbols.iter().any(|s| s.id == id && s.constant));
@@ -208,7 +212,7 @@ impl Builder<'_> {
                 {
                     Type::HostArgs
                 } else {
-                    type_at(self.model, operand.span)?
+                    expression_type(self.model, operand)?
                 };
                 let value = if operand_type == Type::HostArgs {
                     let value = self.value();
@@ -238,7 +242,7 @@ impl Builder<'_> {
                 }
             }
             ExpressionKind::SizeOf { operand } => {
-                let operand_type = type_at(self.model, operand.span)?;
+                let operand_type = expression_type(self.model, operand)?;
                 let value = self.expression(operand)?;
                 if let Some(size) = self.model.size_of(&operand_type) {
                     Instruction::Constant {
@@ -291,11 +295,27 @@ impl Builder<'_> {
                     span: expression.span,
                 }
             }
+            ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+                let task = self.expression(target)?;
+                let mut args = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    args.push(self.expression(argument)?);
+                }
+                Instruction::DispatchSubmit {
+                    destination,
+                    callee: None,
+                    queue: None,
+                    task,
+                    arguments: args,
+                    ty,
+                    span: expression.span,
+                }
+            }
             ExpressionKind::Call { callee, arguments } => {
                 if matches!(callee.kind, ExpressionKind::Super) {
                     let owner = self
                         .model
-                        .expression(expression.span)
+                        .expression(expression.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .ok_or_else(|| {
@@ -319,11 +339,11 @@ impl Builder<'_> {
                         span: expression.span,
                     }
                 } else {
-                    // Only a BNDispatch `Queue.Async` / `Ticket.Wait` is a dispatch
+                    // Only a standard library `Queue.Async` / `Ticket.Wait` is a dispatch
                     // submission or `AWAIT`; any other `Async` or `Wait` is a call.
                     let dispatch_member = |member: &str, class: &str| match &callee.kind {
                         ExpressionKind::Member { object, name } if name == member => {
-                            type_at(self.model, object.span).is_ok_and(|ty| {
+                            expression_type(self.model, object).is_ok_and(|ty| {
                                 crate::semantic::is_dispatch_class(
                                     &ty,
                                     &self.model.standard_modules,
@@ -335,13 +355,40 @@ impl Builder<'_> {
                     };
                     let is_async = dispatch_member("Async", "Queue");
                     let is_await = dispatch_member("Wait", "Ticket");
-                    if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
+                    let core_await_target = match &callee.kind {
+                        ExpressionKind::Member { object, name }
+                            if name == "Wait"
+                                && expression_type(self.model, object)
+                                    .is_ok_and(|ty| crate::semantic::is_core_task_type(&ty)) =>
+                        {
+                            Some(object.as_ref())
+                        }
+                        _ => None,
+                    };
+                    if let Some(target_expr) = core_await_target {
+                        let [timeout_expr] = arguments.as_slice() else {
+                            return Err(ir_error(
+                                bn_catalog::text("frontend", "msg.await_invalid_operands"),
+                                expression.span,
+                            ));
+                        };
+                        let ticket = self.expression(target_expr)?;
+                        let timeout = self.expression(timeout_expr)?;
+                        Instruction::DispatchAwait {
+                            destination,
+                            callee: None,
+                            ticket,
+                            timeout,
+                            ty,
+                            span: expression.span,
+                        }
+                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
                     {
                         let [argument] = arguments.as_slice() else {
                             return Err(ir_error("TYPEOF has invalid operands", expression.span));
                         };
                         let _ = self.expression(argument)?;
-                        let argument_type = type_at(self.model, argument.span)?;
+                        let argument_type = expression_type(self.model, argument)?;
                         Instruction::Constant {
                             destination,
                             value: Constant::String(crate::semantic::typeof_name(&argument_type)),
@@ -359,8 +406,8 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchSubmit {
                                 destination,
-                                callee,
-                                queue: *queue,
+                                callee: Some(callee),
+                                queue: Some(*queue),
                                 task: *task,
                                 arguments: rest.to_vec(),
                                 ty,
@@ -375,7 +422,7 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchAwait {
                                 destination,
-                                callee,
+                                callee: Some(callee),
                                 ticket: *ticket,
                                 timeout: *timeout,
                                 ty,
@@ -439,8 +486,8 @@ impl Builder<'_> {
                 }
             }
             ExpressionKind::Member { object, name } => {
-                let object_type = type_at(self.model, object.span)?;
-                if is_bnmath_constant_owner(self.model, &object_type)
+                let object_type = expression_type(self.model, object)?;
+                if is_limits_constant_owner(self.model, &object_type)
                     && let Some(value) = math_constant(name)
                 {
                     let _ = self.expression(object)?;
@@ -481,7 +528,7 @@ impl Builder<'_> {
                 } else {
                     let owner = self
                         .model
-                        .expression(expression.span)
+                        .expression(expression.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .unwrap_or_default();
@@ -579,7 +626,7 @@ impl Builder<'_> {
     ) -> Result<ValueId, Diagnostic> {
         // The place is evaluated once: read and written through it (0.6.md,
         // "Evaluation order").
-        let ty = type_at(self.model, target.span)?;
+        let ty = expression_type(self.model, target)?;
         let place = self.resolve_place(target)?;
         let old = self.read_place_as(&place, target)?;
         let one = self.value();

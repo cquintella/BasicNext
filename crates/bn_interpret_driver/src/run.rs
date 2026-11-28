@@ -262,7 +262,7 @@ pub fn run_loaded(
         }
         ExitCode::from(exit_code)
     } else {
-        let stdout = io::stdout();
+        let mut stdout = io::stdout();
         let mut input = JupyterInput {
             input: stdin.lock(),
             notify: interpreter.jupyter_stdin,
@@ -270,7 +270,7 @@ pub fn run_loaded(
         let code = match execute_validated_with_host_emitter(
             module,
             &mut input,
-            &mut stdout.lock(),
+            &mut stdout,
             &host,
             emitter.as_mut(),
         ) {

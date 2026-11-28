@@ -19,7 +19,7 @@ pub(crate) mod operands;
 pub mod types;
 
 pub(crate) use abi::{AbiType, Intrinsic, RuntimeFn, VariadicFn, write_declarations};
-pub use abi::{Declaration, Signature};
+pub use abi::{Declaration, ExternalSignature, Signature};
 pub use block::BasicBlock;
 pub(crate) use debug::{DebugFormat, DebugMetadata, MdRef};
 pub(crate) use emit::InstSink;
@@ -63,7 +63,7 @@ mod tests {
         }
 
         let output = func.to_string();
-        assert!(output.starts_with("define { i32, i32 } @min_max(i32 %x, i32 %y) {"));
+        assert!(output.starts_with("define { i32, i32 } @min_max(i32 %x, i32 %y) nounwind {"));
         assert!(output.contains("entry:\n  %is_less = icmp slt i32 %x, %y\n  br i1 %is_less, label %x_smaller, label %y_smaller\n"));
         assert!(output.contains("x_smaller:\n  %t1 = insertvalue { i32, i32 } undef, i32 %x, 0\n  %t2 = insertvalue { i32, i32 } %t1, i32 %y, 1\n  ret { i32, i32 } %t2\n"));
         assert!(output.contains("y_smaller:\n  %t3 = insertvalue { i32, i32 } undef, i32 %y, 0\n  %t4 = insertvalue { i32, i32 } %t3, i32 %x, 1\n  ret { i32, i32 } %t4\n"));

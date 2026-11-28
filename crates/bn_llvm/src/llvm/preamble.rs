@@ -57,7 +57,7 @@ pub(crate) fn emit_preamble(
                 }));
         for (value, string) in &analysis.strings {
             let global = string_global(&function.name, value.0);
-            text.global(LlvmGlobal::bn_string(global, string, false));
+            text.global(LlvmGlobal::string_literal(global, string, false));
         }
         intrinsics.extend(analysis.intrinsics.iter().cloned());
     }
@@ -76,14 +76,8 @@ pub(crate) fn emit_preamble(
     if uses_bn_rt {
         write_declarations(text, runtime_abi::BN_RT_DECLARATIONS);
     }
-    if !module.bnweb_providers.is_empty() {
-        crate::web_ops::declare_web_abi(text);
-    }
-    if functions
-        .iter()
-        .any(|(_, analysis)| analysis.uses_bn_rt_math)
-    {
-        write_declarations(text, runtime_abi::BN_RT_MATH_DECLARATIONS);
+    if functions.iter().any(|(_, analysis)| analysis.uses_temporal) {
+        write_declarations(text, runtime_abi::TEMPORAL_DECLARATIONS);
     }
     if functions
         .iter()
@@ -105,7 +99,7 @@ pub(crate) fn emit_preamble(
             })
         })
     {
-        text.global(LlvmGlobal::bn_string(".bn_na", "NA", false));
+        text.global(LlvmGlobal::string_literal(".bn_na", "NA", false));
     }
     if functions.iter().any(|(function, analysis)| {
         analysis.values.values().any(|ty| {
@@ -164,13 +158,6 @@ pub(crate) fn emit_preamble(
             class_names.insert(class.to_string());
         }
     }
-    if !class_names.is_empty()
-        && !functions
-            .iter()
-            .any(|(_, analysis)| analysis.uses_string_ops)
-    {
-        write_declarations(text, &[&runtime_abi::STR_EQ]);
-    }
     if uses_arc {
         // The classes `NEW` creates: the destruction dispatches on them, and
         // their destructors and field releases are emitted.
@@ -225,19 +212,15 @@ pub(crate) fn emit_preamble(
         .collect();
     write_declarations(text, &intrinsics);
     let mut trampolines = BTreeSet::new();
-    for (_, analysis) in functions {
-        for name in analysis.functions.values().copied() {
-            if name.starts_with("@super:") {
-                continue;
-            }
-            if functions.iter().any(|(function, _)| {
-                function.blocks.iter().any(|block| {
-                    block.instructions.iter().any(|instruction| {
-                        matches!(instruction, Instruction::DispatchSubmit { task, .. } if analysis.functions.get(task).copied() == Some(name))
-                    })
-                })
-            }) {
-                trampolines.insert(name.to_string());
+    for (function, analysis) in functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::DispatchSubmit { task, .. } = instruction
+                    && let Some(&name) = analysis.functions.get(task)
+                    && !name.starts_with("@super:")
+                {
+                    trampolines.insert(name.to_string());
+                }
             }
         }
     }
@@ -539,9 +522,9 @@ pub(crate) fn emit_module_header(text: &mut crate::ir::LlvmModule) {
             bn_core_text::builtin::char_operation(),
         ),
     ] {
-        text.global(LlvmGlobal::bn_string(name, value, true));
+        text.global(LlvmGlobal::string_literal(name, value, true));
     }
-    text.global(LlvmGlobal::bn_string(".bn_eof", "EOF", false));
+    text.global(LlvmGlobal::string_literal(".bn_eof", "EOF", false));
     let private =
         |name: &str, ty, init| LlvmGlobal::variable(name, ty, init).with_linkage(Linkage::Private);
     text.global(private(

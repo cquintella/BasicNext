@@ -9,12 +9,19 @@
 //! its message and cause on the thread; emitted code turns that into a record
 //! (`bn_rt_error_take`) or wraps a message it already has
 //! (`bn_rt_error_wrap`), and reads the fields with `bn_rt_error_field`.
+//!
+//! Each record is allocated with a 16-byte [`StringHeader`] immediately before
+//! its address whose `len` field carries [`ERROR_RECORD_TAG`], so
+//! `bn_rt_str_retain` and `bn_rt_str_release` refcount and reclaim the record
+//! and its three owned field strings without a global leak set.
 
-use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::AtomicU64;
 
-use super::c_string;
+use crate::string::c_string;
+use crate::string::{
+    ERROR_RECORD_TAG, ErrorRecord, HEADER_SIZE, StringHeader, TaggedErrorRecord, record_header,
+};
 
 /// The `Error` a failed ABI call reports: code, operation, message, cause.
 #[derive(Default)]
@@ -63,7 +70,7 @@ pub fn take_error_report() -> (i32, String, String, String) {
 }
 
 /// Sets the recorded report for the next `bn_rt_error_take` from C ABI. The
-/// callers are libraries (`BNWeb`), which pass plain NUL-terminated strings,
+/// callers are external libraries, which pass plain NUL-terminated strings,
 /// not STRING payloads: they are read as C strings. Reading them through
 /// `text` would take the bytes before each pointer for a STRING header.
 #[allow(unsafe_code)]
@@ -88,23 +95,6 @@ fn c_text<'a>(ptr: *const c_char) -> &'a str {
     unsafe { CStr::from_ptr(ptr) }.to_str().unwrap_or("")
 }
 
-/// One native `Error`'s fields: its code and owned NUL-terminated texts.
-#[repr(C)]
-struct ErrorRecord {
-    code: i64,
-    message: *mut c_char,
-    operation: *mut c_char,
-    cause: *mut c_char,
-}
-
-/// Addresses of every record created, so a field read can tell a record from
-/// a plain message pointer. Records live until the process exits, like the
-/// runtime's other owned strings.
-fn records() -> &'static Mutex<HashSet<usize>> {
-    static RECORDS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
-    RECORDS.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 /// A borrowed STRING payload. Null, a pointer whose header is not a STRING's,
 /// and invalid UTF-8 read as empty: the reader never guesses a C string.
 fn text<'a>(ptr: *const c_char) -> &'a str {
@@ -113,18 +103,30 @@ fn text<'a>(ptr: *const c_char) -> &'a str {
         .unwrap_or("")
 }
 
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
 fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_char {
-    let record = Box::into_raw(Box::new(ErrorRecord {
-        code,
-        message: c_string(message),
-        operation: c_string(operation),
-        cause: c_string(cause),
-    }));
-    records()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(record as usize);
-    record.cast()
+    // SAFETY: allocates one `TaggedErrorRecord` block from C heap.
+    let base = unsafe { libc::malloc(std::mem::size_of::<TaggedErrorRecord>()) }
+        .cast::<TaggedErrorRecord>();
+    if base.is_null() {
+        return std::ptr::null_mut();
+    }
+    let tagged = TaggedErrorRecord {
+        header: StringHeader {
+            ref_count: AtomicU64::new(1),
+            len: ERROR_RECORD_TAG,
+        },
+        record: ErrorRecord {
+            code,
+            message: c_string(message),
+            operation: c_string(operation),
+            cause: c_string(cause),
+        },
+    };
+    // SAFETY: `base` is non-null and aligned to 8 from `malloc`.
+    unsafe { base.write(tagged) };
+    // SAFETY: `HEADER_SIZE` is the offset of `record` inside `TaggedErrorRecord`.
+    unsafe { base.cast::<u8>().add(HEADER_SIZE).cast::<c_char>() }
 }
 
 /// The `Error` pointer for a HOST call: null when `failed` is 0, else a
@@ -183,11 +185,8 @@ pub extern "C" fn bn_rt_error_code(error: *const c_char) -> i64 {
     record.code
 }
 
-fn is_record(pointer: *const c_char) -> bool {
-    records()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(&(pointer as usize))
+pub(crate) fn is_record(pointer: *const c_char) -> bool {
+    record_header(pointer).is_some()
 }
 
 /// Field `field` of an `Error`'s pointer: 0 `Message`, 1 `Operation`,
@@ -272,7 +271,7 @@ mod tests {
     /// reads their header like any other STRING.
     #[test]
     fn the_empty_fields_of_a_plain_message_are_strings() {
-        let plain = crate::c_string("column not found");
+        let plain = crate::string::c_string("column not found");
         for field in [1, 2] {
             let pointer = bn_rt_error_field(plain, field);
             assert_eq!(crate::string::slice_from_raw(pointer), Some(&b""[..]));
@@ -281,14 +280,14 @@ mod tests {
             crate::string::slice_from_raw(bn_rt_error_field(std::ptr::null(), 0)),
             Some(&b""[..])
         );
+        assert_eq!(crate::string::bn_rt_str_release(plain), 0);
     }
 
-    /// A library reports its failure with plain NUL-terminated strings (the
-    /// `BNWeb` ABI builds them with `format!`), not STRING payloads: the
-    /// record keeps their text.
+    /// A library reports its failure with plain NUL-terminated strings, not
+    /// STRING payloads: the record keeps their text.
     #[test]
     fn a_report_of_plain_c_strings_keeps_its_texts() {
-        let operation = std::ffi::CString::new("BNWeb.Client.Request").expect("text");
+        let operation = std::ffi::CString::new("SampleLib.Client.Request").expect("text");
         let message =
             std::ffi::CString::new("destination is outside the egress policy").expect("text");
         let cause = std::ffi::CString::new("a private address").expect("text");
@@ -299,8 +298,12 @@ mod tests {
             text(bn_rt_error_field(record, 0)),
             "destination is outside the egress policy"
         );
-        assert_eq!(text(bn_rt_error_field(record, 1)), "BNWeb.Client.Request");
+        assert_eq!(
+            text(bn_rt_error_field(record, 1)),
+            "SampleLib.Client.Request"
+        );
         assert_eq!(text(bn_rt_error_field(record, 2)), "a private address");
+        assert_eq!(crate::string::bn_rt_str_release(record), 0);
     }
 
     #[test]
@@ -313,7 +316,7 @@ mod tests {
         assert_eq!(text(bn_rt_error_field(record, 1)), "HOST.FileSystem.Open");
         assert_eq!(text(bn_rt_error_field(record, 2)), "not found");
 
-        let plain = crate::c_string("column not found");
+        let plain = crate::string::c_string("column not found");
         assert_eq!(bn_rt_error_wrap(false, plain, std::ptr::null()), plain);
         let wrapped = bn_rt_error_wrap(true, plain, std::ptr::null());
         assert_eq!(text(bn_rt_error_field(wrapped, 0)), "column not found");
@@ -324,5 +327,39 @@ mod tests {
         assert_eq!(text(bn_rt_error_field(plain, 0)), "column not found");
         assert_eq!(text(bn_rt_error_field(plain, 1)), "");
         assert_eq!(text(bn_rt_error_field(std::ptr::null(), 0)), "");
+        assert_eq!(crate::string::bn_rt_str_release(record), 0);
+        assert_eq!(crate::string::bn_rt_str_release(wrapped), 0);
+        assert_eq!(crate::string::bn_rt_str_release(plain), 0);
+    }
+
+    #[test]
+    fn error_records_participate_in_refcounted_retain_and_release_without_leaking() {
+        const CHILD: &str = "BN_ERROR_RECORD_LIVE_COUNT_CHILD";
+        const NAME: &str = "error_abi::tests::error_records_participate_in_refcounted_retain_and_release_without_leaking";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args(["--exact", NAME])
+                .env(CHILD, "1")
+                .output()
+                .expect("spawn error_abi test child");
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let before = crate::string::live_string_count();
+        for _ in 0..1_000 {
+            set_error_report(5, "HOST.FileSystem.Open", "cannot open file", "not found");
+            let record = bn_rt_error_take(1, std::ptr::null());
+            assert!(!record.is_null());
+            assert_eq!(bn_rt_error_code(record), 5);
+            assert_eq!(crate::string::bn_rt_str_retain(record), 0);
+            assert_eq!(crate::string::bn_rt_str_release(record), 0);
+            assert_eq!(text(bn_rt_error_field(record, 0)), "cannot open file");
+            assert_eq!(crate::string::bn_rt_str_release(record), 0);
+        }
+        assert_eq!(crate::string::live_string_count(), before);
     }
 }

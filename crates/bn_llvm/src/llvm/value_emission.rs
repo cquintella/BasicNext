@@ -2,9 +2,8 @@
 use super::*;
 use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_value_emission(
@@ -125,8 +124,10 @@ pub(crate) fn lower_value_emission(
         } => {
             block_state.constants.remove(destination);
             let object_bytes = class_instance_bytes(module, type_name);
+            let mut site = crate::native_args::CallSite { block_id, state };
             emit_allocate(
                 text,
+                &mut site,
                 module,
                 *destination,
                 arguments,
@@ -138,11 +139,8 @@ pub(crate) fn lower_value_emission(
             // header, no ARC ownership.
             let file_handle = matches!(ty, Type::Named(name) if name == "FS.File");
             if !matches!(ty, Type::Pointer { .. })
-                && !is_bndata_dataframe_type(module, ty)
-                && bnlog_resource_kind(module, ty).is_none()
-                && !is_bnweb_resource_type(module, ty)
+                && !crate::type_names::is_integer_handle_type(module, ty)
                 && !file_handle
-                && !is_bnffi_type(module, ty)
             {
                 let class_global = format!("@.bn_cls_{}", sanitize_symbol(type_name));
                 emit_store_object_class(text, *destination, &class_global);
@@ -162,7 +160,10 @@ pub(crate) fn lower_value_emission(
                     &O::reg(format!("allocbase{}", destination.0)),
                     state,
                 );
-            } else if is_class_type(module, ty) && !is_bnffi_type(module, ty) {
+            } else if is_class_type(module, ty)
+                && !crate::type_names::is_integer_handle_type(module, ty)
+                && !file_handle
+            {
                 arc_ops::register(
                     text,
                     *destination,

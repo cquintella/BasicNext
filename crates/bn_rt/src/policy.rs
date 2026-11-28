@@ -21,7 +21,7 @@ pub use bn_core_fs::FsEntryPolicy;
 pub(crate) const POLICY_CLOCK: u64 = 1 << 0;
 pub const POLICY_CONSOLE: u64 = 1 << 1;
 pub const POLICY_FILESYSTEM: u64 = 1 << 2;
-pub(crate) const POLICY_NET: u64 = 1 << 3;
+pub const POLICY_NET: u64 = 1 << 3;
 pub const POLICY_DISPATCH: u64 = 1 << 4;
 pub(crate) const POLICY_RANDOM: u64 = 1 << 5;
 pub(crate) const POLICY_EXEC: u64 = 1 << 6;
@@ -42,8 +42,13 @@ pub(crate) const POLICY_INVALID: i32 = 2;
 pub(crate) const EXEC_CAPTURE_DEFAULT: usize = 16 * 1024 * 1024;
 pub(crate) const EXEC_TIMEOUT_DEFAULT: Duration = Duration::from_secs(60);
 
-const FS_OUTSIDE_POLICY: &str = "filesystem path is outside execution policy";
-const FS_WRITES_DENIED: &str = "filesystem writes are denied by execution policy";
+fn fs_outside_policy() -> &'static str {
+    bn_catalog::text("file", "policy.outside_roots")
+}
+
+fn fs_writes_denied() -> &'static str {
+    bn_catalog::text("file", "policy.writes_denied")
+}
 /// Clears `O_NONBLOCK` on `file`, so reads wait for data as usual.
 #[cfg(unix)]
 fn blocking(file: &File) -> io::Result<()> {
@@ -91,7 +96,7 @@ impl Scope {
                 .filter(|root| root.covers(path))
                 .max_by_key(|root| root.path().components().count())
                 .map(Some)
-                .ok_or_else(|| denied(FS_OUTSIDE_POLICY)),
+                .ok_or_else(|| denied(fs_outside_policy())),
         }
     }
 }
@@ -195,7 +200,7 @@ impl FsPolicy {
     pub fn open(&self, path: &Path, mode: OpenMode) -> io::Result<File> {
         let write = mode != OpenMode::Read;
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -227,7 +232,7 @@ impl FsPolicy {
     /// the path is outside the write roots, or it traverses a symlink.
     pub fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.create_dir_all(path),
@@ -239,7 +244,7 @@ impl FsPolicy {
     /// when the scope is rooted, a plain open otherwise.
     fn anchor(&self, path: &Path, write: bool) -> io::Result<Anchor> {
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -263,11 +268,11 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
     fn denial_reason(&self, write: bool) -> &'static str {
         let scope = if write { &self.write } else { &self.read };
         if write && self.read_only {
-            "the execution policy allows reads only"
+            bn_catalog::text("file", "policy.reads_only.cause")
         } else if scope.denies_everything() {
-            "the execution policy denies file access"
+            bn_catalog::text("file", "policy.denied.cause")
         } else {
-            "the path is outside the directories the execution policy allows"
+            bn_catalog::text("file", "policy.outside_roots.cause")
         }
     }
 
@@ -301,7 +306,7 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.remove_file(path),
@@ -332,11 +337,16 @@ pub struct PolicyError {
 
 impl std::fmt::Display for PolicyError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "invalid {} '{}' (expected {})",
-            self.variable, self.value, self.expected
-        )
+        let message = bn_catalog::fill(
+            "config",
+            "policy.invalid_error",
+            &[
+                ("variable", &self.variable),
+                ("value", &self.value),
+                ("expected", &self.expected),
+            ],
+        );
+        formatter.write_str(&message)
     }
 }
 
@@ -455,47 +465,50 @@ impl Policy {
                     value.parse::<u64>().map_err(|_| PolicyError {
                         variable,
                         value,
-                        expected: "a non-negative integer",
+                        expected: bn_catalog::text("config", "policy.expect_non_negative_int"),
                     })
                 })
                 .transpose()
         };
-        let fs = match text("BN_FS_POLICY").as_deref() {
+        let env_fs = bn_catalog::text("config", "policy.env_fs");
+        let fs = match text(env_fs).as_deref() {
             None => None,
             Some("deny") => Some(true),
             Some("read-only") => Some(false),
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_FS_POLICY",
+                    variable: env_fs,
                     value: value.to_owned(),
-                    expected: "deny or read-only",
+                    expected: bn_catalog::text("config", "policy.expect_fs"),
                 });
             }
         };
-        let exec_denied = match text("BN_EXEC_POLICY").as_deref() {
+        let env_exec = bn_catalog::text("config", "policy.env_exec");
+        let exec_denied = match text(env_exec).as_deref() {
             None => false,
             Some("deny") => true,
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_EXEC_POLICY",
+                    variable: env_exec,
                     value: value.to_owned(),
-                    expected: "deny",
+                    expected: bn_catalog::text("config", "policy.expect_deny"),
                 });
             }
         };
-        let env_denied = match text("BN_ENV_POLICY").as_deref() {
+        let env_env = bn_catalog::text("config", "policy.env_env");
+        let env_denied = match text(env_env).as_deref() {
             None => false,
             Some("deny") => true,
             Some(value) => {
                 return Err(PolicyError {
-                    variable: "BN_ENV_POLICY",
+                    variable: env_env,
                     value: value.to_owned(),
-                    expected: "deny",
+                    expected: bn_catalog::text("config", "policy.expect_deny"),
                 });
             }
         };
-        let capture_limit = integer("BN_EXEC_CAPTURE_LIMIT")?;
-        let timeout_ms = integer("BN_EXEC_TIMEOUT_MS")?;
+        let capture_limit = integer(bn_catalog::text("config", "policy.env_exec_capture_limit"))?;
+        let timeout_ms = integer(bn_catalog::text("config", "policy.env_exec_timeout_ms"))?;
         // `deny` denies every path; the capability stays bound, so each
         // operation returns `Error(FS.POLICY_DENIED)` (0.6.md: a denied
         // operation returns Error; deny is not unavailability).
@@ -562,6 +575,14 @@ pub fn allows(capability: u64) -> bool {
     current().allows(capability)
 }
 
+/// Makes `policy` the process's effective policy: the interpreter installs
+/// the program's policy before it runs, so a library that reaches the
+/// runtime (a file by handle) is checked against it, as in a compiled
+/// program after [`bn_rt_policy_init`].
+pub fn install(policy: &Policy) {
+    *current_mut() = policy.clone();
+}
+
 /// The effective HOST.Exec policy, read once per call.
 pub(crate) fn exec_policy() -> bn_host_exec::Policy {
     current().exec()
@@ -586,7 +607,8 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
     current().fs().open(path, mode)
 }
 
-/// Installs or narrows the artifact ceiling and applies the environment
+/// Installs or narrows the artifact ceiling and applies the environment (the
+/// exported `bn_rt_policy_init` of `host_abi` calls it)
 /// inputs. A malformed input is reported on stderr, returns `POLICY_INVALID`
 /// and applies **nothing**; emitted `Start` then calls
 /// [`bn_rt_policy_check`], which stops the process.
@@ -594,22 +616,30 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
     clippy::print_stderr,
     reason = "execution policy init failure is reported on stderr before immediate process exit"
 )]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
+pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
     if version != POLICY_VERSION || ceiling & !POLICY_ALL != 0 {
-        eprintln!(
-            "error[CONFIG_INVALID]: execution policy ceiling is not a version 1 capability mask"
+        let message = bn_catalog::fill(
+            "config",
+            "policy.config_invalid",
+            &[(
+                "error",
+                &bn_catalog::text("config", "policy.invalid_ceiling"),
+            )],
         );
+        eprintln!("{message}");
         return POLICY_INVALID;
     }
-    let mut next = current().clone();
+    let mut guard = current_mut();
+    let mut next = guard.clone();
     next.install_ceiling(ceiling);
     if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
         // The text `bni` prints for the same input.
-        eprintln!("error[CONFIG_INVALID]: {error}");
+        let message = bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)]);
+        eprintln!("{message}");
         return POLICY_INVALID;
     }
-    *current_mut() = next;
+    *guard = next;
+    drop(guard);
     POLICY_OK
 }
 
@@ -627,13 +657,30 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "execution policy init failure is reported on stderr before immediate process exit"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    *current_mut().fs_mut() = FsPolicy::denied();
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut guard = current_mut();
+    let mut next = guard.clone();
+    *next.fs_mut() = FsPolicy::denied();
+    if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
+        eprintln!(
+            "{}",
+            bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)])
+        );
+        return POLICY_INVALID;
+    }
+    *guard = next;
     POLICY_OK
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "execution policy init failure is reported on stderr before immediate process exit"
+)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) -> i32 {
     let Some(path) = path_text(path) else {
@@ -642,8 +689,17 @@ pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) 
     let Ok(root) = RootedDir::new(Path::new(&path)) else {
         return POLICY_INVALID;
     };
-    current_mut().fs_mut().add_root(write != 0, root);
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut guard = current_mut();
+    let mut next = guard.clone();
+    next.fs_mut().add_root(write != 0, root);
+    if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
+        eprintln!(
+            "{}",
+            bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)])
+        );
+        return POLICY_INVALID;
+    }
+    *guard = next;
     POLICY_OK
 }
 
@@ -673,7 +729,10 @@ mod tests {
     fn policy_masks_are_versioned_and_bounded() {
         assert_eq!(POLICY_VERSION, 1);
         assert_ne!(POLICY_ALL & POLICY_CONSOLE, 0);
-        assert_eq!(bn_rt_policy_init(POLICY_VERSION, 1 << 63), POLICY_INVALID);
+        assert_eq!(
+            install_artifact_policy(POLICY_VERSION, 1 << 63),
+            POLICY_INVALID
+        );
     }
 
     #[test]
@@ -768,11 +827,14 @@ mod tests {
             .narrow_from_env(env(&[
                 ("BN_FS_POLICY", "read-only"),
                 ("BN_EXEC_POLICY", "deny"),
+                ("BN_NET_POLICY", "bogus"),
                 ("BN_EXEC_CAPTURE_LIMIT", "1024"),
                 ("BN_EXEC_TIMEOUT_MS", "200"),
             ]))
             .expect("valid inputs");
         assert!(!policy.allows(POLICY_EXEC));
+        // BN_NET_POLICY is not a policy input: any value leaves the network allowed.
+        assert!(policy.allows(POLICY_NET));
         assert!(policy.allows(POLICY_FILESYSTEM));
         assert!(!policy.fs().allows_path(Path::new("/tmp"), true));
         assert!(policy.fs().allows_path(Path::new("/tmp"), false));
@@ -821,7 +883,38 @@ mod tests {
                 .open(Path::new("/nonexistent/x"), OpenMode::Read)
                 .unwrap_err()
                 .to_string(),
-            FS_OUTSIDE_POLICY
+            fs_outside_policy()
         );
+    }
+
+    /// Concurrent root installs update the policy under one lock: none is lost.
+    #[test]
+    fn concurrent_filesystem_root_installs_lose_no_update() {
+        const ROOT_COUNT: usize = 8;
+        let guard = reset_for_tests();
+        let base = std::env::temp_dir().join(format!("bn-policy-roots-{}", std::process::id()));
+        let roots: Vec<_> = (0..ROOT_COUNT)
+            .map(|index| base.join(format!("r{index}")))
+            .collect();
+        for root in &roots {
+            std::fs::create_dir_all(root).expect("create root");
+        }
+        assert_eq!(bn_rt_policy_filesystem_sandboxed(), POLICY_OK);
+        std::thread::scope(|scope| {
+            for root in &roots {
+                scope.spawn(move || {
+                    let text =
+                        std::ffi::CString::new(root.to_str().expect("utf8 path")).expect("no NUL");
+                    assert_eq!(bn_rt_policy_filesystem_root(0, text.as_ptr()), POLICY_OK);
+                });
+            }
+        });
+        for root in &roots {
+            assert!(allows_path(&root.join("f"), false), "{}", root.display());
+        }
+        // The installed roots hold their directories open (on Windows a held
+        // directory cannot be removed): restore the policy first.
+        drop(guard);
+        std::fs::remove_dir_all(&base).expect("remove roots");
     }
 }

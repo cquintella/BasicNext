@@ -1,0 +1,53 @@
+# Shapes conformance probe. Not a standard library: one record per thunk
+# shape of the version-0 ABI; the bodies are in abi_c/shapes.c.
+binding	1
+abi	0
+archive	bn_abi_shapes
+
+handle	Counter	bn_abi_shapes_counter_destroy
+handle	ArcHandleBox	bn_abi_shapes_arc_handle_destroy
+
+native	Shapes.AddInt32	bn_abi_shapes_add_int32	static	i32,i32	i32
+native	Shapes.AddInt64	bn_abi_shapes_add_int64	static	i64,i64	i64
+native	Shapes.Half	bn_abi_shapes_half	static	f64	f64
+native	Shapes.Negate	bn_abi_shapes_negate	static	bool	bool
+native	Shapes.Shout	bn_abi_shapes_shout	static	string	string
+native	Shapes.Touch	bn_abi_shapes_touch	static	-	void
+native	Shapes.Touches	bn_abi_shapes_touches	static	-	i64
+native	Shapes.SumInt32	bn_abi_shapes_sum_int32	static	vector	i64
+native	Shapes.SumFloat	bn_abi_shapes_sum_float	static	vector	f64
+native	Shapes.CountTrue	bn_abi_shapes_count_true	static	vector	i64
+native	Shapes.TotalLength	bn_abi_shapes_total_length	static	vector	i64
+native	Shapes.Ratio	bn_abi_shapes_ratio	static	f64,f64	f64|error
+native	Shapes.Parse	bn_abi_shapes_parse	static	string	i64|error
+native	Shapes.IsEven	bn_abi_shapes_is_even	static	i64	bool|error
+native	Shapes.PositiveHalf	bn_abi_shapes_positive_half	static	f64	f64|na
+native	Shapes.PickInt	bn_abi_shapes_pick_int	static	i64	i64|na|error
+native	Shapes.PickFloat	bn_abi_shapes_pick_float	static	i64	f64|na|error
+native	Shapes.PickText	bn_abi_shapes_pick_text	static	i64	string|na|error
+native	Shapes.PickFlag	bn_abi_shapes_pick_flag	static	i64	bool|na|error
+native	Shapes.LiveCounters	bn_abi_shapes_live_counters	static	-	i64
+native	Counter.CONSTRUCTOR	bn_abi_shapes_counter_new	static	i64	handle
+native	Counter.Value	bn_abi_shapes_counter_value	self	-	i64
+native	Shapes.FileLength	bn_abi_shapes_file_length	static	handle	i64|error
+native	Shapes.FillSquares	bn_abi_shapes_fill_squares	static	vector	void|error
+native	Shapes.FillHalves	bn_abi_shapes_fill_halves	static	vector	void|error
+native	Shapes.MakeDate	bn_abi_shapes_make_date	static	i32	i32
+native	Shapes.DateDays	bn_abi_shapes_date_days	static	i32	i32
+native	Shapes.MakeTime	bn_abi_shapes_make_time	static	i32	i32
+native	Shapes.TimeSeconds	bn_abi_shapes_time_seconds	static	i32	i32
+native	Shapes.SumAny	bn_abi_shapes_sum_any	static	vector	f64
+native	Shapes.Narrow8	bn_abi_shapes_narrow8	static	i64	i64
+native	Shapes.Narrow32	bn_abi_shapes_narrow32	static	i64	i64
+native	Shapes.StopDeclared	bn_abi_shapes_stop_declared	static	i64	i64|stop:NUMERIC_OVERFLOW+VECTOR_LENGTH_MISMATCH
+native	Shapes.StopUndeclared	bn_abi_shapes_stop_undeclared	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	Shapes.StopSilent	bn_abi_shapes_stop_silent	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	Shapes.ArcBoxNew	bn_abi_shapes_arc_box_new	static	i64	i64
+native	Shapes.ArcBoxRead	bn_abi_shapes_arc_box_read	static	i64	i64
+native	Shapes.ArcBoxRetain	bn_abi_shapes_arc_box_retain	static	i64	i64
+native	Shapes.ArcBoxRelease	bn_abi_shapes_arc_box_release	static	i64	i64
+native	Shapes.ArcBoxDestructions	bn_abi_shapes_arc_box_destructions	static	-	i64
+native	Shapes.ArcOtherNew	bn_abi_shapes_arc_other_new	static	i64	i64
+native	ArcHandleBox.CONSTRUCTOR	bn_abi_shapes_arc_handle_new	static	i64	handle
+native	ArcHandleBox.Value	bn_abi_shapes_arc_handle_value	self	-	i64
+native	ArcHandleBox.Live	bn_abi_shapes_arc_handle_live	static	-	i64

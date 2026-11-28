@@ -28,7 +28,7 @@ impl Analyzer {
         expression: &Expression,
         context: &str,
     ) -> Result<Type, Diagnostic> {
-        let Some(ty) = self.recorded_type(expression.span) else {
+        let Some(ty) = self.recorded_type(expression.id) else {
             return Ok(Type::Unknown);
         };
         if !matches!(ty, Type::IntegerLiteral(_)) {
@@ -38,12 +38,20 @@ impl Analyzer {
         Ok(Type::Integer(UNDESTINED_INTEGER))
     }
 
+    fn settle_node(&mut self, expression: &Expression, context: &str) -> Result<(), Diagnostic> {
+        crate::stack::guarded(|| self.settle_node_unguarded(expression, context))
+    }
+
     /// A literal, or a minus sign applied to one (0.6.md, C1), is a leaf: it
     /// must fit and keeps its literal type, which every backend reads as a
     /// constant of the operation's type. An operation becomes `INT32`.
-    fn settle_node(&mut self, expression: &Expression, context: &str) -> Result<(), Diagnostic> {
+    fn settle_node_unguarded(
+        &mut self,
+        expression: &Expression,
+        context: &str,
+    ) -> Result<(), Diagnostic> {
         if !matches!(
-            self.recorded_type(expression.span),
+            self.recorded_type(expression.id),
             Some(Type::IntegerLiteral(_))
         ) {
             return Ok(());
@@ -67,7 +75,12 @@ impl Analyzer {
             }
             _ => return Ok(()),
         }
-        self.record_expression(expression.span, &Type::Integer(UNDESTINED_INTEGER), None);
+        self.record_expression(
+            expression.id,
+            expression.span,
+            &Type::Integer(UNDESTINED_INTEGER),
+            None,
+        );
         Ok(())
     }
 
@@ -97,13 +110,20 @@ impl Analyzer {
             "msg.operand_of",
             &[("operator", &bn_types::operator_spelling(operator))],
         );
-        let both_constants = matches!(
-            (&left_type, &right_type),
-            (Type::IntegerLiteral(_), Type::IntegerLiteral(_))
-        );
-        let undestined = is_comparison(operator)
-            || has_float_result(operator, right)
-            || constant_integer(expression).is_none();
+        // Each `IntegerLiteral` type carries its operand's constant value, so
+        // whether the operation folds is read from the two types, not by
+        // walking the operands again (a chain of n terms settles in O(n)).
+        let (both_constants, folds) = match (&left_type, &right_type) {
+            (Type::IntegerLiteral(left), Type::IntegerLiteral(right)) => (
+                true,
+                parse_integer(left)
+                    .zip(parse_integer(right))
+                    .and_then(|(left, right)| fold_integer(operator, left, right))
+                    .is_some(),
+            ),
+            _ => (false, false),
+        };
+        let undestined = is_comparison(operator) || has_float_result(operator, right) || !folds;
         if both_constants && undestined {
             let left_type = self.settle_integer_constant(left, &context)?;
             let right_type = self.settle_integer_constant(right, &context)?;
@@ -115,11 +135,8 @@ impl Analyzer {
         Ok((left_type, right_type))
     }
 
-    fn recorded_type(&self, span: Span) -> Option<Type> {
-        self.expressions
-            .iter()
-            .find(|expression| expression.span == span)
-            .map(|expression| expression.ty.clone())
+    pub(crate) fn recorded_type(&self, id: ExprId) -> Option<Type> {
+        self.resolved(id).map(|expression| expression.ty.clone())
     }
 }
 

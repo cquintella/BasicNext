@@ -13,9 +13,13 @@
 use super::*;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
+pub(crate) fn float_literal_leaf(expression: &Expression) -> Option<(f64, String)> {
+    crate::stack::guarded(|| float_literal_leaf_unguarded(expression))
+}
+
 /// The value of a floating-point literal, or of a minus sign applied to one,
 /// with its source text.
-pub(crate) fn float_literal_leaf(expression: &Expression) -> Option<(f64, String)> {
+fn float_literal_leaf_unguarded(expression: &Expression) -> Option<(f64, String)> {
     match &expression.kind {
         ExpressionKind::Literal(Literal::Float(text)) => Some((text.parse().ok()?, text.clone())),
         ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
@@ -86,4 +90,19 @@ pub(crate) fn check_float_literal(
         }
         _ => Ok(()),
     }
+}
+
+/// A floating-point literal beside a `FLOAT32` operand takes `FLOAT32`, so
+/// one past its range is a `TYPE_MISMATCH` (0.6.md, "Floating-point literals
+/// out of range"; BDFL decision, 2026-11-26).
+pub(crate) fn float32_operand_literal(
+    operand: &Expression,
+    operand_type: &Type,
+    other_type: &Type,
+    context: &str,
+) -> Result<(), Diagnostic> {
+    if *operand_type == Type::FloatLiteral && *other_type == Type::Float(FloatType::Float32) {
+        check_float_literal(operand, FloatType::Float32, context)?;
+    }
+    Ok(())
 }

@@ -1,6 +1,9 @@
 //! Snapshot and freshness boundary shared by frontend clients.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use crate::ast::Program;
 
 use crate::source::{Revision, SourceId};
 
@@ -24,6 +27,21 @@ pub struct FrontendSession {
     snapshots: BTreeMap<SourceId, Snapshot>,
     dependents: BTreeMap<SourceId, BTreeSet<SourceId>>,
     stale: BTreeSet<SourceId>,
+    /// The parsed tree of each source at the revision it was parsed from. A
+    /// tree is shared, never copied: the AST is not `Clone` (its drop is
+    /// iterative so a long operator chain cannot overflow the stack).
+    programs: BTreeMap<SourceId, (Revision, Arc<Program>)>,
+    /// The names an interactive session supplies to its entry module, already
+    /// initialized (ide-tooling.md, "Interactive sessions").
+    carried: BTreeSet<String>,
+    /// The carried names that are constants.
+    carried_constants: BTreeSet<String>,
+    /// Sources lexed and parsed by this session, for the cache tests.
+    #[cfg(test)]
+    parses: u64,
+    /// Programs lowered to IR through this session, for the preparation tests.
+    #[cfg(test)]
+    lowerings: u64,
 }
 
 impl FrontendSession {
@@ -67,6 +85,71 @@ impl FrontendSession {
         self.upsert(source, text)
     }
 
+    /// Names the bindings an interactive session supplies to the entry module:
+    /// a top-level `LET` of the session entry function with one of these names and no initializer
+    /// is a supplied binding.
+    pub(crate) fn set_carried(&mut self, names: BTreeSet<String>, constants: BTreeSet<String>) {
+        self.carried = names;
+        self.carried_constants = constants;
+    }
+
+    /// The carried names that are constants.
+    pub(crate) const fn carried_constants(&self) -> &BTreeSet<String> {
+        &self.carried_constants
+    }
+
+    /// The names the session supplies to its entry module.
+    pub(crate) const fn carried(&self) -> &BTreeSet<String> {
+        &self.carried
+    }
+
+    /// The tree parsed from `source` at `revision`, when this session holds it.
+    pub(crate) fn cached_program(
+        &self,
+        source: SourceId,
+        revision: Revision,
+    ) -> Option<Arc<Program>> {
+        self.programs
+            .get(&source)
+            .filter(|(parsed, _)| *parsed == revision)
+            .map(|(_, program)| Arc::clone(program))
+    }
+
+    /// Keeps the tree parsed from `source` at `revision`, replacing an older one.
+    pub(crate) fn store_program(
+        &mut self,
+        source: SourceId,
+        revision: Revision,
+        program: Arc<Program>,
+    ) {
+        #[cfg(test)]
+        {
+            self.parses = self.parses.saturating_add(1);
+        }
+        self.programs.insert(source, (revision, program));
+    }
+
+    /// Records one lowering of a program prepared through this session.
+    #[allow(clippy::unused_self, reason = "counts only in test builds")]
+    pub(crate) const fn note_lowering(&mut self) {
+        #[cfg(test)]
+        {
+            self.lowerings = self.lowerings.saturating_add(1);
+        }
+    }
+
+    /// How many programs this session has lowered.
+    #[cfg(test)]
+    pub(crate) const fn lowering_count(&self) -> u64 {
+        self.lowerings
+    }
+
+    /// How many sources this session has parsed (cache hits excluded).
+    #[cfg(test)]
+    pub(crate) const fn parse_count(&self) -> u64 {
+        self.parses
+    }
+
     pub fn register_import(&mut self, importer: SourceId, imported_source: SourceId) {
         self.dependents
             .entry(imported_source)
@@ -95,6 +178,15 @@ impl FrontendSession {
         self.snapshots.get(&source)
     }
 
+    /// The source whose current text is `text`, if one is held.
+    #[must_use]
+    pub(crate) fn source_with_text(&self, text: &str) -> Option<SourceId> {
+        self.snapshots
+            .values()
+            .find(|snapshot| snapshot.text == text)
+            .map(|snapshot| snapshot.source)
+    }
+
     /// Discards work for the current revision when it matches the request.
     ///
     /// Returns `true` only when the request represented the current fresh
@@ -115,6 +207,7 @@ impl FrontendSession {
     #[must_use]
     pub fn remove(&mut self, source: SourceId) -> Option<Snapshot> {
         let snapshot = self.snapshots.remove(&source);
+        self.programs.remove(&source);
         if snapshot.is_some() {
             self.invalidate(source);
         }

@@ -2,7 +2,7 @@
 name = "bn_os_process"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next HOST.Exec process control: process groups, job objects and signals, the operating-system side of the bn_host_exec core"
 license.workspace = true
 publish = false
@@ -20,6 +20,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",

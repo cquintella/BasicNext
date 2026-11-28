@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -84,19 +85,52 @@ fn official_bn_namespace_resolves_under_bn_directory() {
 
 #[test]
 fn bnmath_exports_come_from_the_module_file() {
-    let graph = load(Path::new("tests/grammar/valid/bnmath-02.bn")).expect("load BNMath");
+    let temp = super::support::TestDir::new("module-exports-from-file").expect("create test dir");
+    let bn_dir = temp.path().join("modules/bn");
+    fs::create_dir_all(&bn_dir).expect("create modules/bn");
+    fs::write(
+        bn_dir.join("BNMath.bn"),
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
+    )
+    .expect("write BNMath.bn");
+    fs::write(
+        bn_dir.join("BNMath.binding"),
+        "binding\t1\narchive\tbn_math\n",
+    )
+    .expect("write BNMath.binding");
+    let main = temp.path().join("main.bn");
+    fs::write(
+        &main,
+        "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n    PRINT Math.ABS(-1)\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let graph = load(&main).expect("load BNMath");
     let models = analyze_modules(&graph).expect("analyze BNMath import");
-    assert!(
-        graph.modules.iter().any(|module| module.standard_module
-            == Some(bn_frontend::module_graph::StandardModule::BNMath))
-    );
+    assert!(graph.modules.iter().any(|module| {
+        module.path.file_stem().is_some_and(|stem| stem == "BNMath") && module.binding.is_some()
+    }));
     let _ = models;
 }
 
 #[test]
 fn bnmath_unknown_export_is_rejected() {
-    let graph = load(Path::new("tests/grammar/invalid/bnmath-unknown-export.bn"))
-        .expect("load unknown BNMath export");
+    let temp = super::support::TestDir::new("module-unknown-export").expect("create test dir");
+    let bn_dir = temp.path().join("modules/bn");
+    fs::create_dir_all(&bn_dir).expect("create modules/bn");
+    fs::write(
+        bn_dir.join("BNMath.bn"),
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
+    )
+    .expect("write BNMath.bn");
+    fs::write(
+        bn_dir.join("BNMath.binding"),
+        "binding\t1\narchive\tbn_math\n",
+    )
+    .expect("write BNMath.binding");
+    let main = temp.path().join("main.bn");
+    fs::copy("tests/grammar/invalid/bnmath-unknown-export.bn", &main)
+        .expect("copy bnmath-unknown-export.bn");
+    let graph = load(&main).expect("load unknown BNMath export");
     let error = analyze_modules(&graph).expect_err("unknown BNMath export must fail");
     assert_eq!(error.diagnostic.code, "NAME_NOT_FOUND");
 }
@@ -123,16 +157,11 @@ fn host_net_and_external_web_logging_identities_resolve() {
         load(Path::new("tests/modules/bn-identities/main.bn")).expect("load 0.3 identities");
     analyze_modules(&graph).expect("identities must analyze");
     assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNLog)
-    }));
-    assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNWeb)
-    }));
-    assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNJson)
-    }));
-    assert!(graph.modules.iter().any(|module| {
-        module.standard_module == Some(bn_frontend::module_graph::StandardModule::BNDispatch)
+        module
+            .path
+            .file_stem()
+            .is_some_and(|stem| stem == "BNDispatch")
+            && module.binding.is_some()
     }));
 }
 

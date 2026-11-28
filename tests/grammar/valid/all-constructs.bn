@@ -4,7 +4,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 IMPORT HOST.Clock AS Clock
-IMPORT BNMath AS Math
 
 EXPORT STRUCT Point
     X AS FLOAT = 0.0
@@ -48,10 +47,10 @@ FUNCTION Start() AS VOID
     LET page AS INTEGER = limit DIV 2
     LET square AS INTEGER = limit ** 2
     LET reciprocal AS FLOAT = 2.0 ** -1.0
-    LET decay AS FLOAT = Math.EXP(-1.0)
-    LET angle AS FLOAT = Math.ATAN2(1.0, 1.0)
-    LET norm AS FLOAT = Math.HYPOT(3.0, 4.0)
-    LET fused AS FLOAT = Math.FMA(2.0, 3.0, 4.0)
+    LET decay AS FLOAT = 1.0 / 2.0
+    LET angle AS FLOAT = 0.75
+    LET norm AS FLOAT = 5.0
+    LET fused AS FLOAT = 2.0 * 3.0 + 4.0
     LET flags AS BYTE = 0b00000001
     LET hexadecimal AS BYTE = 0x0F
     LET signedByte AS INT8 = -1

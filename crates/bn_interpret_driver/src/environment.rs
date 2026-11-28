@@ -8,9 +8,6 @@ use std::env;
 use bn_cli::options::Options;
 use bn_interp::HostEnv;
 
-#[cfg(feature = "lib-data")]
-pub use bn_lib_data::{CsvProvider, DataFailure};
-
 /// The providers this build ships. A `HostEnv` starts with **empty**
 /// registries (the language alone); the binaries and tests add the shipped
 /// `BN*` libraries and HOST capabilities through this trait, so the core
@@ -20,9 +17,6 @@ pub trait HostEnvDefaults {
     fn with_default_providers(self) -> Self;
     #[must_use]
     fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self;
-    #[cfg(feature = "lib-data")]
-    #[must_use]
-    fn with_data_provider(self, provider: std::sync::Arc<dyn CsvProvider>) -> Self;
 }
 
 impl HostEnvDefaults for HostEnv {
@@ -33,18 +27,6 @@ impl HostEnvDefaults for HostEnv {
     fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self {
         self.with_libraries(crate::libraries::default_libraries(ffi_paths))
             .with_hosts(crate::hosts::default_hosts())
-    }
-
-    #[cfg(feature = "lib-data")]
-    fn with_data_provider(self, provider: std::sync::Arc<dyn CsvProvider>) -> Self {
-        self.with_library(
-            bn_lib_data::NAME,
-            std::sync::Arc::new(move || {
-                Box::new(bn_lib_data::DataProvider::with_csv_provider(
-                    std::sync::Arc::clone(&provider),
-                ))
-            }),
-        )
     }
 }
 
@@ -62,7 +44,7 @@ pub fn host_env(
     interpreter: &crate::options::InterpreterOptions,
     arguments: Vec<String>,
 ) -> Result<HostEnv, String> {
-    tell_web_the_program_directory(arguments.first());
+    crate::libraries::prepare_program(arguments.first());
     let host = if options.sandbox {
         HostEnv::system(arguments)
             .with_default_providers_with_ffi(&interpreter.ffi_paths)
@@ -77,25 +59,6 @@ pub fn host_env(
     // One environment read, one parser (`bn_rt::Policy::narrow_from_env`).
     host.narrowed_by_env(|name| env::var(name).ok())
         .map_err(|error| error.to_string())
-}
-
-/// The HTTPS client looks for its default CA files in the program's
-/// directory (bnweb.md, "HTTPS client trust roots"): under `bni` that is the
-/// entry file's directory (`HOST.Args[0]`), not the directory of `bni`. A
-/// program without a file (`eval`, a REPL session) has none.
-fn tell_web_the_program_directory(entry: Option<&String>) {
-    #[cfg(feature = "lib-web")]
-    bn_lib_web::set_program_directory(
-        entry
-            .map(std::path::Path::new)
-            .filter(|path| path.is_file())
-            .and_then(std::path::Path::parent)
-            .map_or(bn_lib_web::ProgramDirectory::None, |directory| {
-                bn_lib_web::ProgramDirectory::Known(directory.to_path_buf())
-            }),
-    );
-    #[cfg(not(feature = "lib-web"))]
-    let _ = entry;
 }
 
 #[cfg(test)]

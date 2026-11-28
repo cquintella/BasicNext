@@ -17,6 +17,8 @@
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_source::Span;
 
+pub mod binding;
+pub mod callee;
 pub mod dispatch;
 pub mod escape;
 mod model;
@@ -27,8 +29,7 @@ pub use model::{
     BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot,
     Function, FunctionKind, Instruction, Module, ModuleId, SymbolId, Terminator, ValueId,
 };
-pub(crate) use validate::instruction_uses;
-pub use validate::{instruction_result, validate, yields_new_string};
+pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
 
 pub use bn_types::{FloatType, IntegerType, PointerLength, Type, class_model::ClassModel};
 

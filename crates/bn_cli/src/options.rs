@@ -63,6 +63,7 @@ pub struct Options {
     pub color: Color,
     pub sandbox: bool,
     pub module_paths: Vec<ModuleRoot>,
+    pub library_paths: Vec<PathBuf>,
     pub read_roots: Vec<PathBuf>,
     pub write_roots: Vec<PathBuf>,
     pub program_arguments: Vec<String>,
@@ -149,6 +150,7 @@ pub fn parse_options_with_mode(
     let mut log_file = configured.log_file;
     let mut log_file_from_cli = false;
     let mut no_log = configured.no_log;
+    let mut library_paths = Vec::new();
     let mut module_paths: Vec<ModuleRoot> = configured
         .module_paths
         .into_iter()
@@ -191,6 +193,14 @@ pub fn parse_options_with_mode(
                 ),
                 provenance: RootProvenance::CliFlag,
             }),
+            "--library-path" => library_paths.push(PathBuf::from(
+                arguments
+                    .next()
+                    .filter(|value| !value.starts_with('-'))
+                    .ok_or_else(|| {
+                        bn_catalog::text("cli", "option.library_path.expects").to_string()
+                    })?,
+            )),
             "--config" => {
                 let _ = arguments
                     .next()
@@ -285,6 +295,7 @@ pub fn parse_options_with_mode(
         read_roots,
         write_roots,
         module_paths,
+        library_paths,
         program_arguments,
         warning_policy,
         diagnostic_catalog,
@@ -428,5 +439,29 @@ mod tests {
             super::PathRequirement::Required,
         );
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn library_path_is_repeatable() {
+        let opts = parse_options(
+            [
+                "--library-path",
+                "/opt/bn/lib1",
+                "--library-path",
+                "/opt/bn/lib2",
+                "main.bn",
+            ]
+            .into_iter()
+            .map(String::from),
+            &mut (),
+        )
+        .expect("library-path options");
+        assert_eq!(
+            opts.library_paths,
+            vec![
+                std::path::PathBuf::from("/opt/bn/lib1"),
+                std::path::PathBuf::from("/opt/bn/lib2"),
+            ]
+        );
     }
 }

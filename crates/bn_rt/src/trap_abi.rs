@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// A failure inside a runtime function: its registry code and named facts
 /// (the identity's schema arguments). `bni` builds its diagnostic from the
@@ -120,6 +121,47 @@ fn fill(text: &str, facts: [i128; 2]) -> String {
     filled
 }
 
+/// Marks, in a trap a library member written in BN raises, where the
+/// location block of the program's call goes (error.md; BDFL decision,
+/// 2026-11-26).
+const CALL_SITE: char = '\u{3}';
+/// Starts a note line of such a trap: it takes the call site's indent.
+const NOTE_INDENT: char = '\u{4}';
+/// Separates a call site's location block from its note indent.
+const SITE_FIELD: char = '\u{1f}';
+
+/// The location of the program's call into a library member written in BN,
+/// `block\u{1f}indent`, set by emitted code around the call.
+static LIBRARY_CALL_SITE: AtomicPtr<c_char> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Sets the call site a trap inside a library body is reported at; returns
+/// the previous one, which the caller restores after the call.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char {
+    LIBRARY_CALL_SITE.swap(site.cast_mut(), Ordering::AcqRel)
+}
+
+/// `text` with a library trap's marks replaced by the current call site.
+#[allow(unsafe_code)] // Reads the call site's NUL-terminated constant.
+fn at_call_site(text: &str) -> String {
+    if !text.contains(CALL_SITE) {
+        return text.to_owned();
+    }
+    let site = LIBRARY_CALL_SITE.load(Ordering::Acquire);
+    let site = if site.is_null() {
+        String::new()
+    } else {
+        // SAFETY: emitted code passes a NUL-terminated constant that lives
+        // as long as the program.
+        unsafe { CStr::from_ptr(site) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (block, indent) = site.split_once(SITE_FIELD).unwrap_or((site.as_str(), "  "));
+    text.replace(CALL_SITE, block).replace(NOTE_INDENT, indent)
+}
+
 /// Prints the diagnostic of a trap site to standard error. The emitted code
 /// then leaves through its trap exit (status 1), as `bni` does. Each runtime
 /// fact arrives as two 64-bit halves: an `i128` argument has no common C ABI
@@ -154,9 +196,9 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     // What the program printed comes first, as under `bni`: the report
     // follows it and the stop loses nothing.
-    let _ = crate::libc_fflush();
+    let _ = crate::console::libc_fflush();
     let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{}", fill(&text, [first, second]));
+    let _ = writeln!(stderr, "{}", at_call_site(&fill(&text, [first, second])));
 }
 
 #[expect(

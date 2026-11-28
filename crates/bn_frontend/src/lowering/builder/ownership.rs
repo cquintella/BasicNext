@@ -39,49 +39,35 @@ impl Builder<'_> {
             // A counted HOST handle (`FS.File`, an Exec result, an address
             // list) is not an object: the last strong reference closes or frees
             // it (host.md). The count is a runtime table, not `bn_rt_arc_retain`.
-            Type::Named(name) if bn_ir::names::is_counted_host_handle(name) => true,
+            Type::Named(name) if name == "Task" || bn_ir::names::is_counted_host_handle(name) => {
+                true
+            }
+            // A class its library's binding descriptor counts (`handle`): a
+            // copy retains it and the end of its last binding releases it.
+            // `qualify_local_type` leaves a library return of an imported
+            // library class as `Type::Named("<Alias>.<Class>")`, so also
+            // check the unqualified class name against counted library handles.
+            Type::Named(name)
+                if name.split_once('.').is_some_and(|(_, class)| {
+                    self.model
+                        .counted_library_classes
+                        .iter()
+                        .any(|(_, counted)| counted == class)
+                }) =>
+            {
+                true
+            }
             Type::Named(name) => declared(name),
-            // A `BNLog.Logger` is a counted handle: a copy retains it and the
-            // end of its last binding destroys it, which closes its
-            // destination.
             Type::ImportedNamed { module, name }
-                if self.model.bnlog_modules.contains(module)
-                    && name == bn_ir::names::BNLOG_COUNTED_CLASS =>
+                if self
+                    .model
+                    .counted_library_classes
+                    .contains(&(*module, name.clone())) =>
             {
                 true
             }
-            // A counted `BNCrypto` handle, and the `KeyPair` record of two
-            // keys: a copy retains one count and the end of the last binding
-            // releases one (bncrypto.md, "Zeroized on drop or `RELEASE`").
-            Type::ImportedNamed { module, name }
-                if self.model.bncrypto_modules.contains(module)
-                    && (bn_ir::names::is_bncrypto_counted_handle(name)
-                        || bn_ir::names::is_bncrypto_counted_record(name)) =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnjson_modules.contains(module)
-                    && name == bn_ir::names::BNJSON_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bndata_modules.contains(module)
-                    && name == bn_ir::names::BNDATA_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnsqlite_modules.contains(module)
-                    && name == bn_ir::names::BNSQLITE_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bncompress_modules.contains(module)
-                    && bn_ir::names::is_bncompress_counted_handle(name) =>
-            {
+
+            Type::ImportedNamed { module, name } if declared(&format!("#{}.{name}", module.0)) => {
                 true
             }
             // Any other type of a natively implemented library is a handle
@@ -104,7 +90,7 @@ impl Builder<'_> {
             return false;
         };
         self.model
-            .expression(target.span)
+            .expression(target.id)
             .and_then(|resolved| resolved.member_target.as_ref())
             .and_then(|member| member.owner.as_deref())
             .is_some_and(|owner| {
@@ -202,6 +188,8 @@ impl Builder<'_> {
             instruction,
             Instruction::Allocate { .. }
                 | Instruction::Call { .. }
+                | Instruction::DispatchSubmit { .. }
+                | Instruction::DispatchAwait { .. }
                 | Instruction::Vector { .. }
                 | Instruction::Default { .. }
                 | Instruction::Input { .. }
@@ -282,6 +270,11 @@ impl Builder<'_> {
     }
 
     /// Records an ARC local of the innermost scope.
+    /// Marks the function as a session entry (see `session_owned_scope`).
+    pub(crate) const fn own_outer_scope_by_session(&mut self) {
+        self.session_owned_scope = true;
+    }
+
     pub(crate) fn declare_owner(&mut self, symbol: SymbolId, ty: Type, span: Span) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push((symbol, ty, span));
@@ -293,6 +286,11 @@ impl Builder<'_> {
     /// open: an early exit (`RETURN`, `EXIT`, `CONTINUE`) leaves them for the
     /// other paths.
     pub(crate) fn release_scopes(&mut self, depth: usize) {
+        let depth = if self.session_owned_scope {
+            depth.max(1).min(self.scopes.len())
+        } else {
+            depth
+        };
         let locals = self.scopes[depth..]
             .iter()
             .rev()

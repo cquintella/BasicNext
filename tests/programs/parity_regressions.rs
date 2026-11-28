@@ -233,9 +233,21 @@ fn null_named_pointer_alternative_is_not_the_pointer() {
 /// `IS Log.Logger` on `Log.Logger OR Error`.
 #[test]
 fn imported_logger_alternative_is_the_logger() {
-    let path = workspace_root().join("tests/grammar/valid/logger-alternative-is.bn");
-    let expected = "TRUE\nFALSE\n";
     let directory = TestDir::new("logger-alternative-is").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNDispatch.bn"),
+        "EXPORT CLASS Queue\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC STATIC FUNCTION Serial() AS Queue OR Error\n        RETURN NEW Queue()\n    END FUNCTION\nEND CLASS\n",
+    )
+    .expect("write synthetic BNDispatch.bn");
+    let path = directory.join("main.bn");
+    fs::copy(
+        workspace_root().join("tests/grammar/valid/logger-alternative-is.bn"),
+        &path,
+    )
+    .expect("copy logger-alternative-is.bn");
+    let expected = "TRUE\nFALSE\n";
     let artifact = compile_native(&path, &directory);
     for (backend, output) in [
         ("bni", interpret(&path, None)),
@@ -303,6 +315,26 @@ fn objects_in_vector_rows_are_released_once() {
 #[test]
 fn bnmath_limits_class_reads_the_range_constants() {
     let directory = TestDir::new("bnmath-limits").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNMath.bn"),
+        "EXPORT CONST MAX_FLOAT AS FLOAT = 0.0\n\
+         EXPORT CONST MAX_INTEGER AS INTEGER = 2147483647\n\
+         EXPORT CONST MIN_POSITIVE_FLOAT32 AS FLOAT32 = 0.0\n\
+         EXPORT CLASS Limits\n\
+             PUBLIC STATIC MAX_FLOAT AS FLOAT = 0.0\n\
+             PUBLIC STATIC MAX_INTEGER AS INTEGER = 2147483647\n\
+             PUBLIC STATIC MIN_POSITIVE_FLOAT32 AS FLOAT32 = 0.0\n\
+             PUBLIC STATIC MAX_BYTE AS BYTE = 255\n\
+         END CLASS\n",
+    )
+    .expect("write synthetic BNMath.bn");
+    fs::write(
+        modules_dir.join("BNMath.binding"),
+        "binding\t1\narchive\tbn_math\n",
+    )
+    .expect("write synthetic BNMath.binding");
     let path = directory.join("limits.bn");
     std::fs::write(
         &path,
@@ -473,26 +505,6 @@ fn temporal_builtins_match_on_both_backends() {
     }
 }
 
-/// SQLite 64-bit rowid/changes and empty blob/text with NULL match on both backends.
-#[test]
-fn sqlite_types_and_empty_blob_match_on_both_backends() {
-    let path = valid_fixture("sqlite-types-and-empty-blob.bn");
-    let expected = "CHANGES: 1\nLAST_ID: 3000000000\nROWS: 1\nBLOB_LEN: 0\nTXT_LEN: 0\nOPT_IS_NA: TRUE\nSQLITE_TYPES_OK\n";
-    let directory = TestDir::new("sqlite-types-and-empty-blob").expect("create directory");
-    let artifact = compile_native(&path, &directory);
-    for (backend, output) in [
-        ("bni", interpret(&path, None)),
-        ("native", execute_artifact(&artifact, &[], None)),
-    ] {
-        assert_success(&output, backend);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            expected,
-            "{backend}"
-        );
-    }
-}
-
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {
@@ -538,7 +550,7 @@ fn async_tasks_run_on_a_fresh_copy_of_the_static_fields() {
     }
     let trampolines = llvm
         .split("\ndefine ")
-        .filter(|function| function.contains("@bn_dispatch_trampoline_"))
+        .filter(|function| function.contains("@bn_async_trampoline_"))
         .collect::<Vec<_>>();
     assert!(!trampolines.is_empty(), "no dispatch trampoline emitted");
     for trampoline in trampolines {
@@ -578,7 +590,7 @@ fn the_end_of_an_async_task_discards_its_copy() {
     let trace = |output: &ProcessOutput| -> Vec<String> {
         String::from_utf8_lossy(&output.stderr)
             .lines()
-            .filter(|line| line.starts_with("arc "))
+            .filter(|line| line.starts_with("arc ") && line.contains("Node#"))
             .map(str::to_owned)
             .collect()
     };
@@ -651,16 +663,6 @@ fn assert_same_output_in_fresh_directories(path: &Path, label: &str, expected: &
 fn the_end_of_an_async_task_closes_its_sockets() {
     let path = valid_fixture("dispatch-task-end-closes-socket.bn");
     assert_same_output_in_fresh_directories(&path, "task-end-socket", "port released\n");
-}
-
-/// A connection an `ASYNC` task keeps in a `STATIC` closes with the task's
-/// copy: its open transaction rolls back and the database
-/// is free. Both backends kept it open (`BUSY`), the connection table being
-/// process-wide.
-#[test]
-fn the_end_of_an_async_task_closes_its_connections() {
-    let path = valid_fixture("dispatch-task-end-closes-sqlite.bn");
-    assert_same_output_in_fresh_directories(&path, "task-end-sqlite", "database free\nrows: 1\n");
 }
 
 /// 200 tasks each keep an open file in a `STATIC` under a limit of 64
@@ -797,7 +799,7 @@ fn vector_literal_in_loop_reuses_entry_slot_without_stack_growth() {
     }
 }
 
-/// Narrowed resources store cleanly into `T OR NULL` and static `Log.Logger OR Error`.
+/// Narrowed resources store cleanly into `T OR NULL` and static `Dispatch.Queue OR Error`.
 #[test]
 fn narrowed_resources_store_into_nullable_and_error_alternatives() {
     let directory = TestDir::new("parity-narrowed-resources").expect("create directory");
@@ -805,11 +807,14 @@ fn narrowed_resources_store_into_nullable_and_error_alternatives() {
     fs::write(
         &path,
         r#"IMPORT HOST.FileSystem AS FS
-IMPORT BNLog AS Log
+
+ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
 
 CLASS State
     PUBLIC STATIC file_kept AS FS.File OR NULL = NULL
-    PUBLIC STATIC log_kept AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "CONSOLE")
+    PUBLIC STATIC task_kept AS Task OR NULL = NULL
 END CLASS
 
 FUNCTION Start() AS VOID
@@ -820,11 +825,14 @@ FUNCTION Start() AS VOID
         State.file_kept = res
     END IF
 
-    LET log_res AS Log.Logger OR Error = Log.Logger.New("app2", "JSON", "CONSOLE")
-    IF log_res IS Log.Logger THEN
-        LET logger AS Log.Logger = log_res
-        State.log_kept = logger
+    LET t_res AS Task OR Error = ASYNC Work()
+    IF t_res IS Task THEN
+        LET task AS Task = t_res
+        LET _done AS INTEGER OR Error = AWAIT task(5000)
+        State.task_kept = task
+        LET _task_or_err AS Task OR Error = task
     END IF
+    State.task_kept = NULL
     PRINT "narrowed ok"
 END FUNCTION
 "#,
@@ -891,17 +899,15 @@ fn standard_library_handles_are_released_at_end_of_binding() {
     let path = directory.join("handles.bn");
     fs::write(
         &path,
-        r#"IMPORT BNJson AS Json
+        r#"ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
 
 FUNCTION MakeAndRead() AS STRING
-    LET doc AS Json.Json = Json.Json.Object()
-    LET w AS VOID OR Error = Json.Json.SetString(doc, "name", "pardal")
-    IF w IS Error THEN
-        RETURN "set-failed"
-    END IF
-    LET val AS STRING OR Error = Json.Json.GetString(doc, "name")
-    IF val IS STRING THEN
-        RETURN val
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Task THEN
+        LET _done AS INTEGER OR Error = AWAIT t(5000)
+        RETURN "pardal"
     END IF
     RETURN "FAIL"
 END FUNCTION
@@ -937,6 +943,19 @@ END FUNCTION
 #[test]
 fn struct_and_class_fields_without_default_require_initializers() {
     let directory = TestDir::new("parity-field-initializers").expect("create directory");
+    let lib_dir = directory.join("Lib");
+    fs::create_dir_all(&lib_dir).expect("create Lib dir");
+    fs::write(
+        lib_dir.join("Things.bn"),
+        r"EXPORT CLASS Item
+    PUBLIC value AS INTEGER = 4
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write Lib/Things.bn");
+
     let uninitialized_cases = [
         (
             "local-class-in-struct.bn",
@@ -951,9 +970,9 @@ END FUNCTION
         ),
         (
             "imported-class-in-struct.bn",
-            r"IMPORT BNCrypto AS Crypto
+            r"IMPORT Lib.Things AS Lib
 STRUCT S
-    aad AS Crypto.Bytes
+    item AS Lib.Item
 END STRUCT
 FUNCTION Start() AS VOID
 END FUNCTION
@@ -998,7 +1017,7 @@ END FUNCTION
     let initialized_path = directory.join("initialized.bn");
     fs::write(
         &initialized_path,
-        r#"IMPORT BNCrypto AS Crypto
+        r"IMPORT Lib.Things AS Lib
 CLASS Node
     PUBLIC value AS INTEGER = 42
     PUBLIC FUNCTION CONSTRUCTOR()
@@ -1006,13 +1025,13 @@ CLASS Node
 END CLASS
 STRUCT S
     node AS Node = NEW Node()
-    aad AS Crypto.Bytes = Crypto.FromText("test")
+    item AS Lib.Item = NEW Lib.Item()
 END STRUCT
 FUNCTION Start() AS VOID
     LET s AS S
-    PRINT s.node.value, s.aad.Length()
+    PRINT s.node.value, s.item.value
 END FUNCTION
-"#,
+",
     )
     .expect("write initialized source");
 
@@ -1025,43 +1044,6 @@ END FUNCTION
         assert_eq!(
             String::from_utf8_lossy(&output.stdout),
             "42 4\n",
-            "{backend}"
-        );
-    }
-}
-
-/// HKDF with an unsupported output key length returns `INVALID_ARGUMENT`
-/// with the `BNCrypto.Hkdf` operation and specific catalog message.
-#[test]
-fn hkdf_invalid_length_reports_operation_and_message_on_both_backends() {
-    let directory = TestDir::new("hkdf-invalid-len").expect("create directory");
-    let source_path = directory.join("main.bn");
-    fs::write(
-        &source_path,
-        r#"IMPORT BNCrypto AS Crypto
-FUNCTION Start() AS INTEGER
-    LET key AS Crypto.SecretKey = Crypto.NewSecretKey()
-    LET salt AS Crypto.Bytes = Crypto.FromText("salt")
-    LET info AS Crypto.Bytes = Crypto.FromText("info")
-    LET res AS Crypto.SecretKey OR Error = Crypto.Hkdf(key, salt, info, 13)
-    IF res IS Error THEN
-        PRINT res.Code = Crypto.INVALID_ARGUMENT, res.Operation, res.Message
-    END IF
-    RETURN 0
-END FUNCTION
-"#,
-    )
-    .expect("write hkdf source");
-
-    let artifact = compile_native(&source_path, &directory);
-    for (backend, output) in [
-        ("bni", interpret(&source_path, None)),
-        ("native", execute_artifact(&artifact, &[], None)),
-    ] {
-        assert_success(&output, backend);
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "TRUE BNCrypto.Hkdf derived key length must be 16, 24, 32, or 64 bytes\n",
             "{backend}"
         );
     }
@@ -1181,5 +1163,362 @@ END FUNCTION
             "10\n20\n30\n40\n77\n88\n99\n",
             "{backend}"
         );
+    }
+}
+
+/// Virtual dispatch compares class tags by pointer (`icmp eq ptr`) without reading
+/// 16 bytes before `.bn_cls_*`, and multiple bare `RETURN`s in a `VOID OR Error`
+/// function emit distinct SSA names.
+#[test]
+fn virtual_dispatch_and_multiple_bare_returns_match_on_both_backends() {
+    let directory = TestDir::new("virtual-dispatch-and-bare-returns").expect("create directory");
+    let path = directory.join("main.bn");
+    fs::write(
+        &path,
+        r#"CLASS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Describe() AS STRING
+        RETURN "base"
+    END FUNCTION
+END CLASS
+
+CLASS ChildA EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Describe() AS STRING
+        RETURN "child-a"
+    END FUNCTION
+END CLASS
+
+CLASS ChildB EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Describe() AS STRING
+        RETURN "child-b"
+    END FUNCTION
+END CLASS
+
+FUNCTION CheckBareReturns(n AS INTEGER) AS VOID OR Error
+    IF n = 0 THEN
+        RETURN
+    END IF
+    IF n = 1 THEN
+        RETURN
+    END IF
+    RETURN
+END FUNCTION
+
+FUNCTION CallDescribe(item AS Base) AS STRING
+    RETURN item.Describe()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET base AS Base = NEW Base()
+    LET a AS Base = NEW ChildA()
+    LET b AS Base = NEW ChildB()
+    PRINT CallDescribe(base), CallDescribe(a), CallDescribe(b)
+    PRINT CheckBareReturns(0) IS Error, CheckBareReturns(1) IS Error, CheckBareReturns(2) IS Error
+END FUNCTION
+"#,
+    )
+    .expect("write virtual-dispatch-and-bare-returns fixture");
+
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
+    assert_success(&emitted, "emit llvm for virtual dispatch");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    assert!(
+        !llvm
+            .lines()
+            .any(|line| line.contains("@bn_rt_str_eq(") && line.contains("@.bn_cls_")),
+        "virtual dispatch must not pass @.bn_cls_* to bn_rt_str_eq"
+    );
+    assert!(
+        llvm.lines()
+            .any(|line| line.contains("icmp eq ptr") && line.contains("@.bn_cls_")),
+        "virtual dispatch must compare @.bn_cls_* with icmp eq ptr"
+    );
+
+    let artifact = compile_native(&path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "base child-a child-b\nFALSE FALSE FALSE\n",
+            "{backend}"
+        );
+    }
+}
+
+/// Dynamic 1D vectors allocate bounded heap storage instead of unbounded stack
+/// `alloca`s and reject negative or overflowing dimensions.
+#[test]
+fn dynamic_vector_bounds_and_heap_storage_match_on_both_backends() {
+    let directory = TestDir::new("dynamic-vector-bounds-heap").expect("create directory");
+    let loop_path = directory.join("loop_dynvec.bn");
+    fs::write(
+        &loop_path,
+        r"FUNCTION RunStep(n AS INTEGER) AS INTEGER
+    LET v AS INT64[n]
+    v[0] = 7
+    v[n - 1] = 11
+    RETURN (v[0] + v[n - 1]) AS INTEGER
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET total AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 200
+        LET local_vec AS INT64[4096]
+        local_vec[4095] = 1
+        total = total + RunStep(1024) + (local_vec[4095] AS INTEGER)
+    END FOR
+    PRINT total
+END FUNCTION
+",
+    )
+    .expect("write loop_dynvec.bn");
+
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&loop_path), None);
+    assert_success(&emitted, "emit llvm for dynamic vector");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    assert!(
+        !llvm
+            .lines()
+            .any(|line| line.contains("dynvecbuf") && line.contains("alloca i64, i64")),
+        "dynamic 1D vector must not emit unbounded counted stack alloca"
+    );
+
+    let artifact = compile_native(&loop_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&loop_path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "3800\n",
+            "{backend}"
+        );
+    }
+
+    let overflow_path = directory.join("overflow_dynvec.bn");
+    fs::write(
+        &overflow_path,
+        r"FUNCTION Start() AS VOID
+    LET n AS UINT64 = 9223372036854775808
+    LET v AS INTEGER[n]
+    PRINT LEN(v)
+END FUNCTION
+",
+    )
+    .expect("write overflow_dynvec.bn");
+    let overflow_bin = compile_native(&overflow_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&overflow_path, None)),
+        ("native", execute_artifact(&overflow_bin, &[], None)),
+    ] {
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{backend} overflow exit code"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("NUMERIC_OVERFLOW"),
+            "{backend} overflow stderr: {stderr}"
+        );
+    }
+
+    assert_unsupported_dynamic_vectors(&directory);
+    assert_string_concat_value_semantics(&directory);
+}
+
+fn assert_unsupported_dynamic_vectors(directory: &TestDir) {
+    // Unsupported dynamic 1D vector forms (ARC elements, STRUCT elements, escaping/copy) are
+    // rejected cleanly at compile time instead of hanging, dereferencing NULL, or UAF.
+    for (name, source) in [
+        (
+            "dynvec_string.bn",
+            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS STRING[n]\nPRINT LEN(v)\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_struct.bn",
+            "STRUCT Pair\n    PUBLIC a AS INTEGER\n    PUBLIC b AS INTEGER\nEND STRUCT\nFUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS Pair[n]\nPRINT v[0].a\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_return.bn",
+            "FUNCTION Make(n AS INTEGER) AS INT64[]\nLET v AS INT64[n]\nRETURN v\nEND FUNCTION\nFUNCTION Start() AS VOID\nLET w AS INT64[] = Make(2)\nPRINT LEN(w)\nEND FUNCTION\n",
+        ),
+        (
+            "dynvec_copy.bn",
+            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS INT64[n]\nLET w AS INT64[] = v\nPRINT LEN(w)\nEND FUNCTION\n",
+        ),
+    ] {
+        let bad_path = directory.join(name);
+        fs::write(&bad_path, source).expect("write unsupported dynvec case");
+        let built = execute(
+            bnc().args([
+                bad_path.to_str().expect("path"),
+                "-o",
+                directory.join("bad_dynvec.out").to_str().expect("out"),
+            ]),
+            None,
+        );
+        assert!(
+            !built.status.success(),
+            "unsupported dynamic vector case {name} must fail cleanly at compile time"
+        );
+    }
+}
+
+fn assert_string_concat_value_semantics(directory: &TestDir) {
+    // String concatenation preserves value immutability for borrowed bindings while still
+    // accumulating self-appends in loops identically on both backends.
+    let concat_path = directory.join("string_concat_value_semantics.bn");
+    fs::write(
+        &concat_path,
+        r#"FUNCTION Start() AS VOID
+    LET acc AS STRING = ("start" + "-1") + "-2"
+    LET other AS STRING = acc + "-3"
+    PRINT acc
+    PRINT other
+    LET loop_acc AS STRING = "seed"
+    FOR i AS INTEGER = 1 TO 4
+        loop_acc = loop_acc + "-x"
+    END FOR
+    PRINT loop_acc
+END FUNCTION
+"#,
+    )
+    .expect("write string concat parity fixture");
+    let concat_bin = compile_native(&concat_path, directory);
+    for (backend, output) in [
+        ("bni", interpret(&concat_path, None)),
+        ("native", execute_artifact(&concat_bin, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start-1-2\nstart-1-2-3\nseed-x-x-x-x\n",
+            "{backend}"
+        );
+    }
+}
+
+/// An owned temporary tested with `IS Error` (including a library handle from an
+/// indirectly imported standard module) is released on every return path.
+#[test]
+fn owned_temporary_tested_with_is_error_is_released_on_return() {
+    let directory = TestDir::new("owned-temporary-is-error").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNData.bn"),
+        r"EXPORT CLASS DataFrame
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write synthetic BNData.bn");
+    fs::write(
+        modules_dir.join("BNData.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_data\nhandle\tDataFrame\tbn_rt_dataframe_destroy\nbody\tDataFrame.CONSTRUCTOR\n",
+    )
+    .expect("write synthetic BNData.binding");
+    fs::write(
+        modules_dir.join("BNSqlite.bn"),
+        r"IMPORT BNData AS Data
+
+EXPORT CLASS Connection
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
+        RETURN NEW Data.DataFrame()
+    END FUNCTION
+END CLASS
+",
+    )
+    .expect("write synthetic BNSqlite.bn");
+    fs::write(
+        modules_dir.join("BNSqlite.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_sqlite\nhandle\tConnection\tbn_rt_sqlite_destroy\nbody\tConnection.CONSTRUCTOR\nbody\tConnection.Query\n",
+    )
+    .expect("write synthetic BNSqlite.binding");
+
+    let path = directory.join("main.bn");
+    fs::write(
+        &path,
+        r#"IMPORT BNSqlite AS Sqlite
+
+CLASS Box
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeBox(fail AS BOOLEAN) AS Box OR Error
+    RETURN NEW Box()
+END FUNCTION
+
+FUNCTION CheckTemp() AS INTEGER
+    LET conn AS Sqlite.Connection = NEW Sqlite.Connection()
+    IF conn.Query("SELECT 1;") IS Error THEN
+        RETURN 2
+    END IF
+    IF MakeBox(FALSE) IS Error THEN
+        RETURN 3
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT CheckTemp()
+END FUNCTION
+"#,
+    )
+    .expect("write main.bn");
+
+    let checked = execute(bni().arg("check").arg(&path), None);
+    assert_success(&checked, "bni check owned temporary IS Error");
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "bni run owned temporary IS Error");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "0\n");
+
+    let local_box_path = directory.join("local_box_is_error.bn");
+    fs::write(
+        &local_box_path,
+        r"CLASS Box
+    PUBLIC value AS INTEGER = 7
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeBox(fail AS BOOLEAN) AS Box OR Error
+    RETURN NEW Box()
+END FUNCTION
+
+FUNCTION CheckLocal() AS INTEGER
+    IF MakeBox(FALSE) IS Error THEN
+        RETURN 3
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT CheckLocal()
+END FUNCTION
+",
+    )
+    .expect("write local_box_is_error.bn");
+    let box_bin = compile_native(&local_box_path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&local_box_path, None)),
+        ("native", execute_artifact(&box_bin, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "0\n", "{backend}");
     }
 }

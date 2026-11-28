@@ -329,13 +329,13 @@ pub fn handle_meta_command_to(
                 match fs::read_to_string(arg) {
                     Ok(content) => match session.execute(&content, options) {
                         ExecutionOutcome::Success { stdout, .. } => {
-                            if !stdout.is_empty() {
+                            if !stdout.is_empty() && !session.is_live() {
                                 let _ = write!(out, "{stdout}");
                             }
                             CommandAction::Continue
                         }
                         ExecutionOutcome::Failure { stdout, diagnostic } => {
-                            if !stdout.is_empty() {
+                            if !stdout.is_empty() && !session.is_live() {
                                 let _ = write!(out, "{stdout}");
                             }
                             if let Some(diag) = diagnostic {

@@ -2,7 +2,7 @@
 name = "bn_source"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Shared source identity and span types for Basic Next"
 license.workspace = true
 publish = false

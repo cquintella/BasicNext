@@ -2,6 +2,10 @@
 use super::*;
 
 pub(crate) fn member_target(object: &Type, name: &str) -> Option<MemberTarget> {
+    crate::stack::guarded(|| member_target_unguarded(object, name))
+}
+
+fn member_target_unguarded(object: &Type, name: &str) -> Option<MemberTarget> {
     let host_capability = match object {
         Type::HostClock => Some(crate::host_spec::Capability::Clock),
         Type::HostRandom => Some(crate::host_spec::Capability::Random),
@@ -409,17 +413,25 @@ pub(crate) fn validate_member_names(statements: &[Statement]) -> Result<(), Diag
     }
     Ok(())
 }
+pub(crate) fn written_bindings(statements: &[Statement]) -> HashSet<String> {
+    crate::stack::guarded(|| written_bindings_unguarded(statements))
+}
+
 /// The local bindings a block writes at any depth: the name target of an
 /// assignment or of an `INPUT`. A narrowing of one of them cannot outlive
 /// the block, nor survive into the next iteration of a loop body (0.6.md,
 /// "`IS` narrowing").
-pub(crate) fn written_bindings(statements: &[Statement]) -> HashSet<String> {
+fn written_bindings_unguarded(statements: &[Statement]) -> HashSet<String> {
     let mut written = HashSet::new();
     collect_written_bindings(statements, &mut written);
     written
 }
 
 fn collect_written_bindings(statements: &[Statement], written: &mut HashSet<String>) {
+    crate::stack::guarded(|| collect_written_bindings_unguarded(statements, written));
+}
+
+fn collect_written_bindings_unguarded(statements: &[Statement], written: &mut HashSet<String>) {
     for statement in statements {
         match statement {
             Statement::Assignment { target, .. } | Statement::Input { target, .. } => {
@@ -598,6 +610,10 @@ pub(crate) fn statement_block_uses_super(statements: &[Statement]) -> bool {
     statements.iter().any(statement_uses_super)
 }
 pub(crate) fn expression_uses_self(expression: &Expression) -> bool {
+    crate::stack::guarded(|| expression_uses_self_unguarded(expression))
+}
+
+fn expression_uses_self_unguarded(expression: &Expression) -> bool {
     match &expression.kind {
         ExpressionKind::Name { name } => name == "SELF",
         ExpressionKind::Unary { operand, .. }
@@ -612,6 +628,9 @@ pub(crate) fn expression_uses_self(expression: &Expression) -> bool {
         }
         ExpressionKind::Call { callee, arguments } => {
             expression_uses_self(callee) || arguments.iter().any(expression_uses_self)
+        }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            expression_uses_self(target) || arguments.iter().any(expression_uses_self)
         }
         ExpressionKind::Member { object, .. } => expression_uses_self(object),
         ExpressionKind::Index { object, index } => {

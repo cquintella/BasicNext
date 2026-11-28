@@ -37,6 +37,21 @@ and `BNString` return no `Error`: a `BNMath` misuse stops the program with a
 run-time diagnostic, and `BNString` answers `NULL` where an operation has no
 result (see [math.md](math.md), [bnstring.md](bnstring.md)).
 
+A library member whose contract stops the program reports the stop at the
+program's call, on both backends, with the run-time diagnostic its contract
+names; the output printed before the call is kept, and a host that runs the
+program in its own process (an editor, a REPL, a notebook) keeps running. A
+library that stops with a diagnostic its contract does not name, or signals a
+stop without naming one, stops the program at the call with
+`LIBRARY_CONTRACT_BROKEN`, which names the member and what the library
+reported: the defect is in the library, not in the program
+(BDFL decision, 2026-11-19).
+
+The same holds for a member a library implements in BN (a `body` member of
+its module): a run-time stop inside that body is reported at the program's
+call to the member, with the stop's own diagnostic, not at a line of the
+library's module file (BDFL decision, 2026-11-26).
+
 ## No default value
 
 Decided (BDFL decision, 2026-10-05). Because a program cannot

@@ -9,6 +9,7 @@
 //! [`CoreContext`]; the provider owns its own resources and never sees the
 //! `Executor`.
 
+use std::io::Write;
 use std::{collections::HashMap, sync::Arc};
 
 use bn_diag::Diagnostic;
@@ -27,10 +28,10 @@ pub trait CoreContext {
     fn memory(&self) -> &Heap<Value>;
 
     /// Mutable regions, for providers that copy results into a caller's
-    /// buffer (`BNData` `Copy*Column`).
+    /// buffer.
     fn memory_mut(&mut self) -> &mut Heap<Value>;
 
-    /// Calls a BN function by its IR name (web handlers, dispatch tasks).
+    /// Calls a BN function by its IR name (library callbacks, async tasks).
     ///
     /// # Errors
     ///
@@ -43,7 +44,7 @@ pub trait CoreContext {
     ) -> Result<Value, Diagnostic>;
 
     /// Calls another library through the same contract a BN program uses
-    /// (`BNLog` `Logger.Log` from `BNWeb`'s access log).
+    /// (one library writing through another's logger).
     ///
     /// # Errors
     ///
@@ -59,6 +60,10 @@ pub trait CoreContext {
     /// The program's standard output (console transports, `PRINT` parity).
     fn output(&mut self) -> &mut dyn std::io::Write;
 
+    /// The program's standard output and ARC core together, for library calls
+    /// that need both without overlapping borrows.
+    fn output_and_arc(&mut self) -> (&mut dyn std::io::Write, &mut bn_rt::arc::ArcCore);
+
     /// The validated IR being executed (import facts such as
     /// `filesystem_import`).
     fn module(&self) -> &Module;
@@ -67,16 +72,15 @@ pub trait CoreContext {
     fn host(&self) -> &HostEnv;
 
     /// Allocates an ordinary object of `class` in the core heap, for
-    /// libraries whose classes are core objects with provider-side state
-    /// (`BNWeb`).
+    /// libraries whose classes are core objects with provider-side state.
     ///
     /// # Errors
     ///
     /// Propagates the heap's allocation diagnostic.
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic>;
 
-    /// `NEW <class>()` on another library (`BNWeb` creating `BNLog` `Fields`
-    /// for its access log). `None` = no such provider or class.
+    /// `NEW <class>()` on another library (one library creating a value of
+    /// another for its own work). `None` = no such provider or class.
     fn library_allocate(
         &mut self,
         library: &'static str,
@@ -91,19 +95,62 @@ pub trait CoreContext {
     /// Removes a library's provider from the registry (`None` = absent or
     /// currently executing). Paired with [`CoreContext::library_insert`]: a
     /// provider that must stay reachable while BN code it invoked runs in this
-    /// same executor (`BNWeb` `Server.Dispatch`) parks its state here first,
-    /// and a library seeding an isolated executor (`BNWeb` callbacks) edits it
+    /// same executor parks its state here first,
+    /// and a library seeding an isolated executor edits it
     /// through this pair.
     fn library_take(&mut self, library: &'static str) -> Option<Box<dyn Provider>>;
 
     /// Puts a provider (back) into the registry under `library`.
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn Provider>);
+
+    /// Registers a buffer that captures an `ASYNC` task's `PRINT` output.
+    fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+
+    /// Flushes any captured `ASYNC` or callback `PRINT` output into the executor's output stream.
+    fn flush_async_outputs(&mut self) {}
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.
+/// The host a retain or release hook may use. The policy is the program's ceiling.
+pub struct HookHost<'a> {
+    /// Where a hook's context writes.
+    pub output: &'a mut dyn Write,
+    /// The policy ceiling of the program.
+    pub policy: bn_rt::Policy,
+    /// The program imported `HOST.Console`.
+    pub console: bool,
+    /// The program imported `HOST.FileSystem`.
+    pub filesystem: bool,
+}
+
+impl std::fmt::Debug for HookHost<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("HookHost")
+            .field("console", &self.console)
+            .field("filesystem", &self.filesystem)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The two hooks of a descriptor `handle` record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HandleHook {
+    /// One more binding holds the handle.
+    Retain,
+    /// One binding fewer holds it; the last release destroys it.
+    Release,
+}
+
 pub trait Provider: Send {
+    /// Returns a stateless `NativeProvider` handle when this provider dispatches
+    /// without mutable state, avoiding `libraries.remove`/`insert`.
+    fn as_native(&self) -> Option<crate::native_provider::NativeProvider> {
+        None
+    }
+
     /// Serves `member` — the callee with its `#<module>.` prefix removed
-    /// (`MEAN`, `DataFrame.RowCount`) — for this provider's module.
+    /// (`BNAbiShapes.Scale`, `BNAbiShapes.Counter.Get`) — for this provider's module.
     ///
     /// # Errors
     ///
@@ -116,7 +163,24 @@ pub trait Provider: Send {
         span: Span,
     ) -> Result<Value, Diagnostic>;
 
-    /// `NEW <Class>()` for a class this library owns (`Json`, `DataFrame`).
+    /// Direct slice-based invocation with optional numeric member index.
+    /// Default implementation allocates `arguments.to_vec()` and delegates to [`Self::call`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the runtime diagnostic the call produces.
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call(core, member, arguments.to_vec(), span)
+    }
+
+    /// `NEW <Class>()` for a class this library owns.
     /// `None` = not a provider-owned class; the core allocates an ordinary
     /// object.
     ///
@@ -125,6 +189,25 @@ pub trait Provider: Send {
     /// Returns the runtime diagnostic the allocation produces.
     fn allocate(&mut self, _class: &str, _span: Span) -> Option<Result<Value, Diagnostic>> {
         None
+    }
+
+    /// `NEW <Class>(arguments)` for a class this library owns, with the
+    /// constructor's arguments: a compiled program passes them to the
+    /// constructor the descriptor names when it allocates, and its later
+    /// `CONSTRUCTOR` call does nothing. The default ignores them and
+    /// allocates as [`Provider::allocate`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the runtime diagnostic the construction produces.
+    fn construct(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        class: &str,
+        _arguments: &[Value],
+        span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        self.allocate(class, span)
     }
 
     /// Ends the binding of a handle this library owns (`RELEASE json`).
@@ -138,7 +221,7 @@ pub trait Provider: Send {
     }
 
     /// One more binding holds a handle this library owns (a copy of a counted
-    /// handle, `BNLog.Logger`). `None` = not this provider's value.
+    /// handle). `None` = not this provider's value.
     ///
     /// # Errors
     ///
@@ -147,8 +230,57 @@ pub trait Provider: Send {
         None
     }
 
+    /// Runs `hook` on the library handle `id`: the hook a `handle` record of
+    /// this library's binding descriptor names `symbol`. A library may count
+    /// by the symbol (the native function itself) or by the hook.
+    /// `Some(false)` = this library no longer holds `id`; `None` = this
+    /// library serves no such hook.
+    fn handle_hook(&mut self, _hook: HandleHook, _symbol: &str, _id: u64) -> Option<bool> {
+        None
+    }
+
+    /// As [`Self::handle_hook`], with the program's output and policy. A hook
+    /// that only counts ignores `host`. `Some(false)` means the library no
+    /// longer holds `id`.
+    fn handle_hook_hosted(
+        &mut self,
+        hook: HandleHook,
+        symbol: &str,
+        id: u64,
+        host: HookHost<'_>,
+    ) -> Option<bool> {
+        let _ = host;
+        self.handle_hook(hook, symbol, id)
+    }
+
     /// Releases every resource still held (program end, worker teardown).
     fn close_all(&mut self) {}
+
+    /// Executes an asynchronous task submission (`Queue.Async`). `None` falls
+    /// back to `call`.
+    fn call_async(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        _queue: &Value,
+        _task: &str,
+        _arguments: Vec<Value>,
+        _span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        None
+    }
+
+    /// Awaits a dispatch ticket (`AWAIT` / `Ticket.Wait`). `None` falls back to
+    /// `call`.
+    fn call_await(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        _ticket: &Value,
+        _timeout: &Value,
+        _ty: &bn_types::Type,
+        _span: Span,
+    ) -> Option<Result<Value, Diagnostic>> {
+        None
+    }
 
     /// The core destroyed the object at `handle`; a provider keyed by object
     /// handle drops its side state here.
@@ -166,8 +298,8 @@ pub trait Provider: Send {
 /// shared between executions.
 pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn Provider> + Send + Sync>;
 
-/// Providers registered on a `HostEnv`: one registry for `BN*` libraries,
-/// keyed by standard-module name (`"BNMath"`), and a separate one for `HOST`
+/// Providers registered on a `HostEnv`: one registry for external libraries,
+/// keyed by module name (for example `"BNAbiShapes"`), and a separate one for `HOST`
 /// capabilities, keyed by the segment after `HOST.` (`"Net"`). Absent =
 /// "provider unavailable" `Error` at call time, never a language error.
 #[derive(Clone, Default)]
@@ -189,11 +321,13 @@ impl Providers {
     }
 
     #[must_use]
-    pub fn instantiate(&self) -> HashMap<&'static str, Box<dyn Provider>> {
-        self.factories
-            .iter()
-            .map(|(name, factory)| (*name, factory()))
-            .collect()
+    pub fn instantiate(&self) -> ProviderSet {
+        ProviderSet(
+            self.factories
+                .iter()
+                .map(|(name, factory)| (*name, factory()))
+                .collect(),
+        )
     }
 
     #[must_use]
@@ -201,3 +335,45 @@ impl Providers {
         self.factories.is_empty()
     }
 }
+
+/// The providers one interpreter, session or worker holds. Dropping the set
+/// closes each provider ([`Provider::close_all`]): resources a program still
+/// holds are released at program end, worker teardown and session reset.
+#[derive(Default)]
+pub struct ProviderSet(HashMap<&'static str, Box<dyn Provider>>);
+
+impl std::fmt::Debug for ProviderSet {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
+impl std::ops::Deref for ProviderSet {
+    type Target = HashMap<&'static str, Box<dyn Provider>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ProviderSet {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ProviderSet {
+    fn drop(&mut self) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each provider closes only what it holds: the order changes nothing"
+        )]
+        for provider in self.0.values_mut() {
+            provider.close_all();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "provider_set_tests.rs"]
+mod provider_set_tests;

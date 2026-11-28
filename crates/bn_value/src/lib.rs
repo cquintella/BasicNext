@@ -131,24 +131,7 @@ pub enum Value {
     TcpStream(u64),
     TcpListener(u64),
     UdpSocket(u64),
-    LogFields(u64),
-    LogEntry(u64),
-    LogLogger(u64),
-    Json(u64),
-    CryptoBytes(u64),
-    CryptoKey(u64),
-    CryptoSecret(u64),
-    CryptoSecretKey(u64),
-    CompressBytes(u64),
-    CompressZip(u64),
-    DispatchQueue(u64),
-    DispatchTicket(u64),
-    DispatchGroup(u64),
-    DispatchBarrier(u64),
-    DispatchSemaphore(u64),
-    DispatchMutex(u64),
     File(u64),
-    DataFrame(u64),
     Handle {
         type_name: SharedString,
     },
@@ -166,6 +149,16 @@ pub enum Value {
     Date(i32),
     Time(u32),
     TimeZone(SharedString),
+    /// A counted handle of a library on the generic binding path: `provider`
+    /// is the library module (`BNAbiShapes`), `kind` the class its binding
+    /// descriptor names in a `handle` record (`Counter`), and `id` the
+    /// library's own handle. The core counts it through the descriptor's
+    /// retain and release hooks; it names no library.
+    LibraryHandle {
+        provider: SharedString,
+        kind: SharedString,
+        id: u64,
+    },
 }
 
 /// The `Operation` and `Cause` of an `Error`.

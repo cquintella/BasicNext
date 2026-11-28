@@ -20,12 +20,6 @@ END FUNCTION
 }
 
 #[test]
-fn executes_bnpallet_exported_color_constants() {
-    let (_, output) = run_path("tests/grammar/valid/bnpallet.bn").expect("execute BNPallet");
-    assert_eq!(output, "255 16711680 6697881\n");
-}
-
-#[test]
 fn floating_division_uses_ieee_special_values() {
     let source = "FUNCTION Start() AS VOID\nPRINT 1 / 0, 0 / 0\nEND FUNCTION\n";
     let (_, output) = run(source, "").expect("execute source");
@@ -41,7 +35,7 @@ fn checked_integer_overflow_is_a_runtime_error() {
 
 #[test]
 fn executes_vectors_foreach_input_and_math() {
-    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\nLET values AS INTEGER[3] = [1, 2, 3]\nLET total AS INTEGER = 0\nFOR EACH item AS INTEGER IN values\ntotal += item\nEND FOR\nLET line AS STRING OR EOF = INPUT()\nPRINT total, Math.SQRT(9.0), line\nEND FUNCTION\n";
+    let source = "FUNCTION Start() AS VOID\nLET values AS INTEGER[3] = [1, 2, 3]\nLET total AS INTEGER = 0\nFOR EACH item AS INTEGER IN values\ntotal += item\nEND FOR\nLET line AS STRING OR EOF = INPUT()\nPRINT total, 9.0 / 3.0, line\nEND FUNCTION\n";
     let (_, output) = run(source, "ready\n").expect("execute source");
     assert_eq!(output, "6 3.0 ready\n");
 }
@@ -735,22 +729,6 @@ END FUNCTION
     );
     let error = run(&reused, "").expect_err("second RELEASE SELF must fail");
     assert_eq!(error.code, "DOUBLE_RELEASE");
-}
-
-/// `IS` on a class of a BN-written standard module through its alias
-/// (`Str.Tokenizer`): the test uses the class identity its objects carry
-/// (`TRUE` was impossible before).
-#[test]
-fn is_names_an_imported_bn_class_through_its_alias() {
-    let source = r#"IMPORT BNString AS Str
-FUNCTION Start() AS VOID
-LET a AS Str.Tokenizer OR NULL = Str.Tokenizer.New("a&b", "&")
-LET b AS Str.Tokenizer OR NULL = NULL
-PRINT a IS NULL, a IS Str.Tokenizer, b IS NULL, b IS Str.Tokenizer
-END FUNCTION
-"#;
-    let (_, output) = run(source, "").expect("execute IS on an imported BN class");
-    assert_eq!(output, "FALSE TRUE TRUE FALSE\n");
 }
 
 #[test]

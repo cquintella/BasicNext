@@ -10,16 +10,6 @@ use bn_source::Span;
 use super::{Value, integer, type_mismatch};
 
 #[must_use]
-pub fn dataframe_index_error() -> Value {
-    Value::error_report(
-        1,
-        "DataFrame",
-        "DataFrame index out of bounds".to_string(),
-        bn_catalog::text("frontend", "msg.dataframe_index_cause").to_string(),
-    )
-}
-
-#[must_use]
 pub fn unsigned_indices(values: Vec<i128>) -> Option<Vec<usize>> {
     values
         .into_iter()

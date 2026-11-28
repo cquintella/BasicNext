@@ -166,7 +166,7 @@ mod tests {
         text.end_function();
         let out = attach_debug_info(&text, &info());
         assert!(
-            out.contains("define i32 @bn_Twice(i32 %p0) !dbg !3 {\nb0:\n"),
+            out.contains("define i32 @bn_Twice(i32 %p0) nounwind !dbg !3 {\nb0:\n"),
             "{out}"
         );
         assert!(out.contains("  %s0 = alloca i64, !dbg !4\n"), "{out}");

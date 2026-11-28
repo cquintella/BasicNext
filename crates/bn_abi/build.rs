@@ -1,0 +1,30 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Writes `bn_abi.h` from `src/lib.rs`.
+
+#![expect(clippy::expect_used, reason = "a build script fails the build")]
+#![expect(clippy::panic, reason = "a build script fails the build")]
+
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+include!("header_gen.rs");
+
+fn main() {
+    println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=header_gen.rs");
+    let source = fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
+    let header = generate_header(&source);
+    let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out.join("bn_abi.h"), &header).expect("write bn_abi.h");
+    let profile = out
+        .ancestors()
+        .nth(3)
+        .expect("target profile directory")
+        .to_path_buf();
+    fs::write(profile.join("bn_abi.h"), &header).expect("publish bn_abi.h");
+}

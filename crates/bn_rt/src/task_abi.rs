@@ -1,0 +1,485 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Core bounded multitasking runtime for queue-less `ASYNC` / `AWAIT` (`DEC-75`).
+//!
+//! Runs each submitted task on an isolated module copy (`bn_copy_abi::run`)
+//! with its own ARC core (`crate::arc_abi::run_in_fresh_core`) and returns an
+//! ARC-managed `Task` handle.
+
+use crate::arc_abi::{bn_rt_arc_register_library, bn_rt_arc_resolve_library};
+use crate::string::{bn_rt_str_release, bn_rt_str_retain};
+use bn_abi::callback::{
+    BnCallbackDropFn, BnCallbackError, BnCallbackFn, BnCallbackValue, BnCallbackValueKind,
+};
+use bn_abi::{bn_ctx, report_failure};
+use std::collections::VecDeque;
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
+
+const CORE_TASK_WORKERS: usize = 8;
+const CORE_TASK_MAX_PENDING: usize = 256;
+const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
+const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
+const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
+
+const STATUS_OK: i32 = 0;
+const STATUS_INVALID_ARGUMENT: i32 = 1;
+const STATUS_TIMEOUT: i32 = 2;
+const STATUS_SATURATED: i32 = 4;
+const STATUS_TASK_FAILED: i32 = 6;
+const STATUS_INVALID_HANDLE: i32 = 7;
+
+#[derive(Clone, Copy, Debug)]
+struct SendValue(BnCallbackValue);
+
+#[allow(
+    unsafe_code,
+    reason = "BnCallbackValue carries scalar bits or atomic-refcounted BN string pointers across worker and caller threads"
+)]
+// SAFETY: `BnCallbackValue` holds scalar values, handles, or retained BN string pointers
+// whose refcounts are atomic in `bn_rt::string`.
+unsafe impl Send for SendValue {}
+
+#[derive(Clone, Copy, Debug)]
+struct SendError(BnCallbackError);
+
+#[allow(
+    unsafe_code,
+    reason = "BnCallbackError.message is null, a process-lifetime ErrorRecord pointer, or an atomic-refcounted BN string buffer"
+)]
+// SAFETY: `BnCallbackError.message` is either null, a process-lifetime `ErrorRecord` pointer
+// (`bn_rt::error_abi`), or an immutable atomic-refcounted BN string buffer.
+unsafe impl Send for SendError {}
+
+struct ContextGuard {
+    context: *mut c_void,
+    drop_fn: BnCallbackDropFn,
+}
+
+#[allow(
+    unsafe_code,
+    reason = "exclusive ownership of callback context and its drop hook transfers to the worker thread"
+)]
+// SAFETY: ownership of `context` and its `drop_fn` transfers to the worker thread.
+unsafe impl Send for ContextGuard {}
+
+impl Drop for ContextGuard {
+    fn drop(&mut self) {
+        if let Some(drop_fn) = self.drop_fn {
+            drop_fn(self.context);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct TaskOutcome {
+    done: bool,
+    result: SendValue,
+    error: SendError,
+}
+
+impl Drop for TaskOutcome {
+    #[allow(
+        unsafe_code,
+        reason = "releases owned BN string result and non-ErrorRecord error message when CoreTask is destroyed"
+    )]
+    fn drop(&mut self) {
+        if self.result.0.kind == BnCallbackValueKind::String {
+            // SAFETY: when kind is String, `payload.bytes.data` is the task's owned BN string pointer.
+            let ptr = unsafe { self.result.0.payload.bytes.data.cast::<c_char>().cast_mut() };
+            if !ptr.is_null() {
+                bn_rt_str_release(ptr);
+            }
+        }
+        let msg = self.error.0.message;
+        if !msg.is_null() {
+            bn_rt_str_release(msg);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct CoreTask {
+    state: Arc<(Mutex<TaskOutcome>, Condvar)>,
+}
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+struct CoreTaskPool {
+    queue: Arc<(Mutex<VecDeque<Job>>, Condvar)>,
+}
+
+impl CoreTaskPool {
+    fn new() -> Self {
+        let queue = Arc::new((Mutex::new(VecDeque::<Job>::new()), Condvar::new()));
+        for index in 0..CORE_TASK_WORKERS {
+            let worker_queue = Arc::clone(&queue);
+            let _ = std::thread::Builder::new()
+                .name(format!("bn-core-task-{index}"))
+                .spawn(move || {
+                    for _ in 0..usize::MAX {
+                        let job = {
+                            let (lock, condvar) = &*worker_queue;
+                            let mut guard = lock
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            while guard.is_empty() {
+                                guard = condvar
+                                    .wait(guard)
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            }
+                            guard.pop_front()
+                        };
+                        if let Some(job) = job {
+                            job();
+                        }
+                    }
+                });
+        }
+        Self { queue }
+    }
+
+    fn try_submit(&self, job: Job) -> Result<(), i32> {
+        let (lock, condvar) = &*self.queue;
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= CORE_TASK_MAX_PENDING {
+            return Err(STATUS_SATURATED);
+        }
+        guard.push_back(job);
+        condvar.notify_one();
+        Ok(())
+    }
+}
+
+fn core_pool() -> &'static CoreTaskPool {
+    static POOL: OnceLock<CoreTaskPool> = OnceLock::new();
+    POOL.get_or_init(CoreTaskPool::new)
+}
+
+#[allow(
+    unsafe_code,
+    reason = "ARC destructor reclaiming a heap-allocated CoreTask payload"
+)]
+extern "C" fn bn_rt_core_task_destroy(payload: *mut c_void) {
+    if payload.is_null() {
+        return;
+    }
+    // SAFETY: `payload` was allocated via `Box::into_raw(Box::new(CoreTask { ... }))`.
+    drop(unsafe { Box::from_raw(payload.cast::<CoreTask>()) });
+}
+
+struct ArgsGuard(Vec<SendValue>);
+
+impl Drop for ArgsGuard {
+    fn drop(&mut self) {
+        release_string_args(&self.0);
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "retains BN string arguments stored in BnCallbackValue union payloads"
+)]
+fn retain_string_args(args: &[SendValue]) {
+    for arg in args {
+        if arg.0.kind == BnCallbackValueKind::String {
+            // SAFETY: compiled callers pass a valid BN string pointer in `payload.bytes.data`.
+            let ptr = unsafe { arg.0.payload.bytes.data.cast::<c_char>().cast_mut() };
+            if !ptr.is_null() {
+                bn_rt_str_retain(ptr);
+            }
+        }
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "releases BN string arguments retained by retain_string_args"
+)]
+fn release_string_args(args: &[SendValue]) {
+    for arg in args {
+        if arg.0.kind == BnCallbackValueKind::String {
+            // SAFETY: retained by `retain_string_args` during submission.
+            let ptr = unsafe { arg.0.payload.bytes.data.cast::<c_char>().cast_mut() };
+            if !ptr.is_null() {
+                bn_rt_str_release(ptr);
+            }
+        }
+    }
+}
+
+fn record_error(ctx: *const bn_ctx, code: i32, operation: &str, message: &str) -> i32 {
+    let _ = report_failure(ctx, code, operation, message, "");
+    code
+}
+
+#[allow(
+    unsafe_code,
+    reason = "registers a CoreTask payload in the active bn_ctx host ARC table or thread-local ARC core"
+)]
+fn register_task_handle(ctx: *const bn_ctx, boxed: *mut c_void) -> u64 {
+    if !ctx.is_null() {
+        // SAFETY: `ctx` is non-null and provided by the caller (`LibraryCall` or `bn_abi_program_context`).
+        let ctx_ref = unsafe { &*ctx };
+        let (host, host_context) = (ctx_ref.host, ctx_ref.host_context);
+        if !host.is_null() {
+            // SAFETY: `host` is valid for the duration of the call.
+            let arc_register = unsafe { (*host).arc_register };
+            return arc_register(
+                host_context,
+                CORE_TASK_ARC_CLASS.as_ptr(),
+                boxed,
+                Some(bn_rt_core_task_destroy),
+            );
+        }
+    }
+    bn_rt_arc_register_library(
+        CORE_TASK_ARC_CLASS.as_ptr(),
+        boxed,
+        Some(bn_rt_core_task_destroy),
+    )
+}
+
+#[allow(
+    unsafe_code,
+    reason = "resolves a CoreTask handle through the active bn_ctx host ARC table or thread-local ARC core"
+)]
+fn resolve_task_handle(ctx: *const bn_ctx, task_handle: u64) -> *mut c_void {
+    if !ctx.is_null() {
+        // SAFETY: `ctx` is non-null and provided by the caller.
+        let ctx_ref = unsafe { &*ctx };
+        let (host, host_context) = (ctx_ref.host, ctx_ref.host_context);
+        if !host.is_null() {
+            // SAFETY: `host` is valid for the duration of the call.
+            let arc_resolve = unsafe { (*host).arc_resolve };
+            return arc_resolve(host_context, task_handle, CORE_TASK_ARC_CLASS.as_ptr());
+        }
+    }
+    bn_rt_arc_resolve_library(task_handle, CORE_TASK_ARC_CLASS.as_ptr())
+}
+
+/// Submits a core `ASYNC Fn(args)` task to the bounded core worker pool and
+/// writes the new ARC-managed `Task` handle to `out_task`.
+#[allow(
+    unsafe_code,
+    reason = "bn_rt C ABI export for core ASYNC task submission"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_core_async_submit(
+    ctx: *const bn_ctx,
+    task: Option<BnCallbackFn>,
+    context: *mut c_void,
+    drop_context: BnCallbackDropFn,
+    arguments: *const BnCallbackValue,
+    argument_count: u32,
+    out_task: *mut u64,
+) -> i32 {
+    const OPERATION: &str = "ASYNC";
+    let guard = ContextGuard {
+        context,
+        drop_fn: drop_context,
+    };
+    if out_task.is_null()
+        || task.is_none()
+        || argument_count > CORE_TASK_MAX_ARGUMENTS
+        || (argument_count > 0 && arguments.is_null())
+    {
+        return record_error(
+            ctx,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_invalid_args"),
+        );
+    }
+    let Some(task_fn) = task else {
+        return record_error(
+            ctx,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_missing_entry"),
+        );
+    };
+    let args: Vec<SendValue> = if argument_count == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: `arguments` is non-null and holds `argument_count` items for the duration of this call.
+        unsafe { std::slice::from_raw_parts(arguments, argument_count as usize) }
+            .iter()
+            .copied()
+            .map(SendValue)
+            .collect()
+    };
+    retain_string_args(&args);
+    let args_guard = ArgsGuard(args);
+
+    let state = Arc::new((
+        Mutex::new(TaskOutcome {
+            done: false,
+            result: SendValue(BnCallbackValue::null()),
+            error: SendError(BnCallbackError::empty()),
+        }),
+        Condvar::new(),
+    ));
+    let task_state = Arc::clone(&state);
+
+    let submit_res = core_pool().try_submit(Box::new(move || {
+        let context_guard = guard;
+        let args_guard = args_guard;
+        let mut result = BnCallbackValue::null();
+        let mut error = BnCallbackError::empty();
+        let status = bn_copy_abi::run(|| {
+            crate::arc_abi::run_in_fresh_core(|| {
+                task_fn(
+                    context_guard.context,
+                    args_guard.0.as_ptr().cast::<BnCallbackValue>(),
+                    u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
+                    &raw mut result,
+                    &raw mut error,
+                )
+            })
+        });
+        drop(args_guard);
+        if status != 0 && error.code == 0 {
+            error.code = status;
+        }
+        let (lock, condvar) = &*task_state;
+        let mut outcome = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        outcome.result = SendValue(result);
+        outcome.error = SendError(error);
+        outcome.done = true;
+        condvar.notify_all();
+    }));
+
+    if let Err(code) = submit_res {
+        return record_error(
+            ctx,
+            code,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_saturated"),
+        );
+    }
+
+    let boxed = Box::into_raw(Box::new(CoreTask { state })).cast::<c_void>();
+    let handle = register_task_handle(ctx, boxed);
+    if handle == 0 {
+        // SAFETY: registration failed, reclaim `boxed`.
+        drop(unsafe { Box::from_raw(boxed.cast::<CoreTask>()) });
+        return record_error(
+            ctx,
+            STATUS_TASK_FAILED,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_register_failed"),
+        );
+    }
+    // SAFETY: `out_task` was checked non-null.
+    unsafe { *out_task = handle };
+    STATUS_OK
+}
+
+/// Awaits a core `Task` handle up to `timeout_ms` (`1..=60000`) and writes the
+/// scalar `BnCallbackValue` result or `BnCallbackError`.
+#[allow(
+    unsafe_code,
+    reason = "bn_rt C ABI export for core AWAIT task synchronization"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_core_async_await(
+    ctx: *const bn_ctx,
+    task_handle: u64,
+    timeout_ms: i64,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> i32 {
+    const OPERATION: &str = "AWAIT";
+    if !(CORE_TASK_TIMEOUT_MIN_MS..=CORE_TASK_TIMEOUT_MAX_MS).contains(&timeout_ms) {
+        return record_error(
+            ctx,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.await_timeout_range"),
+        );
+    }
+    let payload = resolve_task_handle(ctx, task_handle);
+    if payload.is_null() {
+        return record_error(
+            ctx,
+            STATUS_INVALID_HANDLE,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_invalid_handle"),
+        );
+    }
+    // SAFETY: `payload` is a live `CoreTask` owned by the ARC table for `task_handle`.
+    let core_task = unsafe { &*payload.cast::<CoreTask>() };
+    let state = Arc::clone(&core_task.state);
+    let (lock, condvar) = &*state;
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.cast_unsigned());
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while !guard.done {
+        let now = Instant::now();
+        if now >= deadline {
+            return record_error(
+                ctx,
+                STATUS_TIMEOUT,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.await_timed_out"),
+            );
+        }
+        let (next_guard, wait_res) = condvar
+            .wait_timeout(guard, deadline.saturating_duration_since(now))
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard = next_guard;
+        if wait_res.timed_out() && !guard.done {
+            return record_error(
+                ctx,
+                STATUS_TIMEOUT,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.await_timed_out"),
+            );
+        }
+    }
+    let result = guard.result.0;
+    let error = guard.error.0;
+    drop(guard);
+
+    if result.kind == BnCallbackValueKind::String {
+        // Retain so repeated AWAIT calls can each take/release the BN string safely.
+        // SAFETY: `payload.bytes.data` is a valid BN string pointer produced by the task.
+        let ptr = unsafe { result.payload.bytes.data.cast::<c_char>().cast_mut() };
+        if !ptr.is_null() {
+            bn_rt_str_retain(ptr);
+        }
+    }
+
+    if !out_result.is_null() {
+        // SAFETY: `out_result` is non-null and writable.
+        unsafe { *out_result = result };
+    }
+    if !out_error.is_null() {
+        // SAFETY: `out_error` is non-null and writable.
+        unsafe { *out_error = error };
+    }
+    if error.code != 0 {
+        let (record_code, message) =
+            crate::error_abi::code_and_message(error.message, i64::from(error.code));
+        let msg = if message.is_empty() {
+            bn_catalog::text("frontend", "msg.core_task_failed").to_string()
+        } else {
+            message
+        };
+        let code = i32::try_from(record_code).unwrap_or(STATUS_TASK_FAILED);
+        return record_error(ctx, code, OPERATION, &msg);
+    }
+    STATUS_OK
+}

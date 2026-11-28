@@ -1,8 +1,11 @@
-// Local TCP/UDP client-server validation example for HOST.Net and BNLog.
+// Local TCP/UDP client-server validation example for HOST.Net and HOST.FileSystem.
 IMPORT HOST.Net AS Net
-IMPORT BNLog AS Log
 IMPORT HOST.FileSystem AS FS
-IMPORT BNMath AS M
+
+STRUCT LogRecord
+    service AS STRING
+    detail AS STRING
+END STRUCT
 
 FUNCTION Usage() AS VOID
     PRINT "Usage: bni run examples/socket.bn -- --tcp|--udp --server|--client [--ipv6] [--port n] [--log filename]"
@@ -21,26 +24,45 @@ END FUNCTION
 
 // The port number in `text` (1 to 65535), or -1.
 FUNCTION PortNumber(text AS STRING) AS INTEGER
-    LET value AS FLOAT = M.VAL(text)
-    IF value < 1.0 OR value > 65535.0 THEN
+    LET n AS INTEGER = LEN(text)
+    IF n = 0 THEN
         RETURN -1
     END IF
-    RETURN value AS INTEGER
+    LET total AS INTEGER = 0
+    LET i AS INTEGER = 0
+    WHILE i < n
+        LET ch AS INTEGER OR Error = ASC(text[i])
+        IF ch IS Error THEN
+            RETURN -1
+        END IF
+        IF ch < 48 OR ch > 57 THEN
+            RETURN -1
+        END IF
+        total = total * 10 + (ch - 48)
+        IF total > 65535 THEN
+            RETURN -1
+        END IF
+        i = i + 1
+    END WHILE
+    IF total < 1 THEN
+        RETURN -1
+    END IF
+    RETURN total
 END FUNCTION
 
 FUNCTION LogConnection(path AS STRING, protocol AS STRING, peer AS Net.Endpoint) AS INTEGER
-    LET logger AS Log.Logger OR Error = Log.Logger.New("socket", "JSON", path)
-    IF logger IS Error THEN
-        RETURN 1
-    END IF
-    // The protocol names the service; the peer address is the detail.
-    LET event AS Log.Event
+    LET event AS LogRecord
     event.service = protocol
     event.detail = peer.Address().ToString()
-    LET recorded AS VOID OR Error = logger.Info("connection accepted", event)
-    LET flushed AS VOID OR Error = logger.Flush(1000)
-    LET closed AS VOID OR Error = logger.Close(1000)
-    IF recorded IS Error OR flushed IS Error OR closed IS Error THEN
+    LET out AS FS.File OR Error = FS.Open(path, FS.APPEND)
+    IF out IS Error THEN
+        RETURN 1
+    END IF
+    LET line AS STRING = "{\"message\":\"connection accepted\",\"service\":\"" + event.service + "\",\"detail\":\"" + event.detail + "\"}"
+    LET written AS VOID OR Error = out.Write(line)
+    LET closed AS VOID OR Error = out.Close()
+    RELEASE out
+    IF written IS Error OR closed IS Error THEN
         RETURN 1
     END IF
     RETURN 0

@@ -34,8 +34,11 @@ pub(crate) const STOP_CODE_GLOBAL: &str = ".bn_stop_code";
 /// The definitions of the two `STOP` globals.
 pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
     use crate::ir::{Linkage, LlvmGlobal};
-    let private =
-        |name: &str, ty, init| LlvmGlobal::variable(name, ty, init).with_linkage(Linkage::Private);
+    let private = |name: &str, ty, init| {
+        LlvmGlobal::variable(name, ty, init)
+            .with_linkage(Linkage::Private)
+            .thread_local()
+    };
     text.global(private(
         STOPPING_GLOBAL,
         LlvmType::I1,
@@ -80,7 +83,7 @@ pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
 pub(crate) const RETAIN: &str = "bn_arc_retain";
 pub(crate) const RELEASE: &str = "bn_arc_release";
 pub(crate) const WEAK_ID: &str = "bn_arc_weak_id";
-pub(crate) const WEAK_READ: &str = "bn_arc_weak_read";
+pub(crate) use crate::weak_ref::WEAK_READ;
 const DESTROY: &str = "bn_arc_destroy";
 
 fn reg(name: &str) -> LlvmOperand {

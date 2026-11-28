@@ -31,15 +31,6 @@ impl LlvmInst {
     }
 
     #[must_use]
-    pub(crate) fn alloca_counted(ty: LlvmType, count_ty: LlvmType, count: LlvmOperand) -> Self {
-        Self::Alloca {
-            ty,
-            align: None,
-            count: Some((count_ty, count)),
-        }
-    }
-
-    #[must_use]
     pub const fn load(ty: LlvmType, ptr: LlvmOperand) -> Self {
         Self::Load {
             ty,

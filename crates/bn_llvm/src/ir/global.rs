@@ -91,7 +91,7 @@ impl LlvmGlobal {
     /// Panics when the byte length does not fit in `i64`. A source string
     /// that large is not a program this compiler accepts.
     #[must_use]
-    pub(crate) fn bn_string(name: impl Into<String>, text: &str, unnamed_addr: bool) -> Self {
+    pub(crate) fn string_literal(name: impl Into<String>, text: &str, unnamed_addr: bool) -> Self {
         let mut payload: Vec<u8> = text.bytes().collect();
         payload.push(0);
         let len = i64::try_from(payload.len() - 1).unwrap_or_else(|_| {
@@ -186,7 +186,7 @@ mod tests {
         );
         let flag = LlvmGlobal::variable("bn_init_Box", LlvmType::I1, LlvmOperand::bool(false));
         assert_eq!(flag.to_string(), "@bn_init_Box = global i1 false");
-        let eof = LlvmGlobal::bn_string(".bn_eof", "EOF", false);
+        let eof = LlvmGlobal::string_literal(".bn_eof", "EOF", false);
         assert_eq!(
             eof.to_string(),
             "@.bn_eof = private constant { i64, i64, [4 x i8] } { i64 -1, i64 3, [4 x i8] c\"EOF\\00\" }, align 8"

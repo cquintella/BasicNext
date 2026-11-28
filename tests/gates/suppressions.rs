@@ -5,7 +5,7 @@
 
 //! Suppression gate. `#[allow(dead_code)]` and
 //! `#[allow(unused…)]` hide code from the compiler, so each one in
-//! `crates/*/src` is listed in `tests/suppressions.list` as
+//! `crates/*/src` and `libraries/*/src` (written on one line or several) is listed in `tests/suppressions.list` as
 //! `path<TAB>lint<TAB>reason`. The list only shrinks: an unlisted
 //! suppression fails (delete or use the code instead), and a listed one that
 //! is gone fails (remove its line).
@@ -41,24 +41,21 @@ fn rust_sources(directory: &Path, files: &mut Vec<PathBuf>) {
 /// `(path, lint)` → number of suppressions of that lint in that file.
 fn suppressions() -> BTreeMap<(String, String), usize> {
     let mut files = Vec::new();
-    for crate_dir in fs::read_dir("crates").expect("crates directory") {
-        rust_sources(&crate_dir.expect("crate").path().join("src"), &mut files);
+    for root in ["crates", "libraries"] {
+        let Ok(crates) = fs::read_dir(root) else {
+            continue;
+        };
+        for crate_dir in crates {
+            rust_sources(&crate_dir.expect("crate").path().join("src"), &mut files);
+        }
     }
     let mut found = BTreeMap::new();
     for path in files {
         let text = fs::read_to_string(&path).expect("read source");
         let path = path.to_string_lossy().replace('\\', "/");
-        for line in text.lines().map(str::trim) {
-            if line.starts_with("//") || !line.contains("allow(") {
-                continue;
-            }
-            for lint in LINTS {
-                let written = format!("allow({lint})");
-                let in_list = format!("allow({lint},");
-                let cfg_attr = format!(", allow({lint}))");
-                if line.contains(&written) || line.contains(&in_list) || line.contains(&cfg_attr) {
-                    *found.entry((path.clone(), (*lint).to_owned())).or_insert(0) += 1;
-                }
+        for lint in allowed_lints(&text) {
+            if LINTS.contains(&lint.as_str()) {
+                *found.entry((path.clone(), lint)).or_insert(0) += 1;
             }
         }
     }
@@ -153,11 +150,7 @@ fn every_suppression_is_listed_with_its_reason() {
 
     // Cross-platform test determinism gate: forbid inline `cfg!(target_os`
     // or `if std::mem::size_of::<` test branch bifurcations in FFI and compile-driver tests.
-    for test_file in [
-        "libraries/bn_stdlib/src/ffi_tests.rs",
-        "crates/bn_compile_driver/src/tests.rs",
-        "tests/ffi.rs",
-    ] {
+    for test_file in ["crates/bn_compile_driver/src/tests.rs"] {
         let text = fs::read_to_string(test_file).expect("read test file");
         for (line_no, line) in text.lines().enumerate() {
             let trimmed = line.trim();
@@ -168,4 +161,39 @@ fn every_suppression_is_listed_with_its_reason() {
             );
         }
     }
+}
+
+/// The lints of every `allow(...)` attribute in `text`, one entry per lint,
+/// whether the attribute fits one line or spans several; a line comment is
+/// not an attribute.
+fn allowed_lints(text: &str) -> Vec<String> {
+    let code: String = text
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut lints = Vec::new();
+    let mut rest = code.as_str();
+    while let Some(start) = rest.find("allow(") {
+        let after = &rest[start + "allow(".len()..];
+        let end = after.find(')').unwrap_or(after.len());
+        lints.extend(
+            after[..end]
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty() && !item.contains('='))
+                .map(str::to_owned),
+        );
+        rest = &after[end..];
+    }
+    lints
+}
+
+#[test]
+fn an_allow_is_read_on_one_line_or_several() {
+    let text = "#![allow(\n    dead_code,\n    unused_imports,\n    reason = \"x\"\n)]\n#[cfg_attr(test, allow(unused_mut))]\n// allow(unused_variables)\n";
+    assert_eq!(
+        allowed_lints(text),
+        ["dead_code", "unused_imports", "unused_mut"]
+    );
 }

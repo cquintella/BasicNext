@@ -55,7 +55,7 @@ mod tests {
     use crate::{BasicBlock, BlockId, Function, FunctionKind, Module, Terminator};
     use bn_source::{Position, Revision, SourceId, Span};
     use bn_types::Type;
-    use std::collections::{BTreeMap, BTreeSet, HashSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
     fn test_span() -> Span {
         let position = Position {
@@ -79,16 +79,8 @@ mod tests {
             field_layouts: BTreeMap::new(),
             class_model: bn_types::class_model::ClassModel::default(),
             interfaces: BTreeSet::new(),
-            bndata_providers: HashSet::new(),
-            bnmath_providers: HashSet::new(),
-            bnlog_providers: HashSet::new(),
-            bnjson_providers: HashSet::new(),
-            bnweb_providers: HashSet::new(),
-            bndispatch_providers: HashSet::new(),
-            bncrypto_providers: HashSet::new(),
-            bncompress_providers: HashSet::new(),
-            bnsqlite_providers: HashSet::new(),
-            bnffi_providers: HashSet::new(),
+            library_modules: HashMap::new(),
+            library_bindings: HashMap::new(),
             filesystem_import: None,
             clock_import: None,
             random_import: None,
@@ -96,11 +88,6 @@ mod tests {
             network_import: None,
             exec_import: None,
             env_import: None,
-            bnlog_import: None,
-            bnweb_import: None,
-            bncompress_import: None,
-            bnsqlite_import: None,
-            bnffi_import: None,
         }
     }
 

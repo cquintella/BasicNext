@@ -131,7 +131,7 @@ fn increment_expressions_parse_prefix_and_postfix_before_binary_operators() {
         operator,
         left,
         right,
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected `(++a) * (b--)`");
     };
@@ -169,7 +169,7 @@ fn power_is_right_associative() {
     let expression = parse_expression(&tokens).expect("parse expression");
     let ExpressionKind::Binary {
         operator, right, ..
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected binary expression");
     };
@@ -189,7 +189,7 @@ fn binary_ast_preserves_the_exact_operator() {
         operator,
         left,
         right,
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected inequality expression");
     };

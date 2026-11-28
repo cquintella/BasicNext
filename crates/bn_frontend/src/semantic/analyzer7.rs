@@ -3,232 +3,6 @@ use super::*;
 use crate::diagnostic::DiagId;
 
 impl Analyzer {
-    #[allow(clippy::too_many_lines)]
-    pub(crate) fn math_call(
-        &mut self,
-        name: &str,
-        arguments: &[Expression],
-        locals: &HashMap<String, Symbol>,
-        span: Span,
-    ) -> Result<Type, Diagnostic> {
-        let expected_count = match name {
-            "MIN" | "MAX" | "ROUND" | "POW" | "ATAN2" | "HYPOT" | "TOTIMESTAMP" | "Gcd" | "Lcm"
-            | "Quantile" | "Covariance" | "Correlation" | "Dot" | "StudentT" | "StudentTPvalue"
-            | "StudentTQuantile" => 2,
-            "FMA" => 3,
-            _ => 1,
-        };
-        if matches!(name, "MIN" | "MAX") && arguments.len() == 1 {
-            let ty = self.expression(&arguments[0], locals)?;
-            if matches!(ty, Type::Vector { ref element, .. } if is_numeric(element))
-                || matches!(ty, Type::Pointer { ref element, .. } if is_numeric(element))
-            {
-                return Ok(match ty {
-                    Type::Vector { element, .. } | Type::Pointer { element, .. } => *element,
-                    _ => unreachable!(),
-                });
-            }
-            return Err(type_mismatch(
-                bn_catalog::text("frontend", "msg.numeric_vector"),
-                display(&ty),
-                format!("BNMath.{name}"),
-                span,
-            ));
-        }
-        if !(matches!(name, "MIN" | "MAX") && arguments.len() == 1)
-            && arguments.len() != expected_count
-        {
-            return Err(type_mismatch(
-                format!("{expected_count} argument(s)"),
-                format!("{} argument(s)", arguments.len()),
-                format!("BNMath.{name}"),
-                span,
-            ));
-        }
-        let types = arguments
-            .iter()
-            .map(|argument| self.expression(argument, locals))
-            .collect::<Result<Vec<_>, _>>()?;
-        if name == "VAL" {
-            if types[0] != Type::String {
-                return Err(type_mismatch(
-                    "STRING",
-                    display(&types[0]),
-                    "BNMath.VAL",
-                    span,
-                ));
-            }
-            return Ok(Type::Float(FloatType::Float64));
-        }
-        if matches!(
-            name,
-            "MEAN"
-                | "MEDIAN"
-                | "QUARTILE1"
-                | "QUARTILE3"
-                | "MODE"
-                | "STDEV"
-                | "VARIANCE"
-                | "RANGE"
-                | "PVariance"
-                | "PStdev"
-                | "Skewness"
-                | "Kurtosis"
-                | "PSkewness"
-                | "PKurtosis"
-        ) {
-            let valid = is_numeric_vector_or_region(&types[0]);
-            if !valid {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.numeric_vector"),
-                    display(&types[0]),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(if name == "MODE" {
-                Type::Alternative(vec![Type::Float(FloatType::Float64), Type::NotAvailable])
-            } else {
-                Type::Float(FloatType::Float64)
-            });
-        }
-        if matches!(name, "TOHOUR" | "TOWEEKDAY") {
-            if !matches!(types[0], Type::Integer(IntegerType::Int64)) {
-                return Err(type_mismatch(
-                    "TIMESTAMP",
-                    display(&types[0]),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Integer(IntegerType::Int32));
-        }
-        if matches!(name, "TODATE" | "TOTIME") {
-            if !matches!(types[0], Type::Integer(IntegerType::Int64)) {
-                return Err(type_mismatch(
-                    "TIMESTAMP",
-                    display(&types[0]),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Named(
-                if name == "TODATE" { "DATE" } else { "TIME" }.into(),
-            ));
-        }
-        if name == "TOTIMESTAMP" {
-            if types != [Type::Named("DATE".into()), Type::Named("TIME".into())] {
-                return Err(type_mismatch(
-                    "DATE, TIME",
-                    types.iter().map(display).collect::<Vec<_>>().join(", "),
-                    "BNMath.TOTIMESTAMP",
-                    span,
-                ));
-            }
-            return Ok(Type::Integer(IntegerType::Int64));
-        }
-        if name == "ROUND" {
-            if !is_float(&types[0]) || !is_integer(&types[1]) {
-                return Err(type_mismatch(
-                    "FLOAT, INTEGER",
-                    format!("{}, {}", display(&types[0]), display(&types[1])),
-                    "BNMath.ROUND",
-                    span,
-                ));
-            }
-            return Ok(default_literal_type(types[0].clone()));
-        }
-        if matches!(name, "Sum" | "Product") {
-            if !is_numeric_vector_or_region(&types[0]) {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.numeric_vector"),
-                    display(&types[0]),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Float(FloatType::Float64));
-        }
-        if matches!(name, "Covariance" | "Correlation" | "Dot") {
-            if !types.iter().all(is_numeric_vector_or_region) {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.two_numeric_vectors"),
-                    types.iter().map(display).collect::<Vec<_>>().join(", "),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Float(FloatType::Float64));
-        }
-        if name == "Quantile" {
-            if !is_numeric_vector_or_region(&types[0]) || !is_numeric(&types[1]) {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.numeric_vector_and_numeric_probability"),
-                    types.iter().map(display).collect::<Vec<_>>().join(", "),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Float(FloatType::Float64));
-        }
-        if matches!(name, "StudentT" | "StudentTPvalue" | "StudentTQuantile") {
-            if !types.iter().all(is_numeric) {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.numeric_arguments"),
-                    types.iter().map(display).collect::<Vec<_>>().join(", "),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Float(FloatType::Float64));
-        }
-        if matches!(name, "Gcd" | "Lcm") {
-            if !types.iter().all(holds_in_int64) {
-                return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.integer_arguments_that_fit_int64"),
-                    types.iter().map(display).collect::<Vec<_>>().join(", "),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(Type::Integer(IntegerType::Int64));
-        }
-        if matches!(name, "ABS" | "MIN" | "MAX" | "SIGN") {
-            let mut result = types[0].clone();
-            for ty in &types[1..] {
-                result = numeric_result(&result, ty).ok_or_else(|| {
-                    type_mismatch(
-                        "compatible numeric arguments",
-                        format!("{}, {}", display(&result), display(ty)),
-                        format!("BNMath.{name}"),
-                        span,
-                    )
-                })?;
-            }
-            if !is_numeric(&result) {
-                return Err(type_mismatch(
-                    "numeric arguments",
-                    display(&result),
-                    format!("BNMath.{name}"),
-                    span,
-                ));
-            }
-            return Ok(default_literal_type(result));
-        }
-        if types.iter().any(|ty| !is_float(ty)) {
-            return Err(type_mismatch(
-                "floating-point arguments",
-                types.iter().map(display).collect::<Vec<_>>().join(", "),
-                format!("BNMath.{name}"),
-                span,
-            ));
-        }
-        let result = types
-            .into_iter()
-            .reduce(|left, right| numeric_result(&left, &right).expect("floats are compatible"))
-            .expect("BNMath functions have arguments");
-        Ok(default_literal_type(result))
-    }
     pub(crate) fn declare_global(
         &mut self,
         name: &str,
@@ -342,7 +116,24 @@ impl Analyzer {
             ) => {
                 (expected_dimensions == actual_dimensions
                     || open_first_dimension(expected_dimensions, actual_dimensions))
-                    && self.compatible(expected, actual)
+                    && (self.compatible(expected, actual)
+                        || (open_first_dimension(expected_dimensions, actual_dimensions)
+                            && is_float(expected)
+                            && is_numeric(actual)))
+            }
+            (
+                Type::Vector {
+                    element: expected,
+                    dimensions: expected_dimensions,
+                },
+                Type::Pointer {
+                    element: actual, ..
+                },
+            ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+                && (self.compatible(expected, actual)
+                    || (is_float(expected) && is_numeric(actual))) =>
+            {
+                true
             }
             _ => false,
         }
@@ -414,8 +205,10 @@ impl Analyzer {
             if name == "VOID" {
                 continue;
             }
-            if matches!(name.as_str(), "DATE" | "TIME" | "TIMEZONE" | "Error")
-                || self.declaration_kinds.contains_key(&name)
+            if matches!(
+                name.as_str(),
+                "DATE" | "TIME" | "TIMEZONE" | "Error" | "Task"
+            ) || self.declaration_kinds.contains_key(&name)
             {
                 continue;
             }
@@ -567,7 +360,7 @@ fn reject_bracket_open(parts: &[String], allow_open: bool, span: Span) -> Result
                 if empty && !allow_open {
                     return Err(error(
                         DiagId::INVALID_VECTOR_TYPE,
-                        "variable-length vectors are reserved for the BNData library",
+                        "variable-length vectors are only allowed in library declarations",
                         span,
                     ));
                 }
@@ -611,20 +404,4 @@ fn split_top<'a>(tokens: &'a [String], separator: &str) -> Vec<&'a [String]> {
     }
     parts.push(&tokens[start..]);
     parts
-}
-
-/// Whether every value of `ty` is an `INT64` value: the argument rule of
-/// `BNMath.Gcd` and `BNMath.Lcm` (math.md, "Integer divisors").
-fn holds_in_int64(ty: &Type) -> bool {
-    match ty {
-        Type::Integer(kind) => *kind != IntegerType::UInt64,
-        Type::IntegerLiteral(text) => integer_literal_fits(text, IntegerType::Int64),
-        _ => false,
-    }
-}
-
-/// A one-argument descriptive statistic's operand: a numeric vector or a
-/// numeric region (math.md, "Descriptive statistics").
-fn is_numeric_vector_or_region(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { element, .. } | Type::Pointer { element, .. } if is_numeric(element))
 }

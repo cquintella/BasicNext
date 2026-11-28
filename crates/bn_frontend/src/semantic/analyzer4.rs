@@ -177,7 +177,12 @@ impl Analyzer {
                         expression.span,
                     ));
                 }
-                self.record_expression(expression.span, &symbol.declared_ty, Some(symbol.id));
+                self.record_expression(
+                    expression.id,
+                    expression.span,
+                    &symbol.declared_ty,
+                    Some(symbol.id),
+                );
                 Ok(symbol.declared_ty)
             }
             ExpressionKind::Member { object, name } => {
@@ -309,7 +314,7 @@ impl Analyzer {
         if matches!(&expression.kind, ExpressionKind::Vector { values } if values.is_empty())
             && matches!(expected, Type::Vector { .. })
         {
-            self.record_expression(expression.span, expected, None);
+            self.record_expression(expression.id, expression.span, expected, None);
             return Ok(expected.clone());
         }
         if let (
@@ -383,7 +388,7 @@ impl Analyzer {
                 }
             }
         }
-        self.record_expression(expression.span, &ty, None);
+        self.record_expression(expression.id, expression.span, &ty, None);
         Ok(ty)
     }
 
@@ -424,7 +429,7 @@ impl Analyzer {
                 ));
             }
         }
-        self.record_expression(expression.span, expected, None);
+        self.record_expression(expression.id, expression.span, expected, None);
         Ok(expected.clone())
     }
 }

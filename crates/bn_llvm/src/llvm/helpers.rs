@@ -13,9 +13,6 @@
 use super::*;
 use crate::ir::InstSink as _;
 use crate::ir::LlvmType;
-#[path = "library_types.rs"]
-mod library_types;
-pub(crate) use library_types::*;
 #[path = "input_runtime.rs"]
 mod input_runtime;
 
@@ -87,91 +84,6 @@ pub(crate) fn region_element_label(element: &Type) -> String {
         Type::Integer(kind) => format!("{kind:?}"),
         Type::Float(kind) => format!("{kind:?}"),
         _ => "POINTER".into(),
-    }
-}
-
-const HOST_PREFIX: &str = "HOST.";
-
-fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool {
-    if module.bncrypto_providers.contains(&id) {
-        matches!(
-            name,
-            "Bytes"
-                | "Key"
-                | "SecretKey"
-                | "PublicKey"
-                | "PrivateKey"
-                | "Secret"
-                | "Hasher"
-                | "MacStream"
-        )
-    } else if module.bnsqlite_providers.contains(&id) {
-        name == "Connection"
-    } else if module.bndata_providers.contains(&id) {
-        name == "DataFrame"
-    } else if module.bncompress_providers.contains(&id) {
-        matches!(name, "Bytes" | "ZipArchive")
-    } else if module.bnjson_providers.contains(&id) {
-        name == "Json"
-    } else if module.bnlog_providers.contains(&id) {
-        name == "Logger"
-    } else if module.bndispatch_providers.contains(&id) {
-        matches!(
-            name,
-            "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
-        )
-    } else if module.bnweb_providers.contains(&id) {
-        matches!(
-            name,
-            "SessionStore"
-                | "CookieJar"
-                | "Scraper"
-                | "ACL"
-                | "Client"
-                | "Server"
-                | "EgressPolicy"
-                | "TLSConfig"
-                | "Response"
-                | "Request"
-        )
-    } else {
-        false
-    }
-}
-
-pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
-    match ty {
-        Type::Named(name) | Type::TypeName(name) => {
-            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
-                && let Ok(id) = id_str.parse::<u32>()
-            {
-                return is_provider_handle(module, bn_ir::ModuleId(id), base);
-            }
-            if name == "FS.File" {
-                return true;
-            }
-            if let Some(rest) = name.strip_prefix(HOST_PREFIX) {
-                return matches!(
-                    rest,
-                    "Net.TCPStream"
-                        | "Net.TCPListener"
-                        | "Net.UDPSocket"
-                        | "Net.UDPPacket"
-                        | "Exec.Result"
-                );
-            }
-            false
-        }
-        Type::ImportedNamed {
-            module: mod_id,
-            name,
-        }
-        | Type::ImportedTypeName {
-            module: mod_id,
-            name,
-        } => is_provider_handle(module, (*mod_id).into(), name),
-        Type::Alternative(members) => members.iter().any(|m| is_integer_handle_type(module, m)),
-        _ => false,
     }
 }
 
@@ -439,15 +351,6 @@ pub(crate) fn integer_range(kind: IntegerType) -> (i128, i128) {
     }
 }
 
-pub(crate) fn is_unsigned(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Integer(
-            IntegerType::Byte | IntegerType::UInt16 | IntegerType::UInt32 | IntegerType::UInt64
-        )
-    )
-}
-
 pub(crate) fn extend_to_i64(
     text: &mut crate::ir::LlvmModule,
     value: ValueId,
@@ -598,6 +501,13 @@ pub(crate) fn float_constant(value: f64, ty: &Type) -> crate::ir::LlvmOperand {
 
 pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     if let Some(provider) = provider_name(module, name) {
+        if let Some((_, member)) = name.strip_prefix('#').and_then(|r| r.split_once('.')) {
+            return bn_catalog::fill(
+                "llvm",
+                "call.provider_member.unsupported",
+                &[("provider", &provider), ("member", &member)],
+            );
+        }
         return format!("{provider} calls");
     }
     if name.starts_with(HOST_PREFIX) {
@@ -606,56 +516,14 @@ pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     bn_catalog::fill("llvm", "call.user_function.unsupported", &[("name", &name)])
 }
 
-pub(crate) fn provider_name(module: &Module, name: &str) -> Option<&'static str> {
+pub(crate) fn provider_name<'a>(module: &'a Module, name: &str) -> Option<&'a str> {
     let module_id = name
         .strip_prefix('#')
         .and_then(|rest| rest.split('.').next())
         .and_then(|digits| digits.parse::<u32>().ok())?;
-    if module
-        .bnweb_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNWeb")
-    } else if module
-        .bndispatch_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNDispatch")
-    } else if module
-        .bnmath_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNMath")
-    } else if module
-        .bncrypto_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNCrypto")
-    } else if module
-        .bncompress_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.compress"))
-    } else if module
-        .bnjson_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.json"))
-    } else if module
-        .bnsqlite_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("llvm", "msg.bnsqlite"))
-    } else {
-        None
-    }
+    module
+        .standard_library_of(bn_ir::ModuleId(module_id))
+        .or(Some("library"))
 }
 
 pub(crate) fn unsupported_instruction(
@@ -663,7 +531,7 @@ pub(crate) fn unsupported_instruction(
     function: &Function,
     instruction: &Instruction,
     detail: &str,
-) -> String {
+) -> LoweringError {
     let span = instruction.span();
     let source_name = module.source_name.as_deref().unwrap_or("<unknown source>");
     let code = if detail.starts_with("unsupported HOST") {
@@ -680,10 +548,11 @@ pub(crate) fn unsupported_instruction(
     } else {
         "TARGET_UNSUPPORTED_OP"
     };
-    format!(
+    let message = format!(
         "{code}: {source_name}:{}:{}: {detail} in FUNCTION {}",
         span.start.line, span.start.column, function.name
-    )
+    );
+    LoweringError::at(message, span)
 }
 
 pub(crate) fn parse_integer(value: &str) -> Option<i128> {

@@ -8,20 +8,20 @@ pub(crate) fn analyze_with_modules(
     module_imports: HashMap<String, ModuleId>,
     imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
     module_constants: HashMap<(ModuleId, String), ConstantValue>,
-    bnmath_modules: HashSet<ModuleId>,
     standard_modules: HashSet<ModuleId>,
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticModel, Diagnostic> {
     Ok(analyze_with_modules_mode(
         program,
-        module_exports,
+        Arc::new(module_exports),
         module_imports,
         HashMap::new(),
-        imported_types,
-        module_constants,
-        bnmath_modules,
+        Arc::new(imported_types),
+        Arc::new(module_constants),
         standard_modules,
+        HashMap::new(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -37,20 +37,20 @@ pub(crate) fn analyze_with_modules_collecting(
     module_imports: HashMap<String, ModuleId>,
     imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
     module_constants: HashMap<(ModuleId, String), ConstantValue>,
-    bnmath_modules: HashSet<ModuleId>,
     standard_modules: HashSet<ModuleId>,
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticAnalysis, Diagnostic> {
     analyze_with_modules_mode(
         program,
-        module_exports,
+        Arc::new(module_exports),
         module_imports,
         HashMap::new(),
-        imported_types,
-        module_constants,
-        bnmath_modules,
+        Arc::new(imported_types),
+        Arc::new(module_constants),
         standard_modules,
+        HashMap::new(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -61,13 +61,14 @@ pub(crate) fn analyze_with_modules_collecting(
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn analyze_with_modules_mode(
     program: &Program,
-    module_exports: HashMap<ModuleId, HashMap<String, Type>>,
+    module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
-    imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
-    module_constants: HashMap<(ModuleId, String), ConstantValue>,
-    bnmath_modules: HashSet<ModuleId>,
+    imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     standard_modules: HashSet<ModuleId>,
+    library_capabilities: HashMap<String, Vec<String>>,
+    typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
     executable_module: bool,
     allow_variable_vectors: bool,
     is_standard_module: bool,
@@ -79,19 +80,22 @@ pub(crate) fn analyze_with_modules_mode(
         module_exports,
         module_imports,
         export_selectors,
+        typed_members,
+        typed_calls: HashMap::new(),
         current_class: None,
         declaration_kinds: HashMap::new(),
         constructors: HashMap::new(),
         class_model: ClassModel::new(),
         declared_members: HashMap::new(),
         imported_types,
-        bnmath_modules,
         standard_modules,
         is_standard_module,
         next_symbol: 0,
         next_type: 0,
         symbols: Vec::new(),
         expressions: Vec::new(),
+        expression_index: HashMap::new(),
+        return_types: HashMap::new(),
         layouts: HashMap::new(),
         executable_module,
         allow_variable_vectors,
@@ -117,15 +121,12 @@ pub(crate) fn analyze_with_modules_mode(
     let model = SemanticModel {
         symbols: analyzer.symbols,
         expressions: analyzer.expressions,
+        expression_index: analyzer.expression_index,
+        return_types: analyzer.return_types,
         layouts: analyzer.layouts,
         class_model: analyzer.class_model,
-        bnmath_modules: analyzer.bnmath_modules,
-        bnlog_modules: HashSet::new(),
-        bncrypto_modules: HashSet::new(),
-        bnjson_modules: HashSet::new(),
-        bndata_modules: HashSet::new(),
-        bnsqlite_modules: HashSet::new(),
-        bncompress_modules: HashSet::new(),
+        counted_library_classes: HashSet::new(),
+        library_capabilities,
         standard_modules: analyzer.standard_modules,
         module_constants,
         record_members: analyzer
@@ -149,7 +150,11 @@ pub(crate) fn analyze_with_modules_mode(
             .collect(),
         struct_fields: {
             let mut fields = analyzer.struct_fields;
-            for ((module, name), info) in &analyzer.imported_types {
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "each imported STRUCT inserts its own key: the order changes nothing"
+            )]
+            for ((module, name), info) in analyzer.imported_types.iter() {
                 if info.kind == DeclarationKind::Struct {
                     fields.insert(format!("#{}.{}", module.0, name), info.field_order.clone());
                 }
@@ -158,6 +163,7 @@ pub(crate) fn analyze_with_modules_mode(
         },
         host_aliases: analyzer.host_aliases,
         destructured_fields: analyzer.destructured_fields,
+        typed_calls: analyzer.typed_calls,
     };
     let mut warnings = analyzer.warnings;
     if collect_warnings {
@@ -177,14 +183,18 @@ fn unused_import_warnings(
         .iter()
         .filter_map(|expression| expression.symbol_id)
         .collect::<HashSet<_>>();
-    let imports_bnlog = program
+    // The capabilities the imported libraries write through (`uses`).
+    let library_uses = program
         .items
         .iter()
-        .any(|item| matches!(item, Item::Import { path, .. } if *path == ["BNLog"]));
-    let imports_bnweb = program
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Import { path, .. } if *path == [bn_catalog::text("frontend", "msg.bnweb")]));
+        .filter_map(|item| match item {
+            Item::Import { path, .. } if path.len() == 1 => {
+                model.library_capabilities.get(&path[0])
+            }
+            _ => None,
+        })
+        .flatten()
+        .collect::<HashSet<_>>();
     program
         .items
         .iter()
@@ -195,9 +205,7 @@ fn unused_import_warnings(
             else {
                 return None;
             };
-            let grants_capability = (imports_bnlog && grants_bnlog(path))
-                || (imports_bnweb
-                    && matches!(path.as_slice(), [host, cap] if host == bn_catalog::text("frontend", "msg.host_3") && cap == "FileSystem"));
+            let grants_capability = grants_library_capability(path, &library_uses);
             if type_alias_uses.contains(alias) || grants_capability {
                 return None;
             }
@@ -221,14 +229,13 @@ fn unused_import_warnings(
         .collect()
 }
 
-/// `BNLog` writes through capabilities the program imports (bnlog.md:
-/// "Programs import every module or host capability they use directly"):
-/// `AddFile` needs `HOST.FileSystem`, `AddConsole` needs `HOST.Console`
-/// (`bn_lib_log`). Such an import is used even with no member access, and
+/// An imported library writes through the `HOST` capabilities its binding
+/// descriptor names (`uses`), and a program imports every capability it
+/// uses directly: such an import is used even with no member access, and
 /// removing it would break the program.
-fn grants_bnlog(path: &[String]) -> bool {
+fn grants_library_capability(path: &[String], library_uses: &HashSet<&String>) -> bool {
     matches!(path, [host, capability] if host == bn_catalog::text("frontend", "msg.host_3")
-        && matches!(capability.as_str(), "FileSystem" | "Console"))
+        && library_uses.contains(capability))
 }
 
 fn unused_binding_warnings(program: &Program, model: &SemanticModel) -> Vec<Diagnostic> {
@@ -685,6 +692,32 @@ pub(crate) fn imported_type_catalog(
     catalog
 }
 
+/// The canonical HOST type `name` denotes through one of `program`'s own
+/// `IMPORT HOST.<Capability> AS <alias>` imports (`Net.Address` →
+/// `HOST.Net.Address`), so a library signature and the program that calls it
+/// agree on the type identity.
+fn host_member_type(program: &Program, name: &str) -> Option<Type> {
+    let (alias, exported) = name.split_once('.')?;
+    program.items.iter().find_map(|item| match item {
+        Item::Import {
+            path,
+            alias: import_alias,
+            ..
+        } if import_alias == alias => match path.as_slice() {
+            [_, capability]
+                if crate::host_spec::capability(capability)
+                    .is_some_and(|known| known.owner() == path.join(".")) =>
+            {
+                host_capability_type(capability, default_span())
+                    .ok()
+                    .and_then(|ty| canonical_host_member_type(&ty, exported))
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 pub(crate) fn qualify_local_type(module: ModuleId, program: &Program, ty: Type) -> Type {
     let is_local = |name: &str| {
         program.items.iter().any(|item| {
@@ -693,6 +726,7 @@ pub(crate) fn qualify_local_type(module: ModuleId, program: &Program, ty: Type) 
     };
     match ty {
         Type::Named(name) if is_local(&name) => Type::ImportedNamed { module, name },
+        Type::Named(name) => host_member_type(program, &name).unwrap_or(Type::Named(name)),
         Type::TypeName(name) if is_local(&name) => Type::ImportedTypeName { module, name },
         Type::Alternative(types) => Type::Alternative(
             types

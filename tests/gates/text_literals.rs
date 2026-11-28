@@ -25,7 +25,9 @@
 //!
 //! Declared exclusion: LLVM IR templates in `crates/bn_llvm` (a literal with
 //! an LLVM sigil `%`, `@` or `!`, or starting with an LLVM keyword) are
-//! machine text, not prose. The argument of `env!` or `option_env!` is a
+//! machine text, not prose. A crate named `*_build` (`bn_catalog_build`,
+//! `bn_thunk_build`) is a code generator only build scripts use; its
+//! literals are the Rust source it writes and the reasons it fails a build. The argument of `env!` or `option_env!` is a
 //! Cargo or Rust environment name that the compiler requires to be a
 //! literal; it is not a Basic Next message.
 
@@ -37,6 +39,9 @@ const LIST: &str = "tests/text_literals.list";
 
 /// Workspace folders whose `*/src` trees are production code.
 const SCAN_ROOTS: [&str; 2] = ["crates", "libraries"];
+
+/// The name suffix of a crate that only build scripts depend on.
+const BUILD_GENERATOR_SUFFIX: &str = "_build";
 
 /// Words that start an LLVM IR line or instruction.
 const LLVM_KEYWORDS: &[&str] = &[
@@ -454,18 +459,37 @@ fn module_files(file: &Path, name: &str) -> [PathBuf; 2] {
     ]
 }
 
-/// Every production literal that counts, as `(path, kind, text)` with its
-/// number of occurrences.
-fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
+/// A crate named `*_build` is a generator only build scripts use: its literals
+/// are the Rust source it writes and the reasons it fails a build, machine text
+/// as an LLVM template is, never a message a Basic Next user reads.
+fn is_build_generator(crate_dir: &Path) -> bool {
+    crate_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(BUILD_GENERATOR_SUFFIX))
+}
+
+fn production_source_files() -> Vec<PathBuf> {
     let mut files = Vec::new();
     for root in SCAN_ROOTS {
         for crate_dir in fs::read_dir(root).expect("source root directory") {
-            let source = crate_dir.expect("crate entry").path().join("src");
+            let crate_dir = crate_dir.expect("crate entry").path();
+            if is_build_generator(&crate_dir) {
+                continue;
+            }
+            let source = crate_dir.join("src");
             if source.is_dir() {
                 rust_sources(&source, &mut files);
             }
         }
     }
+    files
+}
+
+/// Every production literal that counts, as `(path, kind, text)` with its
+/// number of occurrences.
+fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
+    let files = production_source_files();
     let scans: Vec<(PathBuf, Scan)> = files
         .into_iter()
         .map(|path| {
@@ -645,23 +669,9 @@ fn h() { let _ = "{name}: {error}"; let _ = "MODULE_NOT_FOUND"; }
 /// `libraries/*/src` as it reaches `crates/*/src`.
 #[test]
 fn the_scan_reaches_library_sources() {
-    let found = production_literals();
+    let files = production_source_files();
     assert!(
-        found
-            .keys()
-            .any(|(path, _, _)| path.starts_with("libraries/")),
-        "no literal of libraries/*/src was scanned"
+        files.iter().any(|path| path.starts_with("libraries/")),
+        "no file of libraries/*/src was scanned"
     );
-}
-
-/// `CryptoFailure` reads every message and cause from `share/bn/catalog/crypto.txt`.
-#[test]
-fn crypto_failures_hold_no_text_literal() {
-    let found = production_literals();
-    let left: Vec<&String> = found
-        .keys()
-        .filter(|(path, _, _)| path == "libraries/bn_stdlib/src/crypto_error.rs")
-        .map(|(_, _, text)| text)
-        .collect();
-    assert!(left.is_empty(), "{left:#?}");
 }

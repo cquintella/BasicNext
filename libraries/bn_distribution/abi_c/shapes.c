@@ -1,0 +1,478 @@
+/* A C library on the version-0 ABI with one export per thunk shape
+ * (fixtures/abi_shapes.binding). Not a standard library: the core tests use
+ * it to check that bni and bnc pass and return every shape alike. */
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bn_abi.h"
+
+/* Exported by the core (bn_abi, bn_rt); every bni and every compiled program links them. */
+int32_t bn_report_set(const bn_ctx *ctx, int32_t code, const char *operation, const char *message,
+                      const char *cause);
+char *bn_rt_str_to_upper(const char *text);
+char *bn_rt_cstr_copy(const char *text);
+uint32_t bn_rt_file_read_all(uint64_t handle, char **out);
+int32_t bn_rt_str_len(const char *text);
+int32_t bn_rt_str_release(const char *text);
+
+/* Element codes of a numeric vector (bn_types::numeric_abi). */
+#define ELEMENT_INT32 3
+#define ELEMENT_FLOAT64 9
+
+#define SHAPES_ERROR 7
+#define PICK_VALUE 0
+#define PICK_NA 1
+#define COUNTERS 8
+
+static int64_t touches = 0;
+
+typedef struct counter {
+    int64_t value;
+    int64_t count;
+} counter;
+
+static counter counters[COUNTERS];
+
+static int32_t fail(const bn_ctx *ctx, const char *operation) {
+    (void)bn_report_set(ctx, SHAPES_ERROR, operation, "shapes probe failure", "");
+    return SHAPES_ERROR;
+}
+
+int32_t bn_abi_shapes_add_int32(const bn_ctx *ctx, int32_t a, int32_t b) {
+    (void)ctx;
+    return a + b;
+}
+
+int64_t bn_abi_shapes_add_int64(const bn_ctx *ctx, int64_t a, int64_t b) {
+    (void)ctx;
+    return a + b;
+}
+
+double bn_abi_shapes_half(const bn_ctx *ctx, double x) {
+    (void)ctx;
+    return x / 2.0;
+}
+
+int32_t bn_abi_shapes_negate(const bn_ctx *ctx, int32_t flag) {
+    (void)ctx;
+    return flag == 0 ? 1 : 0;
+}
+
+char *bn_abi_shapes_shout(const bn_ctx *ctx, const char *text) {
+    (void)ctx;
+    return bn_rt_str_to_upper(text);
+}
+
+void bn_abi_shapes_touch(const bn_ctx *ctx) {
+    (void)ctx;
+    touches += 1;
+}
+
+int64_t bn_abi_shapes_touches(const bn_ctx *ctx) {
+    (void)ctx;
+    return touches;
+}
+
+int64_t bn_abi_shapes_sum_int32(const bn_ctx *ctx, const void *values, int32_t length,
+                                int32_t element) {
+    (void)ctx;
+    if (element != ELEMENT_INT32 || length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const int32_t *items = (const int32_t *)values;
+    int64_t sum = 0;
+    for (int32_t i = 0; i < length; i++) {
+        sum += items[i];
+    }
+    return sum;
+}
+
+double bn_abi_shapes_sum_float(const bn_ctx *ctx, const void *values, int32_t length,
+                               int32_t element) {
+    (void)ctx;
+    if (element != ELEMENT_FLOAT64 || length < 0 || (length > 0 && values == NULL)) {
+        return -1.0;
+    }
+    const double *items = (const double *)values;
+    double sum = 0.0;
+    for (int32_t i = 0; i < length; i++) {
+        sum += items[i];
+    }
+    return sum;
+}
+
+int64_t bn_abi_shapes_count_true(const bn_ctx *ctx, const void *values, int32_t length,
+                                 int32_t element) {
+    (void)ctx;
+    (void)element;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const uint8_t *items = (const uint8_t *)values;
+    int64_t count = 0;
+    for (int32_t i = 0; i < length; i++) {
+        count += items[i] != 0 ? 1 : 0;
+    }
+    return count;
+}
+
+int64_t bn_abi_shapes_total_length(const bn_ctx *ctx, const void *values, int32_t length,
+                                   int32_t element) {
+    (void)ctx;
+    (void)element;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1;
+    }
+    const char *const *items = (const char *const *)values;
+    int64_t total = 0;
+    for (int32_t i = 0; i < length; i++) {
+        if (items[i] == NULL) {
+            return -1;
+        }
+        total += (int64_t)strlen(items[i]);
+    }
+    return total;
+}
+
+int32_t bn_abi_shapes_ratio(const bn_ctx *ctx, double a, double b, double *out) {
+    if (out == NULL || b == 0.0) {
+        return fail(ctx, "BNAbiShapes.Shapes.Ratio");
+    }
+    *out = a / b;
+    return 0;
+}
+
+int32_t bn_abi_shapes_parse(const bn_ctx *ctx, const char *text, int64_t *out) {
+    if (out == NULL || text == NULL || *text == '\0') {
+        return fail(ctx, "BNAbiShapes.Shapes.Parse");
+    }
+    int64_t value = 0;
+    for (const char *c = text; *c != '\0'; c++) {
+        if (*c < '0' || *c > '9') {
+            return fail(ctx, "BNAbiShapes.Shapes.Parse");
+        }
+        value = value * 10 + (*c - '0');
+    }
+    *out = value;
+    return 0;
+}
+
+int32_t bn_abi_shapes_is_even(const bn_ctx *ctx, int64_t n, int32_t *out) {
+    if (out == NULL || n < 0) {
+        return fail(ctx, "BNAbiShapes.Shapes.IsEven");
+    }
+    *out = n % 2 == 0 ? 1 : 0;
+    return 0;
+}
+
+int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out) {
+    (void)ctx;
+    if (out == NULL || x < 0.0) {
+        return 1;
+    }
+    *out = x / 2.0;
+    return 0;
+}
+
+/* `T OR NA OR Error`: mode 0 is a value, 1 is NA, anything else an error. */
+static int32_t pick(const bn_ctx *ctx, int64_t mode, uint8_t *na, const char *operation) {
+    if (na == NULL || (mode != PICK_VALUE && mode != PICK_NA)) {
+        return fail(ctx, operation);
+    }
+    *na = mode == PICK_NA ? 1 : 0;
+    return 0;
+}
+
+int32_t bn_abi_shapes_pick_int(const bn_ctx *ctx, int64_t mode, int64_t *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickInt");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 42;
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_float(const bn_ctx *ctx, int64_t mode, double *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickFloat");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 0.25;
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_text(const bn_ctx *ctx, int64_t mode, char **out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickText");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = bn_rt_cstr_copy("picked");
+    }
+    return status;
+}
+
+int32_t bn_abi_shapes_pick_flag(const bn_ctx *ctx, int64_t mode, int32_t *out, uint8_t *na) {
+    int32_t status = pick(ctx, mode, na, "BNAbiShapes.Shapes.PickFlag");
+    if (status == 0 && mode == PICK_VALUE && out != NULL) {
+        *out = 1;
+    }
+    return status;
+}
+
+void bn_abi_shapes_counter_destroy(void *payload) {
+    if (payload == NULL) {
+        return;
+    }
+    ((counter *)payload)->count = 0;
+}
+
+uint64_t bn_abi_shapes_counter_new(const bn_ctx *ctx, int64_t start) {
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_register == NULL) {
+        return 0;
+    }
+    for (uint64_t slot = 0; slot < COUNTERS; slot++) {
+        if (counters[slot].count == 0) {
+            counters[slot].value = start;
+            counters[slot].count = 1;
+            return ctx->host->arc_register(
+                ctx->host_context,
+                "BNAbiShapes.Counter",
+                &counters[slot],
+                bn_abi_shapes_counter_destroy);
+        }
+    }
+    return 0;
+}
+
+int64_t bn_abi_shapes_counter_value(const bn_ctx *ctx, uint64_t handle) {
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_resolve == NULL || handle == 0) {
+        return -1;
+    }
+    counter *found = (counter *)ctx->host->arc_resolve(
+        ctx->host_context, handle, "BNAbiShapes.Counter");
+    return found == NULL ? -1 : found->value;
+}
+
+int64_t bn_abi_shapes_live_counters(const bn_ctx *ctx) {
+    (void)ctx;
+    int64_t live = 0;
+    for (int slot = 0; slot < COUNTERS; slot++) {
+        live += counters[slot].count > 0 ? 1 : 0;
+    }
+    return live;
+}
+
+/* A program's FS.File crosses as a handle of the runtime's file table: the
+ * library reads it as a compiled program would, under the program's policy. */
+int32_t bn_abi_shapes_file_length(const bn_ctx *ctx, uint64_t file, int64_t *out) {
+    char *text = NULL;
+    if (out == NULL || bn_rt_file_read_all(file, &text) != 0 || text == NULL) {
+        return fail(ctx, "BNAbiShapes.Shapes.FileLength");
+    }
+    *out = bn_rt_str_len(text);
+    (void)bn_rt_str_release(text);
+    return 0;
+}
+
+/* A writable region: the library writes into the program's elements. */
+int32_t bn_abi_shapes_fill_squares(const bn_ctx *ctx, uint8_t *values, int32_t length,
+                                   int32_t element) {
+    if (element != ELEMENT_INT32 || length < 0 || (length > 0 && values == NULL)) {
+        return fail(ctx, "BNAbiShapes.Shapes.FillSquares");
+    }
+    int32_t *items = (int32_t *)values;
+    for (int32_t i = 0; i < length; i++) {
+        items[i] = i * i;
+    }
+    return 0;
+}
+
+int32_t bn_abi_shapes_fill_halves(const bn_ctx *ctx, uint8_t *values, int32_t length,
+                                  int32_t element) {
+    if (element != ELEMENT_FLOAT64 || length < 0 || (length > 0 && values == NULL)) {
+        return fail(ctx, "BNAbiShapes.Shapes.FillHalves");
+    }
+    double *items = (double *)values;
+    for (int32_t i = 0; i < length; i++) {
+        items[i] = (double)i / 2.0;
+    }
+    return 0;
+}
+
+/* DATE and TIME cross as int32_t: the library sees the same number the
+ * program's value holds on both backends. */
+static int32_t identity(const bn_ctx *ctx, int32_t value) {
+    (void)ctx;
+    return value;
+}
+
+int32_t bn_abi_shapes_make_date(const bn_ctx *ctx, int32_t days) { return identity(ctx, days); }
+
+int32_t bn_abi_shapes_date_days(const bn_ctx *ctx, int32_t date) { return identity(ctx, date); }
+
+int32_t bn_abi_shapes_make_time(const bn_ctx *ctx, int32_t seconds) { return identity(ctx, seconds); }
+
+int32_t bn_abi_shapes_time_seconds(const bn_ctx *ctx, int32_t time) { return identity(ctx, time); }
+
+/* A vector arrives with its own element code, the argument's element type,
+ * whatever the parameter declares (BNMath reads INTEGER[] for FLOAT[]). */
+double bn_abi_shapes_sum_any(const bn_ctx *ctx, const void *values, int32_t length,
+                             int32_t element) {
+    (void)ctx;
+    if (length < 0 || (length > 0 && values == NULL)) {
+        return -1.0;
+    }
+    double sum = 0.0;
+    for (int32_t i = 0; i < length; i++) {
+        if (element == ELEMENT_INT32) {
+            sum += (double)((const int32_t *)values)[i];
+        } else if (element == ELEMENT_FLOAT64) {
+            sum += ((const double *)values)[i];
+        } else {
+            return -1.0;
+        }
+    }
+    return sum;
+}
+
+/* Returns its argument: the module declares a narrower integer result
+ * (INT8, INTEGER), so the host checks that the value fits. */
+int64_t bn_abi_shapes_narrow8(const bn_ctx *ctx, int64_t value) {
+    (void)ctx;
+    return value;
+}
+
+int64_t bn_abi_shapes_narrow32(const bn_ctx *ctx, int64_t value) {
+    (void)ctx;
+    return value;
+}
+
+/* The status a member with the stop convention returns to stop the program
+ * (bn_abi::BN_STOP); the report's message names the run-time diagnostic. */
+#define SHAPES_STOP 3
+
+/* Stops with NUMERIC_OVERFLOW for -1 and VECTOR_LENGTH_MISMATCH for -2, the
+ * two ids its record declares; any other value comes back unchanged. */
+int32_t bn_abi_shapes_stop_declared(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    if (value == -1) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "NUMERIC_OVERFLOW", "");
+        return SHAPES_STOP;
+    }
+    if (value == -2) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "VECTOR_LENGTH_MISMATCH", "");
+        return SHAPES_STOP;
+    }
+    *out = value;
+    return 0;
+}
+
+/* Breaks its contract: stops with an id its record does not declare. */
+int32_t bn_abi_shapes_stop_undeclared(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    (void)value;
+    (void)out;
+    (void)bn_report_set(ctx, SHAPES_STOP, "", "INDEX_OUT_OF_BOUNDS", "");
+    return SHAPES_STOP;
+}
+
+/* Breaks its contract: returns the stop status without naming a diagnostic. */
+int32_t bn_abi_shapes_stop_silent(const bn_ctx *ctx, int64_t value, int64_t *out) {
+    (void)ctx;
+    (void)value;
+    (void)out;
+    return SHAPES_STOP;
+}
+
+/* Synthetic library objects registered in the core ARC via bn_host_v1. */
+typedef struct {
+    int64_t value;
+} ArcBoxPayload;
+
+static int64_t arc_box_destructions = 0;
+
+static void arc_box_destroy(void *payload) {
+    arc_box_destructions += 1;
+    free(payload);
+}
+
+static void arc_other_destroy(void *payload) {
+    free(payload);
+}
+
+int64_t bn_abi_shapes_arc_box_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *box = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (box == NULL) {
+        return 0;
+    }
+    box->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcBox", box,
+                                          arc_box_destroy);
+    return (int64_t)id;
+}
+
+int64_t bn_abi_shapes_arc_box_read(const bn_ctx *ctx, int64_t handle) {
+    ArcBoxPayload *box = (ArcBoxPayload *)ctx->host->arc_resolve(
+        ctx->host_context, (uint64_t)handle, "BNAbiShapes.ArcBox");
+    if (box == NULL) {
+        return -1;
+    }
+    return box->value;
+}
+
+int64_t bn_abi_shapes_arc_box_retain(const bn_ctx *ctx, int64_t handle) {
+    return (int64_t)ctx->host->arc_retain(ctx->host_context, (uint64_t)handle);
+}
+
+int64_t bn_abi_shapes_arc_box_release(const bn_ctx *ctx, int64_t handle) {
+    return (int64_t)ctx->host->arc_release(ctx->host_context, (uint64_t)handle);
+}
+
+int64_t bn_abi_shapes_arc_box_destructions(const bn_ctx *ctx) {
+    (void)ctx;
+    return arc_box_destructions;
+}
+
+int64_t bn_abi_shapes_arc_other_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *other = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (other == NULL) {
+        return 0;
+    }
+    other->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcOther", other,
+                                          arc_other_destroy);
+    return (int64_t)id;
+}
+
+/* Descriptor `handle ArcHandleBox bn_abi_shapes_arc_handle_destroy`. */
+static int64_t arc_handle_live = 0;
+
+void bn_abi_shapes_arc_handle_destroy(void *payload) {
+    arc_handle_live -= 1;
+    free(payload);
+}
+
+uint64_t bn_abi_shapes_arc_handle_new(const bn_ctx *ctx, int64_t value) {
+    ArcBoxPayload *box = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
+    if (box == NULL) {
+        return 0;
+    }
+    box->value = value;
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.ArcHandleBox", box,
+                                          bn_abi_shapes_arc_handle_destroy);
+    if (id == 0) {
+        free(box);
+        return 0;
+    }
+    arc_handle_live += 1;
+    return id;
+}
+
+int64_t bn_abi_shapes_arc_handle_value(const bn_ctx *ctx, uint64_t handle) {
+    ArcBoxPayload *box = (ArcBoxPayload *)ctx->host->arc_resolve(
+        ctx->host_context, handle, "BNAbiShapes.ArcHandleBox");
+    if (box == NULL) {
+        return -1;
+    }
+    return box->value;
+}
+
+int64_t bn_abi_shapes_arc_handle_live(const bn_ctx *ctx) {
+    (void)ctx;
+    return arc_handle_live;
+}

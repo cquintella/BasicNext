@@ -10,7 +10,7 @@ use crate::terminal::terminal_dimensions;
 const CLS: &str = "\x1b[2J\x1b[H";
 const BEEP: &str = "\x07";
 
-/// Console provider failure, with the same codes/messages as `bn run`.
+/// Console provider failure, with the same codes/messages as `bni run`.
 #[derive(Debug)]
 pub enum ConsoleError {
     Unavailable(&'static str),
@@ -64,7 +64,7 @@ impl ConsoleError {
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
             ],
-            Self::Output(error) => vec![("message", format!("cannot write output: {error}"))],
+            Self::Output(error) => vec![("message", cannot_write_output(error))],
             Self::Overflow => vec![(
                 "operation",
                 "converting the window size to INTEGER".to_owned(),
@@ -75,6 +75,12 @@ impl ConsoleError {
             facts,
         }
     }
+}
+
+/// Format an output write error consistently across backends.
+#[must_use]
+pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
+    format!("cannot write output: {error}")
 }
 
 /// Write the CLS sequence (`ESC[2J ESC[H`).
@@ -157,6 +163,77 @@ fn dimensions() -> Result<(i128, i128), ConsoleError> {
     terminal_dimensions().ok_or(ConsoleError::Unavailable(
         "terminal dimensions are unavailable",
     ))
+}
+
+/// Flushes every open output stream of the C library.
+///
+/// # Errors
+///
+/// The operating-system error of `fflush`.
+#[allow(unsafe_code)] // C ABI: flush libc stdout so PRINT and Console share order.
+pub fn libc_fflush() -> io::Result<()> {
+    // A null stream flushes all open output streams and avoids platform-specific
+    // `stdout` symbols (`__stdoutp` on Darwin, unavailable on some libc targets).
+    // SAFETY: fflush of a null stream flushes the C library's open output streams.
+    let rc = unsafe { libc::fflush(std::ptr::null_mut()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Writes `buf` to the standard output after flushing the C library's
+/// streams, so it lands after what `printf` already wrote.
+///
+/// # Errors
+///
+/// The operating-system error of `write`.
+#[allow(unsafe_code)] // C ABI: write(1) after flushing libc stdout used by LLVM printf.
+pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    libc_fflush()?;
+    let mut written = 0;
+    while written < buf.len() {
+        // Unix: STDOUT_FILENO + size_t count. Windows CRT: fd 1 + c_uint count.
+        #[cfg(any(unix, target_os = "wasi"))]
+        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
+        let next = unsafe {
+            libc::write(
+                libc::STDOUT_FILENO,
+                buf[written..].as_ptr().cast(),
+                buf.len() - written,
+            )
+        };
+        #[cfg(windows)]
+        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
+        let next = unsafe {
+            let remaining = buf.len() - written;
+            let chunk = u32::try_from(remaining).unwrap_or(u32::MAX);
+            libc::write(1, buf[written..].as_ptr().cast(), chunk)
+        };
+        #[cfg(not(any(unix, windows, target_os = "wasi")))]
+        compile_error!(concat!(
+            "libc_write_stdout",
+            " requires ",
+            "unix",
+            ", ",
+            "windows",
+            ", or ",
+            "wasi"
+        ));
+        if next <= 0 {
+            return Err(if next < 0 {
+                io::Error::last_os_error()
+            } else {
+                io::Error::other("write to stdout returned 0")
+            });
+        }
+        written += usize::try_from(next).unwrap_or(0);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

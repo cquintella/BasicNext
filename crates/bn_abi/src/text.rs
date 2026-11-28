@@ -1,0 +1,116 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Bounded copy of a NUL-terminated report string.
+
+use std::ffi::{CString, c_char};
+
+use crate::{BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES};
+
+/// Copies `text`. A null pointer is an empty string. No terminator inside
+/// [`MAX_REPORT_TEXT_BYTES`] is [`BN_TEXT_UNTERMINATED`], and nothing past
+/// that bound is read.
+pub(crate) fn copy_terminated(text: *const c_char) -> Result<CString, i32> {
+    if text.is_null() {
+        return Ok(CString::default());
+    }
+    let bytes = text.cast::<u8>();
+    let mut owned = Vec::new();
+    for index in 0..MAX_REPORT_TEXT_BYTES {
+        let byte = read_byte(bytes, index);
+        if byte == 0 {
+            return c_string(owned);
+        }
+        owned.push(byte);
+    }
+    if read_byte(bytes, MAX_REPORT_TEXT_BYTES) == 0 {
+        return c_string(owned);
+    }
+    Err(BN_TEXT_UNTERMINATED)
+}
+
+/// One byte at `index`. `index` is at most [`MAX_REPORT_TEXT_BYTES`].
+#[allow(unsafe_code, reason = "a C string has no safe bounded read")]
+fn read_byte(bytes: *const u8, index: usize) -> u8 {
+    // SAFETY: the caller passes a non-null string and an index inside the bound.
+    let at = unsafe { bytes.add(index) };
+    // SAFETY: one byte at that index. The scan does not read any further.
+    unsafe { at.read() }
+}
+
+/// `bytes` contains no NUL: the scan stopped at the first one.
+fn c_string(bytes: Vec<u8>) -> Result<CString, i32> {
+    CString::new(bytes).map_err(|_error| BN_TEXT_UNTERMINATED)
+}
+
+/// A NUL-terminated host string. A null pointer is empty. No terminator
+/// inside [`MAX_REPORT_TEXT_BYTES`], or text that is not UTF-8, is `None`.
+///
+/// # Safety
+///
+/// If `text` is non-null, it must be valid to read bytes from `text` up to the
+/// first NUL terminator or `MAX_REPORT_TEXT_BYTES + 1` bytes, whichever comes
+/// first.
+#[must_use]
+#[allow(
+    unsafe_code,
+    reason = "reads a caller-supplied C string up to the report bound"
+)]
+pub unsafe fn bounded_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return Some(String::new());
+    }
+    let bytes = text.cast::<u8>();
+    let mut owned = Vec::new();
+    for index in 0..=MAX_REPORT_TEXT_BYTES {
+        let byte = read_byte(bytes, index);
+        if byte == 0 {
+            return String::from_utf8(owned).ok();
+        }
+        if index == MAX_REPORT_TEXT_BYTES {
+            return None;
+        }
+        owned.push(byte);
+    }
+    None
+}
+
+/// The most bytes one console or file write accepts.
+pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
+
+/// The `count` bytes at `bytes`. A zero count is empty and does not read.
+///
+/// # Safety
+///
+/// When `count` is non-zero, `bytes` must be non-null and valid for reads of
+/// `count` bytes for lifetime `'a`.
+#[must_use]
+#[allow(unsafe_code, reason = "reads the byte span the caller already bounded")]
+pub unsafe fn bounded_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
+    if count == 0 {
+        return &[];
+    }
+    // SAFETY: `count` is non-zero. The caller guarantees `bytes` is valid for
+    // `count` bytes for `'a`.
+    unsafe { std::slice::from_raw_parts(bytes, count) }
+}
+
+/// Validates `length` against [`HOST_TRANSFER_MAX_BYTES`] and `bytes` for null,
+/// returning the bounded transfer slice.
+///
+/// # Safety
+///
+/// When `length > 0` and `bytes` is non-null, `bytes` must be valid for reads of
+/// `length` bytes for lifetime `'a`.
+#[must_use]
+#[allow(unsafe_code, reason = "reads a bounded transfer slice")]
+pub unsafe fn transfer_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u8]> {
+    let count = usize::try_from(length).ok()?;
+    if count > HOST_TRANSFER_MAX_BYTES || (bytes.is_null() && count > 0) {
+        return None;
+    }
+    // SAFETY: `bytes` is non-null when `count > 0` and caller guarantees `count` readable bytes.
+    Some(unsafe { bounded_bytes(bytes, count) })
+}

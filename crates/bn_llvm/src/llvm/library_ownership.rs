@@ -3,38 +3,44 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Counted library handles (`BNCrypto`, `BNJson`, `BNData`, `BNSqlite`,
-//! `BNCompress`). The IR emits `Retain` and `Release`; this module calls the
-//! runtime table, never `bn_rt_arc_retain`. Handle 0 is the empty binding and
-//! the error arm of `T OR Error`.
+//! Counted library handles declared in `.binding` descriptors. The IR emits
+//! `Retain` and `Release`; this module calls the runtime table, never
+//! `bn_rt_arc_retain`. Handle 0 is the empty binding and the error arm of
+//! `T OR Error`.
 
-use super::{Ownership, emit_ownership, fresh};
+use super::{Ownership, fresh};
 use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType};
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ProviderKind {
-    Crypto,
-    Json,
-    Data,
-    Sqlite,
-    Compress,
+enum HandleCounting {
+    Arc,
 }
 
-/// Whether `ty` is a counted library handle, a `KeyPair`, or an alternative
-/// that holds one.
+/// Whether `ty` is a counted library handle, a struct holding one, or an
+/// alternative that holds one.
 pub(super) fn holds_counted_library(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::Alternative(members) => members
             .iter()
             .any(|member| holds_counted_library(module, member)),
-        other => handle_symbols(module, other).is_some() || is_keypair(module, other),
+        other => handle_counting(module, other).is_some() || is_handle_struct(module, other),
     }
 }
 
-/// Applies `op` when `ty` is a counted handle or a `KeyPair OR Error` record.
-/// An exact `KeyPair` falls through so the struct walk releases its fields
+/// The ownership walk of a value of any type (`arc_ops::emit_ownership`),
+/// passed in so a record's fields are walked by the caller's own code.
+pub(super) type OwnershipWalk = fn(
+    &mut crate::ir::LlvmModule,
+    &Module,
+    Ownership,
+    &Type,
+    &LlvmOperand,
+    &mut crate::EmissionState,
+);
+
+/// Applies `op` when `ty` is a counted handle or a `Struct OR Error` record.
+/// An exact `Struct` falls through so the struct walk releases its fields
 /// without freeing the slot (that slot is the function's own storage).
 pub(super) fn emit_if_counted(
     text: &mut crate::ir::LlvmModule,
@@ -43,144 +49,81 @@ pub(super) fn emit_if_counted(
     ty: &Type,
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
+    walk_value: OwnershipWalk,
 ) -> bool {
-    if let Some((retain, release)) = handle_symbols(module, ty) {
-        let symbol = match op {
-            Ownership::Retain => retain,
-            Ownership::Release => release,
-        };
-        emit_handle(text, ty, operand, symbol, state);
+    if let Some(HandleCounting::Arc) = handle_counting(module, ty) {
+        emit_arc_handle(text, ty, op, operand, state);
         return true;
     }
-    if let Some(record) = keypair_member(module, ty) {
-        emit_keypair_alternative(text, module, op, &record, operand, state);
+    if let Some(record) = handle_struct_member(module, ty) {
+        emit_struct_alternative(text, module, op, &record, operand, state, walk_value);
         return true;
     }
     false
 }
 
-fn provider_of(module: &Module, module_id: ModuleId) -> Option<ProviderKind> {
-    if module.bncrypto_providers.contains(&module_id) {
-        Some(ProviderKind::Crypto)
-    } else if module.bnjson_providers.contains(&module_id) {
-        Some(ProviderKind::Json)
-    } else if module.bndata_providers.contains(&module_id) {
-        Some(ProviderKind::Data)
-    } else if module.bnsqlite_providers.contains(&module_id) {
-        Some(ProviderKind::Sqlite)
-    } else if module.bncompress_providers.contains(&module_id) {
-        Some(ProviderKind::Compress)
-    } else {
-        None
-    }
-}
-
-fn provider_and_name<'a>(module: &Module, ty: &'a Type) -> Option<(ProviderKind, &'a str)> {
+pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
     match ty {
         Type::ImportedNamed {
             module: id, name, ..
-        } => {
-            let provider = provider_of(module, ModuleId::from(*id))?;
-            Some((provider, name.as_str()))
         }
-        // A field of a library STRUCT is `Named("#<id>.PublicKey")`. The
-        // layout qualifier rewrites the module's own types in place, so the
-        // walk of a `KeyPair` never sees `ImportedNamed`.
-        Type::Named(qualified) => {
+        | Type::ImportedTypeName {
+            module: id, name, ..
+        } => Some((ModuleId::from(*id), name.as_str())),
+        Type::Named(qualified) | Type::TypeName(qualified) => {
             let (id_text, name) = qualified.strip_prefix('#')?.split_once('.')?;
             let id = id_text.parse::<u32>().ok()?;
-            let provider = provider_of(module, ModuleId(id))?;
-            Some((provider, name))
+            Some((ModuleId(id), name))
         }
         _ => None,
     }
 }
 
-fn symbols_of(provider: ProviderKind, name: &str) -> Option<(&'static str, &'static str)> {
-    match (provider, name) {
-        (ProviderKind::Crypto, "Bytes") => {
-            Some(("bn_rt_crypto_bytes_retain", "bn_rt_crypto_bytes_release"))
-        }
-        (ProviderKind::Crypto, "Key") => {
-            Some(("bn_rt_crypto_key_retain", "bn_rt_crypto_key_release"))
-        }
-        (ProviderKind::Crypto, "Secret") => {
-            Some(("bn_rt_crypto_secret_retain", "bn_rt_crypto_secret_release"))
-        }
-        (ProviderKind::Crypto, "SecretKey") => Some((
-            "bn_rt_crypto_secret_key_retain",
-            "bn_rt_crypto_secret_key_release",
-        )),
-        (ProviderKind::Crypto, "PublicKey") => Some((
-            "bn_rt_crypto_public_key_retain",
-            "bn_rt_crypto_public_key_release",
-        )),
-        (ProviderKind::Crypto, "PrivateKey") => Some((
-            "bn_rt_crypto_private_key_retain",
-            "bn_rt_crypto_private_key_release",
-        )),
-        (ProviderKind::Crypto, "Hasher") => {
-            Some(("bn_rt_crypto_hasher_retain", "bn_rt_crypto_hasher_release"))
-        }
-        (ProviderKind::Crypto, "MacStream") => Some((
-            "bn_rt_crypto_mac_stream_retain",
-            "bn_rt_crypto_mac_stream_release",
-        )),
-        (ProviderKind::Json, "Json") => Some(("bn_rt_json_retain", "bn_rt_json_release")),
-        (ProviderKind::Data, "DataFrame") => {
-            Some(("bn_rt_dataframe_retain", "bn_rt_dataframe_close"))
-        }
-        (ProviderKind::Sqlite, "Connection") => Some(("bn_rt_sqlite_retain", "bn_rt_sqlite_close")),
-        (ProviderKind::Compress, "Bytes") => Some((
-            "bn_rt_compress_bytes_retain",
-            "bn_rt_compress_bytes_release",
-        )),
-        (ProviderKind::Compress, "ZipArchive") => Some(("bn_rt_zip_retain", "bn_rt_zip_release")),
-        _ => None,
-    }
-}
-
-/// The retain and release symbols of a counted handle, or of the handle
-/// member of `T OR Error`.
-fn handle_symbols(module: &Module, ty: &Type) -> Option<(&'static str, &'static str)> {
+/// How a counted handle (or the handle member of `T OR Error`) is counted.
+fn handle_counting(module: &Module, ty: &Type) -> Option<HandleCounting> {
     match ty {
         Type::Alternative(members) => members
             .iter()
-            .find_map(|member| handle_symbols(module, member)),
+            .find_map(|member| handle_counting(module, member)),
+        Type::Named(name) if name == "Task" => Some(HandleCounting::Arc),
         other => {
-            let (provider, name) = provider_and_name(module, other)?;
-            symbols_of(provider, name)
+            let (module_id, name) = module_and_name(other)?;
+            let table = module.library_bindings.get(&module_id)?;
+            let bn_ir::binding::HandleBinding::Arc { .. } = table.handle(name)?;
+            Some(HandleCounting::Arc)
         }
     }
 }
 
-fn is_keypair(module: &Module, ty: &Type) -> bool {
-    matches!(
-        provider_and_name(module, ty),
-        Some((ProviderKind::Crypto, "KeyPair"))
-    )
+fn is_handle_struct(module: &Module, ty: &Type) -> bool {
+    let Some((module_id, name)) = module_and_name(ty) else {
+        return false;
+    };
+    let owner = format!("#{}.{name}", module_id.0);
+    crate::layout::is_struct_type(module, ty)
+        && crate::layout::class_layout_fields(module, &owner)
+            .iter()
+            .any(|field| holds_counted_library(module, &field.ty))
 }
 
-/// The `KeyPair` member of a `KeyPair OR Error` alternative.
-fn keypair_member(module: &Module, ty: &Type) -> Option<Type> {
+/// The handle-bearing `STRUCT` member of a `Struct OR Error` alternative.
+fn handle_struct_member(module: &Module, ty: &Type) -> Option<Type> {
     let Type::Alternative(members) = ty else {
         return None;
     };
     members
         .iter()
-        .find(|member| is_keypair(module, member))
+        .find(|member| is_handle_struct(module, member))
         .cloned()
 }
 
-fn emit_handle(
+fn extract_handle_i64(
     text: &mut crate::ir::LlvmModule,
     ty: &Type,
     operand: &LlvmOperand,
-    symbol: &str,
-    state: &mut crate::EmissionState,
-) {
-    let tag = fresh(state, "libown");
-    let handle = if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
+    tag: &str,
+) -> LlvmOperand {
+    if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
         let union = crate::layout::handle_result_ty();
         text.assign(
             format!("{tag}err"),
@@ -211,24 +154,77 @@ fn emit_handle(
             ),
         );
         LlvmOperand::reg(format!("{tag}handle"))
+    }
+}
+
+fn emit_arc_handle(
+    text: &mut crate::ir::LlvmModule,
+    ty: &Type,
+    op: Ownership,
+    operand: &LlvmOperand,
+    state: &mut crate::EmissionState,
+) {
+    let runtime = match op {
+        Ownership::Retain => crate::runtime_abi::ARC_RETAIN,
+        Ownership::Release => crate::runtime_abi::ARC_RELEASE,
     };
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: runtime.name.to_string(),
+        ret: LlvmType::I32,
+        params: vec![LlvmType::I64, LlvmType::I32, LlvmType::I32],
+        variadic: false,
+    });
+    let tag = fresh(state, "libarc");
+    let handle = extract_handle_i64(text, ty, operand, &tag);
+    let live_label = format!("{tag}live");
+    let done_label = format!("{tag}done");
+    text.assign(
+        format!("{tag}zero"),
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            LlvmType::I64,
+            handle.clone(),
+            LlvmOperand::int(0),
+        ),
+    );
+    text.emit(LlvmInst::CondBr {
+        cond: LlvmOperand::reg(format!("{tag}zero")),
+        true_dest: done_label.clone(),
+        false_dest: live_label.clone(),
+    });
+    state.control_flow.label(text, live_label);
+    let line = LlvmOperand::int(i64::try_from(state.span.start.line).unwrap_or(0));
+    let column = LlvmOperand::int(i64::try_from(state.span.start.column).unwrap_or(0));
     text.assign(
         format!("{tag}rc"),
-        LlvmInst::call(LlvmType::I32, symbol, vec![(LlvmType::I64, handle)]),
+        LlvmInst::call(
+            LlvmType::I32,
+            runtime.name,
+            vec![
+                (LlvmType::I64, handle),
+                (LlvmType::I32, line),
+                (LlvmType::I32, column),
+            ],
+        ),
     );
+    text.emit(LlvmInst::Br {
+        dest: done_label.clone(),
+    });
+    state.control_flow.label(text, done_label);
 }
 
 /// Releases or retains the keys in a `KeyPair OR Error` and, on release,
 /// frees the record the constructor allocated. An error still frees that
 /// record; it holds no keys. A null pointer (the binding was already taken)
 /// does nothing.
-fn emit_keypair_alternative(
+fn emit_struct_alternative(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     op: Ownership,
     record: &Type,
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
+    walk_value: OwnershipWalk,
 ) {
     let tag = fresh(state, "kprec");
     let union = crate::layout::handle_result_ty();
@@ -264,7 +260,7 @@ fn emit_keypair_alternative(
         false_dest: walk.clone(),
     });
     state.control_flow.label(text, walk);
-    emit_ownership(
+    walk_value(
         text,
         module,
         op,
@@ -300,4 +296,98 @@ fn emit_keypair_alternative(
     }
     text.emit(LlvmInst::Br { dest: done.clone() });
     state.control_flow.label(text, done);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bn_ir::binding::{BindingTable, HandleBinding};
+    use std::sync::Arc;
+
+    fn sample_module() -> (Module, ModuleId) {
+        let mut module = Module::default();
+        let web_id = ModuleId(42);
+        let mut table = BindingTable {
+            version: 1,
+            archive: "test_lib".to_string(),
+            ..Default::default()
+        };
+        table.handles.insert(
+            "Client".to_string(),
+            HandleBinding::Arc {
+                destructor: "bn_rt_test_client_destroy".to_string(),
+            },
+        );
+        module.library_bindings.insert(web_id, Arc::new(table));
+        (module, web_id)
+    }
+
+    #[test]
+    fn descriptor_handle_holds_counted_library() {
+        let (module, web_id) = sample_module();
+        let client_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Client".to_string(),
+        };
+        assert!(holds_counted_library(&module, &client_ty));
+
+        let alt_ty = Type::Alternative(vec![client_ty, Type::Named("Error".to_string())]);
+        assert!(holds_counted_library(&module, &alt_ty));
+
+        let other_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Unknown".to_string(),
+        };
+        assert!(!holds_counted_library(&module, &other_ty));
+    }
+
+    #[test]
+    fn descriptor_handle_retains_and_releases() {
+        let (module, web_id) = sample_module();
+        let client_ty = Type::ImportedNamed {
+            module: bn_types::ModuleId(web_id.0),
+            name: "Client".to_string(),
+        };
+
+        let mut text = crate::ir::LlvmModule::new();
+        let mut state = crate::EmissionState::for_tests();
+        let operand = LlvmOperand::reg("handle_ptr");
+
+        assert!(emit_if_counted(
+            &mut text,
+            &module,
+            Ownership::Retain,
+            &client_ty,
+            &operand,
+            &mut state,
+            crate::arc_ops::emit_ownership
+        ));
+        assert!(emit_if_counted(
+            &mut text,
+            &module,
+            Ownership::Release,
+            &client_ty,
+            &operand,
+            &mut state,
+            crate::arc_ops::emit_ownership
+        ));
+
+        let rendered = text.to_string();
+        assert!(
+            rendered.contains("declare i32 @bn_rt_arc_retain(i64, i32, i32)"),
+            "declares retain: {rendered}"
+        );
+        assert!(
+            rendered.contains("declare i32 @bn_rt_arc_release(i64, i32, i32)"),
+            "declares release: {rendered}"
+        );
+        assert!(
+            rendered.contains("call i32 @bn_rt_arc_retain("),
+            "calls retain: {rendered}"
+        );
+        assert!(
+            rendered.contains("call i32 @bn_rt_arc_release("),
+            "calls release: {rendered}"
+        );
+    }
 }

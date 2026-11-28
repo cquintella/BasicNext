@@ -16,6 +16,17 @@ use super::ownership::{handle_of, id_of};
 use super::*;
 
 impl Executor<'_, '_> {
+    pub(crate) fn drain_library_objects(&mut self) {
+        for (destructor, address) in self.arc.drain_live_library_objects() {
+            if let Some(destroy) = destructor
+                && let Ok(address) = usize::try_from(address)
+            {
+                let payload = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(address);
+                destroy(payload);
+            }
+        }
+    }
+
     /// Checks the counts of every live object against the references the
     /// program still holds; `INVALID_IR` names the first mismatch.
     pub(crate) fn verify_arc(&self, span: Span) -> Result<(), Diagnostic> {
@@ -43,7 +54,7 @@ impl Executor<'_, '_> {
             }
         }
         for info in live {
-            // A library class (`BNWeb`, `BNSqlite`) is held by its provider,
+            // A library class is held by its provider,
             // which the program cannot see.
             let library_object = self.objects.get(handle_of(info.id), 0, span).is_ok()
                 && !self.module.field_layouts.contains_key(&info.class);
@@ -68,6 +79,9 @@ fn count_references(value: &Value, held: &mut HashMap<u64, u64>) {
     match value {
         Value::Object { handle, .. } | Value::Pointer { handle, .. } => {
             *held.entry(id_of(*handle).bits()).or_insert(0) += 1;
+        }
+        Value::LibraryHandle { id, .. } if *id != 0 => {
+            *held.entry(*id).or_insert(0) += 1;
         }
         Value::Vector(values) => {
             for value in values.iter() {

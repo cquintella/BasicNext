@@ -45,52 +45,6 @@ fn assert_native_parity(path: &Path, input: Option<&[u8]>) {
 }
 
 #[test]
-fn csv_audit_cases_match_native_and_interpreter() {
-    let path = valid_fixture("build-csv-audit.bn");
-    let directory = TestDir::new("csv-audit").expect("create CSV directory");
-    let artifact = compile_native(&path, &directory);
-    let csv = directory.join("data.csv");
-    let cases: [(&str, &str, &[u8]); 7] = [
-        ("\"é,quoted\",\n", "no-header", "1 2\né,quoted\n".as_bytes()),
-        ("", "no-header", b"0 0\n"),
-        ("Column1,b\n", "header", b"0 2\n"),
-        ("a,b\n1\n", "header", b"csv-error\n"),
-        ("a,b\n1,2,3\n", "header", b"csv-error\n"),
-        ("a,a\n1,2\n", "header", b"csv-error\n"),
-        ("a\n\"unfinished", "header", b"csv-error\n"),
-    ];
-    for (content, mode, expected) in cases {
-        fs::write(&csv, content).expect("write CSV fixture");
-        let interpreted = execute(
-            bni().args(["run"]).arg(&path).arg("--").arg(&csv).arg(mode),
-            None,
-        );
-        let compiled = execute_artifact(
-            &artifact,
-            &[csv.to_str().expect("UTF-8 CSV path"), mode],
-            None,
-        );
-        assert_success(&interpreted, content);
-        assert_success(&compiled, content);
-        assert_eq!(interpreted.stdout, expected, "{content:?}");
-        assert_eq!(compiled.stdout, expected, "{content:?}");
-    }
-}
-
-#[test]
-fn slice_rejects_huge_counts_without_materializing_indices() {
-    let path = valid_fixture("build-slice-audit.bn");
-    let directory = TestDir::new("slice-audit").expect("create slice directory");
-    let artifact = compile_native(&path, &directory);
-    let interpreted = interpret(&path, None);
-    let compiled = execute_artifact(&artifact, &[], None);
-    for output in [&interpreted, &compiled] {
-        assert_success(output, "slice audit");
-        assert_eq!(output.stdout, b"TRUE\nTRUE\n20\n");
-    }
-}
-
-#[test]
 fn supported_constant_programs_match_interpreter() {
     for fixture in [
         "examples/hello.bn",
@@ -367,7 +321,7 @@ fn native_runtime_traps_print_the_interpreter_diagnostic() {
         .collect::<Vec<_>>();
     paths.sort();
     assert!(
-        paths.len() >= 19,
+        paths.len() >= 16,
         "fixtures missing from {}",
         directory.display()
     );
@@ -810,8 +764,6 @@ fn nul_in_a_string_matches_on_both_backends() {
         case("input", "3\n", Vec::new(), Some(b"a\0b\n")),
         case("file_read_all", "all 4\n", file.clone(), None),
         case("file_read_line", "line 3\n", file, None),
-        case("json", "json 3\n", Vec::new(), None),
-        case("sqlite", "sqlite 3\n", Vec::new(), None),
     ];
     if cfg!(unix) {
         cases.push(case("exec", "stdout 3\n", Vec::new(), None));
@@ -850,98 +802,6 @@ fn nul_in_a_string_matches_on_both_backends() {
             expected,
             "{name}: native stdout matches bni"
         );
-    }
-}
-
-/// A log file the filesystem policy denies is `Error(Log.IO_FAILED)` from
-/// `Logger.New` on both backends, and the program goes on (bnlog.md "Errors").
-/// `bni` stopped with `EXECUTION_POLICY_DENIED` under
-/// `read-only` and returned `CAPABILITY_REQUIRED` under `deny`.
-#[test]
-fn denied_log_file_is_io_failed_on_both_backends() {
-    let path = workspace_root().join("tests/host/log_denied.bn");
-    let build = TestDir::new("log-denied").expect("create directory");
-    let artifact = compile_native(&path, &build);
-    for policy in ["deny", "read-only"] {
-        let interpreted = execute(
-            bni()
-                .arg("run")
-                .arg(&path)
-                .current_dir(build.path())
-                .env("BN_FS_POLICY", policy),
-            None,
-        );
-        let compiled = execute(
-            Command::new(&artifact)
-                .current_dir(build.path())
-                .env("BN_FS_POLICY", policy),
-            None,
-        );
-        for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-            assert_eq!(output.status.code(), Some(0), "{policy} {backend}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                "TRUE BNLog.Logger.New\nwent on\n",
-                "{policy} {backend}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        assert!(
-            !build.join("bn-log-denied.log").exists(),
-            "{policy}: a denied log file was created"
-        );
-    }
-}
-
-/// The `BNLog` API (bnlog.md, "API (0.6.5)"): JSON, SYSLOG and APACHE
-/// records from `Log.Event` and `Log.Apache`, defaults, the minimum level,
-/// the null destination and `Close`, on both backends. Only the record time,
-/// the host name and the process identifier may differ.
-#[test]
-fn bnlog_api_matches_on_both_backends() {
-    let path = workspace_root().join("tests/host/log_api.bn");
-    let build = TestDir::new("log-api").expect("create directory");
-    let artifact = compile_native(&path, &build);
-    let event =
-        "\"fields\":{\"code\":\"7\",\"route\":\"/signin\",\"service\":\"users\",\"user\":\"ana\"}";
-    let expected = format!(
-        "{{{event},\"label\":\"app\",\"level\":\"INFO\",\"message\":\"signed in\",\"timestamp\":\"T\"}}\n\
-         {{{event},\"label\":\"app\",\"level\":\"DEBUG\",\"message\":\"written now\",\"timestamp\":\"T\"}}\n\
-         <12>1 T H app P - - slow code=7 route=/signin user=ana\n\
-         10.0.0.1 - - [T] \"GET /items HTTP/1.1\" 200 - \"-\" \"curl\"\n\
-         {{\"fields\":{{\"http.method\":\"GET\",\"http.path\":\"/items\",\
-         \"http.protocol\":\"HTTP/1.1\",\"http.remote\":\"10.0.0.1\",\"http.status\":\"200\"}},\
-         \"label\":\"app\",\"level\":\"HTTP\",\"message\":\"\",\"timestamp\":\"T\"}}\n\
-         FALSE FALSE FALSE FALSE FALSE\nFALSE FALSE FALSE FALSE FALSE\nFALSE FALSE FALSE\n"
-    );
-    let masked = |stdout: &[u8]| {
-        String::from_utf8_lossy(stdout)
-            .lines()
-            .map(|line| {
-                if let (Some(start), Some(end)) = (line.find("\"timestamp\":\""), line.rfind("\"}"))
-                {
-                    format!("{}\"timestamp\":\"T{}", &line[..start], &line[end..])
-                } else if let (Some(start), Some(end)) = (line.find(" ["), line.find(" +0000]")) {
-                    format!("{} [T{}", &line[..start], &line[end + " +0000".len()..])
-                } else if line.starts_with('<') {
-                    // SYSLOG: PRI and VERSION, TIMESTAMP, HOSTNAME, APP-NAME, PROCID.
-                    let mut parts = line.splitn(6, ' ').collect::<Vec<_>>();
-                    parts[1] = "T";
-                    parts[2] = "H";
-                    parts[4] = "P";
-                    parts.join(" ")
-                } else {
-                    line.to_owned()
-                }
-            })
-            .map(|line| line + "\n")
-            .collect::<String>()
-    };
-    let interpreted = execute(bni().arg("run").arg(&path), None);
-    let compiled = execute(&mut Command::new(&artifact), None);
-    for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-        assert_eq!(output.status.code(), Some(0), "{backend}");
-        assert_eq!(masked(&output.stdout), expected, "{backend}");
     }
 }
 

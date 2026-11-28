@@ -61,12 +61,6 @@ fn site(state: &EmissionState) -> (i64, i64) {
 }
 
 /// A fresh register name `{prefix}{n}`.
-fn fresh(state: &mut EmissionState, prefix: &str) -> String {
-    let n = state.continuation_count;
-    state.continuation_count += 1;
-    format!("{prefix}{n}")
-}
-
 /// The header base of a region fat pointer (null stays null).
 pub(crate) fn region_base(
     text: &mut crate::ir::LlvmModule,
@@ -140,14 +134,7 @@ pub(crate) fn emit_ownership(
             ],
         ));
     };
-    if crate::log_emission::holds_counted_logger(module, ty) {
-        let symbol = match op {
-            Ownership::Retain => crate::log_emission::bnlog_retain_symbol(),
-            Ownership::Release => bnlog_release_symbol(),
-        };
-        let tag = fresh(state, "logown");
-        crate::log_emission::emit_logger_ownership(text, ty, operand, &tag, symbol);
-    } else if library_ownership::emit_if_counted(text, module, op, ty, operand, state) {
+    if library_ownership::emit_if_counted(text, module, op, ty, operand, state, emit_ownership) {
         // A counted library handle is an i64 in a pointer slot, not an object.
     } else if is_fs_file(ty) {
         // Before the object path: a file aggregate is not an ARC pointer.
@@ -221,18 +208,21 @@ pub(crate) fn emit_ownership(
         );
         // An emptied slot (`Take` after `RELEASE`) holds no elements.
         let done = skip_if_null(text, &LlvmOperand::reg(format!("{tag}_data")), state);
-        for index in 0..count {
-            let element_reg = format!("{tag}_{index}");
+        // One loop over the elements, whatever their number: unrolling grew
+        // the code with the vector's length on every retain and release.
+        let data = LlvmOperand::reg(format!("{tag}_data"));
+        let count_len = usize::try_from(count).expect("vector length fits usize");
+        let walk = format!("{tag}_walk");
+        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+            let element_reg = format!("{walk}_element");
             text.assign(
                 format!("{element_reg}_ptr"),
                 LlvmInst::GetElementPtr {
-                    inbounds: false,
+                    // The index stays below the vector's length.
+                    inbounds: true,
                     elem_ty: llvm(element),
-                    ptr: LlvmOperand::reg(format!("{tag}_data")),
-                    indices: vec![(
-                        I64,
-                        LlvmOperand::int(i64::try_from(index).expect("vector index fits i64")),
-                    )],
+                    ptr: data.clone(),
+                    indices: vec![(I64, at.clone())],
                 },
             );
             text.assign(
@@ -250,7 +240,7 @@ pub(crate) fn emit_ownership(
                 &LlvmOperand::reg(&element_reg),
                 state,
             );
-        }
+        });
         join(text, done, state);
     } else if *ty == Type::String {
         emit_string_buffer(text, op, operand);
@@ -521,7 +511,6 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 /// (the shapes `emit_ownership` handles).
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
-        || crate::log_emission::holds_counted_logger(module, ty)
         || nullable_object(module, ty)
         || general_alternative(ty).is_some() && object_class(module, ty).is_some()
         || is_region_type(ty)
@@ -540,7 +529,7 @@ pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
 }
 
 #[path = "library_ownership.rs"]
-mod library_ownership;
+pub(crate) mod library_ownership;
 
 /// Whether `ty` contains a STRING buffer the native code counts.
 pub(crate) fn contains_string(module: &Module, ty: &Type) -> bool {
@@ -589,23 +578,6 @@ pub(crate) fn weak_store_operand(
         ),
     );
     LlvmOperand::reg(&tag)
-}
-
-/// The object a weak binding or field reads from what it stores: the
-/// object while it lives, else null.
-pub(crate) fn weak_read(text: &mut crate::ir::LlvmModule, dest: &str, stored: &LlvmOperand) {
-    text.assign(
-        format!("{dest}_weakid"),
-        LlvmInst::cast(CastOp::PtrToInt, Ptr, stored.clone(), I64),
-    );
-    text.assign(
-        dest,
-        LlvmInst::call(
-            Ptr,
-            arc_runtime::WEAK_READ,
-            vec![(I64, LlvmOperand::reg(format!("{dest}_weakid")))],
-        ),
-    );
 }
 
 /// Registers the allocation at `base` (an object of the class named by the

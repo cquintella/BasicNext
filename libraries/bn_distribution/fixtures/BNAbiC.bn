@@ -1,0 +1,7 @@
+// C conformance module. Not a standard library: its one member is
+// abi_c/probe.c, which reaches the console only through the context.
+
+EXPORT CLASS Probe
+    PUBLIC STATIC FUNCTION Write() AS VOID OR Error
+    END FUNCTION
+END CLASS

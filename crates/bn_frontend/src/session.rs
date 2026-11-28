@@ -217,7 +217,15 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                             &tokens[index - 1].kind,
                             TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT"
                         );
-                    if !is_preceded_by_end_or_exit {
+                    // `FUNCTION(...)` is a type, and an INTERFACE method has no
+                    // body (0.6.ebnf): neither opens a block.
+                    let is_type = matches!(
+                        tokens.get(index + 1).map(|next| &next.kind),
+                        Some(TokenKind::Symbol(Symbol::LeftParen))
+                    );
+                    let in_interface =
+                        matches!(block_stack.last(), Some((OpenBlockKind::Interface, _)));
+                    if !is_preceded_by_end_or_exit && !is_type && !in_interface {
                         block_stack.push((OpenBlockKind::Function, token.span));
                     }
                 }
@@ -409,7 +417,19 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
             ),
             TokenKind::Keyword(word) => matches!(
                 word.as_str(),
-                "AND" | "OR" | "XOR" | "AS" | "TO" | "STEP" | "THEN" | "ELSE"
+                "AND"
+                    | "OR"
+                    | "XOR"
+                    | "AS"
+                    | "TO"
+                    | "STEP"
+                    | "THEN"
+                    | "ELSE"
+                    | "DIV"
+                    | "SHL"
+                    | "SHR"
+                    | "IS"
+                    | "IN"
             ),
             _ => false,
         };
@@ -752,6 +772,8 @@ fn scan_classified_tokens(source: &str) -> (Vec<ClassifiedToken>, Option<String>
 
 #[path = "session_accumulator.rs"]
 pub mod session_accumulator;
+#[path = "session_locator.rs"]
+pub mod session_locator;
 pub use session_accumulator::*;
 
 #[cfg(test)]

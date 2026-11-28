@@ -1,0 +1,86 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The group of an ended child stays out of reach of other programs: the
+//! child is not reaped while its tree names the group to the signal handlers.
+
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+use super::unix::{ProcessTree, is_registered};
+
+fn group_of(child: &Child) -> libc::pid_t {
+    libc::pid_t::try_from(child.id()).expect("pid")
+}
+
+fn spawn_true() -> Child {
+    use std::os::unix::process::CommandExt as _;
+    Command::new("/usr/bin/true")
+        .process_group(0)
+        .spawn()
+        .expect("spawn true")
+}
+
+fn wait_exited(tree: &ProcessTree, child: &Child) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !tree.child_exited(child).expect("waitid") {
+        assert!(Instant::now() < deadline, "the child did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn an_ended_child_is_reported_but_left_for_the_core_to_reap() {
+    let mut child = spawn_true();
+    let tree = ProcessTree::adopt(&child).expect("adopt");
+    wait_exited(&tree, &child);
+    // Not reaped yet: the group stays named and the child is still waitable.
+    assert!(is_registered(group_of(&child)));
+    tree.release_group();
+    assert!(!is_registered(group_of(&child)));
+    assert!(
+        child.try_wait().expect("reap").is_some(),
+        "the core reaps it"
+    );
+}
+
+#[test]
+fn releasing_twice_or_dropping_after_release_keeps_another_trees_slot() {
+    let mut first = spawn_true();
+    let first_tree = ProcessTree::adopt(&first).expect("adopt");
+    wait_exited(&first_tree, &first);
+    first_tree.release_group();
+    first_tree.release_group();
+    let mut second = spawn_true();
+    let second_tree = ProcessTree::adopt(&second).expect("adopt");
+    drop(first_tree);
+    assert!(
+        is_registered(group_of(&second)),
+        "the second group stays named"
+    );
+    wait_exited(&second_tree, &second);
+    drop(second_tree);
+    assert!(!is_registered(group_of(&second)));
+    let _ = first.wait();
+    let _ = second.wait();
+}
+
+/// A session started with the interrupt ignored (`nohup`, a background job)
+/// keeps it ignored: Ctrl-C handling does not take it over.
+#[test]
+#[allow(unsafe_code)]
+fn an_ignored_interrupt_stays_ignored() {
+    // SAFETY: setting a disposition touches no memory of ours.
+    unsafe { libc::signal(libc::SIGINT, libc::SIG_IGN) };
+    crate::cancel_on_interrupt(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        false,
+    )));
+    // SAFETY: an all-zero `sigaction` is a valid value for the kernel to fill.
+    let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only reads the current one into `current`.
+    let read = unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &raw mut current) };
+    assert_eq!(read, 0);
+    assert_eq!(current.sa_sigaction, libc::SIG_IGN);
+}

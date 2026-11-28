@@ -10,16 +10,17 @@
 
 use std::fmt::{self, Write as _};
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::{
-    abi::Signature,
+    abi::{ExternalSignature, Signature},
     debug::MdRef,
     emit::InstSink,
     function::LlvmFunction,
     global::LlvmGlobal,
     instructions::{InstructionEntry, LlvmInst},
     operands::LlvmOperand,
+    types::LlvmType,
 };
 
 /// Adds the globals `inst` reads to `names`.
@@ -48,6 +49,8 @@ enum Piece {
     Label(String),
     /// A declared function.
     Declaration(Signature),
+    /// A declared external function whose signature is dynamic.
+    ExternalDeclaration(ExternalSignature),
     /// A global variable or constant.
     Global(LlvmGlobal),
     /// A whole function built with the typed builder.
@@ -69,6 +72,9 @@ enum Piece {
     },
     /// `bnc -g`: the instructions that follow were lowered from `line`:`column`.
     DebugLocation { line: u32, column: u32 },
+    /// The allocas of a function, at the top of its entry block; it fills as
+    /// the body is lowered, without moving the pieces after it.
+    EntryAllocas(Vec<InstructionEntry>),
 }
 
 impl fmt::Display for Piece {
@@ -77,6 +83,7 @@ impl fmt::Display for Piece {
             Self::Instruction(entry) => writeln!(f, "{entry}"),
             Self::Label(name) => writeln!(f, "{name}:"),
             Self::Declaration(signature) => writeln!(f, "{signature}"),
+            Self::ExternalDeclaration(signature) => writeln!(f, "{signature}"),
             Self::Global(global) => writeln!(f, "{global}"),
             Self::Function(function) => write!(f, "{function}"),
             Self::FunctionStart(function) => writeln!(f, "{}", function.header()),
@@ -84,6 +91,9 @@ impl fmt::Display for Piece {
             Self::Blank => writeln!(f),
             Self::Comment(text) => writeln!(f, "; {text}"),
             Self::DebugFunction { .. } | Self::DebugLocation { .. } => Ok(()),
+            Self::EntryAllocas(entries) => {
+                entries.iter().try_for_each(|entry| writeln!(f, "{entry}"))
+            }
         }
     }
 }
@@ -94,6 +104,19 @@ pub(crate) struct LlvmModule {
     pieces: Vec<Piece>,
     /// The last number `fresh_tag` returned.
     tags: usize,
+    /// The index of the open function's `EntryAllocas` piece.
+    entry_slot: Option<usize>,
+    /// A function is open and its `EntryAllocas` piece not placed yet: it
+    /// goes after the label that opens the entry block, if one comes first.
+    entry_pending: bool,
+    /// Allocas asked for while `entry_pending`.
+    early_allocas: Vec<InstructionEntry>,
+    /// Declarations made while a function was open, written after every
+    /// piece (`add_declaration`).
+    late_declarations: Vec<Piece>,
+    /// The names declared so far, so a repeated declaration is found without
+    /// a scan of every piece.
+    declared: HashSet<String>,
 }
 
 impl LlvmModule {
@@ -103,18 +126,76 @@ impl LlvmModule {
     }
 
     fn append(&mut self, piece: Piece) {
+        if self.entry_pending {
+            match piece {
+                Piece::Label(_) => {
+                    self.pieces.push(piece);
+                    self.open_entry();
+                    return;
+                }
+                Piece::Instruction(_) => self.open_entry(),
+                _ => {}
+            }
+        }
         self.pieces.push(piece);
+    }
+
+    /// Places the `EntryAllocas` piece here, with the allocas asked for
+    /// before the entry block began.
+    fn open_entry(&mut self) {
+        self.entry_pending = false;
+        self.entry_slot = Some(self.pieces.len());
+        let early = std::mem::take(&mut self.early_allocas);
+        self.pieces.push(Piece::EntryAllocas(early));
+    }
+
+    /// `%dest = alloca ty` in the entry block of the open function, so a
+    /// slot used inside a loop is reserved once, not once per iteration.
+    /// Outside a function opened by [`Self::begin_function`] the alloca is
+    /// emitted where it stands.
+    pub(crate) fn entry_alloca(&mut self, dest: impl Into<String>, ty: LlvmType) {
+        let entry = InstructionEntry::assign(dest, LlvmInst::alloca(ty));
+        if self.entry_pending {
+            self.early_allocas.push(entry);
+            return;
+        }
+        match self.entry_slot.and_then(|slot| self.pieces.get_mut(slot)) {
+            Some(Piece::EntryAllocas(entries)) => entries.push(entry),
+            _ => self.append(Piece::Instruction(entry)),
+        }
     }
 
     /// Declares a function if not already declared.
     pub(crate) fn declare(&mut self, signature: Signature) {
-        if self.pieces.iter().any(|p| match p {
-            Piece::Declaration(s) => s.name == signature.name,
-            _ => false,
-        }) {
+        if !self.declared.insert(signature.name.to_string()) {
             return;
         }
-        self.append(Piece::Declaration(signature));
+        self.add_declaration(Piece::Declaration(signature));
+    }
+
+    /// Declares an external function with a dynamic signature if not already declared.
+    pub(crate) fn declare_external(&mut self, signature: ExternalSignature) {
+        if !self.declared.insert(signature.name.clone()) {
+            return;
+        }
+        self.add_declaration(Piece::ExternalDeclaration(signature));
+    }
+
+    /// Outside a function a declaration stands where it is made. Inside one
+    /// it waits in `late_declarations`, written after every piece: a
+    /// `declare` is valid anywhere at module level, and inserting it among
+    /// the pieces would move the positions `position` handed out (a
+    /// deferred `phi` would land before its label).
+    fn add_declaration(&mut self, declaration: Piece) {
+        if self.function_open() {
+            self.late_declarations.push(declaration);
+        } else {
+            self.append(declaration);
+        }
+    }
+
+    const fn function_open(&self) -> bool {
+        self.entry_pending || self.entry_slot.is_some()
     }
 
     /// Defines a global.
@@ -130,10 +211,16 @@ impl LlvmModule {
     /// Opens a function whose body the emitter writes next.
     pub(crate) fn begin_function(&mut self, header: LlvmFunction) {
         self.append(Piece::FunctionStart(header));
+        self.entry_slot = None;
+        self.entry_pending = true;
     }
 
     /// Closes the function [`Self::begin_function`] opened.
     pub(crate) fn end_function(&mut self) {
+        if self.entry_pending {
+            self.open_entry();
+        }
+        self.entry_slot = None;
         self.append(Piece::FunctionEnd);
     }
 
@@ -203,6 +290,7 @@ impl LlvmModule {
                     }
                 }
                 Piece::Declaration(_)
+                | Piece::ExternalDeclaration(_)
                 | Piece::Global(_)
                 | Piece::FunctionStart(_)
                 | Piece::FunctionEnd
@@ -210,7 +298,7 @@ impl LlvmModule {
                 | Piece::Comment(_)
                 | Piece::DebugFunction { .. }
                 | Piece::DebugLocation { .. } => {}
-                Piece::Label(_) => {}
+                Piece::Label(_) | Piece::EntryAllocas(_) => {}
             }
         }
         names
@@ -261,6 +349,9 @@ impl LlvmModule {
                 }
             }
         }
+        for declaration in &self.late_declarations {
+            let _ = write!(out, "{declaration}");
+        }
         out
     }
 
@@ -275,6 +366,7 @@ impl fmt::Display for LlvmModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.pieces
             .iter()
+            .chain(&self.late_declarations)
             .try_for_each(|piece| write!(f, "{piece}"))
     }
 }
@@ -296,7 +388,35 @@ impl InstSink for LlvmModule {
 #[cfg(test)]
 mod tests {
     use super::LlvmModule;
-    use crate::ir::{InstSink as _, LlvmFunction, LlvmInst, LlvmOperand, LlvmType};
+    use crate::ir::{
+        ExternalSignature, InstSink as _, LlvmFunction, LlvmInst, LlvmOperand, LlvmType,
+    };
+
+    /// A slot asked for inside a loop block is reserved at the top of the
+    /// entry block, and a position taken before it still holds.
+    #[test]
+    fn an_entry_alloca_lands_in_the_entry_block_and_keeps_positions() {
+        let mut module = LlvmModule::new();
+        module.begin_function(LlvmFunction::new_definition("f", LlvmType::Void, vec![]));
+        module.comment("prologue");
+        module.entry_alloca("early", LlvmType::I32);
+        module.label("b0");
+        module.emit(LlvmInst::Br {
+            dest: "loop".into(),
+        });
+        module.label("loop");
+        let position = module.position();
+        module.entry_alloca("slot", LlvmType::Ptr);
+        module.emit(LlvmInst::Ret { val: None });
+        let phi = LlvmInst::Phi {
+            ty: LlvmType::I32,
+            incoming: vec![(LlvmOperand::int(1), "b0".into())],
+        };
+        module.insert_assign(position, "x", phi);
+        module.end_function();
+        let expected = "define void @f() nounwind {\n; prologue\nb0:\n  %early = alloca i32\n  %slot = alloca ptr\n  br label %loop\nloop:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\n";
+        assert_eq!(module.render(), expected);
+    }
 
     #[test]
     fn a_module_renders_what_was_emitted_and_inserts_at_a_position() {
@@ -311,10 +431,39 @@ mod tests {
         };
         module.insert_assign(position, "x", phi);
         module.end_function();
-        let expected = "define void @f() {\nb0:\n  %x = phi i32 [ 1, %b1 ]\n  ret void\n}\n";
+        let expected =
+            "define void @f() nounwind {\nb0:\n  %x = phi i32 [ 1, %b1 ]\n  ret void\n}\n";
         assert_eq!(module.render(), expected);
         let typed = LlvmInst::store(LlvmType::I32, LlvmOperand::int(1), LlvmOperand::reg("s"));
         module.emit(typed);
         assert!(module.render().ends_with("  store i32 1, ptr %s\n"));
+    }
+
+    /// A symbol declared while a function is written goes after the module's
+    /// pieces, so a deferred `phi` stays at the position taken before it.
+    #[test]
+    fn a_declaration_inside_a_function_keeps_a_deferred_phi_after_its_label() {
+        let mut module = LlvmModule::new();
+        module.begin_function(LlvmFunction::new_definition("f", LlvmType::Void, vec![]));
+        module.label("b0");
+        module.label("b1");
+        let position = module.position();
+        let external = || ExternalSignature {
+            name: "bn_test_member".into(),
+            ret: LlvmType::I32,
+            params: vec![LlvmType::Ptr],
+            variadic: false,
+        };
+        module.declare_external(external());
+        module.declare_external(external());
+        module.emit(LlvmInst::Ret { val: None });
+        let phi = LlvmInst::Phi {
+            ty: LlvmType::I32,
+            incoming: vec![(LlvmOperand::int(1), "b0".into())],
+        };
+        module.insert_assign(position, "x", phi);
+        module.end_function();
+        let expected = "define void @f() nounwind {\nb0:\nb1:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\ndeclare i32 @bn_test_member(ptr)\n";
+        assert_eq!(module.render(), expected);
     }
 }

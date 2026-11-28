@@ -20,12 +20,17 @@ use crate::{eval::eval, options::InterpreterOptions, run::run};
 
 const USAGE: &str = "usage: bni <eval|check|lex|run|lsp|dap> [options] <file.bn>\ntry: bni --help";
 
-/// The protocol servers `bni lsp` and `bni dap` start. They are passed in
-/// because `bn_dap` depends on this crate.
+/// What the binary brings to the driver: the protocol servers `bni lsp` and
+/// `bni dap` start (passed in because `bn_dap` depends on this crate), and
+/// the registration of the libraries the binary was built with, beside the
+/// driver's own. A `bni` assembled outside the core composes its libraries
+/// here; the core knows none of them.
 #[derive(Clone, Copy, Debug)]
 pub struct Protocols {
     pub lsp: fn() -> Result<(), String>,
     pub dap: fn() -> Result<(), String>,
+    pub libraries: fn(&mut bn_interp::provider::Providers),
+    pub program_entry: fn(Option<&std::path::Path>),
 }
 
 /// The whole help, printed by `--help` and after an option error.
@@ -92,6 +97,8 @@ const STACK_MARGIN: usize = 8 * 1024 * 1024;
 /// [`COMMAND_STACK`]; `version` is the line `--version` prints.
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
+    crate::libraries::compose(protocols.libraries);
+    crate::libraries::configure_program_hook(protocols.program_entry);
     std::thread::Builder::new()
         .name("bni".into())
         .stack_size(COMMAND_STACK)

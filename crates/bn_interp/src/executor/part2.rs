@@ -153,6 +153,26 @@ impl Executor<'_, '_> {
                         *span,
                     ));
                 }
+                if self.emitter.is_none()
+                    && !weak
+                    && let Some(loaded) = symbols.get(symbol)
+                {
+                    match loaded {
+                        Value::Integer(i, k) => {
+                            set(values, *destination, Value::Integer(*i, *k));
+                            return Ok(());
+                        }
+                        Value::Float(f, k) => {
+                            set(values, *destination, Value::Float(*f, *k));
+                            return Ok(());
+                        }
+                        Value::Boolean(b) => {
+                            set(values, *destination, Value::Boolean(*b));
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
                 let loaded = symbols.get(symbol).cloned().ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
@@ -178,10 +198,27 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                if self.session_restored_symbols.remove(symbol) {
+                let source_val = value(values, *source, *span)?;
+                if self.emitter.is_none()
+                    && previous.is_none()
+                    && let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty)
+                    && ik == tk
+                {
+                    let stored = Value::Integer(*i, *ik);
+                    if self.call_depth == 0
+                        && let Some(captured) = &mut self.session_captured_symbols
+                    {
+                        captured.insert(*symbol, stored.clone());
+                    }
+                    symbols.insert(*symbol, stored);
+                    self.ownership_frames
+                        .last_mut()
+                        .expect("instruction executes in an ownership frame")
+                        .released_symbols
+                        .remove(symbol);
                     return Ok(());
                 }
-                let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
+                let stored = self.coerce_to(source_val.clone(), ty, *span)?;
                 if let (Some(Value::Vector(previous)), Value::Vector(next)) =
                     (symbols.get(symbol), &stored)
                     && previous.len() != next.len()
@@ -245,6 +282,57 @@ impl Executor<'_, '_> {
                 span,
             } => {
                 let left_value = value(values, *left, *span)?;
+                let right_value = value(values, *right, *span)?;
+                // Fast path: two operands of one machine integer kind (INT32 or
+                // INT64). A result that leaves the kind takes the general path,
+                // which reports the overflow.
+                if let (Value::Integer(l, left_kind), Value::Integer(r, right_kind)) =
+                    (left_value, right_value)
+                    && left_kind == right_kind
+                    && matches!(
+                        left_kind,
+                        bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64
+                    )
+                {
+                    let kind = *left_kind;
+                    if matches!(ty, Type::Integer(result_kind) if *result_kind == kind)
+                        && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
+                    {
+                        let result = match operator.as_str() {
+                            "Plus" => l64.checked_add(r64),
+                            "Minus" => l64.checked_sub(r64),
+                            "Star" => l64.checked_mul(r64),
+                            "Percent" if r64 != 0 => Some(l64.rem_euclid(r64)),
+                            _ => None,
+                        };
+                        if let Some(result) = result
+                            && (kind == bn_types::IntegerType::Int64
+                                || i32::try_from(result).is_ok())
+                        {
+                            set(
+                                values,
+                                *destination,
+                                Value::Integer(i128::from(result), kind),
+                            );
+                            return Ok(());
+                        }
+                    }
+                    if matches!(ty, Type::Boolean) {
+                        let cmp = match operator.as_str() {
+                            "Less" => Some(*l < *r),
+                            "LessEqual" => Some(*l <= *r),
+                            "Greater" => Some(*l > *r),
+                            "GreaterEqual" => Some(*l >= *r),
+                            "Assign" => Some(*l == *r),
+                            "NotEqual" => Some(*l != *r),
+                            _ => None,
+                        };
+                        if let Some(b) = cmp {
+                            set(values, *destination, Value::Boolean(b));
+                            return Ok(());
+                        }
+                    }
+                }
                 let pointer_len = if let Value::Pointer { handle, .. } = left_value {
                     Some(
                         u64::try_from(self.memory.len(*handle, *span)?).map_err(|_| {
@@ -261,7 +349,7 @@ impl Executor<'_, '_> {
                 let result = binary(
                     operator,
                     left_value,
-                    value(values, *right, *span)?,
+                    right_value,
                     ty,
                     *span,
                     &self.module.class_model,
@@ -299,11 +387,7 @@ impl Executor<'_, '_> {
                     result?
                 } else {
                     let name = std::sync::Arc::clone(name);
-                    let arguments = arguments
-                        .iter()
-                        .map(|argument| value(values, *argument, *span).cloned())
-                        .collect::<Result<Vec<_>, _>>()?;
-                    self.call_named(&name, arguments, *span)?
+                    self.call_named_from_slots(&name, arguments, values, *span)?
                 };
                 // A call that stopped returns nothing; only the STOP path of
                 // the IR sees its result (0.6.md, "`STOP`").
@@ -323,17 +407,53 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                let call = Instruction::Call {
-                    destination: *destination,
-                    callee: *callee,
-                    arguments: std::iter::once(*queue)
-                        .chain(std::iter::once(*task))
-                        .chain(arguments.iter().copied())
-                        .collect(),
-                    ty: ty.clone(),
-                    span: *span,
+                let task_name = match value(values, *task, *span)? {
+                    Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                    _ => None,
                 };
-                self.instruction(&call, symbols, values)?;
+                let task_args = arguments
+                    .iter()
+                    .map(|id| value(values, *id, *span).cloned())
+                    .collect::<Result<Vec<_>, _>>()?;
+                if let (Some(callee_id), Some(queue_id)) = (callee, queue) {
+                    let callee_name = match value(values, *callee_id, *span)? {
+                        Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                        _ => None,
+                    };
+                    if let (Some(callee_name), Some(task_name)) = (callee_name, task_name) {
+                        let queue_val = value(values, *queue_id, *span)?.clone();
+                        if let Some(outcome) = self.call_library_async(
+                            &callee_name,
+                            &queue_val,
+                            &task_name,
+                            task_args,
+                            *span,
+                        ) {
+                            set(values, *destination, outcome?);
+                            return Ok(());
+                        }
+                    }
+                    let call = Instruction::Call {
+                        destination: *destination,
+                        callee: *callee_id,
+                        arguments: std::iter::once(*queue_id)
+                            .chain(std::iter::once(*task))
+                            .chain(arguments.iter().copied())
+                            .collect(),
+                        ty: ty.clone(),
+                        span: *span,
+                    };
+                    self.instruction(&call, symbols, values)?;
+                } else if let Some(task_name) = task_name {
+                    let outcome = self.call_core_async(&task_name, task_args, *span);
+                    set(values, *destination, outcome);
+                } else {
+                    return Err(crate::runtime_error(
+                        bn_diag::DiagId::FUNCTION_NOT_FOUND,
+                        bn_catalog::text("frontend", "msg.async_requires_named_target"),
+                        *span,
+                    ));
+                }
             }
             Instruction::DispatchAwait {
                 destination,
@@ -343,14 +463,36 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                let call = Instruction::Call {
-                    destination: *destination,
-                    callee: *callee,
-                    arguments: vec![*ticket, *timeout],
-                    ty: ty.clone(),
-                    span: *span,
-                };
-                self.instruction(&call, symbols, values)?;
+                let ticket_val = value(values, *ticket, *span)?.clone();
+                let timeout_val = value(values, *timeout, *span)?.clone();
+                if let Some(callee_id) = callee {
+                    if let Value::Function(callee_name) = value(values, *callee_id, *span)? {
+                        let callee_name = std::sync::Arc::clone(callee_name);
+                        if let Some(outcome) = self.call_library_await(
+                            &callee_name,
+                            &ticket_val,
+                            &timeout_val,
+                            ty,
+                            *span,
+                        ) {
+                            self.drain_async_outputs();
+                            set(values, *destination, outcome?);
+                            return Ok(());
+                        }
+                    }
+                    let call = Instruction::Call {
+                        destination: *destination,
+                        callee: *callee_id,
+                        arguments: vec![*ticket, *timeout],
+                        ty: ty.clone(),
+                        span: *span,
+                    };
+                    self.instruction(&call, symbols, values)?;
+                } else {
+                    let outcome = self.call_core_await(&ticket_val, &timeout_val, ty, *span)?;
+                    self.drain_async_outputs();
+                    set(values, *destination, outcome);
+                }
             }
             Instruction::Input {
                 destination,
@@ -363,7 +505,7 @@ impl Executor<'_, '_> {
                         |error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         },
@@ -401,12 +543,33 @@ impl Executor<'_, '_> {
             Instruction::Vector {
                 destination,
                 values: elements,
+                ty,
                 span,
-                ..
             } => {
+                // Each element takes the vector's element type (`[4, 6000000000]`
+                // of an `INT64[2]` holds two `INT64`), as `bnc` stores it.
+                let element_type = match ty {
+                    Type::Vector { element, .. }
+                        if matches!(element.as_ref(), Type::Integer(_) | Type::Float(_)) =>
+                    {
+                        Some(element.as_ref())
+                    }
+                    _ => None,
+                };
                 let vector = elements
                     .iter()
-                    .map(|element| value(values, *element, *span).cloned())
+                    .map(|element| {
+                        let item = value(values, *element, *span)?.clone();
+                        match element_type {
+                            // A row of a multidimensional literal stays as built.
+                            Some(element_type)
+                                if matches!(item, Value::Integer(..) | Value::Float(..)) =>
+                            {
+                                self.coerce_to(item, element_type, *span)
+                            }
+                            _ => Ok(item),
+                        }
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 set(values, *destination, Value::vector(vector));
             }
@@ -597,7 +760,7 @@ impl Executor<'_, '_> {
                         write!(self.output, " ").map_err(|error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         })?;
@@ -606,7 +769,7 @@ impl Executor<'_, '_> {
                         |error| {
                             runtime_error(
                                 bn_diag::DiagId::OUTPUT_ERROR,
-                                format!("cannot write output: {error}"),
+                                bn_rt::cannot_write_output(&error),
                                 *span,
                             )
                         },
@@ -615,7 +778,7 @@ impl Executor<'_, '_> {
                 writeln!(self.output).map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;
@@ -625,7 +788,7 @@ impl Executor<'_, '_> {
                 write!(self.output, "\x1b[2J\x1b[H").map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;
@@ -635,7 +798,7 @@ impl Executor<'_, '_> {
                 write!(self.output, "\x07").map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::OUTPUT_ERROR,
-                        format!("cannot write output: {error}"),
+                        bn_rt::cannot_write_output(&error),
                         *span,
                     )
                 })?;
@@ -655,10 +818,17 @@ impl Executor<'_, '_> {
                     _ if is_host_file_type(type_name) => {
                         self.host_allocate("FileSystem", "File", *span)?
                     }
-                    _ => match self.allocate_from_library(type_name, *span) {
-                        Some(allocated) => allocated?,
-                        None => self.allocate_heap_object(type_name, *span)?,
-                    },
+                    _ if self.library_type(type_name).is_some() => {
+                        let constructor_arguments = arguments
+                            .iter()
+                            .map(|argument| value(values, *argument, *span).cloned())
+                            .collect::<Result<Vec<_>, _>>()?;
+                        match self.allocate_from_library(type_name, &constructor_arguments, *span) {
+                            Some(allocated) => allocated?,
+                            None => self.allocate_heap_object(type_name, *span)?,
+                        }
+                    }
+                    _ => self.allocate_heap_object(type_name, *span)?,
                 };
                 set(values, *destination, allocated);
             }
@@ -738,7 +908,7 @@ impl Executor<'_, '_> {
                 span,
                 ..
             } => {
-                let loaded = self.statics.get(&(class.clone(), field.clone())).cloned();
+                let loaded = self.statics.get(class, field).cloned();
                 let loaded = loaded.ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
@@ -759,7 +929,7 @@ impl Executor<'_, '_> {
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = self
                     .statics
-                    .insert((class.clone(), field.clone()), stored)
+                    .insert(class, field, stored)
                     .unwrap_or(Value::Null);
                 if let Some(previous) = previous {
                     set(values, *previous, replaced);
@@ -779,20 +949,23 @@ impl Executor<'_, '_> {
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
                     .collect::<Result<Vec<_>, _>>()?;
                 let source = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
-                let key = (class.clone(), field.clone());
-                let mut target = self.statics.get(&key).cloned().ok_or_else(|| {
+                // Taken out of the table, so a vector the static alone holds is
+                // written in place instead of copied whole; it always goes back.
+                let mut target = self.statics.remove(class, field).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         format!("STATIC {class}.{field} has no value"),
                         *span,
                     )
                 })?;
-                if let Some(previous) = previous {
-                    let replaced = self.element_at(&target, &indices, *span)?;
-                    set(values, *previous, replaced);
-                }
-                self.set_index(&mut target, &indices, source, *span)?;
-                self.statics.insert(key, target);
+                let written = previous
+                    .map_or(Ok(()), |previous| {
+                        self.element_at(&target, &indices, *span)
+                            .map(|replaced| set(values, previous, replaced))
+                    })
+                    .and_then(|()| self.set_index(&mut target, &indices, source, *span));
+                self.statics.insert(class, field, target);
+                written?;
             }
         }
         Ok(())

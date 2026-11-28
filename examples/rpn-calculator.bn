@@ -3,10 +3,31 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-IMPORT BNMath AS Math
-
 // Reverse Polish notation calculator.
 // Enter one token per line: digits 0 to 9, +, -, *, /, =, or Q.
+
+FUNCTION ParseNumber(token AS STRING) AS FLOAT
+    IF token = "1" THEN
+        RETURN 1.0
+    ELSE IF token = "2" THEN
+        RETURN 2.0
+    ELSE IF token = "3" THEN
+        RETURN 3.0
+    ELSE IF token = "4" THEN
+        RETURN 4.0
+    ELSE IF token = "5" THEN
+        RETURN 5.0
+    ELSE IF token = "6" THEN
+        RETURN 6.0
+    ELSE IF token = "7" THEN
+        RETURN 7.0
+    ELSE IF token = "8" THEN
+        RETURN 8.0
+    ELSE IF token = "9" THEN
+        RETURN 9.0
+    END IF
+    RETURN 0.0
+END FUNCTION
 
 CLASS RpnCalculator
 
@@ -27,7 +48,7 @@ CLASS RpnCalculator
     END FUNCTION
 
     PRIVATE FUNCTION PushNumber(token AS STRING) AS VOID
-        SELF.Push(Math.VAL(token))
+        SELF.Push(ParseNumber(token))
     END FUNCTION
 
     PRIVATE FUNCTION Push(value AS FLOAT) AS VOID

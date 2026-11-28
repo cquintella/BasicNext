@@ -1,5 +1,4 @@
-// Basic Next 0.5.0 BNDispatch example: typed parallel approximation of pi.
-IMPORT BNDispatch AS Dispatch
+// Basic Next 0.5.0 core ASYNC example: typed parallel approximation of pi.
 
 ASYNC FUNCTION PiPart0() AS FLOAT OR Error
     LET sum AS FLOAT = 0.0
@@ -46,15 +45,10 @@ ASYNC FUNCTION PiPart3() AS FLOAT OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(4)
-    IF queue IS Error THEN
-        PRINT "queue error"
-        RETURN
-    END IF
-    LET first AS Dispatch.Ticket OR Error = queue.Async(PiPart0)
-    LET second AS Dispatch.Ticket OR Error = queue.Async(PiPart1)
-    LET third AS Dispatch.Ticket OR Error = queue.Async(PiPart2)
-    LET fourth AS Dispatch.Ticket OR Error = queue.Async(PiPart3)
+    LET first AS Task OR Error = ASYNC PiPart0()
+    LET second AS Task OR Error = ASYNC PiPart1()
+    LET third AS Task OR Error = ASYNC PiPart2()
+    LET fourth AS Task OR Error = ASYNC PiPart3()
     IF first IS Error THEN
         RETURN
     END IF
@@ -84,5 +78,4 @@ FUNCTION Start() AS VOID
         RETURN
     END IF
     PRINT "pi ~= ", p0 + p1 + p2 + p3
-    queue.Close(60000)
 END FUNCTION

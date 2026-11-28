@@ -81,14 +81,18 @@ pub(crate) fn binary_type(
 /// destination then checks (0.6.md, "Integer constants without a
 /// destination"). An operand already settled to `INT32` makes the operation
 /// run-time arithmetic instead, so its overflow still stops the program.
+/// An `IntegerLiteral` type carries its operand's constant value (a literal,
+/// or an operation already folded), so the fold reads the two operand types
+/// instead of walking the operands again: a chain of n terms folds in O(n).
 fn folded_integer(left: &Type, right: &Type, expression: &Expression) -> Option<Type> {
-    if !matches!(
-        (left, right),
-        (Type::IntegerLiteral(_), Type::IntegerLiteral(_))
-    ) {
+    let (Type::IntegerLiteral(left), Type::IntegerLiteral(right)) = (left, right) else {
         return None;
-    }
-    constant_integer(expression).map(|value| Type::IntegerLiteral(value.to_string()))
+    };
+    let ExpressionKind::Binary { operator, .. } = &expression.kind else {
+        return None;
+    };
+    fold_integer(operator, parse_integer(left)?, parse_integer(right)?)
+        .map(|value| Type::IntegerLiteral(value.to_string()))
 }
 
 pub(crate) fn conversion_allowed(source: &Type, target: &Type) -> bool {

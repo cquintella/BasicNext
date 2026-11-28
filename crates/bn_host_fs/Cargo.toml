@@ -2,7 +2,7 @@
 name = "bn_host_fs"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next HOST.FileSystem provider (files under the host filesystem policy)"
 license.workspace = true
 publish = false

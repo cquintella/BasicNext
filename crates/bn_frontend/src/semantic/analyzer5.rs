@@ -2,8 +2,16 @@
 use super::*;
 
 impl Analyzer {
-    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     pub(crate) fn expression(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        crate::stack::guarded(|| self.unbounded_expression(expression, locals))
+    }
+
+    #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
+    fn unbounded_expression(
         &mut self,
         expression: &Expression,
         locals: &HashMap<String, Symbol>,
@@ -251,9 +259,7 @@ impl Analyzer {
                         }
                         Type::ImportedNamed { module, name }
                     }
-                    Type::Named(name) if matches!(name.as_str(), "FS.File" | "DataFrame") => {
-                        Type::Named(name)
-                    }
+                    Type::Named(name) if name == "FS.File" => Type::Named(name),
                     _ => {
                         if self.declaration_kinds.get(type_name) != Some(&DeclarationKind::Class) {
                             return Err(error(
@@ -325,10 +331,18 @@ impl Analyzer {
                 let operand_type = self.expression(operand, locals)?;
                 match operator.as_str() {
                     "Minus" if is_numeric(&operand_type) => {
-                        if matches!(operand_type, Type::IntegerLiteral(_))
-                            && let Some(value) = constant_integer(expression)
+                        // The operand's type carries its constant value.
+                        if let Type::IntegerLiteral(text) = &operand_type
+                            && let Some(value) = parse_integer(text).and_then(i128::checked_neg)
                         {
                             Ok(Type::IntegerLiteral(value.to_string()))
+                        } else if operand_type == Type::FloatLiteral
+                            && float_literal_leaf(expression).is_some()
+                        {
+                            // A negated float literal is a literal: it takes the
+                            // type of the operand beside it (0.6.md, "Floating-point
+                            // literals out of range").
+                            Ok(Type::FloatLiteral)
                         } else {
                             Ok(default_literal_type(operand_type))
                         }
@@ -377,6 +391,13 @@ impl Analyzer {
                     let (left_type, right_type) =
                         self.settle_undestined_operands(expression, left_type, right_type)?;
                     let result = binary_type(operator, &left_type, &right_type, expression)?;
+                    let context = bn_catalog::fill(
+                        "frontend",
+                        "msg.binary_operator",
+                        &[("operator", &operator)],
+                    );
+                    float32_operand_literal(left, &left_type, &right_type, &context)?;
+                    float32_operand_literal(right, &right_type, &left_type, &context)?;
                     self.literal_takes_float_type(left, &left_type, &right_type);
                     self.literal_takes_float_type(right, &right_type, &left_type);
                     Ok(result)
@@ -388,6 +409,9 @@ impl Analyzer {
                 } else {
                     self.call(callee, arguments, locals, expression.span)
                 }
+            }
+            ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+                self.core_async_submit(target, arguments, locals, expression.span)
             }
             ExpressionKind::Member { object, name }
                 if matches!(object.kind, ExpressionKind::Super) =>
@@ -519,14 +543,11 @@ impl Analyzer {
             ExpressionKind::Name { name } => self.lookup(name, locals).map(|symbol| symbol.id),
             _ => None,
         };
-        self.record_expression(expression.span, &ty, symbol_id);
+        self.record_expression(expression.id, expression.span, &ty, symbol_id);
         if let ExpressionKind::Member { object, name } = &expression.kind {
             if matches!(object.kind, ExpressionKind::Super)
                 && let Ok(base) = self.direct_base(expression.span)
-                && let Some(resolved) = self
-                    .expressions
-                    .iter_mut()
-                    .find(|resolved| resolved.span == expression.span)
+                && let Some(resolved) = self.resolved_mut(expression.id)
             {
                 resolved.member_target = Some(MemberTarget {
                     module: None,
@@ -534,11 +555,7 @@ impl Analyzer {
                     name: name.clone(),
                 });
             }
-            let object_type = self
-                .expressions
-                .iter()
-                .find(|resolved| resolved.span == object.span)
-                .map(|resolved| resolved.ty.clone());
+            let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
                 let resolved_owner = target
                     .owner
@@ -547,31 +564,21 @@ impl Analyzer {
                 if let Some(owner) = resolved_owner {
                     target.owner = Some(owner);
                 }
-                if let Some(resolved) = self
-                    .expressions
-                    .iter_mut()
-                    .find(|resolved| resolved.span == expression.span)
-                {
+                if let Some(resolved) = self.resolved_mut(expression.id) {
                     resolved.member_target = Some(target);
                 }
             }
         }
         if matches!(expression.kind, ExpressionKind::New { .. })
             && let Some(target) = constructor_target(&ty)
-            && let Some(resolved) = self
-                .expressions
-                .iter_mut()
-                .find(|resolved| resolved.span == expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.id)
         {
             resolved.member_target = Some(target);
         }
         if let ExpressionKind::Call { callee, .. } = &expression.kind
             && matches!(callee.kind, ExpressionKind::Super)
             && let Ok(base) = self.direct_base(expression.span)
-            && let Some(resolved) = self
-                .expressions
-                .iter_mut()
-                .find(|resolved| resolved.span == expression.span)
+            && let Some(resolved) = self.resolved_mut(expression.id)
         {
             resolved.member_target = Some(MemberTarget {
                 module: None,

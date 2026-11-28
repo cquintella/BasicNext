@@ -275,3 +275,29 @@ END CLASS";
     assert!(exported.contains("EXPORT CONST MAX_LIMIT = 100"));
     assert!(!exported.contains("    EXPORT CLASS Another"));
 }
+
+#[test]
+fn interface_methods_and_function_types_open_no_block() {
+    assert!(matches!(
+        classify_submission("INTERFACE Greeter\n    FUNCTION Greet() AS STRING\nEND INTERFACE"),
+        SubmissionCompleteness::Complete { .. }
+    ));
+    assert!(matches!(
+        classify_submission("LET f AS FUNCTION(INTEGER) AS INTEGER = Twice"),
+        SubmissionCompleteness::Complete { .. }
+    ));
+}
+
+#[test]
+fn a_trailing_keyword_operator_continues_the_turn() {
+    // The keyword operators of 0.6.ebnf (the remainder operator is `%`, not a word).
+    for operator in ["DIV", "SHL", "SHR", "IS", "IN"] {
+        assert!(
+            matches!(
+                classify_submission(&format!("x = 10 {operator}")),
+                SubmissionCompleteness::Incomplete { .. }
+            ),
+            "{operator}"
+        );
+    }
+}

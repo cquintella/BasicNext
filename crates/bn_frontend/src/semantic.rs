@@ -4,13 +4,14 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bn_types::class_model::ClassModel;
 
 use crate::{
     ast::{
-        Block, DeclarationKind, DestructuringBinding, Expression, ExpressionKind, ForHeader,
-        FunctionSignature, Item, Literal, Program, Statement, TypeReference,
+        Block, DeclarationKind, DestructuringBinding, ExprId, Expression, ExpressionKind,
+        ForHeader, FunctionSignature, Item, Literal, Program, Statement, TypeReference,
     },
     diagnostic::{DiagId, Diagnostic, DiagnosticValue, Label, LabelStyle},
     module_graph::{ModuleGraph, ModuleId},
@@ -31,6 +32,7 @@ pub(crate) fn typeof_name(ty: &Type) -> String {
 
 #[path = "semantic/helpers1.rs"]
 mod helpers1;
+pub(crate) use helpers1::is_core_task_type;
 #[allow(clippy::wildcard_imports)]
 use helpers1::*;
 pub(crate) use helpers1::{constant_integer, is_dispatch_class};
@@ -75,10 +77,16 @@ impl SymbolId {
 
 impl SemanticModel {
     #[must_use]
-    pub fn expression(&self, span: Span) -> Option<&ResolvedExpression> {
-        self.expressions
-            .iter()
-            .find(|expression| expression.span == span)
+    pub fn expression(&self, id: ExprId) -> Option<&ResolvedExpression> {
+        self.expression_index
+            .get(&id)
+            .and_then(|&index| self.expressions.get(index))
+    }
+
+    /// The resolved type of the function return type reference at `span`.
+    #[must_use]
+    pub(crate) fn return_type(&self, span: Span) -> Option<&Type> {
+        self.return_types.get(&span)
     }
 
     #[must_use]
@@ -98,31 +106,29 @@ pub struct ResolvedSymbol {
     pub span: Span,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SemanticModel {
     pub symbols: Vec<ResolvedSymbol>,
     pub expressions: Vec<ResolvedExpression>,
+    /// The position of each entry of `expressions`, by node id: a lookup per
+    /// node stays O(1) on a long expression.
+    expression_index: HashMap<ExprId, usize>,
+    /// The resolved type of each function return type reference, by its span
+    /// (a type reference is source text, never desugared).
+    return_types: HashMap<Span, Type>,
     pub layouts: HashMap<String, u64>,
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
-    pub bnmath_modules: HashSet<ModuleId>,
-    /// The `BNLog` modules this module imports: their `Logger` is a counted
-    /// handle (ARC), released when its last binding ends.
-    pub bnlog_modules: HashSet<ModuleId>,
-    /// The `BNCrypto` modules this module imports: their handles and the
-    /// `KeyPair` record are counted, released when the last binding ends.
-    pub bncrypto_modules: HashSet<ModuleId>,
-    /// The `BNJson` modules this module imports: their `Json` handle is counted.
-    pub bnjson_modules: HashSet<ModuleId>,
-    /// The `BNData` modules this module imports: their `DataFrame` handle is counted.
-    pub bndata_modules: HashSet<ModuleId>,
-    /// The `BNSqlite` modules this module imports: their `Connection` handle is counted.
-    pub bnsqlite_modules: HashSet<ModuleId>,
-    /// The `BNCompress` modules this module imports: their handles are counted.
-    pub bncompress_modules: HashSet<ModuleId>,
+    /// The classes a library module served through its binding descriptor
+    /// counts (its `handle` records): a copy retains one, the end of the
+    /// last binding releases it.
+    pub counted_library_classes: HashSet<(ModuleId, String)>,
+    /// The `HOST` capabilities each such library writes through, by the
+    /// module name a program imports (its `uses` records).
+    pub library_capabilities: HashMap<String, Vec<String>>,
     /// The standard (`modules/bn/`) modules this module imports.
     pub standard_modules: HashSet<ModuleId>,
-    pub module_constants: HashMap<(ModuleId, String), ConstantValue>,
+    pub module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     /// Instance data members known to semantic analysis for imported and HOST
     /// record-like types. Lowering projects these into IR layouts without
     /// leaking semantic identities into `bn_ir`.
@@ -136,6 +142,20 @@ pub struct SemanticModel {
     /// `STRUCT` fields a destructuring `LET` reads. The read has no member
     /// expression of its own, so the unused-field check consults this list.
     pub destructured_fields: Vec<MemberTarget>,
+    /// The typed library member that serves a polymorphic call, by the
+    /// span of its callee (`Math.ABS` of an `INT64` → `ABS_INT64`).
+    pub typed_calls: HashMap<Span, TypedCall>,
+}
+
+/// A call to a polymorphic library form, served by a typed member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TypedCall {
+    /// The module that declares the member.
+    pub module: ModuleId,
+    /// The typed member (`MIN_INT64`, `MAX_FLOAT32_VECTOR`).
+    pub member: String,
+    /// The type each scalar operand converts to; `None` for the vector form.
+    pub operand: Option<Type>,
 }
 
 #[derive(Clone, Debug)]
@@ -188,6 +208,7 @@ impl SemanticModel {
 
 #[derive(Debug)]
 pub struct ResolvedExpression {
+    pub id: ExprId,
     pub span: Span,
     pub type_name: String,
     pub ty: Type,
@@ -266,8 +287,11 @@ impl From<crate::host_spec::SpecType> for Type {
     }
 }
 
+#[path = "semantic/spelling.rs"]
+mod spelling;
 #[path = "semantic/type_ops.rs"]
 mod type_ops;
+pub use spelling::source_type_text;
 pub(crate) use type_ops::*;
 #[derive(Clone)]
 struct Symbol {
@@ -352,7 +376,11 @@ struct Analyzer {
     type_alias_uses: std::cell::RefCell<HashSet<String>>,
     globals: HashMap<String, Symbol>,
     members: HashMap<String, HashMap<String, Member>>,
-    module_exports: HashMap<ModuleId, HashMap<String, Type>>,
+    /// The typed members (`ABS_INT64`) each library module's descriptor
+    /// serves.
+    typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
+    typed_calls: HashMap<Span, TypedCall>,
+    module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
     current_class: Option<String>,
@@ -363,14 +391,17 @@ struct Analyzer {
     /// subtype relation (`bn_types::class_model`).
     class_model: ClassModel,
     declared_members: HashMap<String, std::collections::HashSet<String>>,
-    imported_types: HashMap<(ModuleId, String), ImportedTypeInfo>,
-    bnmath_modules: HashSet<ModuleId>,
+    imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
     standard_modules: HashSet<ModuleId>,
     is_standard_module: bool,
     next_symbol: u32,
     next_type: u32,
     symbols: Vec<ResolvedSymbol>,
     expressions: Vec<ResolvedExpression>,
+    /// The position of each entry of `expressions`, by node id.
+    expression_index: HashMap<ExprId, usize>,
+    /// Resolved function return types, by the span of their type reference.
+    return_types: HashMap<Span, Type>,
     layouts: HashMap<String, u64>,
     executable_module: bool,
     allow_variable_vectors: bool,
@@ -407,7 +438,6 @@ pub fn analyze(program: &Program) -> Result<SemanticModel, Diagnostic> {
         HashMap::new(),
         HashMap::new(),
         HashSet::new(),
-        HashSet::new(),
         true,
         false,
     )
@@ -426,7 +456,6 @@ pub fn analyze_with_warnings(program: &Program) -> Result<SemanticAnalysis, Diag
         HashMap::new(),
         HashMap::new(),
         HashMap::new(),
-        HashSet::new(),
         HashSet::new(),
         true,
         false,
@@ -473,8 +502,12 @@ fn analyze_modules_with_warnings_mode(
     for module in &graph.modules {
         exports.insert(module.id, exported_declarations(module, &exports));
     }
-    let imported_types = imported_type_catalog(graph);
-    let module_constants = exported_constants(graph);
+    // Built once for the graph and shared by every module's analysis.
+    let exports = Arc::new(exports);
+    let imported_types = Arc::new(imported_type_catalog(graph));
+    let module_constants = Arc::new(exported_constants(graph));
+    let capabilities = library_capabilities(graph);
+    let typed = Arc::new(typed_members(graph));
     let mut models = Vec::with_capacity(graph.modules.len());
     let mut warnings = Vec::new();
     for module in &graph.modules {
@@ -505,31 +538,24 @@ fn analyze_modules_with_warnings_mode(
             });
         }
         let imported_modules = module_imports(module);
-        let bnmath_modules = graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(crate::module_graph::StandardModule::BNMath))
-                    .then_some(loaded.id)
-            })
-            .collect();
         let standard_modules = graph
             .modules
             .iter()
-            .filter_map(|loaded| loaded.standard_module.map(|_| loaded.id))
+            .filter_map(|loaded| loaded.binding.as_ref().map(|_| loaded.id))
             .collect();
         let analysis = analyze_with_modules_mode(
             &module.program,
-            exports.clone(),
+            Arc::clone(&exports),
             imported_modules,
             module_analysis::export_selectors(module),
-            imported_types.clone(),
-            module_constants.clone(),
-            bnmath_modules,
+            Arc::clone(&imported_types),
+            Arc::clone(&module_constants),
             standard_modules,
+            capabilities.clone(),
+            Arc::clone(&typed),
             module.id == graph.root,
-            module.standard_module.is_some(),
-            module.standard_module.is_some(),
+            module.binding.is_some(),
+            module.binding.is_some(),
             collect_warnings,
         )
         .map_err(|diagnostic| ModuleAnalysisError {
@@ -554,20 +580,30 @@ fn analyze_modules_with_warnings_mode(
     Ok(ModuleAnalysis { models, warnings })
 }
 
+/// The `HOST` capabilities each library served by its descriptor writes
+/// through (`uses`), by the module name a program imports. Known before a
+/// module is analyzed, so its import warnings see them.
+fn library_capabilities(graph: &ModuleGraph) -> HashMap<String, Vec<String>> {
+    graph
+        .modules
+        .iter()
+        .filter_map(|loaded| {
+            let table = loaded.binding.as_ref()?;
+            let name = loaded.path.file_stem()?.to_str()?;
+            Some((name.to_owned(), table.uses.clone()))
+        })
+        .collect()
+}
+
 fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGraph) {
-    let find_std = |std| {
-        graph
-            .modules
-            .iter()
-            .filter_map(|loaded| (loaded.standard_module == Some(std)).then_some(loaded.id))
-            .collect()
-    };
-    model.bnlog_modules = find_std(crate::module_graph::StandardModule::BNLog);
-    model.bncrypto_modules = find_std(crate::module_graph::StandardModule::BNCrypto);
-    model.bnjson_modules = find_std(crate::module_graph::StandardModule::BNJson);
-    model.bndata_modules = find_std(crate::module_graph::StandardModule::BNData);
-    model.bnsqlite_modules = find_std(crate::module_graph::StandardModule::BNSqlite);
-    model.bncompress_modules = find_std(crate::module_graph::StandardModule::BNCompress);
+    for loaded in &graph.modules {
+        let Some(table) = loaded.binding.as_ref() else {
+            continue;
+        };
+        model
+            .counted_library_classes
+            .extend(table.handles.keys().map(|class| (loaded.id, class.clone())));
+    }
 }
 
 #[path = "semantic/module_analysis.rs"]
@@ -595,7 +631,9 @@ mod destructuring;
 mod float_literal;
 #[path = "semantic/literal_settle.rs"]
 mod literal_settle;
-use float_literal::{check_float_literal, float32_destination};
+use float_literal::{
+    check_float_literal, float_literal_leaf, float32_destination, float32_operand_literal,
+};
 #[path = "semantic/host_defaults.rs"]
 mod host_defaults;
 pub(crate) use analyzer8::{declaration_type, function_type, type_from_atom, type_from_reference};
@@ -619,4 +657,39 @@ fn default_span() -> Span {
             column: 1,
         },
     }
+}
+
+/// The typed members (`ABS_INT64`) each library module's descriptor serves,
+/// with their parameter counts, by module: the forms a polymorphic call may
+/// be served by.
+fn typed_members(graph: &ModuleGraph) -> HashMap<ModuleId, HashMap<String, usize>> {
+    graph
+        .modules
+        .iter()
+        .filter_map(|loaded| {
+            let table = loaded.binding.as_ref()?;
+            let members = table
+                .members
+                .iter()
+                .filter(|(name, _)| bn_types::typed_member_public_name(name).is_some())
+                .filter_map(|(name, binding)| match binding {
+                    bn_ir::binding::MemberBinding::Native(native) => {
+                        Some((name.clone(), native.parameters.len()))
+                    }
+                    bn_ir::binding::MemberBinding::Body => {
+                        loaded.program.items.iter().find_map(|item| match item {
+                            Item::Declaration {
+                                kind: DeclarationKind::Function,
+                                name: fn_name,
+                                signature: Some(sig),
+                                ..
+                            } if fn_name == name => Some((name.clone(), sig.parameters.len())),
+                            _ => None,
+                        })
+                    }
+                })
+                .collect::<HashMap<_, _>>();
+            (!members.is_empty()).then_some((loaded.id, members))
+        })
+        .collect()
 }

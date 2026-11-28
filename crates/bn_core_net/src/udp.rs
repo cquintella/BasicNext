@@ -13,7 +13,7 @@ use super::{Endpoint, UdpPacket, UdpSocket};
 /// The largest datagram one `SendTo` or `Receive` moves (`bn_limits`).
 #[must_use]
 pub fn datagram_max() -> usize {
-    bn_limits::web_limits().datagram_max_bytes
+    bn_limits::net_limits().datagram_max_bytes
 }
 
 fn closed(operation: &'static str) -> NetError {
@@ -43,12 +43,14 @@ fn datagram_length(operation: &'static str, action: &str, length: i128) -> Resul
 /// The endpoint is in use, the operating system refuses it, or another
 /// operating-system failure.
 pub fn udp_bind(endpoint: Endpoint) -> Result<UdpSocket, NetError> {
+    const OPERATION: &str = "HOST.Net.UDPBind";
+    let action = format!("bind {endpoint}");
     UdpSocket::bind(endpoint).map_err(|error| {
-        NetError::new(
-            "HOST.Net.UDPBind",
-            format!("bind {endpoint}"),
-            Failure::Io(error),
-        )
+        if super::socket::is_quota_error(&error) {
+            super::quota_exceeded(OPERATION, action)
+        } else {
+            NetError::new(OPERATION, action, Failure::Io(error))
+        }
     })
 }
 
@@ -141,6 +143,7 @@ mod tests {
 
     #[test]
     fn udp_errors_carry_portable_codes() {
+        let _lock = crate::socket::socket_test_lock();
         let loopback = Address::parse("127.0.0.1").unwrap();
         let socket = udp_bind(Endpoint::new(loopback, 0)).unwrap();
         let taken = socket.local_endpoint().unwrap();

@@ -6,8 +6,6 @@
 // A parameter the body never reads keeps its declared type, in a plain
 // call and in an ASYNC task; a FLOAT32 argument crosses ASYNC exactly.
 
-IMPORT BNDispatch AS Dispatch
-
 ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT32 OR Error
     RETURN x * 2.0
 END FUNCTION
@@ -18,13 +16,9 @@ END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
     PRINT Ignore(TRUE, 4)
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN queue
-    END IF
     LET a AS FLOAT32 = 1.5
     LET b AS INT16 = 4
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Scale(a, b)
+    LET ticket AS Task OR Error = ASYNC Scale(a, b)
     IF ticket IS Error THEN
         RETURN ticket
     END IF
@@ -33,5 +27,5 @@ FUNCTION Start() AS VOID OR Error
         RETURN scaled
     END IF
     PRINT scaled
-    ticket.Close()
+    RELEASE ticket
 END FUNCTION

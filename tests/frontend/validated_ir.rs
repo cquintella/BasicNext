@@ -394,8 +394,8 @@ fn dispatch_submit_requires_a_queue_and_function_task() {
             },
             Instruction::DispatchSubmit {
                 destination: bn_ir::ValueId(2),
-                callee: bn_ir::ValueId(0),
-                queue: bn_ir::ValueId(0),
+                callee: Some(bn_ir::ValueId(0)),
+                queue: Some(bn_ir::ValueId(0)),
                 task: bn_ir::ValueId(1),
                 arguments: Vec::new(),
                 ty: bn_types::Type::Unknown,
@@ -427,7 +427,7 @@ fn dispatch_await_requires_a_ticket_and_integer_timeout() {
             },
             Instruction::DispatchAwait {
                 destination: bn_ir::ValueId(2),
-                callee: bn_ir::ValueId(0),
+                callee: Some(bn_ir::ValueId(0)),
                 ticket: bn_ir::ValueId(0),
                 timeout: bn_ir::ValueId(1),
                 ty: bn_types::Type::Unknown,

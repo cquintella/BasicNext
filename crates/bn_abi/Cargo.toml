@@ -1,0 +1,22 @@
+[package]
+name = "bn_abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next library ABI: the context, the host table and the call-scoped error report"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+bn_ir = { path = "../bn_ir" }
+bn_rt = { path = "../bn_rt" }
+
+# SYSLOG HOSTNAME (`machine_host`): `uname` without unsafe code.
+[target.'cfg(all(unix, not(target_os = "wasi")))'.dependencies]
+rustix = { version = "1.1.4", features = ["system"] }
+
+[lints]
+workspace = true

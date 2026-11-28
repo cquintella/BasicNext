@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/bn_catalog", "crates/bn_core_copy", "crates/bn_core_fs", "libraries/bn_core_compress", "libraries/bn_core_dispatch", "libraries/bn_core_log", "crates/bn_core_net", "libraries/bn_core_sqlite", "libraries/bn_core_json", "libraries/bn_web", "libraries/bn_core_math", "crates/bn_core_text", "crates/bn_rt", "libraries/bn_stdlib", "crates/bn_source", "crates/bn_types", "crates/bn_diag", "crates/bn_ir", "crates/bn_frontend", "crates/bn_runtime", "crates/bn_runtime_instrumentation", "crates/bn_value", "crates/bn_llvm", "crates/bn_interp", "crates/bn_host_env", "crates/bn_host_exec", "crates/bn_os_process", "crates/bn_limits", "libraries/bn_lib_compress", "libraries/bn_lib_math", "libraries/bn_lib_json", "libraries/bn_lib_log", "libraries/bn_lib_data", "crates/bn_host_fs", "crates/bn_host_net", "libraries/bn_lib_dispatch", "libraries/bn_lib_web", "libraries/bn_lib_crypto", "libraries/bn_lib_sqlite", "libraries/bn_lib_ffi", "crates/bn_cli", "crates/bn_interpret_driver", "crates/bn_lsp", "crates/bn_dap", "crates/bn_compile_driver", "crates/bnc", "crates/bni", "crates/bnr"]
+members = ["libraries/bn_distribution", "crates/bn_abi", "crates/bn_catalog", "crates/bn_catalog_build", "crates/bn_thunk_build", "crates/bn_copy_abi", "crates/bn_core_fs", "crates/bn_core_net", "crates/bn_core_text", "crates/bn_rt", "crates/bn_source", "crates/bn_types", "crates/bn_diag", "crates/bn_ir", "crates/bn_frontend", "crates/bn_runtime", "crates/bn_runtime_instrumentation", "crates/bn_value", "crates/bn_llvm", "crates/bn_interp", "crates/bn_host_env", "crates/bn_host_exec", "crates/bn_os_process", "crates/bn_limits", "crates/bn_host_fs", "crates/bn_host_net", "crates/bn_cli", "crates/bn_interpret_driver", "crates/bn_lsp", "crates/bn_dap", "crates/bn_compile_driver", "crates/bnc", "crates/bni", "crates/bnr"]
 resolver = "3"
 
 [workspace.package]
@@ -34,6 +34,8 @@ trivial_casts = "deny"
 unreachable_pub = "deny"
 
 [workspace.lints.clippy]
+# Output is deterministic (DEC-72): a hash iteration is ordered or justified.
+iter_over_hash_type = "deny"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Restriction lints adopted as the project standard (secure, readable code).
@@ -87,12 +89,13 @@ workspace = true
 # Integration tests under tests/ exercise the owning crates directly.
 [dev-dependencies]
 bn_catalog = { path = "crates/bn_catalog" }
+bn_core_text = { path = "crates/bn_core_text" }
 bn_diag = { path = "crates/bn_diag" }
+bn_limits = { path = "crates/bn_limits" }
 bn_frontend = { path = "crates/bn_frontend" }
 bn_interp = { path = "crates/bn_interp" }
-bn_interpret_driver = { path = "crates/bn_interpret_driver", features = ["lib-math", "lib-json", "lib-log", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite"] }
+bn_interpret_driver = { path = "crates/bn_interpret_driver", features = ["native-libraries"] }
 bn_ir = { path = "crates/bn_ir" }
-bn_lib_web = { path = "libraries/bn_lib_web" } # tests/runtime.rs drives the web callback directly
 bn_llvm = { path = "crates/bn_llvm" }
 bn_lsp = { path = "crates/bn_lsp" }
 bn_runtime = { path = "crates/bn_runtime" }
@@ -106,6 +109,8 @@ serde_json = "1.0"
 sha2 = "0.10" # tests/gates: stable hash of the S0 migration identity set
 wait-timeout = "0.2.1" # tests/support: child-process timeouts
 libc = "0.2" # tests/programs/host_handle_release.rs: a child's peak memory (wait4)
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "std"] }
+
 
 # tests/parity.rs: console size with stdout on a PTY, without unsafe.
 [target.'cfg(unix)'.dev-dependencies]

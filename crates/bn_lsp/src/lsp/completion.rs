@@ -6,16 +6,8 @@ use lsp_types::CompletionItemKind;
 
 use bn_frontend::token::{TokenKind, reserved_words};
 
-const STANDARD_MODULES: &[&str] = &[
-    "BNCrypto",
-    "BNData",
-    "BNDispatch",
-    "BNJson",
-    "BNLog",
-    "BNMath",
-    "BNSqlite",
-    "BNWeb",
-];
+/// The extension of a module source file.
+const MODULE_EXTENSION: &str = "bn";
 
 #[allow(
     clippy::implicit_hasher,
@@ -37,7 +29,9 @@ pub fn completion_items(
         if import_context(&before) {
             add_filtered(
                 &mut items,
-                STANDARD_MODULES.iter().copied(),
+                standard_module_names(&source.name, workspace_root)
+                    .iter()
+                    .map(String::as_str),
                 CompletionItemKind::MODULE,
                 "standard module",
                 &prefix,
@@ -338,9 +332,6 @@ fn module_exports(
     let Some(name) = path.split('.').next() else {
         return Vec::new();
     };
-    if !STANDARD_MODULES.contains(&name) {
-        return Vec::new();
-    }
     if let Some(document) = documents.values().find(|document| {
         document
             .name
@@ -353,10 +344,69 @@ fn module_exports(
     let Some(path) = find_standard_module(name, &source.name, workspace_root) else {
         return Vec::new();
     };
-    let Ok(text) = fs::read_to_string(&path) else {
+    // A module above the source ceiling is not read (DEC-71).
+    let Ok(Some(text)) = bn_frontend::module_graph::read_source_text(&path) else {
         return Vec::new();
     };
     export_names(&SourceFile::new(path.display().to_string(), text))
+}
+
+/// The file the document's imports resolve from: the document itself, or a
+/// file in the workspace root (or the working directory) for a buffer with
+/// no path yet.
+fn import_entry(document_uri: &str, workspace_root: Option<&Path>) -> Option<PathBuf> {
+    file_path(document_uri).or_else(|| {
+        let directory = workspace_root
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::current_dir().ok())?;
+        Some(directory.join(format!("untitled.{MODULE_EXTENSION}")))
+    })
+}
+
+/// The roots the document's imports resolve against: the frontend's own
+/// search (`bn_frontend::module_graph::import_roots`, `BN_HOME` included).
+fn import_roots(document_uri: &str, workspace_root: Option<&Path>) -> Vec<PathBuf> {
+    import_entry(document_uri, workspace_root).map_or_else(Vec::new, |entry| {
+        bn_frontend::module_graph::import_roots(
+            &entry,
+            bn_frontend::module_graph::configured_bn_home(),
+            &[],
+        )
+        .into_iter()
+        .map(|root| root.path)
+        .collect()
+    })
+}
+
+fn standard_module_names(document_uri: &str, workspace_root: Option<&Path>) -> Vec<String> {
+    import_entry(document_uri, workspace_root).map_or_else(Vec::new, |entry| {
+        importable_module_names(&entry, bn_frontend::module_graph::configured_bn_home())
+    })
+}
+
+/// The modules a document at `entry` can import, by name, sorted and
+/// without repeats: every module source in the roots the frontend searches,
+/// `bn_home` standing for `BN_HOME`. The document itself is not listed.
+pub(super) fn importable_module_names(
+    entry: &Path,
+    bn_home: Option<std::ffi::OsString>,
+) -> Vec<String> {
+    let own = entry
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(str::to_owned);
+    let mut names = bn_frontend::module_graph::import_roots(entry, bn_home, &[])
+        .into_iter()
+        .filter_map(|root| std::fs::read_dir(root.path).ok())
+        .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .filter(|path| path.extension().is_some_and(|ext| ext == MODULE_EXTENSION))
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .filter(|name| Some(name) != own.as_ref())
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn find_standard_module(
@@ -364,24 +414,11 @@ fn find_standard_module(
     document_uri: &str,
     workspace_root: Option<&Path>,
 ) -> Option<PathBuf> {
-    let file = format!("{name}.bn");
-    let mut candidates = Vec::new();
-    if let Some(root) = workspace_root {
-        candidates.push(root.join("modules/bn").join(&file));
-        candidates.push(root.join(&file));
-    }
-    if let Some(path) = file_path(document_uri) {
-        let mut dir = path.parent();
-        while let Some(current) = dir {
-            candidates.push(current.join("modules/bn").join(&file));
-            dir = current.parent();
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("modules/bn").join(&file));
-        candidates.push(cwd.join("basicnext/modules/bn").join(&file));
-    }
-    candidates.into_iter().find(|path| path.is_file())
+    let file = format!("{name}.{MODULE_EXTENSION}");
+    import_roots(document_uri, workspace_root)
+        .into_iter()
+        .map(|root| root.join(&file))
+        .find(|path| path.is_file())
 }
 
 fn export_names(source: &SourceFile) -> Vec<String> {

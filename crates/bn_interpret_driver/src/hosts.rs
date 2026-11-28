@@ -32,7 +32,7 @@ pub(crate) fn default_hosts() -> Providers {
     );
     hosts.register(
         bn_host_fs::NAME,
-        Arc::new(|| Box::new(bn_host_fs::FsProvider::default())),
+        Arc::new(|| Box::new(bn_host_fs::FsProvider)),
     );
     hosts.register(exec::NAME, Arc::new(|| Box::new(exec::ExecProvider)));
     hosts.register(env::NAME, Arc::new(|| Box::new(env::EnvProvider)));

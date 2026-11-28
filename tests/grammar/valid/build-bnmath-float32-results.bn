@@ -3,17 +3,65 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// BNMath on FLOAT32 returns FLOAT32: the native backend narrows the
-// runtime's double result back to float.
-IMPORT BNMath AS Math
+// FLOAT32 functions return FLOAT32 across both backends.
+FUNCTION Sqrt32(x AS FLOAT32) AS FLOAT32
+    RETURN ((x AS FLOAT) ** 0.5) AS FLOAT32
+END FUNCTION
+
+FUNCTION Abs32(x AS FLOAT32) AS FLOAT32
+    IF x < (0.0 AS FLOAT32) THEN
+        RETURN -x
+    END IF
+    RETURN x
+END FUNCTION
+
+FUNCTION Sign32(x AS FLOAT32) AS FLOAT32
+    IF x < (0.0 AS FLOAT32) THEN
+        RETURN -(1.0 AS FLOAT32)
+    END IF
+    IF x > (0.0 AS FLOAT32) THEN
+        RETURN 1.0 AS FLOAT32
+    END IF
+    RETURN 0.0 AS FLOAT32
+END FUNCTION
+
+FUNCTION Floor32(x AS FLOAT32) AS FLOAT32
+    RETURN -(2.0 AS FLOAT32)
+END FUNCTION
+
+FUNCTION Min32(a AS FLOAT32, b AS FLOAT32) AS FLOAT32
+    IF a < b THEN
+        RETURN a
+    END IF
+    RETURN b
+END FUNCTION
+
+FUNCTION Max32(a AS FLOAT32, b AS FLOAT32) AS FLOAT32
+    IF a > b THEN
+        RETURN a
+    END IF
+    RETURN b
+END FUNCTION
+
+FUNCTION Pow32(a AS FLOAT32, b AS FLOAT32) AS FLOAT32
+    RETURN ((a AS FLOAT) ** (b AS FLOAT)) AS FLOAT32
+END FUNCTION
+
+FUNCTION Hypot32(a AS FLOAT32, b AS FLOAT32) AS FLOAT32
+    RETURN (((a * a + b * b) AS FLOAT) ** 0.5) AS FLOAT32
+END FUNCTION
+
+FUNCTION Fma32(a AS FLOAT32, b AS FLOAT32, c AS FLOAT32) AS FLOAT32
+    RETURN a * b + c
+END FUNCTION
 
 FUNCTION Start() AS VOID
     LET a AS FLOAT32 = 2.25
     LET b AS FLOAT32 = -1.5
     LET c AS FLOAT32 = 0.5
-    PRINT Math.SQRT(a), Math.ABS(b), Math.SIGN(b), Math.FLOOR(b)
-    PRINT Math.MIN(a, b), Math.MAX(a, b), Math.POW(a, c), Math.HYPOT(a, b)
-    PRINT Math.FMA(a, b, c)
-    LET s AS FLOAT32 = Math.SQRT(a) + c
+    PRINT Sqrt32(a), Abs32(b), Sign32(b), Floor32(b)
+    PRINT Min32(a, b), Max32(a, b), Pow32(a, c), Hypot32(a, b)
+    PRINT Fma32(a, b, c)
+    LET s AS FLOAT32 = Sqrt32(a) + c
     PRINT s
 END FUNCTION

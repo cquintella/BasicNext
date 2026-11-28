@@ -1,0 +1,20 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// A response header set twice: Response.Header gives the first value, on
+// both backends.
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS INTEGER
+    LET res AS Web.Response = NEW Web.Response()
+    LET first AS VOID OR Error = res.SetCookieWithPolicy("first", "1", "", "/", 0, FALSE, FALSE, "Lax")
+    LET second AS VOID OR Error = res.SetCookieWithPolicy("second", "2", "", "/", 0, FALSE, FALSE, "Lax")
+    PRINT first IS Error, second IS Error
+    LET header AS STRING OR Error = res.Header("Set-Cookie")
+    IF header IS STRING THEN
+        PRINT header
+    END IF
+    RETURN 0
+END FUNCTION

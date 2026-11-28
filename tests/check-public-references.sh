@@ -30,7 +30,7 @@ command -v rg > /dev/null 2>&1 || {
 GAP='(?:\s|//[/!]?|#)+'
 # Identifiers of private plans and findings: bucket items and sections,
 # activity IDs, review and audit findings, decision and gate labels.
-IDS='[A-Z]{1,2}\.S[0-9]+(\.[a-z])?|S[0-9]+\.[0-9a-z]+|P\.[0-9]+|P[0-9]{1,2}[a-z]?|D[0-9]+|[DG]-[0-9]+|D-[0-9]{3}-[0-9]+|H-D[0-9]+|CRY-[0-9]+|[A-Z]{2,5}-[A-Z]{2,5}-[0-9]+|R[0-9]+|B[0-9]{1,2}|[A-Z]\.[0-9]+(\.[A-Z0-9]+)*|AUDIT-[A-Z0-9-]+'
+IDS='[A-Z]{1,2}\.S[0-9]+(\.[a-z])?|S[0-9]+\.[0-9a-z]+|P\.[0-9]+|P[0-9]{1,2}[a-z]?|D[0-9]+|[DG]-[0-9]+|D-[0-9]{3}-[0-9]+|H-D[0-9]+|CRY-[0-9]+|[A-Z]{2,5}-[A-Z]{2,5}-[0-9]+|R[0-9]+|B[0-9]{1,4}|[A-Z]\.[0-9]+(\.[A-Z0-9]+)*|AUDIT-[A-Z0-9-]+'
 
 # Always private, wherever they appear.
 ALWAYS=(
@@ -74,7 +74,13 @@ CITED=(
 # scan runs.
 list_files() {
     if git -C "$root" rev-parse --show-prefix > /dev/null 2>&1; then
-        git -C "$root" ls-files -z -- ':!:.gitignore'
+        # The index also lists files deleted locally. Scan the working tree;
+        # unreadable live files still reach rg and fail closed there.
+        git -C "$root" ls-files -z -- ':!:.gitignore' | while IFS= read -r -d '' path; do
+            if [[ -f "$root/$path" ]]; then
+                printf '%s\0' "$path"
+            fi
+        done
     else
         (cd "$root" && find . -type f -not -path './.git/*' -not -path './target/*' \
             -not -path './fuzz/target/*' -not -path './fuzz/corpus/*' \

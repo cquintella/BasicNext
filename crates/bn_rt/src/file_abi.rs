@@ -49,7 +49,7 @@ impl FileRegistry {
 }
 
 /// The open files of the module copy that runs on this thread
-/// (`bn_core_copy`): a task's close when the task ends.
+/// (`bn_copy_abi`): a task's close when the task ends.
 struct FileTable(Mutex<FileRegistry>);
 
 impl Default for FileTable {
@@ -62,7 +62,7 @@ impl Default for FileTable {
 }
 
 fn files() -> Arc<FileTable> {
-    bn_core_copy::table::<FileTable>()
+    bn_copy_abi::table::<FileTable>()
 }
 
 fn text(ptr: *const c_char) -> Option<String> {
@@ -274,6 +274,99 @@ pub extern "C" fn bn_rt_file_release(handle: BNFileHandle) -> u32 {
     }
     guard.files.remove(&handle);
     BN_FILE_OK
+}
+
+/// Why a table operation from Rust did not apply.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableError {
+    /// No file has this handle (never issued, or released).
+    Unknown,
+    /// The reference count or the handle space is exhausted.
+    Exhausted,
+}
+
+/// Stores `file` under a new handle with one reference, in the table of the
+/// module copy that runs on this thread: the table a compiled program and a
+/// library reach by handle. The interpreter keeps a program's files here, so
+/// one handle names one file on both backends.
+///
+/// # Errors
+///
+/// [`TableError::Exhausted`] when no handle is left.
+pub fn table_insert(file: OpenFile) -> Result<BNFileHandle, TableError> {
+    let table = files();
+    let mut guard = table
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let id = guard.reserve().map_err(|_| TableError::Exhausted)?;
+    guard.files.insert(
+        id,
+        FileSlot {
+            file,
+            references: 1,
+        },
+    );
+    Ok(id)
+}
+
+/// Runs `f` on the file `handle` names. The caller checks its own policy:
+/// this is the table, not a capability.
+///
+/// # Errors
+///
+/// [`TableError::Unknown`] when no file has this handle.
+pub fn table_with<T>(
+    handle: BNFileHandle,
+    f: impl FnOnce(&mut OpenFile) -> T,
+) -> Result<T, TableError> {
+    let table = files();
+    let mut guard = table
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = guard.files.get_mut(&handle).ok_or(TableError::Unknown)?;
+    Ok(f(&mut slot.file))
+}
+
+/// One more binding holds `handle`.
+///
+/// # Errors
+///
+/// [`TableError::Unknown`] for an unknown handle, [`TableError::Exhausted`]
+/// when the count would overflow.
+pub fn table_retain(handle: BNFileHandle) -> Result<(), TableError> {
+    let table = files();
+    let mut guard = table
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = guard.files.get_mut(&handle).ok_or(TableError::Unknown)?;
+    slot.references = slot
+        .references
+        .checked_add(1)
+        .ok_or(TableError::Exhausted)?;
+    Ok(())
+}
+
+/// One fewer binding; the last one drops the handle and closes the file.
+///
+/// # Errors
+///
+/// [`TableError::Unknown`] when no file has this handle.
+pub fn table_release(handle: BNFileHandle) -> Result<(), TableError> {
+    let table = files();
+    let mut guard = table
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = guard.files.get_mut(&handle).ok_or(TableError::Unknown)?;
+    if slot.references > 1 {
+        slot.references -= 1;
+    } else {
+        guard.files.remove(&handle);
+    }
+    Ok(())
 }
 
 #[unsafe(no_mangle)]

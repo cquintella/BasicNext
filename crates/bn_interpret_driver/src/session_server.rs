@@ -64,8 +64,12 @@ fn value_to_summary_json(val: &Value) -> JsonValue {
                 "fields": record.iter().take(10).map(value_to_summary_json).collect::<Vec<_>>()
             })
         }
-        Value::DataFrame(h) => json!({"kind": "dataframe", "handle": h}),
-        Value::Json(h) => json!({"kind": "json", "handle": h}),
+        Value::LibraryHandle { provider, kind, id } => json!({
+            "kind": "handle",
+            "provider": provider.as_ref(),
+            "class": kind.as_ref(),
+            "id": id,
+        }),
         Value::Object { class, handle } => json!({
             "kind": "object",
             "class": class.as_ref(),
@@ -211,7 +215,7 @@ fn handle_submit(
                 "ok": true,
                 "exit_code": res.exit_code,
                 "stdout": res.stdout,
-                "stderr": "",
+                "stderr": released_notices(&res.released),
                 "result_value": res.result_value,
                 "result_type": res.result_type,
                 "structured_data": structured_data,
@@ -658,4 +662,18 @@ pub(crate) fn run_session_server(
     }
 
     ExitCode::SUCCESS
+}
+
+/// One line per carried variable a turn released (ide-tooling.md,
+/// "Interactive sessions").
+fn released_notices(released: &[String]) -> String {
+    released.iter().fold(String::new(), |mut text, name| {
+        text.push_str(&bn_catalog::fill(
+            "cli",
+            "session.released",
+            &[("name", name)],
+        ));
+        text.push('\n');
+        text
+    })
 }
