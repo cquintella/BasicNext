@@ -444,11 +444,13 @@ mod windows {
         /// # Errors
         ///
         /// The operating-system error.
+        #[allow(clippy::unused_self, reason = "the same call as the Unix tree")]
         pub(crate) fn child_exited(&self, child: &mut Child) -> io::Result<bool> {
             child.try_wait().map(|status| status.is_some())
         }
 
         /// Nothing is registered for a signal handler on Windows.
+        #[allow(clippy::unused_self, reason = "the same call as the Unix tree")]
         pub(crate) const fn release_group(&self) {}
 
         /// Terminates every process of the job.
