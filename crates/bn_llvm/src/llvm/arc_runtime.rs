@@ -83,7 +83,7 @@ pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
 pub(crate) const RETAIN: &str = "bn_arc_retain";
 pub(crate) const RELEASE: &str = "bn_arc_release";
 pub(crate) const WEAK_ID: &str = "bn_arc_weak_id";
-pub(crate) const WEAK_READ: &str = "bn_arc_weak_read";
+pub(crate) use crate::weak_ref::WEAK_READ;
 const DESTROY: &str = "bn_arc_destroy";
 
 fn reg(name: &str) -> LlvmOperand {

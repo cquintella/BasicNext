@@ -316,7 +316,7 @@ fn struct_fields(
                 fields.push((T::I64, O::reg(wide)));
             } else {
                 let wide = format!("nbfieldwide{dest}_{parameter}_{index}");
-                let extend = if crate::helpers::is_unsigned(&field.ty) {
+                let extend = if crate::type_names::is_unsigned(&field.ty) {
                     CastOp::ZExt
                 } else {
                     CastOp::SExt

@@ -61,12 +61,6 @@ fn site(state: &EmissionState) -> (i64, i64) {
 }
 
 /// A fresh register name `{prefix}{n}`.
-fn fresh(state: &mut EmissionState, prefix: &str) -> String {
-    let n = state.continuation_count;
-    state.continuation_count += 1;
-    format!("{prefix}{n}")
-}
-
 /// The header base of a region fat pointer (null stays null).
 pub(crate) fn region_base(
     text: &mut crate::ir::LlvmModule,
@@ -140,7 +134,7 @@ pub(crate) fn emit_ownership(
             ],
         ));
     };
-    if library_ownership::emit_if_counted(text, module, op, ty, operand, state) {
+    if library_ownership::emit_if_counted(text, module, op, ty, operand, state, emit_ownership) {
         // A counted library handle is an i64 in a pointer slot, not an object.
     } else if is_fs_file(ty) {
         // Before the object path: a file aggregate is not an ARC pointer.
@@ -584,23 +578,6 @@ pub(crate) fn weak_store_operand(
         ),
     );
     LlvmOperand::reg(&tag)
-}
-
-/// The object a weak binding or field reads from what it stores: the
-/// object while it lives, else null.
-pub(crate) fn weak_read(text: &mut crate::ir::LlvmModule, dest: &str, stored: &LlvmOperand) {
-    text.assign(
-        format!("{dest}_weakid"),
-        LlvmInst::cast(CastOp::PtrToInt, Ptr, stored.clone(), I64),
-    );
-    text.assign(
-        dest,
-        LlvmInst::call(
-            Ptr,
-            arc_runtime::WEAK_READ,
-            vec![(I64, LlvmOperand::reg(format!("{dest}_weakid")))],
-        ),
-    );
 }
 
 /// Registers the allocation at `base` (an object of the class named by the

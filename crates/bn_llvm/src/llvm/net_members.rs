@@ -61,14 +61,6 @@ const MEMBERS: [(NetMember, &str); 13] = [
     (NetMember::TcpShutdownWrite, "member.tcp.shutdown_write"),
 ];
 
-/// True for `HOST.Net.CIDR`, under its full or its imported name.
-pub(crate) fn is_net_cidr_type(ty: &Type) -> bool {
-    let full = bn_catalog::text("net", "type.cidr");
-    let short = full.rsplit('.').next().unwrap_or(full);
-    matches!(ty, Type::Named(name) if name == full || name == short)
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == short)
-}
-
 /// `ty` or `ty OR Error`: a narrowed value keeps the alternative's layout.
 fn is_or_error(ty: &Type, member: fn(&Type) -> bool) -> bool {
     member(ty)

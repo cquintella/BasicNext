@@ -34,7 +34,6 @@ use bn_source::{Position, Span};
 use bn_types::{FloatType, IntegerType, Type};
 
 pub mod ir;
-use ir::LlvmType;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
@@ -534,13 +533,10 @@ mod analysis;
 use analysis::analyze_function;
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
-use alternatives::{
-    Sentinel, alternative_is, emit_narrowed_load, emit_sentinel_is, imported_or_error, loaded_type,
-    narrows, opaque_or_error, string_eof_or_error,
-};
+use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
 #[path = "llvm/general_alternative.rs"]
 mod general_alternative;
-use general_alternative::{comparable_alternative, general_alternative, general_members};
+use general_alternative::{comparable_alternative, general_alternative};
 #[path = "llvm/analysis_calls.rs"]
 mod analysis_calls;
 #[path = "llvm/general_alternative_equality.rs"]
@@ -551,312 +547,17 @@ mod analysis_helpers;
 use analysis_helpers::{instruction_destination, llvm_vector_dimension_supported};
 #[path = "llvm/analysis_validate.rs"]
 mod analysis_validate;
-use analysis_validate::{for_condition_supported, for_fits_supported, validate_instruction};
+use analysis_validate::validate_instruction;
 
-fn is_error_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "Error")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Error")
-}
-
-fn is_net_address_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Address" || name == "Address")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Address")
-}
-
-fn is_net_ping_reply_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply" || name == "PingReply")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "PingReply")
-}
-
-fn is_net_addresses_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses" || name == "Addresses")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Addresses")
-}
-
-fn is_net_endpoint_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint" || name == "Endpoint")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Endpoint")
-}
-
-fn is_net_handle_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if matches!(name.as_str(), "HOST.Net.TCPStream" | "HOST.Net.TCPListener" | "HOST.Net.UDPSocket" | "HOST.Net.UDPPacket"))
-        || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
-}
-
-fn net_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(is_error_type)
-        && alternatives.iter().any(|ty| {
-            is_net_address_type(ty)
-                || is_net_cidr_type(ty)
-                || is_net_ping_reply_type(ty)
-                || is_net_addresses_type(ty)
-                || is_net_endpoint_type(ty)
-                || is_net_handle_type(ty)
-                || matches!(ty, Type::String)
-        })
-}
-
-fn void_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Named(name) if name == "VOID"))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn boolean_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Boolean))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_union_payload(ty: &Type) -> Option<&Type> {
-    let Type::Alternative(alternatives) = ty else {
-        return None;
-    };
-    if !(integer_or_error(alternatives) || integer_eof_or_error(alternatives)) {
-        return None;
-    }
-    alternatives
-        .iter()
-        .find(|alternative| matches!(alternative, Type::Integer(_)))
-}
-
-fn float_union_payload(ty: &Type) -> Option<&Type> {
-    let Type::Alternative(alternatives) = ty else {
-        return None;
-    };
-    if !float_or_error(alternatives) {
-        return None;
-    }
-    alternatives
-        .iter()
-        .find(|alternative| matches!(alternative, Type::Float(_)))
-}
-
-fn string_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::String))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn string_na_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives.iter().any(|ty| matches!(ty, Type::String))
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn scalar_na_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Integer(_) | Type::Float(_) | Type::Boolean))
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-        && alternatives.iter().any(is_error_type)
-}
-
-pub(crate) fn error_or_na(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(is_error_type)
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::NotAvailable))
-}
-
-fn float_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives.iter().any(|ty| matches!(ty, Type::Float(_)))
-        && alternatives.iter().any(is_error_type)
-}
-
-fn integer_eof_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
-        && alternatives.iter().any(|ty| matches!(ty, Type::EndOfFile))
-        && alternatives.iter().any(is_error_type)
-}
-
-pub(crate) fn dispatch_handle_name(name: &str) -> bool {
-    matches!(
-        name,
-        "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
-    )
-}
-
-fn is_native_vector(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Vector { element, dimensions }
-            if !dimensions.is_empty()
-                && (dimensions.iter().all(|dimension| *dimension != u64::MAX) || dimensions.len() == 1)
-                && llvm_type(element).is_some()
-    )
-}
-
-fn is_native_pointer(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Pointer { element, .. }
-            if llvm_type(element).is_some()
-                || matches!(element.as_ref(), Type::Vector { dimensions, .. } if dimensions.len() == 1)
-    ) || matches!(ty, Type::Named(name) if name == "POINTER")
-}
-
-/// `POINTER TO T OR NULL`: the region fat pointer, null when the alternative
-/// holds `NULL`. Indexing it is a region index; a definite `Type::Null`
-/// value is not this type.
-fn is_region_alternative(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Alternative(members)
-            if layout::AlternativeLayout::of(members) == Some(layout::AlternativeLayout::Region)
-    )
-}
-
-fn printable_type(ty: &Type) -> bool {
-    (matches!(
-        ty,
-        Type::Boolean
-            | Type::String
-            | Type::Integer(_)
-            | Type::IntegerLiteral(_)
-            | Type::Float(_)
-            | Type::FloatLiteral
-            | Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::NotAvailable
-            | Type::EndOfFile
-            | Type::Null
-            | Type::Alternative(_)
-    ) && llvm_type(ty).is_some())
-        || matches!(
-            ty,
-            Type::Vector { element, dimensions }
-                if dimensions.len() == 1
-                    && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
-        )
-}
-
-fn unary_supported(operator: &str, operand: Option<&Type>, ty: &Type) -> bool {
-    let Some(operand) = operand else {
-        return false;
-    };
-    matches!(
-        (operator, llvm_type(operand), llvm_type(ty)),
-        (
-            "Plus" | "Minus" | "NOT",
-            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64),
-            Some(LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64)
-        ) | (
-            "Plus" | "Minus",
-            Some(LlvmType::Float),
-            Some(LlvmType::Float)
-        ) | (
-            "Plus" | "Minus",
-            Some(LlvmType::Double),
-            Some(LlvmType::Double)
-        ) | ("NOT", Some(LlvmType::I1), Some(LlvmType::I1))
-    )
-}
-
-fn binary_supported(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
-    let Some(left_llvm) = llvm_type(left) else {
-        return false;
-    };
-    let Some(right_llvm) = llvm_type(right) else {
-        return false;
-    };
-    let Some(result_llvm) = llvm_type(result) else {
-        return false;
-    };
-    // `=` / `<>` between a general alternative and a value of one of its
-    // members; two alternatives are not compared here.
-    if matches!(operator, "Assign" | "NotEqual")
-        && (comparable_alternative(left).is_some() != comparable_alternative(right).is_some())
-    {
-        return !matches!((left, right), (Type::Alternative(_), Type::Alternative(_)));
-    }
-    match operator {
-        "Plus" | "Minus" | "Star" | "Multiply" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
-                || integer_union_payload(left).is_some()
-                    && integer_union_payload(right).is_some()
-                    && result_llvm.is_integer()
-                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
-                    && result_llvm.is_integer()
-                || (float_union_payload(left).is_some() && right_llvm.is_floating()
-                    || float_union_payload(right).is_some() && left_llvm.is_floating())
-                    && result_llvm.is_floating()
-                || float_union_payload(left).is_some()
-                    && float_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-                || operator == "Plus"
-                    && left_llvm == LlvmType::Ptr
-                    && right_llvm == LlvmType::Ptr
-                    && result_llvm == LlvmType::Ptr
-        }
-        "Slash" | "Divide" => {
-            left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()
-                || left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_floating()
-                || integer_union_payload(left).is_some()
-                    && integer_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-                || (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                    || integer_union_payload(right).is_some() && left_llvm.is_integer())
-                    && result_llvm.is_floating()
-                || (float_union_payload(left).is_some() && right_llvm.is_floating()
-                    || float_union_payload(right).is_some() && left_llvm.is_floating())
-                    && result_llvm.is_floating()
-                || float_union_payload(left).is_some()
-                    && float_union_payload(right).is_some()
-                    && result_llvm.is_floating()
-        }
-        // IntegerLiteral is i64; expression results may be narrower INTEGER/BYTE/….
-        // Emission coerces operands to the result width.
-        "DIV" | "Percent" | "SHL" | "SHR" | "Power" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || operator == "Power"
-                    && left_llvm.is_floating()
-                    && right_llvm.is_floating()
-                    && result_llvm.is_floating()
-                || operator == "Power"
-                    && left_llvm.is_integer()
-                    && right_llvm.is_integer()
-                    && result_llvm.is_floating()
-        }
-        "AND" | "OR" | "XOR" => {
-            left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
-                || left_llvm == LlvmType::I1
-                    && right_llvm == LlvmType::I1
-                    && result_llvm == LlvmType::I1
-        }
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal" | "Assign" | "NotEqual" => {
-            result_llvm == LlvmType::I1
-                && (left_llvm == right_llvm
-                    || left_llvm.is_integer() && right_llvm.is_integer()
-                    || left_llvm.is_floating() && right_llvm.is_floating())
-                || result_llvm == LlvmType::I1
-                    && (integer_union_payload(left).is_some() && right_llvm.is_integer()
-                        || integer_union_payload(right).is_some() && left_llvm.is_integer())
-        }
-        _ => false,
-    }
-}
-
+#[path = "llvm/type_names.rs"]
+mod type_names;
+use type_names::{
+    HOST_PREFIX, Sentinel, alternative_is, boolean_or_error, dispatch_handle_name, error_or_na,
+    float_or_error, float_union_payload, imported_or_error, integer_eof_or_error, integer_or_error,
+    integer_union_payload, is_error_type, is_integer_handle_type, is_net_address_type,
+    is_net_addresses_type, is_net_endpoint_type, is_unsigned, is_void_type, net_or_error,
+    scalar_na_or_error, string_eof_or_error, string_na_or_error, string_or_error, void_or_error,
+};
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
 #[path = "llvm/counted_loop.rs"]
@@ -871,6 +572,7 @@ mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
 use layout::llvm_type;
+use layout::{function_return_llvm, is_native_pointer, is_native_vector, is_region_alternative};
 
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_lines)]
@@ -881,7 +583,7 @@ use emission1::lower_scalar_instruction;
 mod emission2;
 use emission2::{
     checked_intrinsic, cleanup_owned_memory, emit_checked_integer_op, float_compare_cond,
-    integer_compare_cond, lower_print_value, lower_terminator,
+    integer_compare_cond, lower_terminator,
 };
 #[path = "llvm/loop_emission.rs"]
 mod loop_emission;
@@ -912,10 +614,7 @@ mod access_emission;
 use access_emission::lower_access_emission;
 #[path = "llvm/print_emission.rs"]
 mod print_emission;
-use print_emission::{
-    define_type_name_globals, lower_print_emission, lower_print_handle_error_union,
-    lower_print_language_error_union,
-};
+use print_emission::{define_type_name_globals, lower_print_emission};
 #[path = "llvm/casts.rs"]
 mod casts;
 use casts::{cast_supported, i128_bounds, is_text_cast, lower_cast};
@@ -933,15 +632,23 @@ mod binary;
 use binary::emit_runtime_binary;
 #[path = "llvm/runtime.rs"]
 mod runtime;
-use runtime::{
-    bn_rt_call_supported, emit_checked_i32, emit_checked_i32_eq_zero, extend_to_i32,
-    is_bn_rt_host_call, lower_bn_rt_call, take_continuation, value_reg,
+use runtime::{bn_rt_call_supported, is_bn_rt_host_call, lower_bn_rt_call};
+#[path = "llvm/checked_status.rs"]
+mod checked_status;
+use checked_status::{emit_checked_i32, emit_checked_i32_eq_zero};
+#[path = "llvm/names.rs"]
+mod names;
+#[path = "llvm/weak_ref.rs"]
+mod weak_ref;
+use names::{
+    fresh, live_flag, live_flag_name, llvm_function_symbol, string_global, take_continuation,
+    value_reg,
 };
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
 #[path = "llvm/runtime_net.rs"]
 mod runtime_net;
-use runtime_net::{is_net_cidr_type, lower_net_call};
+use runtime_net::lower_net_call;
 #[path = "llvm/runtime_process.rs"]
 mod runtime_process;
 use runtime_process::lower_process_call;
@@ -981,10 +688,7 @@ mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};
 #[path = "llvm/functions.rs"]
 mod functions;
-use functions::{
-    analyze_reachable, dispatch_trampoline_symbol, emit_function, function_return_llvm,
-    is_void_type, live_flag, llvm_function_symbol, string_global,
-};
+use functions::{analyze_reachable, dispatch_trampoline_symbol, emit_function};
 #[path = "llvm/preamble.rs"]
 mod preamble;
 #[path = "llvm/statics.rs"]
@@ -1014,10 +718,11 @@ use arc::{REGION_HEADER_BYTES, held_object, is_class_type, is_region_type, objec
 use helpers::{
     class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
     float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
-    is_unsigned, parse_float_constant, parse_integer, sanitize_symbol, static_global_name,
+    parse_float_constant, parse_integer, sanitize_symbol, static_global_name,
     unsupported_call_detail, unsupported_instruction, unsupported_instruction_detail,
 };
 use layout::{
-    OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, field_byte_offset, field_type,
-    is_struct_type, llvm_storage_layout, struct_copy_supported, struct_owner, vector_field_offsets,
+    OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, extend_to_i32,
+    field_byte_offset, field_type, is_struct_type, llvm_storage_layout, struct_copy_supported,
+    struct_owner, vector_field_offsets,
 };

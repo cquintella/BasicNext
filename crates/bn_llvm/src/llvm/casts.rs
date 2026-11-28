@@ -12,9 +12,8 @@ use crate::ir::{
     LlvmType as T,
 };
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_cast(

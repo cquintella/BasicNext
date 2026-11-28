@@ -4,9 +4,8 @@ use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 pub(crate) fn emit_integer_not(
     text: &mut crate::ir::LlvmModule,

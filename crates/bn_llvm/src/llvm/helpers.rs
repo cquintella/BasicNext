@@ -87,58 +87,6 @@ pub(crate) fn region_element_label(element: &Type) -> String {
     }
 }
 
-const HOST_PREFIX: &str = "HOST.";
-
-fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool {
-    module
-        .library_bindings
-        .get(&id)
-        .is_some_and(|table| table.handle(name).is_some())
-}
-
-pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
-    match ty {
-        Type::Named(name) | Type::TypeName(name) => {
-            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
-                && let Ok(id) = id_str.parse::<u32>()
-            {
-                return is_provider_handle(module, bn_ir::ModuleId(id), base);
-            }
-            if module
-                .library_bindings
-                .values()
-                .any(|table| table.handle(name).is_some())
-            {
-                return true;
-            }
-            if name == "FS.File" || name == "Task" {
-                return true;
-            }
-            if let Some(rest) = name.strip_prefix(HOST_PREFIX) {
-                return matches!(
-                    rest,
-                    "Net.TCPStream"
-                        | "Net.TCPListener"
-                        | "Net.UDPSocket"
-                        | "Net.UDPPacket"
-                        | "Exec.Result"
-                );
-            }
-            false
-        }
-        Type::ImportedNamed {
-            module: mod_id,
-            name,
-        }
-        | Type::ImportedTypeName {
-            module: mod_id,
-            name,
-        } => is_provider_handle(module, (*mod_id).into(), name),
-        Type::Alternative(members) => members.iter().any(|m| is_integer_handle_type(module, m)),
-        _ => false,
-    }
-}
-
 pub(crate) fn coerce_to_type(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -401,15 +349,6 @@ pub(crate) fn integer_range(kind: IntegerType) -> (i128, i128) {
         IntegerType::UInt32 => (0, i128::from(u32::MAX)),
         IntegerType::UInt64 => (0, i128::from(u64::MAX)),
     }
-}
-
-pub(crate) fn is_unsigned(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Integer(
-            IntegerType::Byte | IntegerType::UInt16 | IntegerType::UInt32 | IntegerType::UInt64
-        )
-    )
 }
 
 pub(crate) fn extend_to_i64(

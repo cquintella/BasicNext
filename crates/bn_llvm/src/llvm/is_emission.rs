@@ -512,10 +512,10 @@ mod tests {
             module: bn_types::ModuleId(0),
             name: "Logger".into(),
         };
-        assert!(crate::alternatives::alternative_is(&member, "Logger"));
-        assert!(crate::alternatives::alternative_is(&member, "#0.Logger"));
-        assert!(!crate::alternatives::alternative_is(&member, "Log.Logger"));
-        assert!(!crate::alternatives::alternative_is(&member, "Foo.Logger"));
-        assert!(!crate::alternatives::alternative_is(&member, "#1.Logger"));
+        assert!(crate::type_names::alternative_is(&member, "Logger"));
+        assert!(crate::type_names::alternative_is(&member, "#0.Logger"));
+        assert!(!crate::type_names::alternative_is(&member, "Log.Logger"));
+        assert!(!crate::type_names::alternative_is(&member, "Foo.Logger"));
+        assert!(!crate::type_names::alternative_is(&member, "#1.Logger"));
     }
 }

@@ -135,3 +135,33 @@ pub(crate) fn interface_call_targets<'a>(
     let targets = bn_ir::dispatch::dispatch_targets(module, interface, method);
     (!targets.is_empty()).then_some(targets)
 }
+
+pub(crate) fn for_condition_supported(
+    arguments: &[ValueId],
+    values: &HashMap<ValueId, Type>,
+) -> bool {
+    if arguments.len() != 3 {
+        return false;
+    }
+    let Some(types) = arguments
+        .iter()
+        .map(|argument| values.get(argument))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    types.iter().all(|ty| {
+        matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_)) && llvm_type(ty).is_some()
+    })
+}
+
+pub(crate) fn for_fits_supported(arguments: &[ValueId], values: &HashMap<ValueId, Type>) -> bool {
+    if arguments.len() != 2 {
+        return false;
+    }
+    arguments.iter().all(|argument| {
+        values.get(argument).is_some_and(|ty| {
+            matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_)) && llvm_type(ty).is_some()
+        })
+    })
+}

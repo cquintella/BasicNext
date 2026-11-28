@@ -27,7 +27,8 @@ use runtime_abi::{
 
 #[path = "net_members.rs"]
 mod net_members;
-pub(crate) use net_members::{NetMember, is_net_cidr_type};
+pub(crate) use crate::type_names::is_net_cidr_type;
+pub(crate) use net_members::NetMember;
 
 pub(crate) fn lower_net_call(
     text: &mut crate::ir::LlvmModule,

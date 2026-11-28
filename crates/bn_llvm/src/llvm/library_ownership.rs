@@ -8,7 +8,7 @@
 //! `bn_rt_arc_retain`. Handle 0 is the empty binding and the error arm of
 //! `T OR Error`.
 
-use super::{Ownership, emit_ownership, fresh};
+use super::{Ownership, fresh};
 use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType};
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
@@ -28,6 +28,17 @@ pub(super) fn holds_counted_library(module: &Module, ty: &Type) -> bool {
     }
 }
 
+/// The ownership walk of a value of any type (`arc_ops::emit_ownership`),
+/// passed in so a record's fields are walked by the caller's own code.
+pub(super) type OwnershipWalk = fn(
+    &mut crate::ir::LlvmModule,
+    &Module,
+    Ownership,
+    &Type,
+    &LlvmOperand,
+    &mut crate::EmissionState,
+);
+
 /// Applies `op` when `ty` is a counted handle or a `Struct OR Error` record.
 /// An exact `Struct` falls through so the struct walk releases its fields
 /// without freeing the slot (that slot is the function's own storage).
@@ -38,13 +49,14 @@ pub(super) fn emit_if_counted(
     ty: &Type,
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
+    walk_value: OwnershipWalk,
 ) -> bool {
     if let Some(HandleCounting::Arc) = handle_counting(module, ty) {
         emit_arc_handle(text, ty, op, operand, state);
         return true;
     }
     if let Some(record) = handle_struct_member(module, ty) {
-        emit_struct_alternative(text, module, op, &record, operand, state);
+        emit_struct_alternative(text, module, op, &record, operand, state, walk_value);
         return true;
     }
     false
@@ -212,6 +224,7 @@ fn emit_struct_alternative(
     record: &Type,
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
+    walk_value: OwnershipWalk,
 ) {
     let tag = fresh(state, "kprec");
     let union = crate::layout::handle_result_ty();
@@ -247,7 +260,7 @@ fn emit_struct_alternative(
         false_dest: walk.clone(),
     });
     state.control_flow.label(text, walk);
-    emit_ownership(
+    walk_value(
         text,
         module,
         op,
@@ -346,7 +359,8 @@ mod tests {
             Ownership::Retain,
             &client_ty,
             &operand,
-            &mut state
+            &mut state,
+            crate::arc_ops::emit_ownership
         ));
         assert!(emit_if_counted(
             &mut text,
@@ -354,7 +368,8 @@ mod tests {
             Ownership::Release,
             &client_ty,
             &operand,
-            &mut state
+            &mut state,
+            crate::arc_ops::emit_ownership
         ));
 
         let rendered = text.to_string();

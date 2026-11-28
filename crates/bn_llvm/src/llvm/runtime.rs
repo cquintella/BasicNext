@@ -12,7 +12,7 @@
     clippy::too_many_lines
 )]
 use super::*;
-use crate::ir::{CastOp, ICmpCond, InstSink, LlvmInst, LlvmOperand, LlvmType};
+use crate::ir::LlvmType;
 
 pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
     FS_CALLS.contains(&name)
@@ -418,99 +418,4 @@ fn endpoint_net_call_supported(
                 )
             })
         })
-}
-
-/// A `bn_rt` call whose status 0 is success; otherwise the failure it
-/// recorded is printed with this site's texts for `failures`, and the
-/// program leaves through `trap_bn_rt`.
-pub(crate) fn emit_checked_i32_eq_zero(
-    text: &mut crate::ir::LlvmModule,
-    block_id: BlockId,
-    destination: ValueId,
-    call: LlvmInst,
-    failures: &[bn_diag::DiagId],
-    state: &mut EmissionState,
-) {
-    let status = format!("bnrtrc{}", destination.0);
-    emit_checked_i32(
-        text,
-        block_id,
-        destination,
-        call,
-        &status,
-        ICmpCond::Ne,
-        failures,
-        state,
-    );
-}
-
-/// Writes `%<status> = call` and traps through `failures` when
-/// `status <fail_when> 0` holds (`ne`: nonzero status; `slt`: negative count).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_checked_i32(
-    text: &mut crate::ir::LlvmModule,
-    block_id: BlockId,
-    destination: ValueId,
-    call: LlvmInst,
-    status: &str,
-    fail_when: ICmpCond,
-    failures: &[bn_diag::DiagId],
-    state: &mut EmissionState,
-) {
-    let dest = destination.0;
-    text.assign(status, call);
-    text.assign(
-        format!("bnrtfail{dest}"),
-        LlvmInst::icmp(
-            fail_when,
-            LlvmType::I32,
-            LlvmOperand::reg(status),
-            LlvmOperand::int(0),
-        ),
-    );
-    let ok = take_continuation(block_id, state);
-    emit_failure_trap(
-        text,
-        block_id,
-        state,
-        &LlvmOperand::reg(format!("bnrtfail{dest}")),
-        ok,
-        failures,
-    );
-}
-
-pub(crate) fn extend_to_i32(
-    text: &mut crate::ir::LlvmModule,
-    value: ValueId,
-    ty: &Type,
-) -> crate::ir::LlvmOperand {
-    let llvm_ty = llvm_type(ty).unwrap_or(LlvmType::I32);
-    match llvm_ty {
-        LlvmType::I32 => LlvmOperand::reg(format!("v{}", value.0)),
-        llvm_ty => {
-            let op = match llvm_ty {
-                LlvmType::I64 => CastOp::Trunc,
-                _ if is_unsigned(ty) => CastOp::ZExt,
-                _ => CastOp::SExt,
-            };
-            let from = llvm_ty;
-            let temp = format!("bnrti32{}", value.0);
-            text.assign(
-                temp.clone(),
-                LlvmInst::cast(op, from, value_reg(value), LlvmType::I32),
-            );
-            LlvmOperand::reg(&temp)
-        }
-    }
-}
-
-pub(crate) fn take_continuation(block_id: BlockId, state: &mut EmissionState) -> String {
-    let name = format!("b{}.cont{}", block_id.0, state.continuation_count);
-    state.continuation_count += 1;
-    name
-}
-
-/// `%v<id>`: the register that holds a BN IR value.
-pub(crate) fn value_reg(value: ValueId) -> LlvmOperand {
-    LlvmOperand::reg(format!("v{}", value.0))
 }

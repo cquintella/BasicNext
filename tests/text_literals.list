@@ -1478,14 +1478,14 @@ crates/bn_llvm/src/lib.rs	identifier	HOST.Clock
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Console
 crates/bn_llvm/src/display_type.rs	identifier	HOST.FileSystem
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Net
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.Address
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.Addresses
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.Endpoint
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.PingReply
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.TCPListener
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.TCPStream
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.UDPPacket
-crates/bn_llvm/src/lib.rs	identifier	HOST.Net.UDPSocket
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Address
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Addresses
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Endpoint
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.PingReply
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPListener
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPStream
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPPacket
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Random
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
@@ -1536,7 +1536,7 @@ crates/bn_llvm/src/llvm/emission1.rs	prose	validated scalar default type
 crates/bn_llvm/src/llvm/emission1.rs	prose	validated unary operator
 crates/bn_llvm/src/llvm/emission2.rs	prose	validated float comparison
 crates/bn_llvm/src/llvm/emission2.rs	prose	validated integer comparison
-crates/bn_llvm/src/llvm/emission2.rs	prose	validated printable LLVM type
+crates/bn_llvm/src/llvm/print_emission.rs	prose	validated printable LLVM type
 crates/bn_llvm/src/llvm/emission3.rs	prose	validated scalar constant type
 crates/bn_llvm/src/llvm/emission_tail.rs	prose	all instructions must be validated before emission: {}
 crates/bn_llvm/src/llvm/euclidean.rs	prose	validated euclidean operator
@@ -1553,7 +1553,7 @@ crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	prose	BYTE buffer
 crates/bn_llvm/src/llvm/functions.rs	prose	TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported
 crates/bn_llvm/src/llvm/general_alternative.rs	prose	a general alternative contains only `Class OR NULL` or `T OR Error`
-crates/bn_llvm/src/llvm/helpers.rs	identifier	HOST.
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_OP
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_TYPE

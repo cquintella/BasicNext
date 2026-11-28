@@ -23,9 +23,8 @@ pub(crate) use nested_vectors::nest;
 mod is_emission;
 pub(crate) use is_emission::emit_is;
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 pub(crate) fn free(text: &mut crate::ir::LlvmModule, pointer: O) {
     text.emit(I::call(T::Void, "free", vec![(T::Ptr, pointer)]));
@@ -394,9 +393,9 @@ pub(crate) fn emit_member(
     let offset = vec![(T::I32, O::uint(u64::from(field_offset)))];
     text.assign(format!("mbrptr{dest}"), I::gep(T::I8, v(object), offset));
     if weak {
-        // A weak field stores the core id (see `arc_ops::weak_read`).
+        // A weak field stores the core id (see `weak_ref::weak_read`).
         text.assign(format!("weakfield{dest}"), I::load(T::Ptr, member));
-        arc_ops::weak_read(
+        crate::weak_ref::weak_read(
             text,
             &format!("v{dest}"),
             &O::reg(format!("weakfield{dest}")),

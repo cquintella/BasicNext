@@ -120,7 +120,7 @@ pub(crate) fn lower_stop_call(
     // runtime fills.
     entries.push((DiagId::LIBRARY_CONTRACT_BROKEN, Vec::new()));
     let set = crate::traps::trap_set_symbol_with_facts(site.state, &entries);
-    let ok = crate::runtime::take_continuation(site.block_id, site.state);
+    let ok = crate::names::take_continuation(site.block_id, site.state);
     crate::traps::emit_set_trap(text, site.block_id, site.state, &O::reg(&failed), ok, set);
 
     let load = I::load(slot_ty.clone(), O::reg(&slot));
