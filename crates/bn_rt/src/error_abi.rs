@@ -16,15 +16,12 @@
 //! and its three owned field strings without a global leak set.
 
 use std::ffi::{CStr, c_char};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 
-use super::c_string;
-use crate::string::{HEADER_SIZE, StringHeader, bn_rt_str_release};
-
-/// Tag stored in `StringHeader::len` of a heap-allocated [`ErrorRecord`].
-/// A regular `STRING` has `len <= i32::MAX as u64`, so `header_mut` rejects
-/// records while `is_record` identifies them in O(1) without locking.
-pub(crate) const ERROR_RECORD_TAG: u64 = (1_u64 << 63) | 0x4552_524F_5252_4543;
+use crate::string::c_string;
+use crate::string::{
+    ERROR_RECORD_TAG, ErrorRecord, HEADER_SIZE, StringHeader, TaggedErrorRecord, record_header,
+};
 
 /// The `Error` a failed ABI call reports: code, operation, message, cause.
 #[derive(Default)]
@@ -96,66 +93,6 @@ fn c_text<'a>(ptr: *const c_char) -> &'a str {
     // SAFETY: the caller passes a non-null NUL-terminated string that lives
     // for this call (`bn_rt_error_set_report`'s contract).
     unsafe { CStr::from_ptr(ptr) }.to_str().unwrap_or("")
-}
-
-/// One native `Error`'s fields: its code and owned NUL-terminated texts.
-#[repr(C)]
-struct ErrorRecord {
-    code: i64,
-    message: *mut c_char,
-    operation: *mut c_char,
-    cause: *mut c_char,
-}
-
-/// Heap block for a refcounted [`ErrorRecord`]: a 16-byte [`StringHeader`]
-/// followed by the record payload (whose address is `base + HEADER_SIZE`).
-#[repr(C, align(8))]
-struct TaggedErrorRecord {
-    header: StringHeader,
-    record: ErrorRecord,
-}
-
-/// Returns the header of `pointer` when it is a live refcounted [`ErrorRecord`].
-#[allow(unsafe_code, clippy::cast_ptr_alignment)]
-pub(crate) fn record_header<'a>(pointer: *const c_char) -> Option<&'a StringHeader> {
-    if pointer.is_null() || !(pointer as usize).is_multiple_of(std::mem::align_of::<StringHeader>())
-    {
-        return None;
-    }
-    // SAFETY: every non-null STRING or ErrorRecord pointer is preceded by a 16-byte StringHeader.
-    let header_ptr = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE).cast::<StringHeader>() };
-    // SAFETY: `header_ptr` is aligned and points to the header preceding `pointer`.
-    let header = unsafe { &*header_ptr };
-    if header.len != ERROR_RECORD_TAG {
-        return None;
-    }
-    let rc = header.ref_count.load(Ordering::Relaxed);
-    if rc == 0 || rc > crate::string::MAX_STRING_REF_COUNT {
-        return None;
-    }
-    Some(header)
-}
-
-/// Releases the three owned `STRING` fields and frees the [`TaggedErrorRecord`]
-/// once its reference count drops from 1 to 0.
-#[allow(unsafe_code, clippy::cast_ptr_alignment)]
-pub(crate) unsafe fn free_record(pointer: *const c_char) {
-    // SAFETY: caller observed the record's reference count transition 1 -> 0.
-    let record = unsafe { &*pointer.cast::<ErrorRecord>() };
-    let (message, operation, cause) = (record.message, record.operation, record.cause);
-    if !message.is_null() {
-        bn_rt_str_release(message);
-    }
-    if !operation.is_null() {
-        bn_rt_str_release(operation);
-    }
-    if !cause.is_null() {
-        bn_rt_str_release(cause);
-    }
-    // SAFETY: `base` was allocated with `libc::malloc(size_of::<TaggedErrorRecord>())`.
-    let base = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE) };
-    // SAFETY: `base` is the start of the `malloc` block for this record.
-    unsafe { libc::free(base.cast::<libc::c_void>().cast_mut()) };
 }
 
 /// A borrowed STRING payload. Null, a pointer whose header is not a STRING's,
@@ -334,7 +271,7 @@ mod tests {
     /// reads their header like any other STRING.
     #[test]
     fn the_empty_fields_of_a_plain_message_are_strings() {
-        let plain = crate::c_string("column not found");
+        let plain = crate::string::c_string("column not found");
         for field in [1, 2] {
             let pointer = bn_rt_error_field(plain, field);
             assert_eq!(crate::string::slice_from_raw(pointer), Some(&b""[..]));
@@ -379,7 +316,7 @@ mod tests {
         assert_eq!(text(bn_rt_error_field(record, 1)), "HOST.FileSystem.Open");
         assert_eq!(text(bn_rt_error_field(record, 2)), "not found");
 
-        let plain = crate::c_string("column not found");
+        let plain = crate::string::c_string("column not found");
         assert_eq!(bn_rt_error_wrap(false, plain, std::ptr::null()), plain);
         let wrapped = bn_rt_error_wrap(true, plain, std::ptr::null());
         assert_eq!(text(bn_rt_error_field(wrapped, 0)), "column not found");

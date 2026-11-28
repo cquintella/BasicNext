@@ -607,7 +607,8 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
     current().fs().open(path, mode)
 }
 
-/// Installs or narrows the artifact ceiling and applies the environment
+/// Installs or narrows the artifact ceiling and applies the environment (the
+/// exported `bn_rt_policy_init` of `host_abi` calls it)
 /// inputs. A malformed input is reported on stderr, returns `POLICY_INVALID`
 /// and applies **nothing**; emitted `Start` then calls
 /// [`bn_rt_policy_check`], which stops the process.
@@ -615,8 +616,7 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
     clippy::print_stderr,
     reason = "execution policy init failure is reported on stderr before immediate process exit"
 )]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
+pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
     if version != POLICY_VERSION || ceiling & !POLICY_ALL != 0 {
         let message = bn_catalog::fill(
             "config",
@@ -640,8 +640,6 @@ pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     }
     *guard = next;
     drop(guard);
-    // The slot exists before user code. `allows` still reads the live policy.
-    let _ = crate::host_abi::bn_abi_program_context();
     POLICY_OK
 }
 
@@ -731,7 +729,10 @@ mod tests {
     fn policy_masks_are_versioned_and_bounded() {
         assert_eq!(POLICY_VERSION, 1);
         assert_ne!(POLICY_ALL & POLICY_CONSOLE, 0);
-        assert_eq!(bn_rt_policy_init(POLICY_VERSION, 1 << 63), POLICY_INVALID);
+        assert_eq!(
+            install_artifact_policy(POLICY_VERSION, 1 << 63),
+            POLICY_INVALID
+        );
     }
 
     #[test]

@@ -66,7 +66,7 @@ extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return bn_abi::HOST_ERR_INVALID_INPUT;
     };
-    match crate::libc_write_stdout(slice) {
+    match crate::c_stdio::libc_write_stdout(slice) {
         Ok(()) => BN_OK,
         Err(error) => bn_abi::host_status_from_io_error(&error),
     }
@@ -244,6 +244,21 @@ pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
         slot.ctx.report = &raw mut slot.report;
         &raw const slot.ctx
     })
+}
+
+/// Installs or narrows the artifact ceiling and applies the environment
+/// inputs (`policy::install_artifact_policy`), then makes this thread's program context, so
+/// the slot exists before user code (`allows` still reads the live policy).
+/// A malformed input is reported on stderr and returns `POLICY_INVALID`;
+/// emitted `Start` then calls `bn_rt_policy_check`, which stops the process.
+#[allow(unsafe_code, reason = "C ABI export called by emitted Start")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
+    let status = crate::policy::install_artifact_policy(version, ceiling);
+    if status == crate::policy::POLICY_OK {
+        let _ = bn_abi_program_context();
+    }
+    status
 }
 
 /// Copies this call's report into the thread-local the compiled `Error` reads,
@@ -427,10 +442,7 @@ mod tests {
             std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));
         let text = CString::new(path.to_string_lossy().as_bytes()).expect("path");
         assert_eq!(
-            crate::policy::bn_rt_policy_init(
-                crate::policy::POLICY_VERSION,
-                crate::policy::POLICY_ALL
-            ),
+            super::bn_rt_policy_init(crate::policy::POLICY_VERSION, crate::policy::POLICY_ALL),
             crate::policy::POLICY_OK
         );
         let mut handle = 0u64;
@@ -447,7 +459,7 @@ mod tests {
         std::fs::remove_file(&path).expect("remove the granted file");
 
         assert_eq!(
-            crate::policy::bn_rt_policy_init(
+            super::bn_rt_policy_init(
                 crate::policy::POLICY_VERSION,
                 crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
             ),

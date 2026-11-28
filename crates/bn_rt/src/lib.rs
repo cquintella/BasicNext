@@ -35,6 +35,7 @@ use std::{
 
 pub mod arc;
 pub mod arc_abi;
+mod c_stdio;
 pub mod civil;
 mod clock;
 mod console;
@@ -63,9 +64,11 @@ pub mod text_abi;
 pub mod trap_abi;
 mod vector_abi;
 
+pub use c_stdio::{libc_fflush, libc_write_stdout};
 pub use console::cannot_write_output;
 pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
 pub use stack_abi::bn_rt_stack_check;
+pub use string::c_string;
 pub use vector_abi::{Row, bn_rt_vector_nest};
 
 pub use bn_core_fs::FsEntryPolicy;
@@ -76,6 +79,7 @@ pub use error_abi::{
 };
 pub use exec::*;
 pub use file_abi::*;
+pub use host_abi::bn_rt_policy_init;
 #[cfg(feature = "net")]
 pub use net::{
     Address as NetAddress, AddressesHandle, NeighborError, PingError, PingReply, ReverseError,
@@ -85,7 +89,6 @@ pub use net::{
 pub use net_abi::*;
 pub use policy::{
     FsPolicy, POLICY_FILESYSTEM, POLICY_NET, Policy, PolicyError, bn_rt_policy_check,
-    bn_rt_policy_init,
 };
 pub use task_abi::*;
 pub use text_abi::*;
@@ -119,66 +122,6 @@ impl Write for LibcStdout {
 
     fn flush(&mut self) -> io::Result<()> {
         libc_fflush()
-    }
-}
-
-#[allow(unsafe_code)] // C ABI: write(1) after flushing libc stdout used by LLVM printf.
-pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
-    if buf.is_empty() {
-        return Ok(());
-    }
-    libc_fflush()?;
-    let mut written = 0;
-    while written < buf.len() {
-        // Unix: STDOUT_FILENO + size_t count. Windows CRT: fd 1 + c_uint count.
-        #[cfg(any(unix, target_os = "wasi"))]
-        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
-        let next = unsafe {
-            libc::write(
-                libc::STDOUT_FILENO,
-                buf[written..].as_ptr().cast(),
-                buf.len() - written,
-            )
-        };
-        #[cfg(windows)]
-        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
-        let next = unsafe {
-            let remaining = buf.len() - written;
-            let chunk = u32::try_from(remaining).unwrap_or(u32::MAX);
-            libc::write(1, buf[written..].as_ptr().cast(), chunk)
-        };
-        #[cfg(not(any(unix, windows, target_os = "wasi")))]
-        compile_error!(concat!(
-            "libc_write_stdout",
-            " requires ",
-            "unix",
-            ", ",
-            "windows",
-            ", or ",
-            "wasi"
-        ));
-        if next <= 0 {
-            return Err(if next < 0 {
-                io::Error::last_os_error()
-            } else {
-                io::Error::other("write to stdout returned 0")
-            });
-        }
-        written += usize::try_from(next).unwrap_or(0);
-    }
-    Ok(())
-}
-
-#[allow(unsafe_code)] // C ABI: flush libc stdout so PRINT and Console share order.
-pub fn libc_fflush() -> io::Result<()> {
-    // A null stream flushes all open output streams and avoids platform-specific
-    // `stdout` symbols (`__stdoutp` on Darwin, unavailable on some libc targets).
-    // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
-    let rc = unsafe { libc::fflush(std::ptr::null_mut()) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
     }
 }
 
@@ -369,11 +312,6 @@ pub extern "C" fn bn_rt_console_num_rows() -> i32 {
             -1
         }
     }
-}
-
-#[allow(unsafe_code)] // C ABI: allocate a NUL-terminated copy for LLVM strings.
-pub fn c_string(text: &str) -> *mut c_char {
-    string::c_string_from_bytes(text.as_bytes())
 }
 
 /// Reads a regular file under the process filesystem policy across FFI boundaries.
