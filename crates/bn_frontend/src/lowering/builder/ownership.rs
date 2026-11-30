@@ -312,15 +312,47 @@ impl Builder<'_> {
         }
     }
 
-    /// Lowers a block body in its own scope: its ARC locals are released
-    /// when the block falls through.
-    pub(crate) fn scoped_statements(&mut self, statements: &[Statement]) -> Result<(), Diagnostic> {
-        self.scopes.push(Vec::new());
-        let lowered = self.statements(statements);
-        if lowered.is_ok() && !self.terminated() {
-            self.release_scopes(self.scopes.len() - 1);
+    pub(crate) fn emit(&mut self, instruction: Instruction) {
+        self.note_result(&instruction);
+        let stop_check = match &instruction {
+            Instruction::Call { callee, span, .. } if self.may_run_program_code(*callee) => {
+                Some(*span)
+            }
+            _ => None,
+        };
+        self.blocks[self.current.0 as usize]
+            .instructions
+            .push(instruction);
+        if let Some(span) = stop_check {
+            self.stop_check(span);
         }
-        self.scopes.pop();
-        lowered
+    }
+
+    pub(crate) fn terminate(&mut self, terminator: Terminator) {
+        if !self.terminated() {
+            // Temporaries of the statement that ends the block die here; a
+            // returned value goes to the caller.
+            let keep = match &terminator {
+                Terminator::Return { value } => *value,
+                _ => None,
+            };
+            // A loop holds its vector across the jumps inside it. Leaving the
+            // function releases that vector here; the loop's own exit does not
+            // run on this path.
+            if matches!(
+                terminator,
+                Terminator::Return { .. } | Terminator::Stop { .. }
+            ) {
+                self.release_held(keep);
+            }
+            self.release_temporaries(keep);
+        }
+        self.blocks[self.current.0 as usize].terminator = Some(terminator);
+    }
+
+    pub(crate) fn jump_if_open(&mut self, target: BlockId) {
+        if !self.terminated() {
+            self.terminate(Terminator::Jump { target });
+        }
     }
 }

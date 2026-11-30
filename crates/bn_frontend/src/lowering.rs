@@ -34,6 +34,7 @@ pub use bn_ir::{
     ValidatedModule, ValueId, validate, validate_module,
 };
 use field_layouts::{lower_field_layout, record_owner, resolve_member_fields};
+use qualify::qualified_class_name;
 
 pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
     SymbolId::from_raw(value.value())
@@ -41,14 +42,6 @@ pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
 
 fn ir_module_id(value: FrontendModuleId) -> ModuleId {
     ModuleId(value.0)
-}
-
-fn qualified_class_name(prefix: &str, name: &str) -> String {
-    if name.starts_with('#') {
-        name.to_string()
-    } else {
-        format!("{prefix}{name}")
-    }
 }
 
 /// The fully qualified names of the interfaces `program` declares.

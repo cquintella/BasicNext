@@ -659,4 +659,128 @@ impl Builder<'_> {
         self.assign_place(place, new, &ty, span)?;
         Ok(if prefix { new } else { old })
     }
+
+    pub(super) fn short_circuit(
+        &mut self,
+        destination: ValueId,
+        operator: &str,
+        left: &Expression,
+        right: &Expression,
+        span: Span,
+    ) -> Result<ValueId, Diagnostic> {
+        let left = self.expression(left)?;
+        let right_block = self.block();
+        let short_block = self.block();
+        let join = self.block();
+        let (then_block, else_block, short_value) = if operator == "AND" {
+            (right_block, short_block, false)
+        } else {
+            (short_block, right_block, true)
+        };
+        self.terminate(Terminator::Branch {
+            condition: left,
+            then_block,
+            else_block,
+        });
+        self.current = short_block;
+        let short_result = self.value();
+        self.emit(Instruction::Constant {
+            destination: short_result,
+            value: Constant::Boolean(short_value),
+            ty: Type::Boolean,
+            span,
+        });
+        self.terminate(Terminator::Jump { target: join });
+        self.current = right_block;
+        let right = self.expression(right)?;
+        let right_result = self.value();
+        self.emit(Instruction::Copy {
+            destination: right_result,
+            source: right,
+            ty: Type::Boolean,
+            span,
+        });
+        let right_end = self.current;
+        self.terminate(Terminator::Jump { target: join });
+        self.current = join;
+        self.emit(Instruction::Phi {
+            destination,
+            incoming: vec![(short_block, short_result), (right_end, right_result)],
+            ty: Type::Boolean,
+            span,
+        });
+        Ok(destination)
+    }
+
+    pub(super) fn type_test(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        let value = match &expression.kind {
+            ExpressionKind::TypeTest { type_ref } => {
+                let written = type_ref
+                    .alternatives
+                    .first()
+                    .map(type_test_name)
+                    .ok_or_else(|| ir_error("invalid IS type test", expression.span))?;
+                // HOST types are tested under the canonical name semantic
+                // analysis resolved (`HOST.Net.Address` for `N.Address`,
+                // `FS.File` for `Disk.File`).
+                match self.model.expression(expression.id) {
+                    Some(resolved)
+                        if resolved.type_name.starts_with("HOST.")
+                            || resolved.type_name == "FS.File" =>
+                    {
+                        resolved.type_name.clone()
+                    }
+                    // An imported type is tested by identity, whatever the import
+                    // alias: a library handle (`Log.Logger`, a provider module) by
+                    // its own name, a BN class (`Str.Tokenizer`) by
+                    // `#<module>.<Name>`, the identity its objects and the class
+                    // model carry.
+                    Some(resolved) if let Type::ImportedNamed { module, name } = &resolved.ty => {
+                        if self.model.standard_modules.contains(module) {
+                            name.clone()
+                        } else {
+                            format!("#{}.{name}", module.0)
+                        }
+                    }
+                    // `POINTER TO Log.Logger` is a pointer whose element is
+                    // the imported type. The test keeps `POINTER TO` and uses
+                    // that element's emitted name, not the import alias.
+                    Some(resolved)
+                        if let Type::Pointer { element, .. } = &resolved.ty
+                            && let Type::ImportedNamed { module, name } = element.as_ref() =>
+                    {
+                        let identity = if self.model.standard_modules.contains(module) {
+                            name.clone()
+                        } else {
+                            format!("#{}.{name}", module.0)
+                        };
+                        pointer_test_with_identity(&written, &identity)
+                    }
+                    _ => written,
+                }
+            }
+            ExpressionKind::Name { name } | ExpressionKind::Literal(Literal::TypeName(name)) => {
+                name.clone()
+            }
+            ExpressionKind::Literal(Literal::Null) => "NULL".into(),
+            ExpressionKind::Literal(Literal::NotAvailable) => "NA".into(),
+            ExpressionKind::Literal(Literal::EndOfFile) => "EOF".into(),
+            ExpressionKind::Literal(Literal::Special(value)) => value.clone(),
+            ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
+                let ExpressionKind::Literal(Literal::Special(value)) = &operand.kind else {
+                    return Err(ir_error("invalid IS test", expression.span));
+                };
+                format!("-{value}")
+            }
+            _ => return Err(ir_error("invalid IS test", expression.span)),
+        };
+        let destination = self.value();
+        self.emit(Instruction::Constant {
+            destination,
+            value: Constant::Type(value.clone()),
+            ty: Type::TypeName(value.clone()),
+            span: expression.span,
+        });
+        Ok(destination)
+    }
 }

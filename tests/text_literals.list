@@ -528,10 +528,7 @@ crates/bn_frontend/src/lowering/builder.rs	prose	nested field path root is not a
 crates/bn_frontend/src/lowering/builder.rs	prose	pointer and function bindings require an initializer
 crates/bn_frontend/src/lowering/builder/builder_state.rs	prose	declaration has no resolved SymbolId
 crates/bn_frontend/src/lowering/builder/builder_state.rs	prose	generated basic block has no terminator
-crates/bn_frontend/src/lowering/builder/control_flow.rs	identifier	HOST.
-crates/bn_frontend/src/lowering/builder/control_flow.rs	prose	invalid IS test
-crates/bn_frontend/src/lowering/builder/control_flow.rs	prose	invalid IS test
-crates/bn_frontend/src/lowering/builder/control_flow.rs	prose	invalid IS type test
+crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Clock
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Env
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Exec
@@ -545,6 +542,9 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no r
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no resolved base class
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	TYPEOF has invalid operands
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	handled above
+crates/bn_frontend/src/lowering/builder/expressions.rs	prose	invalid IS test
+crates/bn_frontend/src/lowering/builder/expressions.rs	prose	invalid IS test
+crates/bn_frontend/src/lowering/builder/expressions.rs	prose	invalid IS type test
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	semantic analysis rejects bare SUPER
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	type tests are lowered only as the right operand of IS
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding

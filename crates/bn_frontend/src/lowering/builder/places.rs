@@ -357,4 +357,132 @@ impl Builder<'_> {
         let updated = self.load(local, parent_type.clone(), span);
         self.assign_place(through.parent, updated, &parent_type, span)
     }
+
+    /// Emits the write instruction for `place`.
+    #[allow(clippy::too_many_lines)] // One arm per assignable place.
+    pub(super) fn write_place(
+        &mut self,
+        place: AssignPlace,
+        value: ValueId,
+        previous: Option<ValueId>,
+        ty: &Type,
+        span: Span,
+    ) {
+        match place {
+            AssignPlace::Binding { symbol, indices } if indices.is_empty() => {
+                self.emit(Instruction::Store {
+                    previous,
+                    symbol,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Binding { symbol, indices } => {
+                self.emit(Instruction::SetIndex {
+                    previous,
+                    symbol,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Member {
+                object,
+                name,
+                owner,
+            } => {
+                self.emit(Instruction::SetMember {
+                    previous,
+                    object,
+                    field: None,
+                    name,
+                    owner,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::MemberIndex {
+                object,
+                name,
+                owner,
+                indices,
+            } => {
+                self.emit(Instruction::SetMemberIndex {
+                    previous,
+                    object,
+                    field: None,
+                    name,
+                    owner,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Field {
+                symbol,
+                root_owner,
+                path,
+            } => {
+                self.emit(Instruction::SetField {
+                    previous,
+                    symbol,
+                    root_owner,
+                    path,
+                    fields: None,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::FieldIndex {
+                symbol,
+                root_owner,
+                path,
+                indices,
+            } => {
+                self.emit(Instruction::SetFieldIndex {
+                    previous,
+                    symbol,
+                    root_owner,
+                    path,
+                    fields: None,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Static { class, field } => {
+                self.ensure_class(&class, span);
+                self.emit(Instruction::StoreStatic {
+                    previous,
+                    class,
+                    field,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::StaticIndex {
+                class,
+                field,
+                indices,
+            } => {
+                self.ensure_class(&class, span);
+                self.emit(Instruction::SetStaticIndex {
+                    previous,
+                    class,
+                    field,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+        }
+    }
 }

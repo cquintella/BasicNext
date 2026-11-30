@@ -11,10 +11,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{
-    Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type,
-    qualified_class_name,
-};
+use super::{Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type};
+
+/// `name` qualified by the module `prefix`; a `#`-prefixed name is already
+/// global and stays as written.
+pub(super) fn qualified_class_name(prefix: &str, name: &str) -> String {
+    if name.starts_with('#') {
+        name.to_string()
+    } else {
+        format!("{prefix}{name}")
+    }
+}
 
 /// The type names `program` declares: its classes, structs and interfaces.
 pub(super) fn declared_type_names(program: &Program) -> HashSet<String> {
