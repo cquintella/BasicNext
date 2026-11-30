@@ -79,7 +79,7 @@ fn analyze(
     documents: &HashMap<String, SourceFile>,
 ) -> super::diagnostics::OpenAnalysis {
     let mut session = bn_frontend::frontend_session::FrontendSession::default();
-    super::diagnostics::analyze_documents(&entry.to_path_buf(), documents, &mut session)
+    super::diagnostics::analyze_documents(entry, documents, &mut session)
 }
 
 fn same_file(uri: &super::Uri, path: &std::path::Path) -> bool {
@@ -794,4 +794,45 @@ fn import_completion_lists_the_modules_of_bn_home_and_beside_the_document() {
     let home = fixture.directory.join("home");
     let names = super::completion::importable_module_names(&entry, Some(home.into_os_string()));
     assert_eq!(names, ["Alpha", "Local"]);
+}
+
+#[test]
+fn queued_changes_use_the_latest_text_without_crossing_a_request() {
+    use lsp_server::{Connection, Message, Notification, Request};
+    use serde_json::json;
+
+    let fixture = Fixture::new("queued-changes");
+    let path = fixture.write("main.bn", "");
+    let uri = super::file_uri::path_to_file_uri(&path);
+    let change = |version| Notification {
+        method: "textDocument/didChange".into(),
+        params: json!({
+            "textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"text": format!("FUNCTION Start() AS VOID\nPRINT {version}\nEND FUNCTION\n")}]
+        }),
+    };
+    let (server, client) = Connection::memory();
+    for message in [
+        Message::Notification(change(2)),
+        Message::Request(Request {
+            id: 1.into(),
+            method: "textDocument/hover".into(),
+            params: json!({}),
+        }),
+        Message::Notification(change(3)),
+    ] {
+        client.sender.send(message).expect("queue message");
+    }
+    let (mut documents, mut paths) = (HashMap::new(), HashMap::new());
+    let (latest, next) =
+        super::apply_queued_changes(&server, &mut documents, &mut paths, change(1))
+            .expect("apply edit batch");
+    assert_eq!(latest.expect("edited URI").as_str(), uri);
+    assert!(documents[&uri].text.contains("PRINT 2"));
+    assert!(matches!(next, Some(Message::Request(_))));
+    assert!(matches!(
+        server.receiver.try_recv(),
+        Ok(Message::Notification(_))
+    ));
+    assert_eq!(paths[&uri], path.canonicalize().expect("real fixture path"));
 }

@@ -95,7 +95,7 @@ impl SemanticModel {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ResolvedSymbol {
     pub id: SymbolId,
     pub type_id: TypeId,
@@ -106,7 +106,7 @@ pub struct ResolvedSymbol {
     pub span: Span,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SemanticModel {
     pub symbols: Vec<ResolvedSymbol>,
     pub expressions: Vec<ResolvedExpression>,
@@ -158,7 +158,7 @@ pub struct TypedCall {
     pub operand: Option<Type>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecordMember {
     pub name: String,
     pub ty: Type,
@@ -206,7 +206,7 @@ impl SemanticModel {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ResolvedExpression {
     pub id: ExprId,
     pub span: Span,
@@ -303,7 +303,7 @@ struct Symbol {
     /// A parameter: a constant binding (0.6.md, "Memory model (ARC)").
     parameter: bool,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Member {
     ty: Type,
     is_static: bool,
@@ -354,12 +354,12 @@ impl From<crate::host_spec::SpecMember> for Member {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct Constructor {
     parameters: Vec<Type>,
     public: bool,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ImportedTypeInfo {
     kind: DeclarationKind,
     members: HashMap<String, Member>,
@@ -419,7 +419,7 @@ struct Analyzer {
     destructured_fields: Vec<MemberTarget>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SemanticAnalysis {
     pub model: SemanticModel,
     pub warnings: Vec<Diagnostic>,
@@ -498,16 +498,82 @@ fn analyze_modules_with_warnings_mode(
     graph: &ModuleGraph,
     collect_warnings: bool,
 ) -> Result<ModuleAnalysis, ModuleAnalysisError> {
-    let mut exports = HashMap::new();
-    for module in &graph.modules {
-        exports.insert(module.id, exported_declarations(module, &exports));
+    let context = AnalysisContext::new(graph);
+    analyze_graph(graph, collect_warnings, &context, None)
+}
+
+#[derive(Debug, PartialEq)]
+struct AnalysisContext {
+    exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
+    imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
+    capabilities: HashMap<String, Vec<String>>,
+    typed: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
+    standard: HashMap<ModuleId, Arc<bn_ir::binding::BindingTable>>,
+}
+
+impl AnalysisContext {
+    fn new(graph: &ModuleGraph) -> Self {
+        let mut exports = HashMap::new();
+        for module in &graph.modules {
+            exports.insert(module.id, exported_declarations(module, &exports));
+        }
+        Self {
+            exports: Arc::new(exports),
+            imported_types: Arc::new(imported_type_catalog(graph)),
+            module_constants: Arc::new(exported_constants(graph)),
+            capabilities: library_capabilities(graph),
+            typed: Arc::new(typed_members(graph)),
+            standard: graph
+                .modules
+                .iter()
+                .filter_map(|module| Some((module.id, Arc::clone(module.binding.as_ref()?))))
+                .collect(),
+        }
     }
-    // Built once for the graph and shared by every module's analysis.
-    let exports = Arc::new(exports);
-    let imported_types = Arc::new(imported_type_catalog(graph));
-    let module_constants = Arc::new(exported_constants(graph));
-    let capabilities = library_capabilities(graph);
-    let typed = Arc::new(typed_members(graph));
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct EditorSemanticCache {
+    context: Option<AnalysisContext>,
+    modules: HashMap<u64, SemanticAnalysis>,
+    pub(crate) misses: usize,
+}
+
+impl EditorSemanticCache {
+    pub(crate) fn update_context(&mut self, graph: &ModuleGraph, revisions: &[u64]) -> bool {
+        let context = AnalysisContext::new(graph);
+        if self.context.as_ref() == Some(&context) {
+            let live: HashSet<_> = revisions.iter().copied().collect();
+            self.modules.retain(|key, _| live.contains(key));
+            return false;
+        }
+        self.context = Some(context);
+        self.modules.clear();
+        true
+    }
+}
+
+pub(crate) fn analyze_editor_graph(
+    graph: &ModuleGraph,
+    revisions: &[u64],
+    cache: &mut EditorSemanticCache,
+) -> Result<ModuleAnalysis, ModuleAnalysisError> {
+    let context = cache.context.as_ref().expect("editor analysis context");
+    analyze_graph(
+        graph,
+        true,
+        context,
+        Some((revisions, &mut cache.modules, &mut cache.misses)),
+    )
+}
+
+fn analyze_graph(
+    graph: &ModuleGraph,
+    collect_warnings: bool,
+    context: &AnalysisContext,
+    mut cache: Option<(&[u64], &mut HashMap<u64, SemanticAnalysis>, &mut usize)>,
+) -> Result<ModuleAnalysis, ModuleAnalysisError> {
     let mut models = Vec::with_capacity(graph.modules.len());
     let mut warnings = Vec::new();
     for module in &graph.modules {
@@ -537,31 +603,37 @@ fn analyze_modules_with_warnings_mode(
                 )),
             });
         }
-        let imported_modules = module_imports(module);
-        let standard_modules = graph
-            .modules
-            .iter()
-            .filter_map(|loaded| loaded.binding.as_ref().map(|_| loaded.id))
-            .collect();
-        let analysis = analyze_with_modules_mode(
-            &module.program,
-            Arc::clone(&exports),
-            imported_modules,
-            module_analysis::export_selectors(module),
-            Arc::clone(&imported_types),
-            Arc::clone(&module_constants),
-            standard_modules,
-            capabilities.clone(),
-            Arc::clone(&typed),
-            module.id == graph.root,
-            module.binding.is_some(),
-            module.binding.is_some(),
-            collect_warnings,
-        )
-        .map_err(|diagnostic| ModuleAnalysisError {
-            module: module.id,
-            diagnostic: Box::new(diagnostic),
-        })?;
+        let cached = cache
+            .as_ref()
+            .and_then(|(revisions, modules, _)| modules.get(&revisions[module.id.0 as usize]));
+        let analysis = if let Some(analysis) = cached {
+            analysis.clone()
+        } else {
+            let analysis = analyze_with_modules_mode(
+                &module.program,
+                Arc::clone(&context.exports),
+                module_imports(module),
+                module_analysis::export_selectors(module),
+                Arc::clone(&context.imported_types),
+                Arc::clone(&context.module_constants),
+                context.standard.keys().copied().collect(),
+                context.capabilities.clone(),
+                Arc::clone(&context.typed),
+                module.id == graph.root,
+                module.binding.is_some(),
+                module.binding.is_some(),
+                collect_warnings,
+            )
+            .map_err(|diagnostic| ModuleAnalysisError {
+                module: module.id,
+                diagnostic: Box::new(diagnostic),
+            })?;
+            if let Some((revisions, modules, misses)) = cache.as_mut() {
+                modules.insert(revisions[module.id.0 as usize], analysis.clone());
+                **misses += 1;
+            }
+            analysis
+        };
         let mut model = analysis.model;
         attach_standard_library_modules(&mut model, graph);
         models.push(model);

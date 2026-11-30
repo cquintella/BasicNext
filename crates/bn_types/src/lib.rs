@@ -213,19 +213,8 @@ pub enum PointerLength {
 }
 
 #[cfg(test)]
-mod spelling_tests {
-    use super::{IntegerType, integer_type_name, operator_spelling};
-
-    #[test]
-    fn diagnostics_spell_operators_and_types_as_source_does() {
-        assert_eq!(operator_spelling("Percent"), "%");
-        assert_eq!(operator_spelling("DIV"), "DIV");
-        assert_eq!(operator_spelling("Star"), "*");
-        assert_eq!(operator_spelling("Assign"), "=");
-        assert_eq!(integer_type_name(IntegerType::Int32), "INT32");
-        assert_eq!(integer_type_name(IntegerType::UInt64), "UINT64");
-    }
-}
+#[path = "lib_spelling_tests.rs"]
+mod spelling_tests;
 
 /// The canonical numeric type words a typed library member ends with
 /// (`ABS_INT64`): one word per numeric type, no alias (`INTEGER`, `FLOAT`).
@@ -252,31 +241,5 @@ pub fn typed_member_public_name(name: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod typed_member_tests {
-    use super::typed_member_public_name;
-
-    #[test]
-    fn a_typed_member_names_its_public_form() {
-        assert_eq!(typed_member_public_name("ABS_INT64"), Some("ABS"));
-        assert_eq!(typed_member_public_name("MIN_FLOAT32"), Some("MIN"));
-        assert_eq!(typed_member_public_name("Dot_BYTE"), Some("Dot"));
-        assert_eq!(typed_member_public_name("MIN_INT64_VECTOR"), Some("MIN"));
-        assert_eq!(typed_member_public_name("MAX_FLOAT32_VECTOR"), Some("MAX"));
-    }
-
-    #[test]
-    fn any_other_name_is_not_typed() {
-        for name in [
-            "ABS",
-            "ABS_INTEGER",
-            "ABS_FLOAT",
-            "_INT64",
-            "ABS_STRING",
-            "StudentTPvalue",
-            "MIN_VECTOR",
-            "MIN_STRING_VECTOR",
-        ] {
-            assert_eq!(typed_member_public_name(name), None, "{name}");
-        }
-    }
-}
+#[path = "lib_typed_member_tests.rs"]
+mod typed_member_tests;

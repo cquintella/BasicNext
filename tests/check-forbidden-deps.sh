@@ -126,7 +126,7 @@ dependencies_of() {
 }
 bnc_dependencies=$(dependencies_of bnc) || { echo "cargo tree failed for bnc" >&2; exit 1; }
 runtime_dependencies=$(dependencies_of bn_rt) || { echo "cargo tree failed for bn_rt" >&2; exit 1; }
-for forbidden in tokio hyper rustls rusqlite libffi libloading bn_core_json bn_stdlib bn_web; do
+for forbidden in tokio hyper rustls rusqlite libffi libloading bn_core_json bn_web; do
   if grep -qx "$forbidden" <<< "$bnc_dependencies"; then
     echo "bnc unexpectedly depends on optional library crate: $forbidden" >&2
     exit 1

@@ -471,7 +471,7 @@ impl DiagnosticSink {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub code: &'static str,
     pub message: Box<str>,

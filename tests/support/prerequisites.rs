@@ -133,13 +133,12 @@ pub fn executable(workspace: &Path, name: &str) -> PathBuf {
     )
 }
 
-/// A runtime archive (`bn_rt`, `bn_stdlib`, `bn_web`): its override, else
+/// The core runtime archive (`bn_rt`): its override, else
 /// the workspace build, checked fresh.
 pub fn archive(workspace: &Path, library: &str) -> PathBuf {
     ensure_fresh(workspace);
     let override_name = match library {
         "bn_rt" => "BN_RT_LIB",
-        "bn_stdlib" => "BN_STDLIB_LIB",
         _ => panic!("not a runtime archive: {library}"),
     };
     let file_name = if cfg!(windows) {

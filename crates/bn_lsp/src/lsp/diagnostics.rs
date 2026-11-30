@@ -12,8 +12,9 @@ use lsp_types::{
 
 use bn_diag::{Catalog, Diagnostic, Severity};
 use bn_frontend::{
-    lowering::lower_graph_validated,
-    module_graph::{load_with_overlays, spell_diagnostic_text},
+    editor_cache::EditorCache,
+    frontend_session::FrontendSession,
+    module_graph::{load_normalized_overlays, spell_diagnostic_text},
 };
 use bn_source::{SourceFile, SourceId};
 
@@ -28,7 +29,7 @@ use crate::position::span_to_lsp_range;
 /// document that owns each diagnostic, so clients can publish one coherent
 /// baseline for every affected buffer.
 pub fn diagnostics_for_documents<S: std::hash::BuildHasher>(
-    entry: &PathBuf,
+    entry: &std::path::Path,
     documents: &HashMap<String, SourceFile, S>,
     session: &mut bn_frontend::frontend_session::FrontendSession,
 ) -> HashMap<String, Vec<LspDiagnostic>> {
@@ -48,62 +49,60 @@ fn without_model(diagnostics: HashMap<String, Vec<LspDiagnostic>>) -> OpenAnalys
 }
 
 pub(crate) fn analyze_documents<S: std::hash::BuildHasher>(
-    entry: &PathBuf,
+    entry: &std::path::Path,
     documents: &HashMap<String, SourceFile, S>,
     session: &mut bn_frontend::frontend_session::FrontendSession,
 ) -> OpenAnalysis {
-    let overlays = documents
-        .values()
-        .filter_map(|source| {
-            uri_to_path_string(&source.name).map(|path| {
-                (
-                    std::fs::canonicalize(&path).unwrap_or(path),
-                    source.text.clone(),
-                )
-            })
+    let paths = documents
+        .keys()
+        .filter_map(|key| {
+            uri_to_path_string(key).map(|path| (key.clone(), path.canonicalize().unwrap_or(path)))
+        })
+        .collect();
+    let entry = entry.canonicalize().unwrap_or_else(|_| entry.to_path_buf());
+    analyze_open_documents(
+        &entry,
+        documents,
+        &paths,
+        session,
+        &mut EditorCache::default(),
+    )
+}
+
+pub(crate) fn analyze_open_documents<S: std::hash::BuildHasher>(
+    entry: &std::path::Path,
+    documents: &HashMap<String, SourceFile, S>,
+    paths: &HashMap<String, PathBuf>,
+    session: &mut FrontendSession,
+    cache: &mut EditorCache,
+) -> OpenAnalysis {
+    let overlays = paths
+        .iter()
+        .filter_map(|(uri, path)| {
+            documents
+                .get(uri)
+                .map(|source| (path.clone(), source.text.clone()))
         })
         .collect::<BTreeMap<_, _>>();
-    let target = std::fs::canonicalize(entry).unwrap_or_else(|_| entry.clone());
-    let target_source = SourceFile::new(target.display().to_string(), "").source_id;
     let mut result = documents
         .keys()
-        .filter_map(|key| {
-            key.parse::<Uri>()
-                .ok()
-                .map(|uri| (uri.to_string(), Vec::new()))
-        })
+        .cloned()
+        .map(|uri| (uri, Vec::new()))
         .collect::<HashMap<_, Vec<_>>>();
-    let source_uris = documents
-        .keys()
-        .filter_map(|key| {
-            key.parse::<Uri>().ok().and_then(|uri| {
-                uri_to_path(&uri).map(|path| {
-                    let path = path.canonicalize().unwrap_or(path);
-                    (
-                        SourceFile::new(path.display().to_string(), "").source_id,
-                        uri.to_string(),
-                    )
-                })
-            })
+    let source_uris = paths
+        .iter()
+        .map(|(uri, path)| {
+            (
+                SourceFile::new(path.display().to_string(), "").source_id,
+                uri.clone(),
+            )
         })
         .collect::<HashMap<_, _>>();
     let add = |diagnostic: &Diagnostic,
                result: &mut HashMap<String, Vec<LspDiagnostic>>,
                graph: Option<&bn_frontend::module_graph::ModuleGraph>| {
         let source = diagnostic_source(diagnostic);
-        let uri = source_uris.get(&source).cloned().or_else(|| {
-            if source == target_source {
-                documents
-                    .keys()
-                    .find(|key| {
-                        uri_to_path_string(key)
-                            .is_some_and(|path| path.canonicalize().unwrap_or(path) == target)
-                    })
-                    .cloned()
-            } else {
-                None
-            }
-        });
+        let uri = source_uris.get(&source).cloned();
         if let Some(uri) = uri
             && let Ok(parsed) = uri.parse::<Uri>()
         {
@@ -119,24 +118,27 @@ pub(crate) fn analyze_documents<S: std::hash::BuildHasher>(
             result.entry(uri).or_default().push(published);
         }
     };
-    let graph = match load_with_overlays(entry, session, &overlays) {
+    let graph = match load_normalized_overlays(entry, session, overlays, &[]) {
         Ok(graph) => graph,
         Err(error) => {
+            session.prune_editor_sources(cache.sources());
             add(&error.diagnostic, &mut result, None);
             return without_model(result);
         }
     };
-    let analysis = match bn_frontend::semantic::analyze_modules_with_warnings(&graph) {
+    let result_of_check = cache.check(&graph);
+    session.prune_editor_sources(cache.sources());
+    let (analysis, lower_error) = match result_of_check {
         Ok(analysis) => analysis,
         Err(error) => {
             add(&error.diagnostic, &mut result, Some(&graph));
             return without_model(result);
         }
     };
-    if let Err(error) = lower_graph_validated(&graph, &analysis.models) {
+    if let Some(error) = lower_error {
         add(&error, &mut result, Some(&graph));
         return OpenAnalysis {
-            navigation: NavigationSnapshot::from_graph(&graph, analysis.models, documents),
+            navigation: NavigationSnapshot::from_graph(&graph, analysis.models, paths),
             diagnostics: result,
         };
     }
@@ -144,7 +146,7 @@ pub(crate) fn analyze_documents<S: std::hash::BuildHasher>(
         add(&warning.diagnostic, &mut result, Some(&graph));
     }
     OpenAnalysis {
-        navigation: NavigationSnapshot::from_graph(&graph, analysis.models, documents),
+        navigation: NavigationSnapshot::from_graph(&graph, analysis.models, paths),
         diagnostics: result,
     }
 }

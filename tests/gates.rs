@@ -52,3 +52,8 @@ mod test_support;
 mod text_literals;
 #[path = "gates/unsafe_locations.rs"]
 mod unsafe_locations;
+
+#[path = "gates/distribution.rs"]
+mod distribution;
+#[path = "gates/test_layout.rs"]
+mod test_layout;

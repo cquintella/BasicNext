@@ -237,12 +237,30 @@ fn file_uri(path: &std::path::Path) -> String {
     uri
 }
 
-/// The name contains a space so the server must decode `%20` to find imports.
-fn test_directory() -> PathBuf {
-    let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("basic next lsp-{}-{id}", std::process::id()));
-    fs::create_dir(&path).expect("create LSP test directory");
-    path
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    /// The space forces the server to decode the editor's file URI.
+    fn new() -> Self {
+        let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("basic next lsp-{}-{id}", std::process::id()));
+        fs::create_dir(&path).expect("create LSP test directory");
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0)
+            && !std::thread::panicking()
+        {
+            panic!("remove LSP test directory {}: {error}", self.0.display());
+        }
+    }
 }
 
 #[test]
@@ -253,7 +271,8 @@ fn advertised_requests_and_full_sync_change() {
 
     // An unsaved buffer in a real directory, as an editor names it (a
     // drive-less `file:///tmp/…` is not a Windows editor URI).
-    let uri = &file_uri(&test_directory().join("basic-next-lsp.bn"));
+    let directory = TestDirectory::new();
+    let uri = &file_uri(&directory.join("basic-next-lsp.bn"));
     let text = "FUNCTION Start() AS VOID\n    PRINT \"ok\"\nEND FUNCTION\n";
     client.send(&json!({
         "jsonrpc": "2.0",
@@ -318,7 +337,7 @@ fn advertised_requests_and_full_sync_change() {
 
 #[test]
 fn unsaved_import_change_republishes_dependent_diagnostics() {
-    let root = test_directory();
+    let root = TestDirectory::new();
     let main_path = root.join("main.bn");
     let module_path = root.join("Module.bn");
     let main_uri = file_uri(&main_path);
@@ -350,14 +369,13 @@ fn unsaved_import_change_republishes_dependent_diagnostics() {
     assert_eq!(first["code"], "TYPE_MISMATCH");
     assert_eq!(first["range"]["start"]["line"], 1);
     client.shutdown(2);
-    fs::remove_dir_all(root).expect("remove LSP test directory");
 }
 
 /// An import that is not open in the editor is read from disk, so the server
 /// must decode the entry URI (`%20`, and `/C:` on Windows) into a real path.
 #[test]
 fn closed_import_resolves_from_disk_under_an_encoded_path() {
-    let root = test_directory();
+    let root = TestDirectory::new();
     let main_path = root.join("main.bn");
     let main_uri = file_uri(&main_path);
     assert!(main_uri.contains("%20"), "{main_uri}");
@@ -379,7 +397,6 @@ fn closed_import_resolves_from_disk_under_an_encoded_path() {
     let published = client.receive_diagnostics(&main_uri, None);
     assert_eq!(published["params"]["diagnostics"], json!([]), "{published}");
     client.shutdown(2);
-    fs::remove_dir_all(root).expect("remove LSP test directory");
 }
 
 /// Hostile buffers are diagnostics, never the end of the server: an
@@ -389,7 +406,7 @@ fn closed_import_resolves_from_disk_under_an_encoded_path() {
 fn hostile_buffers_keep_the_server_up() {
     let mut client = LspClient::spawn();
     initialize(&mut client, 1);
-    let directory = test_directory();
+    let directory = TestDirectory::new();
     let uri = &file_uri(&directory.join("typing.bn"));
     client.send(&json!({
         "jsonrpc": "2.0",
@@ -426,5 +443,4 @@ fn hostile_buffers_keep_the_server_up() {
     }));
     assert!(client.receive_id(3)["result"].is_array());
     client.shutdown(4);
-    fs::remove_dir_all(&directory).expect("remove LSP test directory");
 }

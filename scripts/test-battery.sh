@@ -17,9 +17,8 @@
 #   scripts/test-battery.sh            # sequential binaries, --test-threads=1 each
 #   scripts/test-battery.sh --gates    # fast pre-tag / cluster-close contract gate
 #   JOBS=2 THREADS=2 scripts/test-battery.sh
-#   DOCTESTS=1 scripts/test-battery.sh # also run `cargo test --doc` (rustdoc
-#                                      # recompiles every crate: ~9 min for a
-#                                      # workspace that has no doc-tests today)
+#   DOCTESTS=0 scripts/test-battery.sh # skip documentation tests
+#   BN_TEST_MATRIX_JOBS=2 scripts/test-battery.sh # opt into parallel matrix cells
 #
 # Exit status: 0 when every binary and the doc-tests pass.
 set -u
@@ -111,11 +110,11 @@ wait
 # Keep the latest timing per binary.
 sort -t$'\t' -k1,1 -u "$timings.new" >"$timings" && rm -f "$timings.new"
 
-# 3. Doc-tests, opt-in (rustdoc compiles them itself; run alone, after the pool).
+# 3. Doc-tests run by default, alone after the executable pool.
 doc_status=0
-if [[ ${DOCTESTS:-0} == 1 ]]; then
+if [[ ${DOCTESTS:-1} == 1 ]]; then
   echo "== doc-tests"
-  cargo test --workspace --doc >"$out/doctests.log" 2>&1
+  cargo test --locked --workspace --doc >"$out/doctests.log" 2>&1
   doc_status=$?
 fi
 
@@ -126,5 +125,5 @@ for status in "$out"/*.status; do
 done
 passed=$(grep -hE '^test result' "$out"/*.log | awk '{p+=$4} END {print p+0}')
 failed_tests=$(grep -hE '^test result' "$out"/*.log | awk '{f+=$6} END {print f+0}')
-echo "== tests: passed=$passed failed=$failed_tests binaries_failed=$failed doc-tests=$([[ ${DOCTESTS:-0} == 1 ]] && { [[ $doc_status == 0 ]] && echo ok || echo FAIL; } || echo skipped)"
+echo "== tests: passed=$passed failed=$failed_tests binaries_failed=$failed doc-tests=$([[ ${DOCTESTS:-1} == 1 ]] && { [[ $doc_status == 0 ]] && echo ok || echo FAIL; } || echo skipped)"
 [[ $failed == 0 && $doc_status == 0 ]]

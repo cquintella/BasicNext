@@ -31,7 +31,6 @@ const FORBIDDEN_PACKAGES: &[&str] = &[
     "bn_core_log",
     "bn_core_math",
     "bn_core_sqlite",
-    "bn_stdlib",
     "bn_web",
 ];
 
@@ -41,7 +40,6 @@ const FORBIDDEN_CRATES_IN_CORE_DIR: &[&str] = &[
     "bn_core_log",
     "bn_core_math",
     "bn_core_sqlite",
-    "bn_stdlib",
     "bn_web",
 ];
 

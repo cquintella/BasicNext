@@ -45,6 +45,20 @@ pub struct FrontendSession {
 }
 
 impl FrontendSession {
+    /// Discards source work outside the most recent editor graph, including
+    /// partial loads that failed before returning a graph.
+    pub fn prune_editor_sources(&mut self, sources: impl IntoIterator<Item = SourceId>) {
+        let live: BTreeSet<_> = sources.into_iter().collect();
+        self.snapshots.retain(|source, _| live.contains(source));
+        self.next_revision.retain(|source, _| live.contains(source));
+        self.programs.retain(|source, _| live.contains(source));
+        self.stale.retain(|source| live.contains(source));
+        self.dependents.retain(|source, importers| {
+            importers.retain(|importer| live.contains(importer));
+            live.contains(source) && !importers.is_empty()
+        });
+    }
+
     pub fn upsert(&mut self, source: Option<SourceId>, text: String) -> Snapshot {
         let source = source.unwrap_or_else(|| {
             self.next_source = self.next_source.saturating_add(1).max(1);
@@ -228,69 +242,5 @@ impl FrontendSession {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{FrontendSession, SourceId};
-
-    #[test]
-    fn replacing_a_snapshot_increments_revision_and_discards_old_work() {
-        let mut session = FrontendSession::default();
-        let first = session.upsert(None, "one".into());
-        let request = session.request(first.source).expect("fresh request");
-        let second = session.upsert(Some(first.source), "two".into());
-        assert_eq!(second.revision.0, first.revision.0 + 1);
-        assert!(session.accept(request).is_none());
-        assert_eq!(session.snapshot(first.source), Some(&second));
-    }
-
-    #[test]
-    fn changing_an_imported_source_invalidates_transitive_dependents() {
-        let mut session = FrontendSession::default();
-        let a = session.upsert(Some(SourceId(1)), "a".into());
-        let b = session.upsert(Some(SourceId(2)), "b".into());
-        let c = session.upsert(Some(SourceId(3)), "c".into());
-        session.register_import(b.source, a.source);
-        session.register_import(c.source, b.source);
-        let request = session.request(c.source).expect("fresh request");
-        session.upsert(Some(a.source), "changed".into());
-        assert!(session.accept(request).is_none());
-    }
-
-    #[test]
-    fn unrelated_snapshot_remains_current() {
-        let mut session = FrontendSession::default();
-        let a = session.upsert(Some(SourceId(10)), "a".into());
-        let b = session.upsert(Some(SourceId(11)), "b".into());
-        let request = session.request(b.source).expect("fresh request");
-        session.upsert(Some(a.source), "changed".into());
-        assert!(session.accept(request).is_some());
-    }
-
-    #[test]
-    fn replacing_a_snapshot_makes_the_new_revision_analyzable() {
-        let mut session = FrontendSession::default();
-        let first = session.upsert(Some(SourceId(20)), "one".into());
-        session.upsert(Some(first.source), "two".into());
-        assert!(session.request(first.source).is_some());
-    }
-
-    #[test]
-    fn explicit_cancellation_discards_only_the_matching_request() {
-        let mut session = FrontendSession::default();
-        let snapshot = session.upsert(Some(SourceId(21)), "one".into());
-        let request = session.request(snapshot.source).expect("fresh request");
-        assert!(session.cancel(request));
-        assert!(session.accept(request).is_none());
-        assert!(session.request(snapshot.source).is_none());
-    }
-
-    #[test]
-    fn deleted_sources_can_be_reopened_with_a_fresh_revision() {
-        let mut session = FrontendSession::default();
-        let first = session.upsert(Some(SourceId(22)), "one".into());
-        assert!(session.remove(first.source).is_some());
-        assert!(session.snapshot(first.source).is_none());
-        let reopened = session.upsert(Some(first.source), "two".into());
-        assert!(reopened.revision.0 > first.revision.0);
-        assert!(session.request(reopened.source).is_some());
-    }
-}
+#[path = "frontend_session_tests.rs"]
+mod tests;

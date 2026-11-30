@@ -99,7 +99,7 @@ test_prereqs_forget_stamps() {
 }
 
 prepare_test_artifacts() {
-    local artifacts interpreter compiler runtime stdlib stamp
+    local artifacts interpreter compiler runtime stamp
     jq --version > /dev/null || return "$?"
     stamp=
     if test_prereqs_in_git; then

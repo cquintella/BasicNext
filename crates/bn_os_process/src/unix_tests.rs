@@ -84,3 +84,52 @@ fn an_ignored_interrupt_stays_ignored() {
     assert_eq!(read, 0);
     assert_eq!(current.sa_sigaction, libc::SIG_IGN);
 }
+
+#[test]
+fn retired_group_waits_for_all_handler_pins() {
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    };
+
+    use super::unix::{pin_group, retire_group, unpin_group};
+
+    let mut child = spawn_true();
+    let group = group_of(&child);
+    let slot = AtomicU64::new(u64::from(group.cast_unsigned()));
+    assert_eq!(pin_group(&slot), Some(group));
+    assert_eq!(pin_group(&slot), Some(group));
+
+    std::thread::scope(|scope| {
+        let (retired, done) = mpsc::channel();
+        let slot_ref = &slot;
+        scope.spawn(move || {
+            retire_group(slot_ref);
+            retired.send(()).expect("report completed retirement");
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while slot.load(Ordering::Acquire) & u64::from(u32::MAX) != 0 && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        let next_pin = pin_group(&slot);
+        if next_pin.is_some() {
+            unpin_group(&slot);
+        }
+        unpin_group(&slot);
+        let completed_with_one_pin = done.try_recv().is_ok();
+        let slot_with_one_pin = slot.load(Ordering::Acquire);
+        // Drop the final pin before asserting, so a failure cannot strand the
+        // scoped thread in retire_group.
+        unpin_group(&slot);
+        assert!(next_pin.is_none(), "retirement must refuse new pins");
+        assert!(
+            !completed_with_one_pin,
+            "retirement returned with a live pin"
+        );
+        assert_ne!(slot_with_one_pin, 0, "a pinned slot must stay occupied");
+        done.recv_timeout(Duration::from_secs(5))
+            .expect("retirement completes");
+        assert_eq!(slot.load(Ordering::Acquire), 0);
+    });
+    child.wait().expect("reap child");
+}

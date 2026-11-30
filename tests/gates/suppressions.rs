@@ -150,7 +150,7 @@ fn every_suppression_is_listed_with_its_reason() {
 
     // Cross-platform test determinism gate: forbid inline `cfg!(target_os`
     // or `if std::mem::size_of::<` test branch bifurcations in FFI and compile-driver tests.
-    for test_file in ["crates/bn_compile_driver/src/tests.rs"] {
+    for test_file in ["crates/bn_compile_driver/src/lib_tests.rs"] {
         let text = fs::read_to_string(test_file).expect("read test file");
         for (line_no, line) in text.lines().enumerate() {
             let trimmed = line.trim();

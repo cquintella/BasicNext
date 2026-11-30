@@ -212,7 +212,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 - **Runtime instrumentation and event tracing**: new event-driven layer (`bn_runtime_instrumentation`) embedded in `bn_interp` with zero overhead when inactive; `--trace-events <file>` streams execution history in structured NDJSON format.
 - **Function execution profiler**: `--profile table|json` collects execution statistics (call counts, self-time, cumulative time) with high-precision metrics.
 - **DAP modernization**: `bn_dap` decoupled from legacy hooks through `DebuggerConsumer`, preserving 100% protocol parity.
-- **Modular standard libraries extraction**: domain libraries (`BNWeb`, `BNLog`, `BNSqlite`, `BNData`, `BNJson`, `BNDispatch`, `BNCrypto`, `BNString`, `BNMath`) relocated strictly under `libraries/` and `bn_stdlib`, decoupling the core compiler and runtime.
+- **Modular standard libraries extraction**: domain libraries (`BNWeb`, `BNLog`, `BNSqlite`, `BNData`, `BNJson`, `BNDispatch`, `BNCrypto`, `BNString`, `BNMath`) relocated strictly into separate library crates, decoupling the core compiler and runtime.
 - **Native Host parity**: closed gaps in `HOST.Random` and host execution policies across compiler and interpreter.
 
 ### 0.6.7
@@ -269,3 +269,12 @@ proposal and changes the specification, with examples, before the code.
 ## License
 
 [MPL 2.0](LICENSE.md).
+
+
+The full `scripts/test-battery.sh` includes documentation tests by default;
+`DOCTESTS=0` explicitly skips them. Conformance matrices run serially by
+default even when they contain many cells. Set `BN_TEST_MATRIX_JOBS` to a
+positive integer to opt into parallel cells, capped at the available CPU
+count. `JOBS` and `THREADS` control test binaries and libtest threads in the
+battery separately. Fuzzing remains an explicit, separate run as described
+in [`fuzz/README.md`](fuzz/README.md).

@@ -12,10 +12,9 @@
 //! Unix: the child leads a new process group, and the timeout sends
 //! `SIGKILL` to the group. The kernel keeps a process-group id in use while
 //! any member lives, so while one does the id names this tree alone. Once the
-//! child is reaped and the last member is gone, a recycled pid that leads a
-//! group of its own could reuse the id before the call ends; the window is
-//! at most the call's timeout, and the risk is accepted (recorded as an open
-//! issue).
+//! child is reaped and the last member is gone, that id can be reused.
+//! Before reaping, the core removes the group from the signal registry and
+//! waits for any handler already using its id.
 //!
 //! Windows: the child is assigned to a job object, and the timeout
 //! terminates the job.
@@ -88,7 +87,7 @@ pub fn cancel_on_interrupt(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) 
 mod unix {
     use super::{Child, KillResult};
     use std::io;
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Once};
 
     /// Process groups of `HOST.Exec` calls that can be live at once and still
@@ -96,7 +95,10 @@ mod unix {
     /// its timeout only.
     const LIVE_GROUPS_MAX: usize = 256;
     /// An empty slot of [`LIVE_GROUPS`].
-    const NO_GROUP: i32 = 0;
+    const NO_GROUP: u64 = 0;
+    /// Low bits hold the group. Each handler using it adds one high-word unit.
+    const GROUP_MASK: u64 = u32::MAX as u64;
+    const HANDLER_PIN: u64 = 1 << u32::BITS;
     /// A [`ProcessTree`] that holds no slot of [`LIVE_GROUPS`].
     const NO_SLOT: usize = usize::MAX;
     /// The signals that end a program and must end its Exec children: the
@@ -105,8 +107,8 @@ mod unix {
 
     /// The live groups, in slots a signal handler can read: atomics only, no
     /// lock and no allocation.
-    static LIVE_GROUPS: [AtomicI32; LIVE_GROUPS_MAX] =
-        [const { AtomicI32::new(NO_GROUP) }; LIVE_GROUPS_MAX];
+    static LIVE_GROUPS: [AtomicU64; LIVE_GROUPS_MAX] =
+        [const { AtomicU64::new(NO_GROUP) }; LIVE_GROUPS_MAX];
     static INSTALL: Once = Once::new();
 
     /// The child leads its own group, so the terminal's Ctrl-C reaches the
@@ -127,21 +129,50 @@ mod unix {
     /// Whether `group` is named to the signal handlers (tests).
     #[cfg(test)]
     pub(crate) fn is_registered(group: libc::pid_t) -> bool {
-        LIVE_GROUPS
-            .iter()
-            .any(|slot| slot.load(Ordering::Acquire) == group)
+        LIVE_GROUPS.iter().any(|slot| {
+            slot.load(Ordering::Acquire) & GROUP_MASK == u64::from(group.cast_unsigned())
+        })
+    }
+
+    pub(super) fn pin_group(slot: &AtomicU64) -> Option<libc::pid_t> {
+        let state = slot
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                if state & GROUP_MASK == NO_GROUP {
+                    return None;
+                }
+                state.checked_add(HANDLER_PIN)
+            })
+            .ok()?;
+        libc::pid_t::try_from(state & GROUP_MASK).ok()
+    }
+
+    pub(super) fn unpin_group(slot: &AtomicU64) {
+        slot.fetch_sub(HANDLER_PIN, Ordering::Release);
+    }
+
+    pub(super) fn retire_group(slot: &AtomicU64) {
+        // Stop new handlers first. The slot cannot be reused until
+        // every handler that pinned the old group finishes its kill.
+        slot.fetch_and(!GROUP_MASK, Ordering::AcqRel);
+        loop {
+            let state = slot.load(Ordering::Acquire);
+            if state == NO_GROUP || state & GROUP_MASK != NO_GROUP {
+                return;
+            }
+            std::thread::yield_now();
+        }
     }
 
     /// Ends every live group. Async-signal-safe: atomics and `kill` only.
     #[allow(unsafe_code)]
     fn kill_live_groups() {
         for slot in &LIVE_GROUPS {
-            let group = slot.load(Ordering::Acquire);
-            if group != NO_GROUP {
+            if let Some(group) = pin_group(slot) {
                 // SAFETY: `kill` is on the POSIX list of async-signal-safe
                 // functions and touches no memory; a negative pid names the
                 // group (`killpg` is not on that list).
                 unsafe { libc::kill(-group, libc::SIGKILL) };
+                unpin_group(slot);
             }
         }
     }
@@ -261,8 +292,13 @@ mod unix {
             let slot = LIVE_GROUPS
                 .iter()
                 .position(|slot| {
-                    slot.compare_exchange(NO_GROUP, group, Ordering::AcqRel, Ordering::Acquire)
-                        .is_ok()
+                    slot.compare_exchange(
+                        NO_GROUP,
+                        u64::from(group.cast_unsigned()),
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_ok()
                 })
                 .unwrap_or(NO_SLOT);
             Ok(Self {
@@ -277,12 +313,7 @@ mod unix {
         pub(crate) fn release_group(&self) {
             let slot = self.slot.swap(NO_SLOT, Ordering::AcqRel);
             if let Some(entry) = LIVE_GROUPS.get(slot) {
-                let _ = entry.compare_exchange(
-                    self.group,
-                    NO_GROUP,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
+                retire_group(entry);
             }
         }
 

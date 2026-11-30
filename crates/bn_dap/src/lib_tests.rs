@@ -528,7 +528,23 @@ fn a_breakpoint_in_an_imported_module_stops() {
     assert!(frame.function.ends_with("One"), "{}", frame.function);
     assert!(frame.view.is_some(), "a stopped frame shows its bindings");
     drop(state);
+    let stack = super::stack_response(&session);
     resume_session(&session, None);
     assert_eq!(worker.join().unwrap(), Ok(0));
+    let helper = helper.canonicalize().unwrap();
+    let entry = entry.canonicalize().unwrap();
     std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(stack["totalFrames"], 2, "{stack}");
+    assert_eq!(stack["stackFrames"][0]["name"], "Helper.One");
+    assert_eq!(stack["stackFrames"][0]["line"], 2);
+    assert_eq!(
+        stack["stackFrames"][0]["source"]["path"],
+        helper.to_string_lossy().as_ref()
+    );
+    assert_eq!(stack["stackFrames"][1]["name"], "Start");
+    assert_eq!(stack["stackFrames"][1]["line"], 4);
+    assert_eq!(
+        stack["stackFrames"][1]["source"]["path"],
+        entry.to_string_lossy().as_ref()
+    );
 }

@@ -150,7 +150,6 @@ crates/bn_core_net/src/udp.rs	prose	receive a datagram
 crates/bn_core_net/src/udp.rs	prose	send a datagram to {endpoint}
 crates/bn_core_net/src/udp.rs	prose	use the UDP socket
 crates/bn_core_text/src/civil.rs	prose	civil time must be in years 0001 through 9999
-crates/bn_dap/src/lib.rs	prose	Basic Next
 crates/bn_dap/src/lib.rs	prose	DAP message exceeds 1 MiB
 crates/bn_dap/src/lib.rs	prose	DAP output lock poisoned
 crates/bn_dap/src/lib.rs	prose	DAP response exceeds 1 MiB
@@ -434,6 +433,10 @@ crates/bn_diag/src/trap_texts.rs	prose	pointer length does not fit INTEGER
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args
+crates/bn_frontend/src/host_spec.rs	identifier	HOST.Env
+crates/bn_frontend/src/host_spec.rs	identifier	HOST.Exec
+crates/bn_frontend/src/host_spec.rs	identifier	HOST.FileSystem
+crates/bn_frontend/src/host_spec.rs	identifier	HOST.Net
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.NumProcs
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.NumProcs
 crates/bn_frontend/src/host_spec/members1.rs	identifier	HOST.Clock
@@ -926,8 +929,6 @@ crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negati
 crates/bn_host_exec/src/lib.rs	identifier	HOST.Exec.Run
 crates/bn_host_exec/src/lib.rs	prose	a stream wrote more than the {capture_limit} bytes captured per stream
 crates/bn_host_exec/src/lib.rs	prose	an argument contains NUL
-crates/bn_host_exec/src/lib.rs	prose	failed to kill the child process after the timeout: {error}
-crates/bn_host_exec/src/lib.rs	prose	failed to reap the child process after the timeout: {error}
 crates/bn_host_exec/src/lib.rs	prose	no such program at that path or on PATH ({error})
 crates/bn_host_exec/src/lib.rs	prose	the execution policy denies HOST.Exec
 crates/bn_host_exec/src/lib.rs	prose	the process ran past the {} ms execution timeout and was killed
@@ -1787,7 +1788,6 @@ crates/bn_llvm/src/llvm/vectors.rs	prose	validated vector type
 crates/bn_lsp/src/lib.rs	prose	LSP I/O thread failed: {error:?}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize read failed: {error}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize response failed: {error}
-crates/bn_lsp/src/lib.rs	prose	LSP snapshot became stale before analysis
 crates/bn_lsp/src/lib.rs	prose	document exceeds 8 MiB
 crates/bn_lsp/src/lib.rs	prose	invalid LSP notification: {error}
 crates/bn_lsp/src/lib.rs	prose	invalid completion params: {error}
@@ -1949,6 +1949,20 @@ crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_NAME
+crates/bn_types/src/error_codes.rs	identifier	INVALID_KEY
+crates/bn_types/src/error_codes.rs	identifier	IO_ERROR
+crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
+crates/bn_types/src/lib.rs	identifier	HOST.Config
+crates/bn_types/src/lib.rs	identifier	HOST.Config.Get
+crates/bn_types/src/lib.rs	identifier	HOST.Config.Set
+crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
+crates/bn_rt/src/startup_config.rs	identifier	BN_ENV_POLICY
+crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_CAPTURE_LIMIT
+crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_POLICY
+crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_TIMEOUT_MS
+crates/bn_rt/src/startup_config.rs	identifier	BN_FS_POLICY
+crates/bn_rt/src/startup_config.rs	identifier	BN_HOST_CONFIG
+crates/bn_rt/src/startup_config.rs	identifier	BN_NET_POLICY
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
@@ -1973,17 +1987,3 @@ crates/bn_types/src/error_codes.rs	identifier	SPAWN_FAILED
 crates/bn_types/src/error_codes.rs	identifier	TERMINATION_FAILED
 crates/bn_types/src/error_codes.rs	identifier	WAIT_FAILED
 crates/bn_types/src/error_codes.rs	identifier	WRONG_FAMILY
-crates/bn_types/src/error_codes.rs	identifier	INVALID_KEY
-crates/bn_types/src/error_codes.rs	identifier	IO_ERROR
-crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
-crates/bn_types/src/lib.rs	identifier	HOST.Config
-crates/bn_types/src/lib.rs	identifier	HOST.Config.Get
-crates/bn_types/src/lib.rs	identifier	HOST.Config.Set
-crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
-crates/bn_rt/src/startup_config.rs	identifier	BN_ENV_POLICY
-crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_CAPTURE_LIMIT
-crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_POLICY
-crates/bn_rt/src/startup_config.rs	identifier	BN_EXEC_TIMEOUT_MS
-crates/bn_rt/src/startup_config.rs	identifier	BN_FS_POLICY
-crates/bn_rt/src/startup_config.rs	identifier	BN_HOST_CONFIG
-crates/bn_rt/src/startup_config.rs	identifier	BN_NET_POLICY

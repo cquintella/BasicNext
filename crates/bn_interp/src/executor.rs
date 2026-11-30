@@ -190,33 +190,8 @@ fn division_by_zero(operator: &str, span: Span) -> Diagnostic {
 
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)] // shared executor helpers follow this inline module.
-mod diagnostic_tests {
-    use super::{default_span, division_by_zero};
-
-    #[test]
-    fn division_by_zero_preserves_operator_fact() {
-        let diagnostic = division_by_zero("Percent", default_span());
-        let spec = diagnostic
-            .structured
-            .expect("division-by-zero must use the structured catalog");
-        assert_eq!(spec.id.code(), "DIVISION_BY_ZERO");
-        assert_eq!(spec.args[0].0, "operation");
-        // The source spelling, not the IR operator name.
-        assert_eq!(spec.args[0].1.to_string(), "%");
-    }
-
-    #[test]
-    fn index_error_preserves_bound_and_context_facts() {
-        let diagnostic = super::super::index_out_of_bounds(4, 3, "vector", default_span());
-        let spec = diagnostic
-            .structured
-            .expect("index error must use the structured catalog");
-        assert_eq!(spec.id.code(), "INDEX_OUT_OF_BOUNDS");
-        assert_eq!(spec.args[0].1.to_string(), "4");
-        assert_eq!(spec.args[1].1.to_string(), "3");
-        assert_eq!(spec.args[2].1.to_string(), "vector");
-    }
-}
+#[path = "executor_diagnostic_tests.rs"]
+mod diagnostic_tests;
 
 fn shift(value: i128, count: i128, ty: &Type, left: bool, span: Span) -> Result<Value, Diagnostic> {
     let width = integer_width(integer_kind(ty).unwrap_or(IntegerType::Int32));

@@ -95,7 +95,7 @@ Any other `format`, an empty `destination`, or a `label` out of bounds is
 `INVALID_ARGUMENT`; `"CONSOLE"` without `IMPORT HOST.Console`, or a path
 without `IMPORT HOST.FileSystem`, is `CAPABILITY_REQUIRED`; a file that
 cannot be opened, including one the filesystem policy denies
-(`BN_FS_POLICY`), is `IO_FAILED`. `Logger` has no public constructor:
+(`host.filesystem.mode`), is `IO_FAILED`. `Logger` has no public constructor:
 `NEW Log.Logger()` is a static error (`PRIVATE_ACCESS`).
 
 ### Records
@@ -272,7 +272,7 @@ been committed.
 | `DUPLICATE` | 2 | Reserved: no 0.6.5 member returns it (the 0.3 `Fields` did) |
 | `LIMIT` | 3 | A record line past 65,536 bytes |
 | `CLOSED` | 4 | An operation on a closed logger |
-| `IO_FAILED` | 5 | The destination could not be opened, written or flushed, including a file the filesystem policy denies (`BN_FS_POLICY`) |
+| `IO_FAILED` | 5 | The destination could not be opened, written or flushed, including a file the filesystem policy denies (`host.filesystem.mode`) |
 | `CAPABILITY_REQUIRED` | 6 | A file destination without `IMPORT HOST.FileSystem`, `"CONSOLE"` without `IMPORT HOST.Console` (programs import every capability they use) |
 | `TIMEOUT` | 7 | `Flush` or `Close` ran past its timeout |
 | `UNAVAILABLE` | 8 | The operation or provider is not available |

@@ -1,0 +1,55 @@
+# Proposed HOST runtime configuration. The runtime does not read this file yet.
+# BN_HOST_CONFIG selects the file when exported by the launcher. A project
+# .env can supply the variable when the launcher loads that file.
+# version = 1
+
+# Policies apply at startup in both interpreted and native execution. An
+# omitted policy preserves the runtime's baseline. An explicit "allow"
+# remains subject to the host's capability restrictions.
+
+# [host.filesystem]
+# mode = "read-only" # "allow", "read-only", or "deny"; replaces BN_FS_POLICY.
+
+# [host.exec]
+# mode = "deny" # "allow" or "deny"; replaces BN_EXEC_POLICY.
+# capture_limit_bytes = 65536 # Replaces BN_EXEC_CAPTURE_LIMIT.
+# timeout_ms = 5000 # Replaces BN_EXEC_TIMEOUT_MS.
+
+# [host.env]
+# mode = "deny" # "allow" or "deny"; replaces BN_ENV_POLICY.
+
+# [host.net]
+# mode = "allow" # "allow" or "deny"; restores the policy formerly named BN_NET_POLICY.
+
+# During migration, a nonempty legacy policy variable produces a startup
+# diagnostic naming its TOML replacement so restrictions are not lost silently.
+
+# [host.libraries]
+# Roots for external BN libraries, including bnstd. Relative paths are
+# anchored to this configuration file. List roots in search order.
+# module_paths = ["../bnstd/modules/bn"] # BN source modules.
+# archive_paths = ["../bnstd/target/release"] # Native archives for bnc to link.
+# With a list configured, CLI paths may select directories within those roots.
+# Resolution must reject a file that escapes an allowed root, including through
+# a symlink. Built-in modules and providers keep their existing resolution.
+# Archive roots do not register providers in the interpreter. Libraries that
+# require a provider still need a distribution that registers it.
+
+[host.parallelism]
+# The ASYNC worker count is resolved at startup. A positive integer sets the
+# worker limit. -1 uses all logical processors available to the process.
+# If omitted, the runtime keeps its current default of eight workers.
+# HOST.NumProcs() continues to report the logical processor count.
+max_workers = -1
+
+# [host.registry]
+# write = true # Enables program writes when the operator explicitly selected this file.
+
+# [registry]
+# Starts empty. Proposed string API: IMPORT HOST.Config AS Config, then
+# Config.Get(key) and Config.Set(key, value). Program access is confined to
+# [registry]. Writes are atomic and preserve the HOST policies and comments.
+
+# Pending FFI policy: direct dynamic library loading through BNFfi would use
+# operator-defined aliases and a separate list of allowed directories. The OS
+# resolves transitive native dependencies. Signature verification remains open.

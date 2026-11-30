@@ -244,17 +244,18 @@ fn primitive_type_tests_match_their_runtime_values() {
     ));
 }
 
-/// A filesystem policy denial keeps the provider registered.
-/// The explicit `without_filesystem` setting removes the provider.
+/// An empty rooted scope keeps the provider (operations return an Error);
+/// only `without_filesystem` removes it (0.6.md).
 #[test]
 fn a_denying_filesystem_policy_still_provides_the_capability() {
-    let mut host = super::HostEnv::fixed(Vec::new(), 0, 0);
+    let host = super::HostEnv::fixed(Vec::new(), 0, 0);
     assert!(host.provides_filesystem());
     assert!(!host.clone().without_filesystem().provides_filesystem());
-
-    *host.policy.fs_mut() = bn_rt::FsPolicy::denied();
-    assert!(host.provides_filesystem());
-    assert!(!host.filesystem().allows_capability());
+    let denied = host
+        .with_filesystem_roots(Vec::new(), Vec::new())
+        .expect("valid policy input");
+    assert!(denied.provides_filesystem());
+    assert!(!denied.filesystem().allows_capability());
 }
 
 /// The ARC verifier (debug builds check every program end): a live object

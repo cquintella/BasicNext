@@ -123,6 +123,10 @@ jobs:
         # --no-fail-fast: report every failing test binary, not only the first.
         run: cargo test --locked --workspace --all-targets --no-fail-fast -- --test-threads=1
 
+      - name: Documentation tests
+        shell: bash
+        run: cargo test --locked --workspace --doc --no-fail-fast
+
       - name: Tests leave the source tree clean
         shell: bash
         # A test that writes an artifact into the checkout (instead of a
@@ -157,7 +161,7 @@ jobs:
           set -euo pipefail
           rustup target add ${{ matrix.target }}
           cargo build --release --locked --target ${{ matrix.target }} -p bni -p bnc -p bnr --bin bni --bin bnc --bin bnr
-          cargo build --release --locked --target ${{ matrix.target }} -p bn_rt -p bn_stdlib
+          cargo build --release --locked --target ${{ matrix.target }} -p bn_rt
       - name: Stage assets
         shell: bash
         run: |
@@ -169,13 +173,11 @@ jobs:
             cp "$out/bnc.exe" "dist/bnc-${{ matrix.platform }}.exe"
             cp "$out/bnr.exe" "dist/bnr-${{ matrix.platform }}.exe"
             cp "$out/bn_rt.lib" "dist/bn_rt-${{ matrix.platform }}.lib"
-            cp "$out/bn_stdlib.lib" "dist/bn_stdlib-${{ matrix.platform }}.lib"
           else
             cp "$out/bni" "dist/bni-${{ matrix.platform }}"
             cp "$out/bnc" "dist/bnc-${{ matrix.platform }}"
             cp "$out/bnr" "dist/bnr-${{ matrix.platform }}"
             cp "$out/libbn_rt.a" "dist/libbn_rt-${{ matrix.platform }}.a"
-            cp "$out/libbn_stdlib.a" "dist/libbn_stdlib-${{ matrix.platform }}.a"
             chmod +x dist/bni-* dist/bnc-* dist/bnr-*
           fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -211,7 +213,6 @@ jobs:
           cp dist/bnc-linux-x86_64 target/release/bnc
           cp dist/bnr-linux-x86_64 target/release/bnr
           cp dist/libbn_rt-linux-x86_64.a target/release/libbn_rt.a
-          cp dist/libbn_stdlib-linux-x86_64.a target/release/libbn_stdlib.a
           chmod +x target/release/bni target/release/bnc target/release/bnr
           prefix="$RUNNER_TEMP/bn"
           BN_STATE_DIR="$RUNNER_TEMP/bn-state" scripts/install.sh --no-build --prefix "$prefix"
@@ -219,9 +220,9 @@ jobs:
           test -f "$prefix/share/man/man1/bnc.1"
           test -f "$prefix/share/man/man1/bnr.1"
           "$prefix/bin/bnr" --version
-          printf 'IMPORT BNMath AS M\nFUNCTION Start() AS VOID\nPRINT M.ABS(-7.0)\nEND FUNCTION\n' > "$RUNNER_TEMP/check.bn"
+          printf 'FUNCTION Start() AS VOID\nPRINT 3 + 4\nEND FUNCTION\n' > "$RUNNER_TEMP/check.bn"
           out=$("$prefix/bin/bni" run "$RUNNER_TEMP/check.bn")
-          [[ "$out" == "7.0" ]] || { echo "::error::installed bni printed '$out'"; exit 1; }
+          [[ "$out" == "7" ]] || { echo "::error::installed bni printed '$out'"; exit 1; }
           "$RUNNER_TEMP/bn-state/uninstall.sh"
           [[ -z "$(find "$prefix" -type f)" ]] || { echo "::error::uninstall left files"; find "$prefix" -type f; exit 1; }
 
@@ -260,9 +261,9 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\installer\install.ps1" -Prefix $prefix -NoPathUpdate
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited with $LASTEXITCODE" }
           $check = "$env:RUNNER_TEMP\check.bn"
-          "IMPORT BNMath AS M`nFUNCTION Start() AS VOID`nPRINT M.ABS(-7.0)`nEND FUNCTION" | Set-Content -NoNewline -Path $check
+          "FUNCTION Start() AS VOID`nPRINT 3 + 4`nEND FUNCTION" | Set-Content -NoNewline -Path $check
           $out = & "$prefix\bin\bni.exe" run $check
-          if ("$out".Trim() -ne '7.0') { throw "installed bni printed '$out'" }
+          if ("$out".Trim() -ne '7') { throw "installed bni printed '$out'" }
           & "$prefix\bin\bnr.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "installed bnr --version exited with $LASTEXITCODE" }
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:BN_STATE_DIR\uninstall.ps1"
@@ -282,9 +283,9 @@ jobs:
           pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\installer\install.ps1" -Prefix $prefix -NoPathUpdate
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 exited with $LASTEXITCODE" }
           $check = "$env:RUNNER_TEMP\check.bn"
-          "IMPORT BNMath AS M`nFUNCTION Start() AS VOID`nPRINT M.ABS(-7.0)`nEND FUNCTION" | Set-Content -NoNewline -Path $check
+          "FUNCTION Start() AS VOID`nPRINT 3 + 4`nEND FUNCTION" | Set-Content -NoNewline -Path $check
           $out = & "$prefix\bin\bni.exe" run $check
-          if ("$out".Trim() -ne '7.0') { throw "installed bni printed '$out'" }
+          if ("$out".Trim() -ne '7') { throw "installed bni printed '$out'" }
           & "$prefix\bin\bnr.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "installed bnr --version exited with $LASTEXITCODE" }
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:BN_STATE_DIR\uninstall.ps1"

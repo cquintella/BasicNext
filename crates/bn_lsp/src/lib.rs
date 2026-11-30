@@ -23,9 +23,10 @@ use lsp_types::{
 };
 
 use bn_frontend::{
-    frontend_session::FrontendSession, lexer::lex, parser::parse_named, semantic::analyze,
+    editor_cache::EditorCache, frontend_session::FrontendSession, lexer::lex, parser::parse_named,
+    semantic::analyze,
 };
-use bn_source::{SourceFile, SourceId};
+use bn_source::SourceFile;
 
 #[path = "lsp/completion.rs"]
 pub mod completion;
@@ -49,7 +50,6 @@ use navigation::NavigationSnapshot;
 
 #[path = "lsp/diagnostics.rs"]
 mod diagnostics;
-use diagnostics::analyze_documents;
 pub use diagnostics::diagnostics_for_documents;
 #[cfg(test)]
 pub(crate) use diagnostics::{graph_diagnostics, to_lsp};
@@ -193,11 +193,14 @@ pub fn run_stdio() -> Result<(), String> {
         .map_err(|error| format!("LSP initialize response failed: {error}"))?;
 
     let mut documents = HashMap::<String, SourceFile>::new();
-    let mut source_ids = HashMap::<String, SourceId>::new();
+    let mut paths = HashMap::<String, PathBuf>::new();
     let mut session = FrontendSession::default();
+    let mut cache = EditorCache::default();
     let mut navigation = NavigationSnapshot::default();
+    let mut active: Option<Uri> = None;
     let mut shutdown = false;
-    for message in &connection.receiver {
+    let mut pending = None;
+    while let Some(message) = pending.take().or_else(|| connection.receiver.recv().ok()) {
         match message {
             Message::Request(request) if request.method == "shutdown" => {
                 shutdown = true;
@@ -231,19 +234,44 @@ pub fn run_stdio() -> Result<(), String> {
             Message::Notification(notification) if notification.method == "exit" => break,
             Message::Notification(notification) if notification.method == "initialized" => {}
             Message::Notification(notification)
-                if matches!(
-                    notification.method.as_str(),
-                    "textDocument/didOpen" | "textDocument/didChange"
-                ) =>
+                if notification.method == "textDocument/didOpen" =>
             {
-                publish_document_update(
+                let params: DidOpenTextDocumentParams = decode(notification)?;
+                let uri = params.text_document.uri;
+                if !navigation.contains_document(uri.as_str()) {
+                    active = Some(uri.clone());
+                }
+                apply_document(&mut documents, &mut paths, &uri, params.text_document.text);
+                publish(
                     &connection,
-                    &mut documents,
-                    &mut source_ids,
+                    &documents,
+                    &paths,
                     &mut session,
+                    &mut cache,
                     &mut navigation,
-                    notification,
+                    active.as_ref().unwrap_or(&uri),
                 )?;
+            }
+            Message::Notification(notification)
+                if notification.method == "textDocument/didChange" =>
+            {
+                let (latest, next) =
+                    apply_queued_changes(&connection, &mut documents, &mut paths, notification)?;
+                pending = next;
+                if let Some(uri) = latest {
+                    if !navigation.contains_document(uri.as_str()) {
+                        active = Some(uri.clone());
+                    }
+                    publish(
+                        &connection,
+                        &documents,
+                        &paths,
+                        &mut session,
+                        &mut cache,
+                        &mut navigation,
+                        active.as_ref().unwrap_or(&uri),
+                    )?;
+                }
             }
             Message::Notification(notification)
                 if notification.method == "textDocument/didClose" =>
@@ -251,10 +279,29 @@ pub fn run_stdio() -> Result<(), String> {
                 let params: DidCloseTextDocumentParams = decode(notification)?;
                 let key = params.text_document.uri.to_string();
                 documents.remove(&key);
-                if let Some(source) = source_ids.remove(&key) {
+                if let Some(path) = paths.remove(&key) {
+                    let source = SourceFile::new(path.display().to_string(), "").source_id;
                     let _ = session.remove(source);
                 }
                 publish_diagnostics(&connection, params.text_document.uri, Vec::new())?;
+                if active.as_ref().is_some_and(|uri| uri.as_str() == key) {
+                    active = paths.keys().min().and_then(|uri| uri.parse().ok());
+                }
+                if let Some(uri) = active.as_ref() {
+                    publish(
+                        &connection,
+                        &documents,
+                        &paths,
+                        &mut session,
+                        &mut cache,
+                        &mut navigation,
+                        uri,
+                    )?;
+                } else {
+                    session = FrontendSession::default();
+                    cache = EditorCache::default();
+                    navigation = NavigationSnapshot::default();
+                }
             }
             Message::Notification(_) | Message::Response(_) => {}
         }
@@ -275,39 +322,57 @@ fn decode<T: serde::de::DeserializeOwned>(notification: Notification) -> Result<
         .map_err(|error| format!("invalid LSP notification: {error}"))
 }
 
-fn publish_document_update(
+/// Applies only changes already queued when the batch started. A request or
+/// lifecycle notification is a barrier and remains next in protocol order.
+fn apply_queued_changes(
     connection: &Connection,
     documents: &mut HashMap<String, SourceFile>,
-    source_ids: &mut HashMap<String, SourceId>,
-    session: &mut FrontendSession,
-    navigation: &mut NavigationSnapshot,
-    notification: Notification,
-) -> Result<(), String> {
-    if notification.method == "textDocument/didOpen" {
-        let params: DidOpenTextDocumentParams = decode(notification)?;
-        return publish(
-            connection,
-            documents,
-            source_ids,
-            session,
-            navigation,
-            params.text_document.uri,
-            params.text_document.text,
-        );
+    paths: &mut HashMap<String, PathBuf>,
+    first: Notification,
+) -> Result<(Option<Uri>, Option<Message>), String> {
+    let queued = connection.receiver.len();
+    let mut latest = apply_change(documents, paths, first)?;
+    for _ in 0..queued {
+        match connection.receiver.try_recv() {
+            Ok(Message::Notification(change)) if change.method == "textDocument/didChange" => {
+                if let Some(uri) = apply_change(documents, paths, change)? {
+                    latest = Some(uri);
+                }
+            }
+            Ok(other) => return Ok((latest, Some(other))),
+            Err(_) => break,
+        }
     }
+    Ok((latest, None))
+}
+
+fn apply_change(
+    documents: &mut HashMap<String, SourceFile>,
+    paths: &mut HashMap<String, PathBuf>,
+    notification: Notification,
+) -> Result<Option<Uri>, String> {
     let params: DidChangeTextDocumentParams = decode(notification)?;
     let Some(change) = params.content_changes.into_iter().last() else {
-        return Ok(());
+        return Ok(None);
     };
-    publish(
-        connection,
-        documents,
-        source_ids,
-        session,
-        navigation,
-        params.text_document.uri,
-        change.text,
-    )
+    let uri = params.text_document.uri;
+    apply_document(documents, paths, &uri, change.text);
+    Ok(Some(uri))
+}
+
+fn apply_document(
+    documents: &mut HashMap<String, SourceFile>,
+    paths: &mut HashMap<String, PathBuf>,
+    uri: &Uri,
+    text: String,
+) {
+    let key = uri.to_string();
+    if !paths.contains_key(&key)
+        && let Some(path) = uri_to_path(uri)
+    {
+        paths.insert(key.clone(), path.canonicalize().unwrap_or(path));
+    }
+    documents.insert(key.clone(), SourceFile::new(key, text));
 }
 
 fn respond_unsupported(connection: &Connection, request: Request) -> Result<(), String> {
@@ -521,21 +586,17 @@ pub(crate) fn word_prefix(source: &SourceFile, position: Position) -> String {
 
 fn publish(
     connection: &Connection,
-    documents: &mut HashMap<String, SourceFile>,
-    source_ids: &mut HashMap<String, SourceId>,
+    documents: &HashMap<String, SourceFile>,
+    paths: &HashMap<String, PathBuf>,
     session: &mut FrontendSession,
+    cache: &mut EditorCache,
     navigation: &mut NavigationSnapshot,
-    uri: Uri,
-    text: String,
+    uri: &Uri,
 ) -> Result<(), String> {
-    let key = uri.to_string();
-    let source_id = source_ids.get(&key).copied();
-    let snapshot = session.upsert(source_id, text.clone());
-    source_ids.insert(key.clone(), snapshot.source);
-    let request = session
-        .request(snapshot.source)
-        .ok_or_else(|| "LSP snapshot became stale before analysis".to_string())?;
-    if text.len() > MAX_DOCUMENT_BYTES {
+    if documents
+        .get(uri.as_str())
+        .is_some_and(|source| source.text.len() > MAX_DOCUMENT_BYTES)
+    {
         let diagnostics = vec![LspDiagnostic {
             range: lsp_range(1, 1, 1, 1),
             severity: Some(DiagnosticSeverity::ERROR),
@@ -548,20 +609,12 @@ fn publish(
             data: None,
         }];
         *navigation = NavigationSnapshot::default();
-        if session.accept(request).is_none() {
-            return Ok(());
-        }
-        return publish_diagnostics(connection, uri, diagnostics);
+        return publish_diagnostics(connection, uri.clone(), diagnostics);
     }
-    let source = SourceFile::new(uri.to_string(), text);
-    documents.insert(key, source);
-    if session.accept(request).is_none() {
-        return Ok(());
-    }
-    let Some(entry) = uri_to_path(&uri) else {
+    let Some(entry) = paths.get(uri.as_str()) else {
         return Ok(());
     };
-    let analyzed = analyze_documents(&entry, documents, session);
+    let analyzed = diagnostics::analyze_open_documents(entry, documents, paths, session, cache);
     *navigation = analyzed.navigation;
     // In URI order, so the client receives the notifications in the same
     // order on every run.
@@ -577,5 +630,5 @@ fn publish(
 }
 
 #[cfg(test)]
-#[path = "lsp/tests.rs"]
+#[path = "lib_tests.rs"]
 mod tests;

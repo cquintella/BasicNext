@@ -90,61 +90,11 @@ fn mask(address: IpAddr, prefix: u8) -> IpAddr {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Address, Cidr};
-
-    #[test]
-    fn canonicalizes_and_contains_ipv4() {
-        let cidr = Cidr::parse("192.168.1.0/24").expect("CIDR");
-        assert_eq!(cidr.network().to_string(), "192.168.1.0");
-        assert!(cidr.contains(Address::parse("192.168.1.200").expect("address")));
-        assert!(!cidr.contains(Address::parse("192.168.2.1").expect("address")));
-    }
-
-    #[test]
-    fn canonicalizes_ipv6_and_rejects_invalid_prefix() {
-        let cidr = Cidr::parse("2001:db8::/64").expect("CIDR");
-        assert_eq!(cidr.network().to_string(), "2001:db8::");
-        assert!(Cidr::parse("10.0.0.1/33").is_err());
-    }
-}
+#[path = "cidr_tests.rs"]
+mod tests;
 
 /// `host-net.md`, "CIDR text" (Carlos, 2026-10-10): a prefix of
 /// decimal digits with no sign or leading zero, and the network address.
 #[cfg(test)]
-mod strict_text_tests {
-    use super::Cidr;
-
-    #[test]
-    fn the_prefix_is_plain_decimal_and_the_address_is_the_network() {
-        for accepted in [
-            "10.0.0.0/8",
-            "0.0.0.0/0",
-            "192.168.1.0/24",
-            "2001:db8::/32",
-            "::/0",
-        ] {
-            assert!(Cidr::parse(accepted).is_ok(), "{accepted}");
-        }
-        for refused in [
-            "10.0.0.0/08",
-            "10.0.0.0/008",
-            "10.0.0.0/+8",
-            "10.0.0.0/ 8",
-            "10.0.0.0/8 ",
-            "10.0.0.0/",
-            "10.0.0.0/00",
-            "2001:db8::/032",
-            "10.0.0.1/8",
-            "192.168.1.9/24",
-            "2001:db8::1/64",
-            "10.0.0.0/33",
-        ] {
-            assert!(Cidr::parse(refused).is_err(), "{refused}");
-        }
-        assert_eq!(
-            Cidr::parse("10.0.0.1/8"),
-            Err(bn_catalog::text("net", "cidr.host_bits"))
-        );
-    }
-}
+#[path = "cidr_strict_text_tests.rs"]
+mod strict_text_tests;

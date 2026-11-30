@@ -7,4 +7,5 @@ pub use bn_rt::net::{
 };
 
 #[cfg(test)]
+#[path = "net_tests.rs"]
 mod tests;

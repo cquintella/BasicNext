@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 
 /// The method names of a module graph and their owners.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct MethodIndex {
     names: HashSet<String>,
     /// Every text that a name continues with a `.` (`A` and `A.B` for

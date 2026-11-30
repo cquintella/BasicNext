@@ -1,0 +1,44 @@
+use super::capability;
+
+#[test]
+fn catalog_contains_every_public_host_capability() {
+    for name in [
+        "Args",
+        "Console",
+        "Clock",
+        "Random",
+        "FileSystem",
+        "Net",
+        "Exec",
+        "Env",
+        "NumProcs",
+    ] {
+        assert!(capability(name).is_some(), "missing HOST capability {name}");
+    }
+}
+
+#[test]
+fn withdrawn_and_unknown_capabilities_are_not_catalogued() {
+    assert_eq!(capability("Main"), None);
+    assert_eq!(capability("Network"), None);
+}
+
+#[test]
+fn member_catalog_loads_the_host_and_filesystem_namespaces() {
+    let catalog = super::catalog();
+    for owner in [
+        "HOST.Clock",
+        "HOST.Random",
+        "HOST.FileSystem",
+        "HOST.Console",
+        "HOST.Net",
+        "HOST.Exec",
+        "FS.File",
+    ] {
+        assert!(catalog.members.contains_key(owner), "missing {owner}");
+    }
+    assert_eq!(catalog.members["HOST.Clock"].len(), 2);
+    assert_eq!(catalog.members["HOST.Random"].len(), 2);
+    assert_eq!(catalog.members["HOST.Console"].len(), 5);
+    assert!(catalog.members["HOST.Exec"].contains_key("Run"));
+}

@@ -278,9 +278,7 @@ Full llvm-declared list is in the index below (every `bn_rt_json_*` declared in 
 ## LLVM-declared runtime symbol index (0.6.5)
 
 The exact declaration index below complements the ownership groups above.
-`tests/compiler_capabilities.rs` verifies each symbol against the built static archives
-(`libbn_rt.a` for core language and `HOST` symbols, `libbn_stdlib.a` under `libraries/bn_stdlib`
-for optional `BN*` standard library symbols), rather than treating source text as proof
+`tests/codegen/compiler_capabilities.rs` verifies each symbol against the built core runtime archive (`libbn_rt.a` on Unix or `bn_rt.lib` on Windows), rather than treating source text as proof
 of an exported ABI. This index does not expand the advertised language subset.
 
 ```text llvm-emitted-bn-rt-symbols
@@ -310,10 +308,10 @@ bn_rt_dataframe_slice
 bn_rt_dataframe_transpose
 bn_rt_dataframe_write_csv
 bn_rt_dataframe_zscore
-bn_rt_config_get
-bn_rt_config_set
 bn_rt_env_get
 bn_rt_env_has
+bn_rt_config_get
+bn_rt_config_set
 bn_rt_exec_result_close
 bn_rt_exec_result_retain
 bn_rt_exec_result_return_code

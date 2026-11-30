@@ -579,12 +579,12 @@ fn binding_reads_a_struct_parameter_and_refuses_a_struct_result() {
     assert_eq!(AbiType::from_word("struct"), Some(AbiType::Struct));
     assert_eq!(AbiType::Struct.word(), "struct");
     let accepted = BindingTable::parse(
-        "binding\t1\narchive\tbn_stdlib\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring,struct\tvoid|error\n",
+        "binding\t1\narchive\tbn_log\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring,struct\tvoid|error\n",
     );
     assert!(accepted.is_ok(), "{accepted:?}");
     for result in ["struct", "struct|error"] {
         let error = parse_error(&format!(
-            "binding\t1\narchive\tbn_stdlib\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring\t{result}\n"
+            "binding\t1\narchive\tbn_log\nnative\tLogger.Info\tbn_rt_log_logger_info\tself\tstring\t{result}\n"
         ));
         assert_eq!(error.line, 3, "{result}");
         assert_eq!(
@@ -603,10 +603,10 @@ fn binding_reads_a_struct_parameter_and_refuses_a_struct_result() {
 #[test]
 fn binding_reads_the_capabilities_a_library_uses() {
     let table =
-        BindingTable::parse("binding\t1\narchive\tbn_stdlib\nuses\tConsole\nuses\tFileSystem\n")
+        BindingTable::parse("binding\t1\narchive\tbn_log\nuses\tConsole\nuses\tFileSystem\n")
             .expect("descriptor");
     assert_eq!(table.uses, ["Console", "FileSystem"]);
-    let error = parse_error("binding\t1\narchive\tbn_stdlib\nuses\tHOST.Console\n");
+    let error = parse_error("binding\t1\narchive\tbn_log\nuses\tHOST.Console\n");
     assert_eq!(error.line, 3);
     assert_eq!(
         error.reason,

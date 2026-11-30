@@ -158,7 +158,23 @@ pub(crate) fn load_with_overlays_and_paths(
     overlays: &BTreeMap<PathBuf, String>,
     extras: &[ModuleRoot],
 ) -> Result<ModuleGraph, ModuleError> {
-    let entry = normalize(entry.as_ref());
+    load_normalized_overlays(
+        &normalize(entry.as_ref()),
+        session,
+        normalized_overlays(overlays),
+        extras,
+    )
+}
+
+/// Loads a graph from absolute editor paths, with filesystem aliases already resolved.
+/// # Errors
+/// Returns the source and diagnostic for any module load failure.
+pub fn load_normalized_overlays(
+    entry: &Path,
+    session: &mut FrontendSession,
+    overlays: BTreeMap<PathBuf, String>,
+    extras: &[ModuleRoot],
+) -> Result<ModuleGraph, ModuleError> {
     let root_directory = entry.parent().map_or_else(PathBuf::new, PathBuf::from);
     let standard = discover_standard_root(&root_directory, configured_bn_home());
     let roots = effective_module_paths(&root_directory, &standard, extras);
@@ -167,12 +183,12 @@ pub(crate) fn load_with_overlays_and_paths(
         states: HashMap::new(),
         modules: Vec::new(),
         session,
-        overlays: normalized_overlays(overlays),
+        overlays,
         roots: &roots,
         exported_names: HashMap::new(),
         directories: HashMap::new(),
     };
-    let root = loader.visit(&entry, None, None)?;
+    let root = loader.visit(entry, None, None)?;
     Ok(ModuleGraph {
         root,
         modules: loader.modules,
@@ -377,7 +393,11 @@ impl Loader<'_> {
         root: Option<ModuleRoot>,
     ) -> Result<ModuleId, ModuleError> {
         let requested = path.display().to_string();
-        let path = normalize(path);
+        let path = if importer.is_some() && !self.overlays.contains_key(path) {
+            normalize(path)
+        } else {
+            path.to_path_buf()
+        };
         // An import no module root holds letter for letter is not found, even
         // where the file system would open a name that differs in case.
         if root.is_none()
@@ -480,7 +500,11 @@ impl Loader<'_> {
         if parent_root.is_none() {
             return Ok((nested_path, nested_root, None));
         }
-        let parent_key = normalize(&parent_path);
+        let parent_key = if self.overlays.contains_key(&parent_path) {
+            parent_path.clone()
+        } else {
+            normalize(&parent_path)
+        };
         if !self.exported_names.contains_key(&parent_key) {
             let parent = read_source(
                 &parent_key,

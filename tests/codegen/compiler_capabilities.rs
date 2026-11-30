@@ -683,8 +683,7 @@ fn archive_exported_symbols(archive: &Path) -> BTreeSet<String> {
 
 fn runtime_exported_symbols() -> BTreeSet<String> {
     let rt_archive = runtime_archive("bn_rt");
-    let stdlib_archive = runtime_archive("bn_stdlib");
-    let mut symbols = archive_exported_symbols(&rt_archive);
+    let symbols = archive_exported_symbols(&rt_archive);
     for symbol in &symbols {
         for forbidden_prefix in [
             "bn_rt_compress_",
@@ -703,9 +702,6 @@ fn runtime_exported_symbols() -> BTreeSet<String> {
                 "core libbn_rt.a must not export BN* library symbol `{symbol}`"
             );
         }
-    }
-    if stdlib_archive.is_file() {
-        symbols.extend(archive_exported_symbols(&stdlib_archive));
     }
     symbols
 }

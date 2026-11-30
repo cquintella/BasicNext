@@ -48,17 +48,17 @@ struct SymbolHit {
 }
 
 impl NavigationSnapshot {
-    pub(crate) fn from_graph<S: std::hash::BuildHasher>(
+    pub(crate) fn from_graph(
         graph: &ModuleGraph,
         models: Vec<SemanticModel>,
-        documents: &HashMap<String, SourceFile, S>,
+        paths: &HashMap<String, std::path::PathBuf>,
     ) -> Self {
         let modules = graph
             .modules
             .iter()
             .zip(models)
             .map(|(loaded, model)| NavigableModule {
-                uri: client_uri(&loaded.path, documents),
+                uri: client_uri(&loaded.path, paths),
                 source_id: loaded.source.source_id,
                 module_id: loaded.id,
                 text: loaded.source.text.clone(),
@@ -66,6 +66,10 @@ impl NavigationSnapshot {
             })
             .collect();
         Self { modules }
+    }
+
+    pub(crate) fn contains_document(&self, uri: &str) -> bool {
+        self.modules.iter().any(|module| module.uri == uri)
     }
 
     pub(crate) fn hover(&self, uri: &str, position: LspPosition) -> Option<String> {
@@ -342,13 +346,11 @@ fn contains(span: Span, line: usize, column: usize) -> bool {
     after_start && before_end
 }
 
-fn client_uri<S: std::hash::BuildHasher>(
-    path: &Path,
-    documents: &HashMap<String, SourceFile, S>,
-) -> String {
-    documents
-        .keys()
-        .find(|uri| uri_matches_path(uri, path))
+fn client_uri(path: &Path, paths: &HashMap<String, std::path::PathBuf>) -> String {
+    paths
+        .iter()
+        .filter_map(|(uri, stored)| (stored == path).then_some(uri))
+        .min()
         .cloned()
         .unwrap_or_else(|| path_to_file_uri(path))
 }
@@ -357,10 +359,6 @@ fn uri_matches_module(uri: &str, module: &NavigableModule) -> bool {
     file_uri_to_path(uri).is_some_and(|asked| {
         file_uri_to_path(&module.uri).is_some_and(|stored| same_path(&asked, &stored))
     })
-}
-
-fn uri_matches_path(uri: &str, path: &Path) -> bool {
-    file_uri_to_path(uri).is_some_and(|asked| same_path(&asked, path))
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

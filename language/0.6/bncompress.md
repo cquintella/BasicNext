@@ -91,7 +91,7 @@ is recommended. `BNCompress` is an external module, never a built-in `HOST` capa
 
 Every file `BNCompress` reads or writes is subject to the same execution policy as
 `HOST.FileSystem` ([host.md](host.md)): the artifact ceiling (`--sandbox`,
-`--read-root`, `--write-root`) and its narrowing by `BN_FS_POLICY`, on both
+`--read-root`, `--write-root`) and its narrowing by `host.filesystem.mode`, on both
 backends. `ZipArchive.Open` and `AddFile` read; `ZipArchive.Create`, `ExtractFile`
 and `ExtractAll` write, including any parent directory they create. A path the
 policy does not allow is an `Error` with `Code` `BNCompress.POLICY_DENIED` and the

@@ -35,7 +35,7 @@ while IFS= read -r file; do
   file=${file//\\/\/}
   [[ $file =~ $allowed_spawn ]] || fail "process spawn outside the shared cores: $file"
 done < <(rg -l 'process::Command|Command::new\(' "${scan_dirs[@]}" --type rust -g '!crates/*/tests/**' -g '!libraries/*/tests/**' \
-  | while IFS= read -r f; do f_norm=${f//\\/\/}; rg -q 'current_exe\(\)' "$f" && [[ $f_norm =~ ^(crates/bn_rt|libraries/bn_stdlib)/src/.*_abi\.rs$ ]] || echo "$f_norm"; done)
+  | while IFS= read -r f; do f_norm=${f//\\/\/}; rg -q 'current_exe\(\)' "$f" && [[ $f_norm =~ ^crates/bn_rt/src/.*_abi\.rs$ ]] || echo "$f_norm"; done)
 
 # (b) The Net core is not duplicated in the interpreter provider crate.
 for name in icmp reverse neighbor; do

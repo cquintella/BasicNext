@@ -40,6 +40,7 @@ struct DebugFrame {
     function: String,
     depth: usize,
     line: u64,
+    source: bn_source::SourceId,
     /// The bindings, captured only when the program stops: a running program
     /// does not copy them at every statement.
     view: Option<bn_interp::DebugView>,
@@ -55,6 +56,8 @@ struct SessionState {
     started: bool,
     stop_on_entry: bool,
     frame: Option<DebugFrame>,
+    callers: Vec<DebugFrame>,
+    sources: BTreeMap<bn_source::SourceId, std::path::PathBuf>,
     events: Vec<Value>,
     /// Set when the session ends: the event thread drains the queue and stops.
     events_closed: bool,
@@ -221,7 +224,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             }
             "threads" => (true, json!({"threads": [{"id": 1, "name": "Start"}]}), None),
             "stackTrace" => (true, stack_response(&session), None),
-            "scopes" => (
+            "scopes" if requested_top_frame(&message) => (
                 true,
                 json!({"scopes": [
                     {"name": "Locals", "variablesReference": LOCALS, "expensive": false},
@@ -229,6 +232,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 ]}),
                 None,
             ),
+            "scopes" => (true, json!({"scopes": []}), None),
             "variables" => (true, variables_response(&session, &message), None),
             "evaluate" => (true, evaluate_response(&session, &message), None),
             "disconnect" | "terminate" => {
@@ -390,15 +394,43 @@ fn breakpoint_key(path: &str) -> String {
 /// a new line, depth or function. The frame is updated in place: the name is
 /// copied only when the function changes, the bindings only when the program
 /// stops.
-fn advance_frame(frame: &mut Option<DebugFrame>, function: &str, depth: usize, line: u64) -> bool {
+fn advance_frame(
+    state: &mut SessionState,
+    function: &str,
+    depth: usize,
+    span: bn_source::Span,
+) -> bool {
+    let line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
+    let source = span.start.source_id;
+    if state
+        .frame
+        .as_ref()
+        .is_some_and(|frame| frame.depth < depth)
+        && let Some(mut caller) = state.frame.take()
+    {
+        caller.view = None;
+        state.callers.push(caller);
+    }
+    while state
+        .callers
+        .last()
+        .is_some_and(|caller| caller.depth >= depth)
+    {
+        state.callers.pop();
+    }
+    let frame = &mut state.frame;
     if let Some(current) = frame.as_mut() {
         let same_function = current.function == function;
-        let changed = line != current.line || depth != current.depth || !same_function;
+        let changed = line != current.line
+            || depth != current.depth
+            || source != current.source
+            || !same_function;
         if !same_function {
             function.clone_into(&mut current.function);
         }
         current.depth = depth;
         current.line = line;
+        current.source = source;
         current.view = None;
         return changed;
     }
@@ -406,6 +438,7 @@ fn advance_frame(frame: &mut Option<DebugFrame>, function: &str, depth: usize, l
         function: function.to_owned(),
         depth,
         line,
+        source,
         view: None,
     });
     true
@@ -421,6 +454,16 @@ fn execute_prepared(
 ) -> Result<u8, String> {
     let module = &prepared.validated;
     let keys = breakpoint_keys(prepared, path);
+    if let Ok(mut state) = session.0.lock() {
+        state.sources = prepared
+            .graph
+            .modules
+            .iter()
+            .map(|module| (module.source.source_id, module.path.clone()))
+            .collect();
+        state.callers.clear();
+        state.frame = None;
+    }
     let mut input = io::Cursor::new(Vec::<u8>::new());
     // The adapter does not forward program output; it is discarded, never
     // buffered (DEC-71).
@@ -436,7 +479,7 @@ fn execute_prepared(
         };
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
         let cur_line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
-        let line_changed = advance_frame(&mut state.frame, function, depth, cur_line);
+        let line_changed = advance_frame(&mut state, function, depth, span);
         let at_breakpoint = line_changed
             && keys.get(&span.start.source_id).is_some_and(|keys| {
                 breakpoints.lock().is_ok_and(|registry| {
@@ -543,26 +586,32 @@ fn terminate_session(session: &SharedSession) {
 }
 
 fn stack_response(session: &SharedSession) -> Value {
-    let (lock, _) = &**session;
-    let frame = lock.lock().ok().and_then(|state| {
-        state
-            .frame
-            .as_ref()
-            .map(|frame| (frame.function.clone(), frame.line))
+    let frames = session.0.lock().ok().filter(|state| state.paused).map_or_else(Vec::new, |state| {
+        state.frame.iter().chain(state.callers.iter().rev()).zip(1_u64..).map(|(frame, id)| {
+            let mut name = frame.function.clone();
+            let mut value = json!({"id": id, "line": frame.line, "column": 1});
+            if let Some(path) = state.sources.get(&frame.source) {
+                if let Some((prefix, member)) = frame.function.split_once('.')
+                    && prefix.strip_prefix('#').is_some_and(|index| index.parse::<u32>().is_ok())
+                    && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
+                {
+                    name = format!("{module}.{member}");
+                }
+                value["source"] = json!({"name": path.file_name().map(|name| name.to_string_lossy()), "path": path});
+            }
+            value["name"] = json!(name);
+            value
+        }).collect()
     });
-    let frames = frame
-        .into_iter()
-        .map(|(function, line)| {
-            json!({
-                "id": 1,
-                "name": function,
-                "line": line,
-                "column": 1,
-                "source": {"name": "Basic Next"}
-            })
-        })
-        .collect::<Vec<_>>();
     json!({"stackFrames": frames, "totalFrames": frames.len()})
+}
+
+fn requested_top_frame(request: &Value) -> bool {
+    request
+        .get("arguments")
+        .and_then(|arguments| arguments.get("frameId"))
+        .and_then(Value::as_u64)
+        .is_none_or(|id| id == 1)
 }
 
 /// `variablesReference` of the `Locals` scope.
@@ -833,5 +882,5 @@ fn write_message(output: &mut impl Write, value: &Value) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "dap/tests.rs"]
+#[path = "lib_tests.rs"]
 mod tests;

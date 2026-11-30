@@ -379,6 +379,59 @@ pub fn lower(program: &Program, model: &SemanticModel) -> Result<Module, Diagnos
     lower_validated(program, model).map(ValidatedModule::into_module)
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct EditorLoweringCache {
+    methods: Option<MethodIndex>,
+    functions: HashMap<u64, Vec<Function>>,
+    pub(crate) misses: usize,
+}
+
+impl EditorLoweringCache {
+    pub(crate) fn clear(&mut self) {
+        self.functions.clear();
+    }
+
+    fn configure(&mut self, methods: &MethodIndex, revisions: &[u64]) {
+        if self.methods.as_ref() != Some(methods) {
+            self.functions.clear();
+            self.methods = Some(methods.clone());
+        }
+        let live: HashSet<_> = revisions.iter().copied().collect();
+        self.functions.retain(|revision, _| live.contains(revision));
+    }
+}
+
+pub(crate) fn lower_editor_graph(
+    graph: &ModuleGraph,
+    models: &[SemanticModel],
+    revisions: &[u64],
+    cache: &mut EditorLoweringCache,
+) -> Result<ValidatedModule, Diagnostic> {
+    validate_module(lower_graph_unvalidated(
+        graph,
+        models,
+        Some((revisions, cache)),
+    )?)
+}
+
+fn editor_functions(
+    cache: &mut Option<(&[u64], &mut EditorLoweringCache)>,
+    index: usize,
+    lower: impl FnOnce() -> Result<Vec<Function>, Diagnostic>,
+) -> Result<Vec<Function>, Diagnostic> {
+    let Some((revisions, cache)) = cache else {
+        return lower();
+    };
+    let key = revisions[index];
+    if let Some(functions) = cache.functions.get(&key) {
+        return Ok(functions.clone());
+    }
+    let functions = lower()?;
+    cache.functions.insert(key, functions.clone());
+    cache.misses += 1;
+    Ok(functions)
+}
+
 /// Lowers every module in an acyclic graph into one IR module.
 ///
 /// Imported functions are named `#id.name` so two modules may export `Soma`.
@@ -390,11 +443,15 @@ pub fn lower(program: &Program, model: &SemanticModel) -> Result<Module, Diagnos
 fn lower_graph_unvalidated(
     graph: &ModuleGraph,
     models: &[SemanticModel],
+    mut cache: Option<(&[u64], &mut EditorLoweringCache)>,
 ) -> Result<Module, Diagnostic> {
-    let mut method_names = MethodIndex::default();
+    let mut methods = MethodIndex::default();
     for loaded in &graph.modules {
         let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
-        method_names.extend(collect_methods(&loaded.program, &prefix));
+        methods.extend(collect_methods(&loaded.program, &prefix));
+    }
+    if let Some((revisions, cache)) = cache.as_mut() {
+        cache.configure(&methods, revisions);
     }
     let mut functions = Vec::new();
     let mut class_model = ClassModel::new();
@@ -443,17 +500,19 @@ fn lower_graph_unvalidated(
                     } if name == helpers::LIMITS_CLASS
                 )
             });
-            let mut data = lower_standard_module_data(
-                &loaded.program,
-                model,
-                loaded.id,
-                &prefix,
-                &method_names,
-                binding,
-                skip_static,
-            )?;
-            qualify::qualify_functions(&mut data, &prefix, &declared);
-            functions.extend(data);
+            functions.extend(editor_functions(&mut cache, index, || {
+                let mut data = lower_standard_module_data(
+                    &loaded.program,
+                    model,
+                    loaded.id,
+                    &prefix,
+                    &methods,
+                    binding,
+                    skip_static,
+                )?;
+                qualify::qualify_functions(&mut data, &prefix, &declared);
+                Ok(data)
+            })?);
             continue;
         }
         interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
@@ -467,9 +526,11 @@ fn lower_graph_unvalidated(
         );
         collect_semantic_record_layouts(model, &prefix, &mut pending_layouts);
         qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
-        let mut lowered = lower_program(&loaded.program, model, loaded.id, &prefix, &method_names)?;
-        qualify::qualify_functions(&mut lowered, &prefix, &declared);
-        functions.extend(lowered);
+        functions.extend(editor_functions(&mut cache, index, || {
+            let mut lowered = lower_program(&loaded.program, model, loaded.id, &prefix, &methods)?;
+            qualify::qualify_functions(&mut lowered, &prefix, &declared);
+            Ok(lowered)
+        })?);
     }
     let root = graph.modules.iter().find(|module| module.id == graph.root);
     let source_name = root.and_then(|module| module.program.source_name.clone());
@@ -549,7 +610,7 @@ pub fn lower_graph_validated(
     graph: &ModuleGraph,
     models: &[SemanticModel],
 ) -> Result<ValidatedModule, Diagnostic> {
-    validate_module(lower_graph_unvalidated(graph, models)?)
+    validate_module(lower_graph_unvalidated(graph, models, None)?)
 }
 
 /// Lowers a complete graph, retaining the historical module-returning API.

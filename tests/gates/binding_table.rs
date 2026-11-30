@@ -20,15 +20,15 @@
 //!   the last one (`*mut i32`, `*mut i64`, `*mut f64`, `*mut u64` or
 //!   `*mut *mut c_char`).
 //!
-//! `bn_web` follows it with no exception. The `bn_stdlib` exports outside it
+//! Library exports outside this convention
 //! are listed in `tests/binding_abi.allow` with the rule they break; the
 //! list only shrinks.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The library whose exports outside the convention are listed.
-const LISTED: &str = "libraries/bn_stdlib/src";
+/// Scan all libraries shipped in this workspace, including new ones.
+const LISTED: &str = "libraries";
 /// `path<TAB>symbol<TAB>rule` for each listed export.
 const ALLOW: &str = "tests/binding_abi.allow";
 
@@ -471,17 +471,10 @@ fn binding_table_allow_list_reports_unlisted_and_stale_lines() {
 }
 
 #[test]
-fn binding_table_bn_stdlib_exports_outside_the_convention_are_listed() {
+fn binding_table_library_exports_outside_the_convention_are_listed() {
     let text = fs::read_to_string(ALLOW).unwrap_or_else(|error| panic!("{ALLOW}: {error}"));
-    if !Path::new(LISTED).exists() {
-        assert!(
-            allow_lines(&text).is_empty(),
-            "{ALLOW} must be empty when {LISTED} is removed"
-        );
-        return;
-    }
-    let (found, scanned) = violations(LISTED);
-    assert!(scanned >= 100, "{LISTED}: only {scanned} exports found");
+    assert!(Path::new(LISTED).is_dir(), "library sources must exist");
+    let (found, _) = violations(LISTED);
     let (unlisted, stale) = difference(&found, &allow_lines(&text));
     assert!(
         unlisted.is_empty() && stale.is_empty(),

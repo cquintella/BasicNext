@@ -359,6 +359,7 @@ mod support;
 use support::host_random_seed;
 
 #[cfg(test)]
+#[path = "lib_tests.rs"]
 mod tests;
 
 #[derive(Clone, Debug)]

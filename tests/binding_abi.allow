@@ -1,2 +1,2 @@
-# bn_stdlib C exports outside the C ABI convention (tests/gates/binding_table.rs).
-# All bn_stdlib exports have been migrated or eliminated. The list is empty.
+# Library C exports outside the C ABI convention (tests/gates/binding_table.rs).
+# The core distribution currently has no exceptions.
