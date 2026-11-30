@@ -2,6 +2,7 @@
 // Preserves interpreter memory, ARC heap, and providers state between turns
 // with transactional rollback on runtime errors (W1–W5).
 
+use crate::executor::FunctionExecution;
 use std::{
     collections::{BTreeMap, HashMap},
     io::{BufRead, Write},

@@ -116,7 +116,7 @@ const OBSERVERS: [&str; 4] = [
     "self.cancel_flag",
     "self.debug_control",
 ];
-const INSTRUCTION_LOOP: &str = "crates/bn_interp/src/executor/part1.rs";
+const INSTRUCTION_LOOP: &str = "crates/bn_interp/src/executor/functions.rs";
 
 /// The text of the loop over a block's instructions in `source`.
 fn instruction_loop(source: &str) -> Option<&str> {

@@ -1,22 +1,31 @@
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
 
-mod helpers;
 mod library_handle;
-pub use self::helpers::integer_from_count as integer_from_count_pub;
-pub use self::helpers::{conversion_overflow, numeric_overflow};
-use self::helpers::{integer_from_count, integer_from_u64, lifecycle_dispatch, require_console};
+use self::host_calls::require_console;
+pub use self::overflow::integer_from_count as integer_from_count_pub;
+pub use self::overflow::{conversion_overflow, numeric_overflow};
+use self::overflow::{integer_from_count, integer_from_u64};
 
 mod arc_verifier;
+mod calls;
+mod class_initialization;
 mod debug_view;
+mod dispatch;
+mod fields;
+mod function_execution;
+mod functions;
+mod host_calls;
+mod host_services;
+mod indexing;
+mod instructions;
+mod library_calls;
+mod objects;
+mod observation;
+mod overflow;
 mod ownership;
-mod part1;
-mod part10;
-mod part11;
-mod part2;
-mod part3;
-mod part5;
-mod part7;
+mod values;
+pub(crate) use function_execution::FunctionExecution;
 
 fn unary(operator: &str, operand: &Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
     match (operator, operand) {

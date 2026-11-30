@@ -1,3 +1,5 @@
+//! Executing one IR instruction.
+
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
 
@@ -45,7 +47,7 @@ impl Executor<'_, '_> {
                     ));
                 };
                 let handle = *handle;
-                let slot = super::part11::field_slot(field.as_ref(), *span)?;
+                let slot = super::fields::field_slot(field.as_ref(), *span)?;
                 let taken = self
                     .objects
                     .get_mut(handle, 0, *span)?

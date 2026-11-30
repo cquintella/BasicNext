@@ -1,8 +1,11 @@
+//! Running a function: the `FunctionExecution` entry point that calls, class initialisation and destruction re-enter.
+
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
+use super::observation::is_stop_check;
 use super::*;
 
-impl<'a> Executor<'a, '_> {
-    pub fn function(
+impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
+    fn function(
         &mut self,
         function: &'a Function,
         arguments: Vec<Value>,
@@ -166,144 +169,5 @@ impl<'a> Executor<'a, '_> {
                 }
             }
         }
-    }
-
-    pub(crate) fn ensure_class(&mut self, class: &str, span: Span) -> Result<(), Diagnostic> {
-        match self.class_init.get(class).copied() {
-            Some(ClassInit::Ready) => return Ok(()),
-            Some(ClassInit::Running) => {
-                return Err(runtime_error(
-                    bn_diag::DiagId::STATIC_INITIALIZATION_CYCLE,
-                    format!("STATIC initialization of {class} reentered"),
-                    span,
-                ));
-            }
-            None => {}
-        }
-        self.class_init
-            .insert(class.to_string(), ClassInit::Running);
-        if let Some(index) = self.module.functions.iter().position(|function| {
-            function.kind == bn_ir::FunctionKind::Init && function.owner.as_deref() == Some(class)
-        }) {
-            let function = &self.module.functions[index];
-            match self.function(function, Vec::new())? {
-                Flow::Stop(code) => self.stop_code = Some(code),
-                Flow::Return(_) => {}
-            }
-        }
-        self.class_init.insert(class.to_string(), ClassInit::Ready);
-        Ok(())
-    }
-}
-
-/// The function constant of a `$stopping` check, which the lowering emits
-/// right after a call that may stop.
-fn is_stop_check(instruction: &Instruction) -> bool {
-    matches!(
-        instruction,
-        Instruction::Constant {
-            value: bn_ir::Constant::Function(name),
-            ..
-        } if name == bn_ir::names::STOPPING
-    )
-}
-
-fn instruction_kind_name(instruction: &Instruction) -> &'static str {
-    match instruction {
-        Instruction::Constant { .. } => "Constant",
-        Instruction::Default { .. } => "Default",
-        Instruction::Phi { .. } => "Phi",
-        Instruction::Load { .. } => "Load",
-        Instruction::Retain { .. } => "Retain",
-        Instruction::Take { .. } => "Take",
-        Instruction::TakeMember { .. } => "TakeMember",
-        Instruction::EndBinding { .. } => "EndBinding",
-        Instruction::Store { .. } => "Store",
-        Instruction::Copy { .. } => "Copy",
-        Instruction::Unary { .. } => "Unary",
-        Instruction::Binary { .. } => "Binary",
-        Instruction::Cast { .. } => "Cast",
-        Instruction::Call { .. } => "Call",
-        Instruction::DispatchSubmit { .. } => "DispatchSubmit",
-        Instruction::DispatchAwait { .. } => "DispatchAwait",
-        Instruction::Input { .. } => "Input",
-        Instruction::Vector { .. } => "Vector",
-        Instruction::Index { .. } => "Index",
-        Instruction::Member { .. } => "Member",
-        Instruction::SetIndex { .. } => "SetIndex",
-        Instruction::SetMemberIndex { .. } => "SetMemberIndex",
-        Instruction::SetFieldIndex { .. } => "SetFieldIndex",
-        Instruction::SetStaticIndex { .. } => "SetStaticIndex",
-        Instruction::Length { .. } => "Length",
-        Instruction::SizeOf { .. } => "SizeOf",
-        Instruction::Print { .. } => "Print",
-        Instruction::ClearScreen { .. } => "ClearScreen",
-        Instruction::Beep { .. } => "Beep",
-        Instruction::Allocate { .. } => "Allocate",
-        Instruction::Release { .. } => "Release",
-        Instruction::SetMember { .. } => "SetMember",
-        Instruction::SetField { .. } => "SetField",
-        Instruction::EnsureClass { .. } => "EnsureClass",
-        Instruction::LoadStatic { .. } => "LoadStatic",
-        Instruction::StoreStatic { .. } => "StoreStatic",
-    }
-}
-
-impl Executor<'_, '_> {
-    /// Whether a debugger hook, a tracer, a debug controller or a cancel flag
-    /// watches this run.
-    pub(crate) const fn is_observed(&self) -> bool {
-        self.debug_hook.is_some()
-            || self.emitter.is_some()
-            || self.debug_control.is_some()
-            || self.cancel_flag.is_some()
-    }
-
-    /// Reports `instruction` to whoever watches the run, before it executes:
-    /// the debugger hook, the tracer, the cancel flag and the debug
-    /// controller, in that order.
-    #[cold]
-    fn observe(
-        &mut self,
-        function: &Function,
-        instruction: &Instruction,
-        symbols: &IdMap<SymbolId, Value>,
-        values: &ValueSlots,
-    ) -> Result<(), Diagnostic> {
-        if let Some(hook) = self.debug_hook.as_deref_mut() {
-            hook(&function.name, instruction.span());
-        }
-        if let Some(emitter) = self.emitter.as_deref_mut() {
-            emitter.check_line_change(instruction.span(), self.call_depth);
-            emitter.emit(&Event::Statement {
-                stmt_kind: instruction_kind_name(instruction).to_string(),
-                depth: self.call_depth,
-                span: instruction.span(),
-            });
-        }
-        if let Some(cancel) = &self.cancel_flag
-            && cancel.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return Err(runtime_error(
-                bn_diag::DiagId::DEBUG_TERMINATED,
-                bn_catalog::text("frontend", "msg.session_cancelled"),
-                instruction.span(),
-            ));
-        }
-        let view = self
-            .debug_control
-            .is_some()
-            .then(|| self.debug_view(function, symbols, values));
-        if let (Some(control), Some(view)) = (self.debug_control.as_deref_mut(), view)
-            && control(&function.name, self.call_depth, instruction.span(), &view)
-                == DebugDecision::Terminate
-        {
-            return Err(runtime_error(
-                bn_diag::DiagId::DEBUG_TERMINATED,
-                "execution terminated by debugger",
-                instruction.span(),
-            ));
-        }
-        Ok(())
     }
 }

@@ -207,7 +207,7 @@ impl Executor<'_, '_> {
         match (target, indices) {
             (Value::Null, _) => Ok(Value::Null),
             (Value::Pointer { .. }, [index]) => self.index_value(target, *index, span),
-            _ => Ok(super::part10::indexed_value(target, indices, span)?.clone()),
+            _ => Ok(super::indexing::indexed_value(target, indices, span)?.clone()),
         }
     }
 
@@ -249,6 +249,19 @@ impl Executor<'_, '_> {
         match value {
             Value::Object { handle, .. } if !self.arc.alive(id_of(handle)) => Value::Null,
             value => value,
+        }
+    }
+}
+
+impl Executor<'_, '_> {
+    /// Tells every library the core destroyed the object at `handle`.
+    pub(crate) fn notify_object_destroyed(&mut self, handle: Handle) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each library forgets only its own handle: the order changes nothing"
+        )]
+        for provider in self.libraries.values_mut() {
+            provider.object_destroyed(handle);
         }
     }
 }

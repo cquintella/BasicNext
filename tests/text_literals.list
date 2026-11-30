@@ -1159,109 +1159,109 @@ crates/bn_interp/src/executor.rs	prose	supported conversion target
 crates/bn_interp/src/executor.rs	prose	text conversion
 crates/bn_interp/src/executor.rs	prose	value conversion
 crates/bn_interp/src/executor/arc_verifier.rs	prose	ARC verifier: {}{} has strong count {} but the program holds {references} strong reference(s)
+crates/bn_interp/src/executor/calls.rs	identifier	HOST.
+crates/bn_interp/src/executor/calls.rs	prose	function dispatch
+crates/bn_interp/src/executor/class_initialization.rs	prose	STATIC initialization of {class} reentered
 crates/bn_interp/src/executor/debug_view.rs	prose	id {}, strong {}, generation {}
 crates/bn_interp/src/executor/debug_view.rs	prose	→ dead (NULL)
-crates/bn_interp/src/executor/helpers.rs	identifier	HOST.Console
-crates/bn_interp/src/executor/helpers.rs	prose	console operation
-crates/bn_interp/src/executor/helpers.rs	prose	converting {value} to {}
-crates/bn_interp/src/executor/helpers.rs	prose	non-console value
+crates/bn_interp/src/executor/fields.rs	prose	field assignment
+crates/bn_interp/src/executor/fields.rs	prose	field index assignment
+crates/bn_interp/src/executor/fields.rs	prose	field path lacks a resolved slot
+crates/bn_interp/src/executor/fields.rs	prose	field path lacks a resolved slot
+crates/bn_interp/src/executor/fields.rs	prose	indexed member assignment
+crates/bn_interp/src/executor/fields.rs	prose	member assignment
+crates/bn_interp/src/executor/fields.rs	prose	member lookup
+crates/bn_interp/src/executor/fields.rs	prose	nested object member
+crates/bn_interp/src/executor/fields.rs	prose	nested object member
+crates/bn_interp/src/executor/fields.rs	prose	nested record member
+crates/bn_interp/src/executor/fields.rs	prose	nested record member
+crates/bn_interp/src/executor/fields.rs	prose	object member
+crates/bn_interp/src/executor/fields.rs	prose	object member
+crates/bn_interp/src/executor/fields.rs	prose	object member
+crates/bn_interp/src/executor/fields.rs	prose	object member
+crates/bn_interp/src/executor/fields.rs	prose	record field slot is absent
+crates/bn_interp/src/executor/fields.rs	prose	record field slot is absent
+crates/bn_interp/src/executor/fields.rs	prose	record field slot is absent
+crates/bn_interp/src/executor/fields.rs	prose	record field slot is absent
+crates/bn_interp/src/executor/fields.rs	prose	record member
+crates/bn_interp/src/executor/fields.rs	prose	record member
+crates/bn_interp/src/executor/fields.rs	prose	record member
+crates/bn_interp/src/executor/fields.rs	prose	record member lacks a field slot
+crates/bn_interp/src/executor/fields.rs	prose	record member store lacks a field slot
+crates/bn_interp/src/executor/fields.rs	prose	record member store lacks a field slot
+crates/bn_interp/src/executor/fields.rs	prose	record or object
+crates/bn_interp/src/executor/fields.rs	prose	record or object
+crates/bn_interp/src/executor/fields.rs	prose	record value disappeared
+crates/bn_interp/src/executor/fields.rs	prose	record/object member lacks a resolved field slot
+crates/bn_interp/src/executor/fields.rs	prose	value without fields
+crates/bn_interp/src/executor/fields.rs	prose	value without fields
+crates/bn_interp/src/executor/functions.rs	prose	Phi cannot execute in the function entry block
+crates/bn_interp/src/executor/functions.rs	prose	Phi has no incoming value for the predecessor block
+crates/bn_interp/src/executor/host_calls.rs	identifier	HOST.Console
+crates/bn_interp/src/executor/host_calls.rs	prose	HOST.{capability} is not provided by this host
+crates/bn_interp/src/executor/host_calls.rs	prose	available processor count exceeds INTEGER range
+crates/bn_interp/src/executor/host_calls.rs	prose	available processor count is unavailable: {error}
+crates/bn_interp/src/executor/host_calls.rs	prose	console operation
+crates/bn_interp/src/executor/host_calls.rs	prose	host function '{name}' is not available
+crates/bn_interp/src/executor/host_calls.rs	prose	non-console value
+crates/bn_interp/src/executor/indexing.rs	prose	assignment index operation
+crates/bn_interp/src/executor/indexing.rs	prose	index operation
+crates/bn_interp/src/executor/indexing.rs	prose	indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	nested index operation
+crates/bn_interp/src/executor/indexing.rs	prose	non-indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	non-indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	non-indexable value
+crates/bn_interp/src/executor/indexing.rs	prose	pointer indexing
+crates/bn_interp/src/executor/instructions.rs	prose	Phi must be resolved by the executor control-flow loop
+crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
+crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
+crates/bn_interp/src/executor/instructions.rs	prose	TakeMember needs an object
+crates/bn_interp/src/executor/instructions.rs	prose	assigned vector length differs from the declared length
+crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
+crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
+crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
+crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
+crates/bn_interp/src/executor/instructions.rs	prose	binding was released
+crates/bn_interp/src/executor/instructions.rs	prose	cannot flush output: {error}
+crates/bn_interp/src/executor/instructions.rs	prose	cannot read input: {error}
+crates/bn_interp/src/executor/instructions.rs	prose	cannot read the length of a NULL pointer
+crates/bn_interp/src/executor/instructions.rs	prose	field path store lacks resolved fields
+crates/bn_interp/src/executor/instructions.rs	prose	field path store lacks resolved fields
+crates/bn_interp/src/executor/instructions.rs	prose	function call
+crates/bn_interp/src/executor/instructions.rs	prose	length-bearing value
+crates/bn_interp/src/executor/instructions.rs	prose	non-callable value
+crates/bn_interp/src/executor/instructions.rs	prose	object member
+crates/bn_interp/src/executor/instructions.rs	prose	value without length
+crates/bn_interp/src/executor/instructions.rs	prose	vector dimension is unavailable
+crates/bn_interp/src/executor/instructions.rs	prose	vector dimension must be a non-negative size
+crates/bn_interp/src/executor/library_calls.rs	prose	{library} provider unavailable
+crates/bn_interp/src/executor/objects.rs	prose	allocation byte size overflowed
+crates/bn_interp/src/executor/objects.rs	prose	allocation exceeds the host limit
+crates/bn_interp/src/executor/objects.rs	prose	allocation length does not fit the host
+crates/bn_interp/src/executor/objects.rs	prose	non-numeric type
+crates/bn_interp/src/executor/objects.rs	prose	numeric NEW length cannot be negative
+crates/bn_interp/src/executor/objects.rs	prose	numeric pointer element
+crates/bn_interp/src/executor/objects.rs	prose	pointer allocation
+crates/bn_interp/src/executor/observation.rs	prose	execution terminated by debugger
+crates/bn_interp/src/executor/overflow.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor/ownership.rs	prose	field path slot is absent
-crates/bn_interp/src/executor/part1.rs	prose	Phi cannot execute in the function entry block
-crates/bn_interp/src/executor/part1.rs	prose	Phi has no incoming value for the predecessor block
-crates/bn_interp/src/executor/part1.rs	prose	STATIC initialization of {class} reentered
-crates/bn_interp/src/executor/part1.rs	prose	execution terminated by debugger
-crates/bn_interp/src/executor/part10.rs	prose	allocation byte size overflowed
-crates/bn_interp/src/executor/part10.rs	prose	allocation exceeds the host limit
-crates/bn_interp/src/executor/part10.rs	prose	allocation length does not fit the host
-crates/bn_interp/src/executor/part10.rs	prose	assignment index operation
-crates/bn_interp/src/executor/part10.rs	prose	index operation
-crates/bn_interp/src/executor/part10.rs	prose	indexable value
-crates/bn_interp/src/executor/part10.rs	prose	indexable value
-crates/bn_interp/src/executor/part10.rs	prose	indexable value
-crates/bn_interp/src/executor/part10.rs	prose	nested index operation
-crates/bn_interp/src/executor/part10.rs	prose	non-indexable value
-crates/bn_interp/src/executor/part10.rs	prose	non-indexable value
-crates/bn_interp/src/executor/part10.rs	prose	non-indexable value
-crates/bn_interp/src/executor/part10.rs	prose	non-numeric type
-crates/bn_interp/src/executor/part10.rs	prose	numeric NEW length cannot be negative
-crates/bn_interp/src/executor/part10.rs	prose	numeric pointer element
-crates/bn_interp/src/executor/part10.rs	prose	pointer allocation
-crates/bn_interp/src/executor/part10.rs	prose	pointer indexing
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.Clock
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.Env
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.Exec
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.FileSystem
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.Net
-crates/bn_interp/src/executor/part11.rs	identifier	HOST.Random
-crates/bn_interp/src/executor/part11.rs	prose	SIZE operation
-crates/bn_interp/src/executor/part11.rs	prose	empty alternative type
-crates/bn_interp/src/executor/part11.rs	prose	field assignment
-crates/bn_interp/src/executor/part11.rs	prose	field index assignment
-crates/bn_interp/src/executor/part11.rs	prose	field path lacks a resolved slot
-crates/bn_interp/src/executor/part11.rs	prose	field path lacks a resolved slot
-crates/bn_interp/src/executor/part11.rs	prose	indexed member assignment
-crates/bn_interp/src/executor/part11.rs	prose	member assignment
-crates/bn_interp/src/executor/part11.rs	prose	member lookup
-crates/bn_interp/src/executor/part11.rs	prose	nested object member
-crates/bn_interp/src/executor/part11.rs	prose	nested object member
-crates/bn_interp/src/executor/part11.rs	prose	nested record member
-crates/bn_interp/src/executor/part11.rs	prose	nested record member
-crates/bn_interp/src/executor/part11.rs	prose	object member
-crates/bn_interp/src/executor/part11.rs	prose	object member
-crates/bn_interp/src/executor/part11.rs	prose	object member
-crates/bn_interp/src/executor/part11.rs	prose	object member
-crates/bn_interp/src/executor/part11.rs	prose	pointer length {actual_len} does not match {}
-crates/bn_interp/src/executor/part11.rs	prose	record field slot is absent
-crates/bn_interp/src/executor/part11.rs	prose	record field slot is absent
-crates/bn_interp/src/executor/part11.rs	prose	record field slot is absent
-crates/bn_interp/src/executor/part11.rs	prose	record field slot is absent
-crates/bn_interp/src/executor/part11.rs	prose	record member
-crates/bn_interp/src/executor/part11.rs	prose	record member
-crates/bn_interp/src/executor/part11.rs	prose	record member
-crates/bn_interp/src/executor/part11.rs	prose	record member lacks a field slot
-crates/bn_interp/src/executor/part11.rs	prose	record member store lacks a field slot
-crates/bn_interp/src/executor/part11.rs	prose	record member store lacks a field slot
-crates/bn_interp/src/executor/part11.rs	prose	record or object
-crates/bn_interp/src/executor/part11.rs	prose	record or object
-crates/bn_interp/src/executor/part11.rs	prose	record value disappeared
-crates/bn_interp/src/executor/part11.rs	prose	record/object member lacks a resolved field slot
-crates/bn_interp/src/executor/part11.rs	prose	sized value
-crates/bn_interp/src/executor/part11.rs	prose	type has no default value
-crates/bn_interp/src/executor/part11.rs	prose	unsized value
-crates/bn_interp/src/executor/part11.rs	prose	value without fields
-crates/bn_interp/src/executor/part11.rs	prose	value without fields
-crates/bn_interp/src/executor/part11.rs	prose	vector allocation size overflowed
-crates/bn_interp/src/executor/part11.rs	prose	vector default is missing its dimension
-crates/bn_interp/src/executor/part11.rs	prose	vector dimension is too large
-crates/bn_interp/src/executor/part2.rs	prose	Phi must be resolved by the executor control-flow loop
-crates/bn_interp/src/executor/part2.rs	prose	STATIC {class}.{field} has no value
-crates/bn_interp/src/executor/part2.rs	prose	STATIC {class}.{field} has no value
-crates/bn_interp/src/executor/part2.rs	prose	TakeMember needs an object
-crates/bn_interp/src/executor/part2.rs	prose	assigned vector length differs from the declared length
-crates/bn_interp/src/executor/part2.rs	prose	binding has no value
-crates/bn_interp/src/executor/part2.rs	prose	binding has no value
-crates/bn_interp/src/executor/part2.rs	prose	binding has no value
-crates/bn_interp/src/executor/part2.rs	prose	binding has no value
-crates/bn_interp/src/executor/part2.rs	prose	binding was released
-crates/bn_interp/src/executor/part2.rs	prose	cannot flush output: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot read input: {error}
-crates/bn_interp/src/executor/part2.rs	prose	cannot read the length of a NULL pointer
-crates/bn_interp/src/executor/part2.rs	prose	field path store lacks resolved fields
-crates/bn_interp/src/executor/part2.rs	prose	field path store lacks resolved fields
-crates/bn_interp/src/executor/part2.rs	prose	function call
-crates/bn_interp/src/executor/part2.rs	prose	length-bearing value
-crates/bn_interp/src/executor/part2.rs	prose	non-callable value
-crates/bn_interp/src/executor/part2.rs	prose	object member
-crates/bn_interp/src/executor/part2.rs	prose	value without length
-crates/bn_interp/src/executor/part2.rs	prose	vector dimension is unavailable
-crates/bn_interp/src/executor/part2.rs	prose	vector dimension must be a non-negative size
-crates/bn_interp/src/executor/part3.rs	identifier	HOST.
-crates/bn_interp/src/executor/part3.rs	prose	HOST.{capability} is not provided by this host
-crates/bn_interp/src/executor/part3.rs	prose	function dispatch
-crates/bn_interp/src/executor/part3.rs	prose	{library} provider unavailable
-crates/bn_interp/src/executor/part7.rs	prose	available processor count exceeds INTEGER range
-crates/bn_interp/src/executor/part7.rs	prose	available processor count is unavailable: {error}
-crates/bn_interp/src/executor/part7.rs	prose	host function '{name}' is not available
+crates/bn_interp/src/executor/values.rs	identifier	HOST.Clock
+crates/bn_interp/src/executor/values.rs	identifier	HOST.Env
+crates/bn_interp/src/executor/values.rs	identifier	HOST.Exec
+crates/bn_interp/src/executor/values.rs	identifier	HOST.FileSystem
+crates/bn_interp/src/executor/values.rs	identifier	HOST.Net
+crates/bn_interp/src/executor/values.rs	identifier	HOST.Random
+crates/bn_interp/src/executor/values.rs	prose	SIZE operation
+crates/bn_interp/src/executor/values.rs	prose	empty alternative type
+crates/bn_interp/src/executor/values.rs	prose	pointer length {actual_len} does not match {}
+crates/bn_interp/src/executor/values.rs	prose	sized value
+crates/bn_interp/src/executor/values.rs	prose	type has no default value
+crates/bn_interp/src/executor/values.rs	prose	unsized value
+crates/bn_interp/src/executor/values.rs	prose	vector allocation size overflowed
+crates/bn_interp/src/executor/values.rs	prose	vector default is missing its dimension
+crates/bn_interp/src/executor/values.rs	prose	vector dimension is too large
 crates/bn_interp/src/helpers.rs	prose	basic block does not exist
 crates/bn_interp/src/helpers.rs	prose	invalid integer constant
 crates/bn_interp/src/helpers.rs	prose	value %{} is undefined

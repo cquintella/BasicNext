@@ -8,10 +8,16 @@
 
 use std::fs;
 
-/// The interpreter's call dispatch: `call_named` and the method dispatch.
-const CALL_DISPATCH: [&str; 2] = [
-    "crates/bn_interp/src/executor/part3.rs",
-    "crates/bn_interp/src/executor/part10.rs",
+/// The interpreter's call dispatch: `call_named`, the method dispatch, and the
+/// library, host and object entry points that sit beside them.
+const CALL_DISPATCH: [&str; 7] = [
+    "crates/bn_interp/src/executor/calls.rs",
+    "crates/bn_interp/src/executor/dispatch.rs",
+    "crates/bn_interp/src/executor/host_calls.rs",
+    "crates/bn_interp/src/executor/host_services.rs",
+    "crates/bn_interp/src/executor/indexing.rs",
+    "crates/bn_interp/src/executor/library_calls.rs",
+    "crates/bn_interp/src/executor/objects.rs",
 ];
 /// Ways of reading a callee's kind out of its spelling.
 const NAME_PARSING: [&str; 3] = ["strip_prefix('#')", "\"@super:\"", "rsplit('.')"];

@@ -1,34 +1,7 @@
+//! Integer conversions and the overflow errors they report.
+
 #![allow(clippy::wildcard_imports)]
 use super::*;
-
-/// While a constructor, destructor or field initialiser of `function` runs on
-/// its receiver, dispatch on that object is pinned to the declaring class.
-pub(super) fn lifecycle_dispatch(
-    function: &bn_ir::Function,
-    arguments: &[Value],
-) -> Option<(Handle, String)> {
-    use bn_ir::FunctionKind::{Constructor, Destructor, FieldInit};
-    if !matches!(function.kind, Constructor | Destructor | FieldInit) {
-        return None;
-    }
-    let Value::Object { handle, .. } = arguments.first()? else {
-        return None;
-    };
-    Some((*handle, function.owner.clone()?))
-}
-
-pub(super) fn require_console(value: &Value, span: Span) -> Result<(), Diagnostic> {
-    if matches!(value, Value::HostConsole) {
-        Ok(())
-    } else {
-        Err(super::super::type_mismatch(
-            "HOST.Console",
-            "non-console value",
-            "console operation",
-            span,
-        ))
-    }
-}
 
 /// # Errors
 ///
