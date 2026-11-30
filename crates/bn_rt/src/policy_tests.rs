@@ -58,6 +58,10 @@ fn startup_policy_parses_each_field_and_only_narrows() {
         ("[host.exec]\ntimeout_ms = '5'", "host.exec.timeout_ms"),
         ("[host.env]\nmode = 'read-only'", "host.env.mode"),
         ("[host.net]\nmode = 'bogus'", "host.net.mode"),
+        ("registry = true", "registry"),
+        ("[registry]\nnumber = 1", "registry"),
+        ("[registry]\n'' = 'empty key'", "registry"),
+        ("[registry.nested]\nword = 'value'", "registry"),
     ];
     for (text, key) in invalid {
         assert!(matches!(
@@ -67,6 +71,7 @@ fn startup_policy_parses_each_field_and_only_narrows() {
     }
 
     let mut policy = Policy::unrestricted();
+    parse_config("[registry]\n'project.name' = ''").expect("literal registry string key");
     policy.apply_config(&parse_config("").expect("empty configuration"));
     assert!(policy.allows(POLICY_ALL));
     assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
@@ -126,6 +131,29 @@ fn host_config_network_allow_preserves_a_host_ceiling() {
     interpreted.restrict(ceiling.bits());
     interpreted.apply_config(&allow);
     assert!(!interpreted.allows(POLICY_NET));
+}
+
+#[test]
+fn registry_read_observes_committed_changes_and_io_failures() {
+    let directory = std::env::temp_dir().join(format!("bn-registry-read-{}", std::process::id()));
+    std::fs::create_dir(&directory).expect("create registry directory");
+    let path = directory.join("selected.toml");
+    let mut policy = Policy::unrestricted();
+    policy.config_path = Some(path.clone());
+
+    std::fs::write(&path, "[registry]\nkey = 'first'\n").expect("write registry");
+    assert_eq!(policy.registry_get("key").expect("read value"), "first");
+    std::fs::write(&path, "[registry]\nkey = 'second'\n").expect("update registry");
+    assert_eq!(
+        policy.registry_get("key").expect("read new value"),
+        "second"
+    );
+    std::fs::remove_file(path).expect("remove registry");
+    assert!(matches!(
+        policy.registry_get("key"),
+        Err(RegistryReadError::Io)
+    ));
+    std::fs::remove_dir(directory).expect("remove registry directory");
 }
 
 #[test]

@@ -495,6 +495,7 @@ impl Executor<'_, '_> {
             Type::HostNet => Ok(Value::Type("HOST.Net".into())),
             Type::HostExec => Ok(Value::Type("HOST.Exec".into())),
             Type::HostEnv => Ok(Value::Type("HOST.Env".into())),
+            Type::HostConfig => Ok(Value::Type(bn_types::HOST_CONFIG.into())),
             _ => Err(runtime_error(
                 bn_diag::DiagId::UNINITIALIZED_VALUE,
                 "type has no default value",

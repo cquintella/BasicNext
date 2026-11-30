@@ -770,6 +770,97 @@ fn host_config_policy_applies_exec_mode_and_capture_limit() {
 }
 
 #[test]
+fn host_config_registry_get_reads_strings_and_reports_errors_on_both_backends() {
+    let build = TestDir::new("host-config-registry-get").expect("create directory");
+    let source = build.join("registry.bn");
+    fs::write(
+        &source,
+        r#"IMPORT HOST.Config AS Registry
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION Start() AS VOID
+    IF LEN(HOST.Args) = 3 THEN
+        LET removed AS VOID OR Error = FS.DeleteFile(HOST.Args[2])
+        IF removed IS Error THEN
+            PRINT removed.Code
+            RETURN
+        END IF
+    END IF
+    LET value AS STRING OR Error = HOST.Config.Get(HOST.Args[1])
+    IF value IS Error THEN
+        IF value.Code = Registry.INVALID_KEY THEN
+            PRINT "invalid key"
+            RETURN
+        END IF
+        IF value.Code = Registry.NOT_FOUND THEN
+            PRINT "missing key"
+            RETURN
+        END IF
+        IF value.Code = Registry.IO_ERROR THEN
+            PRINT "I/O error"
+            RETURN
+        END IF
+        PRINT value.Code
+    ELSE
+        PRINT "[" + value + "]"
+    END IF
+END FUNCTION
+"#,
+    )
+    .expect("write registry program");
+    let artifact = compile_native(&source, &build);
+    let config = build.join("selected.toml");
+    fs::write(
+        &config,
+        "[registry]\n'project.name' = 'Basic Next'\nempty = ''\n",
+    )
+    .expect("write registry");
+
+    for (key, expected) in [
+        ("project.name", &b"[Basic Next]\n"[..]),
+        ("Project.name", &b"missing key\n"[..]),
+        ("empty", &b"[]\n"[..]),
+        ("", &b"invalid key\n"[..]),
+    ] {
+        let mut interpreted = bni();
+        interpreted.arg("run").arg(&source).arg("--").arg(key);
+        let mut native = Command::new(&artifact);
+        native.arg(key);
+        for mut command in [interpreted, native] {
+            let output = execute(command.env("BN_HOST_CONFIG", &config), None);
+            assert_success(&output, key);
+            assert_eq!(output.stdout, expected, "registry key {key:?}");
+        }
+    }
+
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&source).arg("--");
+    for mut command in [interpreted, Command::new(&artifact)] {
+        fs::write(&config, "[registry]\nkey = 'value'\n").expect("write registry");
+        let output = execute(
+            command
+                .arg("key")
+                .arg(&config)
+                .env("BN_HOST_CONFIG", &config),
+            None,
+        );
+        assert_success(&output, "read removed registry");
+        assert_eq!(output.stdout, b"I/O error\n");
+    }
+
+    fs::write(&config, "[registry]\ninvalid = 1\n").expect("write invalid registry");
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&source);
+    for mut command in [interpreted, Command::new(&artifact)] {
+        let mut output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("CONFIG_INVALID"));
+        output.accept_expected_status();
+    }
+}
+
+#[test]
 fn host_config_network_allows_and_denies_on_both_backends() {
     let build = TestDir::new("host-network-policy").expect("create directory");
     let source = workspace_root().join("tests/host/net_config_policy.bn");

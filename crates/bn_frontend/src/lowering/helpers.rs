@@ -31,6 +31,7 @@ pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constan
         "Args" => Ok(Constant::HostArgs),
         "Console" => Ok(Constant::HostConsole),
         "Clock" => Ok(Constant::Type("HOST.Clock".into())),
+        "Config" => Ok(Constant::Type(bn_types::HOST_CONFIG.into())),
         "NumProcs" => Ok(Constant::Function("HOST.NumProcs".into())),
         _ => Err(ir_error(format!("HOST.{name} cannot be lowered"), span)),
     }
@@ -187,6 +188,7 @@ pub(crate) fn is_namespace_type(ty: &Type) -> bool {
             | Type::HostNet
             | Type::HostExec
             | Type::HostEnv
+            | Type::HostConfig
             | Type::Module(_)
     )
 }
@@ -346,6 +348,12 @@ pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Cons
                 .find(|(code, _)| *code == name)?
                 .1
         }
+        Type::HostConfig => {
+            bn_types::error_codes::config::ALL
+                .iter()
+                .find(|(code, _)| *code == name)?
+                .1
+        }
         _ => return None,
     };
     Some(Constant::Integer(value.to_string()))
@@ -369,6 +377,7 @@ pub(crate) fn namespace_function(object_type: &Type, name: &str, prefix: &str) -
         Type::HostNet => Some(format!("HOST.Net.{name}")),
         Type::HostExec => Some(format!("HOST.Exec.{name}")),
         Type::HostEnv => Some(format!("HOST.Env.{name}")),
+        Type::HostConfig => Some(format!("HOST.Config.{name}")),
         _ => None,
     }
 }

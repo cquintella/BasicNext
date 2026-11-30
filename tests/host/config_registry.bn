@@ -1,0 +1,12 @@
+IMPORT HOST.Config AS Config
+
+FUNCTION Start() AS VOID
+    LET missing AS STRING OR Error = HOST.Config.Get("missing")
+    IF missing IS Error THEN
+        PRINT missing.Code = Config.NOT_FOUND, missing.Code <> Config.IO_ERROR
+    END IF
+    LET invalid AS STRING OR Error = Config.Get("")
+    IF invalid IS Error THEN
+        PRINT invalid.Code = Config.INVALID_KEY
+    END IF
+END FUNCTION

@@ -11,6 +11,7 @@
 //! in `crate::libraries` (same crate) and never mix with these.
 
 pub mod clock;
+mod config;
 pub mod console;
 pub mod env;
 pub(crate) mod exec;
@@ -36,6 +37,7 @@ pub(crate) fn default_hosts() -> Providers {
     );
     hosts.register(exec::NAME, Arc::new(|| Box::new(exec::ExecProvider)));
     hosts.register(env::NAME, Arc::new(|| Box::new(env::EnvProvider)));
+    hosts.register(config::NAME, Arc::new(|| Box::new(config::ConfigProvider)));
     hosts.register(clock::NAME, Arc::new(|| Box::new(clock::ClockProvider)));
     hosts.register(random::NAME, Arc::new(|| Box::new(random::RandomProvider)));
     hosts.register(

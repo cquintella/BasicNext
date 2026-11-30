@@ -220,6 +220,7 @@ pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagn
         Some(crate::host_spec::Capability::Net) => Ok(Type::HostNet),
         Some(crate::host_spec::Capability::Exec) => Ok(Type::HostExec),
         Some(crate::host_spec::Capability::Env) => Ok(Type::HostEnv),
+        Some(crate::host_spec::Capability::Config) => Ok(Type::HostConfig),
         Some(crate::host_spec::Capability::NumProcs) => Ok(Type::Function {
             parameters: Vec::new(),
             return_type: Box::new(Type::Alternative(vec![
@@ -584,6 +585,7 @@ pub(super) fn display(ty: &Type) -> String {
         Type::HostNet => "HOST.Net".into(),
         Type::HostExec => "HOST.Exec".into(),
         Type::HostEnv => "HOST.Env".into(),
+        Type::HostConfig => bn_types::HOST_CONFIG.into(),
         Type::Module(id) => format!("MODULE {}", id.0),
         Type::Alternative(alternatives) => alternatives
             .iter()

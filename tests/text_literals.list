@@ -1980,3 +1980,8 @@ crates/bn_rt/src/policy.rs	identifier	BN_EXEC_TIMEOUT_MS
 crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
 crates/bn_rt/src/policy.rs	identifier	BN_HOST_CONFIG
 crates/bn_rt/src/policy.rs	identifier	BN_NET_POLICY
+crates/bn_types/src/error_codes.rs	identifier	INVALID_KEY
+crates/bn_types/src/error_codes.rs	identifier	IO_ERROR
+crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
+crates/bn_types/src/lib.rs	identifier	HOST.Config
+crates/bn_types/src/lib.rs	identifier	HOST.Config.Get

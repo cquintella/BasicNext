@@ -17,6 +17,7 @@ pub(super) fn display_type(ty: &Type) -> String {
         Type::EndOfFile => "EOF".into(),
         Type::HostArgs => bn_catalog::text("llvm", "msg.host_args").into(),
         Type::HostEnv => bn_catalog::text("llvm", "msg.host_env").into(),
+        Type::HostConfig => bn_catalog::text("llvm", "msg.host_config").into(),
         Type::Unknown => "UNKNOWN".into(),
         Type::HostClock => "HOST.Clock".into(),
         Type::HostRandom => "HOST.Random".into(),

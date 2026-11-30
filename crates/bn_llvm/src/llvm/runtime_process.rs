@@ -17,9 +17,9 @@ use crate::ir::{
 };
 use crate::layout::{handle_result_ty, vector_ty};
 use runtime_abi::{
-    CLOCK_NOW, CLOCK_TIMER, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_NUM_COLS, CONSOLE_NUM_ROWS,
-    CONSOLE_PRINT_AT, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE, EXEC_RESULT_STDERR,
-    EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
+    CLOCK_NOW, CLOCK_TIMER, CONFIG_GET, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_NUM_COLS,
+    CONSOLE_NUM_ROWS, CONSOLE_PRINT_AT, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE,
+    EXEC_RESULT_STDERR, EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
 };
 
 pub(crate) fn lower_process_call(
@@ -34,11 +34,16 @@ pub(crate) fn lower_process_call(
     let dest = destination.0;
     let reg = LlvmOperand::reg;
     match name {
-        "HOST.Env.Get" => {
+        "HOST.Env.Get" | bn_types::HOST_CONFIG_GET => {
+            let get = if name == bn_types::HOST_CONFIG_GET {
+                CONFIG_GET
+            } else {
+                ENV_GET
+            };
             text.assign(format!("envout{dest}"), LlvmInst::alloca(Ptr));
             text.assign(
                 format!("envrc{dest}"),
-                ENV_GET.call([value_reg(arguments[0]), reg(format!("envout{dest}"))]),
+                get.call([value_reg(arguments[0]), reg(format!("envout{dest}"))]),
             );
             text.assign(
                 format!("envval{dest}"),

@@ -13,6 +13,7 @@ fn member_target_unguarded(object: &Type, name: &str) -> Option<MemberTarget> {
         Type::HostNet => Some(crate::host_spec::Capability::Net),
         Type::HostExec => Some(crate::host_spec::Capability::Exec),
         Type::HostEnv => Some(crate::host_spec::Capability::Env),
+        Type::HostConfig => Some(crate::host_spec::Capability::Config),
         Type::HostConsole => Some(crate::host_spec::Capability::Console),
         _ => None,
     };

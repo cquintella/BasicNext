@@ -99,6 +99,7 @@ pub(crate) enum Capability {
     Net,
     Exec,
     Env,
+    Config,
     NumProcs,
 }
 
@@ -114,6 +115,7 @@ impl Capability {
             Self::Net => bn_capability::Capability::Net.name(),
             Self::Exec => bn_capability::Capability::Exec.name(),
             Self::Env => bn_capability::Capability::Env.name(),
+            Self::Config => bn_types::HOST_CONFIG,
             Self::NumProcs => "HOST.NumProcs",
         }
     }
@@ -130,6 +132,7 @@ pub(crate) fn capability(name: &str) -> Option<Capability> {
         "Net" => Some(Capability::Net),
         "Exec" => Some(Capability::Exec),
         "Env" => Some(Capability::Env),
+        "Config" => Some(Capability::Config),
         "NumProcs" => Some(Capability::NumProcs),
         _ => None,
     }
@@ -177,6 +180,10 @@ fn declare_error_codes(catalog: &mut Catalog) {
         ("HOST.Net", &bn_types::error_codes::net::ALL[..]),
         ("HOST.Exec", &bn_types::error_codes::exec::ALL[..]),
         ("HOST.Env", &bn_types::error_codes::env::ALL[..]),
+        (
+            bn_types::HOST_CONFIG,
+            &bn_types::error_codes::config::ALL[..],
+        ),
     ] {
         let members = catalog
             .members
@@ -218,6 +225,7 @@ pub(crate) fn catalog() -> Catalog {
     members4::declare_17(&mut catalog);
     members5::declare_exec(&mut catalog);
     members6::declare_env(&mut catalog);
+    members6::declare_config(&mut catalog);
     declare_error_codes(&mut catalog);
     catalog
 }

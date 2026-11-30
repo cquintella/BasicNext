@@ -126,6 +126,7 @@ impl Analyzer {
             Type::HostNet => ("HOST.Net", false),
             Type::HostExec => ("HOST.Exec", false),
             Type::HostEnv => ("HOST.Env", false),
+            Type::HostConfig => (bn_types::HOST_CONFIG, false),
             Type::Named(owner) => (owner.as_str(), false),
             Type::TypeName(owner) => (owner.as_str(), true),
             // An alternative is not narrowed here: `b.n` with `b AS Box OR NULL`

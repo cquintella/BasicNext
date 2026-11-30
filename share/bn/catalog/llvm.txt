@@ -10,6 +10,7 @@ type.pointer_to_void = POINTER TO VOID
 msg.string_length_fits_i64 = string length fits i64
 msg.host_args = HOST.Args
 msg.host_env = HOST.Env
+msg.host_config = HOST.Config
 msg.date_must_be_yyyy_mm_dd = DATE must be YYYY-MM-DD
 msg.time_must_be_hh_mm_ss_mmm = TIME must be HH:MM:SS.mmm
 msg.invalid_rfc_3339_timestamp = invalid RFC 3339 TIMESTAMP

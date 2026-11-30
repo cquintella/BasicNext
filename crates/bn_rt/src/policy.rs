@@ -10,7 +10,7 @@ use std::{
     ffi::{CStr, c_char},
     fs::{File, OpenOptions},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
     time::Duration,
 };
@@ -328,6 +328,7 @@ pub struct Policy {
     exec_capture_limit: usize,
     fs: FsPolicy,
     startup_filesystem_denied: bool,
+    config_path: Option<PathBuf>,
 }
 
 impl Policy {
@@ -341,6 +342,7 @@ impl Policy {
             exec_capture_limit: EXEC_CAPTURE_DEFAULT,
             fs: FsPolicy::unrestricted(),
             startup_filesystem_denied: false,
+            config_path: None,
         }
     }
 
@@ -419,8 +421,18 @@ impl Policy {
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        self.apply_config(&startup::load_startup()?);
+        let (config, path) = startup::load_startup()?;
+        self.apply_config(&config);
+        self.config_path = path;
         Ok(())
+    }
+
+    /// Read a committed string from the selected HOST runtime configuration.
+    ///
+    /// # Errors
+    /// Returns an error for an empty key, a missing key or an unreadable registry.
+    pub fn registry_get(&self, key: &str) -> Result<String, RegistryReadError> {
+        startup::get(self.config_path.as_deref(), key)
     }
 
     fn apply_config(&mut self, config: &startup::HostConfig) {
@@ -624,6 +636,62 @@ mod tests;
 
 pub use startup::ConfigError;
 
+/// Errors returned by a registry read.
+#[derive(Clone, Copy, Debug)]
+pub enum RegistryReadError {
+    InvalidKey,
+    NotFound,
+    Io,
+}
+
+impl RegistryReadError {
+    #[must_use]
+    pub const fn code(self) -> i32 {
+        use bn_types::error_codes::config;
+        match self {
+            Self::InvalidKey => config::INVALID_KEY,
+            Self::NotFound => config::NOT_FOUND,
+            Self::Io => config::IO_ERROR,
+        }
+    }
+
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        let key = match self {
+            Self::InvalidKey => "registry.invalid_key",
+            Self::NotFound => "registry.not_found",
+            Self::Io => "registry.io_error",
+        };
+        bn_catalog::text("config", key)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_char>) -> i32 {
+    const OPERATION: &str = bn_types::HOST_CONFIG_GET;
+    let Some(out) = out else {
+        return RegistryReadError::Io.code();
+    };
+    *out = std::ptr::null_mut();
+    let path = current().config_path.clone();
+    let result = crate::string::slice_from_raw(key)
+        .and_then(|bytes| str::from_utf8(bytes).ok())
+        .ok_or(RegistryReadError::InvalidKey)
+        .and_then(|key| startup::get(path.as_deref(), key));
+    let error = match result {
+        Ok(value) => {
+            *out = crate::string::c_string_from_bytes(value.as_bytes());
+            if !out.is_null() {
+                return 0;
+            }
+            RegistryReadError::Io
+        }
+        Err(error) => error,
+    };
+    crate::set_error_report(error.code(), OPERATION, error.message(), "");
+    error.code()
+}
+
 mod startup {
     //! Startup configuration discovery shared by the interpreter and native runtime.
 
@@ -633,7 +701,7 @@ mod startup {
         path::{Path, PathBuf},
     };
 
-    use super::FsPolicy;
+    use super::{FsPolicy, RegistryReadError};
     use toml_edit::TableLike;
 
     const CONFIG_SELECTOR: &str = "BN_HOST_CONFIG";
@@ -732,7 +800,7 @@ mod startup {
     ///
     /// Returns a configuration error if the selected input cannot be read as
     /// bounded, regular UTF-8 TOML.
-    pub(super) fn load_startup() -> Result<HostConfig, ConfigError> {
+    pub(super) fn load_startup() -> Result<(HostConfig, Option<PathBuf>), ConfigError> {
         let explicit = env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
         let path = explicit
             .as_deref()
@@ -757,24 +825,47 @@ mod startup {
                         metadata_error.kind() == io::ErrorKind::NotFound
                     }) =>
             {
-                return Ok(HostConfig::default());
+                return Ok((HostConfig::default(), None));
             }
             Err(_) => return Err(invalid(ConfigErrorKind::Read)),
         };
+        let document = read_document(file).map_err(invalid)?;
+        let config = parse_settings(document.as_table()).map_err(invalid)?;
+        let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
+        Ok((config, Some(path)))
+    }
+
+    fn read_document(file: fs::File) -> Result<toml_edit::Document<String>, ConfigErrorKind> {
         let mut bytes = Vec::new();
         file.take(MAX_CONFIG_BYTES + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| invalid(ConfigErrorKind::Read))?;
+            .map_err(|_| ConfigErrorKind::Read)?;
         if u64::try_from(bytes.len()).is_ok_and(|length| length > MAX_CONFIG_BYTES) {
-            return Err(invalid(ConfigErrorKind::Size));
+            return Err(ConfigErrorKind::Size);
         }
-        let text = String::from_utf8(bytes).map_err(|_| invalid(ConfigErrorKind::Syntax))?;
-        let document =
-            toml_edit::Document::parse(text).map_err(|_| invalid(ConfigErrorKind::Syntax))?;
-        parse_settings(document.as_table()).map_err(invalid)
+        let text = String::from_utf8(bytes).map_err(|_| ConfigErrorKind::Syntax)?;
+        toml_edit::Document::parse(text).map_err(|_| ConfigErrorKind::Syntax)
+    }
+
+    pub(super) fn get(path: Option<&Path>, key: &str) -> Result<String, RegistryReadError> {
+        if key.is_empty() {
+            return Err(RegistryReadError::InvalidKey);
+        }
+        let path = path.ok_or(RegistryReadError::NotFound)?;
+        let file = FsPolicy::unrestricted()
+            .open_regular(path)
+            .map_err(|_| RegistryReadError::Io)?;
+        let document = read_document(file).map_err(|_| RegistryReadError::Io)?;
+        let entries = registry(document.as_table()).map_err(|_| RegistryReadError::Io)?;
+        entries
+            .and_then(|entries| entries.get(key))
+            .and_then(toml_edit::Item::as_str)
+            .map(str::to_owned)
+            .ok_or(RegistryReadError::NotFound)
     }
 
     pub(super) fn parse_settings(root: &dyn TableLike) -> Result<HostConfig, ConfigErrorKind> {
+        registry(root)?;
         let Some(host) = table(root, "host", "host")? else {
             return Ok(HostConfig::default());
         };
@@ -794,6 +885,19 @@ mod startup {
             exec_capture_bytes: nonnegative(exec, "capture_limit_bytes", EXEC_CAPTURE)?,
             exec_timeout_ms: nonnegative(exec, "timeout_ms", EXEC_TIMEOUT)?,
         })
+    }
+
+    fn registry(root: &dyn TableLike) -> Result<Option<&dyn TableLike>, ConfigErrorKind> {
+        const REGISTRY: &str = "registry";
+        let entries = table(root, REGISTRY, REGISTRY)?;
+        if entries.is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|(key, value)| key.is_empty() || value.as_str().is_none())
+        }) {
+            return Err(ConfigErrorKind::Field(REGISTRY));
+        }
+        Ok(entries)
     }
 
     fn table<'a>(

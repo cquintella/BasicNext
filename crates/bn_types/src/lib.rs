@@ -9,6 +9,9 @@
 pub mod alternatives;
 pub mod class_model;
 pub mod error_codes;
+
+pub const HOST_CONFIG: &str = "HOST.Config";
+pub const HOST_CONFIG_GET: &str = "HOST.Config.Get";
 pub mod literals;
 pub mod numeric_abi;
 pub mod pointers;
@@ -45,6 +48,7 @@ pub enum Type {
     HostNet,
     HostExec,
     HostEnv,
+    HostConfig,
     HostArgs,
     Named(String),
     TypeName(String),
