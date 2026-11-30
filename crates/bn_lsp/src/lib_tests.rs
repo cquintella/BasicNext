@@ -74,7 +74,7 @@ fn documents_for(files: &[(&std::path::PathBuf, &str)]) -> HashMap<String, Sourc
         .collect()
 }
 
-fn analyze(
+fn analyze_fixture(
     entry: &std::path::Path,
     documents: &HashMap<String, SourceFile>,
 ) -> super::diagnostics::OpenAnalysis {
@@ -302,7 +302,7 @@ END FUNCTION\n";
     let path = fixture.write("main.bn", source);
     let documents = documents_for(&[(&path, source)]);
     let uri = super::file_uri::path_to_file_uri(&path);
-    let analysis = analyze(&path, &documents);
+    let analysis = analyze_fixture(&path, &documents);
     let at = cursor(source, "value", 1);
     let locations = analysis.navigation.references(&uri, at, true);
     assert!(
@@ -338,7 +338,7 @@ END FUNCTION\n";
     let path = fixture.write("main.bn", source);
     let documents = documents_for(&[(&path, source)]);
     let uri = super::file_uri::path_to_file_uri(&path);
-    let analysis = analyze(&path, &documents);
+    let analysis = analyze_fixture(&path, &documents);
     let locations = analysis
         .navigation
         .definition(&uri, cursor(source, "Value", 0));
@@ -376,7 +376,7 @@ END FUNCTION\n";
         (&decoy_path, decoy),
     ]);
     let uri = super::file_uri::path_to_file_uri(&main_path);
-    let analysis = analyze(&main_path, &documents);
+    let analysis = analyze_fixture(&main_path, &documents);
     let locations = analysis
         .navigation
         .definition(&uri, cursor(main, "Value()", 0));
@@ -410,7 +410,7 @@ END FUNCTION\n";
     let module_path = fixture.directory.join("Module.bn");
     let documents = documents_for(&[(&main_path, main)]);
     let uri = super::file_uri::path_to_file_uri(&main_path);
-    let analysis = analyze(&main_path, &documents);
+    let analysis = analyze_fixture(&main_path, &documents);
     let locations = analysis
         .navigation
         .definition(&uri, cursor(main, "Value()", 0));
@@ -555,7 +555,7 @@ END FUNCTION\n";
     let path = fixture.write("main.bn", source);
     let documents = documents_for(&[(&path, source)]);
     let uri = super::file_uri::path_to_file_uri(&path);
-    let analysis = analyze(&path, &documents);
+    let analysis = analyze_fixture(&path, &documents);
     let locations = analysis
         .navigation
         .definition(&uri, cursor(source, "value", 3));
@@ -590,7 +590,7 @@ END FUNCTION\n";
     let path = fixture.write("main.bn", source);
     let documents = documents_for(&[(&path, source)]);
     let uri = super::file_uri::path_to_file_uri(&path);
-    let analysis = analyze(&path, &documents);
+    let analysis = analyze_fixture(&path, &documents);
     let hover = analysis
         .navigation
         .hover(&uri, cursor(source, "value", 1))
@@ -613,7 +613,7 @@ END FUNCTION\n";
     let path = fixture.write("main.bn", source);
     let documents = documents_for(&[(&path, source)]);
     let uri = super::file_uri::path_to_file_uri(&path);
-    let analysis = analyze(&path, &documents);
+    let analysis = analyze_fixture(&path, &documents);
     assert!(
         analysis.diagnostics.values().any(|items| !items.is_empty()),
         "{:?}",
@@ -649,7 +649,7 @@ END FUNCTION\n";
     let child_path = fixture.write("nested/Child.bn", child);
     let documents = documents_for(&[(&main_path, main)]);
     let uri = super::file_uri::path_to_file_uri(&main_path);
-    let analysis = analyze(&main_path, &documents);
+    let analysis = analyze_fixture(&main_path, &documents);
     let locations = analysis
         .navigation
         .definition(&uri, cursor(main, "Compute()", 0));
