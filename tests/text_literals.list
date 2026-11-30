@@ -176,6 +176,39 @@ crates/bn_dap/src/lib.rs	prose	source exceeds 8 MiB
 crates/bn_dap/src/lib.rs	prose	source is unavailable for breakpoint mapping
 crates/bn_dap/src/lib.rs	prose	{name}: no such variable
 crates/bn_dap/src/lib.rs	prose	{name}: {} (no live object)
+crates/bn_diag/src/catalog.rs	identifier	BN_DIAGNOSTICS_DIR
+crates/bn_diag/src/catalog.rs	prose	Fluent code attribute cannot be multiline
+crates/bn_diag/src/catalog.rs	prose	Fluent code does not match registry: {value}
+crates/bn_diag/src/catalog.rs	prose	Fluent continuation has no preceding value
+crates/bn_diag/src/catalog.rs	prose	attribute names checked above
+crates/bn_diag/src/catalog.rs	prose	attribute without message: {line}
+crates/bn_diag/src/catalog.rs	prose	cannot read diagnostic overlay {}: {error}
+crates/bn_diag/src/catalog.rs	prose	diagnostic overlay is not a readable directory: {}
+crates/bn_diag/src/catalog.rs	prose	duplicate Fluent attribute: {name}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic argument: {name}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic code
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id in overlay: {}
+crates/bn_diag/src/catalog.rs	prose	duplicate diagnostics configuration key: dir
+crates/bn_diag/src/catalog.rs	prose	empty message for {}
+crates/bn_diag/src/catalog.rs	prose	empty or missing title for {}
+crates/bn_diag/src/catalog.rs	prose	found '{}', expected {}
+crates/bn_diag/src/catalog.rs	prose	invalid type for diagnostic argument {}.{name}: expected {:?}, got {:?}
+crates/bn_diag/src/catalog.rs	prose	malformed Fluent attribute: {line}
+crates/bn_diag/src/catalog.rs	prose	malformed Fluent message: {line}
+crates/bn_diag/src/catalog.rs	prose	malformed diagnostics configuration: {line}
+crates/bn_diag/src/catalog.rs	prose	missing Fluent argument: {name}
+crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
+crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
+crates/bn_diag/src/catalog.rs	prose	missing code for {}
+crates/bn_diag/src/catalog.rs	prose	missing diagnostic argument for {}: {}
+crates/bn_diag/src/catalog.rs	prose	unknown Fluent attribute: {name}
+crates/bn_diag/src/catalog.rs	prose	unknown Fluent diagnostic id: {}
+crates/bn_diag/src/catalog.rs	prose	unknown catalog argument for {}: {argument}
+crates/bn_diag/src/catalog.rs	prose	unknown diagnostic argument for {}: {name}
+crates/bn_diag/src/catalog.rs	prose	unknown diagnostics key: {}
+crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
+crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_INVALID
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_INVALID
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_OVERFLOW
@@ -190,7 +223,6 @@ crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
 crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
 crates/bn_diag/src/lib.rs	identifier	BNC
 crates/bn_diag/src/lib.rs	identifier	BNC_ENGINE
-crates/bn_diag/src/catalog.rs	identifier	BN_DIAGNOSTICS_DIR
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_TOOLCHAIN_UNAVAILABLE
@@ -289,8 +321,6 @@ crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	LIBRARY_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
 crates/bn_diag/src/lib.rs	identifier	MISSING_RETURN
-crates/bn_diag/src/lib.rs	identifier	NESTING_TOO_DEEP
-crates/bn_diag/src/lib.rs	identifier	SOURCE_TOO_LARGE
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	MODULE_NOT_FOUND
@@ -298,6 +328,7 @@ crates/bn_diag/src/lib.rs	identifier	MODULE_NOT_RESOLVED
 crates/bn_diag/src/lib.rs	identifier	MODULE_NOT_RESOLVED
 crates/bn_diag/src/lib.rs	identifier	NAME_NOT_FOUND
 crates/bn_diag/src/lib.rs	identifier	NAME_NOT_FOUND
+crates/bn_diag/src/lib.rs	identifier	NESTING_TOO_DEEP
 crates/bn_diag/src/lib.rs	identifier	NOT_CALLABLE
 crates/bn_diag/src/lib.rs	identifier	NOT_CALLABLE
 crates/bn_diag/src/lib.rs	identifier	NOT_FOUND
@@ -337,6 +368,7 @@ crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
 crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
 crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
 crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
+crates/bn_diag/src/lib.rs	identifier	SOURCE_TOO_LARGE
 crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
 crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
 crates/bn_diag/src/lib.rs	identifier	START_NOT_FOUND
@@ -368,46 +400,14 @@ crates/bn_diag/src/lib.rs	identifier	VECTOR_LENGTH_MISMATCH
 crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
 crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
 crates/bn_diag/src/lib.rs	prose	DiagId index is u16
-crates/bn_diag/src/catalog.rs	prose	Fluent code attribute cannot be multiline
-crates/bn_diag/src/catalog.rs	prose	Fluent code does not match registry: {value}
-crates/bn_diag/src/catalog.rs	prose	Fluent continuation has no preceding value
 crates/bn_diag/src/lib.rs	prose	a valid Basic Next token
 crates/bn_diag/src/lib.rs	prose	allowed diagnostics return before storage
 crates/bn_diag/src/lib.rs	prose	an incompatible value
-crates/bn_diag/src/catalog.rs	prose	attribute names checked above
-crates/bn_diag/src/catalog.rs	prose	attribute without message: {line}
-crates/bn_diag/src/catalog.rs	prose	cannot read diagnostic overlay {}: {error}
-crates/bn_diag/src/catalog.rs	prose	diagnostic overlay is not a readable directory: {}
 crates/bn_diag/src/lib.rs	prose	diagnostic {} has no primary label
-crates/bn_diag/src/catalog.rs	prose	duplicate Fluent attribute: {name}
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic argument: {name}
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic code
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id in overlay: {}
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostics configuration key: dir
-crates/bn_diag/src/catalog.rs	prose	empty message for {}
-crates/bn_diag/src/catalog.rs	prose	empty or missing title for {}
-crates/bn_diag/src/catalog.rs	prose	found '{}', expected {}
 crates/bn_diag/src/lib.rs	prose	hard diagnostics cannot be allowed
-crates/bn_diag/src/catalog.rs	prose	invalid type for diagnostic argument {}.{name}: expected {:?}, got {:?}
-crates/bn_diag/src/catalog.rs	prose	malformed Fluent attribute: {line}
-crates/bn_diag/src/catalog.rs	prose	malformed Fluent message: {line}
-crates/bn_diag/src/catalog.rs	prose	malformed diagnostics configuration: {line}
-crates/bn_diag/src/catalog.rs	prose	missing Fluent argument: {name}
-crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
-crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
-crates/bn_diag/src/catalog.rs	prose	missing code for {}
-crates/bn_diag/src/catalog.rs	prose	missing diagnostic argument for {}: {}
 crates/bn_diag/src/lib.rs	prose	the current declaration or statement
 crates/bn_diag/src/lib.rs	prose	the current declaration or statement
 crates/bn_diag/src/lib.rs	prose	the operation's expected type
-crates/bn_diag/src/catalog.rs	prose	unknown Fluent attribute: {name}
-crates/bn_diag/src/catalog.rs	prose	unknown Fluent diagnostic id: {}
-crates/bn_diag/src/catalog.rs	prose	unknown catalog argument for {}: {argument}
-crates/bn_diag/src/catalog.rs	prose	unknown diagnostic argument for {}: {name}
-crates/bn_diag/src/catalog.rs	prose	unknown diagnostics key: {}
-crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
-crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/policy.rs	prose	cannot allow hard diagnostic {}
 crates/bn_diag/src/policy.rs	prose	configuration value must be a quoted string: {value}
 crates/bn_diag/src/policy.rs	prose	duplicate warning configuration key: {}
@@ -622,6 +622,42 @@ crates/bn_frontend/src/parser.rs	prose	an expression
 crates/bn_frontend/src/parser.rs	prose	host capability names after HOST. must start with a capital letter
 crates/bn_frontend/src/parser.rs	prose	the current declaration or statement
 crates/bn_frontend/src/parser.rs	prose	unexpected token after expression
+crates/bn_frontend/src/parser/blocks.rs	prose	UNTIL requires an expression
+crates/bn_frontend/src/parser/blocks.rs	prose	expected = in FOR
+crates/bn_frontend/src/parser/blocks.rs	prose	expected END REPEAT
+crates/bn_frontend/src/parser/blocks.rs	prose	expected END {outer_end} before end of file
+crates/bn_frontend/src/parser/blocks.rs	prose	expected END {outer_end}, found END {end}
+crates/bn_frontend/src/parser/blocks.rs	prose	expected FOR EACH variable
+crates/bn_frontend/src/parser/blocks.rs	prose	expected FOR variable
+crates/bn_frontend/src/parser/blocks.rs	prose	expected FOR variable name
+crates/bn_frontend/src/parser/blocks.rs	prose	expected THEN after ELSE IF condition
+crates/bn_frontend/src/parser/blocks.rs	prose	expected THEN after IF condition
+crates/bn_frontend/src/parser/blocks.rs	prose	expected TO in FOR
+crates/bn_frontend/src/parser/blocks.rs	prose	expected UNTIL before END REPEAT
+crates/bn_frontend/src/parser/blocks.rs	prose	expected a compound form after END
+crates/bn_frontend/src/parser/blocks.rs	prose	no OVERRIDE on INTERFACE functions (they are implemented, not overridden)
+crates/bn_frontend/src/parser/blocks.rs	prose	single-line IF branches cannot contain compound statements
+crates/bn_frontend/src/parser/blocks.rs	prose	single-line IF requires a statement after THEN/ELSE
+crates/bn_frontend/src/parser/cursor.rs	prose	expected end of line
+crates/bn_frontend/src/parser/cursor.rs	prose	expected expression
+crates/bn_frontend/src/parser/cursor.rs	prose	expected identifier
+crates/bn_frontend/src/parser/cursor.rs	prose	expected punctuation
+crates/bn_frontend/src/parser/cursor.rs	prose	parser error
+crates/bn_frontend/src/parser/cursor.rs	prose	the current declaration or statement
+crates/bn_frontend/src/parser/declarations.rs	prose	ASYNC can only modify FUNCTION declarations
+crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires AS before an explicit type
+crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires a type and initializer
+crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires an initializer
+crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires an initializer
+crates/bn_frontend/src/parser/declarations.rs	prose	EXTENDS requires a class name
+crates/bn_frontend/src/parser/declarations.rs	prose	IMPLEMENTS requires an interface name
+crates/bn_frontend/src/parser/declarations.rs	prose	IMPORT declarations must precede all declarations
+crates/bn_frontend/src/parser/declarations.rs	prose	expected ',' between interface names
+crates/bn_frontend/src/parser/declarations.rs	prose	expected IMPORT or a top-level declaration
+crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after '.'
+crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after IMPLEMENTS
+crates/bn_frontend/src/parser/declarations.rs	prose	module constants require a literal initializer
+crates/bn_frontend/src/parser/declarations.rs	prose	unexpected token after declaration name
 crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- require an assignment target (an identifier, member, or index)
@@ -640,82 +676,44 @@ crates/bn_frontend/src/parser/expressions.rs	prose	expected type after NEW
 crates/bn_frontend/src/parser/expressions.rs	prose	numeric NEW does not use parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	parser error
 crates/bn_frontend/src/parser/expressions.rs	prose	pointer shape requires an integer literal
-crates/bn_frontend/src/parser/phase1.rs	prose	ASYNC can only modify FUNCTION declarations
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST inference does not support this literal; use AS TYPE
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST requires AS before an explicit type
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST requires a type and initializer
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST requires an initializer
-crates/bn_frontend/src/parser/phase1.rs	prose	CONST requires an initializer
-crates/bn_frontend/src/parser/phase1.rs	prose	EXTENDS requires a class name
-crates/bn_frontend/src/parser/phase1.rs	prose	IMPLEMENTS requires an interface name
-crates/bn_frontend/src/parser/phase1.rs	prose	IMPORT declarations must precede all declarations
-crates/bn_frontend/src/parser/phase1.rs	prose	expected ')' in function declaration
-crates/bn_frontend/src/parser/phase1.rs	prose	expected ')' in function declaration
-crates/bn_frontend/src/parser/phase1.rs	prose	expected ',' between interface names
-crates/bn_frontend/src/parser/phase1.rs	prose	expected AS in parameter
-crates/bn_frontend/src/parser/phase1.rs	prose	expected AS in parameter
-crates/bn_frontend/src/parser/phase1.rs	prose	expected AS return type in function declaration
-crates/bn_frontend/src/parser/phase1.rs	prose	expected FUNCTION
-crates/bn_frontend/src/parser/phase1.rs	prose	expected FUNCTION
-crates/bn_frontend/src/parser/phase1.rs	prose	expected IMPORT or a top-level declaration
-crates/bn_frontend/src/parser/phase1.rs	prose	expected interface name after '.'
-crates/bn_frontend/src/parser/phase1.rs	prose	expected interface name after IMPLEMENTS
-crates/bn_frontend/src/parser/phase1.rs	prose	expected parameter name
-crates/bn_frontend/src/parser/phase1.rs	prose	expected parameter name
-crates/bn_frontend/src/parser/phase1.rs	prose	module constants require a literal initializer
-crates/bn_frontend/src/parser/phase1.rs	prose	trailing comma in FUNCTION parameters
-crates/bn_frontend/src/parser/phase1.rs	prose	unexpected token after declaration name
-crates/bn_frontend/src/parser/phase2.rs	prose	UNTIL requires an expression
-crates/bn_frontend/src/parser/phase2.rs	prose	expected = in FOR
-crates/bn_frontend/src/parser/phase2.rs	prose	expected END REPEAT
-crates/bn_frontend/src/parser/phase2.rs	prose	expected END {outer_end} before end of file
-crates/bn_frontend/src/parser/phase2.rs	prose	expected END {outer_end}, found END {end}
-crates/bn_frontend/src/parser/phase2.rs	prose	expected FOR EACH variable
-crates/bn_frontend/src/parser/phase2.rs	prose	expected FOR variable
-crates/bn_frontend/src/parser/phase2.rs	prose	expected FOR variable name
-crates/bn_frontend/src/parser/phase2.rs	prose	expected THEN after ELSE IF condition
-crates/bn_frontend/src/parser/phase2.rs	prose	expected THEN after IF condition
-crates/bn_frontend/src/parser/phase2.rs	prose	expected TO in FOR
-crates/bn_frontend/src/parser/phase2.rs	prose	expected UNTIL before END REPEAT
-crates/bn_frontend/src/parser/phase2.rs	prose	no OVERRIDE on INTERFACE functions (they are implemented, not overridden)
-crates/bn_frontend/src/parser/phase2.rs	prose	single-line IF branches cannot contain compound statements
-crates/bn_frontend/src/parser/phase2.rs	prose	single-line IF requires a statement after THEN/ELSE
-crates/bn_frontend/src/parser/phase3.rs	prose	CONST accepts one binding name
-crates/bn_frontend/src/parser/phase3.rs	prose	CONST inference does not support this literal; use AS TYPE
-crates/bn_frontend/src/parser/phase3.rs	prose	CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals
-crates/bn_frontend/src/parser/phase3.rs	prose	CONST requires an initializer
-crates/bn_frontend/src/parser/phase3.rs	prose	CONST requires an initializer
-crates/bn_frontend/src/parser/phase3.rs	prose	EXIT and CONTINUE must name FOR, WHILE, or REPEAT
-crates/bn_frontend/src/parser/phase3.rs	prose	INPUT prompt requires a target
-crates/bn_frontend/src/parser/phase3.rs	prose	INPUT requires a target or prompt and target
-crates/bn_frontend/src/parser/phase3.rs	prose	INPUT target must be assignable
-crates/bn_frontend/src/parser/phase3.rs	prose	RELEASE requires an expression
-crates/bn_frontend/src/parser/phase3.rs	prose	STOP requires an exit-code expression
-crates/bn_frontend/src/parser/phase3.rs	prose	VOID cannot be used as a vector element type
-crates/bn_frontend/src/parser/phase3.rs	prose	VOID cannot be used as a vector element type
-crates/bn_frontend/src/parser/phase3.rs	prose	a binding declaration requires AS TYPE
-crates/bn_frontend/src/parser/phase3.rs	prose	an assignment target must be an identifier, member, or index
-crates/bn_frontend/src/parser/phase3.rs	prose	assignment requires a target and expression
-crates/bn_frontend/src/parser/phase3.rs	prose	expected ']' in vector type
-crates/bn_frontend/src/parser/phase3.rs	prose	expected a call statement
-crates/bn_frontend/src/parser/phase3.rs	prose	expected expression
-crates/bn_frontend/src/parser/phase3.rs	prose	expected statement
-crates/bn_frontend/src/parser/phase3.rs	prose	expected statement
-crates/bn_frontend/src/parser/phase3.rs	prose	inferred CONST requires one name and one literal
-crates/bn_frontend/src/parser/phase3.rs	prose	initializer count must match binding count
-crates/bn_frontend/src/parser/phase3.rs	prose	vector dimensions in signatures and fields require an integer literal
-crates/bn_frontend/src/parser/phase4.rs	prose	OVERRIDE immediately before FUNCTION (PUBLIC OVERRIDE FUNCTION Name)
-crates/bn_frontend/src/parser/phase4.rs	prose	expected FUNCTION
-crates/bn_frontend/src/parser/phase4.rs	prose	expected a compound form after END
-crates/bn_frontend/src/parser/phase4.rs	prose	expected end of line
-crates/bn_frontend/src/parser/phase4.rs	prose	expected expression
-crates/bn_frontend/src/parser/phase4.rs	prose	expected function name
-crates/bn_frontend/src/parser/phase4.rs	prose	expected function name
-crates/bn_frontend/src/parser/phase4.rs	prose	expected identifier
-crates/bn_frontend/src/parser/phase4.rs	prose	expected punctuation
-crates/bn_frontend/src/parser/phase4.rs	prose	parser error
-crates/bn_frontend/src/parser/phase4.rs	prose	the current declaration or statement
+crates/bn_frontend/src/parser/signatures.rs	prose	OVERRIDE immediately before FUNCTION (PUBLIC OVERRIDE FUNCTION Name)
+crates/bn_frontend/src/parser/signatures.rs	prose	expected ')' in function declaration
+crates/bn_frontend/src/parser/signatures.rs	prose	expected ')' in function declaration
+crates/bn_frontend/src/parser/signatures.rs	prose	expected AS in parameter
+crates/bn_frontend/src/parser/signatures.rs	prose	expected AS in parameter
+crates/bn_frontend/src/parser/signatures.rs	prose	expected AS return type in function declaration
+crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
+crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
+crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
+crates/bn_frontend/src/parser/signatures.rs	prose	expected function name
+crates/bn_frontend/src/parser/signatures.rs	prose	expected function name
+crates/bn_frontend/src/parser/signatures.rs	prose	expected parameter name
+crates/bn_frontend/src/parser/signatures.rs	prose	expected parameter name
+crates/bn_frontend/src/parser/signatures.rs	prose	trailing comma in FUNCTION parameters
+crates/bn_frontend/src/parser/statements.rs	prose	CONST accepts one binding name
+crates/bn_frontend/src/parser/statements.rs	prose	CONST requires an initializer
+crates/bn_frontend/src/parser/statements.rs	prose	CONST requires an initializer
+crates/bn_frontend/src/parser/statements.rs	prose	EXIT and CONTINUE must name FOR, WHILE, or REPEAT
+crates/bn_frontend/src/parser/statements.rs	prose	INPUT prompt requires a target
+crates/bn_frontend/src/parser/statements.rs	prose	INPUT requires a target or prompt and target
+crates/bn_frontend/src/parser/statements.rs	prose	INPUT target must be assignable
+crates/bn_frontend/src/parser/statements.rs	prose	RELEASE requires an expression
+crates/bn_frontend/src/parser/statements.rs	prose	STOP requires an exit-code expression
+crates/bn_frontend/src/parser/statements.rs	prose	VOID cannot be used as a vector element type
+crates/bn_frontend/src/parser/statements.rs	prose	VOID cannot be used as a vector element type
+crates/bn_frontend/src/parser/statements.rs	prose	a binding declaration requires AS TYPE
+crates/bn_frontend/src/parser/statements.rs	prose	an assignment target must be an identifier, member, or index
+crates/bn_frontend/src/parser/statements.rs	prose	assignment requires a target and expression
+crates/bn_frontend/src/parser/statements.rs	prose	expected a call statement
+crates/bn_frontend/src/parser/statements.rs	prose	expected expression
+crates/bn_frontend/src/parser/statements.rs	prose	expected statement
+crates/bn_frontend/src/parser/statements.rs	prose	expected statement
+crates/bn_frontend/src/parser/statements.rs	prose	inferred CONST requires one name and one literal
+crates/bn_frontend/src/parser/statements.rs	prose	initializer count must match binding count
+crates/bn_frontend/src/parser/type_references.rs	prose	CONST inference does not support this literal; use AS TYPE
+crates/bn_frontend/src/parser/type_references.rs	prose	CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals
+crates/bn_frontend/src/parser/type_references.rs	prose	expected ']' in vector type
+crates/bn_frontend/src/parser/type_references.rs	prose	vector dimensions in signatures and fields require an integer literal
 crates/bn_frontend/src/semantic.rs	identifier	HOST
 crates/bn_frontend/src/semantic.rs	prose	an imported module must not declare Start
 crates/bn_frontend/src/semantic.rs	prose	only the executable module may import HOST.Main
@@ -1134,6 +1132,8 @@ crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.UDPSocket
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.UDPSocket
+crates/bn_interp/src/diagnostics.rs	prose	converting a value to INTEGER
+crates/bn_interp/src/diagnostics.rs	prose	{} needs its typed constructor ({} arguments)
 crates/bn_interp/src/executor.rs	prose	AND, OR or XOR
 crates/bn_interp/src/executor.rs	prose	BOOLEAN operation
 crates/bn_interp/src/executor.rs	prose	IR coercion
@@ -1168,9 +1168,9 @@ crates/bn_interp/src/executor/debug_view.rs	prose	id {}, strong {}, generation {
 crates/bn_interp/src/executor/debug_view.rs	prose	→ dead (NULL)
 crates/bn_interp/src/executor/helpers.rs	identifier	HOST.Console
 crates/bn_interp/src/executor/helpers.rs	prose	console operation
+crates/bn_interp/src/executor/helpers.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor/helpers.rs	prose	non-console value
 crates/bn_interp/src/executor/ownership.rs	prose	field path slot is absent
-crates/bn_interp/src/executor/helpers.rs	prose	converting {value} to {}
 crates/bn_interp/src/executor/part1.rs	prose	Phi cannot execute in the function entry block
 crates/bn_interp/src/executor/part1.rs	prose	Phi has no incoming value for the predecessor block
 crates/bn_interp/src/executor/part1.rs	prose	STATIC initialization of {class} reentered
@@ -1268,8 +1268,6 @@ crates/bn_interp/src/executor/part7.rs	prose	available processor count exceeds I
 crates/bn_interp/src/executor/part7.rs	prose	available processor count is unavailable: {error}
 crates/bn_interp/src/executor/part7.rs	prose	host function '{name}' is not available
 crates/bn_interp/src/helpers.rs	prose	basic block does not exist
-crates/bn_interp/src/diagnostics.rs	prose	converting a value to INTEGER
-crates/bn_interp/src/diagnostics.rs	prose	{} needs its typed constructor ({} arguments)
 crates/bn_interp/src/helpers.rs	prose	invalid integer constant
 crates/bn_interp/src/helpers.rs	prose	value %{} is undefined
 crates/bn_interp/src/lib.rs	identifier	BN_ARC_TRACE
@@ -1317,7 +1315,6 @@ crates/bn_interpret_driver/src/eval.rs	prose	--mode expects snippet or program
 crates/bn_interpret_driver/src/eval.rs	prose	END FUNCTION\\n
 crates/bn_interpret_driver/src/eval.rs	prose	FUNCTION Start() AS VOID\\n
 crates/bn_interpret_driver/src/eval.rs	prose	FUNCTION Start() AS VOID\\n
-crates/bn_interpret_driver/src/eval.rs	prose	Invalid eval configuration
 crates/bn_interpret_driver/src/eval.rs	prose	Invalid eval options
 crates/bn_interpret_driver/src/eval.rs	prose	Invalid eval options
 crates/bn_interpret_driver/src/eval.rs	prose	bni eval requires exactly one source form: SOURCE or --stdin
@@ -1352,6 +1349,7 @@ crates/bn_interpret_driver/src/options.rs	prose	--ffi-path expects a directory
 crates/bn_interpret_driver/src/run.rs	identifier	CONFIG_INVALID
 crates/bn_interpret_driver/src/run.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_interpret_driver/src/run.rs	identifier	EXECUTION_POLICY_DENIED
+crates/bn_interpret_driver/src/run.rs	prose	Invalid eval configuration
 crates/bn_interpret_driver/src/run.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_interpret_driver/src/run.rs	prose	executing IR entry point Start
 crates/bn_interpret_driver/src/run.rs	prose	lowering typed BN IR
@@ -1473,26 +1471,18 @@ crates/bn_llvm/src/display_type.rs	identifier	HOST.Clock
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Console
 crates/bn_llvm/src/display_type.rs	identifier	HOST.FileSystem
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Net
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Address
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Addresses
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Endpoint
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.PingReply
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPListener
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPStream
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPPacket
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Random
+crates/bn_llvm/src/display_type.rs	prose	FUNCTION({}) AS {}
+crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}
+crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[]
+crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[{length}]
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_OP
 crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_TYPE
-crates/bn_llvm/src/display_type.rs	prose	FUNCTION({}) AS {}
 crates/bn_llvm/src/lib.rs	prose	LLVM entry point requires FUNCTION Start(), found {} parameter(s)
 crates/bn_llvm/src/lib.rs	prose	LLVM target requires an executable Start function
-crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}
-crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[]
-crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[{length}]
 crates/bn_llvm/src/lib.rs	prose	Start return type '{}' is unsupported; LLVM entry point supports VOID, VOID OR Error, or INTEGER
 crates/bn_llvm/src/lib.rs	prose	named type
 crates/bn_llvm/src/lib.rs	prose	unsupported type
@@ -1531,7 +1521,6 @@ crates/bn_llvm/src/llvm/emission1.rs	prose	validated scalar default type
 crates/bn_llvm/src/llvm/emission1.rs	prose	validated unary operator
 crates/bn_llvm/src/llvm/emission2.rs	prose	validated float comparison
 crates/bn_llvm/src/llvm/emission2.rs	prose	validated integer comparison
-crates/bn_llvm/src/llvm/print_emission.rs	prose	validated printable LLVM type
 crates/bn_llvm/src/llvm/emission3.rs	prose	validated scalar constant type
 crates/bn_llvm/src/llvm/emission_tail.rs	prose	all instructions must be validated before emission: {}
 crates/bn_llvm/src/llvm/euclidean.rs	prose	validated euclidean operator
@@ -1548,7 +1537,6 @@ crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	prose	BYTE buffer
 crates/bn_llvm/src/llvm/functions.rs	prose	TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported
 crates/bn_llvm/src/llvm/general_alternative.rs	prose	a general alternative contains only `Class OR NULL` or `T OR Error`
-crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_OP
 crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_TYPE
@@ -1598,6 +1586,7 @@ crates/bn_llvm/src/llvm/power_shift.rs	prose	shift count must be in 0..{width}
 crates/bn_llvm/src/llvm/power_shift.rs	prose	validated float power type
 crates/bn_llvm/src/llvm/preamble.rs	prose	validated ASYNC return type
 crates/bn_llvm/src/llvm/preamble.rs	prose	validated dispatch parameter type
+crates/bn_llvm/src/llvm/print_emission.rs	prose	validated printable LLVM type
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Clock.Now
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Clock.Now
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Clock.Timer
@@ -1782,6 +1771,15 @@ crates/bn_llvm/src/llvm/traps.rs	prose	converting {} to UINT16
 crates/bn_llvm/src/llvm/traps.rs	prose	converting {} to UINT32
 crates/bn_llvm/src/llvm/traps.rs	prose	converting {} to UINT64
 crates/bn_llvm/src/llvm/traps.rs	prose	error: runtime failure
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Address
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Addresses
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.Endpoint
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.PingReply
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPListener
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPStream
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPPacket
+crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/llvm/vectors.rs	prose	binding was released
 crates/bn_llvm/src/llvm/vectors.rs	prose	validated scalar vector field element
 crates/bn_llvm/src/llvm/vectors.rs	prose	validated vector type
@@ -1826,6 +1824,7 @@ crates/bn_rt/src/console.rs	prose	terminal dimensions are unavailable
 crates/bn_rt/src/console.rs	prose	the console window
 crates/bn_rt/src/console.rs	prose	window size requires a TTY
 crates/bn_rt/src/console.rs	prose	window size requires a TTY
+crates/bn_rt/src/console.rs	prose	write to stdout returned 0
 crates/bn_rt/src/console.rs	prose	{columns} columns by {rows} rows
 crates/bn_rt/src/env.rs	identifier	HOST.Env.Get
 crates/bn_rt/src/env.rs	identifier	HOST.Env.Has
@@ -1872,7 +1871,6 @@ crates/bn_rt/src/lib.rs	identifier	HOST.Random
 crates/bn_rt/src/lib.rs	identifier	HOST.Random
 crates/bn_rt/src/lib.rs	identifier	TYPE_MISMATCH
 crates/bn_rt/src/lib.rs	prose	text that is not UTF-8
-crates/bn_rt/src/console.rs	prose	write to stdout returned 0
 crates/bn_rt/src/lib.rs	prose	{capability} is denied by execution policy
 crates/bn_rt/src/library_stop_abi.rs	identifier	LIBRARY_CONTRACT_BROKEN
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Address.Parse
@@ -1920,6 +1918,13 @@ crates/bn_rt/src/net_abi/udp.rs	prose	read the datagram's source
 crates/bn_rt/src/net_abi/udp.rs	prose	receive a datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	send a datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	send a datagram
+crates/bn_rt/src/policy.rs	identifier	BN_ENV_POLICY
+crates/bn_rt/src/policy.rs	identifier	BN_EXEC_CAPTURE_LIMIT
+crates/bn_rt/src/policy.rs	identifier	BN_EXEC_POLICY
+crates/bn_rt/src/policy.rs	identifier	BN_EXEC_TIMEOUT_MS
+crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
+crates/bn_rt/src/policy.rs	identifier	BN_HOST_CONFIG
+crates/bn_rt/src/policy.rs	identifier	BN_NET_POLICY
 crates/bn_rt/src/secure_fs.rs	prose	filesystem deletion target is not a regular file
 crates/bn_rt/src/secure_fs.rs	prose	filesystem path contains NUL
 crates/bn_rt/src/secure_fs.rs	prose	filesystem path contains invalid traversal
@@ -1941,37 +1946,26 @@ crates/bn_runtime/src/heap.rs	prose	{} needs an explicit argument mapping ({} ar
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Total (ms)
 crates/bn_types/src/error_codes.rs	identifier	ADDRESS_IN_USE
+crates/bn_types/src/error_codes.rs	identifier	ALREADY_EXISTS
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_FAILED
 crates/bn_types/src/error_codes.rs	identifier	CAPTURE_LIMIT
 crates/bn_types/src/error_codes.rs	identifier	CONNECTION_CLOSED
 crates/bn_types/src/error_codes.rs	identifier	CONNECTION_REFUSED
+crates/bn_types/src/error_codes.rs	identifier	DIRECTORY_NOT_EMPTY
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
 crates/bn_types/src/error_codes.rs	identifier	INVALID_ARGUMENT
-crates/bn_types/src/error_codes.rs	identifier	INVALID_NAME
 crates/bn_types/src/error_codes.rs	identifier	INVALID_KEY
+crates/bn_types/src/error_codes.rs	identifier	INVALID_NAME
+crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
+crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
+crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	IO_ERROR
-crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
-crates/bn_types/src/lib.rs	identifier	HOST.Config
-crates/bn_types/src/lib.rs	identifier	HOST.Config.Get
-crates/bn_types/src/lib.rs	identifier	HOST.Config.Set
-crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
-crates/bn_rt/src/policy.rs	identifier	BN_ENV_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_CAPTURE_LIMIT
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_EXEC_TIMEOUT_MS
-crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_HOST_CONFIG
-crates/bn_rt/src/policy.rs	identifier	BN_NET_POLICY
-crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
-crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
-crates/bn_types/src/error_codes.rs	identifier	INVALID_UTF8
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IO_FAILED
 crates/bn_types/src/error_codes.rs	identifier	IS_DIRECTORY
-crates/bn_types/src/error_codes.rs	identifier	ALREADY_EXISTS
-crates/bn_types/src/error_codes.rs	identifier	DIRECTORY_NOT_EMPTY
 crates/bn_types/src/error_codes.rs	identifier	IS_NOT_DIRECTORY
+crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	NOT_SET
@@ -1982,8 +1976,12 @@ crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
 crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
 crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
 crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
+crates/bn_types/src/error_codes.rs	identifier	POLICY_DENIED
 crates/bn_types/src/error_codes.rs	identifier	PROGRAM_NOT_FOUND
 crates/bn_types/src/error_codes.rs	identifier	SPAWN_FAILED
 crates/bn_types/src/error_codes.rs	identifier	TERMINATION_FAILED
 crates/bn_types/src/error_codes.rs	identifier	WAIT_FAILED
 crates/bn_types/src/error_codes.rs	identifier	WRONG_FAMILY
+crates/bn_types/src/lib.rs	identifier	HOST.Config
+crates/bn_types/src/lib.rs	identifier	HOST.Config.Get
+crates/bn_types/src/lib.rs	identifier	HOST.Config.Set
