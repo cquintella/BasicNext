@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::host_registry::host_config_registry_set_checks_the_resolved_symlink_target",
+    "bn::test/programs::host_registry::host_config_registry_set_requires_explicit_selection_and_write_permission",
+    "bn::test/programs::host_registry::host_config_registry_set_keeps_concurrent_updates_and_host_settings",
     "bn::test/programs::compiler_parity::host_config_registry_get_reads_strings_and_reports_errors_on_both_backends",
     "bn_rt::lib/bn_rt::policy::tests::registry_read_observes_committed_changes_and_io_failures",
     "bn_rt::lib/bn_rt::policy::tests::host_config_network_allow_preserves_a_host_ceiling",

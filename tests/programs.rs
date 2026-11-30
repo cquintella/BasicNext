@@ -50,6 +50,8 @@ mod float32_literals;
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
 mod host_handle_release;
+#[path = "programs/host_registry.rs"]
+mod host_registry;
 #[path = "programs/library_path.rs"]
 mod library_path;
 #[path = "programs/loop_scope.rs"]

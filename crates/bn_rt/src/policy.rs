@@ -329,6 +329,7 @@ pub struct Policy {
     fs: FsPolicy,
     startup_filesystem_denied: bool,
     config_path: Option<PathBuf>,
+    registry_write_enabled: bool,
 }
 
 impl Policy {
@@ -343,6 +344,7 @@ impl Policy {
             fs: FsPolicy::unrestricted(),
             startup_filesystem_denied: false,
             config_path: None,
+            registry_write_enabled: false,
         }
     }
 
@@ -421,9 +423,11 @@ impl Policy {
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        let (config, path) = startup::load_startup()?;
+        let (config, path, explicit) = startup::load_startup()?;
         self.apply_config(&config);
         self.config_path = path;
+        self.registry_write_enabled =
+            explicit && config.registry_write == startup::RegistryWrite::Enabled;
         Ok(())
     }
 
@@ -431,8 +435,24 @@ impl Policy {
     ///
     /// # Errors
     /// Returns an error for an empty key, a missing key or an unreadable registry.
-    pub fn registry_get(&self, key: &str) -> Result<String, RegistryReadError> {
+    pub fn registry_get(&self, key: &str) -> Result<String, RegistryError> {
         startup::get(self.config_path.as_deref(), key)
+    }
+
+    /// Commit a string to the explicitly selected HOST registry.
+    ///
+    /// # Errors
+    /// Returns an error for an empty key, refused write or failed update.
+    pub fn registry_set(&self, key: &str, value: &str) -> Result<(), RegistryError> {
+        if key.is_empty() {
+            return Err(RegistryError::InvalidKey);
+        }
+        let path = self
+            .config_path
+            .as_deref()
+            .filter(|_| self.registry_write_enabled && self.allows(POLICY_FILESYSTEM))
+            .ok_or(RegistryError::PolicyDenied)?;
+        startup::set(&self.fs, path, key, value)
     }
 
     fn apply_config(&mut self, config: &startup::HostConfig) {
@@ -636,15 +656,16 @@ mod tests;
 
 pub use startup::ConfigError;
 
-/// Errors returned by a registry read.
+/// Errors returned by a registry operation.
 #[derive(Clone, Copy, Debug)]
-pub enum RegistryReadError {
+pub enum RegistryError {
     InvalidKey,
     NotFound,
     Io,
+    PolicyDenied,
 }
 
-impl RegistryReadError {
+impl RegistryError {
     #[must_use]
     pub const fn code(self) -> i32 {
         use bn_types::error_codes::config;
@@ -652,6 +673,7 @@ impl RegistryReadError {
             Self::InvalidKey => config::INVALID_KEY,
             Self::NotFound => config::NOT_FOUND,
             Self::Io => config::IO_ERROR,
+            Self::PolicyDenied => config::POLICY_DENIED,
         }
     }
 
@@ -661,6 +683,7 @@ impl RegistryReadError {
             Self::InvalidKey => "registry.invalid_key",
             Self::NotFound => "registry.not_found",
             Self::Io => "registry.io_error",
+            Self::PolicyDenied => "registry.policy_denied",
         };
         bn_catalog::text("config", key)
     }
@@ -670,13 +693,13 @@ impl RegistryReadError {
 pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_char>) -> i32 {
     const OPERATION: &str = bn_types::HOST_CONFIG_GET;
     let Some(out) = out else {
-        return RegistryReadError::Io.code();
+        return RegistryError::Io.code();
     };
     *out = std::ptr::null_mut();
     let path = current().config_path.clone();
     let result = crate::string::slice_from_raw(key)
         .and_then(|bytes| str::from_utf8(bytes).ok())
-        .ok_or(RegistryReadError::InvalidKey)
+        .ok_or(RegistryError::InvalidKey)
         .and_then(|key| startup::get(path.as_deref(), key));
     let error = match result {
         Ok(value) => {
@@ -684,7 +707,7 @@ pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_c
             if !out.is_null() {
                 return 0;
             }
-            RegistryReadError::Io
+            RegistryError::Io
         }
         Err(error) => error,
     };
@@ -692,255 +715,26 @@ pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_c
     error.code()
 }
 
-mod startup {
-    //! Startup configuration discovery shared by the interpreter and native runtime.
-
-    use std::{
-        env, fs,
-        io::{self, Read},
-        path::{Path, PathBuf},
-    };
-
-    use super::{FsPolicy, RegistryReadError};
-    use toml_edit::TableLike;
-
-    const CONFIG_SELECTOR: &str = "BN_HOST_CONFIG";
-    const DEFAULT_CONFIG_PATH: &str = "bnconfig.toml";
-    const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
-
-    const FILESYSTEM_MODE: &str = "host.filesystem.mode";
-    const EXEC_MODE: &str = "host.exec.mode";
-    const EXEC_CAPTURE: &str = "host.exec.capture_limit_bytes";
-    const EXEC_TIMEOUT: &str = "host.exec.timeout_ms";
-    const ENV_MODE: &str = "host.env.mode";
-    const NET_MODE: &str = "host.net.mode";
-
-    const LEGACY_POLICIES: [(&str, &str); 6] = [
-        ("BN_FS_POLICY", FILESYSTEM_MODE),
-        ("BN_EXEC_POLICY", EXEC_MODE),
-        ("BN_EXEC_CAPTURE_LIMIT", EXEC_CAPTURE),
-        ("BN_EXEC_TIMEOUT_MS", EXEC_TIMEOUT),
-        ("BN_ENV_POLICY", ENV_MODE),
-        ("BN_NET_POLICY", NET_MODE),
-    ];
-
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub(super) enum FilesystemMode {
-        #[default]
-        Allow,
-        ReadOnly,
-        Deny,
-    }
-
-    #[derive(Default)]
-    pub(super) struct HostConfig {
-        pub(super) filesystem: FilesystemMode,
-        pub(super) exec_denied: bool,
-        pub(super) env_denied: bool,
-        pub(super) net_denied: bool,
-        pub(super) exec_capture_bytes: Option<u64>,
-        pub(super) exec_timeout_ms: Option<u64>,
-    }
-
-    /// A selected HOST configuration that could not be loaded.
-    #[derive(Debug)]
-    pub struct ConfigError {
-        path: PathBuf,
-        kind: ConfigErrorKind,
-    }
-
-    #[derive(Clone, Copy, Debug)]
-    pub(super) enum ConfigErrorKind {
-        Read,
-        Size,
-        Syntax,
-        Field(&'static str),
-        Legacy(&'static str, &'static str),
-    }
-
-    impl std::fmt::Display for ConfigError {
-        #[expect(
-            clippy::unnecessary_debug_formatting,
-            reason = "escape control characters in an operator-supplied path"
-        )]
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            let reason = match self.kind {
-                ConfigErrorKind::Read => bn_catalog::text("config", "host_config.read").to_owned(),
-                ConfigErrorKind::Size => bn_catalog::text("config", "host_config.size").to_owned(),
-                ConfigErrorKind::Syntax => {
-                    bn_catalog::text("config", "host_config.syntax").to_owned()
-                }
-                ConfigErrorKind::Field(key) => {
-                    bn_catalog::fill("config", "host_config.field", &[("key", &key)])
-                }
-                ConfigErrorKind::Legacy(input, replacement) => {
-                    let message = bn_catalog::fill(
-                        "config",
-                        "host_config.legacy",
-                        &[("input", &input), ("replacement", &replacement)],
-                    );
-                    return formatter.write_str(&message);
-                }
-            };
-            let path = format!("{:?}", self.path);
-            let message = bn_catalog::fill(
-                "config",
-                "host_config.invalid",
-                &[("path", &path), ("reason", &reason)],
-            );
-            formatter.write_str(&message)
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_config_set(key: *const c_char, value: *const c_char) -> i32 {
+    let policy = current().clone();
+    let result = (|| {
+        let key = crate::string::slice_from_raw(key)
+            .and_then(|bytes| str::from_utf8(bytes).ok())
+            .ok_or(RegistryError::InvalidKey)?;
+        let value = crate::string::slice_from_raw(value)
+            .and_then(|bytes| str::from_utf8(bytes).ok())
+            .ok_or(RegistryError::Io)?;
+        policy.registry_set(key, value)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            crate::set_error_report(error.code(), bn_types::HOST_CONFIG_SET, error.message(), "");
+            error.code()
         }
-    }
-
-    impl std::error::Error for ConfigError {}
-
-    /// Loads and validates the startup configuration selected by the process environment.
-    ///
-    /// # Errors
-    ///
-    /// Returns a configuration error if the selected input cannot be read as
-    /// bounded, regular UTF-8 TOML.
-    pub(super) fn load_startup() -> Result<(HostConfig, Option<PathBuf>), ConfigError> {
-        let explicit = env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
-        let path = explicit
-            .as_deref()
-            .map_or_else(|| Path::new(DEFAULT_CONFIG_PATH), Path::new);
-        let invalid = |kind| ConfigError {
-            path: path.to_owned(),
-            kind,
-        };
-        for (input, replacement) in LEGACY_POLICIES {
-            if env::var_os(input).is_some_and(|value| !value.is_empty()) {
-                return Err(invalid(ConfigErrorKind::Legacy(input, replacement)));
-            }
-        }
-        // The config belongs to the host. User code cannot read it through this
-        // path, and its HOST.FileSystem policy takes effect after startup.
-        let file = match FsPolicy::unrestricted().open_regular(path) {
-            Ok(file) => file,
-            Err(error)
-                if explicit.is_none()
-                    && error.kind() == io::ErrorKind::NotFound
-                    && fs::symlink_metadata(path).is_err_and(|metadata_error| {
-                        metadata_error.kind() == io::ErrorKind::NotFound
-                    }) =>
-            {
-                return Ok((HostConfig::default(), None));
-            }
-            Err(_) => return Err(invalid(ConfigErrorKind::Read)),
-        };
-        let document = read_document(file).map_err(invalid)?;
-        let config = parse_settings(document.as_table()).map_err(invalid)?;
-        let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
-        Ok((config, Some(path)))
-    }
-
-    fn read_document(file: fs::File) -> Result<toml_edit::Document<String>, ConfigErrorKind> {
-        let mut bytes = Vec::new();
-        file.take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| ConfigErrorKind::Read)?;
-        if u64::try_from(bytes.len()).is_ok_and(|length| length > MAX_CONFIG_BYTES) {
-            return Err(ConfigErrorKind::Size);
-        }
-        let text = String::from_utf8(bytes).map_err(|_| ConfigErrorKind::Syntax)?;
-        toml_edit::Document::parse(text).map_err(|_| ConfigErrorKind::Syntax)
-    }
-
-    pub(super) fn get(path: Option<&Path>, key: &str) -> Result<String, RegistryReadError> {
-        if key.is_empty() {
-            return Err(RegistryReadError::InvalidKey);
-        }
-        let path = path.ok_or(RegistryReadError::NotFound)?;
-        let file = FsPolicy::unrestricted()
-            .open_regular(path)
-            .map_err(|_| RegistryReadError::Io)?;
-        let document = read_document(file).map_err(|_| RegistryReadError::Io)?;
-        let entries = registry(document.as_table()).map_err(|_| RegistryReadError::Io)?;
-        entries
-            .and_then(|entries| entries.get(key))
-            .and_then(toml_edit::Item::as_str)
-            .map(str::to_owned)
-            .ok_or(RegistryReadError::NotFound)
-    }
-
-    pub(super) fn parse_settings(root: &dyn TableLike) -> Result<HostConfig, ConfigErrorKind> {
-        registry(root)?;
-        let Some(host) = table(root, "host", "host")? else {
-            return Ok(HostConfig::default());
-        };
-        let filesystem = table(host, "filesystem", "host.filesystem")?;
-        let filesystem = match mode(filesystem, FILESYSTEM_MODE)? {
-            None | Some("allow") => FilesystemMode::Allow,
-            Some("read-only") => FilesystemMode::ReadOnly,
-            Some("deny") => FilesystemMode::Deny,
-            Some(_) => return Err(ConfigErrorKind::Field(FILESYSTEM_MODE)),
-        };
-        let exec = table(host, "exec", "host.exec")?;
-        Ok(HostConfig {
-            filesystem,
-            exec_denied: denied(exec, EXEC_MODE)?,
-            env_denied: denied(table(host, "env", "host.env")?, ENV_MODE)?,
-            net_denied: denied(table(host, "net", "host.net")?, NET_MODE)?,
-            exec_capture_bytes: nonnegative(exec, "capture_limit_bytes", EXEC_CAPTURE)?,
-            exec_timeout_ms: nonnegative(exec, "timeout_ms", EXEC_TIMEOUT)?,
-        })
-    }
-
-    fn registry(root: &dyn TableLike) -> Result<Option<&dyn TableLike>, ConfigErrorKind> {
-        const REGISTRY: &str = "registry";
-        let entries = table(root, REGISTRY, REGISTRY)?;
-        if entries.is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|(key, value)| key.is_empty() || value.as_str().is_none())
-        }) {
-            return Err(ConfigErrorKind::Field(REGISTRY));
-        }
-        Ok(entries)
-    }
-
-    fn table<'a>(
-        parent: &'a dyn TableLike,
-        name: &str,
-        key: &'static str,
-    ) -> Result<Option<&'a dyn TableLike>, ConfigErrorKind> {
-        parent
-            .get(name)
-            .map(|item| item.as_table_like().ok_or(ConfigErrorKind::Field(key)))
-            .transpose()
-    }
-
-    fn mode<'a>(
-        table: Option<&'a dyn TableLike>,
-        key: &'static str,
-    ) -> Result<Option<&'a str>, ConfigErrorKind> {
-        table
-            .and_then(|table| table.get("mode"))
-            .map(|item| item.as_str().ok_or(ConfigErrorKind::Field(key)))
-            .transpose()
-    }
-
-    fn denied(table: Option<&dyn TableLike>, key: &'static str) -> Result<bool, ConfigErrorKind> {
-        match mode(table, key)? {
-            None | Some("allow") => Ok(false),
-            Some("deny") => Ok(true),
-            Some(_) => Err(ConfigErrorKind::Field(key)),
-        }
-    }
-
-    fn nonnegative(
-        table: Option<&dyn TableLike>,
-        name: &str,
-        key: &'static str,
-    ) -> Result<Option<u64>, ConfigErrorKind> {
-        table
-            .and_then(|table| table.get(name))
-            .map(|item| {
-                item.as_integer()
-                    .and_then(|value| u64::try_from(value).ok())
-                    .ok_or(ConfigErrorKind::Field(key))
-            })
-            .transpose()
     }
 }
+
+#[path = "startup_config.rs"]
+mod startup;

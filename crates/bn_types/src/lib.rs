@@ -12,6 +12,7 @@ pub mod error_codes;
 
 pub const HOST_CONFIG: &str = "HOST.Config";
 pub const HOST_CONFIG_GET: &str = "HOST.Config.Get";
+pub const HOST_CONFIG_SET: &str = "HOST.Config.Set";
 pub mod literals;
 pub mod numeric_abi;
 pub mod pointers;

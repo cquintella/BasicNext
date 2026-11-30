@@ -17,7 +17,7 @@ use crate::ir::{
 };
 use crate::layout::{handle_result_ty, vector_ty};
 use runtime_abi::{
-    CLOCK_NOW, CLOCK_TIMER, CONFIG_GET, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_NUM_COLS,
+    CLOCK_NOW, CLOCK_TIMER, CONFIG_GET, CONFIG_SET, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_NUM_COLS,
     CONSOLE_NUM_ROWS, CONSOLE_PRINT_AT, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE,
     EXEC_RESULT_STDERR, EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
 };
@@ -79,6 +79,21 @@ pub(crate) fn lower_process_call(
                 None,
                 &LlvmOperand::null(),
                 &LlvmOperand::reg(format!("envhasext{dest}")),
+            );
+        }
+        bn_types::HOST_CONFIG_SET => {
+            let status = format!("configrc{dest}");
+            text.assign(
+                &status,
+                CONFIG_SET.call([value_reg(arguments[0]), value_reg(arguments[1])]),
+            );
+            emit_status_result(
+                text,
+                destination,
+                &reg(status),
+                None,
+                &LlvmOperand::null(),
+                &LlvmOperand::int(0),
             );
         }
         "HOST.NumProcs" => {

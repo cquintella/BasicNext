@@ -149,10 +149,7 @@ fn registry_read_observes_committed_changes_and_io_failures() {
         "second"
     );
     std::fs::remove_file(path).expect("remove registry");
-    assert!(matches!(
-        policy.registry_get("key"),
-        Err(RegistryReadError::Io)
-    ));
+    assert!(matches!(policy.registry_get("key"), Err(RegistryError::Io)));
     std::fs::remove_dir(directory).expect("remove registry directory");
 }
 

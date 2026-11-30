@@ -30,6 +30,7 @@ pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
                 | "HOST.Console.NumRows"
                 | "HOST.Env.Get"
                 | bn_types::HOST_CONFIG_GET
+                | bn_types::HOST_CONFIG_SET
                 | "HOST.Env.Has"
                 | "HOST.Exec.Run"
                 | "HOST.Exec.Result.ReturnCode"
@@ -91,6 +92,10 @@ pub(crate) fn bn_rt_call_supported(
         | "HOST.Console.NumRows" => arguments.is_empty(),
         bn_types::HOST_CONFIG_GET | "HOST.Env.Get" | "HOST.Env.Has" => {
             arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String)
+        }
+        bn_types::HOST_CONFIG_SET => {
+            arguments.len() == 2
+                && arguments.iter().all(|argument| values.get(argument) == Some(&Type::String))
         }
         "HOST.Exec.Run" => {
             arguments.len() == 2

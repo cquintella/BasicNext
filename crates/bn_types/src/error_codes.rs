@@ -124,11 +124,13 @@ pub mod config {
     pub const INVALID_KEY: i32 = 1;
     pub const NOT_FOUND: i32 = 2;
     pub const IO_ERROR: i32 = 3;
+    pub const POLICY_DENIED: i32 = 4;
 
-    /// Member name and value of every read error.
-    pub const ALL: [(&str, i32); 3] = [
+    /// Member name and value of every registry error.
+    pub const ALL: [(&str, i32); 4] = [
         ("INVALID_KEY", INVALID_KEY),
         ("NOT_FOUND", NOT_FOUND),
         ("IO_ERROR", IO_ERROR),
+        ("POLICY_DENIED", POLICY_DENIED),
     ];
 }

@@ -459,6 +459,12 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
                 value: bn_ir::Constant::Type(name),
                 ..
             } if name == Capability::Clock.name() => ceiling = ceiling.with(Capability::Clock),
+            Instruction::Constant {
+                value: bn_ir::Constant::Function(name),
+                ..
+            } if name == bn_types::HOST_CONFIG_SET => {
+                ceiling = ceiling.with(Capability::FileSystem);
+            }
             _ => {}
         }
     }
