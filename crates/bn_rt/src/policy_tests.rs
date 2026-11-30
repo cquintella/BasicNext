@@ -113,6 +113,22 @@ fn startup_policy_parses_each_field_and_only_narrows() {
 }
 
 #[test]
+fn host_config_network_allow_preserves_a_host_ceiling() {
+    let ceiling = CapabilitySet::ALL.intersect_mask(!POLICY_NET);
+    let allow = parse_config("[host.net]\nmode = 'allow'").expect("network allow policy");
+
+    let mut native = Policy::unrestricted();
+    native.install_ceiling(ceiling);
+    native.apply_config(&allow);
+    assert!(!native.allows(POLICY_NET));
+
+    let mut interpreted = Policy::unrestricted();
+    interpreted.restrict(ceiling.bits());
+    interpreted.apply_config(&allow);
+    assert!(!interpreted.allows(POLICY_NET));
+}
+
+#[test]
 fn filesystem_scope_semantics() {
     assert!(FsPolicy::unrestricted().allows_capability());
     assert!(!FsPolicy::denied().allows_capability());
