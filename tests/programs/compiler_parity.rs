@@ -518,18 +518,36 @@ fn malformed_policy_stops_programs_without_host_imports() {
     )
     .expect("write program");
     let artifact = compile_native(&source, &directory);
-    let interpreted = execute(
-        bni().arg("run").arg(&source).env("BN_EXEC_POLICY", "allow"),
-        None,
-    );
-    let compiled = execute(Command::new(&artifact).env("BN_EXEC_POLICY", "allow"), None);
-    for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-        assert_eq!(output.status.code(), Some(2), "{backend}");
-        assert!(output.stdout.is_empty(), "{backend}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("CONFIG_INVALID"), "{backend}: {stderr}");
-        assert!(stderr.contains("BN_EXEC_POLICY"), "{backend}: {stderr}");
-        assert!(stderr.contains("host.exec.mode"), "{backend}: {stderr}");
+    for (variable, value, replacement) in [
+        ("BN_FS_POLICY", "deny", "host.filesystem.mode"),
+        ("BN_EXEC_POLICY", "deny", "host.exec.mode"),
+        (
+            "BN_EXEC_CAPTURE_LIMIT",
+            "1024",
+            "host.exec.capture_limit_bytes",
+        ),
+        ("BN_EXEC_TIMEOUT_MS", "200", "host.exec.timeout_ms"),
+        ("BN_ENV_POLICY", "deny", "host.env.mode"),
+        ("BN_NET_POLICY", "allow", "host.net.mode"),
+    ] {
+        let mut interpreted = bni();
+        interpreted.arg("run").arg(&source);
+        for mut command in [interpreted, Command::new(&artifact)] {
+            command.current_dir(directory.path());
+            let mut denied = execute(command.env(variable, value), None);
+            let stderr = String::from_utf8_lossy(&denied.stderr);
+            let backend = Path::new(command.get_program()).display();
+            assert_eq!(denied.status.code(), Some(2), "{backend}: {stderr}");
+            assert!(denied.stdout.is_empty(), "{backend}: Start ran");
+            assert!(stderr.contains("CONFIG_INVALID"), "{backend}: {stderr}");
+            assert!(stderr.contains(variable), "{backend}: {stderr}");
+            assert!(stderr.contains(replacement), "{backend}: {stderr}");
+            denied.accept_expected_status();
+
+            let allowed = execute(command.env(variable, ""), None);
+            assert_success(&allowed, variable);
+            assert_eq!(allowed.stdout, b"ran\n", "{variable} was empty");
+        }
     }
 }
 
