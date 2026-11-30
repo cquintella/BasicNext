@@ -72,9 +72,11 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/llvm-22.list
           sudo apt-get update
           # gdb: the ARC debugger test (`a_native_debugger_reads_the_arc_core`).
-          sudo apt-get install -y clang-22 ripgrep gdb jq
+          # llvm-22: llvm-ar for the native-archive tests (abi_c_library, library_path).
+          sudo apt-get install -y clang-22 llvm-22 ripgrep gdb jq
           mkdir -p "$RUNNER_TEMP/llvm-22"
           ln -s "$(command -v clang-22)" "$RUNNER_TEMP/llvm-22/clang"
+          ln -s "$(command -v llvm-ar-22)" "$RUNNER_TEMP/llvm-22/llvm-ar"
           echo "$RUNNER_TEMP/llvm-22" >> "$GITHUB_PATH"
 
       - name: Install LLVM 22 and ripgrep (macOS)
