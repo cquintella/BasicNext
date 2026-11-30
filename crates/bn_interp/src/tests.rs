@@ -244,18 +244,17 @@ fn primitive_type_tests_match_their_runtime_values() {
     ));
 }
 
-/// `BN_FS_POLICY=deny` keeps the provider (operations return an Error);
-/// only `without_filesystem` removes it (0.6.md).
+/// A filesystem policy denial keeps the provider registered.
+/// The explicit `without_filesystem` setting removes the provider.
 #[test]
 fn a_denying_filesystem_policy_still_provides_the_capability() {
-    let host = super::HostEnv::fixed(Vec::new(), 0, 0);
+    let mut host = super::HostEnv::fixed(Vec::new(), 0, 0);
     assert!(host.provides_filesystem());
     assert!(!host.clone().without_filesystem().provides_filesystem());
-    let denied = host
-        .narrowed_by_env(|name| (name == "BN_FS_POLICY").then(|| "deny".to_owned()))
-        .expect("valid policy input");
-    assert!(denied.provides_filesystem());
-    assert!(!denied.filesystem().allows_capability());
+
+    *host.policy.fs_mut() = bn_rt::FsPolicy::denied();
+    assert!(host.provides_filesystem());
+    assert!(!host.filesystem().allows_capability());
 }
 
 /// The ARC verifier (debug builds check every program end): a live object
