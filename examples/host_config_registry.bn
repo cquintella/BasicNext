@@ -1,0 +1,73 @@
+// HOST.Config registry tour: read every key of the [registry] table, write
+// each one, read it back, and show the error codes.
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Set rewrites the selected file, so run the tour on a copy:
+//   cp examples/host_config_registry.toml "$TMPDIR/bnconfig.toml"
+//   BN_HOST_CONFIG="$TMPDIR/bnconfig.toml" bni run examples/host_config_registry.bn
+// A second run reads the values the first one committed.
+
+IMPORT HOST.Config AS Config
+
+FUNCTION CodeName(err AS Error) AS STRING
+    IF err.Code = Config.INVALID_KEY THEN
+        RETURN "INVALID_KEY"
+    END IF
+    IF err.Code = Config.NOT_FOUND THEN
+        RETURN "NOT_FOUND"
+    END IF
+    IF err.Code = Config.POLICY_DENIED THEN
+        RETURN "POLICY_DENIED"
+    END IF
+    IF err.Code = Config.IO_ERROR THEN
+        RETURN "IO_ERROR"
+    END IF
+    RETURN "UNEXPECTED"
+END FUNCTION
+
+FUNCTION Show(key AS STRING) AS VOID
+    LET value AS STRING OR Error = Config.Get(key)
+    IF value IS Error THEN
+        PRINT "Get " + key + " -> " + CodeName(value)
+    ELSE
+        PRINT "Get " + key + " = " + value
+    END IF
+END FUNCTION
+
+FUNCTION Store(key AS STRING, value AS STRING) AS VOID
+    LET result AS VOID OR Error = Config.Set(key, value)
+    IF result IS Error THEN
+        PRINT "Set " + key + " -> " + CodeName(result)
+    ELSE
+        PRINT "Set " + key + " = " + value
+    END IF
+END FUNCTION
+
+FUNCTION ShowAll() AS VOID
+    Show("app.name")
+    Show("app.locale")
+    Show("app.theme")
+    Show("session.user")
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT "=== Committed values ==="
+    ShowAll()
+
+    PRINT "=== Updates ==="
+    Store("app.name", "Registry tour (updated)")
+    Store("app.locale", "pt-BR")
+    Store("app.theme", "dark")
+    Store("session.user", "ana")
+
+    PRINT "=== Read back ==="
+    ShowAll()
+
+    PRINT "=== Errors ==="
+    Show("")
+    Show("app.missing")
+    Store("", "value")
+END FUNCTION

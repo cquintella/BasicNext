@@ -1,0 +1,28 @@
+# HOST runtime configuration for examples/host_config_registry.bn.
+# The runtime reads this file before Start when BN_HOST_CONFIG names it.
+# The program rewrites the [registry] table, so run it on a copy.
+
+# Execution policy: read at startup only; a program cannot read these keys.
+[host.filesystem]
+mode = "allow"               # "allow", "read-only" or "deny"; Set needs writes
+
+[host.exec]
+mode = "deny"                # "allow" or "deny"
+capture_limit_bytes = 65536  # lowers the 16 MiB per-stream ceiling
+timeout_ms = 5000            # lowers the 60 s wall-clock ceiling
+
+[host.env]
+mode = "deny"                # "allow" or "deny"
+
+[host.net]
+mode = "deny"                # "allow" or "deny"
+
+[host.registry]
+write = true                 # HOST.Config.Set is refused without it
+
+# The string registry that HOST.Config.Get reads and HOST.Config.Set writes.
+# A dot in a key is literal, so dotted keys are quoted.
+[registry]
+"app.name" = "Registry tour"   # this comment survives every update
+"app.locale" = "en-US"
+"app.theme" = "light"

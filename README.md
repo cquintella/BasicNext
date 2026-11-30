@@ -161,6 +161,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/conversions.bn`](examples/conversions.bn) | Every `AS` conversion |
 | [`examples/filesystem_tour.bn`](examples/filesystem_tour.bn) | `HOST.FileSystem` |
 | [`examples/socket.bn`](examples/socket.bn) | `HOST.Net` |
+| [`examples/host_config_registry.bn`](examples/host_config_registry.bn) | `HOST.Config` registry: read, write and read back each key, with [`host_config_registry.toml`](examples/host_config_registry.toml) (run on a copy) |
 | [`examples/exec-demo.bn`](examples/exec-demo.bn) | `HOST.Exec` |
 | [`examples/bnlog_tour.bn`](examples/bnlog_tour.bn) | `BNLog` console and file transports |
 | [`examples/bnstring_tour.bn`](examples/bnstring_tour.bn) | `BNString` |
