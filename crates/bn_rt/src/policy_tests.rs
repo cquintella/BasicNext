@@ -41,37 +41,13 @@ fn exec_ceilings_only_tighten() {
     assert!(!policy.exec().allowed);
 }
 
-fn parse_config(text: &str) -> Result<startup::HostConfig, startup::ConfigErrorKind> {
-    let parsed = toml_edit::Document::parse(text).map_err(|_| startup::ConfigErrorKind::Syntax)?;
-    startup::parse_settings(parsed.as_table())
+fn parse_config(text: &str) -> Result<HostConfig, ConfigErrorKind> {
+    ConfigDocument::read(text.as_bytes())?.settings()
 }
 
 #[test]
-fn startup_policy_parses_each_field_and_only_narrows() {
-    let invalid = [
-        ("[host.filesystem]\nmode = 'bogus'", "host.filesystem.mode"),
-        ("[host.exec]\nmode = true", "host.exec.mode"),
-        (
-            "[host.exec]\ncapture_limit_bytes = -1",
-            "host.exec.capture_limit_bytes",
-        ),
-        ("[host.exec]\ntimeout_ms = '5'", "host.exec.timeout_ms"),
-        ("[host.env]\nmode = 'read-only'", "host.env.mode"),
-        ("[host.net]\nmode = 'bogus'", "host.net.mode"),
-        ("registry = true", "registry"),
-        ("[registry]\nnumber = 1", "registry"),
-        ("[registry]\n'' = 'empty key'", "registry"),
-        ("[registry.nested]\nword = 'value'", "registry"),
-    ];
-    for (text, key) in invalid {
-        assert!(matches!(
-            parse_config(text),
-            Err(startup::ConfigErrorKind::Field(field)) if field == key
-        ));
-    }
-
+fn startup_policy_only_narrows() {
     let mut policy = Policy::unrestricted();
-    parse_config("[registry]\n'project.name' = ''").expect("literal registry string key");
     policy.apply_config(&parse_config("").expect("empty configuration"));
     assert!(policy.allows(POLICY_ALL));
     assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);

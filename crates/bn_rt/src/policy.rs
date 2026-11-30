@@ -9,9 +9,12 @@
 use std::{
     ffi::{CStr, c_char},
     fs::{File, OpenOptions},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
-    sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::{
+        PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -23,6 +26,10 @@ pub(crate) use bn_capability::{
     POLICY_CLOCK, POLICY_ENV, POLICY_EXEC, POLICY_RANDOM, POLICY_VERSION,
 };
 pub use bn_capability::{POLICY_CONSOLE, POLICY_DISPATCH, POLICY_FILESYSTEM, POLICY_NET};
+use bn_core_config::{
+    ConfigDocument, ConfigErrorKind, ENV_MODE, EXEC_CAPTURE, EXEC_MODE, EXEC_TIMEOUT,
+    FILESYSTEM_MODE, FilesystemMode, HostConfig, NET_MODE, RegistryWrite,
+};
 
 #[cfg(test)]
 pub(crate) const POLICY_ALL: u64 = CapabilitySet::ALL.bits();
@@ -423,11 +430,10 @@ impl Policy {
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        let (config, path, explicit) = startup::load_startup()?;
+        let (config, path, explicit) = load_startup()?;
         self.apply_config(&config);
         self.config_path = path;
-        self.registry_write_enabled =
-            explicit && config.registry_write == startup::RegistryWrite::Enabled;
+        self.registry_write_enabled = explicit && config.registry_write == RegistryWrite::Enabled;
         Ok(())
     }
 
@@ -436,7 +442,7 @@ impl Policy {
     /// # Errors
     /// Returns an error for an empty key, a missing key or an unreadable registry.
     pub fn registry_get(&self, key: &str) -> Result<String, RegistryError> {
-        startup::get(self.config_path.as_deref(), key)
+        read_registry(self.config_path.as_deref(), key)
     }
 
     /// Commit a string to the explicitly selected HOST registry.
@@ -452,11 +458,10 @@ impl Policy {
             .as_deref()
             .filter(|_| self.registry_write_enabled && self.allows(POLICY_FILESYSTEM))
             .ok_or(RegistryError::PolicyDenied)?;
-        startup::set(&self.fs, path, key, value)
+        commit_registry(&self.fs, path, key, value)
     }
 
-    fn apply_config(&mut self, config: &startup::HostConfig) {
-        use startup::FilesystemMode;
+    fn apply_config(&mut self, config: &HostConfig) {
         match config.filesystem {
             FilesystemMode::Allow => {}
             FilesystemMode::ReadOnly => self.fs.set_read_only(),
@@ -654,7 +659,7 @@ pub(crate) fn restrict_for_tests(mask: u64) {
 #[path = "policy_tests.rs"]
 mod tests;
 
-pub use startup::ConfigError;
+pub use bn_core_config::ConfigError;
 
 /// Errors returned by a registry operation.
 #[derive(Clone, Copy, Debug)]
@@ -700,7 +705,7 @@ pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_c
     let result = crate::string::slice_from_raw(key)
         .and_then(|bytes| str::from_utf8(bytes).ok())
         .ok_or(RegistryError::InvalidKey)
-        .and_then(|key| startup::get(path.as_deref(), key));
+        .and_then(|key| read_registry(path.as_deref(), key));
     let error = match result {
         Ok(value) => {
             *out = crate::string::c_string_from_bytes(value.as_bytes());
@@ -736,5 +741,147 @@ pub extern "C" fn bn_rt_config_set(key: *const c_char, value: *const c_char) -> 
     }
 }
 
-#[path = "startup_config.rs"]
-mod startup;
+// HOST configuration adapter: the environment selects the file and names
+// the legacy inputs; the file is opened, locked and replaced under the
+// filesystem policy; the document itself is `bn_core_config`'s.
+
+const CONFIG_SELECTOR: &str = "BN_HOST_CONFIG";
+const DEFAULT_CONFIG_PATH: &str = "bnconfig.toml";
+const REGISTRY_LOCK_SUFFIX: &str = ".bn-registry.lock";
+
+/// Policy inputs replaced by the configuration file, and their settings.
+const LEGACY_POLICIES: [(&str, &str); 6] = [
+    ("BN_FS_POLICY", FILESYSTEM_MODE),
+    ("BN_EXEC_POLICY", EXEC_MODE),
+    ("BN_EXEC_CAPTURE_LIMIT", EXEC_CAPTURE),
+    ("BN_EXEC_TIMEOUT_MS", EXEC_TIMEOUT),
+    ("BN_ENV_POLICY", ENV_MODE),
+    ("BN_NET_POLICY", NET_MODE),
+];
+
+/// Loads and validates the startup configuration selected by the process
+/// environment: the settings, the absolute path when a file was read, and
+/// whether `BN_HOST_CONFIG` selected it.
+///
+/// # Errors
+///
+/// A nonempty legacy input, or a selected file that is not bounded, regular
+/// UTF-8 TOML with valid settings.
+fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool), ConfigError> {
+    let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
+    let path = explicit
+        .as_deref()
+        .map_or_else(|| Path::new(DEFAULT_CONFIG_PATH), Path::new);
+    let invalid = |kind| ConfigError::new(path.to_owned(), kind);
+    for (input, replacement) in LEGACY_POLICIES {
+        if std::env::var_os(input).is_some_and(|value| !value.is_empty()) {
+            return Err(invalid(ConfigErrorKind::Legacy(input, replacement)));
+        }
+    }
+    // The config belongs to the host. User code cannot read it through this
+    // path, and its HOST.FileSystem policy takes effect after startup.
+    let file = match FsPolicy::unrestricted().open_regular(path) {
+        Ok(file) => file,
+        Err(error)
+            if explicit.is_none()
+                && error.kind() == io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(path).is_err_and(|metadata_error| {
+                    metadata_error.kind() == io::ErrorKind::NotFound
+                }) =>
+        {
+            return Ok((HostConfig::default(), None, false));
+        }
+        Err(_) => return Err(invalid(ConfigErrorKind::Read)),
+    };
+    let config = ConfigDocument::read(file)
+        .and_then(|document| document.settings())
+        .map_err(invalid)?;
+    let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
+    Ok((config, Some(path), explicit.is_some()))
+}
+
+fn read_registry(path: Option<&Path>, key: &str) -> Result<String, RegistryError> {
+    if key.is_empty() {
+        return Err(RegistryError::InvalidKey);
+    }
+    let path = path.ok_or(RegistryError::NotFound)?;
+    let file = FsPolicy::unrestricted()
+        .open_regular(path)
+        .map_err(|_| RegistryError::Io)?;
+    ConfigDocument::read(file)
+        .and_then(|document| document.registry_value(key))
+        .map_err(|_| RegistryError::Io)?
+        .ok_or(RegistryError::NotFound)
+}
+
+/// Commits `key = value` to the resolved target of `path` under an exclusive
+/// lock, after re-reading the document and its write permission.
+fn commit_registry(
+    filesystem: &FsPolicy,
+    path: &Path,
+    key: &str,
+    value: &str,
+) -> Result<(), RegistryError> {
+    let write_error = |error: io::Error| match error.kind() {
+        io::ErrorKind::PermissionDenied => RegistryError::PolicyDenied,
+        _ => RegistryError::Io,
+    };
+    if !bn_core_config::registry_entry_fits(key, value) {
+        return Err(RegistryError::Io);
+    }
+    let resolved = std::fs::canonicalize(path).map_err(write_error)?;
+    let target = filesystem.anchor(&resolved, true).map_err(write_error)?;
+    let mut lock_name = resolved
+        .file_name()
+        .ok_or(RegistryError::Io)?
+        .to_os_string();
+    lock_name.push(REGISTRY_LOCK_SUFFIX);
+    let lock_entry = target.sibling(&lock_name).map_err(write_error)?;
+    let lock = match lock_entry.create_private_file() {
+        Ok(file) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => lock_entry.open_lock_file(),
+        Err(error) => Err(error),
+    }
+    .map_err(write_error)?;
+    // Keep this name and lock stable across replacements of the config inode.
+    lock.lock().map_err(write_error)?;
+
+    let input = target.open_read().map_err(write_error)?;
+    let metadata = input.metadata().map_err(write_error)?;
+    if !metadata.is_file() {
+        return Err(RegistryError::Io);
+    }
+    let document = ConfigDocument::read(input).map_err(|_| RegistryError::Io)?;
+    let settings = document.settings().map_err(|_| RegistryError::Io)?;
+    if settings.registry_write != RegistryWrite::Enabled {
+        return Err(RegistryError::PolicyDenied);
+    }
+    let updated = document
+        .with_registry_value(key, value)
+        .map_err(|_| RegistryError::Io)?;
+    replace_document(&target, updated.as_bytes(), metadata.permissions()).map_err(write_error)
+}
+
+fn replace_document(
+    target: &Anchor,
+    bytes: &[u8],
+    permissions: std::fs::Permissions,
+) -> io::Result<()> {
+    // Distinct temporary names for concurrent commits within this process.
+    static TRANSACTIONS: AtomicU64 = AtomicU64::new(0);
+    let transaction = TRANSACTIONS.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".bn-registry-{}-{transaction}.tmp", std::process::id());
+    let temporary = target.sibling(std::ffi::OsStr::new(&name))?;
+    let mut output = temporary.create_private_file()?;
+    let result = (|| {
+        output.write_all(bytes)?;
+        output.set_permissions(permissions)?;
+        output.sync_all()
+    })();
+    drop(output);
+    let result = result.and_then(|()| temporary.rename_to(target));
+    if result.is_err() {
+        temporary.remove_temporary_file();
+    }
+    result
+}
