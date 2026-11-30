@@ -130,6 +130,21 @@ const MODULE_PATH_KEY: &str = "module_path";
 const LEGACY_MODULE_PATH_KEY: &str = "module-path";
 
 fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(value) = collect_module_path_value(text)? else {
+        return Ok(Vec::new());
+    };
+    let value = value.trim();
+    if !(value.starts_with('[') && value.ends_with(']')) {
+        return Err(bn_catalog::fill(
+            "cli",
+            "config.module_path.array",
+            &[("key", &MODULE_PATH_KEY)],
+        ));
+    }
+    split_module_path_array(&value[1..value.len() - 1], config_path)
+}
+
+fn collect_module_path_value(text: &str) -> Result<Option<String>, String> {
     let mut value = None;
     let mut seen = false;
     let mut section = String::new();
@@ -177,55 +192,52 @@ fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, St
             collecting = true;
             value = Some(rhs.trim().to_string());
         } else if collecting {
-            value.as_mut().expect("value initialized").push('\n');
-            value.as_mut().expect("value initialized").push_str(&line);
+            let buffer = value.as_mut().expect("value initialized");
+            buffer.push('\n');
+            buffer.push_str(&line);
         } else {
             continue;
         }
-        let current = value.as_deref().unwrap_or_default();
-        let mut quote = false;
-        let mut escaped = false;
-        let mut depth = 0_i32;
-        for ch in current.chars() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' && quote {
-                escaped = true;
-                continue;
-            }
-            if ch == '"' {
-                quote = !quote;
-            }
-            if !quote {
-                if ch == '[' {
-                    depth += 1;
-                } else if ch == ']' {
-                    depth -= 1;
-                }
-            }
-        }
-        if collecting && depth == 0 {
+        if collecting && bracket_depth(value.as_deref().unwrap_or_default()) == 0 {
             collecting = false;
         }
     }
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    let value = value.trim();
-    if !(value.starts_with('[') && value.ends_with(']')) {
-        return Err(bn_catalog::fill(
-            "cli",
-            "config.module_path.array",
-            &[("key", &MODULE_PATH_KEY)],
-        ));
+    Ok(value)
+}
+
+fn bracket_depth(text: &str) -> i32 {
+    let mut quote = false;
+    let mut escaped = false;
+    let mut depth = 0_i32;
+    for ch in text.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quote = !quote;
+        }
+        if !quote {
+            if ch == '[' {
+                depth += 1;
+            } else if ch == ']' {
+                depth -= 1;
+            }
+        }
     }
+    depth
+}
+
+fn split_module_path_array(inner: &str, config_path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     let mut item = String::new();
     let mut quoted = false;
     let mut escaped = false;
-    for ch in value[1..value.len() - 1].chars() {
+    for ch in inner.chars() {
         if escaped {
             item.push(match ch {
                 'n' => '\n',
