@@ -1,3 +1,5 @@
+//! Class hierarchy: interfaces, bases, inherited members, overrides and `SUPER` constructors.
+
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;

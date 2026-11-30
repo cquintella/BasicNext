@@ -57,3 +57,14 @@ pub(crate) fn pointer_length(parts: &[String]) -> PointerLength {
         .and_then(|part| u64::try_from(part).ok())
         .map_or(PointerLength::Dynamic, PointerLength::Fixed)
 }
+
+pub(crate) fn type_from_name(name: &str) -> Type {
+    match name {
+        "BOOLEAN" => Type::Boolean,
+        "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64"
+        | "INTEGER" | "TIMESTAMP" => Type::Integer(integer_type(name).expect("numeric type")),
+        "FLOAT32" | "FLOAT64" | "FLOAT" => Type::Float(float_type(name).expect("float type")),
+        "STRING" => Type::String,
+        name => Type::Named(name.into()),
+    }
+}

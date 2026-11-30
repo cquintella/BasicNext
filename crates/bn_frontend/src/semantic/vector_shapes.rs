@@ -1,0 +1,101 @@
+//! Vector shapes and lengths.
+
+#![allow(clippy::wildcard_imports)]
+use super::*;
+
+/// The context a vector literal element names in a `TYPE_MISMATCH`.
+pub(crate) const VECTOR_LITERAL_ELEMENT: &str = "vector literal element";
+
+pub(crate) fn allocation_length(arguments: &[Expression]) -> PointerLength {
+    arguments.first().map_or(PointerLength::One, |length| {
+        let ExpressionKind::Literal(Literal::Integer(length)) = &length.kind else {
+            return PointerLength::Dynamic;
+        };
+        parse_integer(length)
+            .and_then(|length| u64::try_from(length).ok())
+            .map_or(PointerLength::Dynamic, PointerLength::Fixed)
+    })
+}
+
+#[must_use]
+pub(crate) fn static_len(ty: &Type) -> Option<u64> {
+    if is_numeric(ty) {
+        return Some(1);
+    }
+    if let Type::Vector { dimensions, .. } = ty {
+        return crate::types::dimension_product(dimensions);
+    }
+    None
+}
+
+#[must_use]
+pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
+    crate::types::dimension_product(dimensions)
+}
+
+/// `INTEGER[]` and `INTEGER[][3]` accept a vector whose first dimension
+/// varies and whose remaining dimensions match (0.7.md, vectors, A8).
+pub(crate) fn open_first_dimension(expected: &[u64], actual: &[u64]) -> bool {
+    expected.len() == actual.len()
+        && expected.first() == Some(&u64::MAX)
+        && expected[1..] == actual[1..]
+}
+
+pub(crate) fn pointer_lengths_compatible(expected: PointerLength, actual: PointerLength) -> bool {
+    match (expected, actual) {
+        (PointerLength::One, PointerLength::One)
+        | (PointerLength::Dynamic, PointerLength::Fixed(_) | PointerLength::Dynamic)
+        | (PointerLength::Fixed(_), PointerLength::Dynamic) => true,
+        (PointerLength::Fixed(expected), PointerLength::Fixed(actual)) => expected == actual,
+        _ => false,
+    }
+}
+
+pub(crate) fn pointer_literal_length_mismatch(expected: &Type, actual: &Type) -> bool {
+    matches!(
+        (expected, actual),
+        (
+            Type::Pointer {
+                length: PointerLength::Fixed(expected),
+                ..
+            },
+            Type::Pointer {
+                length: PointerLength::Fixed(actual),
+                ..
+            }
+        ) if expected != actual
+    )
+}
+
+pub(crate) fn vector_shape(expression: &Expression) -> Option<Vec<usize>> {
+    vector_shape_to_depth(expression, usize::MAX)
+}
+
+/// The shape of a bracket literal down to `depth` levels of brackets; the
+/// brackets below that depth belong to the elements (a `STRUCT` literal
+/// inside a vector of `STRUCT`s) and are not measured. `None` when a measured
+/// level is not rectangular.
+pub(crate) fn vector_shape_to_depth(expression: &Expression, depth: usize) -> Option<Vec<usize>> {
+    let ExpressionKind::Vector { values } = &expression.kind else {
+        return Some(Vec::new());
+    };
+    if depth == 0 {
+        return Some(Vec::new());
+    }
+    let mut element_shape = None;
+    for value in values {
+        let shape = vector_shape_to_depth(value, depth - 1)?;
+        if let Some(expected) = &element_shape {
+            if expected != &shape {
+                return None;
+            }
+        } else {
+            element_shape = Some(shape);
+        }
+    }
+    let mut shape = vec![values.len()];
+    if let Some(element_shape) = element_shape {
+        shape.extend(element_shape);
+    }
+    Some(shape)
+}

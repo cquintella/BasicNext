@@ -712,202 +712,144 @@ crates/bn_frontend/src/parser/type_references.rs	prose	vector dimensions in sign
 crates/bn_frontend/src/semantic.rs	identifier	HOST
 crates/bn_frontend/src/semantic.rs	prose	an imported module must not declare Start
 crates/bn_frontend/src/semantic.rs	prose	only the executable module may import HOST.Main
-crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST
-crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST
-crates/bn_frontend/src/semantic/analyzer1.rs	identifier	HOST.Main
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	'{export}' is exported but is not a type; 0.5.2 qualified import binds exported CLASS, STRUCT or INTERFACE only (import the whole module for functions and constants)
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	'{export}' is not an export of the imported module
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	CLASS '{name}' repeats interface '{interface}'
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	CONSTRUCTOR must be an instance function
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	module alias '{alias}' has no resolved ModuleId
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	module constant initializer
-crates/bn_frontend/src/semantic/analyzer1.rs	prose	typed ASYNC FUNCTION must return T OR Error
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	'{class}.{name}' is marked OVERRIDE but '{class}' does not EXTEND a class
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	'{class}.{name}' is marked OVERRIDE but no ancestor declares an overridable method '{name}'
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	'{class}.{name}' overrides an inherited method: mark it OVERRIDE (PUBLIC OVERRIDE FUNCTION {name})
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	'{class}.{name}': STATIC methods are not virtual and take no OVERRIDE
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	CONSTRUCTOR and DESTRUCTOR must be instance functions
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	DESTRUCTOR must not declare parameters
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	EXTENDS clause
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	EXTENDS clause
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	EXTENDS clause
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	SUPER(...) must be the first constructor statement
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	class inheritance must be acyclic
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	class inheritance must be acyclic
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	constructor for '{name}' must call SUPER(...)
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	declared CLASS
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	host/standard-library CLASS
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	member '{class}.{name}' conflicts with inherited member
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	one CLASS name
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	there is no SUPER in a destructor; the chain is implicit
-crates/bn_frontend/src/semantic/analyzer2.rs	prose	user-defined CLASS
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Console.Cls or Beep)
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	FUNCTION return
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	RELEASE takes a local binding or a parameter; assign NULL to a field or a STATIC instead
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	SELF reference
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	STATIC FUNCTION body
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	STOP exit code
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	STOP exit code must be in 0..255
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	SUPER is only valid as SUPER(...) or SUPER.Name(...)
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	VOID return
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	additional binding initializer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	binding initializer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	cannot assign {} to {}
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	cannot assign {} to {}
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	constructor/destructor return
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	missing initializer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	missing initializer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	no SELF access
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	non-INTEGER value
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	statement is unreachable after control flow leaves this path
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	the CLS or BEEP statement
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	vector dimension does not fit INTEGER
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	vector dimension must be a non-negative integer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	vector dimension must be a non-negative integer
-crates/bn_frontend/src/semantic/analyzer3.rs	prose	{kind} {target} requires an enclosing {target} loop
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	FOR EACH binding
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	FOR EACH iterable
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	FOR EACH iterable
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	FOR STEP
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	FOR STEP
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	HOST.Args assignment
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	HOST.Args entry
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	STRING index
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	assignable field
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	assignment target
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	assignment target
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	dynamic-length vector
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	indexed assignment
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	member assignment
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	mutable assignment target
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	mutable binding
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	mutable indexed value
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	mutable value
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	non-assignable member '{name}'
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	non-mutable value
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	non-zero INTEGER
-crates/bn_frontend/src/semantic/analyzer4.rs	prose	parameter '{name}' (parameters are constant)
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	HOST.Args is valid only in LEN(HOST.Args) or HOST.Args[index]
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	HOST.Args is valid only in the executable module
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	HOST.Args is valid only in the executable module
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	HOST.Args is valid only in the executable module
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	INPUT prompt must be STRING
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	NEW requires a CLASS, found '{type_name}'
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	NEW requires a declared CLASS, found '{type_name}'
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	POINTER TO VOID
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	SUPER is only valid as SUPER(...) or SUPER.Name(...)
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	a type test may appear only to the right of IS
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	arguments do not match constructor for '{type_name}'
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	constructor argument has type {}, expected {}
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	constructor for CLASS '{type_name}' expects {} argument(s), found {}
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	empty vector
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	expression lookup
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	imported type '{type_name}' is unavailable
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	inconsistent dimensions
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	index expression
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	index operation
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	index operation
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	indexable alternative
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	indexable value
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	indexed expression has no resolved type
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	inferable element type
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	number or BOOLEAN
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	numeric NEW length cannot be negative
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	numeric NEW length must be integral
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	numeric assignment target
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	operand accepted by operator
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	pointer indexing
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	rectangular vector
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	the imports of this module (add IMPORT HOST.{name} AS {name})
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	type conversion
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	type name '{name}' is not a first-class value
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	typed pointer
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	unary operator {operator}
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	vector literal
-crates/bn_frontend/src/semantic/analyzer5.rs	prose	vector literal
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Clock
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Console
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Env
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Exec
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.FileSystem
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Net
-crates/bn_frontend/src/semantic/analyzer6.rs	identifier	HOST.Random
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	1 timeout argument
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	ASYNC submission requires a named function target
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	AWAIT timeout must be between 1 and 60000 milliseconds
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	Async provider
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	Async target
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	FS.Open mode must be FS.READ, FS.WRITE, or FS.APPEND
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	FUNCTION target
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	IS requires a type, NULL, NA, EOF, NAN, or INF test
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	IS requires a valid type test
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	STATIC member
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	STATIC member
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	SUPER constructor call
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	SUPER constructor parameter
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	SUPER is valid only in a derived CLASS
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	SUPER is valid only in a derived CLASS
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	callable Async provider
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	function call
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	function parameter
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	imported member access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	instance access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	instance access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	instance member
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	instance member
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member '{owner}.{name}' access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member '{owner}.{name}' is PRIVATE
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member '{owner}.{name}' is PROTECTED: accessible only from the body of the declaring class or of a class that EXTENDS it
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member '{}.{name}' is PROTECTED: accessible only from the body of the declaring class or of a class that EXTENDS it
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	member receiver has no resolved type
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	missing target
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	the exported members of imported type '{}'
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	the exports of the imported module
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	the members of type '{owner}'
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	this scope
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	type with requested member
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	type-name access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	type-name access
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not an alternative of {}
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} is not callable
-crates/bn_frontend/src/semantic/analyzer6.rs	prose	{} worker argument(s)
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	type '{name}' is not declared or imported
-crates/bn_frontend/src/semantic/analyzer7.rs	prose	variable-length vectors are only allowed in library declarations
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Clock
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Console
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Env
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Exec
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.FileSystem
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Main
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Net
-crates/bn_frontend/src/semantic/helpers1.rs	identifier	HOST.Random
-crates/bn_frontend/src/semantic/helpers1.rs	prose	FUNCTION({}) AS {}
-crates/bn_frontend/src/semantic/helpers1.rs	prose	POINTER TO {}
-crates/bn_frontend/src/semantic/helpers1.rs	prose	POINTER TO {}[]
-crates/bn_frontend/src/semantic/helpers1.rs	prose	POINTER TO {}[{length}]
-crates/bn_frontend/src/semantic/helpers1.rs	prose	host capability lookup
-crates/bn_frontend/src/semantic/helpers1.rs	prose	numeric, STRING, vector or pointer
-crates/bn_frontend/src/semantic/helpers1.rs	prose	result does not fit INTEGER
-crates/bn_frontend/src/semantic/helpers1.rs	prose	vector literal element
-crates/bn_frontend/src/semantic/helpers1.rs	prose	withdrawn host capability; use HOST.Args
-crates/bn_frontend/src/semantic/helpers2.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
-crates/bn_frontend/src/semantic/helpers2.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
-crates/bn_frontend/src/semantic/helpers2.rs	prose	Start return code must be in 0..255
-crates/bn_frontend/src/semantic/helpers2.rs	prose	VOID FUNCTION return
-crates/bn_frontend/src/semantic/helpers2.rs	prose	VOID return
-crates/bn_frontend/src/semantic/helpers2.rs	prose	alternative declaration
-crates/bn_frontend/src/semantic/helpers2.rs	prose	no value
-crates/bn_frontend/src/semantic/helpers2.rs	prose	non-VOID FUNCTION can complete without RETURN expression
-crates/bn_frontend/src/semantic/helpers2.rs	prose	non-VOID FUNCTION return
-crates/bn_frontend/src/semantic/helpers2.rs	prose	return value
-crates/bn_frontend/src/semantic/helpers2.rs	prose	unique alternative type
-crates/bn_frontend/src/semantic/helpers2.rs	prose	{} needs an explicit argument mapping ({} arguments)
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	HOST.Args assignment
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	HOST.Args entry
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	STRING index
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	assignable field
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	assignment target
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	assignment target
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	indexed assignment
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	member assignment
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	mutable assignment target
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	mutable binding
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	mutable indexed value
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	mutable value
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	non-assignable member '{name}'
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	non-mutable value
+crates/bn_frontend/src/semantic/assignment_targets.rs	prose	parameter '{name}' (parameters are constant)
+crates/bn_frontend/src/semantic/calls.rs	prose	1 timeout argument
+crates/bn_frontend/src/semantic/calls.rs	prose	ASYNC submission requires a named function target
+crates/bn_frontend/src/semantic/calls.rs	prose	AWAIT timeout must be between 1 and 60000 milliseconds
+crates/bn_frontend/src/semantic/calls.rs	prose	Async provider
+crates/bn_frontend/src/semantic/calls.rs	prose	Async target
+crates/bn_frontend/src/semantic/calls.rs	prose	FS.Open mode must be FS.READ, FS.WRITE, or FS.APPEND
+crates/bn_frontend/src/semantic/calls.rs	prose	FUNCTION target
+crates/bn_frontend/src/semantic/calls.rs	prose	IS requires a type, NULL, NA, EOF, NAN, or INF test
+crates/bn_frontend/src/semantic/calls.rs	prose	SUPER constructor call
+crates/bn_frontend/src/semantic/calls.rs	prose	SUPER constructor parameter
+crates/bn_frontend/src/semantic/calls.rs	prose	callable Async provider
+crates/bn_frontend/src/semantic/calls.rs	prose	function call
+crates/bn_frontend/src/semantic/calls.rs	prose	function parameter
+crates/bn_frontend/src/semantic/calls.rs	prose	missing target
+crates/bn_frontend/src/semantic/calls.rs	prose	{} is not an alternative of {}
+crates/bn_frontend/src/semantic/calls.rs	prose	{} is not callable
+crates/bn_frontend/src/semantic/calls.rs	prose	{} worker argument(s)
+crates/bn_frontend/src/semantic/diagnostics.rs	prose	numeric, STRING, vector or pointer
+crates/bn_frontend/src/semantic/diagnostics.rs	prose	result does not fit INTEGER
+crates/bn_frontend/src/semantic/diagnostics.rs	prose	{} needs an explicit argument mapping ({} arguments)
+crates/bn_frontend/src/semantic/expressions.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
+crates/bn_frontend/src/semantic/expressions.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
+crates/bn_frontend/src/semantic/expressions.rs	prose	HOST.Args is valid only in LEN(HOST.Args) or HOST.Args[index]
+crates/bn_frontend/src/semantic/expressions.rs	prose	HOST.Args is valid only in the executable module
+crates/bn_frontend/src/semantic/expressions.rs	prose	HOST.Args is valid only in the executable module
+crates/bn_frontend/src/semantic/expressions.rs	prose	HOST.Args is valid only in the executable module
+crates/bn_frontend/src/semantic/expressions.rs	prose	INPUT prompt must be STRING
+crates/bn_frontend/src/semantic/expressions.rs	prose	NEW requires a CLASS, found '{type_name}'
+crates/bn_frontend/src/semantic/expressions.rs	prose	NEW requires a declared CLASS, found '{type_name}'
+crates/bn_frontend/src/semantic/expressions.rs	prose	POINTER TO VOID
+crates/bn_frontend/src/semantic/expressions.rs	prose	SUPER is only valid as SUPER(...) or SUPER.Name(...)
+crates/bn_frontend/src/semantic/expressions.rs	prose	a type test may appear only to the right of IS
+crates/bn_frontend/src/semantic/expressions.rs	prose	arguments do not match constructor for '{type_name}'
+crates/bn_frontend/src/semantic/expressions.rs	prose	constructor argument has type {}, expected {}
+crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' expects {} argument(s), found {}
+crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
+crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
+crates/bn_frontend/src/semantic/expressions.rs	prose	empty vector
+crates/bn_frontend/src/semantic/expressions.rs	prose	expression lookup
+crates/bn_frontend/src/semantic/expressions.rs	prose	imported type '{type_name}' is unavailable
+crates/bn_frontend/src/semantic/expressions.rs	prose	inconsistent dimensions
+crates/bn_frontend/src/semantic/expressions.rs	prose	index expression
+crates/bn_frontend/src/semantic/expressions.rs	prose	index operation
+crates/bn_frontend/src/semantic/expressions.rs	prose	index operation
+crates/bn_frontend/src/semantic/expressions.rs	prose	indexable alternative
+crates/bn_frontend/src/semantic/expressions.rs	prose	indexable value
+crates/bn_frontend/src/semantic/expressions.rs	prose	indexed expression has no resolved type
+crates/bn_frontend/src/semantic/expressions.rs	prose	inferable element type
+crates/bn_frontend/src/semantic/expressions.rs	prose	number or BOOLEAN
+crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length cannot be negative
+crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length must be integral
+crates/bn_frontend/src/semantic/expressions.rs	prose	numeric assignment target
+crates/bn_frontend/src/semantic/expressions.rs	prose	operand accepted by operator
+crates/bn_frontend/src/semantic/expressions.rs	prose	pointer indexing
+crates/bn_frontend/src/semantic/expressions.rs	prose	rectangular vector
+crates/bn_frontend/src/semantic/expressions.rs	prose	the imports of this module (add IMPORT HOST.{name} AS {name})
+crates/bn_frontend/src/semantic/expressions.rs	prose	type conversion
+crates/bn_frontend/src/semantic/expressions.rs	prose	type name '{name}' is not a first-class value
+crates/bn_frontend/src/semantic/expressions.rs	prose	typed pointer
+crates/bn_frontend/src/semantic/expressions.rs	prose	unary operator {operator}
+crates/bn_frontend/src/semantic/expressions.rs	prose	vector literal
+crates/bn_frontend/src/semantic/expressions.rs	prose	vector literal
+crates/bn_frontend/src/semantic/globals.rs	identifier	HOST
+crates/bn_frontend/src/semantic/globals.rs	identifier	HOST
+crates/bn_frontend/src/semantic/globals.rs	identifier	HOST.Main
+crates/bn_frontend/src/semantic/globals.rs	prose	'{export}' is exported but is not a type; 0.5.2 qualified import binds exported CLASS, STRUCT or INTERFACE only (import the whole module for functions and constants)
+crates/bn_frontend/src/semantic/globals.rs	prose	'{export}' is not an export of the imported module
+crates/bn_frontend/src/semantic/globals.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
+crates/bn_frontend/src/semantic/globals.rs	prose	CLASS '{name}' repeats interface '{interface}'
+crates/bn_frontend/src/semantic/globals.rs	prose	CONSTRUCTOR must be an instance function
+crates/bn_frontend/src/semantic/globals.rs	prose	module alias '{alias}' has no resolved ModuleId
+crates/bn_frontend/src/semantic/globals.rs	prose	module constant initializer
+crates/bn_frontend/src/semantic/globals.rs	prose	typed ASYNC FUNCTION must return T OR Error
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but '{class}' does not EXTEND a class
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but no ancestor declares an overridable method '{name}'
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' overrides an inherited method: mark it OVERRIDE (PUBLIC OVERRIDE FUNCTION {name})
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}': STATIC methods are not virtual and take no OVERRIDE
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	CONSTRUCTOR and DESTRUCTOR must be instance functions
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	DESTRUCTOR must not declare parameters
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	EXTENDS clause
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	EXTENDS clause
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	EXTENDS clause
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	SUPER(...) must be the first constructor statement
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	class inheritance must be acyclic
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	class inheritance must be acyclic
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	constructor for '{name}' must call SUPER(...)
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	declared CLASS
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	host/standard-library CLASS
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	member '{class}.{name}' conflicts with inherited member
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	one CLASS name
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	there is no SUPER in a destructor; the chain is implicit
+crates/bn_frontend/src/semantic/hierarchy.rs	prose	user-defined CLASS
+crates/bn_frontend/src/semantic/member_targets.rs	identifier	HOST.Main
+crates/bn_frontend/src/semantic/member_targets.rs	prose	host capability lookup
+crates/bn_frontend/src/semantic/member_targets.rs	prose	withdrawn host capability; use HOST.Args
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Clock
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Console
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Env
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Exec
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.FileSystem
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Net
+crates/bn_frontend/src/semantic/member_types.rs	identifier	HOST.Random
+crates/bn_frontend/src/semantic/member_types.rs	prose	STATIC member
+crates/bn_frontend/src/semantic/member_types.rs	prose	STATIC member
+crates/bn_frontend/src/semantic/member_types.rs	prose	SUPER is valid only in a derived CLASS
+crates/bn_frontend/src/semantic/member_types.rs	prose	SUPER is valid only in a derived CLASS
+crates/bn_frontend/src/semantic/member_types.rs	prose	imported member access
+crates/bn_frontend/src/semantic/member_types.rs	prose	instance access
+crates/bn_frontend/src/semantic/member_types.rs	prose	instance access
+crates/bn_frontend/src/semantic/member_types.rs	prose	instance member
+crates/bn_frontend/src/semantic/member_types.rs	prose	instance member
+crates/bn_frontend/src/semantic/member_types.rs	prose	member '{owner}.{name}' access
+crates/bn_frontend/src/semantic/member_types.rs	prose	member '{owner}.{name}' is PRIVATE
+crates/bn_frontend/src/semantic/member_types.rs	prose	member '{owner}.{name}' is PROTECTED: accessible only from the body of the declaring class or of a class that EXTENDS it
+crates/bn_frontend/src/semantic/member_types.rs	prose	member '{}.{name}' is PROTECTED: accessible only from the body of the declaring class or of a class that EXTENDS it
+crates/bn_frontend/src/semantic/member_types.rs	prose	member access
+crates/bn_frontend/src/semantic/member_types.rs	prose	member receiver has no resolved type
+crates/bn_frontend/src/semantic/member_types.rs	prose	the exported members of imported type '{}'
+crates/bn_frontend/src/semantic/member_types.rs	prose	the exports of the imported module
+crates/bn_frontend/src/semantic/member_types.rs	prose	the members of type '{owner}'
+crates/bn_frontend/src/semantic/member_types.rs	prose	type with requested member
+crates/bn_frontend/src/semantic/member_types.rs	prose	type-name access
+crates/bn_frontend/src/semantic/member_types.rs	prose	type-name access
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	'{interface}' is not an INTERFACE
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	PUBLIC instance FUNCTION {method} matching {interface}
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	interface implementation
@@ -916,9 +858,67 @@ crates/bn_frontend/src/semantic/module_analysis.rs	prose	missing/private/static/
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	the declared interfaces
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	the declared interfaces
 crates/bn_frontend/src/semantic/module_analysis.rs	prose	the imports of this module
+crates/bn_frontend/src/semantic/narrowing.rs	prose	IS requires a valid type test
+crates/bn_frontend/src/semantic/narrowing.rs	prose	this scope
+crates/bn_frontend/src/semantic/returns.rs	prose	Start return code must be in 0..255
+crates/bn_frontend/src/semantic/returns.rs	prose	VOID FUNCTION return
+crates/bn_frontend/src/semantic/returns.rs	prose	VOID return
+crates/bn_frontend/src/semantic/returns.rs	prose	no value
+crates/bn_frontend/src/semantic/returns.rs	prose	non-VOID FUNCTION can complete without RETURN expression
+crates/bn_frontend/src/semantic/returns.rs	prose	non-VOID FUNCTION return
+crates/bn_frontend/src/semantic/returns.rs	prose	return value
+crates/bn_frontend/src/semantic/statements.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Console.Cls or Beep)
+crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH binding
+crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH iterable
+crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH iterable
+crates/bn_frontend/src/semantic/statements.rs	prose	FOR STEP
+crates/bn_frontend/src/semantic/statements.rs	prose	FOR STEP
+crates/bn_frontend/src/semantic/statements.rs	prose	FUNCTION return
+crates/bn_frontend/src/semantic/statements.rs	prose	RELEASE takes a local binding or a parameter; assign NULL to a field or a STATIC instead
+crates/bn_frontend/src/semantic/statements.rs	prose	SELF reference
+crates/bn_frontend/src/semantic/statements.rs	prose	STATIC FUNCTION body
+crates/bn_frontend/src/semantic/statements.rs	prose	STOP exit code
+crates/bn_frontend/src/semantic/statements.rs	prose	STOP exit code must be in 0..255
+crates/bn_frontend/src/semantic/statements.rs	prose	SUPER is only valid as SUPER(...) or SUPER.Name(...)
+crates/bn_frontend/src/semantic/statements.rs	prose	VOID return
+crates/bn_frontend/src/semantic/statements.rs	prose	additional binding initializer
+crates/bn_frontend/src/semantic/statements.rs	prose	binding initializer
+crates/bn_frontend/src/semantic/statements.rs	prose	cannot assign {} to {}
+crates/bn_frontend/src/semantic/statements.rs	prose	cannot assign {} to {}
+crates/bn_frontend/src/semantic/statements.rs	prose	constructor/destructor return
+crates/bn_frontend/src/semantic/statements.rs	prose	dynamic-length vector
+crates/bn_frontend/src/semantic/statements.rs	prose	missing initializer
+crates/bn_frontend/src/semantic/statements.rs	prose	missing initializer
+crates/bn_frontend/src/semantic/statements.rs	prose	no SELF access
+crates/bn_frontend/src/semantic/statements.rs	prose	non-INTEGER value
+crates/bn_frontend/src/semantic/statements.rs	prose	non-zero INTEGER
+crates/bn_frontend/src/semantic/statements.rs	prose	statement is unreachable after control flow leaves this path
+crates/bn_frontend/src/semantic/statements.rs	prose	the CLS or BEEP statement
+crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension does not fit INTEGER
+crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension must be a non-negative integer
+crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension must be a non-negative integer
+crates/bn_frontend/src/semantic/statements.rs	prose	{kind} {target} requires an enclosing {target} loop
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Clock
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Console
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Env
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Exec
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.FileSystem
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Net
+crates/bn_frontend/src/semantic/type_kinds.rs	identifier	HOST.Random
+crates/bn_frontend/src/semantic/type_kinds.rs	prose	FUNCTION({}) AS {}
+crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}
+crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[]
+crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[{length}]
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
+crates/bn_frontend/src/semantic/type_references.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
+crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
+crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
+crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported
+crates/bn_frontend/src/semantic/type_references.rs	prose	unique alternative type
+crates/bn_frontend/src/semantic/type_references.rs	prose	variable-length vectors are only allowed in library declarations
+crates/bn_frontend/src/semantic/vector_shapes.rs	prose	vector literal element
 crates/bn_host_exec/src/lib.rs	identifier	HOST.Exec.Run
 crates/bn_host_exec/src/lib.rs	prose	a stream wrote more than the {capture_limit} bytes captured per stream
 crates/bn_host_exec/src/lib.rs	prose	an argument contains NUL

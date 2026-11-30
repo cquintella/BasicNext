@@ -20,33 +20,37 @@ use crate::{
 
 pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
-#[must_use]
-pub fn display(ty: &Type) -> String {
-    helpers1::display(ty)
-}
-
-#[must_use]
-pub(crate) fn typeof_name(ty: &Type) -> String {
-    helpers1::typeof_name(ty)
-}
-
-#[path = "semantic/helpers1.rs"]
-mod helpers1;
-pub(crate) use helpers1::is_core_task_type;
+#[path = "semantic/diagnostics.rs"]
+mod diagnostics;
+#[path = "semantic/integer_literals.rs"]
+mod integer_literals;
+#[path = "semantic/member_targets.rs"]
+mod member_targets;
+#[path = "semantic/returns.rs"]
+mod returns;
+#[path = "semantic/self_super.rs"]
+mod self_super;
+#[path = "semantic/type_kinds.rs"]
+mod type_kinds;
+#[path = "semantic/vector_shapes.rs"]
+mod vector_shapes;
+#[path = "semantic/written_bindings.rs"]
+mod written_bindings;
+pub(crate) use diagnostics::*;
+pub(crate) use integer_literals::constant_integer;
 #[allow(clippy::wildcard_imports)]
-use helpers1::*;
-pub(crate) use helpers1::{constant_integer, is_dispatch_class};
-#[path = "semantic/helpers2.rs"]
-mod helpers2;
-pub(crate) use helpers2::*;
-#[path = "semantic/helpers3.rs"]
-mod helpers3;
-pub(crate) use helpers3::*;
-
-#[must_use]
-pub(crate) fn static_len(ty: &Type) -> Option<u64> {
-    helpers1::static_len(ty)
-}
+use integer_literals::*;
+pub(crate) use member_targets::*;
+pub(crate) use returns::*;
+pub(crate) use self_super::*;
+pub use type_kinds::display;
+#[allow(clippy::wildcard_imports)]
+use type_kinds::*;
+pub(crate) use type_kinds::{is_core_task_type, is_dispatch_class, typeof_name};
+pub(crate) use vector_shapes::static_len;
+#[allow(clippy::wildcard_imports)]
+use vector_shapes::*;
+pub(crate) use written_bindings::*;
 
 #[must_use]
 pub(crate) fn static_size_of(ty: &Type) -> Option<u64> {
@@ -313,28 +317,6 @@ pub(crate) struct Member {
     overrides: bool,
     /// Declaration span for override diagnostics; `Span::unknown()` for host and imported members.
     span: Span,
-}
-
-/// Static visibility of a class member (0.5.2 O3 adds `Protected`).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MemberVisibility {
-    Public,
-    /// The declaring class and classes that `EXTENDS` it.
-    Protected,
-    Private,
-}
-
-impl MemberVisibility {
-    fn of(kind: DeclarationKind, visibility: Option<crate::ast::Visibility>) -> Self {
-        if kind != DeclarationKind::Class {
-            return Self::Public;
-        }
-        match visibility {
-            Some(crate::ast::Visibility::Public) => Self::Public,
-            Some(crate::ast::Visibility::Protected) => Self::Protected,
-            Some(crate::ast::Visibility::Private) | None => Self::Private,
-        }
-    }
 }
 
 impl From<crate::host_spec::SpecMember> for Member {
@@ -681,22 +663,38 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
 #[path = "semantic/module_analysis.rs"]
 mod module_analysis;
 pub(crate) use module_analysis::*;
-#[path = "semantic/analyzer1.rs"]
-mod analyzer1;
-#[path = "semantic/analyzer2.rs"]
-mod analyzer2;
-#[path = "semantic/analyzer3.rs"]
-mod analyzer3;
-#[path = "semantic/analyzer4.rs"]
-mod analyzer4;
-#[path = "semantic/analyzer5.rs"]
-mod analyzer5;
-#[path = "semantic/analyzer6.rs"]
-mod analyzer6;
-#[path = "semantic/analyzer7.rs"]
-mod analyzer7;
-#[path = "semantic/analyzer8.rs"]
-mod analyzer8;
+#[path = "semantic/assignment_targets.rs"]
+mod assignment_targets;
+#[path = "semantic/calls.rs"]
+mod calls;
+#[path = "semantic/expression_typing.rs"]
+mod expression_typing;
+#[path = "semantic/expressions.rs"]
+mod expressions;
+#[path = "semantic/globals.rs"]
+mod globals;
+#[path = "semantic/hierarchy.rs"]
+mod hierarchy;
+#[path = "semantic/layouts.rs"]
+mod layouts;
+#[path = "semantic/member_types.rs"]
+mod member_types;
+#[path = "semantic/member_visibility.rs"]
+mod member_visibility;
+pub(crate) use member_visibility::MemberVisibility;
+#[path = "semantic/narrowing.rs"]
+mod narrowing;
+#[path = "semantic/recording.rs"]
+mod recording;
+#[path = "semantic/statements.rs"]
+mod statements;
+#[path = "semantic/symbols.rs"]
+mod symbols;
+#[path = "semantic/type_references.rs"]
+mod type_references;
+#[path = "semantic/typed_literals.rs"]
+mod typed_literals;
+use expression_typing::ExpressionTyping;
 #[path = "semantic/destructuring.rs"]
 mod destructuring;
 #[path = "semantic/float_literal.rs"]
@@ -708,7 +706,9 @@ use float_literal::{
 };
 #[path = "semantic/host_defaults.rs"]
 mod host_defaults;
-pub(crate) use analyzer8::{declaration_type, function_type, type_from_atom, type_from_reference};
+#[allow(clippy::wildcard_imports)]
+use type_references::*;
+pub(crate) use type_references::{declaration_type, function_type, type_from_reference};
 #[path = "semantic/type_names.rs"]
 mod type_names;
 pub(crate) use type_names::*;

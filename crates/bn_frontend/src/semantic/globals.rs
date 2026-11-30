@@ -1,3 +1,5 @@
+//! Top-level declarations: the names and types a module declares.
+
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
@@ -333,9 +335,7 @@ impl Analyzer {
         self.compute_layouts()?;
         Ok(())
     }
-}
 
-impl Analyzer {
     /// `IMPORT M.E AS A` (0.5.2 I1): the alias denotes export `E` alone. This
     /// release binds exported types (CLASS / STRUCT / INTERFACE); a function or
     /// constant export is reported, not silently bound as a module.

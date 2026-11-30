@@ -1,5 +1,8 @@
+//! Statement analysis: blocks, `FOR` headers and conditions.
+
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::diagnostic::DiagId;
 
 impl Analyzer {
     #[allow(clippy::too_many_lines)] // Statement alternatives mirror the grammar.
@@ -492,5 +495,170 @@ impl Analyzer {
             );
         }
         Ok(())
+    }
+
+    pub(crate) fn for_header(
+        &mut self,
+        header: &ForHeader,
+        locals: &mut HashMap<String, Symbol>,
+    ) -> Result<(), Diagnostic> {
+        match header {
+            ForHeader::Counted {
+                variable,
+                type_ref,
+                variable_span,
+                start,
+                end,
+                step,
+            } => {
+                let declared = match type_ref {
+                    Some(type_ref) => self.resolve_reference(type_ref),
+                    None => Type::Integer(IntegerType::Int32),
+                };
+                let Type::Integer(kind) = declared else {
+                    return Err(type_mismatch(
+                        "INTEGER",
+                        display(&declared),
+                        bn_catalog::text("frontend", "msg.counted_for_variable"),
+                        type_ref
+                            .as_ref()
+                            .map_or(*variable_span, |type_ref| type_ref.span),
+                    ));
+                };
+                for expression in [start, end] {
+                    let bound = self.expression(expression, locals)?;
+                    if !is_integer(&bound) {
+                        return Err(type_mismatch(
+                            "INTEGER",
+                            display(&bound),
+                            bn_catalog::text("frontend", "msg.counted_for_bound"),
+                            expression.span,
+                        ));
+                    }
+                    if let Some(value) = constant_integer(expression) {
+                        let (minimum, maximum) = integer_range(kind);
+                        if !(minimum..=maximum).contains(&value) {
+                            return Err(integer_out_of_range(
+                                kind,
+                                &value.to_string(),
+                                bn_catalog::text("frontend", "msg.counted_for_bound"),
+                                expression.span,
+                            ));
+                        }
+                    }
+                }
+                if let Some(step) = step {
+                    let step_type = self.expression(step, locals)?;
+                    if !is_integer(&step_type) {
+                        return Err(type_mismatch(
+                            "INTEGER",
+                            display(&step_type),
+                            "FOR STEP",
+                            step.span,
+                        ));
+                    }
+                    if integer_literal(step) == Some(0) {
+                        return Err(type_mismatch(
+                            "non-zero INTEGER",
+                            "0",
+                            "FOR STEP",
+                            step.span,
+                        ));
+                    }
+                }
+                self.declare_local(
+                    locals,
+                    variable,
+                    declared,
+                    false,
+                    type_ref
+                        .as_ref()
+                        .map_or(*variable_span, |type_ref| type_ref.span),
+                )
+            }
+            ForHeader::Each {
+                variable,
+                type_ref,
+                variable_span,
+                iterable,
+            } => self.each_header(
+                variable,
+                type_ref.as_ref(),
+                *variable_span,
+                iterable,
+                locals,
+            ),
+        }
+    }
+
+    /// `FOR EACH`: the iterable is a STRING or a fixed vector, and an explicit
+    /// `AS` must accept that element.
+    fn each_header(
+        &mut self,
+        variable: &str,
+        type_ref: Option<&TypeReference>,
+        variable_span: Span,
+        iterable: &Expression,
+        locals: &mut HashMap<String, Symbol>,
+    ) -> Result<(), Diagnostic> {
+        let iterable_type = self.expression(iterable, locals)?;
+        let element = match &iterable_type {
+            Type::String => Type::String,
+            Type::Vector {
+                element,
+                dimensions,
+            } => {
+                if dimensions.contains(&u64::MAX) {
+                    return Err(type_mismatch(
+                        bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
+                        "dynamic-length vector",
+                        "FOR EACH iterable",
+                        iterable.span,
+                    ));
+                }
+                (**element).clone()
+            }
+            _ => {
+                return Err(type_mismatch(
+                    bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
+                    display(&iterable_type),
+                    "FOR EACH iterable",
+                    iterable.span,
+                ));
+            }
+        };
+        let (declared, span) = if let Some(type_ref) = type_ref {
+            let declared = self.resolve_reference(type_ref);
+            if !self.compatible(&declared, &element) {
+                return Err(value_mismatch(
+                    &declared,
+                    &element,
+                    "FOR EACH binding",
+                    type_ref.span,
+                ));
+            }
+            (declared, type_ref.span)
+        } else {
+            (element, variable_span)
+        };
+        self.declare_local(locals, variable, declared, true, span)
+    }
+
+    pub(crate) fn require_boolean(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<(), Diagnostic> {
+        let ty = self.expression(expression, locals)?;
+        if compatible(&Type::Boolean, &ty) {
+            Ok(())
+        } else {
+            Err(type_mismatch(
+                "BOOLEAN",
+                display(&ty),
+                "condition",
+                expression.span,
+            ))
+        }
     }
 }

@@ -1,15 +1,59 @@
+//! Expression typing: the part of an expression that is not an entry point of `ExpressionTyping`.
+
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::diagnostic::DiagId;
 
-impl Analyzer {
-    pub(crate) fn expression(
+impl ExpressionTyping for Analyzer {
+    fn expression_as(
+        &mut self,
+        expression: &Expression,
+        expected: &Type,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        if float32_destination(expected) {
+            check_float_literal(
+                expression,
+                FloatType::Float32,
+                bn_catalog::text("frontend", "msg.float32_value"),
+            )?;
+        }
+        if let ExpressionKind::Vector { values } = &expression.kind
+            && let Some(fields) = self.struct_field_list(expected)
+        {
+            return self.struct_literal_as(expression, values, expected, &fields, locals);
+        }
+        if matches!(&expression.kind, ExpressionKind::Vector { values } if values.is_empty())
+            && matches!(expected, Type::Vector { .. })
+        {
+            self.record_expression(expression.id, expression.span, expected, None);
+            return Ok(expected.clone());
+        }
+        if let (
+            ExpressionKind::Vector { .. },
+            Type::Vector {
+                element,
+                dimensions,
+            },
+        ) = (&expression.kind, expected)
+            && let Some(shape) = self.declared_vector_shape(expression, element, dimensions.len())
+            && shape.len() == dimensions.len()
+        {
+            return self.vector_literal_as(expression, element, &shape, locals);
+        }
+        self.expression(expression, locals)
+    }
+
+    fn expression(
         &mut self,
         expression: &Expression,
         locals: &HashMap<String, Symbol>,
     ) -> Result<Type, Diagnostic> {
         crate::stack::guarded(|| self.unbounded_expression(expression, locals))
     }
+}
 
+impl Analyzer {
     #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     fn unbounded_expression(
         &mut self,
