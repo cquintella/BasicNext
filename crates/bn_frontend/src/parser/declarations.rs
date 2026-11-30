@@ -1,3 +1,4 @@
+//! Program items: `IMPORT`, `CONST`, declarations and their headers.
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -109,7 +110,7 @@ impl Parser<'_> {
             initializer = float_literal_initializer(&type_ref, initializer);
             type_ref
         } else {
-            inferred_constant_type(&initializer)?
+            type_references::inferred_constant_type(&initializer)?
         };
         self.index += line_len;
         let end = self.newline()?;
@@ -262,215 +263,54 @@ impl Parser<'_> {
         Ok(interfaces)
     }
 
-    pub(crate) fn function_signature(&self) -> Result<crate::ast::FunctionSignature, Diagnostic> {
-        self.function_signature_from(self.line_tokens())
-    }
-
-    pub(crate) fn function_signature_from(
-        &self,
-        line: &[Token],
-    ) -> Result<crate::ast::FunctionSignature, Diagnostic> {
-        let start = line
-            .first()
-            .map_or(self.peek().span.start, |token| token.span.start);
-        let mut parentheses = 0_i32;
-        let close = line
-            .iter()
-            .enumerate()
-            .find_map(|(index, token)| {
-                match token.kind {
-                    TokenKind::Symbol(Symbol::LeftParen) => parentheses += 1,
-                    TokenKind::Symbol(Symbol::RightParen) => {
-                        parentheses -= 1;
-                        if parentheses == 0 {
-                            return Some(index);
-                        }
-                    }
-                    _ => {}
+    pub(crate) fn valid_class_header(tokens: &[Token]) -> bool {
+        let mut index = 0;
+        let named_type = |index: &mut usize| {
+            if !matches!(
+                tokens.get(*index).map(|token| &token.kind),
+                Some(TokenKind::Identifier(_))
+            ) {
+                return false;
+            }
+            *index += 1;
+            while matches!(
+                tokens.get(*index).map(|token| &token.kind),
+                Some(TokenKind::Symbol(Symbol::Dot))
+            ) {
+                *index += 1;
+                if !matches!(
+                    tokens.get(*index).map(|token| &token.kind),
+                    Some(TokenKind::Identifier(_))
+                ) {
+                    return false;
                 }
-                None
-            })
-            .ok_or_else(|| self.error("expected ')' in function declaration"))?;
-        let as_index = line
-            .iter()
-            .enumerate()
-            .skip(close + 1)
-            .find_map(|(index, token)| {
-                matches!(&token.kind, TokenKind::Keyword(word) if word == "AS").then_some(index)
-            })
-            .ok_or_else(|| self.error("expected AS return type in function declaration"))?;
-        let mut parameters = Vec::new();
-        if matches!(
-            line.get(close.saturating_sub(1)).map(|token| &token.kind),
-            Some(TokenKind::Symbol(Symbol::Comma))
-        ) {
-            return Err(self.error("trailing comma in FUNCTION parameters"));
-        }
-        let mut index = 1;
-        while index < close {
-            if matches!(line[index].kind, TokenKind::Symbol(Symbol::Comma)) {
-                index += 1;
-                continue;
+                *index += 1;
             }
-            let name = match &line[index].kind {
-                TokenKind::Identifier(name) => name.clone(),
-                _ => return Err(self.error("expected parameter name")),
-            };
-            let parameter_start = line[index].span.start;
-            index += 1;
-            if !matches!(&line.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
-            {
-                return Err(self.error("expected AS in parameter"));
-            }
-            index += 1;
-            let mut nested = 0_i32;
-            let type_end = line[index..close]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, token)| {
-                    match token.kind {
-                        TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => nested += 1,
-                        TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => nested -= 1,
-                        TokenKind::Symbol(Symbol::Comma) if nested == 0 => {
-                            return Some(index + offset);
-                        }
-                        _ => {}
-                    }
-                    None
-                })
-                .unwrap_or(close);
-            let type_ref = self.type_reference(&line[index..type_end], false)?;
-            let end = type_ref.span.end;
-            parameters.push(crate::ast::Parameter {
-                name,
-                type_ref,
-                span: Span {
-                    start: parameter_start,
-                    end,
-                },
-            });
-            index = type_end;
-        }
-        let return_type = self.type_reference(&line[as_index + 1..], false)?;
-        Ok(crate::ast::FunctionSignature {
-            parameters,
-            span: Span {
-                start,
-                end: return_type.span.end,
-            },
-            return_type,
-        })
-    }
-
-    pub(crate) fn member_function_signature(
-        &self,
-    ) -> Result<Option<crate::ast::FunctionSignature>, Diagnostic> {
-        let line = self.line_tokens();
-        let function = line
-            .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "FUNCTION"))
-            .ok_or_else(|| self.error("expected FUNCTION"))?;
-        if matches!(line.get(function + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "CONSTRUCTOR" | "DESTRUCTOR"))
+            true
+        };
+        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "EXTENDS")
         {
-            Ok(None)
-        } else {
-            self.function_signature_from(&line[function + 2..])
-                .map(Some)
+            index += 1;
+            if !named_type(&mut index) {
+                return false;
+            }
         }
-    }
-
-    pub(crate) fn member_function_parameters(
-        &self,
-    ) -> Result<Vec<crate::ast::Parameter>, Diagnostic> {
-        let line = self.line_tokens();
-        let function = line
-            .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "FUNCTION"))
-            .ok_or_else(|| self.error("expected FUNCTION"))?;
-        let header = &line[function + 2..];
-        let close = header
-            .iter()
-            .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::RightParen)))
-            .ok_or_else(|| self.error("expected ')' in function declaration"))?;
-        let mut parameters = Vec::new();
-        let mut index = 1;
-        while index < close {
-            if matches!(header[index].kind, TokenKind::Symbol(Symbol::Comma)) {
+        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "IMPLEMENTS")
+        {
+            index += 1;
+            if !named_type(&mut index) {
+                return false;
+            }
+            while matches!(
+                tokens.get(index).map(|token| &token.kind),
+                Some(TokenKind::Symbol(Symbol::Comma))
+            ) {
                 index += 1;
-                continue;
+                if !named_type(&mut index) {
+                    return false;
+                }
             }
-            let name = match &header[index].kind {
-                TokenKind::Identifier(name) => name.clone(),
-                _ => return Err(self.error("expected parameter name")),
-            };
-            let start = header[index].span.start;
-            index += 1;
-            if !matches!(&header.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
-            {
-                return Err(self.error("expected AS in parameter"));
-            }
-            index += 1;
-            let type_end = header[index..close]
-                .iter()
-                .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Comma)))
-                .map_or(close, |offset| index + offset);
-            let type_ref = self.type_reference(&header[index..type_end], false)?;
-            parameters.push(crate::ast::Parameter {
-                name,
-                span: Span {
-                    start,
-                    end: type_ref.span.end,
-                },
-                type_ref,
-            });
-            index = type_end;
         }
-        Ok(parameters)
+        index == tokens.len()
     }
-
-    pub(crate) fn block(
-        &mut self,
-        outer_end: &'static str,
-    ) -> Result<(crate::source::Position, Vec<crate::ast::Statement>), Diagnostic> {
-        match self.block_until(outer_end, false)? {
-            (BlockTerm::End(end), statements) => Ok((end, statements)),
-            (BlockTerm::Else | BlockTerm::Until(_), _) => unreachable!(),
-        }
-    }
-}
-
-fn inferred_constant_type(
-    initializer: &Expression,
-) -> Result<crate::ast::TypeReference, Diagnostic> {
-    let ExpressionKind::Literal(literal) = &initializer.kind else {
-        return Err(Diagnostic::lexical(
-            "CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals",
-            initializer.span,
-        ));
-    };
-    let name = match literal {
-        Literal::Boolean(_) => "BOOLEAN",
-        Literal::Integer(_) => "INTEGER",
-        Literal::Float(_) => "FLOAT",
-        Literal::String(_) => "STRING",
-        Literal::Special(_)
-        | Literal::Null
-        | Literal::NotAvailable
-        | Literal::EndOfFile
-        | Literal::TypeName(_) => {
-            return Err(Diagnostic::lexical(
-                "CONST inference does not support this literal; use AS TYPE",
-                initializer.span,
-            ));
-        }
-    };
-    Ok(crate::ast::TypeReference {
-        alternatives: vec![crate::ast::TypeAtom {
-            name: name.into(),
-            parts: Vec::new(),
-            dimensions: Vec::new(),
-            span: initializer.span,
-        }],
-        span: initializer.span,
-    })
 }

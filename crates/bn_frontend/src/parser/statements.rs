@@ -1,3 +1,4 @@
+//! Simple statements, assignment and destructuring `LET`.
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
@@ -146,7 +147,7 @@ impl<'a> Parser<'a> {
                     name: name.clone(),
                     additional_names: Vec::new(),
                     additional_name_spans: Vec::new(),
-                    type_ref: inferred_constant_type(&initializer)?,
+                    type_ref: type_references::inferred_constant_type(&initializer)?,
                     initialized: true,
                     initializer: Some(initializer),
                     additional_initializers: Vec::new(),
@@ -352,57 +353,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    pub(crate) fn valid_class_header(tokens: &[Token]) -> bool {
-        let mut index = 0;
-        let named_type = |index: &mut usize| {
-            if !matches!(
-                tokens.get(*index).map(|token| &token.kind),
-                Some(TokenKind::Identifier(_))
-            ) {
-                return false;
-            }
-            *index += 1;
-            while matches!(
-                tokens.get(*index).map(|token| &token.kind),
-                Some(TokenKind::Symbol(Symbol::Dot))
-            ) {
-                *index += 1;
-                if !matches!(
-                    tokens.get(*index).map(|token| &token.kind),
-                    Some(TokenKind::Identifier(_))
-                ) {
-                    return false;
-                }
-                *index += 1;
-            }
-            true
-        };
-        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "EXTENDS")
-        {
-            index += 1;
-            if !named_type(&mut index) {
-                return false;
-            }
-        }
-        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "IMPLEMENTS")
-        {
-            index += 1;
-            if !named_type(&mut index) {
-                return false;
-            }
-            while matches!(
-                tokens.get(index).map(|token| &token.kind),
-                Some(TokenKind::Symbol(Symbol::Comma))
-            ) {
-                index += 1;
-                if !named_type(&mut index) {
-                    return false;
-                }
-            }
-        }
-        index == tokens.len()
-    }
-
     pub(crate) fn expression_list(&self, tokens: &[Token]) -> Result<Vec<Expression>, Diagnostic> {
         if tokens.is_empty() {
             return Ok(Vec::new());
@@ -526,167 +476,4 @@ impl<'a> Parser<'a> {
             },
         })
     }
-
-    pub(crate) fn type_reference(
-        &self,
-        tokens: &[Token],
-        allow_expression_dimensions: bool,
-    ) -> Result<crate::ast::TypeReference, Diagnostic> {
-        let mut alternatives = Vec::new();
-        let mut start = 0;
-        let end = tokens
-            .iter()
-            .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)))
-            .unwrap_or(tokens.len());
-        for index in (0..end).chain(std::iter::once(end)) {
-            if index != end
-                && !matches!(&tokens[index].kind, TokenKind::Keyword(word) if word == "OR")
-            {
-                continue;
-            }
-            let part = &tokens[start..index];
-            if let Some(first) = part.first() {
-                let name = text(first);
-                let dimensions = if matches!(name.as_str(), "POINTER" | "FUNCTION") {
-                    Vec::new()
-                } else {
-                    self.vector_dimensions(part, allow_expression_dimensions)?
-                };
-                alternatives.push(crate::ast::TypeAtom {
-                    name,
-                    parts: part.iter().skip(1).map(text).collect(),
-                    dimensions,
-                    span: Span {
-                        start: first.span.start,
-                        end: part.last().expect("non-empty type part").span.end,
-                    },
-                });
-            }
-            start = index + 1;
-        }
-        let span = alternatives
-            .first()
-            .map_or(self.peek().span, |atom| crate::source::Span {
-                start: atom.span.start,
-                end: alternatives
-                    .last()
-                    .expect("non-empty alternatives")
-                    .span
-                    .end,
-            });
-        Ok(crate::ast::TypeReference { alternatives, span })
-    }
-
-    pub(crate) fn vector_dimensions(
-        &self,
-        tokens: &[Token],
-        allow_expressions: bool,
-    ) -> Result<Vec<crate::ast::VectorDimension>, Diagnostic> {
-        let mut dimensions = Vec::new();
-        let mut index = 0;
-        while index < tokens.len() {
-            if !matches!(tokens[index].kind, TokenKind::Symbol(Symbol::LeftBracket)) {
-                index += 1;
-                continue;
-            }
-            let open = index;
-            let mut depth = 1_u32;
-            index += 1;
-            let content_start = index;
-            while index < tokens.len() && depth != 0 {
-                match tokens[index].kind {
-                    TokenKind::Symbol(Symbol::LeftBracket) => depth += 1,
-                    TokenKind::Symbol(Symbol::RightBracket) => depth -= 1,
-                    _ => {}
-                }
-                if depth != 0 {
-                    index += 1;
-                }
-            }
-            if depth != 0 {
-                return Err(self.error("expected ']' in vector type"));
-            }
-            let content = &tokens[content_start..index];
-            let span = Span {
-                start: tokens[open].span.start,
-                end: tokens[index].span.end,
-            };
-            match content {
-                [] => {}
-                [
-                    Token {
-                        kind: TokenKind::Integer(value),
-                        ..
-                    },
-                ] => dimensions.push(crate::ast::VectorDimension::Literal {
-                    value: value.clone(),
-                    span,
-                }),
-                _ if allow_expressions => dimensions.push(crate::ast::VectorDimension::Expression(
-                    self.expression_in(content)?,
-                )),
-                _ => {
-                    return Err(self.error(
-                        "vector dimensions in signatures and fields require an integer literal",
-                    ));
-                }
-            }
-            index += 1;
-        }
-        Ok(dimensions)
-    }
-
-    pub(crate) fn line_tokens(&self) -> &'a [Token] {
-        let end = self.tokens[self.index..]
-            .iter()
-            .position(|token| matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
-            .unwrap_or(0);
-        &self.tokens[self.index..self.index + end]
-    }
-
-    pub(crate) fn function_member_start(&self) -> bool {
-        let mut offset = 0;
-        while matches!(self.tokens.get(self.index + offset).map(|token| &token.kind),
-            Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE"))
-        {
-            offset += 1;
-        }
-        matches!(self.tokens.get(self.index + offset).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "FUNCTION")
-    }
-}
-
-fn inferred_constant_type(
-    initializer: &Expression,
-) -> Result<crate::ast::TypeReference, Diagnostic> {
-    let ExpressionKind::Literal(literal) = &initializer.kind else {
-        return Err(Diagnostic::lexical(
-            "CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals",
-            initializer.span,
-        ));
-    };
-    let name = match literal {
-        Literal::Boolean(_) => "BOOLEAN",
-        Literal::Integer(_) => "INTEGER",
-        Literal::Float(_) => "FLOAT",
-        Literal::String(_) => "STRING",
-        Literal::Special(_)
-        | Literal::Null
-        | Literal::NotAvailable
-        | Literal::EndOfFile
-        | Literal::TypeName(_) => {
-            return Err(Diagnostic::lexical(
-                "CONST inference does not support this literal; use AS TYPE",
-                initializer.span,
-            ));
-        }
-    };
-    Ok(crate::ast::TypeReference {
-        alternatives: vec![crate::ast::TypeAtom {
-            name: name.into(),
-            parts: Vec::new(),
-            dimensions: Vec::new(),
-            span: initializer.span,
-        }],
-        span: initializer.span,
-    })
 }

@@ -1,7 +1,18 @@
+//! Blocks and compound statements: bodies, class methods, loops, `FOR` and `IF`.
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
 impl Parser<'_> {
+    pub(crate) fn block(
+        &mut self,
+        outer_end: &'static str,
+    ) -> Result<(crate::source::Position, Vec<crate::ast::Statement>), Diagnostic> {
+        match self.block_until(outer_end, false)? {
+            (BlockTerm::End(end), statements) => Ok((end, statements)),
+            (BlockTerm::Else | BlockTerm::Until(_), _) => unreachable!(),
+        }
+    }
+
     pub(crate) fn block_until(
         &mut self,
         outer_end: &'static str,
@@ -409,5 +420,24 @@ impl Parser<'_> {
             depth: self.depth,
         };
         parser.statement_node()
+    }
+
+    pub(crate) fn end_word(&mut self) -> Result<&'static str, Diagnostic> {
+        for word in [
+            "FUNCTION",
+            "CLASS",
+            "STRUCT",
+            "INTERFACE",
+            "IF",
+            "WHILE",
+            "REPEAT",
+            "FOR",
+        ] {
+            if self.keyword(word) {
+                self.take();
+                return Ok(word);
+            }
+        }
+        Err(self.error("expected a compound form after END"))
     }
 }

@@ -234,14 +234,18 @@ enum BlockTerm {
     Until(Expression),
 }
 
-#[path = "parser/phase1.rs"]
-mod phase1;
-#[path = "parser/phase2.rs"]
-mod phase2;
-#[path = "parser/phase3.rs"]
-mod phase3;
-#[path = "parser/phase4.rs"]
-mod phase4;
+#[path = "parser/blocks.rs"]
+mod blocks;
+#[path = "parser/cursor.rs"]
+mod cursor;
+#[path = "parser/declarations.rs"]
+mod declarations;
+#[path = "parser/signatures.rs"]
+mod signatures;
+#[path = "parser/statements.rs"]
+mod statements;
+#[path = "parser/type_references.rs"]
+mod type_references;
 
 impl DeclarationKind {
     fn end_word(self) -> &'static str {
