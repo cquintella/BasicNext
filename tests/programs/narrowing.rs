@@ -5,7 +5,7 @@
 
 //! An assignment reads its value before it writes the target: inside an
 //! `IS` branch, `a = a + 1` uses the narrowed `a` and stores the sum, the same
-//! on both backends (0.6.md, "`IS` narrowing").
+//! on both backends (0.7.md, "`IS` narrowing").
 
 use super::support::{TestDir, bni, compile_native, run};
 use std::fs;

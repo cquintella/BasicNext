@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Destructuring `LET` (0.6.md, "Destructuring LET and STRUCT literals").
+//! Destructuring `LET` (0.7.md, "Destructuring LET and STRUCT literals").
 //! The source is typed before any binding is declared, so the names are out
 //! of scope in it. Each binding then becomes an ordinary local.
 

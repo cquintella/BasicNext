@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Run in an empty directory. The directory lifecycle of HOST.FileSystem
-// (language/0.6/host.md, "Directories, private files, copy and move"):
+// (language/0.7/host.md, "Directories, private files, copy and move"):
 // create, private create, copy, move, change of directory and removal, with
 // the code of every refusal, the same on both backends.
 IMPORT HOST.FileSystem AS FS

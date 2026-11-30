@@ -46,7 +46,7 @@ const LOCKS: &[Lock] = &[
         code: Some("NUMERIC_OVERFLOW"),
         stdout: "",
     },
-    // An integer constant with no destination is INT32 arithmetic (0.6.md,
+    // An integer constant with no destination is INT32 arithmetic (0.7.md,
     // "Integer constants without a destination").
     Lock {
         name: "int32-constant-plus-one",
@@ -90,7 +90,7 @@ const LOCKS: &[Lock] = &[
         code: Some("NUMERIC_OVERFLOW"),
         stdout: "1\n",
     },
-    // An integer constant takes a floating-point operand's type (0.6.md,
+    // An integer constant takes a floating-point operand's type (0.7.md,
     // "Numeric operands"; BDFL decision, 2026-10-28).
     Lock {
         name: "constant-takes-the-float-type",

@@ -367,7 +367,7 @@ END FUNCTION
 
 #[test]
 fn stop_releases_the_locals_of_every_running_function() {
-    // 0.6.md, "`STOP`" (BDFL rule A, 2026-10-06): the function that stops,
+    // 0.7.md, "`STOP`" (BDFL rule A, 2026-10-06): the function that stops,
     // then each caller; in each, temporaries, then scopes innermost first.
     let source = r#"
 CLASS Tag

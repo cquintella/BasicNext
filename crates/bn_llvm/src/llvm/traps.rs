@@ -140,7 +140,7 @@ pub(crate) fn trap_symbol(
     (format!("{PREFIX}{}", hex(&payload)), runtime)
 }
 
-/// Inclusive process-status limit (`0.6.md`, "`STOP`"): `0..255`.
+/// Inclusive process-status limit (`0.7.md`, "`STOP`"): `0..255`.
 const EXIT_CODE_MAX: i64 = 255;
 
 /// `INVALID_EXIT_CODE` when `value` is outside `0..255`. The caret is the
@@ -613,7 +613,7 @@ fn emit_branch_to_site(text: &mut crate::ir::LlvmModule, condition: &O, site: &s
 }
 
 /// Stops with `STACK_OVERFLOW` naming `callee` when this call would exhaust
-/// the stack (0.6.md, "Recursion depth"): `bn_rt` compares
+/// the stack (0.7.md, "Recursion depth"): `bn_rt` compares
 /// the frame with the bounds of the running thread's stack, as `bni` does
 /// before each BN call.
 pub(crate) fn emit_stack_check(

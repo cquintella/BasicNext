@@ -10,7 +10,7 @@
 //! field, vector element, `STATIC`) under every operation that can expose
 //! sharing (copy then change the source, change the copy, store into a
 //! place, outlive the frame that stored the value). The expected output
-//! follows 0.6.md "Core language (0.6.5)", "Values and copies", never one
+//! follows 0.7.md "Core language (0.6.5)", "Values and copies", never one
 //! backend's output. `Clobber` overwrites the stack between a store and the
 //! read, so a value left pointing into a dead frame reads wrong.
 

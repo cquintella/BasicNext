@@ -51,7 +51,7 @@ pub(crate) fn constant(literal: &Literal) -> Constant {
 }
 
 /// The IR constant of `literal` as analysis typed it: an integer literal that
-/// took a floating-point operand's type (0.6.md, "Numeric operands") is that
+/// took a floating-point operand's type (0.7.md, "Numeric operands") is that
 /// floating-point value.
 pub(crate) fn typed_literal_constant(literal: &Literal, ty: &Type) -> Constant {
     if let (Literal::Integer(text), Type::Float(kind)) = (literal, ty)
@@ -64,7 +64,7 @@ pub(crate) fn typed_literal_constant(literal: &Literal, ty: &Type) -> Constant {
 
 /// The one constant of an operation on integer constants that analysis
 /// checked against its destination (its type is still the literal), or
-/// gave a floating-point operand's type (0.6.md, "Integer constants without
+/// gave a floating-point operand's type (0.7.md, "Integer constants without
 /// a destination", "Numeric operands"). An operation settled to `INT32`
 /// is not folded: it runs, and its overflow stops the program.
 pub(crate) fn folded_constant(expression: &Expression, ty: &Type) -> Option<Constant> {

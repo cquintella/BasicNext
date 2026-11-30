@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Fixed vectors are values (0.6.md, "value / copy semantics"): assignment,
+// Fixed vectors are values (0.7.md, "value / copy semantics"): assignment,
 // argument, STATIC and RETURN copy the elements, and a vector of objects
 // releases the replaced elements. A defect of
 // 2026-10-07 (the native backend shared storage or kept a dead frame).

@@ -376,7 +376,7 @@ pub fn compound_binary_operator(operator: &str) -> Option<&'static str> {
 }
 
 impl Statement {
-    /// `target op= value` is `target = target op value` (0.6.md, "Compound
+    /// `target op= value` is `target = target op value` (0.7.md, "Compound
     /// assignment"), so analysis applies the one rule of `=`. The statement
     /// keeps the compound `operator` because lowering still evaluates the
     /// place once and first. The left operand of the binary reads the place;

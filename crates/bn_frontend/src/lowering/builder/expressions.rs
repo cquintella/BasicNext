@@ -631,7 +631,7 @@ impl Builder<'_> {
         prefix: bool,
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
-        // The place is evaluated once: read and written through it (0.6.md,
+        // The place is evaluated once: read and written through it (0.7.md,
         // "Evaluation order").
         let ty = expression_type(self.model, target)?;
         let place = self.resolve_place(target)?;

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! IDE Problems match `bni check` for loop scopes (0.6.md, "Scopes and
+//! IDE Problems match `bni check` for loop scopes (0.7.md, "Scopes and
 //! bindings"; ide-tooling.md baseline): the editor reports exactly the
 //! language diagnostics of each loop-scope grammar fixture.
 

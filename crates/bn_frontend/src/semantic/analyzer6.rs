@@ -130,7 +130,7 @@ impl Analyzer {
             Type::Named(owner) => (owner.as_str(), false),
             Type::TypeName(owner) => (owner.as_str(), true),
             // An alternative is not narrowed here: `b.n` with `b AS Box OR NULL`
-            // is a static mismatch even when every arm has `n` (0.6.md, "`IS` narrowing").
+            // is a static mismatch even when every arm has `n` (0.7.md, "`IS` narrowing").
             Type::Alternative(_) => {
                 return Err(type_mismatch(
                     bn_catalog::text("frontend", "msg.narrowed_value"),
@@ -318,7 +318,7 @@ impl Analyzer {
 
     /// An integer constant operand (`2`, `-2`, `2 * 3`) takes the
     /// floating-point type of the other operand when its value fits exactly
-    /// (0.6.md, "Numeric operands"; BDFL decision, 2026-10-28), so both
+    /// (0.7.md, "Numeric operands"; BDFL decision, 2026-10-28), so both
     /// backends see `FLOAT op FLOAT`; lowering emits the constant as that
     /// floating-point value. A constant that does not fit keeps its integer
     /// type.
@@ -342,7 +342,7 @@ impl Analyzer {
     }
 
     /// An assignment ends the narrowing of its target: only an `IS` test
-    /// narrows, as Swift's optionals (0.6.md, "`IS` narrowing"; BDFL
+    /// narrows, as Swift's optionals (0.7.md, "`IS` narrowing"; BDFL
     /// decision, 2026-10-26).
     pub(crate) fn end_narrowing_of_target(
         target: &Expression,

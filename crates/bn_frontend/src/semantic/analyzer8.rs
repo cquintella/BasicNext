@@ -88,7 +88,7 @@ impl Analyzer {
                 true
             }
             // A vector has a default only when its element has one: `Box[2]`,
-            // an interface vector and `Error[2]` need `=` (0.6.md, defaults).
+            // an interface vector and `Error[2]` need `=` (0.7.md, defaults).
             Type::Vector { element, .. } => self.type_requires_initializer(element),
             Type::Named(name) | Type::TypeName(name) => matches!(
                 self.declaration_kinds.get(name),
@@ -139,7 +139,7 @@ impl Analyzer {
     }
 
     /// Pointer, object, interface, `TIMEZONE`, function and alternative have
-    /// no `SIZEOF` (0.6.md). A vector of those is unsized too.
+    /// no `SIZEOF` (0.7.md). A vector of those is unsized too.
     fn sizeof_rejected(&self, ty: &Type) -> bool {
         match ty {
             Type::Pointer { .. } | Type::Function { .. } | Type::Alternative(_) => true,

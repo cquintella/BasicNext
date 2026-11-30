@@ -92,7 +92,7 @@ The interpreter and compiled executables read `bnconfig.toml` from the
 working directory when present. Set `BN_HOST_CONFIG` to select a file
 explicitly. Use the file to restrict HOST capabilities and provide string
 settings through `HOST.Config`. Registry writes require an explicit file
-and permission from the host. [HOST runtime configuration](language/0.6/0.6.md#host-runtime-configuration)
+and permission from the host. [HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
 
 ## Installation
 
@@ -244,12 +244,12 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 ## Documentation
 
 - [Official Website](http://basicnext.org): releases, documentation, and news.
-- [Language specification 0.6](language/0.6/0.6.md), with its
-  [grammar](language/0.6/0.6.ebnf) and [keywords](language/0.6/keywords.md):
+- [Language specification 0.6](language/0.7/0.7.md), with its
+  [grammar](language/0.7/0.7.ebnf) and [keywords](language/0.7/keywords.md):
   the normative contract.
 - [The Basic Next book](https://github.com/cquintella/basicnext-book): the
   tutorial.
-- [Runtime ABI contract](language/0.6/value-memory-abi.md).
+- [Runtime ABI contract](language/0.7/value-memory-abi.md).
 - Edit `.bn` files with the [VS Code extension](https://github.com/cquintella/basicnext-vscode).
   Download the latest `.vsix` from that repository's releases and install it with
   `code --install-extension basicnext-*.vsix`.

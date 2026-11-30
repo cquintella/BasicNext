@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Stores into a place below a `STRUCT` value that no single IR instruction
-// reaches — `b[0].x`, `Keep.p.x`, `b[0].items[1]`, `SELF.p.x` (0.6.md,
+// reaches — `b[0].x`, `Keep.p.x`, `b[0].items[1]`, `SELF.p.x` (0.7.md,
 // "Values and copies"). The place is resolved once, each
 // index evaluated once; the `STRUCT` is copied into a hidden local, the store
 // applies to that local, and the local is stored back into its own place.

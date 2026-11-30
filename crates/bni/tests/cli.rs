@@ -56,7 +56,7 @@ fn compile_exec_helper(dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// 0.6.1 S1': prefix yields the new value, postfix the old value; the
-/// expected lines are the ones fixed in `language/0.6/0.6.md`.
+/// expected lines are the ones fixed in `language/0.7/0.7.md`.
 #[test]
 fn increment_expressions_yield_new_value_prefix_and_old_value_postfix() {
     let output = bni()

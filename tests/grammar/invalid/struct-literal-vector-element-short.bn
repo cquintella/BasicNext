@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // A STRUCT literal inside a vector literal still needs one element per field
-// (0.6.md, "STRUCT literals").
+// (0.7.md, "STRUCT literals").
 STRUCT Point
     X AS INTEGER = 0
     Y AS INTEGER = 0

@@ -912,7 +912,7 @@ fn filesystem_open_rejects_invalid_file_mode() {
     assert_eq!(diagnostic.code, "INVALID_FILE_MODE");
 }
 
-/// Swift's ARC model (0.6.md, "Memory model (ARC)", "`RELEASE`"): a
+/// Swift's ARC model (0.7.md, "Memory model (ARC)", "`RELEASE`"): a
 /// parameter is constant, and `RELEASE` takes a local binding or a parameter,
 /// never a field or a `STATIC`. Each fixture fails for that reason.
 #[test]
@@ -977,7 +977,7 @@ fn host_env_with_import_is_accepted() {
 #[test]
 fn vector_literal_elements_are_checked_against_the_declared_destination() {
     // The element that is not assignable is named; an integer literal
-    // is not a FLOAT64 element (0.6.md C2 converts only a scalar binding
+    // is not a FLOAT64 element (0.7.md C2 converts only a scalar binding
     // initializer) and must fit a narrower integer element.
     let path = "tests/grammar/invalid/vector-literal-unrelated-element.bn";
     let text = fs::read_to_string(path).expect("read fixture");

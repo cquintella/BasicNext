@@ -614,7 +614,7 @@ pub(crate) fn emit_copy_elements(
     text.emit(I::call(T::Void, crate::runtime_abi::memmove().name, args));
 }
 
-/// The elements a vector slot owns: a fixed vector is a value (`0.6.md`,
+/// The elements a vector slot owns: a fixed vector is a value (`0.7.md`,
 /// "value / copy semantics"), so a slot never points at another binding's
 /// elements. `vprev` keeps a replaced content alive for its release when
 /// the elements hold references.

@@ -105,7 +105,7 @@ impl Builder<'_> {
     /// program, a super call, or a callee only known at run time (a
     /// `FUNCTION` value). An intrinsic, a language global, a library or a
     /// HOST member runs none (a library callback is the end of the release,
-    /// 0.6.md, "`STOP`").
+    /// 0.7.md, "`STOP`").
     pub(crate) fn may_run_program_code(&self, callee: ValueId) -> bool {
         match self.function_names.get(&callee) {
             Some(name) => {
@@ -118,7 +118,7 @@ impl Builder<'_> {
         }
     }
 
-    /// After a call that may have stopped (0.6.md, "`STOP`"): when it did,
+    /// After a call that may have stopped (0.7.md, "`STOP`"): when it did,
     /// release this function's temporaries and open scopes, and stop with
     /// the same code, so every running function releases its locals,
     /// innermost first. The values stay owned on the path that goes on.

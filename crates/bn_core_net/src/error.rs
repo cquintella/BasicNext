@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A failed `HOST.Net` operation and the BN `Error` it becomes
-//! (language/0.6/error.md; codes in host-net.md, "Errors"): the portable
+//! (language/0.7/error.md; codes in host-net.md, "Errors"): the portable
 //! code, the canonical operation, a message naming the address, endpoint, or
 //! host, and the cause. Both backends build their `Error` from this one type.
 

@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A floating-point literal beside a `FLOAT32` operand takes `FLOAT32`
-//! (0.6.md, "Floating-point literals out of range"): one past the `FLOAT32`
+//! (0.7.md, "Floating-point literals out of range"): one past the `FLOAT32`
 //! range is a compile-time `TYPE_MISMATCH` on both backends, and a negated
 //! literal is a literal too.
 

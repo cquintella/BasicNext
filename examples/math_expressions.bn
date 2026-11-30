@@ -7,14 +7,14 @@
 // written with literals. Each line prints the expected value and the
 // computed one.
 //
-// Precedence, loosest to tightest (0.6.md, "Operators"): OR, XOR, AND, IS,
+// Precedence, loosest to tightest (0.7.md, "Operators"): OR, XOR, AND, IS,
 // = <>, < <= > >=, SHL SHR, + -, * / DIV %, unary NOT and -, ** (right
 // associative), then suffixes. Every case in the first part is chosen so
 // that a wrong precedence or associativity gives a different result.
 //
 // Expected values: exact ones are derived by hand in the comments; the
 // inexact FLOAT ones are the IEEE 754 binary64 results, printed as the
-// shortest decimal that reads back (0.6.md, "PRINT").
+// shortest decimal that reads back (0.7.md, "PRINT").
 //
 // Run from repo root: bni run examples/math_expressions.bn
 

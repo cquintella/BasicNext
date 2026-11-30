@@ -36,7 +36,7 @@ impl Analyzer {
         Ok(())
     }
     /// A parameter is a constant binding: the callee cannot assign to it,
-    /// so the caller's argument stays alive for the whole call (0.6.md,
+    /// so the caller's argument stays alive for the whole call (0.7.md,
     /// "Memory model (ARC)", "Parameter"; Swift SE-0003).
     pub(crate) fn declare_parameter(
         &mut self,
@@ -281,7 +281,7 @@ fn nominal_identity(ty: &Type) -> Option<String> {
 
 /// `T[]` is an open first dimension on a parameter, including a parameter of
 /// a `FUNCTION` type. A later open dimension, and an open dimension on a
-/// local, field or return type, is rejected (0.6.md, vectors, A8).
+/// local, field or return type, is rejected (0.7.md, vectors, A8).
 fn reject_open_vector(atom: &crate::ast::TypeAtom, allow_open: bool) -> Result<(), Diagnostic> {
     match atom.name.as_str() {
         "POINTER" => Ok(()),

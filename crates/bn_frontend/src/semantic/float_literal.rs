@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A floating-point literal must fit the type it takes (0.6.md,
+//! A floating-point literal must fit the type it takes (0.7.md,
 //! "Floating-point literals out of range"; BDFL decision, 2026-10-27):
 //! a literal that rounds to infinity in `FLOAT64`,
 //! or in a `FLOAT32` destination, is a `TYPE_MISMATCH`, the same category
@@ -31,7 +31,7 @@ fn float_literal_leaf_unguarded(expression: &Expression) -> Option<(f64, String)
 }
 
 /// The `FLOAT32` that a literal stored in `expected` takes: the type itself,
-/// or the floating-point alternative a literal takes (0.6.md, "Numeric
+/// or the floating-point alternative a literal takes (0.7.md, "Numeric
 /// literals in alternative types").
 pub(crate) fn float32_destination(expected: &Type) -> bool {
     match expected {
@@ -93,7 +93,7 @@ pub(crate) fn check_float_literal(
 }
 
 /// A floating-point literal beside a `FLOAT32` operand takes `FLOAT32`, so
-/// one past its range is a `TYPE_MISMATCH` (0.6.md, "Floating-point literals
+/// one past its range is a `TYPE_MISMATCH` (0.7.md, "Floating-point literals
 /// out of range"; BDFL decision, 2026-11-26).
 pub(crate) fn float32_operand_literal(
     operand: &Expression,

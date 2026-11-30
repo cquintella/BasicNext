@@ -4,15 +4,15 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Every decision the specification cites is recorded. A date in a
-//! `(BDFL decision, YYYY-MM-DD)` marker of `language/0.6/*.md` must also
-//! appear in the version table or the History of `0.6.md`, so the change log
+//! `(BDFL decision, YYYY-MM-DD)` marker of `language/0.7/*.md` must also
+//! appear in the version table or the History of `0.7.md`, so the change log
 //! names every rule a reader may meet. Dates that predate the gate are a
 //! ratchet: they may only leave the list, when their History entry is written.
 
 use std::{collections::BTreeSet, fs, path::Path};
 
-const SPEC_DIR: &str = "language/0.6";
-const LOG: &str = "language/0.6/0.6.md";
+const SPEC_DIR: &str = "language/0.7";
+const LOG: &str = "language/0.7/0.7.md";
 const MARKER: &str = "BDFL decision";
 const HISTORY_HEADING: &str = "## History";
 /// Marker dates with no entry yet; empty since 2026-11-20. Never add one: write
@@ -74,7 +74,7 @@ fn every_decision_the_specification_cites_is_in_its_change_log() {
             ));
         }
     }
-    let recorded = recorded_dates(&fs::read_to_string(root.join(LOG)).expect("read 0.6.md"));
+    let recorded = recorded_dates(&fs::read_to_string(root.join(LOG)).expect("read 0.7.md"));
     let known: BTreeSet<String> = KNOWN_UNRECORDED
         .iter()
         .map(|date| (*date).to_owned())

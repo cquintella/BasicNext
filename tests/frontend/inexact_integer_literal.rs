@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! An integer constant takes a floating-point operand's type only when the
-//! value is exact (0.6.md, "Numeric operands"; BDFL decisions, 2026-10-26,
+//! value is exact (0.7.md, "Numeric operands"; BDFL decisions, 2026-10-26,
 //! A.5d, and 2026-10-28). `2^53 + 1` is not a `FLOAT`. `AS FLOAT` still rounds.
 
 use bn_frontend::lexer::lex;

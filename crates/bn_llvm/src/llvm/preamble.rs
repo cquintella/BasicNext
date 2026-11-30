@@ -21,7 +21,7 @@ pub(crate) fn emit_preamble(
 ) {
     let uses_arc = functions.iter().any(|(_, analysis)| analysis.uses_arc);
     // A STOP outside Start, and the `$stopping` checks after calls, share
-    // two globals (0.6.md, "`STOP`").
+    // two globals (0.7.md, "`STOP`").
     let may_stop = functions.iter().any(|(function, analysis)| {
         analysis
             .functions

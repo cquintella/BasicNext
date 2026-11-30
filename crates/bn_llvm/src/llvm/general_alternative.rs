@@ -53,7 +53,7 @@ pub(crate) fn tag(member: &Type) -> LlvmOperand {
 }
 
 /// The member a value of type `from` is stored as: itself, or the member a
-/// numeric literal takes (0.6.md, "Numeric literals in alternative types").
+/// numeric literal takes (0.7.md, "Numeric literals in alternative types").
 pub(crate) fn stored_member<'a>(from: &'a Type, members: &'a [Type]) -> &'a Type {
     NumericClass::of_literal(from).map_or(from, |class| {
         numeric_alternative(members, class).expect("validated literal member")
@@ -241,7 +241,7 @@ pub(crate) fn emit_default(
     );
 }
 
-/// Widening (0.6.md, "Alternative types: identity and assignment", rule 3)
+/// Widening (0.7.md, "Alternative types: identity and assignment", rule 3)
 /// from an alternative with a dedicated layout a general alternative can
 /// contain. Each keeps a payload where the general layout keeps it, so only
 /// the tag is computed:

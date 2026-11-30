@@ -1,5 +1,5 @@
 // A vector literal with a declared destination checks each element against
-// the declared element type and takes it (0.6.md, "Vector literals take a
+// the declared element type and takes it (0.7.md, "Vector literals take a
 // declared destination"): in a LET initializer, a field initializer, an
 // argument, a RETURN value and an assignment, for objects of classes that
 // reach an interface or a base class, and for literals that fit a narrower or

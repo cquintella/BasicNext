@@ -581,7 +581,7 @@ pub fn execute_named_with_host(
                 default_span(),
             )
         })?;
-    // A fresh module copy: the handles it opens end with it (0.6.md,
+    // A fresh module copy: the handles it opens end with it (0.7.md,
     // "Isolation and conformance").
     bn_copy_abi::run(|| {
         execute_named_shared_with_host(

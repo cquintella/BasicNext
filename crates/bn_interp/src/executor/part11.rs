@@ -472,7 +472,7 @@ impl Executor<'_, '_> {
                 Ok(value)
             }
             // The first member's default; `NULL`, `NA`, and `EOF` are their own
-            // default (0.6.md, "Alternative types: identity and assignment",
+            // default (0.7.md, "Alternative types: identity and assignment",
             // rule 5).
             Type::Alternative(types) => match types.first() {
                 Some(Type::Null) => Ok(Value::Null),

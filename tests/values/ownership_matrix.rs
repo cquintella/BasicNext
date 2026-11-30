@@ -9,11 +9,11 @@
 //! `WEAK`, alternatives) crossed with every way of letting it go (end of
 //! scope, reassignment, `RELEASE`, end of the owner). Each cell is one
 //! program whose `DESTRUCTOR` prints a line, so the output shows when each
-//! object is freed; the expected output follows the ARC rules of 0.6.md
+//! object is freed; the expected output follows the ARC rules of 0.7.md
 //! ("Memory model (ARC)", "`RELEASE`"), never one backend's output. Each
 //! cell runs in its own function, so the release at its end is observed
 //! before `after`, and no cell depends on the order of releases inside one
-//! block (0.6.md leaves it unspecified).
+//! block (0.7.md leaves it unspecified).
 
 use super::support;
 

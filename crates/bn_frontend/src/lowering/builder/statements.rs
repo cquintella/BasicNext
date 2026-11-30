@@ -100,7 +100,7 @@ impl Builder<'_> {
                 if compound_binary_operator(operator).is_some() {
                     self.compound_assignment(target, value, *span)?;
                 } else {
-                    // The place first, then the value (0.6.md, "Evaluation
+                    // The place first, then the value (0.7.md, "Evaluation
                     // order"); the write uses that one place.
                     let target_type = expression_type(self.model, target)?;
                     let place = self.resolve_place(target)?;
@@ -168,7 +168,7 @@ impl Builder<'_> {
             }
             Statement::Stop { code, .. } => {
                 let code = self.expression(code)?;
-                // 0.6.md, "`STOP`": this function's locals are released;
+                // 0.7.md, "`STOP`": this function's locals are released;
                 // each caller releases its own after the call (`stop_check`).
                 self.release_scopes(0);
                 self.terminate(Terminator::Stop { code });
@@ -213,7 +213,7 @@ impl Builder<'_> {
     /// assignment statements and increment-expressions (0.6.1 S1').
     /// `target op= b`, which the parser wrote as `target = (target) op b`
     /// (`ast::Statement::assignment`). The place is evaluated once and first,
-    /// then read, then `b` (0.6.md, "Evaluation order", "Compound
+    /// then read, then `b` (0.7.md, "Evaluation order", "Compound
     /// assignment"); the read and the write use that one place.
     fn compound_assignment(
         &mut self,
@@ -384,7 +384,7 @@ impl Builder<'_> {
         }
     }
 
-    /// `RELEASE x` (0.6.md, "`RELEASE`"): the
+    /// `RELEASE x` (0.7.md, "`RELEASE`"): the
     /// binding ends (`EndBinding`); a local that owns a reference gives it up
     /// (`Take` + `Release`); a parameter or a weak local owns none; a local
     /// of another type hands its content to `Release`, which closes a native

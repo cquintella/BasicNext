@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Both sides of a comparison of two constants are INT32 (0.6.md,
+// Both sides of a comparison of two constants are INT32 (0.7.md,
 // "Integer constants without a destination").
 FUNCTION Start() AS VOID
     PRINT 3000000000 > 1

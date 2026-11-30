@@ -17,7 +17,7 @@ pub fn shared_string(value: impl Into<SharedString>) -> SharedString {
 /// frontend resolves them to checked slots before execution.
 /// A `STRUCT` value. Its fields are shared copy-on-write: copying a record is
 /// cheap, and a write through `get_mut` or `replace` copies the fields only
-/// while another copy still shares them (0.6.md, "Values and copies").
+/// while another copy still shares them (0.7.md, "Values and copies").
 #[derive(Clone, Debug)]
 pub struct RecordValue {
     type_name: SharedString,
@@ -111,14 +111,14 @@ pub enum Value {
     String(SharedString),
     /// A vector value, shared copy-on-write: a copy shares the elements, and
     /// `Arc::make_mut` copies them before a write while another copy shares them
-    /// (0.6.md, "Values and copies").
+    /// (0.7.md, "Values and copies").
     Vector(Arc<Vec<Value>>),
     Function(SharedString),
     Type(SharedString),
     Null,
     NotAvailable,
     EndOfFile,
-    /// A BN `Error` (language/0.6/error.md). Build with [`Value::error`].
+    /// A BN `Error` (language/0.7/error.md). Build with [`Value::error`].
     /// `Operation` and `Cause` sit behind one pointer to keep `Value` within
     /// its size budget.
     Error {
@@ -188,7 +188,7 @@ impl Value {
 }
 
 impl Value {
-    /// An `Error` with all four fields (language/0.6/error.md).
+    /// An `Error` with all four fields (language/0.7/error.md).
     #[must_use]
     pub fn error_report(code: i32, operation: &str, message: String, cause: String) -> Self {
         Self::Error {

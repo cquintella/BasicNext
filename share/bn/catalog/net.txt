@@ -1,4 +1,4 @@
-# HOST.Net contract texts (language/0.6/host-net.md). One `key = value` per
+# HOST.Net contract texts (language/0.7/host-net.md). One `key = value` per
 # line; code refers to the key, never to the value. Every key here is used,
 # and every key the code uses is here (bn_core_net `catalog` tests).
 # Texts written before this file are literals still; they move here with

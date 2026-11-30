@@ -726,7 +726,7 @@ pub(crate) fn lower_ownership_instruction(
                 LlvmOperand::reg(&field_ptr),
             ));
         }
-        // 0.6.md, "`STOP`": the check after a call that may stop, and the
+        // 0.7.md, "`STOP`": the check after a call that may stop, and the
         // code to stop with (see `arc_runtime::STOPPING_GLOBAL`).
         Instruction::Call {
             destination,

@@ -32,7 +32,7 @@ pub const NAME: &str = "FileSystem";
 #[derive(Debug, Default)]
 pub struct FsProvider;
 
-/// `Ok` maps to the BN value; `Err` (including a policy denial, 0.6.md
+/// `Ok` maps to the BN value; `Err` (including a policy denial, 0.7.md
 /// "`HOST.FileSystem` execution policy") to a BN `Error` with that message.
 fn method_result<T>(result: Result<T, FileError>, value: impl FnOnce(T) -> Value) -> Value {
     result.map_or_else(|failure| file_error(&failure), value)

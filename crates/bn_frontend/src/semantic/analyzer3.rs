@@ -273,13 +273,13 @@ impl Analyzer {
                     )?;
                     loops.pop();
                     // `UNTIL` belongs to the block and sees the body's
-                    // bindings, which end with the statement (0.6.md,
+                    // bindings, which end with the statement (0.7.md,
                     // "Scopes and bindings").
                     self.require_boolean(condition, &body_locals)?;
                 }
                 Statement::For { header, body, .. } => {
                     // The loop variable and the body are one block: both end
-                    // at END FOR (0.6.md, "Scopes and bindings"). The header
+                    // at END FOR (0.7.md, "Scopes and bindings"). The header
                     // runs once, before any write of the body.
                     let written = written_bindings(&body.statements);
                     let mut loop_locals = locals.clone();
@@ -379,7 +379,7 @@ impl Analyzer {
                 }
                 Statement::Release { value, .. } => {
                     // A local binding or a parameter, of any type, as Swift's
-                    // `consume` (0.6.md, "`RELEASE`"). A field (even unqualified
+                    // `consume` (0.7.md, "`RELEASE`"). A field (even unqualified
                     // in a method), a STATIC, or an element is not one: assign
                     // NULL to let a field or a STATIC go.
                     let local = matches!(&value.kind, ExpressionKind::Name { name } if locals.contains_key(name));

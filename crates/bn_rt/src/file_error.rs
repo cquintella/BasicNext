@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A failed `HOST.FileSystem` operation and the BN `Error` it becomes
-//! (language/0.6/error.md; codes in host.md, "File system errors"): the
+//! (language/0.7/error.md; codes in host.md, "File system errors"): the
 //! portable code, the canonical operation, a message naming the file, and
 //! the cause. Both backends build their `Error` from this one type.
 

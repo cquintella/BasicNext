@@ -2,7 +2,7 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
-// A POINTER TO T[] field is a strong binding (0.6.md "Pointer regions under
+// A POINTER TO T[] field is a strong binding (0.7.md "Pointer regions under
 // ARC"): a NEW region stored in a field outlives the statement, reassigning
 // the field releases the old region, and an alias keeps the region alive
 // past RELEASE of another binding. Same observables on interpret and compile.

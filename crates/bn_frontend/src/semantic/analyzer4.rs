@@ -152,7 +152,7 @@ impl Analyzer {
     /// Checks a write target and returns the type it stores (a local's
     /// declared type). It leaves the target's narrowing alone: the value is
     /// analyzed first, and the caller ends the narrowing after the write
-    /// (0.6.md, "`IS` narrowing": "from that point").
+    /// (0.7.md, "`IS` narrowing": "from that point").
     pub(crate) fn assignment_target(
         &mut self,
         expression: &Expression,
@@ -229,7 +229,7 @@ impl Analyzer {
         }
     }
     /// A write into `container` (a field or element store) that lands inside a
-    /// parameter's own value is `TYPE_MISMATCH` (0.6.md, "Parameter
+    /// parameter's own value is `TYPE_MISMATCH` (0.7.md, "Parameter
     /// immutability and place mutation"): the path from the parameter to the
     /// target crosses only value types (`STRUCT`, fixed or open vectors). A
     /// path through an object or a pointer region writes to the heap and stays
@@ -348,7 +348,7 @@ impl Analyzer {
         }
     }
 
-    /// A vector literal with a declared destination (0.6.md, "Vector literals
+    /// A vector literal with a declared destination (0.7.md, "Vector literals
     /// take a declared destination"): each element is checked against the
     /// declared element type by the assignment rules, and the literal (with
     /// each nested row) takes that element type. A literal whose shape is not
@@ -374,7 +374,7 @@ impl Analyzer {
                     self.vector_literal_as(value, element, &shape[1..], locals)?;
                 } else {
                     // An element is an assignment to the element type, so a
-                    // `STRUCT` element may be a bracket literal (0.6.md,
+                    // `STRUCT` element may be a bracket literal (0.7.md,
                     // "STRUCT literals").
                     let actual = self.expression_as(value, element, locals)?;
                     if !self.compatible(element, &actual) {
@@ -392,7 +392,7 @@ impl Analyzer {
         Ok(ty)
     }
 
-    /// A bracket literal whose declared destination is a `STRUCT` (0.6.md,
+    /// A bracket literal whose declared destination is a `STRUCT` (0.7.md,
     /// "STRUCT literals"): element `i` is an assignment to field `i`.
     fn struct_literal_as(
         &mut self,

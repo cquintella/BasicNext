@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Pointer restoration rules between `POINTER TO VOID` and typed pointers/regions,
-//! and the `IS POINTER TO T` test (0.6.md, BDFL decision 2026-10-16): the
+//! and the `IS POINTER TO T` test (0.7.md, BDFL decision 2026-10-16): the
 //! allocation's element and, when the test names a length, that length.
 
 use crate::{PointerLength, Type};

@@ -1191,7 +1191,7 @@ fn validator_accepts_all_path_definitions_and_loop_reuse() {
     validate_module(module).expect("all incoming paths define the reused value");
 }
 
-/// The internal default of an alternative (0.6.md, "Alternative types:
+/// The internal default of an alternative (0.7.md, "Alternative types:
 /// identity and assignment", rule 5): the default of the first member, or
 /// that member itself when it is `NULL`, `NA`, or `EOF`. Source programs
 /// always write `=`, so the IR here is built by hand.

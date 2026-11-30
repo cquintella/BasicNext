@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The directory, private-create, copy and move operations of
-//! `HOST.FileSystem` (language/0.6/host.md, "Directories, private files, copy
+//! `HOST.FileSystem` (language/0.7/host.md, "Directories, private files, copy
 //! and move"): one implementation for the
 //! interpreter provider and the native C ABI, over the entry operations of
 //! [`FsEntryPolicy`], which never follow a final symbolic link. The kind of an

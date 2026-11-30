@@ -3,10 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `HOST.FileSystem` semantics (language/0.6/host.md, "File system"): one
+//! `HOST.FileSystem` semantics (language/0.7/host.md, "File system"): one
 //! implementation for the interpreter provider and the native C ABI. Every
 //! failure is a [`FileError`] that both callers turn into the same BN
-//! `Error`; that includes a path the execution policy denies (0.6.md,
+//! `Error`; that includes a path the execution policy denies (0.7.md,
 //! "`HOST.FileSystem` execution policy": "A denied operation returns `Error`").
 
 use std::fs::File;

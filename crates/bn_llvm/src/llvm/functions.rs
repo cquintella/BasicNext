@@ -212,7 +212,7 @@ pub(crate) fn emit_function(
                 crate::platform_stdio::emit_windows_binary_stdio(text, synchronize_prints);
                 // Every native program applies the environment policy, so a
                 // malformed input stops it (CONFIG_INVALID, exit 2) as it
-                // stops `bni`, imports or not (0.6.md).
+                // stops `bni`, imports or not (0.7.md).
                 let ceiling = super::policy_ceiling(module).bits();
                 if ceiling != 0 || synchronize_prints {
                     let args = vec![

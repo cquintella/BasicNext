@@ -39,7 +39,7 @@ pub(crate) fn emit_user_signature(
     let mut signature =
         LlvmFunction::new_definition(llvm_function_symbol(&function.name), ret, params);
     // Every BN call takes stack, as under `bni`: no call becomes a jump, so
-    // endless recursion stops with `STACK_OVERFLOW` (0.6.md, "Recursion depth").
+    // endless recursion stops with `STACK_OVERFLOW` (0.7.md, "Recursion depth").
     signature.add_attribute(DISABLE_TAIL_CALLS);
     text.blank();
     text.begin_function(signature);

@@ -121,7 +121,7 @@ fn output_held_open_by_a_grandchild_is_kept() {
     assert_eq!((held.return_code, held.stdout.as_str()), (0, "hello"));
 }
 
-/// A pipe still open at the deadline ends the call with `TIMEOUT` (0.6.md,
+/// A pipe still open at the deadline ends the call with `TIMEOUT` (0.7.md,
 /// `HOST.Exec` rule 5: the wall clock runs through pipe end of file).
 #[cfg(unix)]
 #[test]

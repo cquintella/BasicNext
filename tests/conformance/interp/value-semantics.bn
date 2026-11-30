@@ -5,7 +5,7 @@
 
 // Conformance lock for the bni performance work:
 // value semantics and control flow an interpreter rewrite could break.
-// Expected output: value-semantics.expected, by hand from 0.6.md:
+// Expected output: value-semantics.expected, by hand from 0.7.md:
 //   - vectors and STRUCTs are values: a copy never sees later writes
 //     ("Values and copies"), nor does the caller see a callee's copy;
 //   - a value merged after IF/ELSE and carried around a loop is the one of
@@ -13,7 +13,7 @@
 //   - a long expression keeps every temporary of this evaluation:
 //     (3 + 1) * (3 + 2) - 3 * 3 + ((3 - 1) * (3 + 4)) DIV 2 = 20 - 9 + 7;
 //   - FOR AS INT8 125 TO 127 runs three times, STEP -2 descends;
-//   - STRINGs order by Unicode scalar value (0.6.md), so "á" (U+00E1) < "b"
+//   - STRINGs order by Unicode scalar value (0.7.md), so "á" (U+00E1) < "b"
 //     is FALSE; s[0] of "áb" is "á"; "" + "x" is "x";
 //   - "é" (U+00E9) < "ê" (U+00EA), "z" < "á", a prefix sorts first, and
 //     U+1F600 > U+FFFD (four UTF-8 bytes against three); "abc"[2] is "c"

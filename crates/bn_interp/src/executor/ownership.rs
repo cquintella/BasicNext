@@ -90,7 +90,7 @@ impl Executor<'_, '_> {
     }
 
     /// `Release`: one strong reference fewer to every object and region
-    /// `value` holds; the last one destroys it (0.6.md, "Zero strong →
+    /// `value` holds; the last one destroys it (0.7.md, "Zero strong →
     /// destructor"). A vector releases its elements in index order, a
     /// `STRUCT` its fields in reverse declaration order, as an object.
     pub(crate) fn release_owned_value(

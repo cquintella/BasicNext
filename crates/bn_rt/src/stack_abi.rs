@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The stack check of compiled programs (0.6.md, "Recursion depth"):
+//! The stack check of compiled programs (0.7.md, "Recursion depth"):
 //! before each BN call, whether the caller's frame is close to
 //! the end of the running thread's stack, so the program stops with
 //! `STACK_OVERFLOW` instead of a crash. The bounds come from the operating

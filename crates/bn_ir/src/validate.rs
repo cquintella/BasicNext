@@ -803,7 +803,7 @@ fn valid_binary_types(operator: &str, left: &Type, right: &Type, result: &Type) 
 }
 
 fn valid_cast_types(source: &Type, target: &Type) -> bool {
-    // Identity `AS` is a copy for every type (0.6.md, conversions).
+    // Identity `AS` is a copy for every type (0.7.md, conversions).
     if source == target {
         return true;
     }

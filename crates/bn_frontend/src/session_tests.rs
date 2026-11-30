@@ -290,7 +290,7 @@ fn interface_methods_and_function_types_open_no_block() {
 
 #[test]
 fn a_trailing_keyword_operator_continues_the_turn() {
-    // The keyword operators of 0.6.ebnf (the remainder operator is `%`, not a word).
+    // The keyword operators of 0.7.ebnf (the remainder operator is `%`, not a word).
     for operator in ["DIV", "SHL", "SHR", "IS", "IN"] {
         assert!(
             matches!(

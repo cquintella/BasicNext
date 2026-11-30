@@ -390,7 +390,7 @@ impl Executor<'_, '_> {
                     self.call_named_from_slots(&name, arguments, values, *span)?
                 };
                 // A call that stopped returns nothing; only the STOP path of
-                // the IR sees its result (0.6.md, "`STOP`").
+                // the IR sees its result (0.7.md, "`STOP`").
                 let result = if self.stop_code.is_some() {
                     result
                 } else {

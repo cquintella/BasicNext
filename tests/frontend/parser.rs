@@ -84,7 +84,7 @@ fn increment_statement_desugars_to_compound_assignment() {
     else {
         panic!("expected Start");
     };
-    // `t++` is `t += 1`, which is `t = t + 1` (0.6.md, "Compound
+    // `t++` is `t += 1`, which is `t = t + 1` (0.7.md, "Compound
     // assignment"): the statement keeps the compound operator, and its value
     // is the binary whose left operand reads the target.
     let shapes: Vec<IncrementShape<'_>> = statements

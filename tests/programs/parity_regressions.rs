@@ -125,7 +125,7 @@ fn is_pointer_to_void_holds_for_a_non_null_pointer() {
 }
 
 /// `IS POINTER TO INTEGER` on a `POINTER TO VOID` that holds one INTEGER
-/// (0.6.md, BDFL decision 2026-10-16).
+/// (0.7.md, BDFL decision 2026-10-16).
 #[test]
 fn typed_pointer_test_on_an_opaque_pointer_reads_the_allocation() {
     let path = valid_fixture("pointer-typed-test-on-opaque.bn");
@@ -146,7 +146,7 @@ fn typed_pointer_test_on_an_opaque_pointer_reads_the_allocation() {
 }
 
 /// Element and length of `IS POINTER TO T` on an opaque pointer, plus a null
-/// alternative (0.6.md, BDFL decision 2026-10-16).
+/// alternative (0.7.md, BDFL decision 2026-10-16).
 #[test]
 fn pointer_is_reads_element_and_length() {
     let path = valid_fixture("pointer-is-allocation.bn");
@@ -382,7 +382,7 @@ fn struct_values_outside_start_match_on_both_backends() {
 
 /// Recursion that never ends stops with `STACK_OVERFLOW` naming the call, on
 /// both backends, after the output written before it; a tail call takes
-/// stack too, so `bnc` does not loop forever (0.6.md, "Recursion depth").
+/// stack too, so `bnc` does not loop forever (0.7.md, "Recursion depth").
 #[test]
 fn endless_recursion_stops_with_stack_overflow_on_both_backends() {
     for (path, callee) in [
@@ -419,7 +419,7 @@ fn endless_recursion_stops_with_stack_overflow_on_both_backends() {
 
 /// Fixed vectors of two and three dimensions are values natively, as under
 /// `bni`: a copy, an argument, a returned vector, a default and a `STATIC`
-/// each own their rows (0.6.md, value semantics).
+/// each own their rows (0.7.md, value semantics).
 #[test]
 fn nested_vectors_are_values_on_both_backends() {
     let path = valid_fixture("nested-vector-values.bn");

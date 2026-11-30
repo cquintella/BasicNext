@@ -9,7 +9,7 @@
 //! read it directly: nothing guesses whether the header exists.
 //! `[ ref_count: AtomicU64 ][ len: u64 ][ bytes... ]`
 //! The value pointer is `base + 16`. A STRING is `len` bytes of UTF-8 and is
-//! delimited by `len`, not by a terminator: it may contain U+0000 (0.6.md,
+//! delimited by `len`, not by a terminator: it may contain U+0000 (0.7.md,
 //! "`STRING`"), and every reader takes exactly `len` bytes. The allocator writes
 //! one 0 byte after the payload as a guard; it is not part of the value and
 //! no reader may rely on it.
@@ -558,7 +558,7 @@ fn string_concat(
 }
 
 /// Orders two strings by Unicode scalar (`-1`, `0`, `1`). Valid UTF-8 byte
-/// order is scalar order (0.6.md, STRING comparisons).
+/// order is scalar order (0.7.md, STRING comparisons).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_cmp(left: *const c_char, right: *const c_char) -> i32 {

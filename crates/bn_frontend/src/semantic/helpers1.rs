@@ -328,7 +328,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             .iter()
             .all(|actual| expected.iter().any(|expected| compatible(expected, actual))),
         // A numeric literal takes one alternative, which it must fit
-        // (0.6.md, "Numeric literals in alternative types").
+        // (0.7.md, "Numeric literals in alternative types").
         (Type::Alternative(expected), actual @ (Type::IntegerLiteral(_) | Type::FloatLiteral)) => {
             NumericClass::of_literal(actual)
                 .and_then(|class| numeric_alternative(expected, class))
@@ -393,7 +393,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
     }
 }
 /// `INTEGER[]` and `INTEGER[][3]` accept a vector whose first dimension
-/// varies and whose remaining dimensions match (0.6.md, vectors, A8).
+/// varies and whose remaining dimensions match (0.7.md, vectors, A8).
 pub(crate) fn open_first_dimension(expected: &[u64], actual: &[u64]) -> bool {
     expected.len() == actual.len()
         && expected.first() == Some(&u64::MAX)

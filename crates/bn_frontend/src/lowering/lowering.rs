@@ -424,7 +424,7 @@ pub(crate) fn lower_instance_fields(
 /// `arc-shared-core-0.6.5`, "Destruction sequence, generated once"): run by
 /// ARC after the destructor chain, it releases the class's own strong fields
 /// in reverse declaration order, then calls its base class's, so derived
-/// fields go before base fields (0.6.md, "Zero strong → destructor").
+/// fields go before base fields (0.7.md, "Zero strong → destructor").
 /// The declaration of a class being lowered: its module prefix, name, base
 /// class, member statements and span.
 pub(crate) struct ClassBody<'a> {

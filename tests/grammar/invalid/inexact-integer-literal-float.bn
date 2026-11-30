@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// 2^53 + 1 is not a FLOAT value (0.6.md, "Numeric operands").
+// 2^53 + 1 is not a FLOAT value (0.7.md, "Numeric operands").
 FUNCTION Start() AS VOID
     LET f AS FLOAT = 1.0
     PRINT f * 9007199254740993

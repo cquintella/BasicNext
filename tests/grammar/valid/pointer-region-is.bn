@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // POINTER TO INTEGER[] OR NULL answers IS from the declared element and the
-// stored length (0.6.md, BDFL decision 2026-10-16). NEW INTEGER[3] is
+// stored length (0.7.md, BDFL decision 2026-10-16). NEW INTEGER[3] is
 // VOID, INTEGER[] and INTEGER[3]. INTEGER[1] and INTEGER[0] name another
 // length. NULL fails every pointer test. A different element is not a
 // compatible alternative, so it is not a runtime answer.

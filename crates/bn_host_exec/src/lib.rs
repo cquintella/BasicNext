@@ -216,7 +216,7 @@ fn read_pipe<R: Read>(mut pipe: R, capture_limit: usize) -> StreamCapture {
 }
 
 /// Waits for one stream's capture until `deadline`. The wall clock runs
-/// through pipe end of file (0.6.md, `HOST.Exec` rule 5): a process the child
+/// through pipe end of file (0.7.md, `HOST.Exec` rule 5): a process the child
 /// started may keep the pipe open after the child exits, and its output is
 /// never dropped — the call ends with `TIMEOUT` instead.
 fn collect(

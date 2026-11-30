@@ -92,7 +92,7 @@ impl<'a> Executor<'a, '_> {
                 }
                 // A STOP in a call the IR checks (`$stopping` follows) is
                 // handled by the IR, which releases this function's locals
-                // first (0.6.md, "`STOP`"); any other one stops at once.
+                // first (0.7.md, "`STOP`"); any other one stops at once.
                 if self.stop_code.is_some()
                     && !is_stop_check(instruction)
                     && !current

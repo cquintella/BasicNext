@@ -7,7 +7,7 @@
 //! reproducible pseudo-random programs (the seed is in the failure message)
 //! of creations, aliases, reassignments, `NULL`, and field stores, run on
 //! `bni` and on a `bnc` executable, and compared with a model of the rules
-//! of `0.6.md` ("Memory model (ARC)") written here: an assignment retains
+//! of `0.7.md` ("Memory model (ARC)") written here: an assignment retains
 //! the new value and then releases the previous one; the end of `Start`
 //! releases its locals in reverse declaration order; a destroyed holder
 //! releases its field. Every destructor prints, so the output is the exact

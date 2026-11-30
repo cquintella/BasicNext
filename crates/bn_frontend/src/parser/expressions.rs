@@ -3,7 +3,7 @@ use super::*;
 
 /// The binding level of `**`. A unary `-` or `NOT` parses its operand from
 /// this level, so the operand takes in a power: `-2 ** 2` is `-(2 ** 2)`
-/// (`0.6.ebnf` `unary-expression`; 0.6.md "Operators").
+/// (`0.7.ebnf` `unary-expression`; 0.7.md "Operators").
 const POWER_PRECEDENCE: u8 = 10;
 
 pub(crate) struct ExpressionParser<'a> {
@@ -569,7 +569,7 @@ impl<'a> ExpressionParser<'a> {
                 tokens.push(self.identifier_token()?);
             }
         }
-        // `vector-type` in `is-test` (0.6.ebnf): `x IS INT32[2]` tests the
+        // `vector-type` in `is-test` (0.7.ebnf): `x IS INT32[2]` tests the
         // vector type; it is not `(x IS INT32)[2]`.
         let mut dimensions = Vec::new();
         if !matches!(&first.kind, TokenKind::Keyword(word) if word == "POINTER") {

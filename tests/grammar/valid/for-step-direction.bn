@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// A positive step counts up and a negative step counts down (0.6.md).
+// A positive step counts up and a negative step counts down (0.7.md).
 
 FUNCTION Start() AS VOID
     FOR up AS INTEGER = 1 TO 3 STEP 1

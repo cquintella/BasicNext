@@ -124,7 +124,7 @@ fn integer_literal_value(text: &str) -> Option<i128> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-/// `constant-literal` in `0.6.ebnf` (0.6.2 C1): a minus sign applied to one
+/// `constant-literal` in `0.7.ebnf` (0.6.2 C1): a minus sign applied to one
 /// integer or floating-point literal is itself a literal, so `-1` folds into
 /// `Literal::Integer("-1")`. Negative integers are written in decimal
 /// (`-0xFF` → `"-255"`) because every downstream integer parser strips a

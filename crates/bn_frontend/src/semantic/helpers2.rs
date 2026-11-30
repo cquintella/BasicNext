@@ -420,7 +420,7 @@ pub(crate) fn written_bindings(statements: &[Statement]) -> HashSet<String> {
 
 /// The local bindings a block writes at any depth: the name target of an
 /// assignment or of an `INPUT`. A narrowing of one of them cannot outlive
-/// the block, nor survive into the next iteration of a loop body (0.6.md,
+/// the block, nor survive into the next iteration of a loop body (0.7.md,
 /// "`IS` narrowing").
 fn written_bindings_unguarded(statements: &[Statement]) -> HashSet<String> {
     let mut written = HashSet::new();

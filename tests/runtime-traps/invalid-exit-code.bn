@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // STOP of a value outside 0..255 stops with INVALID_EXIT_CODE, status 1.
-// The caret is FUNCTION Start (0.6.md, "Control flow").
+// The caret is FUNCTION Start (0.7.md, "Control flow").
 
 FUNCTION Start() AS INTEGER
     LET code AS INTEGER = -1

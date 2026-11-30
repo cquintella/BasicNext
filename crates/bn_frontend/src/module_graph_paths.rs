@@ -12,7 +12,7 @@ use super::Loader;
 
 impl Loader<'_> {
     /// Whether `root` holds the module `parts` with every directory and the
-    /// file named letter for letter (0.6.md, "Module names and files"), even on
+    /// file named letter for letter (0.7.md, "Module names and files"), even on
     /// a file system that ignores case.
     pub(super) fn exact_module_exists(&mut self, root: &Path, parts: &[String]) -> bool {
         let Some((file, directories)) = parts.split_last() else {

@@ -154,7 +154,7 @@ fn read_struct_fields_are_not_unused_bindings() {
 
 /// A vector literal without a declared destination takes the first element's
 /// type; `[1, 2.5]` is a `TYPE_MISMATCH` naming the element, not an
-/// `INVALID_IR` (0.6.md, "Vector literals take a declared destination").
+/// `INVALID_IR` (0.7.md, "Vector literals take a declared destination").
 #[test]
 fn mixed_numeric_vector_literal_is_a_type_mismatch() {
     for tool in [bni(), bnc()] {

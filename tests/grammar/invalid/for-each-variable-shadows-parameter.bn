@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Parameters count as declared at the top of the body, so a FOR EACH
-// variable with a parameter's name is DUPLICATE_NAME (0.6.md, "Scopes and
+// variable with a parameter's name is DUPLICATE_NAME (0.7.md, "Scopes and
 // bindings").
 FUNCTION Spell(c AS STRING) AS VOID
     FOR EACH c AS STRING IN "ab"

@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // An integer literal with no destination is INT32 and must fit it
-// (0.6.md, "Integer constants without a destination").
+// (0.7.md, "Integer constants without a destination").
 FUNCTION Start() AS VOID
     PRINT 3000000000
 END FUNCTION

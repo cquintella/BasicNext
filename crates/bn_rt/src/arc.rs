@@ -301,7 +301,7 @@ impl ArcCore {
     }
 
     /// The addresses of the objects still alive: what a task's module copy
-    /// holds when its program ends (`0.6.md`, "Isolation and conformance"),
+    /// holds when its program ends (`0.7.md`, "Isolation and conformance"),
     /// for `bnc` to free with no `DESTRUCTOR`, as `bni` drops the copy's
     /// core. An object in the middle of its destruction (count zero) is left
     /// to the destruction, which frees it.

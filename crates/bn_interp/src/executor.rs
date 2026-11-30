@@ -75,7 +75,7 @@ fn binary(
         };
     }
     if let (Value::String(left), Value::String(right)) = (left, right) {
-        // UTF-8 byte order is Unicode scalar order (0.6.md), so the bytes
+        // UTF-8 byte order is Unicode scalar order (0.7.md), so the bytes
         // compare without decoding; only an ordering operator asks for it.
         let order = || left.as_bytes().cmp(right.as_bytes());
         return match operator {
@@ -303,7 +303,7 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
         (Value::Integer(number, _), Type::Integer(_)) => checked_integer(Some(*number), ty, span),
         (Value::Float(number, _), Type::Float(_)) => finite_float(*number, float_kind(ty), span),
         // A number stored as `INT64 OR Error` becomes that alternative's
-        // width: `IS INT64` must hold (0.6.md, IS tests a declared
+        // width: `IS INT64` must hold (0.7.md, IS tests a declared
         // alternative), as it does in compiled code. Only a single numeric
         // alternative of the value's class is unambiguous; an exact width
         // match stays as it is.
@@ -404,7 +404,7 @@ fn checked_integer(value: Option<i128>, ty: &Type, span: Span) -> Result<Value, 
         value.ok_or_else(|| numeric_overflow(bn_diag::trap_texts::PERFORMING_INTEGER_OP, span))?;
     // Lowering folds every operation on integer constants that keeps a
     // literal type into one `Constant`, so an operation always has a sized
-    // type here (0.6.md, "Integer constants without a destination").
+    // type here (0.7.md, "Integer constants without a destination").
     let kind = integer_kind(ty).unwrap_or(IntegerType::Int32);
     let (minimum, maximum) = integer_range(kind);
     if !(minimum..=maximum).contains(&value) {

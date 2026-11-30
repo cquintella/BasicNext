@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The resources of one module copy (`0.6.md`, "Isolation and conformance"):
+//! The resources of one module copy (`0.7.md`, "Isolation and conformance"):
 //! the program's, and a fresh one for each `ASYNC` task and library callback
 //! both backends run. Every handle table — files, sockets, and library
 //! handles — belongs to the copy that runs on the

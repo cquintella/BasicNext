@@ -702,7 +702,7 @@ END FUNCTION
 #[test]
 fn release_of_self_in_a_destructor_ends_only_the_binding() {
     // SELF is the receiver parameter: RELEASE ends the binding and owns no
-    // reference (0.6.md, "`RELEASE`"), so the object is destroyed once; a
+    // reference (0.7.md, "`RELEASE`"), so the object is destroyed once; a
     // second RELEASE SELF is a double release.
     let source = r#"
 CLASS Box
@@ -733,7 +733,7 @@ END FUNCTION
 
 #[test]
 fn a_destroyed_object_runs_its_destructors_then_releases_fields_derived_first() {
-    // 0.6.md, "Zero strong → destructor": the destructor chain (most derived
+    // 0.7.md, "Zero strong → destructor": the destructor chain (most derived
     // first), then the strong fields in reverse declaration order, derived
     // fields before base fields (the generated `$release` functions).
     let source = r#"

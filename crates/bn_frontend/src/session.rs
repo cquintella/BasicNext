@@ -218,7 +218,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                             TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT"
                         );
                     // `FUNCTION(...)` is a type, and an INTERFACE method has no
-                    // body (0.6.ebnf): neither opens a block.
+                    // body (0.7.ebnf): neither opens a block.
                     let is_type = matches!(
                         tokens.get(index + 1).map(|next| &next.kind),
                         Some(TokenKind::Symbol(Symbol::LeftParen))

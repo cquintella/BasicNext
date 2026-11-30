@@ -69,7 +69,7 @@ impl Analyzer {
                 }
             }
             // Only Console, Args and NumProcs are used without an IMPORT
-            // (0.6.md, "Which capabilities need IMPORT").
+            // (0.7.md, "Which capabilities need IMPORT").
             ExpressionKind::HostCapability { name }
                 if !matches!(name.as_str(), "Console" | "Args" | "NumProcs")
                     && !self
@@ -121,7 +121,7 @@ impl Analyzer {
                 let mut element_type = Type::Unknown;
                 for value in values {
                     let actual = self.expression(value, locals)?;
-                    // The rule of 0.6.md, "Vector literals take a declared
+                    // The rule of 0.7.md, "Vector literals take a declared
                     // destination": a scalar element is checked against the
                     // first element's type by the assignment rules; rows keep
                     // their own check.
@@ -340,7 +340,7 @@ impl Analyzer {
                             && float_literal_leaf(expression).is_some()
                         {
                             // A negated float literal is a literal: it takes the
-                            // type of the operand beside it (0.6.md, "Floating-point
+                            // type of the operand beside it (0.7.md, "Floating-point
                             // literals out of range").
                             Ok(Type::FloatLiteral)
                         } else {
@@ -370,7 +370,7 @@ impl Analyzer {
                     self.validate_is_test(&left_type, right, expression.span)?;
                     Ok(Type::Boolean)
                 } else if (operator == "AND" || operator == "OR") && left_type == Type::Boolean {
-                    // The right operand sees a narrowed binding (0.6.md, "`IS` narrowing").
+                    // The right operand sees a narrowed binding (0.7.md, "`IS` narrowing").
                     let narrowed = self.narrowed_locals(left, locals, operator == "AND")?;
                     let right_type = self.expression(right, &narrowed)?;
                     if right_type != Type::Boolean {

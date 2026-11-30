@@ -545,7 +545,7 @@ fn build_emits_multiple_integer_prints() {
     assert!(llvm.contains("add i64 0, 3"));
 }
 
-// A constant with no destination is INT32 (0.6.md, "Integer constants without
+// A constant with no destination is INT32 (0.7.md, "Integer constants without
 // a destination").
 #[test]
 fn build_constant_folds_integer_expression() {

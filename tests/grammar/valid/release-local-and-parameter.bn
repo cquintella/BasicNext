@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // RELEASE takes a local binding or a parameter of any type, alternatives
-// included, as Swift `consume` (0.6.md, "`RELEASE`"). Each object is freed
+// included, as Swift `consume` (0.7.md, "`RELEASE`"). Each object is freed
 // when its last strong binding ends; RELEASE of a parameter ends only the
 // callee binding.
 CLASS Item

@@ -106,7 +106,7 @@ pub(crate) fn lower_terminator(
             let operand = coerce_return_operand(text, *value, stop_ty);
             cleanup_owned_memory(text, module, analysis, symbols, state);
             // The caller sees the STOP through `$stopping` and releases its
-            // own locals in turn (0.6.md, "`STOP`"); the value returned is
+            // own locals in turn (0.7.md, "`STOP`"); the value returned is
             // never read.
             text.emit(LlvmInst::store(
                 LlvmType::I32,

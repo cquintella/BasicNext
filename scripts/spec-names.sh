@@ -5,9 +5,9 @@
 # What it is for
 #   Before a change names a keyword, type, construct, member or protocol
 #   method, the name must exist in the specification: the reserved words
-#   (language/0.6/keywords.md), the grammar (language/0.6/0.6.ebnf), the
+#   (language/0.7/keywords.md), the grammar (language/0.7/0.7.ebnf), the
 #   module declarations (modules/bn/*.bn) or the editor services
-#   (language/0.6/ide-tooling.md). Reserved words are exact uppercase, so a
+#   (language/0.7/ide-tooling.md). Reserved words are exact uppercase, so a
 #   name found only in another letter case is reported as such. Words of
 #   other BASIC dialects that Basic Next does not have are flagged.
 #
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$names" ] || die "no name given"
 
-spec="$root/language/0.6"
+spec="$root/language/0.7"
 # Words of other BASIC dialects that Basic Next does not have.
 other_dialects=" SUB WEND ELSEIF REM TRY CATCH SELECT GOSUB "
 
@@ -54,7 +54,7 @@ other_dialects=" SUB WEND ELSEIF REM TRY CATCH SELECT GOSUB "
 defined_in() {
   local name=$1 flags=$2
   grep -lx $flags -- "$name" "$spec/keywords.md" 2>/dev/null
-  grep -lF $flags -- "\"$name\"" "$spec/0.6.ebnf" 2>/dev/null
+  grep -lF $flags -- "\"$name\"" "$spec/0.7.ebnf" 2>/dev/null
   grep -lF $flags -- '`'"$name"'`' "$spec/ide-tooling.md" 2>/dev/null
   for dir in $module_dirs; do
     grep -lw $flags -- "$name" "$dir"/*.bn 2>/dev/null
@@ -77,10 +77,10 @@ for name in $names; do
   fi
   other=$(defined_in "$name" "-i" | head -3 | tr '\n' ' ')
   if [ -n "$other" ]; then
-    spelling=$( { grep -hix -- "$name" "$spec/keywords.md"; grep -hoiF -- "\"$name\"" "$spec/0.6.ebnf" | tr -d '"'; for dir in $module_dirs; do grep -hoiw -- "$name" "$dir"/*.bn; done; } 2>/dev/null | grep -vxF -- "$name" | sort -u | head -3 | tr '\n' ' ')
+    spelling=$( { grep -hix -- "$name" "$spec/keywords.md"; grep -hoiF -- "\"$name\"" "$spec/0.7.ebnf" | tr -d '"'; for dir in $module_dirs; do grep -hoiw -- "$name" "$dir"/*.bn; done; } 2>/dev/null | grep -vxF -- "$name" | sort -u | head -3 | tr '\n' ' ')
     printf '%-8s %-20s %s\n' CASE "$name" "defined only as: $spelling(letter case changes meaning)"
   else
-    printf '%-8s %-20s %s\n' MISSING "$name" "not in keywords.md, 0.6.ebnf, ide-tooling.md or the module declarations"
+    printf '%-8s %-20s %s\n' MISSING "$name" "not in keywords.md, 0.7.ebnf, ide-tooling.md or the module declarations"
   fi
   status=1
 done

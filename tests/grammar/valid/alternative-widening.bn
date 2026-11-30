@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Widening an alternative keeps the alternative the value holds
-// (0.6.md, "Alternative types: identity and assignment", rule 3).
+// (0.7.md, "Alternative types: identity and assignment", rule 3).
 CLASS Holder
     PUBLIC value AS INT32 OR NULL OR Error = NULL
     PUBLIC FUNCTION CONSTRUCTOR()

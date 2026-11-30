@@ -1,7 +1,7 @@
 # Basic Next grammar fixtures
 
 These are source-level conformance fixtures for the active grammar,
-`language/0.6/0.6.ebnf`. They are intentionally framework-free: `bni check`
+`language/0.7/0.7.ebnf`. They are intentionally framework-free: `bni check`
 must accept every file under `valid/` and reject every file under `invalid/`
 with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 

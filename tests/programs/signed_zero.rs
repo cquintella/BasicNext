@@ -16,7 +16,7 @@ const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 const SIGNED_ZERO_PROGRAM: &str = "FUNCTION Start() AS VOID\n    LET z AS FLOAT = 0.0\n    LET m AS FLOAT = -z\n    LET copy AS FLOAT = m\n    LET single AS FLOAT32 = -0.0\n    PRINT -0.0, m, copy, 0.0 * -1.0, -m, single\nEND FUNCTION\n";
 
 /// IEEE 754: `-(+0)` is `-0`, a copy keeps the bits, `+0 * -1` is `-0`,
-/// `-(-0)` is `+0`; `PRINT` writes `-0.0` (0.6.md, "PRINT").
+/// `-(-0)` is `+0`; `PRINT` writes `-0.0` (0.7.md, "PRINT").
 const SIGNED_ZERO_OUTPUT: &str = "-0.0 -0.0 -0.0 -0.0 0.0 -0.0\n";
 
 #[test]

@@ -245,7 +245,7 @@ fn primitive_type_tests_match_their_runtime_values() {
 }
 
 /// An empty rooted scope keeps the provider (operations return an Error);
-/// only `without_filesystem` removes it (0.6.md).
+/// only `without_filesystem` removes it (0.7.md).
 #[test]
 fn a_denying_filesystem_policy_still_provides_the_capability() {
     let host = super::HostEnv::fixed(Vec::new(), 0, 0);

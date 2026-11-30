@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// The four `Error` fields (language/0.6/error.md) read the same on both
+// The four `Error` fields (language/0.7/error.md) read the same on both
 // backends. Which values producers fill in is covered per domain.
 IMPORT HOST.FileSystem AS FS
 

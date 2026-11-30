@@ -3,11 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Portable `Error.Code` constants (language/0.6/error.md), one table per
+//! Portable `Error.Code` constants (language/0.7/error.md), one table per
 //! capability. The frontend exposes them as members (`FS.NOT_FOUND`) and the
 //! shared runtime cores produce them, so a value is written once.
 
-/// `HOST.FileSystem` codes (language/0.6/host.md, "File system errors").
+/// `HOST.FileSystem` codes (language/0.7/host.md, "File system errors").
 pub mod fs {
     pub const INVALID_ARGUMENT: i32 = 1;
     pub const NOT_FOUND: i32 = 2;
@@ -39,7 +39,7 @@ pub mod fs {
     ];
 }
 
-/// `HOST.Net` codes (language/0.6/host-net.md, "Errors").
+/// `HOST.Net` codes (language/0.7/host-net.md, "Errors").
 pub mod net {
     pub const INVALID_ARGUMENT: i32 = 1;
     pub const TIMEOUT: i32 = 2;
@@ -73,7 +73,7 @@ pub mod net {
     ];
 }
 
-/// `HOST.Exec` codes (language/0.6/0.6.md, "HOST.Exec Errors").
+/// `HOST.Exec` codes (language/0.7/0.7.md, "HOST.Exec Errors").
 pub mod exec {
     pub const INVALID_ARGUMENT: i32 = 1;
     pub const PROGRAM_NOT_FOUND: i32 = 2;
@@ -103,7 +103,7 @@ pub mod exec {
     ];
 }
 
-/// `HOST.Env` codes (language/0.6/host-env.md, "Errors").
+/// `HOST.Env` codes (language/0.7/host-env.md, "Errors").
 pub mod env {
     pub const NOT_SET: i32 = 1;
     pub const INVALID_NAME: i32 = 2;

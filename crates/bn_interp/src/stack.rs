@@ -36,7 +36,7 @@ pub(crate) fn stack_address() -> usize {
     std::ptr::addr_of!(marker) as usize
 }
 
-/// `STACK_OVERFLOW` for the call to `name` at `span` (0.6.md, "Recursion
+/// `STACK_OVERFLOW` for the call to `name` at `span` (0.7.md, "Recursion
 /// depth"): the program stops instead of the interpreter aborting.
 #[must_use]
 pub(crate) fn stack_overflow(name: impl Into<String>, span: Span) -> Diagnostic {

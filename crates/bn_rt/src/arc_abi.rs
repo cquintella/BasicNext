@@ -6,7 +6,7 @@
 //! C ABI of the ARC core (`arc`) for `bnc`: one core per module copy, as in
 //! `bni` — the program's on its main thread, and a fresh one for each `ASYNC`
 //! task ([`run_in_fresh_core`]). A copy shares no object with another
-//! (`0.6.md`, "Isolation and conformance"), so every operation on an object
+//! (`0.7.md`, "Isolation and conformance"), so every operation on an object
 //! runs on the thread whose core counts it, and no lock is needed; an
 //! operation from another thread finds no live object and reports a broken
 //! invariant. Every function takes and returns plain integers (an object id
@@ -277,7 +277,7 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
 
 /// Runs `task`, an `ASYNC` task's trampoline call, on a fresh core: its
 /// module copy's objects. When it returns, the end of the task is the end of
-/// that program (`0.6.md`, "Isolation and conformance"): what the copy still
+/// that program (`0.7.md`, "Isolation and conformance"): what the copy still
 /// holds — through its `STATIC` fields or a cycle — ceases to exist with no
 /// `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's core.
 /// The worker's own core comes back afterwards.

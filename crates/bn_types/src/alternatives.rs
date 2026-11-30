@@ -6,7 +6,7 @@
 //! Stable codes for the members of an alternative type. A backend that tags
 //! an alternative stores the code of the member it holds; because the code
 //! depends only on the member, the order of an alternative's members does
-//! not matter and widening an alternative (0.6.md, "Alternative types:
+//! not matter and widening an alternative (0.7.md, "Alternative types:
 //! identity and assignment") keeps the tag.
 
 use crate::{FloatType, IntegerType, Type};

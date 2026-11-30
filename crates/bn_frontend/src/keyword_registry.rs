@@ -10,8 +10,8 @@
 
 /// Active language specification files, relative to the workspace root. The
 /// only place the toolchain names the spec version: bump both on a new line.
-pub const SPEC_KEYWORDS: &str = "language/0.6/keywords.md";
-pub const SPEC_EBNF: &str = "language/0.6/0.6.ebnf";
+pub const SPEC_KEYWORDS: &str = "language/0.7/keywords.md";
+pub const SPEC_EBNF: &str = "language/0.7/0.7.ebnf";
 
 pub(crate) const RESERVED_BEGIN: &str = "<!-- reserved-words:start -->";
 pub(crate) const RESERVED_END: &str = "<!-- reserved-words:end -->";

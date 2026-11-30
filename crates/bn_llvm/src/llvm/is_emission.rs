@@ -233,7 +233,7 @@ fn emit_static_is(
     }
     // On a pointer value the only valid tests are pointer tests (semantic
     // analysis rejects the rest). `IS POINTER TO VOID` holds for every
-    // non-NULL pointer (`0.6.md`). Any other `IS POINTER TO T` reads the
+    // non-NULL pointer (`0.7.md`). Any other `IS POINTER TO T` reads the
     // allocation: the element code (field 2 of a `POINTER TO VOID`, the
     // static element of a typed pointer) and the length.
     if matches!(left_ty, Type::Pointer { .. }) {

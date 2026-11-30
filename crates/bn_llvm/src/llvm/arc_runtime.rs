@@ -25,7 +25,7 @@ use crate::runtime_abi::{
 /// Byte offset of the core id in an object or region header.
 pub(crate) const ID_OFFSET: i64 = crate::layout::POINTER_BYTES as i64;
 
-/// A `STOP` outside `Start` (0.6.md, "`STOP`"): the function stores its
+/// A `STOP` outside `Start` (0.7.md, "`STOP`"): the function stores its
 /// code, raises the flag, and returns; each caller's `$stopping` check reads
 /// and clears the flag, releases its locals, and stops in turn.
 pub(crate) const STOPPING_GLOBAL: &str = ".bn_stopping";

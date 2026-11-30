@@ -1,8 +1,8 @@
-// BNLog external-module interface (language/0.6/bnlog.md, "API (0.6.5)").
+// BNLog external-module interface (language/0.7/bnlog.md, "API (0.6.5)").
 // The members are supplied by the runtime; the bodies below only satisfy
 // their declared types and never run.
 
-// Error codes (language/0.6/bnlog.md "Errors").
+// Error codes (language/0.7/bnlog.md "Errors").
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST DUPLICATE AS INTEGER = 2
 EXPORT CONST LIMIT AS INTEGER = 3

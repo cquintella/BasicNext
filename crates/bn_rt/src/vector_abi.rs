@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Fixed vectors of two or more dimensions in compiled programs (0.6.md,
+//! Fixed vectors of two or more dimensions in compiled programs (0.7.md,
 //! value semantics): links the rows of a binding's own
 //! storage and copies the elements of another vector of the same shape into
 //! it, so no binding shares a row with another.

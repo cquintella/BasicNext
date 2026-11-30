@@ -74,11 +74,11 @@ pub const INTRINSICS: &[&str] = &[FOR_CONDITION, FOR_FITS, STOPPING, STOP_CODE];
 pub const FOR_CONDITION: &str = "$for_condition";
 
 /// `$for_fits(current, step)`: `current + step` stays inside `current`'s type.
-/// A counted `FOR` ends instead of overflowing (0.6.md, control flow, C3).
+/// A counted `FOR` ends instead of overflowing (0.7.md, control flow, C3).
 pub const FOR_FITS: &str = "$for_fits";
 
 /// `$stopping()` (`BOOLEAN`): a `STOP` ran in the call just made, so this
-/// function releases its locals and stops too (0.6.md, "`STOP`").
+/// function releases its locals and stops too (0.7.md, "`STOP`").
 pub const STOPPING: &str = "$stopping";
 
 /// `$stop_code()` (`INTEGER`): the code of that `STOP`.

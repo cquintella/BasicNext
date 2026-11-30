@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Which declared alternative a numeric literal takes (0.6.md, "Numeric
+//! Which declared alternative a numeric literal takes (0.7.md, "Numeric
 //! literals in alternative types"). Semantic analysis accepts or rejects the
 //! store with it; the backends store the value as that alternative.
 
@@ -26,7 +26,7 @@ pub fn parse_integer(text: &str) -> Option<i128> {
 /// Integer literal `text` (optionally negative) as the text of a
 /// floating-point literal of `kind`, when its value is exactly representable
 /// in `kind`. A literal takes the floating-point type it meets only when it
-/// fits (0.6.md, "Numeric operands"; for bindings, "Integer literals for
+/// fits (0.7.md, "Numeric operands"; for bindings, "Integer literals for
 /// floating-point bindings (C2)"). `None` when it does not fit or is
 /// malformed.
 #[must_use]

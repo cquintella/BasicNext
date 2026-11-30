@@ -583,7 +583,7 @@ END FUNCTION\n",
         ])
         .output()
         .expect("run interpreted deny fixture");
-    // `deny` narrows both backends the same way (0.6.md): the capability
+    // `deny` narrows both backends the same way (0.7.md): the capability
     // stays bound and the operation returns `Error(FS.POLICY_DENIED)`; only
     // a host without the provider fails before Start.
     assert_eq!(
@@ -606,7 +606,7 @@ END FUNCTION\n",
         ])
         .output()
         .expect("run interpreted read-only fixture");
-    // 0.6.md "`HOST.FileSystem` execution policy": a denied operation returns
+    // 0.7.md "`HOST.FileSystem` execution policy": a denied operation returns
     // `Error` on both backends.
     assert_eq!(
         interpreted_read_only.status.code(),
@@ -869,8 +869,8 @@ fn is_on_error_alternatives_matches_across_backends() {
 
 /// Every HOST.FileSystem error code a program can provoke portably, with its
 /// operation, message, and cause, is identical on both backends
-/// (language/0.6/host.md, "File system errors"; error.md). A denied
-/// operation returns `Error` (0.6.md).
+/// (language/0.7/host.md, "File system errors"; error.md). A denied
+/// operation returns `Error` (0.7.md).
 #[test]
 fn filesystem_errors_report_code_operation_message_and_cause() {
     let fixture = std::path::absolute("tests/host/fs_errors.bn").expect("fixture path");
@@ -1084,7 +1084,7 @@ fn conversions_example_matches_spec_and_native() {
 }
 
 /// 0.6.2 C1/C2: negative constant literals and integer literals for FLOAT
-/// bindings; expected lines are fixed in `language/0.6/0.6.md`.
+/// bindings; expected lines are fixed in `language/0.7/0.7.md`.
 #[test]
 fn constant_literals_match_spec_and_native() {
     for (path, expected) in [
@@ -1769,7 +1769,7 @@ fn type_test_on_a_general_alternative_matches_across_backends() {
     native_matches_interpreter(path);
 }
 
-/// A numeric literal takes the member `numeric_alternative` picks (0.6.md,
+/// A numeric literal takes the member `numeric_alternative` picks (0.7.md,
 /// "Numeric literals in alternative types"), on both backends.
 #[test]
 fn literal_into_numeric_alternative_matches_across_backends() {
@@ -1799,7 +1799,7 @@ fn vector_returns_and_vector_type_tests_follow_the_grammar() {
     native_matches_interpreter(path);
 }
 
-/// Fixed vectors are values (`0.6.md`, "value / copy semantics") on both
+/// Fixed vectors are values (`0.7.md`, "value / copy semantics") on both
 /// backends: assignment, argument, `STATIC` and return copy the elements
 /// (a defect of 2026-10-07: the native backend
 /// shared the storage, or pointed into a dead frame).
@@ -1864,7 +1864,7 @@ fn object_in_a_general_alternative_is_released_once_on_both_backends() {
 
 /// `RELEASE` of a local of any type (alternatives included) drops the object
 /// it holds; `RELEASE` of a parameter ends only the callee's binding, so the
-/// caller's object lives on (0.6.md, "`RELEASE`"). The native backend used
+/// caller's object lives on (0.7.md, "`RELEASE`"). The native backend used
 /// to free the caller's object.
 #[test]
 fn inherited_fields_initialize_once_and_release_derived_first() {

@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // A step that is 0 at run time stops with INVALID_FOR_STEP. A literal
-// STEP 0 is rejected earlier, so the step here is a variable (0.6.md).
+// STEP 0 is rejected earlier, so the step here is a variable (0.7.md).
 
 FUNCTION Start() AS VOID
     LET step AS INTEGER = 0

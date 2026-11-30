@@ -172,7 +172,7 @@ pub fn host_member_names(owner: &str) -> Vec<String> {
 }
 
 /// The portable `Error` codes of each capability, as `INTEGER` members
-/// (`FS.NOT_FOUND`, `Net.TIMEOUT`; language/0.6/host.md and host-net.md),
+/// (`FS.NOT_FOUND`, `Net.TIMEOUT`; language/0.7/host.md and host-net.md),
 /// from the one table in `bn_types::error_codes`.
 fn declare_error_codes(catalog: &mut Catalog) {
     for (owner, codes) in [

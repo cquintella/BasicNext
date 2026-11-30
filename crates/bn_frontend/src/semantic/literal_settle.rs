@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! An integer constant that reaches no destination is `INTEGER` (`INT32`)
-//! (0.6.md, "Integer constants without a destination"; BDFL decision,
+//! (0.7.md, "Integer constants without a destination"; BDFL decision,
 //! 2026-10-28).
 //!
 //! Analysis folds a constant such as `10 ** 30` to its exact value so that a
@@ -42,7 +42,7 @@ impl Analyzer {
         crate::stack::guarded(|| self.settle_node_unguarded(expression, context))
     }
 
-    /// A literal, or a minus sign applied to one (0.6.md, C1), is a leaf: it
+    /// A literal, or a minus sign applied to one (0.7.md, C1), is a leaf: it
     /// must fit and keeps its literal type, which every backend reads as a
     /// constant of the operation's type. An operation becomes `INT32`.
     fn settle_node_unguarded(
@@ -155,7 +155,7 @@ fn literal_leaf(expression: &Expression) -> Option<i128> {
 }
 
 /// `/`, and `**` with a negative constant exponent, are `FLOAT64` on
-/// integer operands (0.6.md, "Operators").
+/// integer operands (0.7.md, "Operators").
 fn has_float_result(operator: &str, right: &Expression) -> bool {
     operator == "Slash"
         || operator == "Power" && constant_integer(right).is_some_and(|exponent| exponent < 0)

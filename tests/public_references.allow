@@ -3,3 +3,6 @@
 language/0.6/0.6.md	HMAC-SHA-256	a public algorithm name
 language/0.6/bncrypto.md	FIPS 186-5	a section of a public standard
 language/0.6/bncrypto.md	A.2.2), so a generated key	a section of a public standard
+language/0.7/0.7.md	HMAC-SHA-256	a public algorithm name
+language/0.7/bncrypto.md	FIPS 186-5	a section of a public standard
+language/0.7/bncrypto.md	A.2.2), so a generated key	a section of a public standard

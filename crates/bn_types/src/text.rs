@@ -41,7 +41,7 @@ pub fn float(value: f64, ty: FloatType) -> String {
     text
 }
 
-/// `PRINT` of an `Error` (language/0.6/error.md):
+/// `PRINT` of an `Error` (language/0.7/error.md):
 /// `Error <Code> in <Operation>: <Message> (cause: <Cause>)`. An empty
 /// `Operation` or `Cause`, from a producer not yet migrated, is left out.
 #[must_use]

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Each ASYNC task runs on its own fresh copy of the STATIC fields (0.6.md,
+// Each ASYNC task runs on its own fresh copy of the STATIC fields (0.7.md,
 // "Isolation and conformance"): it sees the values before
 // Start, vector rows included, not the caller's; its writes reach neither
 // the caller nor the next task.
