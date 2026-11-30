@@ -17,7 +17,7 @@ use crate::{
     frontend_session::FrontendSession,
     lexer::lex,
     parser::parse_named,
-    source::{Position, SourceFile, SourceId, Span},
+    source::{SourceFile, SourceId, Span},
 };
 
 pub use crate::types::ModuleId;
@@ -454,7 +454,7 @@ impl Loader<'_> {
                 &source,
                 "MODULE_LIMIT",
                 "module graph exceeds the portable module limit",
-                default_span(),
+                Span::unknown(),
             )
         })?);
         self.states.insert(path.clone(), State::Loaded(id));
@@ -682,7 +682,7 @@ pub fn read_source_text(path: &Path) -> std::io::Result<Option<String>> {
 /// import names it.
 fn source_too_large(name: &str, importer: Option<(&SourceFile, Span)>) -> ModuleError {
     let (source, span) = importer.map_or_else(
-        || (SourceFile::new(name.to_owned(), ""), default_span()),
+        || (SourceFile::new(name.to_owned(), ""), Span::unknown()),
         |(source, span)| {
             (
                 SourceFile::new(source.name.clone(), source.text.clone()),
@@ -724,7 +724,7 @@ fn module_not_found(
     error: &std::io::Error,
 ) -> ModuleError {
     let (source, span) = importer.map_or_else(
-        || (SourceFile::new(name.to_owned(), ""), default_span()),
+        || (SourceFile::new(name.to_owned(), ""), Span::unknown()),
         |(source, span)| {
             (
                 SourceFile::new(source.name.clone(), source.text.clone()),
@@ -927,17 +927,6 @@ fn module_error(
     }
 }
 
-fn default_span() -> Span {
-    let start = Position {
-        source_id: Position::UNKNOWN_SOURCE,
-        revision: Position::UNKNOWN_REVISION,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span { start, end: start }
-}
-
 /// `BINDING_INVALID` at the import that loaded the library.
 fn binding_invalid(
     failure: &crate::module_binding::DescriptorFailure,
@@ -945,7 +934,7 @@ fn binding_invalid(
 ) -> ModuleError {
     let path = failure.path.display().to_string();
     let (source, span) = importer.map_or_else(
-        || (SourceFile::new(path.clone(), ""), default_span()),
+        || (SourceFile::new(path.clone(), ""), Span::unknown()),
         |(source, span)| {
             (
                 SourceFile::new(source.name.clone(), source.text.clone()),

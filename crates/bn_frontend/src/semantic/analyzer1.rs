@@ -23,7 +23,7 @@ impl Analyzer {
                     ])),
                 },
                 false,
-                default_span(),
+                Span::unknown(),
             )?;
         }
         for name in ["TOLOWER", "TOUPPER"] {
@@ -34,7 +34,7 @@ impl Analyzer {
                     return_type: Box::new(Type::String),
                 },
                 false,
-                default_span(),
+                Span::unknown(),
             )?;
         }
         if !program
@@ -46,7 +46,7 @@ impl Analyzer {
                 "Float",
                 Type::TypeName("Float".into()),
                 false,
-                default_span(),
+                Span::unknown(),
             )?;
         }
         for namespace in ["Date", "Time", "TimeZone", "Timestamp"] {
@@ -54,7 +54,7 @@ impl Analyzer {
                 namespace,
                 Type::TypeName(namespace.into()),
                 false,
-                default_span(),
+                Span::unknown(),
             )?;
         }
 

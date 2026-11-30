@@ -11,7 +11,20 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type};
+use super::{
+    Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type,
+    is_host_or_builtin_owner,
+};
+
+/// `class.method` as lowered: `prefix` qualifies a module class, while a global
+/// or `HOST` owner keeps its own name.
+pub(crate) fn class_method_name(prefix: &str, class: &str, method: &str) -> String {
+    if class.starts_with('#') || is_host_or_builtin_owner(class) {
+        format!("{class}.{method}")
+    } else {
+        format!("{prefix}{class}.{method}")
+    }
+}
 
 /// `name` qualified by the module `prefix`; a `#`-prefixed name is already
 /// global and stays as written.

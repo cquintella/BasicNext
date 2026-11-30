@@ -182,7 +182,7 @@ impl Builder<'_> {
                     "frontend",
                     "msg.destructuring_source_is_not_a_vector_or_pointer",
                 ),
-                default_span(),
+                Span::unknown(),
             )),
         }
     }

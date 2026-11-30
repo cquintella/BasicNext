@@ -110,7 +110,7 @@ impl Analyzer {
                     return Err(error(
                         DiagId::INHERITANCE_CYCLE,
                         "class inheritance must be acyclic",
-                        default_span(),
+                        Span::unknown(),
                     ));
                 }
                 current = base;
@@ -189,7 +189,7 @@ impl Analyzer {
                 return Err(error(
                     DiagId::INHERITANCE_CYCLE,
                     "class inheritance must be acyclic",
-                    default_span(),
+                    Span::unknown(),
                 ));
             }
             pending = next;
@@ -296,7 +296,7 @@ impl Analyzer {
                 return Err(error(
                     DiagId::INVALID_SUPER,
                     format!("constructor for '{name}' must call SUPER(...)"),
-                    constructor.map_or(default_span(), |(_, span)| span),
+                    constructor.map_or(Span::unknown(), |(_, span)| span),
                 ));
             }
         }
@@ -397,7 +397,7 @@ impl Analyzer {
                     "SELF",
                     Type::Named(name.clone()),
                     true,
-                    default_span(),
+                    Span::unknown(),
                 )?;
             }
             self.block(

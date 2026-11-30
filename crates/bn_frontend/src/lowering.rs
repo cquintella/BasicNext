@@ -33,8 +33,9 @@ pub use bn_ir::{
     FieldSlot, Function, FunctionKind, Instruction, Module, ModuleId, SymbolId, Terminator,
     ValidatedModule, ValueId, validate, validate_module,
 };
+use builder::ExpressionLowering;
 use field_layouts::{lower_field_layout, record_owner, resolve_member_fields};
-use qualify::qualified_class_name;
+use qualify::{class_method_name, qualified_class_name};
 
 pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
     SymbolId::from_raw(value.value())
@@ -173,7 +174,7 @@ fn collect_semantic_record_layouts(
             .entry(owner.clone())
             .or_insert_with(|| PendingLayout {
                 owner,
-                span: default_span(),
+                span: Span::unknown(),
                 fields: members
                     .iter()
                     .map(|member| PendingField {
@@ -452,10 +453,10 @@ fn lower_graph_unvalidated(
     let mut pending_layouts = HashMap::new();
     for loaded in &graph.modules {
         let index = usize::try_from(loaded.id.0)
-            .map_err(|_| ir_error("module index does not fit", default_span()))?;
+            .map_err(|_| ir_error("module index does not fit", Span::unknown()))?;
         let model = models
             .get(index)
-            .ok_or_else(|| ir_error("missing semantic model for module", default_span()))?;
+            .ok_or_else(|| ir_error("missing semantic model for module", Span::unknown()))?;
         let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
         // Standard modules contribute their class declarations (names only)
         // so a user class may implement a standard interface; their bodies
@@ -620,9 +621,7 @@ pub fn lower_graph(graph: &ModuleGraph, models: &[SemanticModel]) -> Result<Modu
 
 #[path = "lowering/lowering.rs"]
 mod program_lowering;
-use program_lowering::{
-    class_method_name, collect_methods, lower_program, lower_standard_module_data, module_prefix,
-};
+use program_lowering::{collect_methods, lower_program, lower_standard_module_data, module_prefix};
 
 #[path = "lowering/helpers.rs"]
 mod helpers;
@@ -635,22 +634,3 @@ use helpers::{
     pointer_test_with_identity, random_import_span, static_class_name, type_at, type_test_name,
     typed_literal_constant, user_class_name,
 };
-
-fn default_span() -> Span {
-    Span {
-        start: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        end: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    }
-}

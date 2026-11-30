@@ -41,6 +41,24 @@ pub struct Span {
 }
 
 impl Span {
+    /// The span of code that has no source text: an empty range at line 1,
+    /// column 1 of no source. A diagnostic or an IR node built by the
+    /// toolchain itself carries it.
+    #[must_use]
+    pub const fn unknown() -> Self {
+        let origin = Position {
+            source_id: Position::UNKNOWN_SOURCE,
+            revision: Position::UNKNOWN_REVISION,
+            offset: 0,
+            line: 1,
+            column: 1,
+        };
+        Self {
+            start: origin,
+            end: origin,
+        }
+    }
+
     #[must_use]
     pub const fn source_id(self) -> SourceId {
         self.start.source_id

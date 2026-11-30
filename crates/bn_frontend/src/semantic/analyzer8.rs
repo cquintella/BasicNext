@@ -484,7 +484,7 @@ pub(crate) fn type_from_tokens(tokens: &[String]) -> Type {
                     name: tokens[start].clone(),
                     parts: tokens[start + 1..index].to_vec(),
                     dimensions: Vec::new(),
-                    span: default_span(),
+                    span: Span::unknown(),
                 }));
             }
             start = index + 1;

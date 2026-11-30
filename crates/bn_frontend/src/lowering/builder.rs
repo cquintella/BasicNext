@@ -10,6 +10,8 @@ use super::*;
 mod builder_state;
 #[path = "builder/destructuring.rs"]
 mod destructuring;
+#[path = "builder/expression_lowering.rs"]
+mod expression_lowering;
 #[path = "builder/expressions.rs"]
 mod expressions;
 #[path = "builder/ownership.rs"]
@@ -20,6 +22,8 @@ mod places;
 mod statements;
 #[path = "builder/typed_call.rs"]
 mod typed_call;
+
+pub(super) use expression_lowering::ExpressionLowering;
 
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
@@ -194,17 +198,6 @@ impl<'a> Builder<'a> {
             class: class.into(),
             span,
         });
-    }
-
-    pub(super) fn function_constant(&mut self, name: &str, span: Span) -> ValueId {
-        let destination = self.value();
-        self.emit(Instruction::Constant {
-            destination,
-            value: Constant::Function(name.into()),
-            ty: Type::Unknown,
-            span,
-        });
-        destination
     }
 
     pub(super) fn load(&mut self, symbol: SymbolId, ty: Type, span: Span) -> ValueId {

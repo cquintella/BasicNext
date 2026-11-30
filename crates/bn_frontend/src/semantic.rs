@@ -311,7 +311,7 @@ pub(crate) struct Member {
     mutable: bool,
     /// Declared with `OVERRIDE` (0.5.2 O2); only meaningful for local class methods.
     overrides: bool,
-    /// Declaration span for override diagnostics; `default_span()` for host and imported members.
+    /// Declaration span for override diagnostics; `Span::unknown()` for host and imported members.
     span: Span,
 }
 
@@ -348,7 +348,7 @@ impl From<crate::host_spec::SpecMember> for Member {
                 MemberVisibility::Public
             },
             overrides: false,
-            span: default_span(),
+            span: Span::unknown(),
             mutable: value.mutable,
         }
     }
@@ -712,24 +712,6 @@ pub(crate) use analyzer8::{declaration_type, function_type, type_from_atom, type
 #[path = "semantic/type_names.rs"]
 mod type_names;
 pub(crate) use type_names::*;
-fn default_span() -> Span {
-    Span {
-        start: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        end: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    }
-}
 
 /// The typed members (`ABS_INT64`) each library module's descriptor serves,
 /// with their parameter counts, by module: the forms a polymorphic call may

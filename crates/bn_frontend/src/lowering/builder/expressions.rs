@@ -5,11 +5,13 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
-impl Builder<'_> {
-    pub(crate) fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+impl ExpressionLowering for Builder<'_> {
+    fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
         crate::stack::guarded(|| self.expression_unguarded(expression))
     }
+}
 
+impl Builder<'_> {
     #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     fn expression_unguarded(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
         let ty = expression_type(self.model, expression)?;

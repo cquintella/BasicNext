@@ -12,14 +12,6 @@ pub(crate) fn module_prefix(root: ModuleId, id: ModuleId) -> String {
     }
 }
 
-pub(crate) fn class_method_name(prefix: &str, class: &str, method: &str) -> String {
-    if class.starts_with('#') || is_host_or_builtin_owner(class) {
-        format!("{class}.{method}")
-    } else {
-        format!("{prefix}{class}.{method}")
-    }
-}
-
 pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {

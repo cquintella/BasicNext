@@ -582,7 +582,7 @@ pub(crate) fn imported_type_catalog(
                                 is_static: *is_static,
                                 visibility: MemberVisibility::of(*kind, *visibility),
                                 overrides: false,
-                                span: default_span(),
+                                span: Span::unknown(),
                                 mutable: !*constant,
                             },
                         );
@@ -612,7 +612,7 @@ pub(crate) fn imported_type_catalog(
                                 is_static: *is_static,
                                 visibility: MemberVisibility::of(*kind, *visibility),
                                 overrides: false,
-                                span: default_span(),
+                                span: Span::unknown(),
                                 mutable: false,
                             },
                         );
@@ -660,7 +660,7 @@ pub(crate) fn imported_type_catalog(
                                 &module.program,
                                 type_from_reference(type_ref),
                             ),
-                            span: default_span(),
+                            span: Span::unknown(),
                         })
                     })
                     .collect()
@@ -708,7 +708,7 @@ fn host_member_type(program: &Program, name: &str) -> Option<Type> {
                 if crate::host_spec::capability(capability)
                     .is_some_and(|known| known.owner() == path.join(".")) =>
             {
-                host_capability_type(capability, default_span())
+                host_capability_type(capability, Span::unknown())
                     .ok()
                     .and_then(|ty| canonical_host_member_type(&ty, exported))
             }

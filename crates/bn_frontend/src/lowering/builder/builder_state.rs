@@ -95,7 +95,7 @@ impl Builder<'_> {
                     id: BlockId(u32::try_from(index).expect("IR block count fits u32")),
                     instructions: block.instructions,
                     terminator: block.terminator.ok_or_else(|| {
-                        ir_error("generated basic block has no terminator", default_span())
+                        ir_error("generated basic block has no terminator", Span::unknown())
                     })?,
                 })
             })

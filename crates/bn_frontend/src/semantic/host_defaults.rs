@@ -23,7 +23,7 @@ impl Analyzer {
                         is_static: true,
                         visibility: MemberVisibility::Public,
                         overrides: false,
-                        span: default_span(),
+                        span: Span::unknown(),
                         mutable: false,
                     },
                 )]),
@@ -45,7 +45,7 @@ impl Analyzer {
                     is_static: true,
                     visibility: MemberVisibility::Public,
                     overrides: false,
-                    span: default_span(),
+                    span: Span::unknown(),
                     mutable: false,
                 },
             );
@@ -65,7 +65,7 @@ impl Analyzer {
                     is_static: true,
                     visibility: MemberVisibility::Public,
                     overrides: false,
-                    span: default_span(),
+                    span: Span::unknown(),
                     mutable: false,
                 },
             );
@@ -82,7 +82,7 @@ impl Analyzer {
                     is_static: true,
                     visibility: MemberVisibility::Public,
                     overrides: false,
-                    span: default_span(),
+                    span: Span::unknown(),
                     mutable: false,
                 },
             );
@@ -102,7 +102,7 @@ impl Analyzer {
                     is_static: true,
                     visibility: MemberVisibility::Public,
                     overrides: false,
-                    span: default_span(),
+                    span: Span::unknown(),
                     mutable: false,
                 },
             );
@@ -123,7 +123,7 @@ impl Analyzer {
                     is_static: true,
                     visibility: MemberVisibility::Public,
                     overrides: false,
-                    span: default_span(),
+                    span: Span::unknown(),
                     mutable: false,
                 },
             );

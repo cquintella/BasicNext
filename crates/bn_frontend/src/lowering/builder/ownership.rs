@@ -355,4 +355,15 @@ impl Builder<'_> {
             self.terminate(Terminator::Jump { target });
         }
     }
+
+    pub(crate) fn function_constant(&mut self, name: &str, span: Span) -> ValueId {
+        let destination = self.value();
+        self.emit(Instruction::Constant {
+            destination,
+            value: Constant::Function(name.into()),
+            ty: Type::Unknown,
+            span,
+        });
+        destination
+    }
 }
