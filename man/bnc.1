@@ -203,6 +203,15 @@ artifact's HOST capabilities. Invalid configuration and nonempty legacy
 policy variables cause
 .B CONFIG_INVALID
 at binary startup before user code runs.
+Programs can read the selected file's string registry through
+.BR HOST.Config.Get .
+.B HOST.Config.Set
+requires a nonempty
+.BR BN_HOST_CONFIG ,
+.B write = true
+under
+.BR [host.registry] ,
+and write permission under the effective HOST filesystem policy.
 .SH FILES
 .TP
 .I config.toml

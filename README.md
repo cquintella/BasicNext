@@ -88,6 +88,12 @@ A program needs no project file: `bni hello.bn` or `bnc hello.bn` is enough; `bn
 opens the interactive REPL. The manuals are [`bni(1)`](man/bni.1),
 [`bnc(1)`](man/bnc.1) and [`bnr(1)`](man/bnr.1).
 
+The interpreter and compiled executables read `bnconfig.toml` from the
+working directory when present. Set `BN_HOST_CONFIG` to select a file
+explicitly. Use the file to restrict HOST capabilities and provide string
+settings through `HOST.Config`. Registry writes require an explicit file
+and permission from the host. [HOST runtime configuration](language/0.6/0.6.md#host-runtime-configuration)
+
 ## Installation
 
 **Linux / macOS**
