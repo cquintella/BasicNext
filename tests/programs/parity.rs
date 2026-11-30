@@ -339,11 +339,11 @@ fn module_path_is_repeatable_and_first_directory_wins_for_check() {
         base.join("config.toml"),
         // A TOML basic string: a Windows path's `\` is written `\\`.
         format!(
-            "module-path = [\"{}\"]\n",
+            "module_path = [\"{}\"]\n",
             first.display().to_string().replace('\\', "\\\\")
         ),
     )
-    .expect("module-path config");
+    .expect("module_path config");
     let configured = bni()
         .args([
             "check",

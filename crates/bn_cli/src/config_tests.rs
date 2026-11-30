@@ -5,15 +5,15 @@ use bn_diag::{DiagId, Level};
 fn module_path_parser_accepts_toml_quotes_comments_and_multiline_arrays() {
     let config = std::path::Path::new("/tmp/project/config.toml");
     let paths = parse_module_paths(
-        "module-path = [\n  \"mods#one\", # comment\n  \"mods,two\",\n  \"escaped\\\"name\"\n]\n",
+        "module_path = [\n  \"mods#one\", # comment\n  \"mods,two\",\n  \"escaped\\\"name\"\n]\n",
         config,
     )
-    .expect("valid module-path array");
+    .expect("valid module_path array");
     assert_eq!(paths[0], config.parent().unwrap().join("mods#one"));
     assert_eq!(paths[1], config.parent().unwrap().join("mods,two"));
     assert_eq!(paths[2], config.parent().unwrap().join("escaped\"name"));
     let with_section = parse_module_paths(
-        "module-path = [\"vendor\\\"name\"]\n[logging]\nlevel = \"debug\"\n",
+        "module_path = [\"vendor\\\"name\"]\n[logging]\nlevel = \"debug\"\n",
         config,
     )
     .expect("escaped quote before another section");
@@ -26,9 +26,9 @@ fn module_path_parser_accepts_toml_quotes_comments_and_multiline_arrays() {
 #[test]
 fn module_path_parser_rejects_duplicates_sections_and_non_strings() {
     let config = std::path::Path::new("/tmp/project/config.toml");
-    assert!(parse_module_paths("module-path=[]\nmodule-path=[]", config).is_err());
-    assert!(parse_module_paths("[logging]\nmodule-path=[]", config).is_err());
-    assert!(parse_module_paths("module-path=[true]", config).is_err());
+    assert!(parse_module_paths("module_path=[]\nmodule_path=[]", config).is_err());
+    assert!(parse_module_paths("[logging]\nmodule_path=[]", config).is_err());
+    assert!(parse_module_paths("module_path=[true]", config).is_err());
 }
 
 #[test]
@@ -95,4 +95,28 @@ fn config_discovery_has_explicit_cli_working_directory_and_executable_precedence
     );
 
     std::fs::remove_dir_all(directory).expect("remove config discovery directory");
+}
+
+#[test]
+fn module_path_key_reads_paths_relative_to_the_config_file() {
+    let config = std::path::Path::new("/tmp/project/config.toml");
+    let paths = parse_module_paths("module_path = [\"vendor\", \"../shared\"]\n", config)
+        .expect("module_path array");
+    assert_eq!(
+        paths,
+        vec![
+            config.parent().unwrap().join("vendor"),
+            config.parent().unwrap().join("../shared"),
+        ]
+    );
+}
+
+#[test]
+fn module_path_key_refuses_the_legacy_spelling_and_names_its_replacement() {
+    let config = std::path::Path::new("/tmp/project/config.toml");
+    for text in ["module-path = [\"vendor\"]\n", "  module-path=[]\n"] {
+        let message = parse_module_paths(text, config).expect_err("legacy key refused");
+        assert!(message.contains("module-path"), "{message}");
+        assert!(message.contains("module_path"), "{message}");
+    }
 }

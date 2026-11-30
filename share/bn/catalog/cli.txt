@@ -77,3 +77,8 @@ bnr.query.dataframe_preview = IF TRUE THEN\nPRINT _.RowCount()\nPRINT _.ColumnCo
 
 # Interactive sessions (ide-tooling.md, "Interactive sessions").
 session.released = {name} was released: its type was defined again
+config.module_path.legacy = config.toml: {legacy} is no longer read; rename the key to {key}
+config.module_path.top_level = {key} must be declared at the top level
+config.module_path.once = {key} must be declared once at the top level
+config.module_path.array = {key} expects an array of paths
+config.module_path.quoted = {key} entries must be quoted strings

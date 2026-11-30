@@ -124,6 +124,11 @@ pub(crate) fn configured_settings(path: Option<&Path>) -> Result<ConfiguredSetti
     })
 }
 
+/// The `config.toml` key listing import search directories (BDFL decision, 2026-11-30).
+const MODULE_PATH_KEY: &str = "module_path";
+/// The spelling `module_path` replaced; it is refused with the new name.
+const LEGACY_MODULE_PATH_KEY: &str = "module-path";
+
 fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut value = None;
     let mut seen = false;
@@ -136,15 +141,37 @@ fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, St
             section = trimmed.trim_matches(['[', ']']).trim().to_string();
             continue;
         }
-        if !collecting && trimmed.starts_with("module-path") {
+        if !collecting && trimmed.starts_with(LEGACY_MODULE_PATH_KEY) {
+            return Err(bn_catalog::fill(
+                "cli",
+                "config.module_path.legacy",
+                &[
+                    ("legacy", &LEGACY_MODULE_PATH_KEY),
+                    ("key", &MODULE_PATH_KEY),
+                ],
+            ));
+        }
+        if !collecting && trimmed.starts_with(MODULE_PATH_KEY) {
             if !section.is_empty() {
-                return Err("module-path must be declared at the top level".into());
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.top_level",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             }
             let Some((key, rhs)) = trimmed.split_once('=') else {
-                return Err("module-path expects an array of paths".into());
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.array",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             };
-            if key.trim() != "module-path" || seen {
-                return Err("module-path must be declared once at the top level".into());
+            if key.trim() != MODULE_PATH_KEY || seen {
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.once",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             }
             seen = true;
             collecting = true;
@@ -188,7 +215,11 @@ fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, St
     };
     let value = value.trim();
     if !(value.starts_with('[') && value.ends_with(']')) {
-        return Err("module-path expects an array of paths".into());
+        return Err(bn_catalog::fill(
+            "cli",
+            "config.module_path.array",
+            &[("key", &MODULE_PATH_KEY)],
+        ));
     }
     let mut paths = Vec::new();
     let mut item = String::new();
@@ -252,7 +283,11 @@ fn strip_toml_comment(line: &str) -> String {
 fn parse_module_path_item(item: &str, config_path: &Path) -> Result<PathBuf, String> {
     let item = item.trim();
     let Some(path) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
-        return Err("module-path entries must be quoted strings".into());
+        return Err(bn_catalog::fill(
+            "cli",
+            "config.module_path.quoted",
+            &[("key", &MODULE_PATH_KEY)],
+        ));
     };
     let path = PathBuf::from(path);
     Ok(if path.is_absolute() {

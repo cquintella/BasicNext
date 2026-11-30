@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_cli::lib/bn_cli::config::tests::module_path_key_reads_paths_relative_to_the_config_file",
+    "bn_cli::lib/bn_cli::config::tests::module_path_key_refuses_the_legacy_spelling_and_names_its_replacement",
     "bn_core_config::rlib/bn_core_config::tests::each_setting_rejects_a_wrong_type_or_value_by_name",
     "bn_core_config::rlib/bn_core_config::tests::settings_default_to_the_baseline_and_read_every_field",
     "bn_core_config::rlib/bn_core_config::tests::documents_past_the_bound_or_outside_utf8_toml_are_refused",

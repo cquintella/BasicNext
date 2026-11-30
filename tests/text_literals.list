@@ -12,11 +12,6 @@ crates/bn_cli/src/config.rs	prose	--config expects a file path
 crates/bn_cli/src/config.rs	prose	--config was specified more than once
 crates/bn_cli/src/config.rs	prose	cannot read {}: {error}
 crates/bn_cli/src/config.rs	prose	logging.enabled expects true or false (got {value})
-crates/bn_cli/src/config.rs	prose	module-path entries must be quoted strings
-crates/bn_cli/src/config.rs	prose	module-path expects an array of paths
-crates/bn_cli/src/config.rs	prose	module-path expects an array of paths
-crates/bn_cli/src/config.rs	prose	module-path must be declared at the top level
-crates/bn_cli/src/config.rs	prose	module-path must be declared once at the top level
 crates/bn_cli/src/diagnostics.rs	prose	error: warning refers to a missing module
 crates/bn_cli/src/frontend.rs	prose	error: cannot read {}: {error}
 crates/bn_cli/src/frontend.rs	prose	lexer completed: {} tokens
