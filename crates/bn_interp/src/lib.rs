@@ -291,18 +291,13 @@ impl HostEnv {
         &self.policy
     }
 
-    /// Narrows the policy from the environment inputs (`BN_FS_POLICY`,
-    /// `BN_EXEC_POLICY`, `BN_EXEC_CAPTURE_LIMIT`, `BN_EXEC_TIMEOUT_MS`) through
-    /// `get`, read once by the caller; the same parser a compiled artifact runs.
+    /// Applies the HOST runtime configuration to this environment.
     ///
     /// # Errors
     ///
-    /// Returns the malformed input; nothing was applied.
-    pub fn narrowed_by_env(
-        mut self,
-        get: impl Fn(&str) -> Option<String>,
-    ) -> Result<Self, bn_rt::PolicyError> {
-        self.policy.narrow_from_env(get)?;
+    /// Returns the configuration error before any user code is executed.
+    pub fn narrowed_by_startup(mut self) -> Result<Self, bn_rt::policy::ConfigError> {
+        self.policy.narrow_from_startup()?;
         Ok(self)
     }
 

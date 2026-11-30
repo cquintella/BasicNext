@@ -19,6 +19,7 @@ default = ["net"]
 net = ["dep:bn_core_net"]
 
 [dependencies]
+bn_capability = { path = "../bn_capability" }
 bn_abi = { path = "../bn_abi" }
 bn_catalog = { path = "../bn_catalog" }
 bn_copy_abi = { path = "../bn_copy_abi" } # handle tables of one module copy
@@ -31,3 +32,4 @@ bn_os_process = { path = "../bn_os_process" }
 bn_limits = { path = "../bn_limits" } # HOST.Net bounds shared with the interpreter
 bn_types = { path = "../bn_types" } # scalar text shared with the interpreter
 libc = "0.2"
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }

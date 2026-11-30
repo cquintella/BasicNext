@@ -29,19 +29,7 @@ use rustix::{
 #[cfg(unix)]
 use wait_timeout::ChildExt;
 
-/// The executables under test, resolved and checked fresh by the shared
-/// support (this package has no binary of its own).
-fn executable(name: &str) -> Command {
-    Command::new(crate::support::executable_path(name))
-}
-
-fn bni() -> Command {
-    executable("bni")
-}
-
-fn bnc() -> Command {
-    executable("bnc")
-}
+use crate::support::{bnc, bni};
 
 /// The process log's text with its field escapes undone (`\\` is `\`, `\s`
 /// is a space) and every path separator written `/`: values may hold
@@ -576,8 +564,16 @@ END FUNCTION\n",
     )
     .expect("write filesystem policy fixture");
 
+    let deny_config = base.join("deny.toml");
+    fs::write(&deny_config, "[host.filesystem]\nmode = \"deny\"\n").expect("write deny policy");
+    let read_only_config = base.join("read-only.toml");
+    fs::write(
+        &read_only_config,
+        "[host.filesystem]\nmode = \"read-only\"\n",
+    )
+    .expect("write read-only policy");
     let interpreted_deny = bni()
-        .env("BN_FS_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &deny_config)
         .args([
             "run",
             fixture.to_str().expect("fixture path"),
@@ -600,7 +596,7 @@ END FUNCTION\n",
     assert!(String::from_utf8_lossy(&interpreted_deny.stdout).contains("denied"));
 
     let interpreted_read_only = bni()
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args([
             "run",
             fixture.to_str().expect("fixture path"),
@@ -639,7 +635,7 @@ END FUNCTION\n",
     );
 
     let compiled_deny = Command::new(&artifact)
-        .env("BN_FS_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &deny_config)
         .args(["read", readable.to_str().expect("readable path")])
         .output()
         .expect("run compiled deny fixture");
@@ -647,7 +643,7 @@ END FUNCTION\n",
     assert!(String::from_utf8_lossy(&compiled_deny.stdout).contains("denied"));
 
     let compiled_read_only = Command::new(&artifact)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args(["write", writable.to_str().expect("writable path")])
         .output()
         .expect("run compiled read-only fixture");
@@ -672,7 +668,7 @@ END FUNCTION\n",
         String::from_utf8_lossy(&sandbox_build.stderr)
     );
     let compiled_cannot_widen = Command::new(&sandbox_artifact)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args(["read", readable.to_str().expect("readable path")])
         .output()
         .expect("run sandbox read-only fixture");
@@ -883,6 +879,8 @@ fn filesystem_errors_report_code_operation_message_and_cause() {
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create directory");
     fs::write(directory.join("bytes.bin"), [0x61, 0xff]).expect("write bytes");
+    let config = directory.join("bnconfig.toml");
+    fs::write(&config, "[host.filesystem]\nmode = \"read-only\"\n").expect("write policy");
     let artifact = directory.join(format!("fs-errors{}", std::env::consts::EXE_SUFFIX));
     let built = bnc()
         .arg(&fixture)
@@ -900,12 +898,12 @@ fn filesystem_errors_report_code_operation_message_and_cause() {
         .arg("run")
         .arg(&fixture)
         .current_dir(&directory)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run bni");
     let compiled = Command::new(&artifact)
         .current_dir(&directory)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run artifact");
     assert_eq!(interpreted.status.code(), Some(0));

@@ -58,14 +58,7 @@ impl CompiledPolicy {
 mod display_type;
 use display_type::display_type;
 
-const POLICY_CLOCK: u64 = 1;
-const POLICY_EXEC: u64 = 1 << 6;
-const POLICY_ENV: u64 = 1 << 7;
-const POLICY_CONSOLE: u64 = 1 << 1;
-const POLICY_FILESYSTEM: u64 = 1 << 2;
-const POLICY_NET: u64 = 1 << 3;
-const POLICY_DISPATCH: u64 = 1 << 4;
-const POLICY_RANDOM: u64 = 1 << 5;
+use bn_capability::{Capability, CapabilitySet};
 
 #[derive(Clone, Debug)]
 enum ConstantValue {
@@ -449,8 +442,8 @@ fn support_diagnostic(message: &str) -> (&'static str, &str) {
 
 /// The capabilities the program requires (host-traits.md): those it imports
 /// and those it uses unqualified (`HOST.Console.Beep()`, `HOST.Clock.Now()`).
-pub(crate) fn policy_ceiling(module: &Module) -> u64 {
-    let mut ceiling = 0;
+pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
+    let mut ceiling = CapabilitySet::EMPTY;
     for instruction in module
         .functions
         .iter()
@@ -461,37 +454,37 @@ pub(crate) fn policy_ceiling(module: &Module) -> u64 {
             Instruction::Constant {
                 value: bn_ir::Constant::HostConsole,
                 ..
-            } => ceiling |= POLICY_CONSOLE,
+            } => ceiling = ceiling.with(Capability::Console),
             Instruction::Constant {
                 value: bn_ir::Constant::Type(name),
                 ..
-            } if name == "HOST.Clock" => ceiling |= POLICY_CLOCK,
+            } if name == Capability::Clock.name() => ceiling = ceiling.with(Capability::Clock),
             _ => {}
         }
     }
     if module.clock_import.is_some() {
-        ceiling |= POLICY_CLOCK;
+        ceiling = ceiling.with(Capability::Clock);
     }
     if module.random_import.is_some() {
-        ceiling |= POLICY_RANDOM;
+        ceiling = ceiling.with(Capability::Random);
     }
     if module.exec_import.is_some() {
-        ceiling |= POLICY_EXEC;
+        ceiling = ceiling.with(Capability::Exec);
     }
     if module.env_import.is_some() {
-        ceiling |= POLICY_ENV;
+        ceiling = ceiling.with(Capability::Env);
     }
     if module.console_import.is_some() {
-        ceiling |= POLICY_CONSOLE;
+        ceiling = ceiling.with(Capability::Console);
     }
     if module.filesystem_import.is_some() {
-        ceiling |= POLICY_FILESYSTEM;
+        ceiling = ceiling.with(Capability::FileSystem);
     }
     if module.network_import.is_some() {
-        ceiling |= POLICY_NET;
+        ceiling = ceiling.with(Capability::Net);
     }
     if !module.library_modules.is_empty() {
-        ceiling |= POLICY_DISPATCH;
+        ceiling = ceiling.with(Capability::LibraryDispatch);
     }
     ceiling
 }

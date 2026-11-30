@@ -46,6 +46,7 @@ fn bni() -> Command {
 fn compile_exec_helper(dir: &std::path::Path) -> std::path::PathBuf {
     let helper = dir.join("helper");
     let status = Command::new("rustc")
+        .current_dir(WORKSPACE)
         .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
         .arg(&helper)
         .status()
@@ -1015,9 +1016,11 @@ fn eval_host_exec_restricted_profile_denies_execution_and_side_effect() {
     let program = format!(
         "IMPORT HOST.Exec AS Exec\nFUNCTION Start() AS VOID\nLET r AS Exec.Result OR Error = Exec.Run(\"{helper_bn}\", [\"touch\", \"{marker_bn}\"])\nIF r IS Error THEN\nPRINT \"denied\", r.Code\nELSE\nPRINT \"ran\", r.ReturnCode\nEND IF\nEND FUNCTION\n"
     );
+    let config = base.join("deny.toml");
+    fs::write(&config, "[host.exec]\nmode = \"deny\"\n").expect("write exec policy");
     let output = bni()
         .args(["eval", "--format", "json", &program])
-        .env("BN_EXEC_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run bn eval denied HOST.Exec");
     assert_eq!(output.status.code(), Some(0));
@@ -1050,11 +1053,11 @@ fn run_without_filesystem_rejects_an_unused_import() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("ran"));
 }
 
-/// `bni run` honours `BN_EXEC_CAPTURE_LIMIT` and
-/// `BN_EXEC_TIMEOUT_MS` with the same observables as the native E10b/E14
+/// `bni run` honours `host.exec.capture_limit_bytes` and
+/// `host.exec.timeout_ms` with the same observables as the native E10b/E14
 /// fixtures: one policy parser on both backends.
 #[test]
-fn interpreter_honours_exec_ceiling_env_inputs_like_native() {
+fn interpreter_honours_exec_ceiling_config_like_native() {
     let base = std::env::temp_dir().join(format!(
         "basicnext-interp-exec-policy-{}",
         std::process::id()
@@ -1071,10 +1074,13 @@ fn interpreter_honours_exec_ceiling_env_inputs_like_native() {
         ),
     )
     .expect("write limited program");
+    let config = base.join("exec.toml");
+    fs::write(&config, "[host.exec]\ncapture_limit_bytes = 1024\n")
+        .expect("write exec capture limit");
     let run = bni()
         .args(["run"])
         .arg(&limited)
-        .env("BN_EXEC_CAPTURE_LIMIT", "1024")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run limited program");
     assert_eq!(
@@ -1093,10 +1099,11 @@ fn interpreter_honours_exec_ceiling_env_inputs_like_native() {
         ),
     )
     .expect("write slow program");
+    fs::write(&config, "[host.exec]\ntimeout_ms = 200\n").expect("write exec timeout");
     let run = bni()
         .args(["run"])
         .arg(&slow)
-        .env("BN_EXEC_TIMEOUT_MS", "200")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run slow program");
     assert_eq!(

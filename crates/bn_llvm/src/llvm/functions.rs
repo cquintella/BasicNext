@@ -213,9 +213,12 @@ pub(crate) fn emit_function(
                 // Every native program applies the environment policy, so a
                 // malformed input stops it (CONFIG_INVALID, exit 2) as it
                 // stops `bni`, imports or not (0.6.md).
-                let ceiling = super::policy_ceiling(module);
+                let ceiling = super::policy_ceiling(module).bits();
                 if ceiling != 0 || synchronize_prints {
-                    let args = vec![(T::I32, O::int(1)), (T::I64, O::uint(ceiling))];
+                    let args = vec![
+                        (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
+                        (T::I64, O::uint(ceiling)),
+                    ];
                     let init = I::call(T::I32, "bn_rt_policy_init", args);
                     text.assign("bn_policy_status", init);
                     let status = vec![(T::I32, O::reg("bn_policy_status"))];
@@ -514,47 +517,5 @@ fn first_unused_value(function: &Function, typed: impl Iterator<Item = ValueId>)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::first_unused_value;
-    use bn_ir::{
-        BasicBlock, BlockId, Constant, Function, FunctionKind, Instruction, Terminator, Type,
-        ValueId,
-    };
-
-    fn constant(destination: u32) -> Instruction {
-        Instruction::Constant {
-            destination: ValueId(destination),
-            value: Constant::Integer("1".into()),
-            ty: Type::Integer(bn_types::IntegerType::Int32),
-            span: crate::traps::unknown_span(),
-        }
-    }
-
-    /// A value the analysis did not type still bounds the synthetic ids: the
-    /// first one is above every destination of the function.
-    #[test]
-    fn a_synthetic_value_is_above_every_defined_value() {
-        let function = Function {
-            name: "f".into(),
-            kind: FunctionKind::User,
-            owner: None,
-            asynchronous: false,
-            parameters: Vec::new(),
-            weak_symbols: std::collections::HashSet::new(),
-            return_type: Type::Null,
-            entry: BlockId(0),
-            blocks: vec![BasicBlock {
-                id: BlockId(0),
-                instructions: vec![constant(3), constant(41)],
-                terminator: Terminator::Return { value: None },
-            }],
-            symbol_names: std::collections::HashMap::new(),
-            span: crate::traps::unknown_span(),
-        };
-        assert_eq!(first_unused_value(&function, [ValueId(3)].into_iter()), 42);
-        assert_eq!(
-            first_unused_value(&function, [ValueId(99)].into_iter()),
-            100
-        );
-    }
-}
+#[path = "functions_tests.rs"]
+mod tests;

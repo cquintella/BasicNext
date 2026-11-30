@@ -86,9 +86,7 @@ pub use net::{
 };
 #[cfg(feature = "net")]
 pub use net_abi::*;
-pub use policy::{
-    FsPolicy, POLICY_FILESYSTEM, POLICY_NET, Policy, PolicyError, bn_rt_policy_check,
-};
+pub use policy::{FsPolicy, POLICY_FILESYSTEM, POLICY_NET, Policy, bn_rt_policy_check};
 pub use task_abi::*;
 pub use text_abi::*;
 pub use trap_abi::*;

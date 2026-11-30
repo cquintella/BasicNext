@@ -107,13 +107,13 @@ impl Capability {
     pub(crate) const fn owner(self) -> &'static str {
         match self {
             Self::Args => "HOST.Args",
-            Self::Console => "HOST.Console",
-            Self::Clock => "HOST.Clock",
-            Self::Random => "HOST.Random",
-            Self::FileSystem => "HOST.FileSystem",
-            Self::Net => "HOST.Net",
-            Self::Exec => "HOST.Exec",
-            Self::Env => "HOST.Env",
+            Self::Console => bn_capability::Capability::Console.name(),
+            Self::Clock => bn_capability::Capability::Clock.name(),
+            Self::Random => bn_capability::Capability::Random.name(),
+            Self::FileSystem => bn_capability::Capability::FileSystem.name(),
+            Self::Net => bn_capability::Capability::Net.name(),
+            Self::Exec => bn_capability::Capability::Exec.name(),
+            Self::Env => bn_capability::Capability::Env.name(),
             Self::NumProcs => "HOST.NumProcs",
         }
     }

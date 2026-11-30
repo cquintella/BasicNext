@@ -1,0 +1,10 @@
+IMPORT HOST.Net AS Net
+
+FUNCTION Start() AS VOID
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF address IS Error THEN
+        PRINT address.Code = Net.POLICY_DENIED
+    ELSE
+        PRINT address.ToString()
+    END IF
+END FUNCTION

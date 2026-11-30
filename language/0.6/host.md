@@ -270,8 +270,9 @@ and both paths of `Move` are writes: the path must sit inside a
 root is `FS.ALREADY_EXISTS`, and `RemoveDirectory` or `Move` of a root is
 `FS.POLICY_DENIED`. Under a sandbox, `GetCurrentDirectory` returns
 `FS.POLICY_DENIED` when the working directory is outside every read root.
-`BN_FS_POLICY=read-only` denies every write and `BN_FS_POLICY=deny` every
-method. A denied call is `FS.POLICY_DENIED` and changes nothing.
+`host.filesystem.mode = "read-only"` denies every write and
+`host.filesystem.mode = "deny"` every method. A denied call is
+`FS.POLICY_DENIED` and changes nothing.
 
 ### File system errors (0.6.2)
 

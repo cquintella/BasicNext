@@ -72,11 +72,11 @@ const READ_ONLY: &str = "create 9 9\nopen new 9\ncopy 9\nmove 9\nthrough a link 
 const DENY: &str = "create 9 9\nopen new 9\ncopy 9\nmove 9\nthrough a link 9\ndangling 9\n\
                     remove the root 9\nroot is directory 9\nenter 9\nescape 9\n";
 
-/// One policy: the flags of `bni run` and `bnc`, and `BN_FS_POLICY`.
+/// One policy: the flags of `bni run` and `bnc`, and HOST runtime settings.
 struct Policy {
     name: &'static str,
     sandbox: bool,
-    environment: Option<&'static str>,
+    mode: Option<&'static str>,
     expected: &'static str,
 }
 
@@ -84,25 +84,25 @@ const POLICIES: [Policy; 4] = [
     Policy {
         name: "unrestricted",
         sandbox: false,
-        environment: None,
+        mode: None,
         expected: UNRESTRICTED,
     },
     Policy {
         name: "sandbox",
         sandbox: true,
-        environment: None,
+        mode: None,
         expected: SANDBOX,
     },
     Policy {
         name: "read-only",
         sandbox: false,
-        environment: Some("read-only"),
+        mode: Some("read-only"),
         expected: READ_ONLY,
     },
     Policy {
         name: "deny",
         sandbox: false,
-        environment: Some("deny"),
+        mode: Some("deny"),
         expected: DENY,
     },
 ];
@@ -189,9 +189,7 @@ fn interpreted(policy: &Policy, layout: &Layout, source: &Path) -> String {
         command.args(layout.sandbox_flags());
     }
     command.arg(source).arg("--").args(layout.arguments());
-    if let Some(value) = policy.environment {
-        command.env("BN_FS_POLICY", value);
-    }
+    set_filesystem_mode(&mut command, policy, layout);
     let output = run(&mut command, None, PROCESS_TIMEOUT).expect("run bni");
     stdout(&output, &format!("bni {}", policy.name))
 }
@@ -220,11 +218,19 @@ fn compiled(policy: &Policy, layout: &Layout, source: &Path) -> String {
     command
         .current_dir(layout.directory.path())
         .args(layout.arguments());
-    if let Some(value) = policy.environment {
-        command.env("BN_FS_POLICY", value);
-    }
+    set_filesystem_mode(&mut command, policy, layout);
     let output = run(&mut command, None, PROCESS_TIMEOUT).expect("run artifact");
     stdout(&output, &format!("bnc {}", policy.name))
+}
+
+fn set_filesystem_mode(command: &mut Command, policy: &Policy, layout: &Layout) {
+    command.env_remove("BN_HOST_CONFIG");
+    if let Some(mode) = policy.mode {
+        let config = layout.directory.join("bnconfig.toml");
+        fs::write(&config, format!("[host.filesystem]\nmode = \"{mode}\"\n"))
+            .expect("write filesystem policy");
+        command.env("BN_HOST_CONFIG", config);
+    }
 }
 
 /// What a run may leave in `outside`: everything when no policy confines

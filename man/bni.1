@@ -288,12 +288,12 @@ to resolve dynamic libraries. Evaluated after explicit
 .B --ffi-path
 options.
 .TP
-.BR BN_ENV_POLICY ", " BN_EXEC_POLICY ", " BN_FS_POLICY
-Execution policy overrides for host capabilities. When set to
-.BR deny ,
-the corresponding capability denies operations at runtime with
-.B POLICY_DENIED
-(or capability unavailable). Malformed values cause
+.B BN_HOST_CONFIG
+Path to the HOST runtime configuration.
+When empty or unset, the interpreter reads
+.I bnconfig.toml
+from the working directory if present. The configuration can narrow HOST
+capabilities. Invalid configuration and nonempty legacy policy variables cause
 .B CONFIG_INVALID
 at startup.
 .SH FILES

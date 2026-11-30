@@ -2,14 +2,11 @@
 # One `key = value` per line; `{name}` is filled by the code.
 
 escape.unsupported = unsupported config escape: \\{escape}
-policy.env_fs = BN_FS_POLICY
-policy.env_exec = BN_EXEC_POLICY
-policy.env_env = BN_ENV_POLICY
-policy.env_exec_capture_limit = BN_EXEC_CAPTURE_LIMIT
-policy.env_exec_timeout_ms = BN_EXEC_TIMEOUT_MS
-policy.expect_fs = deny or read-only
-policy.expect_non_negative_int = a non-negative integer
-policy.invalid_error = invalid {variable} '{value}' (expected {expected})
+host_config.invalid = invalid HOST configuration {path}: {reason}
+host_config.read = could not read a regular file
+host_config.size = file exceeds the configuration size limit
+host_config.syntax = expected a UTF-8 TOML document
+host_config.field = invalid value for {key}
+host_config.legacy = {input} moved to {replacement} in bnconfig.toml
 policy.invalid_ceiling = execution policy ceiling is not a version 1 capability mask
-policy.expect_deny = deny
 policy.config_invalid = error[CONFIG_INVALID]: {error}

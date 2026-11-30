@@ -42,14 +42,17 @@ fn bnc() -> Command {
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_bnc")));
     let mut command = Command::new(path);
     command.current_dir(WORKSPACE);
+    command.env(
+        "BN_RT_LIB",
+        prerequisites::archive(std::path::Path::new(WORKSPACE), "bn_rt"),
+    );
     command
 }
 
 /// Compiles the deterministic exec helper, substitutes its path into `body`
 /// (placeholder `{HELPER}`), builds the BN program natively, runs it under
-/// `env`, and returns the child stdout. Real `rustc` + real `bn build` + real
-/// child process: the native HOST.Exec seam is exercised without mocks (4.3).
-fn native_exec_program(label: &str, body: &str, env: &[(&str, &str)]) -> String {
+/// optional HOST.Exec policy, and returns the program's stdout.
+fn native_exec_program(label: &str, body: &str, policy: Option<&str>) -> String {
     let base = std::env::temp_dir().join(format!("basicnext-nexec-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("create native exec dir");
@@ -77,8 +80,10 @@ fn native_exec_program(label: &str, body: &str, env: &[(&str, &str)]) -> String 
         String::from_utf8_lossy(&build.stderr)
     );
     let mut command = Command::new(&binary);
-    for (key, value) in env {
-        command.env(key, value);
+    if let Some(policy) = policy {
+        let config = base.join("exec.toml");
+        fs::write(&config, format!("[host.exec]\n{policy}\n")).expect("write exec policy");
+        command.env("BN_HOST_CONFIG", &config);
     }
     let run = command.output().expect("run native exec program");
     assert_eq!(
@@ -993,13 +998,16 @@ fn native_host_exec_policy_denial_happens_before_spawn() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let config = output_path.with_extension("toml");
+    fs::write(&config, "[host.exec]\nmode = \"deny\"\n").expect("write exec policy");
     let run = std::process::Command::new(&output_path)
-        .env("BN_EXEC_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run native HOST.Exec policy fixture");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "denied 11\n");
     let _ = fs::remove_file(output_path);
+    let _ = fs::remove_file(config);
 }
 
 #[test]
@@ -1068,7 +1076,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e06", body, &[]),
+        native_exec_program("e06", body, None),
         "0=hello world\n1=\n2=café\n3=; rm -rf /\n4=\"quoted\"\n5=$HOME\n\n"
     );
 }
@@ -1086,7 +1094,7 @@ PRINT "eof", r.Stdout, r.ReturnCode
 END IF
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e08", body, &[]), "eof  0\n");
+    assert_eq!(native_exec_program("e08", body, None), "eof  0\n");
 }
 
 /// E10 (native) — concurrent stdout/stderr beyond pipe capacity drain without
@@ -1104,7 +1112,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e10a", concurrent, &[]),
+        native_exec_program("e10a", concurrent, None),
         "ok 262144 262144 0\n"
     );
 
@@ -1119,7 +1127,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e10b", limited, &[("BN_EXEC_CAPTURE_LIMIT", "1024")]),
+        native_exec_program("e10b", limited, Some("capture_limit_bytes = 1024")),
         "limit 8\n"
     );
 }
@@ -1138,7 +1146,7 @@ PRINT "sig", r.ReturnCode
 END IF
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e11", body, &[]), "sig -15\n");
+    assert_eq!(native_exec_program("e11", body, None), "sig -15\n");
 }
 
 /// E12 (native) — cwd inheritance, environment inheritance and spaces in the
@@ -1248,7 +1256,7 @@ END FOR
 PRINT "done", last
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e13", body, &[]), "done 0\n");
+    assert_eq!(native_exec_program("e13", body, None), "done 0\n");
 }
 
 /// E14 (native) — a reduced policy timeout returns TIMEOUT=9 and the child is
@@ -1266,7 +1274,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e14", body, &[("BN_EXEC_TIMEOUT_MS", "200")]),
+        native_exec_program("e14", body, Some("timeout_ms = 200")),
         "timeout 9\n"
     );
 }

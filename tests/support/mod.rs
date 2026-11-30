@@ -194,7 +194,9 @@ pub fn bni() -> Command {
 }
 
 pub fn bnc() -> Command {
-    Command::new(executable_path("bnc"))
+    let mut command = Command::new(executable_path("bnc"));
+    command.env("BN_RT_LIB", runtime_archive("bn_rt"));
+    command
 }
 
 pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf {

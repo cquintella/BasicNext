@@ -47,7 +47,7 @@ distinct from policy denial.
 
 ## Policy
 
-- `BN_ENV_POLICY=deny` denies every read (`Env.POLICY_DENIED`), honoured identically
+- `host.env.mode = "deny"` denies every read (`Env.POLICY_DENIED`), honoured identically
   by `bni run` and a compiled program.
 - **Allowed by default.** Restricted profiles (such as the notebook kernel) deny by default.
-- Any malformed `BN_ENV_POLICY` value causes `CONFIG_INVALID` (exit status 2 before `Start`).
+- A malformed mode causes `CONFIG_INVALID` (exit status 2 before `Start`).

@@ -1,0 +1,11 @@
+[package]
+name = "bn_capability"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared Basic Next artifact policy capability mask"
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

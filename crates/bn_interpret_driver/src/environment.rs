@@ -1,9 +1,6 @@
 //! One HOST environment composition for every interpreter entrypoint (run,
 //! eval, DAP): shipped providers, filesystem policy from the common options,
-//! then the single environment narrowing parser (`bn_rt::Policy` through
-//! `HostEnv::narrowed_by_env`).
-
-use std::env;
+//! then the shared HOST runtime configuration.
 
 use bn_cli::options::Options;
 use bn_interp::HostEnv;
@@ -31,14 +28,14 @@ impl HostEnvDefaults for HostEnv {
 }
 
 /// Builds the environment a program runs in: `arguments` become `HOST.Args`,
-/// `--sandbox`/`--no-filesystem` shape filesystem access, and the process
-/// environment narrows the policy exactly as `bn_rt_policy_init` does for a
+/// `--sandbox`/`--no-filesystem` shape filesystem access, and startup
+/// settings narrow the policy exactly as `bn_rt_policy_init` does for a
 /// compiled artifact.
 ///
 /// # Errors
 ///
 /// Returns the configuration message for invalid sandbox roots or a
-/// malformed policy environment (both `CONFIG_INVALID`, exit 2).
+/// malformed HOST configuration (both `CONFIG_INVALID`, exit 2).
 pub fn host_env(
     options: &Options,
     interpreter: &crate::options::InterpreterOptions,
@@ -56,8 +53,7 @@ pub fn host_env(
             .with_default_providers_with_ffi(&interpreter.ffi_paths)
             .without_filesystem()
     };
-    // One environment read, one parser (`bn_rt::Policy::narrow_from_env`).
-    host.narrowed_by_env(|name| env::var(name).ok())
+    host.narrowed_by_startup()
         .map_err(|error| error.to_string())
 }
 

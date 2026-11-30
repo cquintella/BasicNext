@@ -1,3 +1,10 @@
+crates/bn_capability/src/lib.rs	identifier	HOST.Clock
+crates/bn_capability/src/lib.rs	identifier	HOST.Console
+crates/bn_capability/src/lib.rs	identifier	HOST.Env
+crates/bn_capability/src/lib.rs	identifier	HOST.Exec
+crates/bn_capability/src/lib.rs	identifier	HOST.FileSystem
+crates/bn_capability/src/lib.rs	identifier	HOST.Net
+crates/bn_capability/src/lib.rs	identifier	HOST.Random
 crates/bn_cli/src/check.rs	prose	error: --emit llvm is a compiler option (bnc --emit llvm)
 crates/bn_cli/src/check.rs	prose	error: missing semantic model for the executable module
 crates/bn_cli/src/check.rs	prose	{}: lexical, syntax, and semantic checks passed
@@ -427,19 +434,8 @@ crates/bn_diag/src/trap_texts.rs	prose	pointer length does not fit INTEGER
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Clock
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Console
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Env
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Env
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Exec
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Exec
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.FileSystem
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.FileSystem
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Net
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Net
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.NumProcs
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.NumProcs
-crates/bn_frontend/src/host_spec.rs	identifier	HOST.Random
 crates/bn_frontend/src/host_spec/members1.rs	identifier	HOST.Clock
 crates/bn_frontend/src/host_spec/members1.rs	identifier	HOST.FileSystem
 crates/bn_frontend/src/host_spec/members1.rs	identifier	HOST.Random
@@ -1473,7 +1469,6 @@ crates/bn_limits/src/lib.rs	prose	invalid registry line: {line}
 crates/bn_limits/src/lib.rs	prose	missing registry value {section}.{key}
 crates/bn_limits/src/lib.rs	prose	registry default exceeds maximum
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Clock
-crates/bn_llvm/src/lib.rs	identifier	HOST.Clock
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Console
 crates/bn_llvm/src/display_type.rs	identifier	HOST.FileSystem
 crates/bn_llvm/src/display_type.rs	identifier	HOST.Net

@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::compiler_parity::host_config_discovery_on_both_backends",
+    "bn::test/programs::compiler_parity::host_config_network_allows_and_denies_on_both_backends",
+    "bn::test/programs::compiler_parity::host_config_policy_applies_exec_mode_and_capture_limit",
+    "bn_llvm::lib/bn_llvm::functions::tests::policy_bits_are_the_runtime_bits",
     "bn_interp::test/session_policy::a_turn_installs_its_session_policy",
     "bn::test/programs::parity::a_logger_released_twice_is_double_release_on_both_backends",
     "bn::test/suppressions::an_allow_is_read_on_one_line_or_several",

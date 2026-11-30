@@ -194,12 +194,13 @@ then a development
 .I target/
 tree.
 .TP
-.BR BN_ENV_POLICY ", " BN_EXEC_POLICY ", " BN_FS_POLICY
-Execution policy overrides for compiled binaries. When set to
-.BR deny ,
-the corresponding capability denies operations at runtime with
-.B POLICY_DENIED
-(or capability unavailable). Malformed values cause
+.B BN_HOST_CONFIG
+Path to the HOST runtime configuration read by the compiled executable.
+When empty or unset, the executable reads
+.I bnconfig.toml
+from the working directory if present. The configuration can narrow the
+artifact's HOST capabilities. Invalid configuration and nonempty legacy
+policy variables cause
 .B CONFIG_INVALID
 at binary startup before user code runs.
 .SH FILES
