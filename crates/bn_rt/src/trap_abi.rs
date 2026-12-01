@@ -11,7 +11,19 @@
 use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+/// Set when a runtime trap terminates the process: live locals and handles at
+/// a trap exit are expected and must not raise a second `INVALID_IR` report.
+static TRAPPED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_trapped() {
+    TRAPPED.store(true, Ordering::Release);
+}
+
+pub(crate) fn has_trapped() -> bool {
+    TRAPPED.load(Ordering::Acquire)
+}
 
 /// A failure inside a runtime function: its registry code and named facts
 /// (the identity's schema arguments). `bni` builds its diagnostic from the
@@ -52,6 +64,7 @@ pub(crate) fn write_failure(failure: &RuntimeFailure) {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
+    mark_trapped();
     let Some(failure) = LAST_FAILURE.with(|last| last.borrow_mut().take()) else {
         return;
     };
@@ -197,6 +210,7 @@ const fn join(low: u64, high: i64) -> i128 {
 /// [`bn_rt_trap_report`] for `bn_rt`'s own callers.
 #[allow(unsafe_code)] // Reads the site's NUL-terminated constant.
 pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
+    mark_trapped();
     if text.is_null() {
         return;
     }
@@ -215,6 +229,7 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     reason = "a runtime trap ends the program and prints diagnostic to stderr: the language's defined outcome of this failure"
 )]
 pub fn fail(code: &str, message: &str) -> ! {
+    mark_trapped();
     eprintln!("error[{code}]: {message}");
     std::process::exit(1);
 }

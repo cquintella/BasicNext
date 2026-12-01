@@ -132,9 +132,9 @@ struct EmissionState {
 }
 
 impl EmissionState {
-    /// The state at the start of a function, for unit tests of one emitter.
-    #[cfg(test)]
-    fn for_tests() -> Self {
+    /// Blank state for emitting a self-contained helper function (such as
+    /// `bn_statics_account`) or a unit test of one emitter.
+    pub(crate) fn empty() -> Self {
         Self {
             library_body: false,
             print_count: 0,
@@ -150,6 +150,11 @@ impl EmissionState {
             return_llvm: crate::ir::LlvmType::Void,
             next_synthetic_value: 0,
         }
+    }
+
+    #[cfg(test)]
+    fn for_tests() -> Self {
+        Self::empty()
     }
 
     /// A value id that names no instruction of the function being lowered.

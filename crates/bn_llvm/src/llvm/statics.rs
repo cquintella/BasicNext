@@ -15,20 +15,28 @@
 //! per thread, not a link-time constant.
 #![allow(clippy::wildcard_imports)]
 use super::*;
-use crate::ir::{LlvmFunction, LlvmGlobal, LlvmInst as I, LlvmOperand as O, LlvmType as T};
-use std::collections::BTreeMap;
+use crate::ir::{
+    CastOp, ICmpCond, InstSink as _, LlvmFunction, LlvmGlobal, LlvmInst as I, LlvmOperand as O,
+    LlvmType as T,
+};
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) const STATICS_RESET: &str = "bn_statics_reset";
+pub(crate) const STATICS_ACCOUNT: &str = "bn_statics_account";
 
 /// Each `STATIC` global (name without `@`), its type, and its value before
 /// `Start`, ordered by field so the emitted text is deterministic.
-pub(crate) struct StaticState(Vec<(String, T, O)>);
+pub(crate) struct StaticState {
+    globals: Vec<(String, T, O)>,
+    counted_fields: Vec<(String, Type)>,
+}
 
 impl StaticState {
     /// One scan of every function of `module`, shared by the preamble (which
     /// defines the reset) and `Start` (which calls it).
     pub(crate) fn collect(module: &Module) -> Self {
         let mut fields = BTreeMap::new();
+        let mut counted_fields = BTreeMap::new();
         for instruction in module
             .functions
             .iter()
@@ -45,6 +53,12 @@ impl StaticState {
                     if let Some(globals) = field_globals(module, class, field, ty) {
                         fields.insert((class.clone(), field.clone()), globals);
                     }
+                    if type_may_hold_library_handle(module, ty) {
+                        let slot = static_global_name(class, field)
+                            .trim_start_matches('@')
+                            .to_owned();
+                        counted_fields.insert((class.clone(), field.clone()), (slot, ty.clone()));
+                    }
                 }
                 Instruction::EnsureClass { class, .. } => {
                     let flag = class_init_flag(class).trim_start_matches('@').to_owned();
@@ -54,22 +68,30 @@ impl StaticState {
                 _ => {}
             }
         }
-        Self(fields.into_values().flatten().collect())
+        Self {
+            globals: fields.into_values().flatten().collect(),
+            counted_fields: counted_fields.into_values().collect(),
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.globals.is_empty()
     }
 
-    /// Defines the zeroed thread-local globals and `bn_statics_reset`.
-    pub(crate) fn emit(&self, text: &mut crate::ir::LlvmModule) {
+    pub(crate) fn has_counted_library_roots(&self) -> bool {
+        !self.counted_fields.is_empty()
+    }
+
+    /// Defines the zeroed thread-local globals, `bn_statics_reset`, and (when
+    /// any `STATIC` field can hold a counted library handle) `bn_statics_account`.
+    pub(crate) fn emit(&self, text: &mut crate::ir::LlvmModule, module: &Module) {
         if self.is_empty() {
             return;
         }
         let mut reset = LlvmFunction::new_definition(STATICS_RESET, T::Void, Vec::new());
         reset.set_linkage("private");
         let entry = reset.add_block("entry");
-        for (name, ty, initial) in &self.0 {
+        for (name, ty, initial) in &self.globals {
             let global = LlvmGlobal::variable(name, ty.clone(), O::zero_initializer());
             text.global(
                 global
@@ -81,11 +103,240 @@ impl StaticState {
         entry.terminate(I::Ret { val: None });
         text.blank();
         text.function(reset);
+
+        if self.has_counted_library_roots() {
+            self.emit_account(text, module);
+        }
     }
+
+    fn emit_account(&self, text: &mut crate::ir::LlvmModule, module: &Module) {
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: crate::runtime_abi::ARC_ACCOUNT_STATIC.name.to_string(),
+            ret: T::Void,
+            params: vec![T::I64],
+            variadic: false,
+        });
+        let mut account = LlvmFunction::new_definition(STATICS_ACCOUNT, T::Void, Vec::new());
+        account.set_linkage("private");
+        text.blank();
+        text.begin_function(account);
+        let mut state = crate::EmissionState::empty();
+        for (index, (name, ty)) in self.counted_fields.iter().enumerate() {
+            let Some(val_ty) = llvm_type(ty) else {
+                continue;
+            };
+            let loaded = format!("stacc_val_{index}");
+            text.assign(&loaded, I::load(val_ty, O::global(name)));
+            emit_account_value(text, module, ty, &O::reg(&loaded), &mut state);
+        }
+        text.emit(I::Ret { val: None });
+        text.end_function();
+        let _ = state.control_flow.resolve(text);
+    }
+}
+
+pub(crate) fn has_counted_library_statics(module: &Module) -> bool {
+    StaticState::collect(module).has_counted_library_roots()
 }
 
 pub(crate) fn reset_call() -> I {
     I::call(T::Void, STATICS_RESET, Vec::new())
+}
+
+pub(crate) fn account_call() -> I {
+    I::call(T::Void, STATICS_ACCOUNT, Vec::new())
+}
+
+fn type_may_hold_library_handle(module: &Module, ty: &Type) -> bool {
+    let mut visited = HashSet::new();
+    type_may_hold_library_handle_inner(module, ty, &mut visited)
+}
+
+fn type_may_hold_library_handle_inner(
+    module: &Module,
+    ty: &Type,
+    visited: &mut HashSet<String>,
+) -> bool {
+    if arc_ops::library_ownership::is_counted_library_handle(module, ty) {
+        return true;
+    }
+    match ty {
+        Type::Alternative(members) => members
+            .iter()
+            .any(|m| type_may_hold_library_handle_inner(module, m, visited)),
+        Type::Vector { element, .. } => {
+            type_may_hold_library_handle_inner(module, element, visited)
+        }
+        _ => {
+            let owner = struct_owner(module, ty).or_else(|| arc::class_name(ty));
+            let Some(owner) = owner else {
+                return false;
+            };
+            if !visited.insert(owner.clone()) {
+                return false;
+            }
+            let holds = class_layout_fields(module, &owner).iter().any(|field| {
+                !module.field_is_weak(&field.reference)
+                    && type_may_hold_library_handle_inner(module, &field.ty, visited)
+            });
+            visited.remove(&owner);
+            holds
+        }
+    }
+}
+
+fn emit_account_value(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    ty: &Type,
+    operand: &O,
+    state: &mut crate::EmissionState,
+) {
+    if arc_ops::library_ownership::is_counted_library_handle(module, ty) {
+        let tag = fresh(state, "stacc");
+        let handle = if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
+            let union = crate::layout::handle_result_ty();
+            text.assign(
+                format!("{tag}_err"),
+                I::extract(union.clone(), operand.clone(), 0),
+            );
+            text.assign(format!("{tag}_raw"), I::extract(union, operand.clone(), 2));
+            text.assign(
+                format!("{tag}_hdl"),
+                I::select(
+                    O::reg(format!("{tag}_err")),
+                    T::I64,
+                    O::int(0),
+                    O::reg(format!("{tag}_raw")),
+                ),
+            );
+            O::reg(format!("{tag}_hdl"))
+        } else {
+            text.assign(
+                format!("{tag}_hdl"),
+                I::cast(CastOp::PtrToInt, T::Ptr, operand.clone(), T::I64),
+            );
+            O::reg(format!("{tag}_hdl"))
+        };
+        text.emit(I::call(
+            T::Void,
+            crate::runtime_abi::ARC_ACCOUNT_STATIC.name,
+            vec![(T::I64, handle)],
+        ));
+        return;
+    }
+    if let Type::Vector {
+        element,
+        dimensions,
+    } = ty
+        && type_may_hold_library_handle(module, element)
+    {
+        let (count, item) = match dimensions.split_first() {
+            Some((rows, rest)) if !rest.is_empty() => (
+                *rows,
+                Type::Vector {
+                    element: element.clone(),
+                    dimensions: rest.to_vec(),
+                },
+            ),
+            _ => (dimensions.iter().product::<u64>(), (**element).clone()),
+        };
+        let Some(vec_ty) = llvm_type(ty) else {
+            return;
+        };
+        let Some(item_ty) = llvm_type(&item) else {
+            return;
+        };
+        let tag = fresh(state, "stvec");
+        let done = format!("{tag}_done");
+        let walk = format!("{tag}_walk");
+        text.assign(
+            format!("{tag}_data"),
+            I::extract(vec_ty, operand.clone(), 0),
+        );
+        text.assign(
+            format!("{tag}_null"),
+            I::icmp(
+                ICmpCond::Eq,
+                T::Ptr,
+                O::reg(format!("{tag}_data")),
+                O::null(),
+            ),
+        );
+        text.emit(I::CondBr {
+            cond: O::reg(format!("{tag}_null")),
+            true_dest: done.clone(),
+            false_dest: walk.clone(),
+        });
+        state.control_flow.label(text, walk.clone());
+        let data = O::reg(format!("{tag}_data"));
+        let count_len = usize::try_from(count).unwrap_or(0);
+        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+            let elem = format!("{walk}_elem");
+            text.assign(
+                format!("{elem}_ptr"),
+                I::GetElementPtr {
+                    inbounds: true,
+                    elem_ty: item_ty.clone(),
+                    ptr: data.clone(),
+                    indices: vec![(T::I64, at.clone())],
+                },
+            );
+            text.assign(
+                &elem,
+                I::load(item_ty.clone(), O::reg(format!("{elem}_ptr"))),
+            );
+            emit_account_value(text, module, &item, &O::reg(&elem), state);
+        });
+        text.emit(I::Br { dest: done.clone() });
+        state.control_flow.label(text, done);
+        return;
+    }
+    if let Some(owner) = struct_owner(module, ty).or_else(|| arc::class_name(ty)) {
+        if llvm_type(ty) != Some(T::Ptr) {
+            return;
+        }
+        let tag = fresh(state, "stobj");
+        let done = format!("{tag}_done");
+        let walk = format!("{tag}_walk");
+        text.assign(
+            format!("{tag}_null"),
+            I::icmp(ICmpCond::Eq, T::Ptr, operand.clone(), O::null()),
+        );
+        text.emit(I::CondBr {
+            cond: O::reg(format!("{tag}_null")),
+            true_dest: done.clone(),
+            false_dest: walk.clone(),
+        });
+        state.control_flow.label(text, walk);
+        for field in class_layout_fields(module, &owner) {
+            if module.field_is_weak(&field.reference)
+                || !type_may_hold_library_handle(module, &field.ty)
+            {
+                continue;
+            }
+            let Some(offset) = field_byte_offset(module, &field.reference) else {
+                continue;
+            };
+            let Some(field_llvm) = llvm_type(&field.ty) else {
+                continue;
+            };
+            let ftag = fresh(state, "stfld");
+            text.assign(
+                format!("{ftag}_ptr"),
+                I::GetElementPtr {
+                    inbounds: false,
+                    elem_ty: T::I8,
+                    ptr: operand.clone(),
+                    indices: vec![(T::I32, O::int(i64::from(offset)))],
+                },
+            );
+            text.assign(&ftag, I::load(field_llvm, O::reg(format!("{ftag}_ptr"))));
+            emit_account_value(text, module, &field.ty, &O::reg(&ftag), state);
+        }
+        text.emit(I::Br { dest: done.clone() });
+        state.control_flow.label(text, done);
+    }
 }
 
 /// The globals of one field: its value `bn_st_…`; a fixed vector adds its

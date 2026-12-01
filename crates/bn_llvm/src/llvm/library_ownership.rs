@@ -140,6 +140,12 @@ pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
     }
 }
 
+/// Whether `ty` is directly a counted library handle (or `Task`), or an
+/// alternative whose value member is one (`Handle OR NULL`, `Handle OR Error`).
+pub(crate) fn is_counted_library_handle(module: &Module, ty: &Type) -> bool {
+    handle_counting(module, ty).is_some()
+}
+
 /// How a counted handle (or the handle member of `T OR Error`) is counted.
 fn handle_counting(module: &Module, ty: &Type) -> Option<HandleCounting> {
     match ty {
@@ -265,8 +271,21 @@ fn emit_arc_handle(
         false_dest: live_label.clone(),
     });
     state.control_flow.label(text, live_label);
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: crate::runtime_abi::TRAP_REPORT_FAILURE.name.to_string(),
+        ret: LlvmType::Void,
+        params: vec![LlvmType::Ptr],
+        variadic: false,
+    });
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: crate::runtime_abi::EXIT.name.to_string(),
+        ret: LlvmType::Void,
+        params: vec![LlvmType::I32],
+        variadic: false,
+    });
     let line = LlvmOperand::int(i64::try_from(state.span.start.line).unwrap_or(0));
     let column = LlvmOperand::int(i64::try_from(state.span.start.column).unwrap_or(0));
+    let fail_label = format!("{tag}fail");
     text.assign(
         format!("{tag}rc"),
         LlvmInst::call(
@@ -279,9 +298,32 @@ fn emit_arc_handle(
             ],
         ),
     );
-    text.emit(LlvmInst::Br {
-        dest: done_label.clone(),
+    text.assign(
+        format!("{tag}bad"),
+        LlvmInst::icmp(
+            ICmpCond::Slt,
+            LlvmType::I32,
+            LlvmOperand::reg(format!("{tag}rc")),
+            LlvmOperand::int(0),
+        ),
+    );
+    text.emit(LlvmInst::CondBr {
+        cond: LlvmOperand::reg(format!("{tag}bad")),
+        true_dest: fail_label.clone(),
+        false_dest: done_label.clone(),
     });
+    state.control_flow.label(text, fail_label);
+    text.emit(LlvmInst::call(
+        LlvmType::Void,
+        crate::runtime_abi::TRAP_REPORT_FAILURE.name,
+        vec![(LlvmType::Ptr, LlvmOperand::null())],
+    ));
+    text.emit(LlvmInst::call(
+        LlvmType::Void,
+        crate::runtime_abi::EXIT.name,
+        vec![(LlvmType::I32, LlvmOperand::int(1))],
+    ));
+    text.emit(LlvmInst::Unreachable);
     state.control_flow.label(text, done_label);
 }
 

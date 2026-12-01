@@ -29,6 +29,7 @@ macro_rules! declarations {
 }
 
 signatures! {
+    ARC_ACCOUNT_STATIC = "bn_rt_arc_account_static"(I64) -> Void;
     ARC_ADDRESS = "bn_rt_arc_address"(I64) -> Ptr;
     ARC_FINISH_DESTROY = "bn_rt_arc_finish_destroy"(I64) -> I32;
     ARC_REGISTER = "bn_rt_arc_register"(Ptr, Ptr, I32, I32) -> I64;

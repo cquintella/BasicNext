@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,22 +26,39 @@ use std::sync::{Once, OnceLock};
 use crate::arc::{ArcCore, ArcError, LibraryDestructor, ObjectId, ObjectInfo, Site, trace_enabled};
 use crate::trap_abi::{RuntimeFailure, record_failure};
 
-struct ThreadCore(RefCell<ArcCore>);
+struct ThreadCore {
+    core: RefCell<ArcCore>,
+    static_refs: RefCell<HashMap<u64, u64>>,
+}
 
 const INVALID_IR_CODE: &str = "INVALID_IR";
 
 impl ThreadCore {
     /// Ends the process with `INVALID_IR` when a library object of this
-    /// core is still live: the program ended without releasing it.
+    /// core has strong references unaccounted for by `STATIC` roots.
     #[allow(
         unsafe_code,
         reason = "exits non-zero if library objects remain live at teardown"
     )]
     fn report_live_library_objects(&self) {
-        let Ok(core) = self.0.try_borrow() else {
+        if crate::trap_abi::has_trapped() {
+            return;
+        }
+        let Ok(core) = self.core.try_borrow() else {
             return;
         };
-        let live = core.live_library_objects();
+        let Ok(statics) = self.static_refs.try_borrow() else {
+            return;
+        };
+        let live: Vec<ObjectInfo> = core
+            .live_library_objects()
+            .into_iter()
+            .filter(|info| {
+                let accounted = statics.get(&info.id.bits()).copied().unwrap_or(0);
+                info.strong != accounted
+            })
+            .collect();
+        drop(statics);
         drop(core);
         if !live.is_empty() {
             for info in &live {
@@ -86,7 +104,10 @@ fn register_exit_check() {
 
 thread_local! {
     /// The core of the module copy that runs on this thread.
-    static CORE: ThreadCore = ThreadCore(RefCell::new(new_core()));
+    static CORE: ThreadCore = ThreadCore {
+        core: RefCell::new(new_core()),
+        static_refs: RefCell::new(HashMap::new()),
+    };
 }
 
 /// How far apart the first generations of consecutive cores start (the
@@ -112,7 +133,21 @@ fn new_core() -> ArcCore {
 
 /// Runs `operation` on this thread's core.
 fn with_core<R>(operation: impl FnOnce(&mut ArcCore) -> R) -> R {
-    CORE.with(|core| operation(&mut core.0.borrow_mut()))
+    CORE.with(|thread| operation(&mut thread.core.borrow_mut()))
+}
+
+/// Records one strong reference to library object `id` held by a `STATIC`
+/// field at normal program exit, so the exit verifier accepts live `STATIC`
+/// roots without masking leaks (`0.7.md`, "Isolation and conformance").
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_account_static(id: u64) {
+    if id == 0 {
+        return;
+    }
+    CORE.with(|thread| {
+        *thread.static_refs.borrow_mut().entry(id).or_insert(0) += 1;
+    });
 }
 
 fn site(line: u32, column: u32) -> Site {
@@ -283,9 +318,17 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
 /// `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's core.
 /// The worker's own core comes back afterwards.
 pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
-    let outer = CORE.with(|core| core.0.replace(new_core()));
+    let (outer, outer_statics) = CORE.with(|thread| {
+        (
+            thread.core.replace(new_core()),
+            thread.static_refs.replace(HashMap::new()),
+        )
+    });
     let result = task();
-    let mut finished = CORE.with(|core| core.0.replace(outer));
+    let mut finished = CORE.with(|thread| {
+        let _ = thread.static_refs.replace(outer_statics);
+        thread.core.replace(outer)
+    });
     for address in finished.live_addresses() {
         free_object(address);
     }
@@ -374,6 +417,7 @@ pub fn is_object_alive(id: u64) -> bool {
     reason = "a runtime trap ends the program: the language's defined outcome of this failure"
 )]
 pub fn abort_use_after_release() -> ! {
+    crate::trap_abi::mark_trapped();
     record_failure(RuntimeFailure {
         code: "USE_AFTER_RELEASE",
         facts: vec![(

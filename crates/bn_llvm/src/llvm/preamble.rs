@@ -136,7 +136,7 @@ pub(crate) fn emit_preamble(
         }
     }
     let static_state = super::statics::StaticState::collect(module);
-    static_state.emit(text);
+    static_state.emit(text, module);
     let resets_statics = !static_state.is_empty();
     let mut class_names = BTreeSet::new();
     for (function, _) in functions {

@@ -46,6 +46,9 @@ pub(crate) fn lower_terminator(
         }
         Terminator::Return { value: None } if state.is_start => {
             cleanup_owned_memory(text, module, analysis, symbols, state);
+            if statics::has_counted_library_statics(module) {
+                text.emit(statics::account_call());
+            }
             text.emit(LlvmInst::Ret {
                 val: Some((LlvmType::I32, LlvmOperand::int(0))),
             });
@@ -247,11 +250,17 @@ pub(crate) fn lower_terminator(
                     &LlvmOperand::reg(format!("starterrptr{tag}")),
                 );
                 cleanup_owned_memory(text, module, analysis, symbols, state);
+                if statics::has_counted_library_statics(module) {
+                    text.emit(statics::account_call());
+                }
                 text.emit(LlvmInst::Ret {
                     val: Some((LlvmType::I32, LlvmOperand::int(1))),
                 });
                 state.control_flow.label(text, ok_block);
                 cleanup_owned_memory(text, module, analysis, symbols, state);
+                if statics::has_counted_library_statics(module) {
+                    text.emit(statics::account_call());
+                }
                 text.emit(LlvmInst::Ret {
                     val: Some((LlvmType::I32, LlvmOperand::int(0))),
                 });
@@ -259,6 +268,9 @@ pub(crate) fn lower_terminator(
                 traps::emit_exit_range_check(text, module, block_id, *value, return_ty, state);
                 let operand = coerce_return_operand(text, *value, return_ty);
                 cleanup_owned_memory(text, module, analysis, symbols, state);
+                if state.is_start && statics::has_counted_library_statics(module) {
+                    text.emit(statics::account_call());
+                }
                 text.emit(LlvmInst::Ret {
                     val: Some((LlvmType::I32, operand)),
                 });
