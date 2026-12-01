@@ -100,6 +100,17 @@ pub const BN_STOP: i32 = 3;
 /// The longest report text `bn_report_set` will copy, excluding the terminator.
 pub const MAX_REPORT_TEXT_BYTES: usize = 4096;
 
+/// Public C runtime and ABI symbols a static provider may import at the C boundary.
+pub const SDK_PUBLIC_CORE_IMPORTS: &[&str] = &[
+    "bn_abi_verify_layout",
+    "bn_report_set",
+    "bn_rt_cstr_copy",
+    "bn_rt_file_read_all",
+    "bn_rt_str_len",
+    "bn_rt_str_release",
+    "bn_rt_str_to_upper",
+];
+
 /// `size` fields are `u32`. These records are a few words.
 #[allow(
     clippy::cast_possible_truncation,

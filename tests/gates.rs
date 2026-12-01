@@ -53,6 +53,8 @@ mod text_literals;
 #[path = "gates/unsafe_locations.rs"]
 mod unsafe_locations;
 
+#[path = "gates/abi_sdk.rs"]
+mod abi_sdk;
 #[path = "gates/distribution.rs"]
 mod distribution;
 #[path = "gates/test_layout.rs"]
