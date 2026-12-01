@@ -61,3 +61,4 @@ native	Shapes.StringRoundTripOrNaOrError	bn_abi_shapes_string_round_trip_or_na_o
 native	Shapes.HostFileRead	bn_abi_shapes_host_file_read	static	string	string|error
 native	Shapes.HostFileWrite	bn_abi_shapes_host_file_write	static	string,string	void|error
 native	Shapes.HostFileAppend	bn_abi_shapes_host_file_append	static	string,string	void|error
+native	Shapes.CheckSlotGuard	bn_abi_shapes_check_slot_guard	static	i64	void|error

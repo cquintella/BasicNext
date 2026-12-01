@@ -1447,3 +1447,259 @@ fn sdk_file_operations_obey_the_host_policy() {
         }
     }
 }
+
+const COMPAT_SLOT_GUARD_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION ShowMode(mode AS INT64) AS VOID\n\
+    LET r AS VOID OR Error = S.Shapes.CheckSlotGuard(mode)\n\
+    IF r IS Error THEN\n\
+        PRINT \"guard-err\", mode, r.Code, r.Message\n\
+    ELSE\n\
+        PRINT \"guard-ok\", mode\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    ShowMode(0)\n\
+    ShowMode(1)\n\
+    ShowMode(2)\n\
+    ShowMode(3)\n\
+END FUNCTION\n";
+
+const COMPAT_SLOT_GUARD_OUTPUT: &str = "\
+guard-ok 0\n\
+guard-err 1 14 host table too short for required slot\n\
+guard-err 2 15 unsupported host ABI version\n\
+guard-err 3 16 context too short\n";
+
+#[test]
+fn sdk_upgrade_preserves_static_callers_and_resolution() {
+    let header = header_path();
+    assert_generated_header(&header);
+
+    // 1. Baseline ABI-0 C consumer runs unchanged on both hosts.
+    let baseline = program();
+    assert_eq!(stdout_of(&baseline, "bni"), LINE.as_bytes(), "baseline bni");
+    assert_eq!(stdout_of(&baseline, "bnc"), LINE.as_bytes(), "baseline bnc");
+
+    // 2. A legacy ABI-0 C consumer compiled against only the original prefix
+    //    (stopping at arc_release) links and runs on bnc against the upgraded host.
+    let legacy_dir = program();
+    let legacy_root = legacy_dir.path();
+    let legacy_c = legacy_root.join("legacy_prefix.c");
+    let legacy_o = legacy_root.join("legacy_prefix.o");
+    let archive_dir = legacy_root.join("share/bn/lib");
+    fs::create_dir_all(&archive_dir).expect("create archive dir");
+    let legacy_archive_name = if cfg!(windows) {
+        "bn_legacy_prefix.lib"
+    } else {
+        "libbn_legacy_prefix.a"
+    };
+    let legacy_archive = archive_dir.join(legacy_archive_name);
+    fs::write(
+        &legacy_c,
+        "#include <stddef.h>\n\
+         #include <stdint.h>\n\
+         typedef void (*LegacyDestructor)(void *);\n\
+         typedef struct legacy_host_v1 {\n\
+             uint32_t abi_version;\n\
+             uint32_t size;\n\
+             int32_t (*allows)(void *, const char *);\n\
+             int32_t (*console_write)(void *, const uint8_t *, int64_t);\n\
+             int32_t (*console_flush)(void *);\n\
+             int32_t (*file_open_append)(void *, const char *, uint64_t *);\n\
+             int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);\n\
+             int32_t (*file_close)(void *, uint64_t);\n\
+             int64_t (*timestamp_ms)(void *);\n\
+             int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);\n\
+             uint64_t (*arc_register)(void *, const char *, void *, LegacyDestructor);\n\
+             void *(*arc_resolve)(void *, uint64_t, const char *);\n\
+             int32_t (*arc_retain)(void *, uint64_t);\n\
+             int32_t (*arc_release)(void *, uint64_t);\n\
+         } legacy_host_v1;\n\
+         typedef struct legacy_ctx {\n\
+             uint32_t abi_version;\n\
+             uint32_t size;\n\
+             const legacy_host_v1 *host;\n\
+             void *host_context;\n\
+             void *copy;\n\
+             void *report;\n\
+         } legacy_ctx;\n\
+         int32_t bn_legacy_prefix_write(const legacy_ctx *ctx) {\n\
+             const uint8_t line[] = {'a', 'b', 'i', '-', 'c', '\\n'};\n\
+             if (ctx == NULL || ctx->abi_version != 0u || ctx->host == NULL ||\n\
+                 ctx->host->abi_version != 0u ||\n\
+                 ctx->host->size < (uint32_t)sizeof(legacy_host_v1) ||\n\
+                 ctx->host->console_write == NULL) {\n\
+                 return 1;\n\
+             }\n\
+             return ctx->host->console_write(ctx->host_context, line, 6);\n\
+         }\n",
+    )
+    .expect("write legacy prefix C consumer");
+    compile_c_without_implicit_declarations(&header, &legacy_c, &legacy_o);
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&legacy_archive)
+        .arg(&legacy_o)
+        .output()
+        .expect("archive legacy prefix consumer");
+    assert!(
+        archived.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    let legacy_binding = binding_text()
+        .replace("archive\tbn_abi_c", "archive\tbn_legacy_prefix")
+        .replace("bn_abi_c_probe_write", "bn_legacy_prefix_write");
+    fs::write(
+        legacy_root.join("modules/bn/BNAbiC.binding"),
+        legacy_binding,
+    )
+    .expect("write legacy descriptor");
+    let legacy_bin = legacy_root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .env("BN_HOME", legacy_root)
+            .arg(legacy_root.join("main.bn"))
+            .arg("-o")
+            .arg(&legacy_bin),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile legacy prefix consumer");
+    assert!(
+        compiled.status.success(),
+        "bnc legacy: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let legacy_out =
+        run(&mut Command::new(&legacy_bin), None, TOOL_TIMEOUT).expect("run legacy binary");
+    assert!(legacy_out.status.success(), "legacy binary failed");
+    assert_eq!(legacy_out.stdout, LINE.as_bytes());
+
+    // 3. Both hosts refuse a descriptor requesting an unsupported ABI (> 0).
+    let bad_abi = program();
+    let bad_binding = binding_text().replace("abi\t0", "abi\t1");
+    fs::write(bad_abi.join("modules/bn/BNAbiC.binding"), bad_binding)
+        .expect("write unsupported abi descriptor");
+    for backend in ["bni", "bnc"] {
+        let mut cmd = if backend == "bni" {
+            let mut c = bni();
+            c.arg("run").arg(bad_abi.join("main.bn"));
+            c
+        } else {
+            let mut c = bnc();
+            c.arg(bad_abi.join("main.bn"))
+                .arg("-o")
+                .arg(bad_abi.join("bad_abi_prog"));
+            c
+        };
+        let mut out = run(cmd.current_dir(bad_abi.path()), None, TOOL_TIMEOUT)
+            .expect("run unsupported abi check");
+        out.accept_expected_status();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{backend} must refuse abi 1: {stderr}"
+        );
+        assert!(stderr.contains("BINDING_INVALID"), "{backend}: {stderr}");
+        assert!(
+            stderr.contains('1') && stderr.contains('0'),
+            "{backend}: {stderr}"
+        );
+    }
+
+    // 4. Both hosts refuse a host table too short for an appended slot, an
+    //    unsupported host ABI version, or a truncated bn_ctx before dereference.
+    let guard_dir = shapes_program();
+    fs::write(guard_dir.join("main.bn"), COMPAT_SLOT_GUARD_PROGRAM)
+        .expect("write slot guard program");
+    let guard_bni = stdout_of(&guard_dir, "bni");
+    let guard_bnc = stdout_of(&guard_dir, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&guard_bni),
+        COMPAT_SLOT_GUARD_OUTPUT,
+        "slot guard bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&guard_bnc),
+        COMPAT_SLOT_GUARD_OUTPUT,
+        "slot guard bnc"
+    );
+
+    // 5. bnc still links an unused import without its archive and diagnoses a
+    //    missing used archive.
+    let unused_dir = TestDir::new("compat-unused-import").expect("unused dir");
+    let unused_lib = unused_dir.join("modules/bn");
+    fs::create_dir_all(&unused_lib).expect("create unused lib dir");
+    fs::write(
+        unused_lib.join("BNUnusedCompat.bn"),
+        "EXPORT CLASS Unused\nEND CLASS\n",
+    )
+    .expect("write unused module");
+    fs::write(
+        unused_lib.join("BNUnusedCompat.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_unused_compat\n",
+    )
+    .expect("write unused binding");
+    let unused_src = unused_dir.join("main.bn");
+    fs::write(
+        &unused_src,
+        "IMPORT BNUnusedCompat AS Unused\nFUNCTION Start() AS VOID\n    PRINT \"unused-ok\"\nEND FUNCTION\n",
+    )
+    .expect("write unused main");
+    let unused_bin = unused_dir.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let unused_compile = run(
+        bnc()
+            .env("BN_HOME", unused_dir.path())
+            .env("BN_UNUSED_COMPAT_LIB", unused_dir.join("missing.a"))
+            .arg(&unused_src)
+            .arg("-o")
+            .arg(&unused_bin),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile unused import");
+    assert!(
+        unused_compile.status.success(),
+        "unused import must compile without archive: {}",
+        String::from_utf8_lossy(&unused_compile.stderr)
+    );
+    let unused_run = run(&mut Command::new(&unused_bin), None, TOOL_TIMEOUT).expect("run unused");
+    assert!(unused_run.status.success());
+    assert_eq!(unused_run.stdout, b"unused-ok\n");
+
+    let missing_dir = program();
+    let missing_binding = binding_text()
+        .replace("archive\tbn_abi_c", "archive\tbn_missing_compat")
+        .replace("bn_abi_c_probe_write", "bn_missing_compat_write");
+    fs::write(
+        missing_dir.join("modules/bn/BNAbiC.binding"),
+        missing_binding,
+    )
+    .expect("write missing archive descriptor");
+    let missing_compile = run(
+        bnc()
+            .env("BN_HOME", missing_dir.path())
+            .env_remove("BN_MISSING_COMPAT_LIB")
+            .arg(missing_dir.join("main.bn"))
+            .arg("-o")
+            .arg(missing_dir.join("missing_prog")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile missing used archive");
+    let missing_stderr = String::from_utf8_lossy(&missing_compile.stderr);
+    assert!(
+        !missing_compile.status.success(),
+        "missing used archive must fail"
+    );
+    assert!(
+        missing_stderr.contains("BUILD_TOOLCHAIN_UNAVAILABLE")
+            && missing_stderr.contains("bn_missing_compat"),
+        "{missing_stderr}"
+    );
+}

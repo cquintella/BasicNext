@@ -790,3 +790,106 @@ int32_t bn_abi_shapes_host_file_append(const bn_ctx *ctx, const char *path_str,
     return host_file_write_with_mode(ctx, path_str, text_str, BN_FILE_OPEN_APPEND,
                                      "BNAbiShapes.Shapes.HostFileAppend");
 }
+
+/* Exercises BN_HOST_HAS_SLOT against the live host table, a legacy prefix-only
+ * table (stopping at arc_release), an unsupported ABI version, and a truncated
+ * bn_ctx without dereferencing past the readable table size. */
+typedef struct bn_legacy_host_prefix {
+    uint32_t abi_version;
+    uint32_t size;
+    int32_t (*allows)(void *, const char *);
+    int32_t (*console_write)(void *, const uint8_t *, int64_t);
+    int32_t (*console_flush)(void *);
+    int32_t (*file_open_append)(void *, const char *, uint64_t *);
+    int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);
+    int32_t (*file_close)(void *, uint64_t);
+    int64_t (*timestamp_ms)(void *);
+    int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);
+    uint64_t (*arc_register)(void *, const char *, void *, BnLibraryDestructor);
+    void *(*arc_resolve)(void *, uint64_t, const char *);
+    int32_t (*arc_retain)(void *, uint64_t);
+    int32_t (*arc_release)(void *, uint64_t);
+} bn_legacy_host_prefix;
+
+int32_t bn_abi_shapes_check_slot_guard(const bn_ctx *ctx, int64_t mode) {
+    const char *op = "BNAbiShapes.Shapes.CheckSlotGuard";
+    if (ctx == NULL || ctx->host == NULL) {
+        return fail(ctx, op);
+    }
+    if (mode == 0) {
+        if (!BN_HOST_HAS_SLOT(ctx, string_bytes) || !BN_HOST_HAS_SLOT(ctx, string_new) ||
+            !BN_HOST_HAS_SLOT(ctx, string_release) || !BN_HOST_HAS_SLOT(ctx, file_open) ||
+            !BN_HOST_HAS_SLOT(ctx, file_read)) {
+            return fail(ctx, op);
+        }
+        return 0;
+    }
+    if (mode == 1) {
+        bn_legacy_host_prefix short_host;
+        memset(&short_host, 0, sizeof(short_host));
+        short_host.abi_version = ctx->host->abi_version;
+        short_host.size = (uint32_t)sizeof(bn_legacy_host_prefix);
+        short_host.allows = ctx->host->allows;
+        short_host.console_write = ctx->host->console_write;
+        short_host.console_flush = ctx->host->console_flush;
+        short_host.file_open_append = ctx->host->file_open_append;
+        short_host.file_write = ctx->host->file_write;
+        short_host.file_close = ctx->host->file_close;
+        short_host.timestamp_ms = ctx->host->timestamp_ms;
+        short_host.invoke = ctx->host->invoke;
+        short_host.arc_register = ctx->host->arc_register;
+        short_host.arc_resolve = ctx->host->arc_resolve;
+        short_host.arc_retain = ctx->host->arc_retain;
+        short_host.arc_release = ctx->host->arc_release;
+
+        bn_ctx short_ctx = *ctx;
+        short_ctx.host = (const bn_host_v1 *)&short_host;
+        short_ctx.report = NULL;
+
+        if (!BN_HOST_HAS_SLOT(&short_ctx, console_write) ||
+            !BN_HOST_HAS_SLOT(&short_ctx, arc_release)) {
+            return fail(ctx, op);
+        }
+        if (BN_HOST_HAS_SLOT(&short_ctx, string_bytes) ||
+            BN_HOST_HAS_SLOT(&short_ctx, string_new) ||
+            BN_HOST_HAS_SLOT(&short_ctx, string_release) ||
+            BN_HOST_HAS_SLOT(&short_ctx, file_open) || BN_HOST_HAS_SLOT(&short_ctx, file_read)) {
+            return fail(ctx, op);
+        }
+        char *dummy = NULL;
+        if (bn_abi_shapes_string_round_trip_or_error(&short_ctx, "x", 0, &dummy) == 0 ||
+            dummy != NULL) {
+            return fail(ctx, op);
+        }
+        if (bn_abi_shapes_host_file_read(&short_ctx, "data.txt", &dummy) == 0 || dummy != NULL) {
+            return fail(ctx, op);
+        }
+        (void)bn_report_set(ctx, 14, op, "host table too short for required slot", "");
+        return 14;
+    }
+    if (mode == 2) {
+        bn_host_v1 future_host = *ctx->host;
+        future_host.abi_version = BN_ABI_VERSION + 1u;
+        bn_ctx future_ctx = *ctx;
+        future_ctx.host = &future_host;
+        future_ctx.report = NULL;
+        if (BN_HOST_HAS_SLOT(&future_ctx, console_write) ||
+            BN_HOST_HAS_SLOT(&future_ctx, string_new) || BN_HOST_HAS_SLOT(&future_ctx, file_open)) {
+            return fail(ctx, op);
+        }
+        (void)bn_report_set(ctx, 15, op, "unsupported host ABI version", "");
+        return 15;
+    }
+    if (mode == 3) {
+        bn_ctx short_ctx = *ctx;
+        short_ctx.size = (uint32_t)(sizeof(bn_ctx) - 1u);
+        short_ctx.report = NULL;
+        if (BN_HOST_HAS_SLOT(&short_ctx, console_write) ||
+            BN_HOST_HAS_SLOT(&short_ctx, string_new) || BN_HOST_HAS_SLOT(&short_ctx, file_open)) {
+            return fail(ctx, op);
+        }
+        (void)bn_report_set(ctx, 16, op, "context too short", "");
+        return 16;
+    }
+    return fail(ctx, op);
+}
