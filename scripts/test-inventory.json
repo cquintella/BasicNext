@@ -655,7 +655,8 @@
     "bn_rt::lib/bn_rt::policy::tests::concurrent_filesystem_root_installs_lose_no_update",
     "bn_rt::lib/bn_rt::string::tests::uniquely_owned_concat_appends_in_place_and_preserves_shared_snapshots",
     "bn::test/gates::test_layout::unit_tests_live_in_named_files_beside_their_modules",
-    "bn::test/gates::distribution::distribution_builds_only_existing_workspace_packages"
+    "bn::test/gates::distribution::distribution_builds_only_existing_workspace_packages",
+    "bn::test/programs::abi_c_library::sdk_header_declares_the_report_setter"
   ],
   "matrices": [
     {

@@ -7,9 +7,7 @@
 
 #include "bn_abi.h"
 
-/* Exported by the core (bn_abi, bn_rt); every bni and every compiled program links them. */
-int32_t bn_report_set(const bn_ctx *ctx, int32_t code, const char *operation, const char *message,
-                      const char *cause);
+/* Exported by the core (bn_rt); every bni and every compiled program links them. */
 char *bn_rt_str_to_upper(const char *text);
 char *bn_rt_cstr_copy(const char *text);
 uint32_t bn_rt_file_read_all(uint64_t handle, char **out);

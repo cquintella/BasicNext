@@ -16,8 +16,11 @@ include!("header_gen.rs");
 
 fn main() {
     println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=src/report.rs");
     println!("cargo:rerun-if-changed=header_gen.rs");
-    let source = fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
+    let lib_source = fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
+    let report_source = fs::read_to_string("src/report.rs").expect("read src/report.rs");
+    let source = format!("{lib_source}\n{report_source}");
     let header = generate_header(&source);
     let out = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     fs::write(out.join("bn_abi.h"), &header).expect("write bn_abi.h");

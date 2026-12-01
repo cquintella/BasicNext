@@ -21,7 +21,12 @@ fn write_header(code: &mut String, args: std::fmt::Arguments<'_>) {
 fn generate_header(source: &str) -> String {
     let aliases = function_aliases(source);
     let records = records(source);
+    let functions = exported_functions(source);
     assert!(!records.is_empty(), "src/lib.rs declares no ABI struct");
+    assert!(
+        !functions.is_empty(),
+        "ABI sources declare no exported C function"
+    );
     let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
     header.push_str("#include <stdint.h>\n\n");
     header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
@@ -37,6 +42,9 @@ fn generate_header(source: &str) -> String {
             );
         }
         write_header(&mut header, format_args!("}} {};\n\n", record.name));
+    }
+    for function in &functions {
+        write_header(&mut header, format_args!("{function};\n"));
     }
     header
 }
@@ -132,6 +140,68 @@ fn c_parameters(arguments: &str) -> String {
         rendered.push_str(&c_type(argument.trim()));
     }
     rendered
+}
+
+fn exported_functions(source: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut lines = source.lines();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.trim().strip_prefix("pub extern \"C\" fn ") else {
+            continue;
+        };
+        let mut signature = rest.to_owned();
+        while !signature.contains('{') {
+            let Some(next) = lines.next() else {
+                break;
+            };
+            signature.push(' ');
+            signature.push_str(next.trim());
+        }
+        let Some((signature, _)) = signature.split_once('{') else {
+            continue;
+        };
+        let Some((name, rest)) = signature.trim().split_once('(') else {
+            continue;
+        };
+        let Some((arguments, yielded)) = rest.split_once(") -> ") else {
+            continue;
+        };
+        let mut prototype = c_type(yielded.trim());
+        prototype.push(' ');
+        prototype.push_str(name.trim());
+        prototype.push('(');
+        prototype.push_str(&c_named_parameters(arguments));
+        prototype.push(')');
+        found.push(prototype);
+    }
+    found
+}
+
+fn c_named_parameters(arguments: &str) -> String {
+    let mut rendered = String::new();
+    for raw in arguments.split(',') {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((name, ty)) = trimmed.split_once(':') else {
+            panic!("ABI function parameter lacks a type: {trimmed}");
+        };
+        if !rendered.is_empty() {
+            rendered.push_str(", ");
+        }
+        let c_ty = c_type(ty.trim());
+        rendered.push_str(&c_ty);
+        if !c_ty.ends_with('*') {
+            rendered.push(' ');
+        }
+        rendered.push_str(name.trim());
+    }
+    if rendered.is_empty() {
+        "void".to_owned()
+    } else {
+        rendered
+    }
 }
 
 fn c_type(ty: &str) -> String {

@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest"));
     let abi_source = manifest.join("../../crates/bn_abi/src/lib.rs");
+    let report_source = manifest.join("../../crates/bn_abi/src/report.rs");
     println!("cargo:rerun-if-changed={}", abi_source.display());
+    println!("cargo:rerun-if-changed={}", report_source.display());
     println!("cargo:rerun-if-changed=abi_c/probe.c");
     println!("cargo:rerun-if-changed=../../crates/bn_abi/header_gen.rs");
     let out = PathBuf::from(env::var("OUT_DIR").expect("out dir"));

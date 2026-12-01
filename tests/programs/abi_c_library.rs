@@ -641,3 +641,91 @@ fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");
     assert_stops_at_the_call("S.Shapes.StopSilent(0)", "LIBRARY_CONTRACT_BROKEN");
 }
+
+const REPORT_SETTER_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET badRatio AS FLOAT OR Error = S.Shapes.Ratio(1.0, 0.0)\n\
+    IF badRatio IS Error THEN\n\
+        PRINT badRatio.Code, badRatio.Operation, badRatio.Message, LEN(badRatio.Cause)\n\
+    END IF\n\
+    LET badParse AS INT64 OR Error = S.Shapes.Parse(\"x1\")\n\
+    IF badParse IS Error THEN\n\
+        PRINT badParse.Code, badParse.Operation, badParse.Message, LEN(badParse.Cause)\n\
+    END IF\n\
+END FUNCTION\n";
+
+const REPORT_SETTER_OUTPUT: &str = "\
+7 BNAbiShapes.Shapes.Ratio shapes probe failure 0\n\
+7 BNAbiShapes.Shapes.Parse shapes probe failure 0\n";
+
+fn shapes_source() -> PathBuf {
+    workspace_root().join("libraries/bn_distribution/abi_c/shapes.c")
+}
+
+fn compile_c_without_implicit_declarations(header: &Path, source: &Path, object: &Path) {
+    let compiler = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let include = header.parent().expect("the header has a directory");
+    let output = Command::new(&compiler)
+        .args([
+            "-Wall",
+            "-Werror",
+            "-Werror=implicit-function-declaration",
+            "-c",
+        ])
+        .arg("-I")
+        .arg(include)
+        .arg(source)
+        .arg("-o")
+        .arg(object)
+        .output()
+        .expect("compile the C consumer without implicit declarations");
+    assert!(
+        output.status.success(),
+        "the generated header did not compile the C consumer with implicit declarations forbidden: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn sdk_header_declares_the_report_setter() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let header_text = fs::read_to_string(&header).expect("read the generated header");
+    assert!(
+        header_text.contains(
+            "int32_t bn_report_set(const bn_ctx *ctx, int32_t code, const char *operation, const char *message, const char *cause);"
+        ),
+        "generated bn_abi.h does not declare bn_report_set:\n{header_text}"
+    );
+    let shapes = shapes_source();
+    let shapes_text = fs::read_to_string(&shapes).expect("read the C shapes consumer");
+    assert!(
+        shapes_text.contains("#include \"bn_abi.h\""),
+        "the C shapes consumer must include bn_abi.h"
+    );
+    assert!(
+        shapes_text.contains("bn_report_set("),
+        "the C shapes consumer must call bn_report_set"
+    );
+    assert!(
+        !shapes_text.contains("int32_t bn_report_set("),
+        "the C shapes consumer must not redeclare bn_report_set locally"
+    );
+    let directory = shapes_program();
+    compile_c_without_implicit_declarations(&header, &shapes, &directory.join("shapes.o"));
+    fs::write(directory.join("main.bn"), REPORT_SETTER_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        REPORT_SETTER_OUTPUT,
+        "bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled),
+        REPORT_SETTER_OUTPUT,
+        "bnc"
+    );
+}
