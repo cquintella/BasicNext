@@ -38,6 +38,14 @@ const NAMED_END: char = '\u{2}';
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
 
+/// Prints `failure` directly to stderr without reading or writing thread-local
+/// storage, safe to invoke from `atexit` or TLS teardown handlers.
+pub(crate) fn write_failure(failure: &RuntimeFailure) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{}", failure_text("", failure));
+    let _ = stderr.flush();
+}
+
 /// Prints the recorded failure with the calling site's diagnostic for its
 /// code (`set`: the texts `bnc` rendered for each identity the call can
 /// raise, with named slots), or `error[CODE]: facts` when the set has none.

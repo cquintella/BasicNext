@@ -44,14 +44,13 @@ impl ThreadCore {
         drop(core);
         if !live.is_empty() {
             for info in &live {
-                record_failure(RuntimeFailure {
+                crate::trap_abi::write_failure(&RuntimeFailure {
                     code: INVALID_IR_CODE,
                     facts: vec![(
                         "detail",
                         format!("{}{} strong={}", info.class, info.id, info.strong),
                     )],
                 });
-                crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
             }
             let _ = crate::libc_fflush();
             // SAFETY: exits immediately at teardown when library objects leaked.
