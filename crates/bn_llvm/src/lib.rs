@@ -675,8 +675,8 @@ use host_results::{
 #[path = "llvm/vectors.rs"]
 mod vectors;
 use vectors::{
-    emit_allocate, emit_delete, emit_is, emit_member, emit_optional_float_default, emit_set_member,
-    emit_store_object_class, emit_vector, emit_vector_index, emit_vector_length,
+    emit_allocate, emit_free_vector_buffer, emit_is, emit_member, emit_optional_float_default,
+    emit_set_member, emit_store_object_class, emit_vector, emit_vector_index, emit_vector_length,
     extract_optional_float,
 };
 #[path = "llvm/indexed_store.rs"]
@@ -723,5 +723,5 @@ use helpers::{
 use layout::{
     OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, extend_to_i32,
     field_byte_offset, field_type, is_struct_type, llvm_storage_layout, struct_copy_supported,
-    struct_owner, vector_field_offsets,
+    struct_owner,
 };

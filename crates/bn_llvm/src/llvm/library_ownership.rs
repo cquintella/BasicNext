@@ -9,17 +9,24 @@
 //! `T OR Error`.
 
 use super::{Ownership, fresh};
-use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType};
+use crate::ir::{BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType};
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
+
+/// Bytes of the refcount header preceding a heap-boxed `STRUCT` carried in a
+/// `{ i1, ptr, i64 }` (`Struct OR Error`) alternative.
+const STRUCT_BOX_HEADER_BYTES: u64 = 8;
 
 enum HandleCounting {
     Arc,
 }
 
-/// Whether `ty` is a counted library handle, a struct holding one, or an
-/// alternative that holds one.
+/// Whether `ty` is a counted library handle, a struct holding one, or a
+/// `Struct OR Error` status alternative carrying a boxed struct.
 pub(super) fn holds_counted_library(module: &Module, ty: &Type) -> bool {
+    if status_struct_member(module, ty).is_some() {
+        return true;
+    }
     match ty {
         Type::Alternative(members) => members
             .iter()
@@ -55,11 +62,65 @@ pub(super) fn emit_if_counted(
         emit_arc_handle(text, ty, op, operand, state);
         return true;
     }
-    if let Some(record) = handle_struct_member(module, ty) {
+    if let Some(record) = status_struct_member(module, ty) {
         emit_struct_alternative(text, module, op, &record, operand, state, walk_value);
         return true;
     }
     false
+}
+
+/// Allocates a refcounted heap box `[i64 refcount = 1][struct bytes]` and copies
+/// `source` into the payload via the struct's copy witness. Returns the payload
+/// pointer (`base + STRUCT_BOX_HEADER_BYTES`), compatible with direct field
+/// access and narrowed loads.
+pub(crate) fn emit_boxed_struct_copy(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    owner: &str,
+    source: &LlvmOperand,
+    tag: &str,
+) -> LlvmOperand {
+    let bytes = crate::layout::class_instance_bytes(module, owner);
+    let total = bytes.saturating_add(STRUCT_BOX_HEADER_BYTES);
+    let base = format!("{tag}_base");
+    let payload = format!("{tag}_payload");
+    text.assign(
+        &base,
+        LlvmInst::call(
+            LlvmType::Ptr,
+            "malloc",
+            vec![(LlvmType::I64, LlvmOperand::uint(total))],
+        ),
+    );
+    text.emit(LlvmInst::store(
+        LlvmType::I64,
+        LlvmOperand::int(1),
+        LlvmOperand::reg(&base),
+    ));
+    text.assign(
+        &payload,
+        LlvmInst::GetElementPtr {
+            inbounds: false,
+            elem_ty: LlvmType::I8,
+            ptr: LlvmOperand::reg(&base),
+            indices: vec![(
+                LlvmType::I64,
+                LlvmOperand::int(
+                    i64::try_from(STRUCT_BOX_HEADER_BYTES).expect("struct box header fits i64"),
+                ),
+            )],
+        },
+    );
+    let copy_witness = crate::arc_runtime::struct_copy_witness_name(owner);
+    text.emit(LlvmInst::call(
+        LlvmType::Void,
+        &copy_witness,
+        vec![
+            (LlvmType::Ptr, LlvmOperand::reg(&payload)),
+            (LlvmType::Ptr, source.clone()),
+        ],
+    ));
+    LlvmOperand::reg(&payload)
 }
 
 pub(crate) fn module_and_name(ty: &Type) -> Option<(ModuleId, &str)> {
@@ -106,14 +167,17 @@ fn is_handle_struct(module: &Module, ty: &Type) -> bool {
             .any(|field| holds_counted_library(module, &field.ty))
 }
 
-/// The handle-bearing `STRUCT` member of a `Struct OR Error` alternative.
-fn handle_struct_member(module: &Module, ty: &Type) -> Option<Type> {
+/// The `STRUCT` member of a `{ i1, ptr, i64 }` `Struct OR Error` alternative.
+fn status_struct_member(module: &Module, ty: &Type) -> Option<Type> {
     let Type::Alternative(members) = ty else {
         return None;
     };
+    if crate::layout::llvm_type(ty) != Some(crate::layout::handle_result_ty()) {
+        return None;
+    }
     members
         .iter()
-        .find(|member| is_handle_struct(module, member))
+        .find(|member| crate::layout::is_struct_type(module, member))
         .cloned()
 }
 
@@ -213,10 +277,14 @@ fn emit_arc_handle(
     state.control_flow.label(text, done_label);
 }
 
-/// Releases or retains the keys in a `KeyPair OR Error` and, on release,
-/// frees the record the constructor allocated. An error still frees that
-/// record; it holds no keys. A null pointer (the binding was already taken)
-/// does nothing.
+/// Retains or releases the heap-boxed `STRUCT` carried in field 1 of a
+/// `{ i1, ptr, i64 }` (`Struct OR Error`) value.
+///
+/// The error arm holds an `ErrorRecord`, never a struct box, so it skips the
+/// struct box completely. A null pointer (taken slot) does nothing. On retain
+/// the box's 8-byte header count increments; on release it decrements, and only
+/// the last release (`count == 0`) walks the struct's fields and frees the
+/// allocation base (`rec - STRUCT_BOX_HEADER_BYTES`).
 fn emit_struct_alternative(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -226,11 +294,14 @@ fn emit_struct_alternative(
     state: &mut crate::EmissionState,
     walk_value: OwnershipWalk,
 ) {
-    let tag = fresh(state, "kprec");
+    let tag = fresh(state, "sbox");
     let union = crate::layout::handle_result_ty();
     let done = format!("{tag}done");
     let check_ptr = format!("{tag}ptr");
-    let walk = format!("{tag}walk");
+    let update = format!("{tag}upd");
+    let header_offset =
+        -i64::try_from(STRUCT_BOX_HEADER_BYTES).expect("struct box header fits i64");
+
     text.assign(
         format!("{tag}err"),
         LlvmInst::extract(union.clone(), operand.clone(), 0),
@@ -241,7 +312,7 @@ fn emit_struct_alternative(
     );
     text.emit(LlvmInst::CondBr {
         cond: LlvmOperand::reg(format!("{tag}err")),
-        true_dest: format!("{tag}free"),
+        true_dest: done.clone(),
         false_dest: check_ptr.clone(),
     });
     state.control_flow.label(text, check_ptr);
@@ -257,44 +328,87 @@ fn emit_struct_alternative(
     text.emit(LlvmInst::CondBr {
         cond: LlvmOperand::reg(format!("{tag}null")),
         true_dest: done.clone(),
-        false_dest: walk.clone(),
+        false_dest: update.clone(),
     });
-    state.control_flow.label(text, walk);
-    walk_value(
-        text,
-        module,
-        op,
-        record,
-        &LlvmOperand::reg(format!("{tag}rec")),
-        state,
+    state.control_flow.label(text, update);
+    text.assign(
+        format!("{tag}base"),
+        LlvmInst::GetElementPtr {
+            inbounds: false,
+            elem_ty: LlvmType::I8,
+            ptr: LlvmOperand::reg(format!("{tag}rec")),
+            indices: vec![(LlvmType::I64, LlvmOperand::int(header_offset))],
+        },
     );
-    text.emit(LlvmInst::Br {
-        dest: format!("{tag}free"),
-    });
-    state.control_flow.label(text, format!("{tag}free"));
-    if op == Ownership::Release {
-        text.assign(
-            format!("{tag}free_null"),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                LlvmType::Ptr,
-                LlvmOperand::reg(format!("{tag}rec")),
-                LlvmOperand::null(),
-            ),
-        );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}free_null")),
-            true_dest: done.clone(),
-            false_dest: format!("{tag}do_free"),
-        });
-        state.control_flow.label(text, format!("{tag}do_free"));
-        text.emit(LlvmInst::call(
-            LlvmType::Void,
-            "free",
-            vec![(LlvmType::Ptr, LlvmOperand::reg(format!("{tag}rec")))],
-        ));
+    text.assign(
+        format!("{tag}rc"),
+        LlvmInst::load(LlvmType::I64, LlvmOperand::reg(format!("{tag}base"))),
+    );
+    match op {
+        Ownership::Retain => {
+            text.assign(
+                format!("{tag}next"),
+                LlvmInst::binary(
+                    BinaryOp::Add,
+                    LlvmType::I64,
+                    LlvmOperand::reg(format!("{tag}rc")),
+                    LlvmOperand::int(1),
+                ),
+            );
+            text.emit(LlvmInst::store(
+                LlvmType::I64,
+                LlvmOperand::reg(format!("{tag}next")),
+                LlvmOperand::reg(format!("{tag}base")),
+            ));
+            text.emit(LlvmInst::Br { dest: done.clone() });
+        }
+        Ownership::Release => {
+            let destroy = format!("{tag}destroy");
+            text.assign(
+                format!("{tag}next"),
+                LlvmInst::binary(
+                    BinaryOp::Sub,
+                    LlvmType::I64,
+                    LlvmOperand::reg(format!("{tag}rc")),
+                    LlvmOperand::int(1),
+                ),
+            );
+            text.emit(LlvmInst::store(
+                LlvmType::I64,
+                LlvmOperand::reg(format!("{tag}next")),
+                LlvmOperand::reg(format!("{tag}base")),
+            ));
+            text.assign(
+                format!("{tag}zero"),
+                LlvmInst::icmp(
+                    ICmpCond::Eq,
+                    LlvmType::I64,
+                    LlvmOperand::reg(format!("{tag}next")),
+                    LlvmOperand::int(0),
+                ),
+            );
+            text.emit(LlvmInst::CondBr {
+                cond: LlvmOperand::reg(format!("{tag}zero")),
+                true_dest: destroy.clone(),
+                false_dest: done.clone(),
+            });
+            state.control_flow.label(text, destroy);
+            walk_value(
+                text,
+                module,
+                Ownership::Release,
+                record,
+                &LlvmOperand::reg(format!("{tag}rec")),
+                state,
+            );
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                "free",
+                vec![(LlvmType::Ptr, LlvmOperand::reg(format!("{tag}base")))],
+            ));
+            text.emit(LlvmInst::Br { dest: done.clone() });
+        }
     }
-    text.emit(LlvmInst::Br { dest: done.clone() });
     state.control_flow.label(text, done);
 }
 

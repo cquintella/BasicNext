@@ -26,7 +26,7 @@ pub(crate) fn lower_ownership_emission(
             let ty = analysis
                 .values
                 .get(value)
-                .expect("validated delete value type");
+                .expect("validated release value type");
             if arc_ops::holds_references(module, ty) {
                 // Explicit ownership: the IR consumes one owned reference.
                 arc_ops::emit_ownership(
@@ -39,39 +39,12 @@ pub(crate) fn lower_ownership_emission(
                 );
                 if function.kind == FunctionKind::ReleaseFields && matches!(ty, Type::Vector { .. })
                 {
-                    emit_delete(text, module, *value, ty);
+                    emit_free_vector_buffer(text, *value);
                 }
-            } else if matches!(
-                ty,
-                Type::Integer(_)
-                    | Type::IntegerLiteral(_)
-                    | Type::Float(_)
-                    | Type::FloatLiteral
-                    | Type::Boolean
-                    | Type::Vector { .. }
-                    | Type::Null
-            ) || general_alternative(ty).is_some()
-                || struct_owner(module, ty).is_some()
-            {
-                // RELEASE ends the binding (`EndBinding`); a value that holds
-                // no reference needs no runtime work. A fixed vector's
-                // storage is function-local; a STRUCT's is freed with its
-                // function.
-            } else if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
-                // Slot 2 of the aggregate (`FS.File`).
-                let v = value.0;
-                let own = O::reg(format!("v{v}"));
-                let handle = format!("filedelhandle{v}");
-                let inst = I::extract(T::struct_of([T::I1, T::Ptr, T::I64]), own, 2);
-                text.assign(&handle, inst);
-                text.emit(I::call(
-                    T::I32,
-                    "bn_rt_file_release",
-                    vec![(T::I64, O::reg(handle))],
-                ));
-            } else {
-                emit_delete(text, module, *value, ty);
             }
+            // Values holding no counted references (scalars, Error/T OR Error
+            // without references, FUNCTION, EOF, non-ARC STRUCTs/vectors,
+            // uncounted handles) need no runtime work beyond EndBinding/Take.
         }
         Instruction::EnsureClass { class, .. } => {
             let flag = class_init_flag(class);

@@ -261,19 +261,7 @@ pub(crate) fn validate_instruction(
             }
             values
                 .get(value)
-                .is_some_and(|ty| arc_ops::holds_references(module, ty))
-                || values.get(value).is_some_and(|ty| {
-                is_native_pointer(ty)
-                    || matches!(ty, Type::Pointer { element, .. } if matches!(element.as_ref(), Type::Vector { .. }))
-            })
-                || values.get(value).is_some_and(|ty| {
-                    llvm_type(ty) == Some(crate::layout::vector_ty()) || llvm_type(ty) == Some(LlvmType::Ptr)
-                        || llvm_type(ty) == Some(crate::layout::handle_result_ty())
-                        || general_alternative(ty).is_some()
-                })
-                || values.get(value).is_some_and(|ty| {
-                    matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_) | Type::Float(_) | Type::FloatLiteral | Type::Boolean | Type::String)
-                })
+                .is_some_and(|ty| arc_ops::holds_references(module, ty) || llvm_type(ty).is_some())
         }
         Instruction::SetIndex {
             symbol,

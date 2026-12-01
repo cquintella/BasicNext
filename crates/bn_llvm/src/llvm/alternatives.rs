@@ -560,6 +560,12 @@ fn wrap_success(
                 let htag = format!("handlecast{v}_{}", text.fresh_tag());
                 text.assign(htag.clone(), I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64));
                 (O::null(), O::reg(&htag))
+            } else if let Some(owner) = struct_owner(module, from) {
+                let tag = format!("wrapstruct{v}_{}", text.fresh_tag());
+                let copy = arc_ops::library_ownership::emit_boxed_struct_copy(
+                    text, module, &owner, &own, &tag,
+                );
+                (copy, O::int(0))
             } else {
                 (own, O::int(0))
             }

@@ -410,45 +410,11 @@ pub(crate) fn emit_member(
     }
 }
 
-pub(crate) fn emit_delete(
-    text: &mut crate::ir::LlvmModule,
-    module: &Module,
-    value: ValueId,
-    ty: &Type,
-) {
+/// Frees the heap buffer of a vector field taken during class field release.
+pub(crate) fn emit_free_vector_buffer(text: &mut crate::ir::LlvmModule, value: ValueId) {
     let n = value.0;
-    if llvm_type(ty) == Some(crate::layout::vector_ty()) {
-        text.assign(format!("delptr{n}"), I::extract(vector_ty(), v(value), 0));
-        free(text, O::reg(format!("delptr{n}")));
-        return;
-    }
-    let owner = match ty {
-        Type::Named(name) | Type::ImportedNamed { name, .. } if llvm_type(ty) == Some(T::Ptr) => {
-            Some(name.as_str())
-        }
-        _ => None,
-    };
-    for (index, offset) in owner
-        .map(|owner| vector_field_offsets(module, owner))
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-    {
-        let r = |name: &str| O::reg(format!("delfield{name}{n}_{index}"));
-        let at = vec![(T::I32, O::uint(u64::from(offset)))];
-        text.assign(
-            format!("delfieldptr{n}_{index}"),
-            I::gep(T::I8, v(value), at),
-        );
-        text.assign(
-            format!("delfield{n}_{index}"),
-            I::load(vector_ty(), r("ptr")),
-        );
-        let data = I::extract(vector_ty(), r(""), 0);
-        text.assign(format!("delfielddata{n}_{index}"), data);
-        free(text, r("data"));
-    }
-    free(text, v(value));
+    text.assign(format!("delptr{n}"), I::extract(vector_ty(), v(value), 0));
+    free(text, O::reg(format!("delptr{n}")));
 }
 
 pub(crate) fn emit_vector_index(
