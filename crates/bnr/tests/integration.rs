@@ -50,7 +50,7 @@ fn bnr_version_and_help_flags() {
     let output = bnr_cmd().arg("--version").output().expect("bnr --version");
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.starts_with("bnr 0.6."));
+    assert!(stdout.starts_with("bnr 0.7."));
 
     let output = bnr_cmd().arg("--help").output().expect("bnr --help");
     assert_eq!(output.status.code(), Some(0));
