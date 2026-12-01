@@ -290,6 +290,7 @@ pub(crate) fn emit_build_output(
         command_args.extend(cpu_flag.map(ToString::to_string));
         let prefer_release = build_options.optimization != crate::options::Optimization::None;
         let mut static_libs = Vec::new();
+        let mut provider_archives = Vec::new();
         for archive in &link_metadata.archives {
             let path =
                 match configured_library_archive(archive, &options.library_paths, prefer_release) {
@@ -307,6 +308,7 @@ pub(crate) fn emit_build_output(
                     }
                 };
             static_libs.push(path.display().to_string());
+            provider_archives.push((archive.clone(), path));
         }
         let bn_rt = match configured_bn_rt_lib(prefer_release) {
             Ok(path) => path,
@@ -322,6 +324,23 @@ pub(crate) fn emit_build_output(
                 return tool_error();
             }
         };
+        match crate::link_owner::verify_runtime_ownership(&bn_rt, &provider_archives) {
+            Ok(provenance) => {
+                process_log.event(LogLevel::Info, "link", "runtime-owner", provenance);
+            }
+            Err(message) => {
+                process_log.event(LogLevel::Error, "link", "runtime-owner", &message);
+                eprintln!(
+                    "{}",
+                    tool_diagnostic(
+                        DiagId::BUILD_EMISSION_FAILED,
+                        message,
+                        &options.diagnostic_catalog,
+                    )
+                );
+                return tool_error();
+            }
+        }
         static_libs.push(bn_rt.display().to_string());
 
         if !static_libs.is_empty() {

@@ -95,6 +95,15 @@ pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, Stri
     } else {
         "libbn_rt.a"
     };
+    if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
+        let home = PathBuf::from(home);
+        for subdir in ["lib", "share/bn/lib"] {
+            let candidate = home.join(subdir).join(file_name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
     find_static_lib(file_name, prefer_release).ok_or_else(|| "libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB".into())
 }
 

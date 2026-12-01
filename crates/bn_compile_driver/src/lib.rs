@@ -17,6 +17,7 @@
 pub mod artifact;
 pub mod build;
 pub mod cli;
+pub(crate) mod link_owner;
 pub mod options;
 pub(crate) mod toolchain;
 

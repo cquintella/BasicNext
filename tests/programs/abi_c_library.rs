@@ -840,3 +840,152 @@ fn sdk_c_layout_matches_rust() {
     run_compiled_probe_with_perturbed_slot(11, "bn_host_v1.console_write");
     run_compiled_probe_with_perturbed_slot(29, "bn_ctx.report");
 }
+
+const RUNTIME_OWNER_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+IMPORT HOST.FileSystem AS FS\n\
+FUNCTION Start() AS VOID\n\
+    PRINT S.Shapes.Shout(\"abc\")\n\
+    LET counter AS S.Counter = NEW S.Counter(41)\n\
+    PRINT counter.Value(), S.Shapes.LiveCounters()\n\
+    RELEASE counter\n\
+    PRINT S.Shapes.LiveCounters()\n\
+    LET file AS FS.File OR Error = FS.Open(\"data.txt\", FS.READ)\n\
+    IF file IS Error THEN\n\
+        RETURN\n\
+    END IF\n\
+    PRINT S.Shapes.FileLength(file)\n\
+    LET _ AS VOID OR Error = file.Close()\n\
+END FUNCTION\n";
+
+const RUNTIME_OWNER_OUTPUT: &str = "ABC\n41 1\n0\n5\n";
+
+fn runtime_archive_name() -> &'static str {
+    if cfg!(windows) {
+        "bn_rt.lib"
+    } else {
+        "libbn_rt.a"
+    }
+}
+
+fn shapes_archive_name() -> &'static str {
+    if cfg!(windows) {
+        "bn_abi_shapes.lib"
+    } else {
+        "libbn_abi_shapes.a"
+    }
+}
+
+fn assert_rogue_runtime_rejected(root: &Path, header: &Path, profile_dir: &Path, symbol: &str) {
+    let shapes_name = shapes_archive_name();
+    let lib_dir = root.join("share/bn/lib");
+    let rogue_c = root.join(format!("rogue_{symbol}.c"));
+    let rogue_o = root.join(format!("rogue_{symbol}.o"));
+    fs::write(&rogue_c, format!("int {symbol}(void) {{ return 0; }}\n")).expect("write rogue C");
+    compile_c_without_implicit_declarations(header, &rogue_c, &rogue_o);
+    let poisoned = lib_dir.join(shapes_name);
+    fs::copy(profile_dir.join(shapes_name), &poisoned).expect("reset provider archive");
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&poisoned)
+        .arg(&rogue_o)
+        .output()
+        .expect("append rogue object");
+    assert!(archived.status.success(), "llvm-ar failed");
+    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let rejected = run(
+        bnc()
+            .env("BN_HOME", root)
+            .env_remove("BN_RT_LIB")
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc with competing runtime definition");
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        !rejected.status.success(),
+        "must reject `{symbol}`: {stderr}"
+    );
+    assert!(
+        stderr.contains("BUILD_EMISSION_FAILED") && stderr.contains(symbol),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn linked_provider_uses_one_host_runtime() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let profile_dir = header.parent().expect("target profile directory");
+    let directory = shapes_program();
+    let root = directory.path();
+    fs::write(root.join("main.bn"), RUNTIME_OWNER_PROGRAM).expect("write runtime owner program");
+    fs::write(root.join("data.txt"), "hello").expect("write data file");
+    let lib_dir = root.join("share/bn/lib");
+    fs::create_dir_all(&lib_dir).expect("create clean installation lib directory");
+    let rt_name = runtime_archive_name();
+    let shapes_name = shapes_archive_name();
+    fs::copy(profile_dir.join(rt_name), lib_dir.join(rt_name)).expect("install bn_rt archive");
+    fs::copy(profile_dir.join(shapes_name), lib_dir.join(shapes_name))
+        .expect("install provider archive");
+
+    let artifact_name = format!("program{}", std::env::consts::EXE_SUFFIX);
+    let artifact = root.join(&artifact_name);
+    let compiled = run(
+        bnc()
+            .env("BN_HOME", root)
+            .env_remove("BN_RT_LIB")
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile in clean installation");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let executed = run(
+        Command::new(&artifact).current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run linked executable");
+    assert!(executed.status.success(), "executable failed");
+    assert_eq!(
+        String::from_utf8_lossy(&executed.stdout),
+        RUNTIME_OWNER_OUTPUT
+    );
+
+    let log_text = fs::read_to_string(root.join(format!("{artifact_name}.bnbuild.log")))
+        .expect("read build log");
+    let owner_line = log_text
+        .lines()
+        .find(|line| line.contains("phase=link") && line.contains("event=runtime-owner"))
+        .unwrap_or_else(|| panic!("no runtime-owner record:\n{log_text}"));
+    for required in [
+        &format!("runtime={rt_name}"),
+        &format!("string={rt_name}:"),
+        "(bn_rt_str_release)",
+        &format!("arc={rt_name}:"),
+        "(bn_rt_arc_release)",
+        &format!("policy={rt_name}:"),
+        "(bn_rt_policy_filesystem_root)",
+    ] {
+        assert!(owner_line.contains(required), "{owner_line}");
+    }
+    for rogue in [
+        "bn_rt_str_release",
+        "bn_rt_arc_release",
+        "bn_rt_policy_filesystem_root",
+    ] {
+        assert_rogue_runtime_rejected(root, &header, profile_dir, rogue);
+    }
+}
