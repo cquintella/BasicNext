@@ -729,3 +729,114 @@ fn sdk_header_declares_the_report_setter() {
         "bnc"
     );
 }
+
+const LAYOUT_MISMATCH_PROGRAM: &str = "\
+IMPORT BNAbiC AS Abi\n\
+FUNCTION Start() AS VOID\n\
+    LET wrote AS VOID OR Error = Abi.Probe.Write()\n\
+    IF wrote IS Error THEN\n\
+        PRINT wrote.Code, wrote.Message\n\
+    ELSE\n\
+        PRINT \"unexpected ok\"\n\
+    END IF\n\
+END FUNCTION\n";
+
+fn run_compiled_probe_with_perturbed_slot(slot: usize, expected_field: &str) {
+    let header = header_path();
+    let directory = program();
+    let root = directory.path();
+    fs::write(root.join("main.bn"), LAYOUT_MISMATCH_PROGRAM)
+        .expect("write layout mismatch program");
+    let source = root.join("mismatch_probe.c");
+    let object = root.join("mismatch_probe.o");
+    let archive_dir = root.join("share/bn/lib");
+    fs::create_dir_all(&archive_dir).expect("create installed archive directory");
+    let archive_name = if cfg!(windows) {
+        "bn_layout_mismatch.lib"
+    } else {
+        "libbn_layout_mismatch.a"
+    };
+    let archive = archive_dir.join(archive_name);
+    let c_code = format!(
+        "#include \"bn_abi.h\"\n\
+         int32_t bn_layout_mismatch_write(const bn_ctx *ctx) {{\n\
+             uint32_t layout[BN_ABI_LAYOUT_COUNT] = {{BN_ABI_C_LAYOUT_VALUES}};\n\
+             layout[{slot}] += 1u;\n\
+             return bn_abi_verify_layout(ctx, layout, BN_ABI_LAYOUT_COUNT);\n\
+         }}\n"
+    );
+    fs::write(&source, c_code).expect("write perturbed C probe");
+    compile_c_without_implicit_declarations(&header, &source, &object);
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object)
+        .output()
+        .expect("archive perturbed C probe");
+    assert!(
+        archived.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    let binding = binding_text()
+        .replace("archive\tbn_abi_c", "archive\tbn_layout_mismatch")
+        .replace("bn_abi_c_probe_write", "bn_layout_mismatch_write");
+    fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
+    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .env("BN_HOME", root)
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile perturbed probe program");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let output =
+        run(&mut Command::new(&artifact), None, TOOL_TIMEOUT).expect("run perturbed probe");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(expected_field),
+        "expected layout mismatch output to name {expected_field}, got: {stdout}"
+    );
+}
+
+#[test]
+fn sdk_c_layout_matches_rust() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let header_text = fs::read_to_string(&header).expect("read the generated header");
+    assert!(
+        header_text.contains("BN_ABI_C_LAYOUT_VALUES")
+            && header_text.contains(
+                "int32_t bn_abi_verify_layout(const bn_ctx *ctx, const uint32_t *c_values, uint32_t count);"
+            ),
+        "generated bn_abi.h does not publish the C layout probe table and verifier:\n{header_text}"
+    );
+    let probe = probe_source();
+    let probe_text = fs::read_to_string(&probe).expect("read the C probe");
+    assert!(
+        probe_text.contains("bn_abi_verify_layout("),
+        "the C probe does not verify the C layout against Rust"
+    );
+    let directory = program();
+    compile_c_without_implicit_declarations(&header, &probe, &directory.join("probe.o"));
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(interpreted, LINE.as_bytes(), "bni");
+    assert_eq!(compiled, LINE.as_bytes(), "bnc");
+    run_compiled_probe_with_perturbed_slot(4, "bn_report.message");
+    run_compiled_probe_with_perturbed_slot(11, "bn_host_v1.console_write");
+    run_compiled_probe_with_perturbed_slot(29, "bn_ctx.report");
+}

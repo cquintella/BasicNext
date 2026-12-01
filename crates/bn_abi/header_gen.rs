@@ -28,6 +28,7 @@ fn generate_header(source: &str) -> String {
         "ABI sources declare no exported C function"
     );
     let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
+    header.push_str("#include <stddef.h>\n");
     header.push_str("#include <stdint.h>\n\n");
     header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
     for record in &records {
@@ -46,6 +47,7 @@ fn generate_header(source: &str) -> String {
     for function in &functions {
         write_header(&mut header, format_args!("{function};\n"));
     }
+    write_layout_macros(&mut header, &records);
     header
 }
 
@@ -216,6 +218,8 @@ fn c_type(ty: &str) -> String {
         "*const c_char" => "const char *",
         "*const u8" => "const uint8_t *",
         "*mut u8" => "uint8_t *",
+        "*const u32" => "const uint32_t *",
+        "*mut u32" => "uint32_t *",
         "*mut u64" => "uint64_t *",
         "*const u64" => "const uint64_t *",
         "*const bn_host_v1" => "const bn_host_v1 *",
@@ -228,4 +232,43 @@ fn c_type(ty: &str) -> String {
         other => panic!("no C spelling for ABI type {other}"),
     }
     .to_owned()
+}
+
+fn write_layout_macros(header: &mut String, records: &[Record]) {
+    header.push('\n');
+    for record in records {
+        write_header(
+            header,
+            format_args!(
+                "struct bn_align_{} {{ char byte; {} value; }};\n",
+                record.name, record.name
+            ),
+        );
+    }
+    let mut entries = Vec::new();
+    for record in records {
+        entries.push(format!("(uint32_t)sizeof({})", record.name));
+        entries.push(format!(
+            "(uint32_t)offsetof(struct bn_align_{}, value)",
+            record.name
+        ));
+        for field in &record.fields {
+            entries.push(format!(
+                "(uint32_t)offsetof({}, {})",
+                record.name, field.name
+            ));
+        }
+    }
+    write_header(
+        header,
+        format_args!("\n#define BN_ABI_LAYOUT_COUNT {}u\n", entries.len()),
+    );
+    header.push_str("#define BN_ABI_C_LAYOUT_VALUES \\\n");
+    for (index, entry) in entries.iter().enumerate() {
+        if index + 1 < entries.len() {
+            write_header(header, format_args!("    {entry}, \\\n"));
+        } else {
+            write_header(header, format_args!("    {entry}\n"));
+        }
+    }
 }

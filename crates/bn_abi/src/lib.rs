@@ -10,15 +10,21 @@
 //! [`bn_report_set`] is copied; the library's pointers are not kept.
 
 pub mod callback;
+mod layout;
 mod machine;
 mod report;
 mod text;
 pub mod thunk;
 
+pub use layout::{
+    ABI_LAYOUT_METRICS, AbiLayoutMetric, BN_LAYOUT_MISMATCH, MAX_LAYOUT_METRICS,
+    first_layout_mismatch,
+};
 pub use machine::machine_host;
 
 pub use report::{
-    bn_report_clear, bn_report_set, has_machine_regions, report_failure, report_stop,
+    bn_abi_verify_layout, bn_report_clear, bn_report_set, has_machine_regions, report_failure,
+    report_stop,
 };
 pub use text::{HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, transfer_slice};
 

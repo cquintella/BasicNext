@@ -12,6 +12,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+include!("../../crates/bn_abi/header_gen.rs");
+
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest"));
     let abi_source = manifest.join("../../crates/bn_abi/src/lib.rs");
@@ -26,13 +28,10 @@ fn main() {
         .nth(3)
         .expect("target profile directory")
         .to_path_buf();
-    let published = profile.join("bn_abi.h");
-    if let Err(error) = fs::copy(&published, out.join("bn_abi.h")) {
-        panic!(
-            "generated header missing at {} ({error}); build bn_abi first",
-            published.display()
-        );
-    }
+    let lib_text = fs::read_to_string(&abi_source).expect("read crates/bn_abi/src/lib.rs");
+    let report_text = fs::read_to_string(&report_source).expect("read crates/bn_abi/src/report.rs");
+    let header = generate_header(&format!("{lib_text}\n{report_text}"));
+    fs::write(out.join("bn_abi.h"), &header).expect("write bn_abi.h");
     let archive_name = if cfg!(windows) {
         "bn_abi_c.lib"
     } else {

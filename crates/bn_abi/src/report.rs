@@ -126,6 +126,53 @@ pub fn report_stop(ctx: *const bn_ctx, id: &str) -> i32 {
     report_failure(ctx, crate::BN_STOP, "", id, "")
 }
 
+/// Compares the C compiler's layout measurements (`sizeof`, `alignof` and
+/// every field `offsetof` of [`bn_report`], [`crate::bn_host_v1`] and
+/// [`bn_ctx`]) against Rust's layout. On mismatch, records the differing field
+/// name on the report of `ctx` and returns [`crate::BN_LAYOUT_MISMATCH`].
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI: the C probe passes its layout array to compare with Rust"
+)]
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_abi_verify_layout(
+    ctx: *const bn_ctx,
+    c_values: *const u32,
+    count: u32,
+) -> i32 {
+    if c_values.is_null() {
+        return BN_NULL_ARGUMENT;
+    }
+    let bounded = usize::try_from(count)
+        .unwrap_or(crate::MAX_LAYOUT_METRICS)
+        .min(crate::MAX_LAYOUT_METRICS);
+    // SAFETY: `c_values` is non-null and the C caller supplies `count` `u32` slots.
+    let slice = unsafe { std::slice::from_raw_parts(c_values, bounded) };
+    if let Some(mismatch) = crate::first_layout_mismatch(slice) {
+        return report_failure(
+            ctx,
+            crate::BN_LAYOUT_MISMATCH,
+            "bn_abi_verify_layout",
+            &mismatch,
+            "",
+        );
+    }
+    if usize::try_from(count).unwrap_or(usize::MAX) != crate::ABI_LAYOUT_METRICS.len() {
+        let rust_len = crate::ABI_LAYOUT_METRICS.len();
+        let mismatch = format!("bn_abi.layout_count:{count}!={rust_len}");
+        return report_failure(
+            ctx,
+            crate::BN_LAYOUT_MISMATCH,
+            "bn_abi_verify_layout",
+            &mismatch,
+            "",
+        );
+    }
+    BN_OK
+}
+
 fn key(report: *mut bn_report) -> usize {
     report.addr()
 }
