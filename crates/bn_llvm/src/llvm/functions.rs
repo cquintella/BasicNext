@@ -341,10 +341,10 @@ pub(crate) fn emit_function(
                     text.emit(I::store(T::Ptr, O::null(), slot.clone()));
                 }
                 if general_alternative(ty).is_some()
-                    && object_class(module, ty).is_some()
+                    && arc_ops::holds_references(module, ty)
                     && !function.parameters.contains(symbol)
                 {
-                    // Tag 0 holds no object, so the first Store releases nothing.
+                    // Tag 0 holds no value, so the first Store releases nothing.
                     let layout = crate::general_alternative::layout();
                     text.emit(I::store(layout, O::zero_initializer(), slot.clone()));
                 }

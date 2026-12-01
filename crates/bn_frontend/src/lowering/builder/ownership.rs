@@ -142,7 +142,7 @@ impl Builder<'_> {
             else_block: next,
         });
         self.current = landing;
-        for (value, span) in self.owned.clone() {
+        for (value, span) in self.owned.clone().into_iter().rev() {
             self.emit(Instruction::Release {
                 value,
                 destructor: None,
@@ -150,6 +150,15 @@ impl Builder<'_> {
             });
         }
         self.release_scopes(0);
+        // Release vectors held across open FOR EACH loops on the stopping path
+        // without draining `self.held` (the continuing path still iterates them).
+        for (value, span) in self.held.clone().into_iter().rev() {
+            self.emit(Instruction::Release {
+                value,
+                destructor: None,
+                span,
+            });
+        }
         let code = self.value();
         let callee = self.function_constant(bn_ir::names::STOP_CODE, span);
         self.emit(Instruction::Call {

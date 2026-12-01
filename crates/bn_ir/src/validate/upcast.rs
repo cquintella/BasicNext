@@ -33,7 +33,7 @@ fn call_types_compatible_inner(module: Option<&Module>, actual: &Type, expected:
         return true;
     }
 
-    if module.is_some_and(|module| is_upcast(module, actual, expected)) {
+    if module.is_some_and(|module| upcast_compatible(module, actual, expected)) {
         return true;
     }
 
@@ -90,12 +90,26 @@ pub(crate) fn element_compatible(module: &Module, actual: &Type, expected: &Type
 }
 
 /// A value that reaches the slot only through the class model: a class into
-/// an ancestor or an interface it implements, or a vector of such values into
-/// a vector of the same dimensions. Numbers are not widened here:
-/// a numeric store or element keeps the strict rule.
+/// an ancestor or an interface it implements, into an alternative carrying one
+/// of those types, or a vector of such values into a vector of the same
+/// dimensions. Numbers are not widened here: a numeric store or element keeps
+/// the strict rule.
 pub(crate) fn upcast_compatible(module: &Module, actual: &Type, expected: &Type) -> bool {
     if is_upcast(module, actual, expected) {
         return true;
+    }
+    if let Type::Alternative(expected_members) = expected {
+        return match actual {
+            Type::Alternative(actual_members) => actual_members.iter().all(|member| {
+                expected_members.iter().any(|target| {
+                    assignment_types_compatible(member, target)
+                        || upcast_compatible(module, member, target)
+                })
+            }),
+            other => expected_members
+                .iter()
+                .any(|target| upcast_compatible(module, other, target)),
+        };
     }
     matches!(
         (actual, expected),

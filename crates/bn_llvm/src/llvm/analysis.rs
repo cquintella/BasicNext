@@ -464,11 +464,12 @@ pub(crate) fn analyze_function<'a>(
         }
     }
     // A general alternative with an object member: the member must be a
-    // class (an ARC object), not a `STRUCT` value.
+    // class or interface (an ARC object), not a `STRUCT` value.
     let unsupported_object = |ty: &Type| {
         general_alternative(ty).is_some_and(|members| {
             members.iter().any(|member| {
-                general_alternative::pointer_member(member) && !is_class_type(module, member)
+                general_alternative::pointer_member(member)
+                    && !arc_ops::is_object_type(module, member)
             })
         })
     };

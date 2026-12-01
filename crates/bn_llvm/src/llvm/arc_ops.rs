@@ -143,10 +143,8 @@ pub(crate) fn emit_ownership(
         emit_host_handle_count(text, op, handle, ty, operand, state);
     } else if is_object_type(module, ty) || nullable_object(module, ty) {
         call(text, operand);
-    } else if general_alternative(ty).is_some() && object_class(module, ty).is_some() {
-        let name = fresh(state, "heldobj");
-        let object = held_object(text, ty, operand, &name);
-        call(text, &object);
+    } else if let Some(members) = general_alternative(ty) {
+        emit_general_alternative_ownership(text, module, op, members, operand, state);
     } else if is_region_type(ty) || is_nullable_region(ty) {
         // `POINTER TO T OR NULL` is the same `{ ptr, i32 }` fat pointer. The
         // count lives in the header 16 bytes before the data, as for `POINTER TO T`.
@@ -244,12 +242,129 @@ pub(crate) fn emit_ownership(
         join(text, done, state);
     } else if *ty == Type::String {
         emit_string_buffer(text, op, operand);
-    } else if contains_string(module, ty)
-        && !is_object_type(module, ty)
-        && object_class(module, ty).is_none()
-    {
+    } else if contains_string(module, ty) && !is_object_type(module, ty) {
         emit_alternative_string(text, op, ty, operand, state);
     }
+}
+
+/// Applies `op` to the active reference-holding member of a general
+/// alternative (`{ i32 tag, ptr, i64 }`): class/interface objects, `STRING`
+/// buffers, and fixed vectors whose elements hold references.
+fn emit_general_alternative_ownership(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    op: Ownership,
+    members: &[Type],
+    operand: &crate::ir::LlvmOperand,
+    state: &mut EmissionState,
+) {
+    let managed = members
+        .iter()
+        .filter(|member| holds_references(module, member))
+        .collect::<Vec<_>>();
+    if managed.is_empty() {
+        return;
+    }
+    let layout = crate::general_alternative::layout();
+    let tag = fresh(state, "genown");
+    let done = format!("{tag}_done");
+    text.assign(
+        format!("{tag}_tag"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 0),
+    );
+    text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 1),
+    );
+    let tag_op = LlvmOperand::reg(format!("{tag}_tag"));
+    let ptr_op = LlvmOperand::reg(format!("{tag}_ptr"));
+
+    for (index, member) in managed.iter().enumerate() {
+        let Some(code) = bn_types::alternatives::member_code(member) else {
+            continue;
+        };
+        let step = format!("{tag}_m{index}");
+        let next = if index + 1 == managed.len() {
+            done.clone()
+        } else {
+            format!("{tag}_chk{}", index + 1)
+        };
+        text.assign(
+            format!("{step}_match"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                I32,
+                tag_op.clone(),
+                LlvmOperand::int(i64::from(code)),
+            ),
+        );
+        text.emit(LlvmInst::CondBr {
+            cond: LlvmOperand::reg(format!("{step}_match")),
+            true_dest: step.clone(),
+            false_dest: next.clone(),
+        });
+        state.control_flow.label(text, step.clone());
+        if is_object_type(module, member) {
+            let glue = match op {
+                Ownership::Retain => arc_runtime::RETAIN,
+                Ownership::Release => arc_runtime::RELEASE,
+            };
+            let (line, column) = site(state);
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                glue,
+                vec![
+                    (Ptr, ptr_op.clone()),
+                    (I32, LlvmOperand::int(line)),
+                    (I32, LlvmOperand::int(column)),
+                ],
+            ));
+        } else if **member == Type::String {
+            emit_string_buffer(text, op, &ptr_op);
+        } else if matches!(member, Type::Vector { .. }) {
+            let vec_ty = crate::layout::vector_ty();
+            text.assign(
+                format!("{step}_len64"),
+                LlvmInst::extract(layout.clone(), operand.clone(), 2),
+            );
+            text.assign(
+                format!("{step}_len"),
+                LlvmInst::cast(
+                    CastOp::Trunc,
+                    I64,
+                    LlvmOperand::reg(format!("{step}_len64")),
+                    I32,
+                ),
+            );
+            text.assign(
+                format!("{step}_v0"),
+                LlvmInst::insert(vec_ty.clone(), LlvmOperand::undef(), Ptr, ptr_op.clone(), 0),
+            );
+            text.assign(
+                format!("{step}_vec"),
+                LlvmInst::insert(
+                    vec_ty,
+                    LlvmOperand::reg(format!("{step}_v0")),
+                    I32,
+                    LlvmOperand::reg(format!("{step}_len")),
+                    1,
+                ),
+            );
+            emit_ownership(
+                text,
+                module,
+                op,
+                member,
+                &LlvmOperand::reg(format!("{step}_vec")),
+                state,
+            );
+        }
+        text.emit(LlvmInst::Br { dest: done.clone() });
+        if next != done {
+            state.control_flow.label(text, next);
+        }
+    }
+    state.control_flow.label(text, done);
 }
 
 /// `FS.File`, or an alternative that has `FS.File` as a member (`FS.File OR Error`).
@@ -405,8 +520,8 @@ fn emit_string_buffer(
     text.emit(LlvmInst::call(I32, symbol, vec![(Ptr, operand.clone())]));
 }
 
-/// A status or general alternative that holds a STRING. An error record is
-/// not a STRING. A general alternative releases field 1 only for the string tag.
+/// A status or sentinel alternative that holds a STRING. An error record is
+/// not a STRING (handled separately when Error ownership is added).
 fn emit_alternative_string(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
@@ -435,41 +550,6 @@ fn emit_alternative_string(
             cond: LlvmOperand::reg(format!("{tag}_err")),
             true_dest: format!("{tag}_done"),
             false_dest: format!("{tag}_walk"),
-        });
-        state.control_flow.label(text, format!("{tag}_walk"));
-        emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_done"));
-        return;
-    }
-    if layout == crate::general_alternative::layout() {
-        let Some(code) = bn_types::alternatives::member_code(&Type::String) else {
-            return;
-        };
-        let tag = fresh(state, "genstr");
-        text.assign(
-            format!("{tag}_tag"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 0),
-        );
-        text.assign(
-            format!("{tag}_ptr"),
-            LlvmInst::extract(layout, operand.clone(), 1),
-        );
-        text.assign(
-            format!("{tag}_isstr"),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                I32,
-                LlvmOperand::reg(format!("{tag}_tag")),
-                LlvmOperand::int(i64::from(code)),
-            ),
-        );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}_isstr")),
-            true_dest: format!("{tag}_walk"),
-            false_dest: format!("{tag}_done"),
         });
         state.control_flow.label(text, format!("{tag}_walk"));
         emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
@@ -512,7 +592,11 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
         || nullable_object(module, ty)
-        || general_alternative(ty).is_some() && object_class(module, ty).is_some()
+        || general_alternative(ty).is_some_and(|members| {
+            members
+                .iter()
+                .any(|member| holds_references(module, member))
+        })
         || is_region_type(ty)
         || is_nullable_region(ty)
         || struct_owner(module, ty).is_some_and(|owner| {

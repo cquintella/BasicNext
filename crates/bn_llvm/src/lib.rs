@@ -713,7 +713,7 @@ use lowering_error::LoweringError;
 mod helpers;
 #[path = "llvm/platform_stdio.rs"]
 mod platform_stdio;
-use arc::{REGION_HEADER_BYTES, held_object, is_class_type, is_region_type, object_class};
+use arc::{REGION_HEADER_BYTES, is_class_type, is_region_type};
 use helpers::{
     class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
     float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
