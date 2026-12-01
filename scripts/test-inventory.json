@@ -662,7 +662,10 @@
     "bn::test/gates::abi_sdk::standalone_provider_uses_only_public_core_services",
     "bn::test/programs::abi_c_library::sdk_string_round_trip_preserves_length_and_ownership",
     "bn_abi::tests/context::host_table_slot_validation_checks_abi_and_readable_size",
-    "bn_rt::lib/bn_rt::host_abi::tests::host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs"
+    "bn_rt::lib/bn_rt::host_abi::tests::host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs",
+    "bn::test/programs::abi_c_library::sdk_arc_destroys_a_native_payload_once",
+    "bn_rt::lib/bn_rt::host_abi::tests::host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle",
+    "bn_interp::lib/bn_interp::library_call::tests::library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle"
   ],
   "matrices": [
     {

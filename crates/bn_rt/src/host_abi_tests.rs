@@ -315,3 +315,87 @@ fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
         "live string count must return to initial after release and failed calls"
     );
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests ARC library payload registration, resolution, retain, and single destruction"
+)]
+#[test]
+fn host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    extern "C" fn count_destroy(payload: *mut std::ffi::c_void) {
+        if !payload.is_null() {
+            // SAFETY: `payload` points to the test's `AtomicUsize` counter alive until test exit.
+            let counter = unsafe { &*payload.cast::<AtomicUsize>() };
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let destroyed = AtomicUsize::new(0);
+    let payload = std::ptr::from_ref(&destroyed)
+        .cast_mut()
+        .cast::<std::ffi::c_void>();
+
+    // Null or empty class names must be refused.
+    assert_eq!(
+        (table.arc_register)(context, std::ptr::null(), payload, Some(count_destroy)),
+        0,
+        "null class must be refused"
+    );
+    assert_eq!(
+        (table.arc_register)(context, c"".as_ptr(), payload, Some(count_destroy)),
+        0,
+        "empty class must be refused"
+    );
+
+    let handle = (table.arc_register)(context, c"Test.Box".as_ptr(), payload, Some(count_destroy));
+    assert_ne!(handle, 0, "valid registration returns non-zero handle");
+    assert_eq!(
+        (table.arc_resolve)(context, handle, c"Test.Box".as_ptr()),
+        payload,
+        "matching class resolves payload"
+    );
+    assert!(
+        (table.arc_resolve)(context, handle, c"Test.Other".as_ptr()).is_null(),
+        "wrong class must return null"
+    );
+    assert_eq!((table.arc_retain)(context, handle), 0, "retain succeeds");
+    assert_eq!(
+        (table.arc_release)(context, handle),
+        0,
+        "first release drops count 2->1"
+    );
+    assert_eq!(
+        destroyed.load(Ordering::Acquire),
+        0,
+        "destructor must not run while alias remains"
+    );
+    assert_eq!(
+        (table.arc_release)(context, handle),
+        0,
+        "final release destroys payload"
+    );
+    assert_eq!(
+        destroyed.load(Ordering::Acquire),
+        1,
+        "destructor must run exactly once on final release"
+    );
+    assert!(
+        (table.arc_resolve)(context, handle, c"Test.Box".as_ptr()).is_null(),
+        "released handle must resolve to null"
+    );
+    assert_eq!(
+        (table.arc_release)(context, handle),
+        -1,
+        "releasing dead handle must fail"
+    );
+    assert_eq!(
+        destroyed.load(Ordering::Acquire),
+        1,
+        "destructor must not run a second time"
+    );
+}

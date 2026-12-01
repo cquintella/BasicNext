@@ -149,3 +149,77 @@ fn call_file_open_append(ctx: &bn_abi::bn_ctx, path: &std::ffi::CString) -> i32 
     let func = unsafe { (*ctx.host).file_open_append };
     func(ctx.host_context, path.as_ptr(), &raw mut handle)
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall ARC host slots across the C ABI"
+)]
+#[test]
+fn library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    extern "C" fn count_destroy(payload: *mut std::ffi::c_void) {
+        if !payload.is_null() {
+            // SAFETY: `payload` points to the test's `AtomicUsize` counter alive until test exit.
+            let counter = unsafe { &*payload.cast::<AtomicUsize>() };
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut arc = bn_rt::arc::ArcCore::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0, true, false);
+    call.set_arc(&mut arc);
+
+    let destroyed = AtomicUsize::new(0);
+    let payload = std::ptr::from_ref(&destroyed)
+        .cast_mut()
+        .cast::<std::ffi::c_void>();
+
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.arc_register)(
+                ctx.host_context,
+                std::ptr::null(),
+                payload,
+                Some(count_destroy)
+            ),
+            0,
+            "null class must be refused"
+        );
+        assert_eq!(
+            (table.arc_register)(ctx.host_context, c"".as_ptr(), payload, Some(count_destroy)),
+            0,
+            "empty class must be refused"
+        );
+        let handle = (table.arc_register)(
+            ctx.host_context,
+            c"Test.Box".as_ptr(),
+            payload,
+            Some(count_destroy),
+        );
+        assert_ne!(handle, 0, "valid registration returns non-zero handle");
+        assert_eq!(
+            (table.arc_resolve)(ctx.host_context, handle, c"Test.Box".as_ptr()),
+            payload,
+            "matching class resolves payload"
+        );
+        assert!(
+            (table.arc_resolve)(ctx.host_context, handle, c"Test.Other".as_ptr()).is_null(),
+            "wrong class must return null"
+        );
+        assert_eq!((table.arc_retain)(ctx.host_context, handle), 0);
+        assert_eq!((table.arc_release)(ctx.host_context, handle), 0);
+        assert_eq!(destroyed.load(Ordering::Acquire), 0);
+        assert_eq!((table.arc_release)(ctx.host_context, handle), 0);
+        assert_eq!(destroyed.load(Ordering::Acquire), 1);
+        assert!(
+            (table.arc_resolve)(ctx.host_context, handle, c"Test.Box".as_ptr()).is_null(),
+            "released handle must resolve to null"
+        );
+        assert_eq!((table.arc_release)(ctx.host_context, handle), -1);
+        assert_eq!(destroyed.load(Ordering::Acquire), 1);
+    });
+}

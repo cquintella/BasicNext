@@ -77,6 +77,28 @@ pub unsafe fn bounded_text(text: *const c_char) -> Option<String> {
     None
 }
 
+/// A non-empty NUL-terminated host string. Null, empty, unterminated within
+/// [`MAX_REPORT_TEXT_BYTES`], or non-UTF-8 text returns `None`.
+///
+/// # Safety
+///
+/// If `text` is non-null, it must be valid to read bytes from `text` up to the
+/// first NUL terminator or `MAX_REPORT_TEXT_BYTES + 1` bytes, whichever comes
+/// first.
+#[must_use]
+#[allow(
+    unsafe_code,
+    reason = "reads a caller-supplied C string up to the report bound"
+)]
+pub unsafe fn bounded_non_empty_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: caller upholds the `bounded_text` safety contract for `text`.
+    let value = unsafe { bounded_text(text) }?;
+    (!value.is_empty()).then_some(value)
+}
+
 /// The most bytes one console or file write accepts.
 pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 

@@ -440,13 +440,21 @@ int64_t bn_abi_shapes_arc_other_new(const bn_ctx *ctx, int64_t value) {
 
 /* Descriptor `handle ArcHandleBox bn_abi_shapes_arc_handle_destroy`. */
 static int64_t arc_handle_live = 0;
+static int64_t arc_handle_destructions = 0;
 
 void bn_abi_shapes_arc_handle_destroy(void *payload) {
+    if (payload == NULL) {
+        return;
+    }
     arc_handle_live -= 1;
+    arc_handle_destructions += 1;
     free(payload);
 }
 
 uint64_t bn_abi_shapes_arc_handle_new(const bn_ctx *ctx, int64_t value) {
+    if (!BN_HOST_HAS_SLOT(ctx, arc_register)) {
+        return 0;
+    }
     ArcBoxPayload *box = (ArcBoxPayload *)malloc(sizeof(ArcBoxPayload));
     if (box == NULL) {
         return 0;
@@ -463,6 +471,9 @@ uint64_t bn_abi_shapes_arc_handle_new(const bn_ctx *ctx, int64_t value) {
 }
 
 int64_t bn_abi_shapes_arc_handle_value(const bn_ctx *ctx, uint64_t handle) {
+    if (!BN_HOST_HAS_SLOT(ctx, arc_resolve)) {
+        return -1;
+    }
     ArcBoxPayload *box = (ArcBoxPayload *)ctx->host->arc_resolve(
         ctx->host_context, handle, "BNAbiShapes.ArcHandleBox");
     if (box == NULL) {
@@ -474,6 +485,19 @@ int64_t bn_abi_shapes_arc_handle_value(const bn_ctx *ctx, uint64_t handle) {
 int64_t bn_abi_shapes_arc_handle_live(const bn_ctx *ctx) {
     (void)ctx;
     return arc_handle_live;
+}
+
+int64_t bn_abi_shapes_arc_handle_destructions(const bn_ctx *ctx) {
+    (void)ctx;
+    return arc_handle_destructions;
+}
+
+int64_t bn_abi_shapes_arc_handle_combine(const bn_ctx *ctx, uint64_t handle, int64_t delta) {
+    int64_t value = bn_abi_shapes_arc_handle_value(ctx, handle);
+    if (value < 0) {
+        return -1;
+    }
+    return value + delta;
 }
 
 /* Host-table STRING services: length-delimited view, host-owned allocation,

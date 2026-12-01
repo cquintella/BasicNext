@@ -13,7 +13,7 @@
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -539,7 +539,7 @@ extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, co
 
 #[allow(
     unsafe_code,
-    reason = "reads class name pointer and converts payload pointer for ARC registration"
+    reason = "reads bounded class name pointer and converts payload pointer for ARC registration"
 )]
 extern "C" fn arc_register(
     host: *mut c_void,
@@ -547,39 +547,34 @@ extern "C" fn arc_register(
     payload: *mut c_void,
     destructor: Option<BnLibraryDestructor>,
 ) -> u64 {
-    if class.is_null() {
-        return 0;
-    }
     // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let class = Cow::Owned(
-        unsafe { CStr::from_ptr(class) }
-            .to_string_lossy()
-            .into_owned(),
-    );
+    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+        return 0;
+    };
     let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
     let Some(arc) = frame(host).arc.as_deref_mut() else {
         return 0;
     };
-    arc.register_library(class, address, destructor, Site::default())
+    arc.register_library(Cow::Owned(class), address, destructor, Site::default())
         .bits()
 }
 
 #[allow(
     unsafe_code,
-    reason = "reads class name pointer and reconstructs registered payload pointer"
+    reason = "reads bounded class name pointer and reconstructs registered payload pointer"
 )]
 extern "C" fn arc_resolve(host: *mut c_void, handle: u64, class: *const c_char) -> *mut c_void {
-    if handle == 0 || class.is_null() {
+    if handle == 0 {
         return std::ptr::null_mut();
     }
     // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let Ok(class) = (unsafe { CStr::from_ptr(class) }).to_str() else {
+    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
         return std::ptr::null_mut();
     };
     let Some(arc) = frame(host).arc.as_deref() else {
         return std::ptr::null_mut();
     };
-    let Some(address) = arc.resolve_library(ObjectId::from_bits(handle), class) else {
+    let Some(address) = arc.resolve_library(ObjectId::from_bits(handle), &class) else {
         return std::ptr::null_mut();
     };
     bn_abi::payload_ptr(address)

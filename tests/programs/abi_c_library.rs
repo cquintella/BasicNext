@@ -1122,3 +1122,87 @@ fn sdk_string_round_trip_preserves_length_and_ownership() {
         "bnc"
     );
 }
+
+const ARC_PAYLOAD_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+CLASS DestroyObserver\n\
+    PUBLIC FUNCTION CONSTRUCTOR()\n\
+    END FUNCTION\n\
+    PUBLIC FUNCTION Ready() AS BOOLEAN\n\
+        RETURN TRUE\n\
+    END FUNCTION\n\
+    PUBLIC FUNCTION DESTRUCTOR()\n\
+        PRINT \"unwind\", S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    END FUNCTION\n\
+END CLASS\n\
+\n\
+FUNCTION ScopedAlias() AS VOID\n\
+    LET first AS S.ArcHandleBox = NEW S.ArcHandleBox(10)\n\
+    LET second AS S.ArcHandleBox = first\n\
+    PRINT \"scoped\", first.Value(), second.Value(), S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+END FUNCTION\n\
+\n\
+FUNCTION FailLaterArg() AS INT64\n\
+    PRINT \"later-arg\", S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    STOP 0\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET a AS S.ArcHandleBox = NEW S.ArcHandleBox(42)\n\
+    LET b AS S.ArcHandleBox = a\n\
+    PRINT \"alias\", a.Value(), b.Value(), S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    RELEASE a\n\
+    PRINT \"after-first\", b.Value(), S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    RELEASE b\n\
+    PRINT \"after-final\", S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    ScopedAlias()\n\
+    PRINT \"after-scoped\", S.ArcHandleBox.Live(), S.ArcHandleBox.Destructions()\n\
+    LET obs AS DestroyObserver = NEW DestroyObserver()\n\
+    IF obs.Ready() THEN\n\
+        PRINT S.Shapes.ArcHandleCombine(NEW S.ArcHandleBox(77), FailLaterArg())\n\
+    END IF\n\
+    PRINT \"unreachable\"\n\
+END FUNCTION\n";
+
+const ARC_PAYLOAD_OUTPUT: &str = "\
+alias 42 42 1 0\n\
+after-first 42 1 0\n\
+after-final 0 1\n\
+scoped 10 10 1 1\n\
+after-scoped 0 2\n\
+later-arg 1 2\n\
+unwind 0 3\n";
+
+const ARC_LEAK_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET leaked AS INT64 = S.Shapes.ArcBoxNew(99)\n\
+    PRINT S.Shapes.ArcBoxRead(leaked)\n\
+END FUNCTION\n";
+
+#[test]
+fn sdk_arc_destroys_a_native_payload_once() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), ARC_PAYLOAD_PROGRAM).expect("write the ARC program");
+    for backend in ["bni", "bnc"] {
+        let (code, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(code, Some(0), "{backend} stderr:\n{stderr}");
+        assert!(stderr.is_empty(), "{backend} unexpected stderr:\n{stderr}");
+        assert_eq!(stdout, ARC_PAYLOAD_OUTPUT, "{backend}");
+    }
+
+    // A leaked provider payload must be caught by the ARC verifier on both backends.
+    let leak_dir = shapes_program();
+    fs::write(leak_dir.join("main.bn"), ARC_LEAK_PROGRAM).expect("write the ARC leak program");
+    for backend in ["bni", "bnc"] {
+        let (code, stdout, stderr) = outcome_of(&leak_dir, backend);
+        assert_eq!(code, Some(1), "{backend} leaked payload must fail");
+        assert_eq!(stdout, "99\n", "{backend}");
+        assert!(
+            stderr.contains("INVALID_IR") && stderr.contains("BNAbiShapes.ArcBox"),
+            "{backend} expected INVALID_IR naming BNAbiShapes.ArcBox, got:\n{stderr}"
+        );
+    }
+}

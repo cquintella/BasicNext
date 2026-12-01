@@ -53,6 +53,7 @@ impl ThreadCore {
                 });
                 crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
             }
+            let _ = crate::libc_fflush();
             // SAFETY: exits immediately at teardown when library objects leaked.
             unsafe { libc::_exit(1) };
         }
@@ -167,36 +168,37 @@ pub extern "C" fn bn_rt_arc_register(
 }
 
 /// Registers a library payload of `class` with its `destructor` in this
-/// thread's ARC core and returns its non-zero handle (`0` if `class` is null).
-#[allow(unsafe_code)] // C ABI export; reads static class name.
+/// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
+/// empty, unterminated, or not UTF-8).
+#[allow(unsafe_code)] // C ABI export; reads bounded class name.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_register_library(
     class: *const c_char,
     payload: *mut c_void,
     destructor: Option<LibraryDestructor>,
 ) -> u64 {
-    if class.is_null() {
+    // SAFETY: library callers pass a NUL-terminated C string for `class`.
+    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
         return 0;
-    }
-    // SAFETY: library callers pass a NUL-terminated static class-name constant.
-    let class = unsafe { class_name_from_ptr(class) };
+    };
     let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
-    with_core(|core| core.register_library(class, address, destructor, site(0, 0))).bits()
+    with_core(|core| core.register_library(Cow::Owned(class), address, destructor, site(0, 0)))
+        .bits()
 }
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
 /// released, or belongs to another class.
-#[allow(unsafe_code)] // C ABI export; reads class name and reconstructs payload pointer.
+#[allow(unsafe_code)] // C ABI export; reads bounded class name and reconstructs payload pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *mut c_void {
-    if id == 0 || class.is_null() {
+    if id == 0 {
         return std::ptr::null_mut();
     }
     // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let Ok(class) = (unsafe { CStr::from_ptr(class) }).to_str() else {
+    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
         return std::ptr::null_mut();
     };
-    let Some(address) = with_core(|core| core.resolve_library(ObjectId::from_bits(id), class))
+    let Some(address) = with_core(|core| core.resolve_library(ObjectId::from_bits(id), &class))
     else {
         return std::ptr::null_mut();
     };
