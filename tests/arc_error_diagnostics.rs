@@ -462,29 +462,38 @@ END FUNCTION
         String::from_utf8_lossy(&expected_bni.stdout),
         String::from_utf8_lossy(&expected_bni.stderr)
     );
-    let bni_out = String::from_utf8_lossy(&expected_bni.stdout);
+    let interpreted_out = String::from_utf8_lossy(&expected_bni.stdout);
     assert!(
-        bni_out.contains("free v1"),
-        "bni missing free v1: {bni_out}"
+        interpreted_out.contains("free v1"),
+        "bni missing free v1: {interpreted_out}"
     );
     assert!(
-        bni_out.contains("free v2"),
-        "bni missing free v2: {bni_out}"
+        interpreted_out.contains("free v2"),
+        "bni missing free v2: {interpreted_out}"
     );
-    assert!(bni_out.ends_with("\n0\n"), "bni leaked strings: {bni_out}");
+    assert!(
+        interpreted_out.ends_with("\n0\n"),
+        "bni leaked strings: {interpreted_out}"
+    );
 
     let compiled = compile_and_run_bnc(&directory);
-    let bnc_out = String::from_utf8_lossy(&compiled.stdout);
+    let compiled_out = String::from_utf8_lossy(&compiled.stdout);
     assert!(
         compiled.status.success(),
-        "bnc failed:\nstdout={bnc_out}\nstderr={}",
+        "bnc failed:\nstdout={compiled_out}\nstderr={}",
         String::from_utf8_lossy(&compiled.stderr)
     );
-    assert!(bnc_out.contains("free v1"), "bnc leaked Box v1: {bnc_out}");
-    assert!(bnc_out.contains("free v2"), "bnc leaked Box v2: {bnc_out}");
     assert!(
-        bnc_out.ends_with("\n0\n"),
-        "bnc leaked vector strings: {bnc_out}"
+        compiled_out.contains("free v1"),
+        "bnc leaked Box v1: {compiled_out}"
+    );
+    assert!(
+        compiled_out.contains("free v2"),
+        "bnc leaked Box v2: {compiled_out}"
+    );
+    assert!(
+        compiled_out.ends_with("\n0\n"),
+        "bnc leaked vector strings: {compiled_out}"
     );
 }
 
@@ -658,22 +667,20 @@ END FUNCTION
     let mut checked = 0_usize;
     let lines = llvm_ir.lines().collect::<Vec<_>>();
     for (index, line) in lines.iter().enumerate() {
-        if line.contains("call i32 @bn_rt_arc_retain(")
-            || line.contains("call i32 @bn_rt_arc_release(")
+        if (line.contains("call i32 @bn_rt_arc_retain(")
+            || line.contains("call i32 @bn_rt_arc_release("))
+            && let Some(reg) = line.trim().split('=').next().map(str::trim)
+            && reg.starts_with("%libarc")
         {
-            if let Some(reg) = line.trim().split('=').next().map(str::trim)
-                && reg.starts_with("%libarc")
-            {
-                checked += 1;
-                let window = lines[index + 1..(index + 6).min(lines.len())].join("\n");
-                assert!(
-                    window.contains(&format!("icmp slt i32 {reg}, 0")),
-                    "library handle ARC call at line {} ignores error return status:\n{}\n{}",
-                    index + 1,
-                    line,
-                    window
-                );
-            }
+            checked += 1;
+            let window = lines[index + 1..(index + 6).min(lines.len())].join("\n");
+            assert!(
+                window.contains(&format!("icmp slt i32 {reg}, 0")),
+                "library handle ARC call at line {} ignores error return status:\n{}\n{}",
+                index + 1,
+                line,
+                window
+            );
         }
     }
     assert!(

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 const LEDGER: &str = "tests/migration-ledger.csv";
 // Retained core baseline after removal of extracted-library identities.
-const S0_BASELINE_SHA256: &str = "384aebbcca344015883c49ccddf4e84c8b66290b3ab354a17371045f220c6437";
+const S0_BASELINE_SHA256: &str = "b41ce32db890373f6cf122c8e61054cc0c0c95289b99fd2b44b3dda4a73043a9";
 
 fn fixture_paths(directory: &Path, paths: &mut BTreeSet<String>, root: &Path) {
     for entry in fs::read_dir(directory).expect("grammar fixture directory") {
