@@ -812,6 +812,18 @@ fn run_compiled_probe_with_perturbed_slot(slot: usize, expected_field: &str) {
     );
 }
 
+fn layout_slot_index(header_text: &str, needle: &str) -> usize {
+    let marker = "#define BN_ABI_C_LAYOUT_VALUES \\\n";
+    let start = header_text
+        .find(marker)
+        .expect("BN_ABI_C_LAYOUT_VALUES macro in bn_abi.h");
+    header_text[start + marker.len()..]
+        .lines()
+        .take_while(|line| !line.trim().is_empty())
+        .position(|line| line.contains(needle))
+        .unwrap_or_else(|| panic!("layout slot `{needle}` missing from bn_abi.h"))
+}
+
 #[test]
 fn sdk_c_layout_matches_rust() {
     let header = header_path();
@@ -836,9 +848,18 @@ fn sdk_c_layout_matches_rust() {
     let compiled = stdout_of(&directory, "bnc");
     assert_eq!(interpreted, LINE.as_bytes(), "bni");
     assert_eq!(compiled, LINE.as_bytes(), "bnc");
-    run_compiled_probe_with_perturbed_slot(4, "bn_report.message");
-    run_compiled_probe_with_perturbed_slot(11, "bn_host_v1.console_write");
-    run_compiled_probe_with_perturbed_slot(29, "bn_ctx.report");
+    run_compiled_probe_with_perturbed_slot(
+        layout_slot_index(&header_text, "offsetof(bn_report, message)"),
+        "bn_report.message",
+    );
+    run_compiled_probe_with_perturbed_slot(
+        layout_slot_index(&header_text, "offsetof(bn_host_v1, console_write)"),
+        "bn_host_v1.console_write",
+    );
+    run_compiled_probe_with_perturbed_slot(
+        layout_slot_index(&header_text, "offsetof(bn_ctx, report)"),
+        "bn_ctx.report",
+    );
 }
 
 const RUNTIME_OWNER_PROGRAM: &str = "\
@@ -988,4 +1009,116 @@ fn linked_provider_uses_one_host_runtime() {
     ] {
         assert_rogue_runtime_rejected(root, &header, profile_dir, rogue);
     }
+}
+
+const STRING_ROUND_TRIP_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION CheckRoundTrips() AS VOID\n\
+    LET z AS STRING OR Error = CHAR(0)\n\
+    IF z IS Error THEN\n\
+        PRINT \"char0 error\"\n\
+        RETURN\n\
+    END IF\n\
+    LET emptyKept AS STRING = S.Shapes.StringRoundTrip(\"\")\n\
+    LET scratch1 AS STRING = S.Shapes.StringRoundTrip(\"overwrite-empty\")\n\
+    PRINT LEN(emptyKept), emptyKept = \"\", S.Shapes.StringByteAt(emptyKept, 0), LEN(scratch1)\n\
+    LET src AS STRING = \"a\" + z + \"b\" + z + \"c\"\n\
+    LET kept AS STRING = S.Shapes.StringRoundTrip(src)\n\
+    LET keptErr AS STRING OR Error = S.Shapes.StringRoundTripOrError(src, FALSE)\n\
+    LET emptyErr AS STRING OR Error = S.Shapes.StringRoundTripOrError(\"\", FALSE)\n\
+    LET scratch2 AS STRING = S.Shapes.StringRoundTrip(\"ZZZZZ\")\n\
+    PRINT LEN(kept), kept = src, S.Shapes.StringByteAt(kept, 0), S.Shapes.StringByteAt(kept, 1), S.Shapes.StringByteAt(kept, 2), S.Shapes.StringByteAt(kept, 3), S.Shapes.StringByteAt(kept, 4), LEN(scratch2)\n\
+    IF keptErr IS STRING THEN\n\
+        PRINT LEN(keptErr), keptErr = src, S.Shapes.StringByteAt(keptErr, 0), S.Shapes.StringByteAt(keptErr, 1), S.Shapes.StringByteAt(keptErr, 2), S.Shapes.StringByteAt(keptErr, 3), S.Shapes.StringByteAt(keptErr, 4)\n\
+    ELSE\n\
+        PRINT \"keptErr failed\"\n\
+    END IF\n\
+    IF emptyErr IS STRING THEN\n\
+        PRINT LEN(emptyErr), emptyErr = \"\"\n\
+    ELSE\n\
+        PRINT \"emptyErr failed\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION CheckFailedNa() AS VOID\n\
+    LET z AS STRING OR Error = CHAR(0)\n\
+    IF z IS Error THEN\n\
+        RETURN\n\
+    END IF\n\
+    LET src AS STRING = \"x\" + z + \"y\"\n\
+    LET naRes AS STRING OR NA OR Error = S.Shapes.StringRoundTripOrNaOrError(src, 1)\n\
+    IF naRes IS NA THEN\n\
+        PRINT \"na-ok\"\n\
+    ELSE\n\
+        PRINT \"na-bad\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION CheckFailedError() AS VOID\n\
+    LET z AS STRING OR Error = CHAR(0)\n\
+    IF z IS Error THEN\n\
+        RETURN\n\
+    END IF\n\
+    LET src AS STRING = \"p\" + z + \"q\"\n\
+    LET errRes AS STRING OR Error = S.Shapes.StringRoundTripOrError(src, TRUE)\n\
+    IF errRes IS Error THEN\n\
+        PRINT \"err-ok\", errRes.Code, errRes.Operation, errRes.Message\n\
+    ELSE\n\
+        PRINT \"err-bad\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET before AS INT64 = S.Shapes.LiveStrings()\n\
+    CheckRoundTrips()\n\
+    LET afterRelease AS INT64 = S.Shapes.LiveStrings()\n\
+    PRINT \"delta-release\", afterRelease - before\n\
+    CheckFailedNa()\n\
+    LET afterNa AS INT64 = S.Shapes.LiveStrings()\n\
+    PRINT \"delta-na\", afterNa - before\n\
+    CheckFailedError()\n\
+END FUNCTION\n";
+
+const STRING_ROUND_TRIP_OUTPUT: &str = "\
+0 TRUE -1 15\n\
+5 TRUE 97 0 98 0 99 5\n\
+5 TRUE 97 0 98 0 99\n\
+0 TRUE\n\
+delta-release 0\n\
+na-ok\n\
+delta-na 0\n\
+err-ok 7 BNAbiShapes.Shapes.StringRoundTripOrError string round trip failed\n";
+
+#[test]
+fn sdk_string_round_trip_preserves_length_and_ownership() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let header_text = fs::read_to_string(&header).expect("read the generated header");
+    for required in [
+        "string_bytes",
+        "string_new",
+        "string_release",
+        "BN_HOST_HAS_SLOT",
+    ] {
+        assert!(
+            header_text.contains(required),
+            "generated bn_abi.h does not declare `{required}`:\n{header_text}"
+        );
+    }
+    let directory = shapes_program();
+    compile_c_without_implicit_declarations(&header, &shapes_source(), &directory.join("shapes.o"));
+    fs::write(directory.join("main.bn"), STRING_ROUND_TRIP_PROGRAM).expect("write the program");
+    let interpreted = stdout_of(&directory, "bni");
+    let compiled = stdout_of(&directory, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        STRING_ROUND_TRIP_OUTPUT,
+        "bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled),
+        STRING_ROUND_TRIP_OUTPUT,
+        "bnc"
+    );
 }

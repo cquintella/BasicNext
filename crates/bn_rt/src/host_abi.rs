@@ -173,6 +173,86 @@ extern "C" fn program_arc_release(_host: *mut c_void, handle: u64) -> i32 {
     crate::arc_abi::bn_rt_arc_release(handle, 0, 0)
 }
 
+/// Host-table `string_bytes` implementation shared by `bnc` and `bni`.
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "reads a borrowed BN STRING header and writes byte view into caller-owned out slots"
+)]
+pub extern "C" fn host_string_bytes(
+    _host: *mut c_void,
+    text: *const c_char,
+    out_bytes: *mut *const u8,
+    out_len: *mut u64,
+) -> i32 {
+    if !out_bytes.is_null() {
+        // SAFETY: `out_bytes` was checked non-null and is owned by the caller.
+        unsafe { out_bytes.write(std::ptr::null()) };
+    }
+    if !out_len.is_null() {
+        // SAFETY: `out_len` was checked non-null and is owned by the caller.
+        unsafe { out_len.write(0) };
+    }
+    if out_bytes.is_null() || out_len.is_null() {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    }
+    let Some(bytes) = crate::string::slice_from_raw(text) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
+    if std::str::from_utf8(bytes).is_err() {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    }
+    let Ok(len) = u64::try_from(bytes.len()) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
+    // SAFETY: `out_bytes` was checked non-null and is owned by the caller.
+    unsafe { out_bytes.write(bytes.as_ptr()) };
+    // SAFETY: `out_len` was checked non-null and is owned by the caller.
+    unsafe { out_len.write(len) };
+    BN_OK
+}
+
+/// Host-table `string_new` implementation shared by `bnc` and `bni`.
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "validates bounded UTF-8 bytes and writes a host-owned STRING pointer into caller-owned slot"
+)]
+pub extern "C" fn host_string_new(
+    _host: *mut c_void,
+    bytes: *const u8,
+    length: i64,
+    out: *mut *mut c_char,
+) -> i32 {
+    if out.is_null() {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    }
+    // SAFETY: `out` was checked non-null and is owned by the caller.
+    unsafe { out.write(std::ptr::null_mut()) };
+    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::string_slice(bytes, length) }) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
+    if std::str::from_utf8(slice).is_err() {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    }
+    let allocated = crate::string::c_string_from_bytes(slice);
+    if allocated.is_null() {
+        return bn_abi::HOST_ERR_OTHER;
+    }
+    // SAFETY: `out` was checked non-null and is owned by the caller.
+    unsafe { out.write(allocated) };
+    BN_OK
+}
+
+/// Host-table `string_release` implementation shared by `bnc` and `bni`.
+pub extern "C" fn host_string_release(_host: *mut c_void, text: *mut c_char) -> i32 {
+    if !text.is_null() {
+        let _ = crate::string::bn_rt_str_release(text);
+    }
+    BN_OK
+}
+
 static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
     program_allows,
     program_console_write,
@@ -186,6 +266,9 @@ static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
     program_arc_resolve,
     program_arc_retain,
     program_arc_release,
+    host_string_bytes,
+    host_string_new,
+    host_string_release,
 );
 
 struct ProgramSlot {

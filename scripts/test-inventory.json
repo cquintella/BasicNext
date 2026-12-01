@@ -659,7 +659,10 @@
     "bn::test/programs::abi_c_library::sdk_header_declares_the_report_setter",
     "bn::test/programs::abi_c_library::sdk_c_layout_matches_rust",
     "bn::test/programs::abi_c_library::linked_provider_uses_one_host_runtime",
-    "bn::test/gates::abi_sdk::standalone_provider_uses_only_public_core_services"
+    "bn::test/gates::abi_sdk::standalone_provider_uses_only_public_core_services",
+    "bn::test/programs::abi_c_library::sdk_string_round_trip_preserves_length_and_ownership",
+    "bn_abi::tests/context::host_table_slot_validation_checks_abi_and_readable_size",
+    "bn_rt::lib/bn_rt::host_abi::tests::host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs"
   ],
   "matrices": [
     {

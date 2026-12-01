@@ -30,6 +30,7 @@ fn generate_header(source: &str) -> String {
     let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
     header.push_str("#include <stddef.h>\n");
     header.push_str("#include <stdint.h>\n\n");
+    header.push_str("#define BN_ABI_VERSION 0u\n\n");
     header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
     for record in &records {
         write_header(
@@ -44,6 +45,15 @@ fn generate_header(source: &str) -> String {
         }
         write_header(&mut header, format_args!("}} {};\n\n", record.name));
     }
+    header.push_str(
+        "#define BN_HOST_SLOT_END(field) \\\n\
+         \x20   ((uint32_t)(offsetof(bn_host_v1, field) + sizeof(((const bn_host_v1 *)0)->field)))\n\
+         #define BN_HOST_HAS_SLOT(ctx, field) \\\n\
+         \x20   ((ctx) != NULL && (ctx)->abi_version == BN_ABI_VERSION && \\\n\
+         \x20    (ctx)->size >= (uint32_t)sizeof(bn_ctx) && (ctx)->host != NULL && \\\n\
+         \x20    (ctx)->host->abi_version == BN_ABI_VERSION && \\\n\
+         \x20    (ctx)->host->size >= BN_HOST_SLOT_END(field) && (ctx)->host->field != NULL)\n\n",
+    );
     for function in &functions {
         write_header(&mut header, format_args!("{function};\n"));
     }
@@ -218,6 +228,8 @@ fn c_type(ty: &str) -> String {
         "*const c_char" => "const char *",
         "*const u8" => "const uint8_t *",
         "*mut u8" => "uint8_t *",
+        "*mut *const u8" => "const uint8_t **",
+        "*mut *mut c_char" => "char **",
         "*const u32" => "const uint32_t *",
         "*mut u32" => "uint32_t *",
         "*mut u64" => "uint64_t *",

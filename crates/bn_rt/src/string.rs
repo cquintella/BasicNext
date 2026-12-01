@@ -135,6 +135,13 @@ pub fn live_string_count() -> u64 {
     LIVE_STRINGS.load(Ordering::Acquire)
 }
 
+/// C ABI diagnostic/test hook returning the live heap STRING count.
+#[allow(unsafe_code, reason = "C ABI diagnostic/test hook")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_str_live_count() -> u64 {
+    live_string_count()
+}
+
 /// The header of a STRING payload.
 ///
 /// # Safety

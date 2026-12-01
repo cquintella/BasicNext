@@ -51,3 +51,8 @@ native	Shapes.ArcOtherNew	bn_abi_shapes_arc_other_new	static	i64	i64
 native	ArcHandleBox.CONSTRUCTOR	bn_abi_shapes_arc_handle_new	static	i64	handle
 native	ArcHandleBox.Value	bn_abi_shapes_arc_handle_value	self	-	i64
 native	ArcHandleBox.Live	bn_abi_shapes_arc_handle_live	static	-	i64
+native	Shapes.LiveStrings	bn_abi_shapes_live_strings	static	-	i64
+native	Shapes.StringByteAt	bn_abi_shapes_string_byte_at	static	string,i64	i64
+native	Shapes.StringRoundTrip	bn_abi_shapes_string_round_trip	static	string	string
+native	Shapes.StringRoundTripOrError	bn_abi_shapes_string_round_trip_or_error	static	string,bool	string|error
+native	Shapes.StringRoundTripOrNaOrError	bn_abi_shapes_string_round_trip_or_na_or_error	static	string,i64	string|na|error

@@ -26,7 +26,10 @@ pub use report::{
     bn_abi_verify_layout, bn_report_clear, bn_report_set, has_machine_regions, report_failure,
     report_stop,
 };
-pub use text::{HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, transfer_slice};
+pub use text::{
+    HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_text, string_slice,
+    transfer_slice,
+};
 
 use std::ffi::c_void;
 use std::io;
@@ -107,6 +110,7 @@ pub const SDK_PUBLIC_CORE_IMPORTS: &[&str] = &[
     "bn_rt_cstr_copy",
     "bn_rt_file_read_all",
     "bn_rt_str_len",
+    "bn_rt_str_live_count",
     "bn_rt_str_release",
     "bn_rt_str_to_upper",
 ];
@@ -172,6 +176,39 @@ pub type BnArcRetain = extern "C" fn(*mut c_void, u64) -> i32;
 /// Releases a handle in the ARC core (`0` on success, `-1` on error).
 pub type BnArcRelease = extern "C" fn(*mut c_void, u64) -> i32;
 
+/// Borrows the exact UTF-8 byte view of a BN `STRING` argument, including empty
+/// strings and embedded U+0000 bytes, without mutating its header or refcount.
+///
+/// Consumer: native providers reading a borrowed `STRING` parameter.
+/// Ownership/lifetime: `*out_bytes` borrows the argument's payload for the call.
+/// Failure: returns [`HOST_ERR_INVALID_INPUT`] (clearing non-null outputs to
+/// null/0) when any out-pointer or `text` is null, lacks a valid STRING header,
+/// or is not valid UTF-8.
+pub type BnStringBytes = extern "C" fn(*mut c_void, *const c_char, *mut *const u8, *mut u64) -> i32;
+
+/// Allocates a host-owned BN `STRING` copying `length` UTF-8 bytes (embedded
+/// U+0000 allowed, up to [`HOST_STRING_MAX_BYTES`]) and writes it to `*out`.
+///
+/// Consumer: native providers returning `STRING`, `STRING OR Error`, or
+/// `STRING OR NA OR Error` results.
+/// Ownership/lifetime: transfers one host-owned reference (count 1) to `*out`.
+/// Returning it across the call transfers ownership to the host; on any error
+/// path before return, the provider must release it via [`BnStringRelease`] and
+/// leave `*out` null. Source bytes are copied during the call.
+/// Failure: returns [`HOST_ERR_INVALID_INPUT`] (with `*out = null` and no
+/// allocation) when `out` is null, `length` is negative or exceeds
+/// [`HOST_STRING_MAX_BYTES`], `bytes` is null for `length > 0`, or `bytes` is
+/// not valid UTF-8; returns [`HOST_ERR_OTHER`] on allocation failure.
+pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_char) -> i32;
+
+/// Releases one host-owned reference to a `STRING` returned by [`BnStringNew`].
+///
+/// Consumer: native providers cleaning up a `STRING` on an error path before
+/// returning failure.
+/// Ownership/lifetime: consumes one strong reference; null is a no-op returning
+/// [`BN_OK`]. The pointer must not be used after its last reference drops.
+pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -191,6 +228,16 @@ pub struct bn_host_v1 {
     pub arc_resolve: BnArcResolve,
     pub arc_retain: BnArcRetain,
     pub arc_release: BnArcRelease,
+    pub string_bytes: BnStringBytes,
+    pub string_new: BnStringNew,
+    pub string_release: BnStringRelease,
+}
+
+/// Validates that a host table at `host_abi_version` with readable byte size
+/// `host_size` serves [`ABI_VERSION`] and contains a slot ending at `slot_end`.
+#[must_use]
+pub const fn host_table_has_slot(host_abi_version: u32, host_size: u32, slot_end: usize) -> bool {
+    host_abi_version == ABI_VERSION && (host_size as usize) >= slot_end
 }
 
 /// Borrowed for one library call. A library does not keep any pointer into it.
@@ -239,6 +286,9 @@ impl bn_host_v1 {
         arc_resolve: BnArcResolve,
         arc_retain: BnArcRetain,
         arc_release: BnArcRelease,
+        string_bytes: BnStringBytes,
+        string_new: BnStringNew,
+        string_release: BnStringRelease,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -255,6 +305,9 @@ impl bn_host_v1 {
             arc_resolve,
             arc_retain,
             arc_release,
+            string_bytes,
+            string_new,
+            string_release,
         }
     }
 }

@@ -12,6 +12,7 @@ char *bn_rt_str_to_upper(const char *text);
 char *bn_rt_cstr_copy(const char *text);
 uint32_t bn_rt_file_read_all(uint64_t handle, char **out);
 int32_t bn_rt_str_len(const char *text);
+uint64_t bn_rt_str_live_count(void);
 int32_t bn_rt_str_release(const char *text);
 
 /* Element codes of a numeric vector (bn_types::numeric_abi). */
@@ -473,4 +474,156 @@ int64_t bn_abi_shapes_arc_handle_value(const bn_ctx *ctx, uint64_t handle) {
 int64_t bn_abi_shapes_arc_handle_live(const bn_ctx *ctx) {
     (void)ctx;
     return arc_handle_live;
+}
+
+/* Host-table STRING services: length-delimited view, host-owned allocation,
+ * and error-path release without mutating STRING headers directly. */
+static int32_t check_invalid_string_new(const bn_ctx *ctx) {
+    const uint8_t bad_utf8[2] = {0xFFu, 0xFEu};
+    char *probe = NULL;
+    if (ctx->host->string_new(ctx->host_context, bad_utf8, 2, &probe) == 0 || probe != NULL) {
+        return 0;
+    }
+    if (ctx->host->string_new(ctx->host_context, bad_utf8, -1, &probe) == 0 || probe != NULL) {
+        return 0;
+    }
+    if (ctx->host->string_new(ctx->host_context, NULL, 1, &probe) == 0 || probe != NULL) {
+        return 0;
+    }
+    if (ctx->host->string_new(ctx->host_context, (const uint8_t *)"ok", 2, NULL) == 0) {
+        return 0;
+    }
+    return 1;
+}
+
+int64_t bn_abi_shapes_live_strings(const bn_ctx *ctx) {
+    (void)ctx;
+    return (int64_t)bn_rt_str_live_count();
+}
+
+int64_t bn_abi_shapes_string_byte_at(const bn_ctx *ctx, const char *text, int64_t index) {
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (!BN_HOST_HAS_SLOT(ctx, string_bytes) || index < 0) {
+        return -1;
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {
+        return -1;
+    }
+    if ((uint64_t)index >= len || bytes == NULL) {
+        return -1;
+    }
+    return (int64_t)bytes[index];
+}
+
+char *bn_abi_shapes_string_round_trip(const bn_ctx *ctx, const char *text) {
+    static uint8_t scratch[256];
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    char *out = NULL;
+    if (!BN_HOST_HAS_SLOT(ctx, string_bytes) || !BN_HOST_HAS_SLOT(ctx, string_new)) {
+        return NULL;
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {
+        return NULL;
+    }
+    uint8_t *copy_buf = scratch;
+    uint8_t *heap_buf = NULL;
+    if (len > sizeof(scratch)) {
+        heap_buf = (uint8_t *)malloc((size_t)len);
+        if (heap_buf == NULL) {
+            return NULL;
+        }
+        copy_buf = heap_buf;
+    }
+    if (len > 0 && bytes != NULL) {
+        memcpy(copy_buf, bytes, (size_t)len);
+    }
+    int32_t status = ctx->host->string_new(
+        ctx->host_context, len > 0 ? copy_buf : NULL, (int64_t)len, &out);
+    if (len > 0) {
+        memset(copy_buf, 'X', (size_t)len);
+    }
+    free(heap_buf);
+    return status == 0 ? out : NULL;
+}
+
+int32_t bn_abi_shapes_string_round_trip_or_error(const bn_ctx *ctx, const char *text,
+                                                 int32_t fail_flag, char **out) {
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    char *candidate = NULL;
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (out == NULL || !BN_HOST_HAS_SLOT(ctx, string_bytes) || !BN_HOST_HAS_SLOT(ctx, string_new) ||
+        !BN_HOST_HAS_SLOT(ctx, string_release)) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrError");
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrError");
+    }
+    uint64_t live_before = bn_rt_str_live_count();
+    if (ctx->host->string_new(ctx->host_context, len > 0 ? bytes : NULL, (int64_t)len,
+                              &candidate) != 0 ||
+        candidate == NULL) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrError");
+    }
+    if (fail_flag != 0) {
+        int32_t invalid_ok = check_invalid_string_new(ctx);
+        (void)ctx->host->string_release(ctx->host_context, candidate);
+        if (!invalid_ok || bn_rt_str_live_count() != live_before) {
+            (void)bn_report_set(ctx, 9, "BNAbiShapes.Shapes.StringRoundTripOrError",
+                                "live string count mismatch on failure", "");
+            return 9;
+        }
+        (void)bn_report_set(ctx, SHAPES_ERROR, "BNAbiShapes.Shapes.StringRoundTripOrError",
+                            "string round trip failed", "");
+        return SHAPES_ERROR;
+    }
+    *out = candidate;
+    return 0;
+}
+
+int32_t bn_abi_shapes_string_round_trip_or_na_or_error(const bn_ctx *ctx, const char *text,
+                                                       int64_t mode, char **out, uint8_t *na) {
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    char *candidate = NULL;
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (na != NULL) {
+        *na = 0;
+    }
+    if (out == NULL || na == NULL || !BN_HOST_HAS_SLOT(ctx, string_bytes) ||
+        !BN_HOST_HAS_SLOT(ctx, string_new) || !BN_HOST_HAS_SLOT(ctx, string_release)) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
+    }
+    uint64_t live_before = bn_rt_str_live_count();
+    if (ctx->host->string_new(ctx->host_context, len > 0 ? bytes : NULL, (int64_t)len,
+                              &candidate) != 0 ||
+        candidate == NULL) {
+        return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
+    }
+    if (mode == PICK_VALUE) {
+        *out = candidate;
+        *na = 0;
+        return 0;
+    }
+    int32_t invalid_ok = check_invalid_string_new(ctx);
+    (void)ctx->host->string_release(ctx->host_context, candidate);
+    if (!invalid_ok || bn_rt_str_live_count() != live_before) {
+        (void)bn_report_set(ctx, 9, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError",
+                            "live string count mismatch on failure", "");
+        return 9;
+    }
+    if (mode == PICK_NA) {
+        *na = 1;
+        return 0;
+    }
+    return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
 }

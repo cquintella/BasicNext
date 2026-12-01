@@ -22,6 +22,7 @@ use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackV
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
+use bn_rt::host_abi::{host_string_bytes, host_string_new, host_string_release};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
 mod callbacks;
@@ -116,6 +117,9 @@ impl<'a> LibraryCall<'a> {
             arc_resolve,
             arc_retain,
             arc_release,
+            host_string_bytes,
+            host_string_new,
+            host_string_release,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
@@ -158,6 +162,9 @@ impl<'a> LibraryCall<'a> {
             arc_resolve,
             arc_retain,
             arc_release,
+            host_string_bytes,
+            host_string_new,
+            host_string_release,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {

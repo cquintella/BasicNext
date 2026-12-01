@@ -80,6 +80,9 @@ pub unsafe fn bounded_text(text: *const c_char) -> Option<String> {
 /// The most bytes one console or file write accepts.
 pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 
+/// The most bytes one host-owned `STRING` allocation accepts across `bn_host_v1`.
+pub const HOST_STRING_MAX_BYTES: usize = 16 * 1024 * 1024;
+
 /// The `count` bytes at `bytes`. A zero count is empty and does not read.
 ///
 /// # Safety
@@ -109,6 +112,24 @@ pub unsafe fn bounded_bytes<'a>(bytes: *const u8, count: usize) -> &'a [u8] {
 pub unsafe fn transfer_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u8]> {
     let count = usize::try_from(length).ok()?;
     if count > HOST_TRANSFER_MAX_BYTES || (bytes.is_null() && count > 0) {
+        return None;
+    }
+    // SAFETY: `bytes` is non-null when `count > 0` and caller guarantees `count` readable bytes.
+    Some(unsafe { bounded_bytes(bytes, count) })
+}
+
+/// Validates `length` against [`HOST_STRING_MAX_BYTES`] and `bytes` for null,
+/// returning the bounded UTF-8 candidate byte slice for [`crate::BnStringNew`].
+///
+/// # Safety
+///
+/// When `length > 0` and `bytes` is non-null, `bytes` must be valid for reads of
+/// `length` bytes for lifetime `'a`.
+#[must_use]
+#[allow(unsafe_code, reason = "reads a bounded string allocation slice")]
+pub unsafe fn string_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u8]> {
+    let count = usize::try_from(length).ok()?;
+    if count > HOST_STRING_MAX_BYTES || (bytes.is_null() && count > 0) {
         return None;
     }
     // SAFETY: `bytes` is non-null when `count > 0` and caller guarantees `count` readable bytes.

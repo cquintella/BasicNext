@@ -203,3 +203,115 @@ fn host_context(ctx: *const bn_ctx) -> *mut std::ffi::c_void {
     // SAFETY: `ctx` is the pointer `bn_abi_program_context` just returned.
     unsafe { (*ctx).host_context }
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests host_string_bytes, host_string_new, and host_string_release across the C ABI"
+)]
+#[test]
+fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let before = crate::string::live_string_count();
+
+    // Empty string round trip (null source pointer with length 0 is valid).
+    let mut empty_ptr = std::ptr::null_mut();
+    assert_eq!(
+        (table.string_new)(context, std::ptr::null(), 0, &raw mut empty_ptr),
+        BN_OK,
+        "empty string allocation must succeed"
+    );
+    assert!(
+        !empty_ptr.is_null(),
+        "empty string pointer must be non-null"
+    );
+    let mut view_ptr = std::ptr::null();
+    let mut view_len = 99_u64;
+    assert_eq!(
+        (table.string_bytes)(context, empty_ptr, &raw mut view_ptr, &raw mut view_len),
+        BN_OK,
+        "empty string view must succeed"
+    );
+    assert_eq!(view_len, 0, "empty string view length must be 0");
+    assert_eq!((table.string_release)(context, empty_ptr), BN_OK);
+
+    // Embedded-NUL string round trip.
+    let raw = b"a\0b\0c";
+    let mut nul_ptr = std::ptr::null_mut();
+    assert_eq!(
+        (table.string_new)(
+            context,
+            raw.as_ptr(),
+            i64::try_from(raw.len()).expect("len fits i64"),
+            &raw mut nul_ptr,
+        ),
+        BN_OK,
+        "embedded-NUL string allocation must succeed"
+    );
+    assert_eq!(
+        (table.string_bytes)(context, nul_ptr, &raw mut view_ptr, &raw mut view_len),
+        BN_OK,
+        "embedded-NUL view must succeed"
+    );
+    assert_eq!(view_len, 5, "embedded-NUL length must include NUL bytes");
+    // SAFETY: `view_ptr` borrows the live `nul_ptr` payload for `view_len` bytes.
+    let viewed = unsafe { std::slice::from_raw_parts(view_ptr, 5) };
+    assert_eq!(viewed, raw, "embedded-NUL bytes must match verbatim");
+    assert_eq!((table.string_release)(context, nul_ptr), BN_OK);
+
+    // Invalid inputs must fail without allocating.
+    let mut bad_out = std::ptr::null_mut();
+    let invalid_utf8 = [0xFF_u8, 0xFE_u8];
+    assert_eq!(
+        (table.string_new)(context, invalid_utf8.as_ptr(), 2, &raw mut bad_out),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "invalid UTF-8 must be refused"
+    );
+    assert!(bad_out.is_null(), "failed string_new must keep out null");
+    assert_eq!(
+        (table.string_new)(context, raw.as_ptr(), -1, &raw mut bad_out),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "negative length must be refused"
+    );
+    assert_eq!(
+        (table.string_new)(
+            context,
+            raw.as_ptr(),
+            i64::try_from(bn_abi::HOST_STRING_MAX_BYTES + 1).expect("fits i64"),
+            &raw mut bad_out,
+        ),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "length above HOST_STRING_MAX_BYTES must be refused"
+    );
+    assert_eq!(
+        (table.string_new)(context, std::ptr::null(), 1, &raw mut bad_out),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "null bytes with positive length must be refused"
+    );
+    assert_eq!(
+        (table.string_new)(context, raw.as_ptr(), 5, std::ptr::null_mut()),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "null out pointer must be refused"
+    );
+    assert_eq!(
+        (table.string_bytes)(
+            context,
+            std::ptr::null(),
+            &raw mut view_ptr,
+            &raw mut view_len
+        ),
+        bn_abi::HOST_ERR_INVALID_INPUT,
+        "null text must be refused"
+    );
+    assert_eq!(
+        (table.string_release)(context, std::ptr::null_mut()),
+        BN_OK,
+        "releasing null is a no-op"
+    );
+    assert_eq!(
+        crate::string::live_string_count(),
+        before,
+        "live string count must return to initial after release and failed calls"
+    );
+}

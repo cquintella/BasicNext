@@ -2,6 +2,7 @@
 # symbol<TAB>category<TAB>reason. `pending` entries only shrink.
 bn_rt_arc_dump	debugger	book ch. 20: a person calls it from lldb or gdb on a `bnc -g` program
 bn_rt_arc_info	debugger	book ch. 20: prints one object from a native debugger
+bn_rt_str_live_count	debugger	live heap STRING count diagnostic and ABI conformance hook
 bn_rt_net_socket_acquire	library	companion library archives share the single process socket quota via bn_rt
 bn_rt_net_socket_active_count	library	companion library archives query the single process socket quota via bn_rt
 bn_rt_net_socket_release	library	companion library archives release process socket quota slots via bn_rt

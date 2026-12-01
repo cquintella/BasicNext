@@ -90,6 +90,28 @@ extern "C" fn arc_release(_host: *mut c_void, _handle: u64) -> i32 {
     BN_OK
 }
 
+extern "C" fn string_bytes(
+    _host: *mut c_void,
+    _text: *const c_char,
+    _out_bytes: *mut *const u8,
+    _out_len: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn string_new(
+    _host: *mut c_void,
+    _bytes: *const u8,
+    _length: i64,
+    _out: *mut *mut c_char,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn string_release(_host: *mut c_void, _text: *mut c_char) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -104,6 +126,9 @@ fn host_table() -> bn_host_v1 {
         arc_resolve,
         arc_retain,
         arc_release,
+        string_bytes,
+        string_new,
+        string_release,
     )
 }
 
@@ -486,4 +511,39 @@ fn a_stop_names_its_diagnostic_on_the_report_and_returns_the_stop_status() {
 #[test]
 fn a_stop_without_a_context_records_nothing_and_still_stops() {
     assert_eq!(report_stop(std::ptr::null(), "NUMERIC_OVERFLOW"), BN_STOP);
+}
+
+#[test]
+fn host_table_slot_validation_checks_abi_and_readable_size() {
+    let slot_end = offset_of!(bn_host_v1, string_new) + size_of::<bn_abi::BnStringNew>();
+    assert!(
+        bn_abi::host_table_has_slot(
+            ABI_VERSION,
+            u32::try_from(size_of::<bn_host_v1>()).unwrap_or(u32::MAX),
+            slot_end
+        ),
+        "full v0 table must expose string_new"
+    );
+    assert!(
+        !bn_abi::host_table_has_slot(
+            ABI_VERSION,
+            u32::try_from(slot_end - 1).unwrap_or(0),
+            slot_end
+        ),
+        "table one byte too short must refuse string_new"
+    );
+    assert!(
+        !bn_abi::host_table_has_slot(
+            ABI_VERSION + 1,
+            u32::try_from(size_of::<bn_host_v1>()).unwrap_or(u32::MAX),
+            slot_end
+        ),
+        "unsupported ABI version must refuse string_new"
+    );
+    assert!(
+        offset_of!(bn_host_v1, arc_release) < offset_of!(bn_host_v1, string_bytes)
+            && offset_of!(bn_host_v1, string_bytes) < offset_of!(bn_host_v1, string_new)
+            && offset_of!(bn_host_v1, string_new) < offset_of!(bn_host_v1, string_release),
+        "STRING slots are appended in order after arc_release"
+    );
 }
