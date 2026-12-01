@@ -1278,6 +1278,129 @@ fn run_policy_case(
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+struct PolicyCase {
+    label: &'static str,
+    config_toml: Option<&'static str>,
+    use_rooted: bool,
+    expected_stdout: &'static str,
+    expected_data: &'static str,
+    expect_created: bool,
+    expected_inside: &'static str,
+}
+
+const POLICY_CASES: [PolicyCase; 4] = [
+    PolicyCase {
+        label: "allow",
+        config_toml: Some("[host.filesystem]\nmode = 'allow'\n"),
+        use_rooted: false,
+        expected_stdout: "read-ok initial\nappend-ok\nwrite-ok\nread-ok inside\nwrite-ok\n",
+        expected_data: "initial+more",
+        expect_created: true,
+        expected_inside: "updated",
+    },
+    PolicyCase {
+        label: "read-only",
+        config_toml: Some("[host.filesystem]\nmode = 'read-only'\n"),
+        use_rooted: false,
+        expected_stdout: "read-ok initial\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-err 13 permission denied\n",
+        expected_data: "initial",
+        expect_created: false,
+        expected_inside: "inside",
+    },
+    PolicyCase {
+        label: "deny",
+        config_toml: Some("[host.filesystem]\nmode = 'deny'\n"),
+        use_rooted: false,
+        expected_stdout: "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-err 13 permission denied\nwrite-err 13 permission denied\n",
+        expected_data: "initial",
+        expect_created: false,
+        expected_inside: "inside",
+    },
+    PolicyCase {
+        label: "rooted",
+        config_toml: None,
+        use_rooted: true,
+        expected_stdout: "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-ok\n",
+        expected_data: "initial",
+        expect_created: false,
+        expected_inside: "updated",
+    },
+];
+
+fn compile_policy_binary(root: &Path, name: &str, flags: &[String]) -> PathBuf {
+    let artifact = root.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let mut cmd = bnc();
+    for flag in flags {
+        cmd.arg(flag);
+    }
+    let compiled = run(
+        cmd.arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile policy program");
+    assert!(
+        compiled.status.success(),
+        "bnc {name}: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    artifact
+}
+
+fn assert_policy_case(
+    directory: &TestDir,
+    allowed_dir: &Path,
+    bin: &Path,
+    extra: &[String],
+    case: &PolicyCase,
+) {
+    let root = directory.path();
+    let config_path = case.config_toml.map(|toml| {
+        let path = root.join(format!("bnconfig-{}.toml", case.label));
+        fs::write(&path, toml).expect("write policy config");
+        path
+    });
+    for backend in ["bni", "bnc"] {
+        fs::write(root.join("data.txt"), "initial").expect("reset data.txt");
+        fs::write(allowed_dir.join("inside.txt"), "inside").expect("reset inside.txt");
+        let created = root.join("created.txt");
+        if created.exists() {
+            fs::remove_file(&created).expect("clean created.txt");
+        }
+        let stdout = run_policy_case(directory, bin, backend, config_path.as_deref(), extra);
+        assert_eq!(stdout, case.expected_stdout, "{} / {backend}", case.label);
+        assert_eq!(
+            fs::read_to_string(root.join("data.txt")).expect("read data.txt"),
+            case.expected_data,
+            "{} / {backend}: data.txt contents",
+            case.label
+        );
+        assert_eq!(
+            created.exists(),
+            case.expect_created,
+            "{} / {backend}: created.txt existence",
+            case.label
+        );
+        if case.expect_created {
+            assert_eq!(
+                fs::read_to_string(&created).expect("read created.txt"),
+                "fresh",
+                "{} / {backend}: created.txt contents",
+                case.label
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(allowed_dir.join("inside.txt")).expect("read inside.txt"),
+            case.expected_inside,
+            "{} / {backend}: allowed/inside.txt contents",
+            case.label
+        );
+    }
+}
+
 #[test]
 fn sdk_file_operations_obey_the_host_policy() {
     let header = header_path();
@@ -1303,23 +1426,7 @@ fn sdk_file_operations_obey_the_host_policy() {
     let allowed_dir = root.join("allowed");
     fs::create_dir_all(&allowed_dir).expect("create allowed directory");
 
-    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
-    let compiled = run(
-        bnc()
-            .arg(root.join("main.bn"))
-            .arg("-o")
-            .arg(&artifact)
-            .current_dir(root),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("compile policy program");
-    assert!(
-        compiled.status.success(),
-        "bnc: {}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-
+    let artifact = compile_policy_binary(root, "program", &[]);
     let allowed_str = allowed_dir.to_str().expect("allowed path").to_owned();
     let sandbox_flags = vec![
         "--sandbox".to_owned(),
@@ -1328,123 +1435,20 @@ fn sdk_file_operations_obey_the_host_policy() {
         "--write-root".to_owned(),
         allowed_str,
     ];
-    let rooted_artifact = root.join(format!("program_rooted{}", std::env::consts::EXE_SUFFIX));
-    let mut rooted_compile = bnc();
-    for flag in &sandbox_flags {
-        rooted_compile.arg(flag);
-    }
-    let rooted_compiled = run(
-        rooted_compile
-            .arg(root.join("main.bn"))
-            .arg("-o")
-            .arg(&rooted_artifact)
-            .current_dir(root),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("compile rooted policy program");
-    assert!(
-        rooted_compiled.status.success(),
-        "bnc rooted: {}",
-        String::from_utf8_lossy(&rooted_compiled.stderr)
-    );
+    let rooted_artifact = compile_policy_binary(root, "program_rooted", &sandbox_flags);
 
-    let cases: [(&str, Option<&str>, bool, &str, &str, bool, &str); 4] = [
-        (
-            "allow",
-            Some("[host.filesystem]\nmode = 'allow'\n"),
-            false,
-            "read-ok initial\nappend-ok\nwrite-ok\nread-ok inside\nwrite-ok\n",
-            "initial+more",
-            true,
-            "updated",
-        ),
-        (
-            "read-only",
-            Some("[host.filesystem]\nmode = 'read-only'\n"),
-            false,
-            "read-ok initial\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-err 13 permission denied\n",
-            "initial",
-            false,
-            "inside",
-        ),
-        (
-            "deny",
-            Some("[host.filesystem]\nmode = 'deny'\n"),
-            false,
-            "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-err 13 permission denied\nwrite-err 13 permission denied\n",
-            "initial",
-            false,
-            "inside",
-        ),
-        (
-            "rooted",
-            None,
-            true,
-            "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-ok\n",
-            "initial",
-            false,
-            "updated",
-        ),
-    ];
-
-    for (
-        label,
-        config_toml,
-        use_rooted,
-        expected_stdout,
-        expected_data,
-        expect_created,
-        expected_inside,
-    ) in cases
-    {
-        let config_path = config_toml.map(|toml| {
-            let path = root.join(format!("bnconfig-{label}.toml"));
-            fs::write(&path, toml).expect("write policy config");
-            path
-        });
-        let bin = if use_rooted {
+    for case in &POLICY_CASES {
+        let bin = if case.use_rooted {
             &rooted_artifact
         } else {
             &artifact
         };
-        let extra = if use_rooted {
+        let extra = if case.use_rooted {
             sandbox_flags.as_slice()
         } else {
             &[]
         };
-        for backend in ["bni", "bnc"] {
-            fs::write(root.join("data.txt"), "initial").expect("reset data.txt");
-            fs::write(allowed_dir.join("inside.txt"), "inside").expect("reset inside.txt");
-            let created = root.join("created.txt");
-            if created.exists() {
-                fs::remove_file(&created).expect("clean created.txt");
-            }
-            let stdout = run_policy_case(&directory, bin, backend, config_path.as_deref(), extra);
-            assert_eq!(stdout, expected_stdout, "{label} / {backend}");
-            assert_eq!(
-                fs::read_to_string(root.join("data.txt")).expect("read data.txt"),
-                expected_data,
-                "{label} / {backend}: data.txt contents"
-            );
-            assert_eq!(
-                created.exists(),
-                expect_created,
-                "{label} / {backend}: created.txt existence"
-            );
-            if expect_created {
-                assert_eq!(
-                    fs::read_to_string(&created).expect("read created.txt"),
-                    "fresh",
-                    "{label} / {backend}: created.txt contents"
-                );
-            }
-            assert_eq!(
-                fs::read_to_string(allowed_dir.join("inside.txt")).expect("read inside.txt"),
-                expected_inside,
-                "{label} / {backend}: allowed/inside.txt contents"
-            );
-        }
+        assert_policy_case(&directory, &allowed_dir, bin, extra, case);
     }
 }
 
@@ -1473,18 +1477,46 @@ guard-err 1 14 host table too short for required slot\n\
 guard-err 2 15 unsupported host ABI version\n\
 guard-err 3 16 context too short\n";
 
-#[test]
-fn sdk_upgrade_preserves_static_callers_and_resolution() {
-    let header = header_path();
-    assert_generated_header(&header);
+const LEGACY_PREFIX_C: &str = "\
+#include <stddef.h>\n\
+#include <stdint.h>\n\
+typedef void (*LegacyDestructor)(void *);\n\
+typedef struct legacy_host_v1 {\n\
+    uint32_t abi_version;\n\
+    uint32_t size;\n\
+    int32_t (*allows)(void *, const char *);\n\
+    int32_t (*console_write)(void *, const uint8_t *, int64_t);\n\
+    int32_t (*console_flush)(void *);\n\
+    int32_t (*file_open_append)(void *, const char *, uint64_t *);\n\
+    int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);\n\
+    int32_t (*file_close)(void *, uint64_t);\n\
+    int64_t (*timestamp_ms)(void *);\n\
+    int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);\n\
+    uint64_t (*arc_register)(void *, const char *, void *, LegacyDestructor);\n\
+    void *(*arc_resolve)(void *, uint64_t, const char *);\n\
+    int32_t (*arc_retain)(void *, uint64_t);\n\
+    int32_t (*arc_release)(void *, uint64_t);\n\
+} legacy_host_v1;\n\
+typedef struct legacy_ctx {\n\
+    uint32_t abi_version;\n\
+    uint32_t size;\n\
+    const legacy_host_v1 *host;\n\
+    void *host_context;\n\
+    void *copy;\n\
+    void *report;\n\
+} legacy_ctx;\n\
+int32_t bn_legacy_prefix_write(const legacy_ctx *ctx) {\n\
+    const uint8_t line[] = {'a', 'b', 'i', '-', 'c', '\\n'};\n\
+    if (ctx == NULL || ctx->abi_version != 0u || ctx->host == NULL ||\n\
+        ctx->host->abi_version != 0u ||\n\
+        ctx->host->size < (uint32_t)sizeof(legacy_host_v1) ||\n\
+        ctx->host->console_write == NULL) {\n\
+        return 1;\n\
+    }\n\
+    return ctx->host->console_write(ctx->host_context, line, 6);\n\
+}\n";
 
-    // 1. Baseline ABI-0 C consumer runs unchanged on both hosts.
-    let baseline = program();
-    assert_eq!(stdout_of(&baseline, "bni"), LINE.as_bytes(), "baseline bni");
-    assert_eq!(stdout_of(&baseline, "bnc"), LINE.as_bytes(), "baseline bnc");
-
-    // 2. A legacy ABI-0 C consumer compiled against only the original prefix
-    //    (stopping at arc_release) links and runs on bnc against the upgraded host.
+fn assert_legacy_prefix_consumer_links_on_bnc(header: &Path) {
     let legacy_dir = program();
     let legacy_root = legacy_dir.path();
     let legacy_c = legacy_root.join("legacy_prefix.c");
@@ -1497,48 +1529,8 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
         "libbn_legacy_prefix.a"
     };
     let legacy_archive = archive_dir.join(legacy_archive_name);
-    fs::write(
-        &legacy_c,
-        "#include <stddef.h>\n\
-         #include <stdint.h>\n\
-         typedef void (*LegacyDestructor)(void *);\n\
-         typedef struct legacy_host_v1 {\n\
-             uint32_t abi_version;\n\
-             uint32_t size;\n\
-             int32_t (*allows)(void *, const char *);\n\
-             int32_t (*console_write)(void *, const uint8_t *, int64_t);\n\
-             int32_t (*console_flush)(void *);\n\
-             int32_t (*file_open_append)(void *, const char *, uint64_t *);\n\
-             int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);\n\
-             int32_t (*file_close)(void *, uint64_t);\n\
-             int64_t (*timestamp_ms)(void *);\n\
-             int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);\n\
-             uint64_t (*arc_register)(void *, const char *, void *, LegacyDestructor);\n\
-             void *(*arc_resolve)(void *, uint64_t, const char *);\n\
-             int32_t (*arc_retain)(void *, uint64_t);\n\
-             int32_t (*arc_release)(void *, uint64_t);\n\
-         } legacy_host_v1;\n\
-         typedef struct legacy_ctx {\n\
-             uint32_t abi_version;\n\
-             uint32_t size;\n\
-             const legacy_host_v1 *host;\n\
-             void *host_context;\n\
-             void *copy;\n\
-             void *report;\n\
-         } legacy_ctx;\n\
-         int32_t bn_legacy_prefix_write(const legacy_ctx *ctx) {\n\
-             const uint8_t line[] = {'a', 'b', 'i', '-', 'c', '\\n'};\n\
-             if (ctx == NULL || ctx->abi_version != 0u || ctx->host == NULL ||\n\
-                 ctx->host->abi_version != 0u ||\n\
-                 ctx->host->size < (uint32_t)sizeof(legacy_host_v1) ||\n\
-                 ctx->host->console_write == NULL) {\n\
-                 return 1;\n\
-             }\n\
-             return ctx->host->console_write(ctx->host_context, line, 6);\n\
-         }\n",
-    )
-    .expect("write legacy prefix C consumer");
-    compile_c_without_implicit_declarations(&header, &legacy_c, &legacy_o);
+    fs::write(&legacy_c, LEGACY_PREFIX_C).expect("write legacy prefix C consumer");
+    compile_c_without_implicit_declarations(header, &legacy_c, &legacy_o);
     let archived = Command::new("llvm-ar")
         .arg("crs")
         .arg(&legacy_archive)
@@ -1577,9 +1569,14 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
     let legacy_out =
         run(&mut Command::new(&legacy_bin), None, TOOL_TIMEOUT).expect("run legacy binary");
     assert!(legacy_out.status.success(), "legacy binary failed");
-    assert_eq!(legacy_out.stdout, LINE.as_bytes());
+    assert_eq!(
+        legacy_out.stdout,
+        LINE.as_bytes(),
+        "legacy prefix consumer must print the baseline line"
+    );
+}
 
-    // 3. Both hosts refuse a descriptor requesting an unsupported ABI (> 0).
+fn assert_unsupported_descriptor_abi_refused() {
     let bad_abi = program();
     let bad_binding = binding_text().replace("abi\t0", "abi\t1");
     fs::write(bad_abi.join("modules/bn/BNAbiC.binding"), bad_binding)
@@ -1611,27 +1608,9 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
             "{backend}: {stderr}"
         );
     }
+}
 
-    // 4. Both hosts refuse a host table too short for an appended slot, an
-    //    unsupported host ABI version, or a truncated bn_ctx before dereference.
-    let guard_dir = shapes_program();
-    fs::write(guard_dir.join("main.bn"), COMPAT_SLOT_GUARD_PROGRAM)
-        .expect("write slot guard program");
-    let guard_bni = stdout_of(&guard_dir, "bni");
-    let guard_bnc = stdout_of(&guard_dir, "bnc");
-    assert_eq!(
-        String::from_utf8_lossy(&guard_bni),
-        COMPAT_SLOT_GUARD_OUTPUT,
-        "slot guard bni"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&guard_bnc),
-        COMPAT_SLOT_GUARD_OUTPUT,
-        "slot guard bnc"
-    );
-
-    // 5. bnc still links an unused import without its archive and diagnoses a
-    //    missing used archive.
+fn assert_unused_and_missing_archive_resolution() {
     let unused_dir = TestDir::new("compat-unused-import").expect("unused dir");
     let unused_lib = unused_dir.join("modules/bn");
     fs::create_dir_all(&unused_lib).expect("create unused lib dir");
@@ -1669,8 +1648,14 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
         String::from_utf8_lossy(&unused_compile.stderr)
     );
     let unused_run = run(&mut Command::new(&unused_bin), None, TOOL_TIMEOUT).expect("run unused");
-    assert!(unused_run.status.success());
-    assert_eq!(unused_run.stdout, b"unused-ok\n");
+    assert!(
+        unused_run.status.success(),
+        "unused import binary must run cleanly"
+    );
+    assert_eq!(
+        unused_run.stdout, b"unused-ok\n",
+        "unused import binary must print expected line"
+    );
 
     let missing_dir = program();
     let missing_binding = binding_text()
@@ -1702,4 +1687,41 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
             && missing_stderr.contains("bn_missing_compat"),
         "{missing_stderr}"
     );
+}
+
+#[test]
+fn sdk_upgrade_preserves_static_callers_and_resolution() {
+    let header = header_path();
+    assert_generated_header(&header);
+
+    // 1. Baseline ABI-0 C consumer runs unchanged on both hosts.
+    let baseline = program();
+    assert_eq!(stdout_of(&baseline, "bni"), LINE.as_bytes(), "baseline bni");
+    assert_eq!(stdout_of(&baseline, "bnc"), LINE.as_bytes(), "baseline bnc");
+
+    // 2. Legacy ABI-0 prefix-only C consumer links and runs against upgraded host.
+    assert_legacy_prefix_consumer_links_on_bnc(&header);
+
+    // 3. Both hosts refuse a descriptor requesting an unsupported ABI (> 0).
+    assert_unsupported_descriptor_abi_refused();
+
+    // 4. Both hosts refuse a truncated host table, unsupported host ABI, or short bn_ctx.
+    let guard_dir = shapes_program();
+    fs::write(guard_dir.join("main.bn"), COMPAT_SLOT_GUARD_PROGRAM)
+        .expect("write slot guard program");
+    let interpreted_guard = stdout_of(&guard_dir, "bni");
+    let compiled_guard = stdout_of(&guard_dir, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted_guard),
+        COMPAT_SLOT_GUARD_OUTPUT,
+        "slot guard bni"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled_guard),
+        COMPAT_SLOT_GUARD_OUTPUT,
+        "slot guard bnc"
+    );
+
+    // 5. bnc still links an unused import without its archive and diagnoses missing used archive.
+    assert_unused_and_missing_archive_resolution();
 }
