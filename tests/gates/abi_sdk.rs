@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Native provider SDK boundary gate (`ABI-DEPS-1`):
+//! Native provider SDK boundary gate:
 //! 1. The normal dependency closure of `bn_abi` and of the core conformance
 //!    provider package (`bn_distribution`) embeds no core runtime (`bn_rt`),
 //!    native backend (`bn_llvm`), compiler driver or frontend crate.

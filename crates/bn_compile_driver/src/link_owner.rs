@@ -8,8 +8,10 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 const ARCHIVE_MAGIC: &[u8; 8] = b"!<arch>\n";
 const HEADER_LEN: usize = 60;
 const HEADER_TRAILER: &[u8; 2] = b"`\n";
@@ -85,7 +87,11 @@ fn require_symbol<'a>(
 /// Reads the archive symbol index of an ELF, Mach-O or COFF static archive and
 /// maps each exported symbol to its defining object member name.
 pub(crate) fn archive_defined_symbols(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let bytes = fs::read(path).map_err(|error| format!("{}:{error}", path.display()))?;
+    let file = fs::File::open(path).map_err(|error| format!("{}:{error}", path.display()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_ARCHIVE_BYTES)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("{}:{error}", path.display()))?;
     if bytes.get(..ARCHIVE_MAGIC.len()) != Some(ARCHIVE_MAGIC) {
         return Err(format!("{}:archive", path.display()));
     }
