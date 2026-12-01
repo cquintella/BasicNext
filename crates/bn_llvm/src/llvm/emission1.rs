@@ -733,40 +733,11 @@ pub(crate) fn lower_scalar_instruction(
                         text.assign(format!("v{}", destination.0), copy);
                     }
                     layout if layout == crate::layout::handle_result_ty() => {
-                        // An `Error` record is wrapped again so the copy owns it.
-                        let dest = destination.0;
-                        let union = T::struct_of([T::I1, T::Ptr, T::I64]);
+                        // Pure SSA value copy; explicit ownership belongs to `Retain`.
                         let source = O::reg(format!("v{}", source.0));
-                        let field = |index: usize| O::reg(format!("netc{index}{dest}"));
-                        for index in 0..3 {
-                            text.assign(
-                                format!("netc{index}{dest}"),
-                                I::extract(union.clone(), source.clone(), index),
-                            );
-                        }
                         text.assign(
-                            format!("netca{dest}"),
-                            I::insert(union.clone(), O::undef(), T::I1, field(0), 0),
-                        );
-                        let wrap = vec![(T::I1, field(0)), (T::Ptr, field(1)), (T::Ptr, O::null())];
-                        text.assign(
-                            format!("netcbwrap{dest}"),
-                            I::call(T::Ptr, "bn_rt_error_wrap", wrap),
-                        );
-                        let wrapped = O::reg(format!("netcbwrap{dest}"));
-                        text.assign(
-                            format!("netcb{dest}"),
-                            I::insert(
-                                union.clone(),
-                                O::reg(format!("netca{dest}")),
-                                T::Ptr,
-                                wrapped,
-                                1,
-                            ),
-                        );
-                        text.assign(
-                            format!("v{dest}"),
-                            I::insert(union, O::reg(format!("netcb{dest}")), T::I64, field(2), 2),
+                            format!("v{}", destination.0),
+                            I::select(O::bool(true), layout, source.clone(), source),
                         );
                     }
                     _ => unreachable!("validated copy type"),

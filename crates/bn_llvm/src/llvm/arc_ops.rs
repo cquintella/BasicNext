@@ -244,6 +244,8 @@ pub(crate) fn emit_ownership(
         emit_string_buffer(text, op, operand);
     } else if contains_string(module, ty) && !is_object_type(module, ty) {
         emit_alternative_string(text, op, ty, operand, state);
+    } else if contains_error(ty) {
+        emit_status_error_record(text, op, ty, operand, state);
     }
 }
 
@@ -319,7 +321,7 @@ fn emit_general_alternative_ownership(
                     (I32, LlvmOperand::int(column)),
                 ],
             ));
-        } else if **member == Type::String {
+        } else if **member == Type::String || is_error_type(member) {
             emit_string_buffer(text, op, &ptr_op);
         } else if matches!(member, Type::Vector { .. }) {
             let vec_ty = crate::layout::vector_ty();
@@ -376,9 +378,8 @@ fn is_fs_file(ty: &Type) -> bool {
     }
 }
 
-/// One strong reference on the file handle in field 2. An error alternative
-/// (field 0) holds no file. The call is `bn_rt_file_retain` / `bn_rt_file_release`,
-/// never `bn_rt_arc_retain`.
+/// One strong reference on the file handle in field 2, or on the error record
+/// in field 1 when field 0 is true.
 fn emit_file_count(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
@@ -402,13 +403,22 @@ fn emit_file_count(
         LlvmInst::extract(layout.clone(), operand.clone(), 0),
     );
     text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 1),
+    );
+    text.assign(
         format!("{tag}_handle"),
         LlvmInst::extract(layout, operand.clone(), 2),
     );
     text.emit(LlvmInst::CondBr {
         cond: LlvmOperand::reg(format!("{tag}_err")),
-        true_dest: format!("{tag}_done"),
+        true_dest: format!("{tag}_errrec"),
         false_dest: format!("{tag}_walk"),
+    });
+    state.control_flow.label(text, format!("{tag}_errrec"));
+    emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
+    text.emit(LlvmInst::Br {
+        dest: format!("{tag}_done"),
     });
     state.control_flow.label(text, format!("{tag}_walk"));
     text.emit(LlvmInst::call(
@@ -467,10 +477,19 @@ fn emit_host_handle_count(
             format!("{tag}_err"),
             LlvmInst::extract(layout.clone(), operand.clone(), 0),
         );
+        text.assign(
+            format!("{tag}_errptr"),
+            LlvmInst::extract(layout.clone(), operand.clone(), 1),
+        );
         text.emit(LlvmInst::CondBr {
             cond: LlvmOperand::reg(format!("{tag}_err")),
-            true_dest: format!("{tag}_done"),
+            true_dest: format!("{tag}_errrec"),
             false_dest: format!("{tag}_walk"),
+        });
+        state.control_flow.label(text, format!("{tag}_errrec"));
+        emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_errptr")));
+        text.emit(LlvmInst::Br {
+            dest: format!("{tag}_done"),
         });
         state.control_flow.label(text, format!("{tag}_walk"));
     }
@@ -507,8 +526,10 @@ fn emit_host_handle_count(
     }
 }
 
-/// `bn_rt_str_retain` / `bn_rt_str_release` on one STRING payload.
-fn emit_string_buffer(
+/// `bn_rt_str_retain` / `bn_rt_str_release` on one STRING or `TaggedErrorRecord`
+/// payload. Declares the runtime symbol on demand so modules without STRING
+/// operations can still refcount `Error` records.
+pub(crate) fn emit_string_buffer(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
     operand: &crate::ir::LlvmOperand,
@@ -517,11 +538,19 @@ fn emit_string_buffer(
         Ownership::Retain => "bn_rt_str_retain",
         Ownership::Release => "bn_rt_str_release",
     };
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: symbol.to_string(),
+        ret: I32,
+        params: vec![Ptr],
+        variadic: false,
+    });
     text.emit(LlvmInst::call(I32, symbol, vec![(Ptr, operand.clone())]));
 }
 
-/// A status or sentinel alternative that holds a STRING. An error record is
-/// not a STRING (handled separately when Error ownership is added).
+/// A status or sentinel alternative that holds a STRING. In `{ i1, ptr, i64 }`
+/// (`STRING OR Error`, `STRING OR NA OR Error`, `STRING OR EOF OR Error`),
+/// field 1 is always either a STRING payload (or immortal sentinel) or a
+/// refcounted `TaggedErrorRecord`, both managed by `bn_rt_str_retain/release`.
 fn emit_alternative_string(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
@@ -539,24 +568,64 @@ fn emit_alternative_string(
     if layout == crate::layout::handle_result_ty() {
         let tag = fresh(state, "strow");
         text.assign(
-            format!("{tag}_err"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 0),
-        );
-        text.assign(
             format!("{tag}_ptr"),
             LlvmInst::extract(layout, operand.clone(), 1),
         );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}_err")),
-            true_dest: format!("{tag}_done"),
-            false_dest: format!("{tag}_walk"),
-        });
-        state.control_flow.label(text, format!("{tag}_walk"));
         emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_done"));
+    }
+}
+
+/// Retains or releases the `TaggedErrorRecord` carried in field 1 of a bare
+/// `Error` or any non-reference `T OR Error` status aggregate (`{ i1, ptr, i64 }`,
+/// `{ i1, ptr }`, or `{ i1, ptr, i32 }`) whenever field 0 (the error bit) is set.
+fn emit_status_error_record(
+    text: &mut crate::ir::LlvmModule,
+    op: Ownership,
+    ty: &Type,
+    operand: &crate::ir::LlvmOperand,
+    state: &mut EmissionState,
+) {
+    let Some(layout) = llvm_type(ty) else {
+        return;
+    };
+    if !crate::layout::is_one_of(
+        &layout,
+        &[
+            crate::layout::handle_result_ty(),
+            crate::layout::status_pointer_ty(),
+            crate::layout::status_endpoint_ty(),
+        ],
+    ) {
+        return;
+    }
+    let tag = fresh(state, "errown");
+    text.assign(
+        format!("{tag}_err"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 0),
+    );
+    text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout, operand.clone(), 1),
+    );
+    text.emit(LlvmInst::CondBr {
+        cond: LlvmOperand::reg(format!("{tag}_err")),
+        true_dest: format!("{tag}_walk"),
+        false_dest: format!("{tag}_done"),
+    });
+    state.control_flow.label(text, format!("{tag}_walk"));
+    emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
+    text.emit(LlvmInst::Br {
+        dest: format!("{tag}_done"),
+    });
+    state.control_flow.label(text, format!("{tag}_done"));
+}
+
+/// Whether `ty` is `Error` or an alternative containing `Error`.
+fn contains_error(ty: &Type) -> bool {
+    match ty {
+        _ if is_error_type(ty) => true,
+        Type::Alternative(members) => members.iter().any(contains_error),
+        _ => false,
     }
 }
 
@@ -606,6 +675,7 @@ pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
         })
         || matches!(ty, Type::Vector { element, .. } if holds_references(module, element))
         || *ty == Type::String
+        || contains_error(ty)
         || is_fs_file(ty)
         || host_handle(ty).is_some()
         || matches!(ty, Type::Alternative(_) if contains_string(module, ty))

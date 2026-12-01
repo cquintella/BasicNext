@@ -241,6 +241,11 @@ pub(crate) fn lower_terminator(
                     (LlvmType::Ptr, LlvmOperand::reg(format!("starterrptr{tag}"))),
                 ];
                 text.emit(LlvmInst::call(LlvmType::Void, "bn_rt_error_print", args));
+                arc_ops::emit_string_buffer(
+                    text,
+                    arc_ops::Ownership::Release,
+                    &LlvmOperand::reg(format!("starterrptr{tag}")),
+                );
                 cleanup_owned_memory(text, module, analysis, symbols, state);
                 text.emit(LlvmInst::Ret {
                     val: Some((LlvmType::I32, LlvmOperand::int(1))),

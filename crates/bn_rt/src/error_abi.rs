@@ -18,9 +18,9 @@
 use std::ffi::{CStr, c_char};
 use std::sync::atomic::AtomicU64;
 
-use crate::string::c_string;
 use crate::string::{
-    ERROR_RECORD_TAG, ErrorRecord, HEADER_SIZE, StringHeader, TaggedErrorRecord, record_header,
+    ERROR_RECORD_TAG, ErrorRecord, HEADER_SIZE, StringHeader, TaggedErrorRecord, bn_rt_str_retain,
+    c_string, empty_string, live_record_header, register_error_record,
 };
 
 /// The `Error` a failed ABI call reports: code, operation, message, cause.
@@ -103,6 +103,14 @@ fn text<'a>(ptr: *const c_char) -> &'a str {
         .unwrap_or("")
 }
 
+fn owned_field_text(value: &str) -> *mut c_char {
+    if value.is_empty() {
+        empty_string().cast_mut()
+    } else {
+        c_string(value)
+    }
+}
+
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_char {
     // SAFETY: allocates one `TaggedErrorRecord` block from C heap.
@@ -118,15 +126,17 @@ fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_
         },
         record: ErrorRecord {
             code,
-            message: c_string(message),
-            operation: c_string(operation),
-            cause: c_string(cause),
+            message: owned_field_text(message),
+            operation: owned_field_text(operation),
+            cause: owned_field_text(cause),
         },
     };
     // SAFETY: `base` is non-null and aligned to 8 from `malloc`.
     unsafe { base.write(tagged) };
     // SAFETY: `HEADER_SIZE` is the offset of `record` inside `TaggedErrorRecord`.
-    unsafe { base.cast::<u8>().add(HEADER_SIZE).cast::<c_char>() }
+    let payload = unsafe { base.cast::<u8>().add(HEADER_SIZE).cast::<c_char>() };
+    register_error_record(payload);
+    payload
 }
 
 /// The `Error` pointer for a HOST call: null when `failed` is 0, else a
@@ -153,8 +163,8 @@ pub extern "C" fn bn_rt_error_take(failed: i32, operation: *const c_char) -> *mu
 }
 
 /// The pointer field of an alternative: `value` unchanged when `failed` is
-/// false or `value` is already a record (an `Error` passed on), else a
-/// record of the message `value` and `operation`.
+/// false; when `failed` is true, retains `value` if it is already an error
+/// record, else allocates a fresh record of the message `value` and `operation`.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_wrap(
@@ -162,7 +172,11 @@ pub extern "C" fn bn_rt_error_wrap(
     value: *mut c_char,
     operation: *const c_char,
 ) -> *mut c_char {
-    if !failed || is_record(value) {
+    if !failed {
+        return value;
+    }
+    if is_record(value) {
+        bn_rt_str_retain(value);
         return value;
     }
     let msg = text(value);
@@ -179,14 +193,14 @@ pub extern "C" fn bn_rt_error_code(error: *const c_char) -> i64 {
     if !is_record(error) {
         return 1;
     }
-    // SAFETY: a live, never-freed `ErrorRecord` from `new_record`.
+    // SAFETY: `is_record` confirmed a live `TaggedErrorRecord` from `new_record`.
     #[allow(clippy::cast_ptr_alignment)]
     let record = unsafe { &*error.cast::<ErrorRecord>() };
     record.code
 }
 
 pub(crate) fn is_record(pointer: *const c_char) -> bool {
-    record_header(pointer).is_some()
+    live_record_header(pointer).is_some()
 }
 
 /// Field `field` of an `Error`'s pointer: 0 `Message`, 1 `Operation`,

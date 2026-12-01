@@ -76,13 +76,15 @@ fn records_carry_three_fields_and_plain_messages_still_read() {
     let wrapped = bn_rt_error_wrap(true, plain, std::ptr::null());
     assert_eq!(text(bn_rt_error_field(wrapped, 0)), "column not found");
     assert_eq!(text(bn_rt_error_field(wrapped, 2)), "");
-    // Passing an `Error` on keeps its record.
-    assert_eq!(bn_rt_error_wrap(true, wrapped, std::ptr::null()), wrapped);
+    // Passing an `Error` on keeps its record and retains an owned reference.
+    let rewrapped = bn_rt_error_wrap(true, wrapped, std::ptr::null());
+    assert_eq!(rewrapped, wrapped);
     // A pointer from a producer that does not wrap reads as a message.
     assert_eq!(text(bn_rt_error_field(plain, 0)), "column not found");
     assert_eq!(text(bn_rt_error_field(plain, 1)), "");
     assert_eq!(text(bn_rt_error_field(std::ptr::null(), 0)), "");
     assert_eq!(crate::string::bn_rt_str_release(record), 0);
+    assert_eq!(crate::string::bn_rt_str_release(rewrapped), 0);
     assert_eq!(crate::string::bn_rt_str_release(wrapped), 0);
     assert_eq!(crate::string::bn_rt_str_release(plain), 0);
 }
@@ -116,4 +118,65 @@ fn error_records_participate_in_refcounted_retain_and_release_without_leaking() 
         assert_eq!(crate::string::bn_rt_str_release(record), 0);
     }
     assert_eq!(crate::string::live_string_count(), before);
+}
+
+#[test]
+fn error_record_arc_wrap_retains_existing_record() {
+    const CHILD: &str = "BN_ERROR_RECORD_WRAP_RETAIN_CHILD";
+    const NAME: &str = "error_abi::tests::error_record_arc_wrap_retains_existing_record";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+            .args(["--exact", NAME])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn error_abi wrap child");
+        assert!(
+            result.status.success(),
+            "status={:?}\nstderr={}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let before = crate::string::live_string_count();
+    set_error_report(9, "HOST.FileSystem.Open", "wrapped message", "missing");
+    let original = bn_rt_error_take(1, std::ptr::null());
+    assert!(!original.is_null());
+    let wrapped = bn_rt_error_wrap(true, original, std::ptr::null());
+    assert_eq!(wrapped, original);
+    // Releasing the original must leave the wrapped copy alive and readable.
+    assert_eq!(crate::string::bn_rt_str_release(original), 0);
+    assert_eq!(bn_rt_error_code(wrapped), 9);
+    assert_eq!(text(bn_rt_error_field(wrapped, 0)), "wrapped message");
+    assert_eq!(crate::string::bn_rt_str_release(wrapped), 0);
+    assert_eq!(crate::string::live_string_count(), before);
+}
+
+#[test]
+fn error_record_arc_double_release_traps() {
+    const CHILD: &str = "BN_ERROR_RECORD_DOUBLE_RELEASE_CHILD";
+    const NAME: &str = "error_abi::tests::error_record_arc_double_release_traps";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+            .args(["--exact", NAME])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn error_abi double-release child");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success(),
+            "double release of an error record must trap instead of succeeding silently; stderr={stderr}"
+        );
+        let expected = bn_catalog::text("string", "release-of-zero");
+        assert!(
+            stderr.contains(expected),
+            "expected '{expected}' in stderr, got: {stderr}"
+        );
+        return;
+    }
+    set_error_report(3, "Op", "boom", "cause");
+    let record = bn_rt_error_take(1, std::ptr::null());
+    assert!(!record.is_null());
+    assert_eq!(crate::string::bn_rt_str_release(record), 0);
+    let _ = crate::string::bn_rt_str_release(record);
 }

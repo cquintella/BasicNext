@@ -59,7 +59,7 @@ pub(super) fn emit_if_counted(
     walk_value: OwnershipWalk,
 ) -> bool {
     if let Some(HandleCounting::Arc) = handle_counting(module, ty) {
-        emit_arc_handle(text, ty, op, operand, state);
+        emit_arc_handle(text, module, ty, op, operand, state, walk_value);
         return true;
     }
     if let Some(record) = status_struct_member(module, ty) {
@@ -181,52 +181,14 @@ fn status_struct_member(module: &Module, ty: &Type) -> Option<Type> {
         .cloned()
 }
 
-fn extract_handle_i64(
-    text: &mut crate::ir::LlvmModule,
-    ty: &Type,
-    operand: &LlvmOperand,
-    tag: &str,
-) -> LlvmOperand {
-    if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
-        let union = crate::layout::handle_result_ty();
-        text.assign(
-            format!("{tag}err"),
-            LlvmInst::extract(union.clone(), operand.clone(), 0),
-        );
-        text.assign(
-            format!("{tag}raw"),
-            LlvmInst::extract(union, operand.clone(), 2),
-        );
-        text.assign(
-            format!("{tag}handle"),
-            LlvmInst::select(
-                LlvmOperand::reg(format!("{tag}err")),
-                LlvmType::I64,
-                LlvmOperand::int(0),
-                LlvmOperand::reg(format!("{tag}raw")),
-            ),
-        );
-        LlvmOperand::reg(format!("{tag}handle"))
-    } else {
-        text.assign(
-            format!("{tag}handle"),
-            LlvmInst::cast(
-                CastOp::PtrToInt,
-                LlvmType::Ptr,
-                operand.clone(),
-                LlvmType::I64,
-            ),
-        );
-        LlvmOperand::reg(format!("{tag}handle"))
-    }
-}
-
 fn emit_arc_handle(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     ty: &Type,
     op: Ownership,
     operand: &LlvmOperand,
     state: &mut crate::EmissionState,
+    walk_value: OwnershipWalk,
 ) {
     let runtime = match op {
         Ownership::Retain => crate::runtime_abi::ARC_RETAIN,
@@ -239,9 +201,55 @@ fn emit_arc_handle(
         variadic: false,
     });
     let tag = fresh(state, "libarc");
-    let handle = extract_handle_i64(text, ty, operand, &tag);
     let live_label = format!("{tag}live");
     let done_label = format!("{tag}done");
+    let handle = if crate::layout::llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
+        let union = crate::layout::handle_result_ty();
+        let err_label = format!("{tag}errrec");
+        let ok_label = format!("{tag}ok");
+        text.assign(
+            format!("{tag}err"),
+            LlvmInst::extract(union.clone(), operand.clone(), 0),
+        );
+        text.assign(
+            format!("{tag}errptr"),
+            LlvmInst::extract(union.clone(), operand.clone(), 1),
+        );
+        text.assign(
+            format!("{tag}handle"),
+            LlvmInst::extract(union, operand.clone(), 2),
+        );
+        text.emit(LlvmInst::CondBr {
+            cond: LlvmOperand::reg(format!("{tag}err")),
+            true_dest: err_label.clone(),
+            false_dest: ok_label.clone(),
+        });
+        state.control_flow.label(text, err_label);
+        walk_value(
+            text,
+            module,
+            op,
+            &Type::String,
+            &LlvmOperand::reg(format!("{tag}errptr")),
+            state,
+        );
+        text.emit(LlvmInst::Br {
+            dest: done_label.clone(),
+        });
+        state.control_flow.label(text, ok_label);
+        LlvmOperand::reg(format!("{tag}handle"))
+    } else {
+        text.assign(
+            format!("{tag}handle"),
+            LlvmInst::cast(
+                CastOp::PtrToInt,
+                LlvmType::Ptr,
+                operand.clone(),
+                LlvmType::I64,
+            ),
+        );
+        LlvmOperand::reg(format!("{tag}handle"))
+    };
     text.assign(
         format!("{tag}zero"),
         LlvmInst::icmp(
@@ -302,6 +310,7 @@ fn emit_struct_alternative(
     let header_offset =
         -i64::try_from(STRUCT_BOX_HEADER_BYTES).expect("struct box header fits i64");
 
+    let err_rec = format!("{tag}errrec");
     text.assign(
         format!("{tag}err"),
         LlvmInst::extract(union.clone(), operand.clone(), 0),
@@ -312,9 +321,19 @@ fn emit_struct_alternative(
     );
     text.emit(LlvmInst::CondBr {
         cond: LlvmOperand::reg(format!("{tag}err")),
-        true_dest: done.clone(),
+        true_dest: err_rec.clone(),
         false_dest: check_ptr.clone(),
     });
+    state.control_flow.label(text, err_rec);
+    walk_value(
+        text,
+        module,
+        op,
+        &Type::String,
+        &LlvmOperand::reg(format!("{tag}rec")),
+        state,
+    );
+    text.emit(LlvmInst::Br { dest: done.clone() });
     state.control_flow.label(text, check_ptr);
     text.assign(
         format!("{tag}null"),
