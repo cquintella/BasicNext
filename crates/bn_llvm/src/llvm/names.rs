@@ -61,6 +61,27 @@ pub(crate) fn string_global(function_name: &str, value: u32) -> String {
     }
 }
 
+/// Replaces any non-identifier character with `_` for emitted LLVM symbols.
+pub(crate) fn sanitize_symbol(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn struct_copy_witness_name(owner: &str) -> String {
+    format!("__bn_copy_{}", sanitize_symbol(owner))
+}
+
+pub(crate) fn struct_destroy_witness_name(owner: &str) -> String {
+    format!("__bn_destroy_{}", sanitize_symbol(owner))
+}
+
 pub(crate) fn take_continuation(
     block_id: bn_ir::BlockId,
     state: &mut crate::EmissionState,

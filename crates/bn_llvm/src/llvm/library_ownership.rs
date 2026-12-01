@@ -111,7 +111,7 @@ pub(crate) fn emit_boxed_struct_copy(
             )],
         },
     );
-    let copy_witness = crate::arc_runtime::struct_copy_witness_name(owner);
+    let copy_witness = crate::names::struct_copy_witness_name(owner);
     text.emit(LlvmInst::call(
         LlvmType::Void,
         &copy_witness,

@@ -379,13 +379,7 @@ fn weak_read() -> LlvmFunction {
     function
 }
 
-pub(crate) fn struct_copy_witness_name(owner: &str) -> String {
-    format!("__bn_copy_{}", sanitize_symbol(owner))
-}
-
-pub(crate) fn struct_destroy_witness_name(owner: &str) -> String {
-    format!("__bn_destroy_{}", sanitize_symbol(owner))
-}
+pub(crate) use crate::names::{struct_copy_witness_name, struct_destroy_witness_name};
 
 fn element_storage_bytes(module: &Module, ty: &bn_types::Type) -> u64 {
     if let Some(owner) = super::layout::struct_owner(module, ty) {

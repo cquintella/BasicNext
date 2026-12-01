@@ -640,8 +640,8 @@ mod names;
 #[path = "llvm/weak_ref.rs"]
 mod weak_ref;
 use names::{
-    fresh, live_flag, live_flag_name, llvm_function_symbol, string_global, take_continuation,
-    value_reg,
+    fresh, live_flag, live_flag_name, llvm_function_symbol, sanitize_symbol, string_global,
+    take_continuation, value_reg,
 };
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
@@ -717,8 +717,8 @@ use arc::{REGION_HEADER_BYTES, held_object, is_class_type, is_region_type, objec
 use helpers::{
     class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
     float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
-    parse_float_constant, parse_integer, sanitize_symbol, static_global_name,
-    unsupported_call_detail, unsupported_instruction, unsupported_instruction_detail,
+    parse_float_constant, parse_integer, static_global_name, unsupported_call_detail,
+    unsupported_instruction, unsupported_instruction_detail,
 };
 use layout::{
     OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, extend_to_i32,

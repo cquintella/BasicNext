@@ -445,18 +445,6 @@ pub(crate) fn coerce_return_operand(
 }
 
 #[allow(clippy::cast_possible_truncation)]
-pub(crate) fn sanitize_symbol(name: &str) -> String {
-    name.chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 pub(crate) fn static_global_name(class: &str, field: &str) -> String {
     format!(
         "@bn_st_{}_{}",
