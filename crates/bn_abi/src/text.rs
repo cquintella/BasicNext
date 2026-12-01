@@ -140,6 +140,27 @@ pub unsafe fn transfer_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u
     Some(unsafe { bounded_bytes(bytes, count) })
 }
 
+/// Validates `length` against [`HOST_TRANSFER_MAX_BYTES`] and `bytes` for null,
+/// returning the bounded mutable transfer slice.
+///
+/// # Safety
+///
+/// When `length > 0` and `bytes` is non-null, `bytes` must be valid for writes
+/// of `length` bytes for lifetime `'a`.
+#[must_use]
+#[allow(unsafe_code, reason = "writes a bounded mutable transfer slice")]
+pub unsafe fn transfer_slice_mut<'a>(bytes: *mut u8, length: i64) -> Option<&'a mut [u8]> {
+    let count = usize::try_from(length).ok()?;
+    if count > HOST_TRANSFER_MAX_BYTES || (bytes.is_null() && count > 0) {
+        return None;
+    }
+    if count == 0 {
+        return Some(&mut []);
+    }
+    // SAFETY: `bytes` is non-null when `count > 0` and caller guarantees `count` writable bytes.
+    Some(unsafe { std::slice::from_raw_parts_mut(bytes, count) })
+}
+
 /// Validates `length` against [`HOST_STRING_MAX_BYTES`] and `bytes` for null,
 /// returning the bounded UTF-8 candidate byte slice for [`crate::BnStringNew`].
 ///

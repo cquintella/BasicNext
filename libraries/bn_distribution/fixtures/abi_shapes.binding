@@ -58,3 +58,6 @@ native	Shapes.StringByteAt	bn_abi_shapes_string_byte_at	static	string,i64	i64
 native	Shapes.StringRoundTrip	bn_abi_shapes_string_round_trip	static	string	string
 native	Shapes.StringRoundTripOrError	bn_abi_shapes_string_round_trip_or_error	static	string,bool	string|error
 native	Shapes.StringRoundTripOrNaOrError	bn_abi_shapes_string_round_trip_or_na_or_error	static	string,i64	string|na|error
+native	Shapes.HostFileRead	bn_abi_shapes_host_file_read	static	string	string|error
+native	Shapes.HostFileWrite	bn_abi_shapes_host_file_write	static	string,string	void|error
+native	Shapes.HostFileAppend	bn_abi_shapes_host_file_append	static	string,string	void|error

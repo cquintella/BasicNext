@@ -28,7 +28,7 @@ pub use report::{
 };
 pub use text::{
     HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_non_empty_text,
-    bounded_text, string_slice, transfer_slice,
+    bounded_text, string_slice, transfer_slice, transfer_slice_mut,
 };
 
 use std::ffi::c_void;
@@ -83,6 +83,11 @@ pub fn io_error_from_host_status(status: i32, fallback: io::ErrorKind) -> io::Er
     };
     io::Error::from(kind)
 }
+
+/// Open mode constants for [`BnFileOpen`].
+pub const BN_FILE_OPEN_READ: i32 = 0;
+pub const BN_FILE_OPEN_WRITE: i32 = 1;
+pub const BN_FILE_OPEN_APPEND: i32 = 2;
 
 /// The ABI version this crate serves. Version 0 may still change.
 pub const ABI_VERSION: u32 = 0;
@@ -209,6 +214,31 @@ pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_ch
 /// [`BN_OK`]. The pointer must not be used after its last reference drops.
 pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
 
+/// Opens `path` in `mode` ([`BN_FILE_OPEN_READ`], [`BN_FILE_OPEN_WRITE`], or
+/// [`BN_FILE_OPEN_APPEND`]) under the live host filesystem policy and writes
+/// the host-owned handle into `*out_file`.
+///
+/// Consumer: native providers performing policy-governed file I/O.
+/// Ownership/lifetime: the host owns the underlying OS descriptor and hands out
+/// a non-zero handle; the provider closes it via `file_close`.
+/// Failure: sets `*out_file = 0` before validation/policy checks (no open
+/// handle on refusal). Returns [`HOST_ERR_INVALID_INPUT`] on null/empty/invalid
+/// path, null `out_file`, or unknown mode; [`HOST_ERR_PERMISSION_DENIED`] when
+/// denied or read-only refuses write/append; or the mapped `HOST_ERR_*` code.
+pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+
+/// Reads up to `length` bytes (bounded by [`HOST_TRANSFER_MAX_BYTES`]) from an
+/// open host file handle into `buffer`, writing the byte count read (`0` on
+/// EOF) into `*out_read`.
+///
+/// Consumer: native providers reading from a handle opened with [`BnFileOpen`].
+/// Ownership/lifetime: borrows `buffer` for the call and does not transfer
+/// handle ownership.
+/// Failure: sets `*out_read = 0` first; returns [`HOST_ERR_INVALID_INPUT`] on
+/// null `out_read` or invalid `(buffer, length)`, [`HOST_ERR_BROKEN_PIPE`] for
+/// an unknown/closed handle, or the mapped `HOST_ERR_*` code on I/O failure.
+pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -231,6 +261,8 @@ pub struct bn_host_v1 {
     pub string_bytes: BnStringBytes,
     pub string_new: BnStringNew,
     pub string_release: BnStringRelease,
+    pub file_open: BnFileOpen,
+    pub file_read: BnFileRead,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -289,6 +321,8 @@ impl bn_host_v1 {
         string_bytes: BnStringBytes,
         string_new: BnStringNew,
         string_release: BnStringRelease,
+        file_open: BnFileOpen,
+        file_read: BnFileRead,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -308,6 +342,8 @@ impl bn_host_v1 {
             string_bytes,
             string_new,
             string_release,
+            file_open,
+            file_read,
         }
     }
 }

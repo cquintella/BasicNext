@@ -223,3 +223,64 @@ fn library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_de
         assert_eq!(destroyed.load(Ordering::Acquire), 1);
     });
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_open and file_read slots under policy"
+)]
+#[test]
+fn library_call_file_open_and_read_obey_policy_without_leaking_handles() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-fs-policy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let target = dir.join("sample.txt");
+    std::fs::write(&target, "hello").expect("seed file");
+    let path_cstr = std::ffi::CString::new(target.to_string_lossy().as_bytes()).expect("cstr path");
+
+    // Read-only policy allows read and refuses write/append with handle cleared to 0.
+    let mut ro_policy = bn_rt::Policy::unrestricted();
+    ro_policy.fs_mut().set_read_only();
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, ro_policy, 0, true, true);
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let mut handle = 0_u64;
+        assert_eq!(
+            (table.file_open)(
+                ctx.host_context,
+                path_cstr.as_ptr(),
+                bn_abi::BN_FILE_OPEN_READ,
+                &raw mut handle
+            ),
+            bn_abi::BN_OK
+        );
+        assert_ne!(handle, 0);
+        let mut buf = [0_u8; 16];
+        let mut read_count = -1_i64;
+        assert_eq!(
+            (table.file_read)(
+                ctx.host_context,
+                handle,
+                buf.as_mut_ptr(),
+                16,
+                &raw mut read_count
+            ),
+            bn_abi::BN_OK
+        );
+        assert_eq!(read_count, 5);
+        assert_eq!(&buf[..5], b"hello");
+        assert_eq!((table.file_close)(ctx.host_context, handle), bn_abi::BN_OK);
+
+        for mode in [bn_abi::BN_FILE_OPEN_WRITE, bn_abi::BN_FILE_OPEN_APPEND] {
+            handle = 777;
+            assert_eq!(
+                (table.file_open)(ctx.host_context, path_cstr.as_ptr(), mode, &raw mut handle),
+                bn_abi::HOST_ERR_PERMISSION_DENIED
+            );
+            assert_eq!(handle, 0);
+        }
+    });
+    assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
+    let _ = std::fs::remove_dir_all(&dir);
+}

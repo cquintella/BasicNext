@@ -665,7 +665,10 @@
     "bn_rt::lib/bn_rt::host_abi::tests::host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs",
     "bn::test/programs::abi_c_library::sdk_arc_destroys_a_native_payload_once",
     "bn_rt::lib/bn_rt::host_abi::tests::host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle",
-    "bn_interp::lib/bn_interp::library_call::tests::library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle"
+    "bn_interp::lib/bn_interp::library_call::tests::library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handle",
+    "bn::test/programs::abi_c_library::sdk_file_operations_obey_the_host_policy",
+    "bn_rt::lib/bn_rt::host_abi::tests::host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal",
+    "bn_interp::lib/bn_interp::library_call::tests::library_call_file_open_and_read_obey_policy_without_leaking_handles"
   ],
   "matrices": [
     {

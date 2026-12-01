@@ -651,3 +651,142 @@ int32_t bn_abi_shapes_string_round_trip_or_na_or_error(const bn_ctx *ctx, const 
     }
     return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
 }
+
+/* Host-table policy-governed file operations (DEC-76). */
+#define HOST_FS_DENIED_CODE 13
+#define HOST_FS_HANDLE_LEAK_CODE 99
+
+static int32_t report_host_fs_error(const bn_ctx *ctx, const char *operation, int32_t status,
+                                    uint64_t handle) {
+    if (handle != 0) {
+        (void)bn_report_set(ctx, HOST_FS_HANDLE_LEAK_CODE, operation,
+                            "host left non-zero handle on refusal", "");
+        return HOST_FS_HANDLE_LEAK_CODE;
+    }
+    if (ctx->host->file_close(ctx->host_context, 0) == 0) {
+        (void)bn_report_set(ctx, HOST_FS_HANDLE_LEAK_CODE, operation,
+                            "zero handle unexpectedly closed", "");
+        return HOST_FS_HANDLE_LEAK_CODE;
+    }
+    if (status == BN_HOST_ERR_PERMISSION_DENIED) {
+        (void)bn_report_set(ctx, HOST_FS_DENIED_CODE, operation, "permission denied", "");
+        return HOST_FS_DENIED_CODE;
+    }
+    if (status == BN_HOST_ERR_NOT_FOUND) {
+        (void)bn_report_set(ctx, 2, operation, "not found", "");
+        return 2;
+    }
+    return fail(ctx, operation);
+}
+
+static int32_t copy_bn_path(const bn_ctx *ctx, const char *text, char *buf, size_t cap) {
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (!BN_HOST_HAS_SLOT(ctx, string_bytes)) {
+        return 0;
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {
+        return 0;
+    }
+    if (len == 0 || len >= cap || bytes == NULL) {
+        return 0;
+    }
+    for (uint64_t i = 0; i < len; i++) {
+        if (bytes[i] == 0) {
+            return 0;
+        }
+    }
+    memcpy(buf, bytes, (size_t)len);
+    buf[len] = '\0';
+    return 1;
+}
+
+int32_t bn_abi_shapes_host_file_read(const bn_ctx *ctx, const char *path_str, char **out) {
+    char path_buf[1024];
+    uint8_t content[4096];
+    if (out != NULL) {
+        *out = NULL;
+    }
+    if (out == NULL || !BN_HOST_HAS_SLOT(ctx, file_open) || !BN_HOST_HAS_SLOT(ctx, file_read) ||
+        !BN_HOST_HAS_SLOT(ctx, file_close) || !BN_HOST_HAS_SLOT(ctx, string_new)) {
+        return fail(ctx, "BNAbiShapes.Shapes.HostFileRead");
+    }
+    if (!copy_bn_path(ctx, path_str, path_buf, sizeof(path_buf))) {
+        return fail(ctx, "BNAbiShapes.Shapes.HostFileRead");
+    }
+    uint64_t handle = 777;
+    int32_t status = ctx->host->file_open(ctx->host_context, path_buf, BN_FILE_OPEN_READ, &handle);
+    if (status != 0) {
+        return report_host_fs_error(ctx, "BNAbiShapes.Shapes.HostFileRead", status, handle);
+    }
+    size_t total = 0;
+    for (;;) {
+        int64_t read_now = 0;
+        size_t avail = sizeof(content) - total;
+        if (avail == 0) {
+            (void)ctx->host->file_close(ctx->host_context, handle);
+            return fail(ctx, "BNAbiShapes.Shapes.HostFileRead");
+        }
+        int32_t rstatus = ctx->host->file_read(ctx->host_context, handle, content + total,
+                                               (int64_t)avail, &read_now);
+        if (rstatus != 0) {
+            (void)ctx->host->file_close(ctx->host_context, handle);
+            return report_host_fs_error(ctx, "BNAbiShapes.Shapes.HostFileRead", rstatus, 0);
+        }
+        if (read_now <= 0) {
+            break;
+        }
+        total += (size_t)read_now;
+    }
+    (void)ctx->host->file_close(ctx->host_context, handle);
+    char *result = NULL;
+    if (ctx->host->string_new(ctx->host_context, total > 0 ? content : NULL, (int64_t)total,
+                              &result) != 0 ||
+        result == NULL) {
+        return fail(ctx, "BNAbiShapes.Shapes.HostFileRead");
+    }
+    *out = result;
+    return 0;
+}
+
+static int32_t host_file_write_with_mode(const bn_ctx *ctx, const char *path_str,
+                                         const char *text_str, int32_t mode,
+                                         const char *operation) {
+    char path_buf[1024];
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (!BN_HOST_HAS_SLOT(ctx, file_open) || !BN_HOST_HAS_SLOT(ctx, file_write) ||
+        !BN_HOST_HAS_SLOT(ctx, file_close) || !BN_HOST_HAS_SLOT(ctx, string_bytes)) {
+        return fail(ctx, operation);
+    }
+    if (!copy_bn_path(ctx, path_str, path_buf, sizeof(path_buf))) {
+        return fail(ctx, operation);
+    }
+    if (ctx->host->string_bytes(ctx->host_context, text_str, &bytes, &len) != 0) {
+        return fail(ctx, operation);
+    }
+    uint64_t handle = 777;
+    int32_t status = ctx->host->file_open(ctx->host_context, path_buf, mode, &handle);
+    if (status != 0) {
+        return report_host_fs_error(ctx, operation, status, handle);
+    }
+    int32_t wstatus =
+        ctx->host->file_write(ctx->host_context, handle, len > 0 ? bytes : NULL, (int64_t)len);
+    (void)ctx->host->file_close(ctx->host_context, handle);
+    if (wstatus != 0) {
+        return report_host_fs_error(ctx, operation, wstatus, 0);
+    }
+    return 0;
+}
+
+int32_t bn_abi_shapes_host_file_write(const bn_ctx *ctx, const char *path_str,
+                                      const char *text_str) {
+    return host_file_write_with_mode(ctx, path_str, text_str, BN_FILE_OPEN_WRITE,
+                                     "BNAbiShapes.Shapes.HostFileWrite");
+}
+
+int32_t bn_abi_shapes_host_file_append(const bn_ctx *ctx, const char *path_str,
+                                       const char *text_str) {
+    return host_file_write_with_mode(ctx, path_str, text_str, BN_FILE_OPEN_APPEND,
+                                     "BNAbiShapes.Shapes.HostFileAppend");
+}

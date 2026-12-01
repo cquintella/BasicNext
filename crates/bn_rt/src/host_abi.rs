@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::fs::File;
-use std::io::Write;
+use std::io::{self, Read as _, Write};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -79,23 +79,56 @@ extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
     }
 }
 
-#[allow(unsafe_code, reason = "runtime file open path")]
-extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
+/// Converts an ABI open mode constant into a [`crate::secure_fs::OpenMode`].
+#[must_use]
+pub const fn open_mode_from_abi(mode: i32) -> Option<crate::secure_fs::OpenMode> {
+    match mode {
+        bn_abi::BN_FILE_OPEN_READ => Some(crate::secure_fs::OpenMode::Read),
+        bn_abi::BN_FILE_OPEN_WRITE => Some(crate::secure_fs::OpenMode::Write),
+        bn_abi::BN_FILE_OPEN_APPEND => Some(crate::secure_fs::OpenMode::Append),
+        _ => None,
+    }
+}
+
+/// Reads up to `buffer.len()` bytes from `opened`, returning the count as `i64`.
+///
+/// # Errors
+///
+/// Propagates any underlying `io::Error` from `Read::read`.
+pub fn read_host_file_into(opened: &mut File, buffer: &mut [u8]) -> io::Result<i64> {
+    if buffer.is_empty() {
+        return Ok(0);
+    }
+    let count = opened.read(buffer)?;
+    i64::try_from(count).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+#[allow(unsafe_code, reason = "runtime file open path and handle out slot")]
+extern "C" fn program_file_open_mode(
+    _host: *mut c_void,
+    path: *const c_char,
+    mode: i32,
+    file: *mut u64,
+) -> i32 {
     if file.is_null() {
         return bn_abi::HOST_ERR_INVALID_INPUT;
     }
+    // SAFETY: `file` was checked non-null and is owned by the caller.
+    unsafe { file.write(0) };
+    let Some(open_mode) = open_mode_from_abi(mode) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
     // SAFETY: `path` is a NUL-terminated C string from the library call.
-    let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
+    let Some(text) = (unsafe { bn_abi::bounded_non_empty_text(path) }) else {
         return bn_abi::HOST_ERR_INVALID_INPUT;
     };
     if !allows(POLICY_FILESYSTEM) {
         return bn_abi::HOST_ERR_PERMISSION_DENIED;
     }
-    let opened =
-        match crate::policy::open_path(Path::new(&text), crate::secure_fs::OpenMode::Append) {
-            Ok(opened) => opened,
-            Err(error) => return bn_abi::host_status_from_io_error(&error),
-        };
+    let opened = match crate::policy::open_path(Path::new(&text), open_mode) {
+        Ok(opened) => opened,
+        Err(error) => return bn_abi::host_status_from_io_error(&error),
+    };
     let mut files = open_files();
     let handle = files.next;
     files.next = files.next.saturating_add(1);
@@ -103,6 +136,41 @@ extern "C" fn program_file_open(_host: *mut c_void, path: *const c_char, file: *
     // SAFETY: `file` was checked non-null. The caller owns the slot.
     unsafe { file.write(handle) };
     BN_OK
+}
+
+extern "C" fn program_file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
+    program_file_open_mode(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
+}
+
+#[allow(unsafe_code, reason = "runtime file read buffer and out_read slot")]
+extern "C" fn program_file_read(
+    _host: *mut c_void,
+    file: u64,
+    buffer: *mut u8,
+    length: i64,
+    out_read: *mut i64,
+) -> i32 {
+    if out_read.is_null() {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    }
+    // SAFETY: `out_read` was checked non-null and is owned by the caller.
+    unsafe { out_read.write(0) };
+    // SAFETY: `buffer` is valid for writes of `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice_mut(buffer, length) }) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
+    let Some(opened) = open_files().files.get(&file).map(Arc::clone) else {
+        return bn_abi::HOST_ERR_BROKEN_PIPE;
+    };
+    let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
+    match read_host_file_into(&mut opened, slice) {
+        Ok(count) => {
+            // SAFETY: `out_read` was checked non-null and is owned by the caller.
+            unsafe { out_read.write(count) };
+            BN_OK
+        }
+        Err(error) => bn_abi::host_status_from_io_error(&error),
+    }
 }
 
 #[allow(unsafe_code, reason = "runtime file slice")]
@@ -269,6 +337,8 @@ static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
     host_string_bytes,
     host_string_new,
     host_string_release,
+    program_file_open_mode,
+    program_file_read,
 );
 
 struct ProgramSlot {

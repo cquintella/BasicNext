@@ -22,7 +22,10 @@ use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackV
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
-use bn_rt::host_abi::{host_string_bytes, host_string_new, host_string_release};
+use bn_rt::host_abi::{
+    host_string_bytes, host_string_new, host_string_release, open_mode_from_abi,
+    read_host_file_into,
+};
 use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 
 mod callbacks;
@@ -120,6 +123,8 @@ impl<'a> LibraryCall<'a> {
             host_string_bytes,
             host_string_new,
             host_string_release,
+            file_open_mode,
+            file_read,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
@@ -165,6 +170,8 @@ impl<'a> LibraryCall<'a> {
             host_string_bytes,
             host_string_new,
             host_string_release,
+            file_open_mode,
+            file_read,
         );
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
@@ -424,12 +431,22 @@ extern "C" fn console_flush(host: *mut c_void) -> i32 {
     unsafe_code,
     reason = "reads bounded path and writes this call's file handle into the caller's slot"
 )]
-extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
+extern "C" fn file_open_mode(
+    host: *mut c_void,
+    path: *const c_char,
+    mode: i32,
+    file: *mut u64,
+) -> i32 {
     if file.is_null() {
         return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     }
+    // SAFETY: `file` was checked non-null and is owned by the caller.
+    unsafe { file.write(0) };
+    let Some(open_mode) = open_mode_from_abi(mode) else {
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+    };
     // SAFETY: `path` is a NUL-terminated C string from the library call.
-    let Some(text) = (unsafe { bn_abi::bounded_text(path) }) else {
+    let Some(text) = (unsafe { bn_abi::bounded_non_empty_text(path) }) else {
         return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
     };
     let handle = {
@@ -437,11 +454,7 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
         if !frame.filesystem_import || !frame.policy.allows(POLICY_FILESYSTEM) {
             return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        match frame
-            .policy
-            .fs()
-            .open(Path::new(&text), bn_rt::secure_fs::OpenMode::Append)
-        {
+        match frame.policy.fs().open(Path::new(&text), open_mode) {
             Ok(opened) => {
                 let handle = frame.next;
                 frame.next = frame.next.saturating_add(1);
@@ -456,6 +469,41 @@ extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) 
     // SAFETY: `file` was checked non-null. The caller owns the slot.
     unsafe { file.write(handle) };
     BN_OK
+}
+
+extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
+    file_open_mode(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
+}
+
+#[allow(unsafe_code, reason = "interp file read buffer and out_read slot")]
+extern "C" fn file_read(
+    host: *mut c_void,
+    file: u64,
+    buffer: *mut u8,
+    length: i64,
+    out_read: *mut i64,
+) -> i32 {
+    if out_read.is_null() {
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    // SAFETY: `out_read` was checked non-null and is owned by the caller.
+    unsafe { out_read.write(0) };
+    // SAFETY: `buffer` is valid for writes of `length` bytes when non-null and positive.
+    let Some(slice) = (unsafe { bn_abi::transfer_slice_mut(buffer, length) }) else {
+        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+    };
+    let frame = frame(host);
+    let Some(opened) = frame.files.get_mut(&file) else {
+        return record_host_error(frame, io::Error::from(io::ErrorKind::BrokenPipe));
+    };
+    match read_host_file_into(opened, slice) {
+        Ok(count) => {
+            // SAFETY: `out_read` was checked non-null and is owned by the caller.
+            unsafe { out_read.write(count) };
+            BN_OK
+        }
+        Err(error) => record_host_error(frame, error),
+    }
 }
 
 #[allow(unsafe_code, reason = "interp file slice")]

@@ -399,3 +399,75 @@ fn host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handl
         "destructor must not run a second time"
     );
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_open and file_read host-table slots under policy"
+)]
+#[test]
+fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
+    let _guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-host-abi-fs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let target = dir.join("sample.txt");
+    std::fs::write(&target, "hello").expect("seed file");
+    let path_cstr = CString::new(target.to_string_lossy().as_bytes()).expect("cstr path");
+
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let open_before = super::open_files().files.len();
+
+    // Authorized read succeeds and closes cleanly.
+    let mut handle = 0_u64;
+    assert_eq!(
+        (table.file_open)(
+            context,
+            path_cstr.as_ptr(),
+            bn_abi::BN_FILE_OPEN_READ,
+            &raw mut handle
+        ),
+        BN_OK
+    );
+    assert_ne!(handle, 0);
+    let mut buf = [0_u8; 16];
+    let mut read_count = -1_i64;
+    assert_eq!(
+        (table.file_read)(context, handle, buf.as_mut_ptr(), 16, &raw mut read_count),
+        BN_OK
+    );
+    assert_eq!(read_count, 5);
+    assert_eq!(&buf[..5], b"hello");
+    assert_eq!((table.file_close)(context, handle), BN_OK);
+    assert_eq!(super::open_files().files.len(), open_before);
+
+    // Invalid mode clears handle and refuses without opening.
+    handle = 777;
+    assert_eq!(
+        (table.file_open)(context, path_cstr.as_ptr(), 99, &raw mut handle),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(handle, 0);
+    assert_eq!(super::open_files().files.len(), open_before);
+
+    // Deny ceiling refuses both read and write with zero handle and unchanged file.
+    assert_eq!(
+        super::bn_rt_policy_init(
+            crate::policy::POLICY_VERSION,
+            crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
+        ),
+        crate::policy::POLICY_OK
+    );
+    for mode in [bn_abi::BN_FILE_OPEN_READ, bn_abi::BN_FILE_OPEN_WRITE] {
+        handle = 555;
+        assert_eq!(
+            (table.file_open)(context, path_cstr.as_ptr(), mode, &raw mut handle),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(handle, 0);
+        assert_eq!(super::open_files().files.len(), open_before);
+    }
+    assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
+    let _ = std::fs::remove_dir_all(&dir);
+}

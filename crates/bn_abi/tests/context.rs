@@ -112,6 +112,25 @@ extern "C" fn string_release(_host: *mut c_void, _text: *mut c_char) -> i32 {
     BN_OK
 }
 
+extern "C" fn file_open(
+    _host: *mut c_void,
+    _path: *const c_char,
+    _mode: i32,
+    _file: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn file_read(
+    _host: *mut c_void,
+    _file: u64,
+    _buffer: *mut u8,
+    _length: i64,
+    _out_read: *mut i64,
+) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -129,6 +148,8 @@ fn host_table() -> bn_host_v1 {
         string_bytes,
         string_new,
         string_release,
+        file_open,
+        file_read,
     )
 }
 
@@ -543,7 +564,9 @@ fn host_table_slot_validation_checks_abi_and_readable_size() {
     assert!(
         offset_of!(bn_host_v1, arc_release) < offset_of!(bn_host_v1, string_bytes)
             && offset_of!(bn_host_v1, string_bytes) < offset_of!(bn_host_v1, string_new)
-            && offset_of!(bn_host_v1, string_new) < offset_of!(bn_host_v1, string_release),
-        "STRING slots are appended in order after arc_release"
+            && offset_of!(bn_host_v1, string_new) < offset_of!(bn_host_v1, string_release)
+            && offset_of!(bn_host_v1, string_release) < offset_of!(bn_host_v1, file_open)
+            && offset_of!(bn_host_v1, file_open) < offset_of!(bn_host_v1, file_read),
+        "STRING and file slots are appended in order after arc_release"
     );
 }

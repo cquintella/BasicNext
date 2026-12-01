@@ -1206,3 +1206,244 @@ fn sdk_arc_destroys_a_native_payload_once() {
         );
     }
 }
+
+const FILE_POLICY_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION ShowRead(path AS STRING) AS VOID\n\
+    LET r AS STRING OR Error = S.Shapes.HostFileRead(path)\n\
+    IF r IS Error THEN\n\
+        PRINT \"read-err\", r.Code, r.Message\n\
+    ELSE\n\
+        PRINT \"read-ok\", r\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION ShowWrite(path AS STRING, text AS STRING) AS VOID\n\
+    LET w AS VOID OR Error = S.Shapes.HostFileWrite(path, text)\n\
+    IF w IS Error THEN\n\
+        PRINT \"write-err\", w.Code, w.Message\n\
+    ELSE\n\
+        PRINT \"write-ok\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION ShowAppend(path AS STRING, text AS STRING) AS VOID\n\
+    LET a AS VOID OR Error = S.Shapes.HostFileAppend(path, text)\n\
+    IF a IS Error THEN\n\
+        PRINT \"append-err\", a.Code, a.Message\n\
+    ELSE\n\
+        PRINT \"append-ok\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    ShowRead(\"data.txt\")\n\
+    ShowAppend(\"data.txt\", \"+more\")\n\
+    ShowWrite(\"created.txt\", \"fresh\")\n\
+    ShowRead(\"allowed/inside.txt\")\n\
+    ShowWrite(\"allowed/inside.txt\", \"updated\")\n\
+END FUNCTION\n";
+
+fn run_policy_case(
+    directory: &TestDir,
+    artifact: &Path,
+    backend: &str,
+    config_path: Option<&Path>,
+    extra_bni_args: &[String],
+) -> String {
+    let mut command = if backend == "bni" {
+        let mut command = bni();
+        command.arg("run");
+        for arg in extra_bni_args {
+            command.arg(arg);
+        }
+        command.arg(directory.join("main.bn"));
+        command
+    } else {
+        Command::new(artifact)
+    };
+    command.current_dir(directory.path());
+    if let Some(config) = config_path {
+        command.env("BN_HOST_CONFIG", config);
+    } else {
+        command.env_remove("BN_HOST_CONFIG");
+    }
+    let output = run(&mut command, None, TOOL_TIMEOUT).expect("run policy case");
+    assert!(
+        output.status.success(),
+        "{backend} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn sdk_file_operations_obey_the_host_policy() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let header_text = fs::read_to_string(&header).expect("read the generated header");
+    for required in [
+        "file_open",
+        "file_read",
+        "BN_FILE_OPEN_READ",
+        "BN_FILE_OPEN_WRITE",
+        "BN_FILE_OPEN_APPEND",
+        "BN_HOST_ERR_PERMISSION_DENIED",
+    ] {
+        assert!(
+            header_text.contains(required),
+            "generated bn_abi.h does not declare `{required}`:\n{header_text}"
+        );
+    }
+    let directory = shapes_program();
+    let root = directory.path();
+    compile_c_without_implicit_declarations(&header, &shapes_source(), &root.join("shapes.o"));
+    fs::write(root.join("main.bn"), FILE_POLICY_PROGRAM).expect("write policy program");
+    let allowed_dir = root.join("allowed");
+    fs::create_dir_all(&allowed_dir).expect("create allowed directory");
+
+    let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&artifact)
+            .current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile policy program");
+    assert!(
+        compiled.status.success(),
+        "bnc: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+
+    let allowed_str = allowed_dir.to_str().expect("allowed path").to_owned();
+    let sandbox_flags = vec![
+        "--sandbox".to_owned(),
+        "--read-root".to_owned(),
+        allowed_str.clone(),
+        "--write-root".to_owned(),
+        allowed_str,
+    ];
+    let rooted_artifact = root.join(format!("program_rooted{}", std::env::consts::EXE_SUFFIX));
+    let mut rooted_compile = bnc();
+    for flag in &sandbox_flags {
+        rooted_compile.arg(flag);
+    }
+    let rooted_compiled = run(
+        rooted_compile
+            .arg(root.join("main.bn"))
+            .arg("-o")
+            .arg(&rooted_artifact)
+            .current_dir(root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile rooted policy program");
+    assert!(
+        rooted_compiled.status.success(),
+        "bnc rooted: {}",
+        String::from_utf8_lossy(&rooted_compiled.stderr)
+    );
+
+    let cases: [(&str, Option<&str>, bool, &str, &str, bool, &str); 4] = [
+        (
+            "allow",
+            Some("[host.filesystem]\nmode = 'allow'\n"),
+            false,
+            "read-ok initial\nappend-ok\nwrite-ok\nread-ok inside\nwrite-ok\n",
+            "initial+more",
+            true,
+            "updated",
+        ),
+        (
+            "read-only",
+            Some("[host.filesystem]\nmode = 'read-only'\n"),
+            false,
+            "read-ok initial\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-err 13 permission denied\n",
+            "initial",
+            false,
+            "inside",
+        ),
+        (
+            "deny",
+            Some("[host.filesystem]\nmode = 'deny'\n"),
+            false,
+            "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-err 13 permission denied\nwrite-err 13 permission denied\n",
+            "initial",
+            false,
+            "inside",
+        ),
+        (
+            "rooted",
+            None,
+            true,
+            "read-err 13 permission denied\nappend-err 13 permission denied\nwrite-err 13 permission denied\nread-ok inside\nwrite-ok\n",
+            "initial",
+            false,
+            "updated",
+        ),
+    ];
+
+    for (
+        label,
+        config_toml,
+        use_rooted,
+        expected_stdout,
+        expected_data,
+        expect_created,
+        expected_inside,
+    ) in cases
+    {
+        let config_path = config_toml.map(|toml| {
+            let path = root.join(format!("bnconfig-{label}.toml"));
+            fs::write(&path, toml).expect("write policy config");
+            path
+        });
+        let bin = if use_rooted {
+            &rooted_artifact
+        } else {
+            &artifact
+        };
+        let extra = if use_rooted {
+            sandbox_flags.as_slice()
+        } else {
+            &[]
+        };
+        for backend in ["bni", "bnc"] {
+            fs::write(root.join("data.txt"), "initial").expect("reset data.txt");
+            fs::write(allowed_dir.join("inside.txt"), "inside").expect("reset inside.txt");
+            let created = root.join("created.txt");
+            if created.exists() {
+                fs::remove_file(&created).expect("clean created.txt");
+            }
+            let stdout = run_policy_case(&directory, bin, backend, config_path.as_deref(), extra);
+            assert_eq!(stdout, expected_stdout, "{label} / {backend}");
+            assert_eq!(
+                fs::read_to_string(root.join("data.txt")).expect("read data.txt"),
+                expected_data,
+                "{label} / {backend}: data.txt contents"
+            );
+            assert_eq!(
+                created.exists(),
+                expect_created,
+                "{label} / {backend}: created.txt existence"
+            );
+            if expect_created {
+                assert_eq!(
+                    fs::read_to_string(&created).expect("read created.txt"),
+                    "fresh",
+                    "{label} / {backend}: created.txt contents"
+                );
+            }
+            assert_eq!(
+                fs::read_to_string(allowed_dir.join("inside.txt")).expect("read inside.txt"),
+                expected_inside,
+                "{label} / {backend}: allowed/inside.txt contents"
+            );
+        }
+    }
+}

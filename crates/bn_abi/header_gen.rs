@@ -30,7 +30,20 @@ fn generate_header(source: &str) -> String {
     let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
     header.push_str("#include <stddef.h>\n");
     header.push_str("#include <stdint.h>\n\n");
-    header.push_str("#define BN_ABI_VERSION 0u\n\n");
+    header.push_str("#define BN_ABI_VERSION 0u\n");
+    header.push_str("#define BN_FILE_OPEN_READ 0\n");
+    header.push_str("#define BN_FILE_OPEN_WRITE 1\n");
+    header.push_str("#define BN_FILE_OPEN_APPEND 2\n");
+    header.push_str("#define BN_HOST_ERR_NOT_FOUND (-1)\n");
+    header.push_str("#define BN_HOST_ERR_PERMISSION_DENIED (-2)\n");
+    header.push_str("#define BN_HOST_ERR_INVALID_INPUT (-3)\n");
+    header.push_str("#define BN_HOST_ERR_ALREADY_EXISTS (-4)\n");
+    header.push_str("#define BN_HOST_ERR_IS_A_DIRECTORY (-5)\n");
+    header.push_str("#define BN_HOST_ERR_BROKEN_PIPE (-6)\n");
+    header.push_str("#define BN_HOST_ERR_TIMED_OUT (-7)\n");
+    header.push_str("#define BN_HOST_ERR_INTERRUPTED (-8)\n");
+    header.push_str("#define BN_HOST_ERR_WRITE_ZERO (-9)\n");
+    header.push_str("#define BN_HOST_ERR_OTHER (-10)\n\n");
     header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
     for record in &records {
         write_header(
@@ -232,6 +245,7 @@ fn c_type(ty: &str) -> String {
         "*mut *mut c_char" => "char **",
         "*const u32" => "const uint32_t *",
         "*mut u32" => "uint32_t *",
+        "*mut i64" => "int64_t *",
         "*mut u64" => "uint64_t *",
         "*const u64" => "const uint64_t *",
         "*const bn_host_v1" => "const bn_host_v1 *",
