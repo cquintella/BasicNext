@@ -3128,3 +3128,273 @@ fn bnc_executable_loads_a_provider_shared_object() {
         DYN_PROBE_EXPECTED_ALLOW
     );
 }
+
+#[test]
+fn shared_object_refusals_match_on_both_backends() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let build_dir = TestDir::new("dyn-roots-build").expect("create build dir");
+    let build_root = build_dir.path();
+    let modules_dir = build_root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNDynProbe.bn"), DYN_PROBE_MODULE).expect("write module");
+    fs::write(modules_dir.join("BNDynProbe.binding"), DYN_PROBE_BINDING).expect("write binding");
+    let main_bn = build_root.join("main.bn");
+    fs::write(&main_bn, DYN_PROBE_PROGRAM).expect("write main.bn");
+
+    let run_dir = TestDir::new("dyn-roots-run").expect("create run dir");
+    let run_root = run_dir.path();
+    let artifact = run_root.join(format!("dyn_refusals{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(build_root)
+            .env("BN_HOME", build_root)
+            .arg("--dynamic-libraries")
+            .arg(&main_bn)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile dynamic executable");
+    assert!(
+        compiled.status.success(),
+        "bnc --dynamic-libraries failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+
+    let table = dyn_probe_table();
+    let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
+    let marker = run_root.join("init-ran-marker.txt");
+    let lib_file = dyn_shared_lib_name("bn_dyn_probe");
+    let target = dyn_target_dir();
+
+    let assert_refused_pair = |label: &str, cfg: &Path, lib_path_env: Option<&Path>| {
+        let mut stderrs = Vec::new();
+        for backend in ["bni", "bnc"] {
+            let _ = fs::remove_file(&marker);
+            let mut cmd = if backend == "bni" {
+                let mut c = bni();
+                c.arg("run").arg(&main_bn);
+                c
+            } else {
+                Command::new(&artifact)
+            };
+            cmd.current_dir(run_root)
+                .env("BN_HOME", build_root)
+                .env("BN_HOST_CONFIG", cfg);
+            match lib_path_env {
+                Some(path) => {
+                    cmd.env("BN_LIBRARY_PATH", path);
+                }
+                None => {
+                    cmd.env_remove("BN_LIBRARY_PATH");
+                }
+            }
+            let mut out = run(&mut cmd, None, TOOL_TIMEOUT).expect("run refusal case");
+            out.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "{label} ({backend}) expected exit 2, got {:?}: {stderr}",
+                out.status.code()
+            );
+            assert!(
+                out.stdout.is_empty(),
+                "{label} ({backend}) must stop before Start, stdout: {:?}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+            assert!(
+                stderr.contains("LIBRARY_LOAD_REFUSED"),
+                "{label} ({backend}) missing LIBRARY_LOAD_REFUSED: {stderr}"
+            );
+            assert!(
+                !marker.exists(),
+                "{label} ({backend}) executed shared-object initializer despite refusal"
+            );
+            stderrs.push(stderr);
+        }
+        assert_eq!(
+            stderrs[0], stderrs[1],
+            "{label}: bni and bnc diagnostics differ"
+        );
+    };
+
+    // 1. Root outside host.libraries.native_roots (and BN_HOME/lib ignored per D-7e).
+    let outside_root = run_root.join("outside_root");
+    let outside_arch = outside_root.join(&target);
+    fs::create_dir_all(&outside_arch).expect("create outside arch dir");
+    set_owner_only_write_mode(&outside_root);
+    set_owner_only_write_mode(&outside_arch);
+    let outside_so = outside_arch.join(&lib_file);
+    compile_shared_provider(
+        &header,
+        &run_root.join("outside_probe.c"),
+        &dyn_probe_c_source(0, &hash, Some(&marker)),
+        &outside_so,
+    );
+    let bn_home_lib = build_root.join("lib").join(&target);
+    fs::create_dir_all(&bn_home_lib).expect("create BN_HOME/lib/<target>");
+    set_owner_only_write_mode(&build_root.join("lib"));
+    set_owner_only_write_mode(&bn_home_lib);
+    fs::copy(&outside_so, bn_home_lib.join(&lib_file)).expect("copy into BN_HOME/lib");
+    set_owner_only_write_mode(&bn_home_lib.join(&lib_file));
+
+    let empty_root = run_root.join("empty_authorized_root");
+    fs::create_dir_all(&empty_root).expect("create empty authorized root");
+    set_owner_only_write_mode(&empty_root);
+    let outside_cfg = run_root.join("outside.toml");
+    fs::write(
+        &outside_cfg,
+        "[host.libraries]\nnative_roots = [\"empty_authorized_root\"]\n",
+    )
+    .expect("write outside config");
+    assert_refused_pair("root-outside-key", &outside_cfg, None);
+
+    // 2. BN_LIBRARY_PATH set (even when an authorized root contains a valid provider).
+    let valid_root = run_root.join("valid_root");
+    let valid_arch = valid_root.join(&target);
+    fs::create_dir_all(&valid_arch).expect("create valid arch dir");
+    set_owner_only_write_mode(&valid_root);
+    set_owner_only_write_mode(&valid_arch);
+    let valid_so = valid_arch.join(&lib_file);
+    fs::copy(&outside_so, &valid_so).expect("copy valid shared object");
+    set_owner_only_write_mode(&valid_so);
+    let valid_cfg = run_root.join("valid.toml");
+    fs::write(
+        &valid_cfg,
+        "[host.libraries]\nnative_roots = [\"valid_root\"]\n",
+    )
+    .expect("write valid config");
+    assert_refused_pair("bn-library-path-set", &valid_cfg, Some(&outside_arch));
+
+    // 3. Unserved ABI version in bn_dyn_probe_library_info.
+    let abi_root = run_root.join("unserved_abi_root");
+    let abi_arch = abi_root.join(&target);
+    fs::create_dir_all(&abi_arch).expect("create unserved abi arch dir");
+    set_owner_only_write_mode(&abi_root);
+    set_owner_only_write_mode(&abi_arch);
+    compile_shared_provider(
+        &header,
+        &run_root.join("unserved_abi_probe.c"),
+        &dyn_probe_c_source(99, &hash, Some(&marker)),
+        &abi_arch.join(&lib_file),
+    );
+    let abi_cfg = run_root.join("unserved_abi.toml");
+    fs::write(
+        &abi_cfg,
+        "[host.libraries]\nnative_roots = [\"unserved_abi_root\"]\n",
+    )
+    .expect("write unserved abi config");
+    assert_refused_pair("unserved-abi", &abi_cfg, None);
+
+    // 4. Interface hash mismatch in bn_dyn_probe_library_info.
+    let hash_root = run_root.join("bad_hash_root");
+    let hash_arch = hash_root.join(&target);
+    fs::create_dir_all(&hash_arch).expect("create bad hash arch dir");
+    set_owner_only_write_mode(&hash_root);
+    set_owner_only_write_mode(&hash_arch);
+    let mut bad_hash = hash;
+    bad_hash[0] ^= 0xa5;
+    bad_hash[31] ^= 0x5a;
+    compile_shared_provider(
+        &header,
+        &run_root.join("bad_hash_probe.c"),
+        &dyn_probe_c_source(0, &bad_hash, Some(&marker)),
+        &hash_arch.join(&lib_file),
+    );
+    let hash_cfg = run_root.join("bad_hash.toml");
+    fs::write(
+        &hash_cfg,
+        "[host.libraries]\nnative_roots = [\"bad_hash_root\"]\n",
+    )
+    .expect("write bad hash config");
+    assert_refused_pair("hash-mismatch", &hash_cfg, None);
+
+    // 5. Non-regular file (directory at shared-object path).
+    let nonreg_root = run_root.join("nonreg_root");
+    let nonreg_arch = nonreg_root.join(&target);
+    fs::create_dir_all(nonreg_arch.join(&lib_file)).expect("create directory at shlib path");
+    set_owner_only_write_mode(&nonreg_root);
+    set_owner_only_write_mode(&nonreg_arch);
+    let nonreg_cfg = run_root.join("nonreg.toml");
+    fs::write(
+        &nonreg_cfg,
+        "[host.libraries]\nnative_roots = [\"nonreg_root\"]\n",
+    )
+    .expect("write nonreg config");
+    assert_refused_pair("non-regular-file", &nonreg_cfg, None);
+
+    // 6. Symbolic links (both file symlink and <os>-<arch> dir symlink) and group-writable permissions (Unix).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        // 6a. Symbolic link at shared-object file.
+        let sym_file_root = run_root.join("sym_file_root");
+        let sym_file_arch = sym_file_root.join(&target);
+        fs::create_dir_all(&sym_file_arch).expect("create sym file arch dir");
+        set_owner_only_write_mode(&sym_file_root);
+        set_owner_only_write_mode(&sym_file_arch);
+        std::os::unix::fs::symlink(&outside_so, sym_file_arch.join(&lib_file))
+            .expect("create symlinked shared object");
+        let sym_file_cfg = run_root.join("sym_file.toml");
+        fs::write(
+            &sym_file_cfg,
+            "[host.libraries]\nnative_roots = [\"sym_file_root\", \"valid_root\"]\n",
+        )
+        .expect("write sym file config");
+        assert_refused_pair("symlink-file", &sym_file_cfg, None);
+
+        // 6b. Symbolic link at <os>-<arch> component below root.
+        let sym_dir_root = run_root.join("sym_dir_root");
+        fs::create_dir_all(&sym_dir_root).expect("create sym dir root");
+        set_owner_only_write_mode(&sym_dir_root);
+        std::os::unix::fs::symlink(&outside_arch, sym_dir_root.join(&target))
+            .expect("create symlinked arch dir");
+        let sym_dir_cfg = run_root.join("sym_dir.toml");
+        fs::write(
+            &sym_dir_cfg,
+            "[host.libraries]\nnative_roots = [\"sym_dir_root\"]\n",
+        )
+        .expect("write sym dir config");
+        assert_refused_pair("symlink-arch-dir", &sym_dir_cfg, None);
+
+        // 6c. Group-writable shared object refused before load.
+        let perms_root = run_root.join("perms_root");
+        let perms_arch = perms_root.join(&target);
+        fs::create_dir_all(&perms_arch).expect("create perms arch dir");
+        set_owner_only_write_mode(&perms_root);
+        set_owner_only_write_mode(&perms_arch);
+        let perms_so = perms_arch.join(&lib_file);
+        fs::copy(&outside_so, &perms_so).expect("copy perms shared object");
+        fs::set_permissions(&perms_so, fs::Permissions::from_mode(0o775))
+            .expect("make shared object group-writable");
+        let perms_cfg = run_root.join("perms.toml");
+        fs::write(
+            &perms_cfg,
+            "[host.libraries]\nnative_roots = [\"perms_root\"]\n",
+        )
+        .expect("write perms config");
+        assert_refused_pair("group-writable-file", &perms_cfg, None);
+
+        // 6d. Group-writable root directory refused before load.
+        let dir_perms_root = run_root.join("dir_perms_root");
+        let dir_perms_arch = dir_perms_root.join(&target);
+        fs::create_dir_all(&dir_perms_arch).expect("create dir perms arch dir");
+        let dir_perms_so = dir_perms_arch.join(&lib_file);
+        fs::copy(&outside_so, &dir_perms_so).expect("copy dir perms shared object");
+        set_owner_only_write_mode(&dir_perms_arch);
+        set_owner_only_write_mode(&dir_perms_so);
+        fs::set_permissions(&dir_perms_root, fs::Permissions::from_mode(0o775))
+            .expect("make root directory group-writable");
+        let dir_perms_cfg = run_root.join("dir_perms.toml");
+        fs::write(
+            &dir_perms_cfg,
+            "[host.libraries]\nnative_roots = [\"dir_perms_root\"]\n",
+        )
+        .expect("write dir perms config");
+        assert_refused_pair("group-writable-root-dir", &dir_perms_cfg, None);
+    }
+}
