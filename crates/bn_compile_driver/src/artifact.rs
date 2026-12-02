@@ -66,7 +66,7 @@ pub(crate) fn dead_code_link_args() -> &'static [&'static str] {
 /// `rustc --print native-static-libs` for each target.
 pub(crate) fn native_runtime_link_args_for_os(target_os: &str) -> &'static [&'static str] {
     if target_os == "linux" {
-        &["-lm"]
+        &["-lm", "-ldl"]
     } else if target_os == "windows" {
         &[
             "-lbcrypt",

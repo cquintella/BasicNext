@@ -46,6 +46,7 @@ pub struct CompiledPolicy {
     pub sandboxed: bool,
     pub read_roots: Vec<String>,
     pub write_roots: Vec<String>,
+    pub dynamic_libraries: bool,
 }
 
 impl CompiledPolicy {
@@ -330,6 +331,9 @@ pub fn lower_validated_module_with_link_metadata(
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
     let referenced = text.referenced_globals();
+    if policy.dynamic_libraries {
+        dynamic_providers::emit_dynamic_providers(&mut text, module, &referenced);
+    }
     let mut metadata = NativeLinkMetadata::default();
     // In module order: the link list reaches the linker in this order.
     let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
@@ -339,7 +343,7 @@ pub fn lower_validated_module_with_link_metadata(
             bn_ir::binding::MemberBinding::Native(native) => referenced.contains(&native.symbol),
             bn_ir::binding::MemberBinding::Body => false,
         });
-        if used {
+        if used && !policy.dynamic_libraries {
             if !table.archive.is_empty() {
                 metadata.archives.insert(table.archive.clone());
             }
@@ -661,6 +665,8 @@ mod fs_emission;
 use fs_emission::{DirectoryCall, FS_CALLS, fs_call_supported, lower_fs_call};
 #[path = "llvm/debug_info.rs"]
 mod debug_info;
+#[path = "llvm/dynamic_providers.rs"]
+mod dynamic_providers;
 pub use debug_info::DebugInfo;
 use debug_info::{attach_debug_info, mark_function, mark_location};
 #[path = "llvm/traps.rs"]

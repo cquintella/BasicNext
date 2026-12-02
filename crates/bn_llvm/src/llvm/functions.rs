@@ -252,6 +252,13 @@ pub(crate) fn emit_function(
                             ));
                         }
                     }
+                    if policy.dynamic_libraries {
+                        text.emit(I::call(
+                            T::Void,
+                            super::dynamic_providers::DYN_INIT_FN,
+                            Vec::new(),
+                        ));
+                    }
                 }
             }
             // Each call site receives a vector result into storage of its own.

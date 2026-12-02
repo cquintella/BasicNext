@@ -2294,7 +2294,6 @@ END FUNCTION
 }
 
 const DYN_PROBE_MODULE: &str = "\
-IMPORT HOST.FileSystem AS FS
 IMPORT HOST.NativeHandle AS NativeHandle
 
 EXPORT CLASS BoxHandle EXTENDS NativeHandle
@@ -2321,6 +2320,7 @@ uses\tFileSystem
 ";
 
 const DYN_PROBE_PROGRAM: &str = "\
+IMPORT HOST.FileSystem AS FS
 IMPORT BNDynProbe AS Dyn
 
 FUNCTION Start() AS VOID
@@ -2937,4 +2937,194 @@ fn assert_shared_object_has_no_runtime_symbols(shlib: &Path) {
     {
         let _ = shlib;
     }
+}
+
+#[test]
+fn bnc_executable_loads_a_provider_shared_object() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let build_dir = TestDir::new("dyn-bnc-build").expect("create build directory");
+    let build_root = build_dir.path();
+    let modules_dir = build_root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNDynProbe.bn"), DYN_PROBE_MODULE).expect("write module");
+    fs::write(modules_dir.join("BNDynProbe.binding"), DYN_PROBE_BINDING).expect("write binding");
+    let main_bn = build_root.join("main.bn");
+    fs::write(&main_bn, DYN_PROBE_PROGRAM).expect("write main.bn");
+
+    // Compile with --dynamic-libraries without any static archive or shared object present.
+    let deploy_dir = TestDir::new("dyn-bnc-deploy").expect("create deploy directory");
+    let deploy_root = deploy_dir.path();
+    let artifact = deploy_root.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(build_root)
+            .env("BN_HOME", build_root)
+            .arg("--dynamic-libraries")
+            .arg(&main_bn)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc --dynamic-libraries");
+    assert!(
+        compiled.status.success(),
+        "bnc --dynamic-libraries failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+
+    // Build standalone shared object in the deployment directory (not linked into the executable).
+    fs::write(deploy_root.join("sample.txt"), "from-host-file").expect("write sample.txt");
+    let provider_root = deploy_root.join("deploy_providers");
+    let arch_dir = provider_root.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+    set_owner_only_write_mode(&provider_root);
+    set_owner_only_write_mode(&arch_dir);
+    let table = dyn_probe_table();
+    let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
+    let shlib = arch_dir.join(dyn_shared_lib_name("bn_dyn_probe"));
+    compile_shared_provider(
+        &header,
+        &deploy_root.join("dyn_probe.c"),
+        &dyn_probe_c_source(0, &hash, None),
+        &shlib,
+    );
+    assert_shared_object_has_no_runtime_symbols(&shlib);
+
+    // 1. Resolve from deployment bnconfig.toml native_roots and match bni output exactly.
+    let config_allow = deploy_root.join("bnconfig.toml");
+    fs::write(
+        &config_allow,
+        "[host.libraries]\nnative_roots = [\"deploy_providers\"]\n",
+    )
+    .expect("write deploy bnconfig.toml");
+    let bni_out = run(
+        bni()
+            .current_dir(deploy_root)
+            .env("BN_HOME", build_root)
+            .env("BN_HOST_CONFIG", &config_allow)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni for parity");
+    assert_eq!(
+        bni_out.status.code(),
+        Some(0),
+        "bni failed: {}",
+        String::from_utf8_lossy(&bni_out.stderr)
+    );
+    let bnc_out = run(
+        Command::new(&artifact)
+            .current_dir(deploy_root)
+            .env_remove("BN_HOST_CONFIG")
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run compiled dynamic executable");
+    assert_eq!(
+        bnc_out.status.code(),
+        Some(0),
+        "bnc dynamic executable failed: {}",
+        String::from_utf8_lossy(&bnc_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bnc_out.stdout),
+        DYN_PROBE_EXPECTED_ALLOW
+    );
+    assert_eq!(bnc_out.stdout, bni_out.stdout, "bni and bnc stdout differ");
+
+    // 2. Filesystem deny in deployment bnconfig.toml governs the loaded provider through one runtime.
+    let config_deny = deploy_root.join("deny.toml");
+    fs::write(
+        &config_deny,
+        "[host.filesystem]\nmode = \"deny\"\n[host.libraries]\nnative_roots = [\"deploy_providers\"]\n",
+    )
+    .expect("write deny config");
+    let bnc_deny = run(
+        Command::new(&artifact)
+            .current_dir(deploy_root)
+            .env("BN_HOST_CONFIG", &config_deny)
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run compiled dynamic executable with fs deny");
+    assert_eq!(
+        bnc_deny.status.code(),
+        Some(0),
+        "bnc deny failed: {}",
+        String::from_utf8_lossy(&bnc_deny.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bnc_deny.stdout),
+        DYN_PROBE_EXPECTED_DENY
+    );
+
+    // 3. Refusal before Start when BN_LIBRARY_PATH is set matches bni diagnostic.
+    let mut bni_ref = run(
+        bni()
+            .current_dir(deploy_root)
+            .env("BN_HOME", build_root)
+            .env("BN_HOST_CONFIG", &config_allow)
+            .env("BN_LIBRARY_PATH", &arch_dir)
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run refused bni");
+    bni_ref.accept_expected_status();
+    let mut bnc_ref = run(
+        Command::new(&artifact)
+            .current_dir(deploy_root)
+            .env("BN_HOST_CONFIG", &config_allow)
+            .env("BN_LIBRARY_PATH", &arch_dir),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run refused bnc executable");
+    bnc_ref.accept_expected_status();
+    assert_eq!(bni_ref.status.code(), Some(2));
+    assert_eq!(bnc_ref.status.code(), Some(2));
+    assert!(bnc_ref.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&bnc_ref.stderr),
+        String::from_utf8_lossy(&bni_ref.stderr),
+        "refusal diagnostics must match across bni and bnc"
+    );
+
+    // 4. D-7e native home: <executable directory>/lib/<os>-<arch>/ works with no bnconfig.toml.
+    fs::remove_file(&config_allow).expect("remove bnconfig.toml");
+    let home_lib = deploy_root.join("lib");
+    let home_arch = home_lib.join(dyn_target_dir());
+    fs::create_dir_all(&home_arch).expect("create exe native home");
+    set_owner_only_write_mode(&home_lib);
+    set_owner_only_write_mode(&home_arch);
+    let home_shlib = home_arch.join(dyn_shared_lib_name("bn_dyn_probe"));
+    fs::copy(&shlib, &home_shlib).expect("copy shared object to exe native home");
+    set_owner_only_write_mode(&home_shlib);
+    let home_out = run(
+        Command::new(&artifact)
+            .current_dir(deploy_root)
+            .env_remove("BN_HOST_CONFIG")
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run compiled dynamic executable from exe native home");
+    assert_eq!(
+        home_out.status.code(),
+        Some(0),
+        "bnc exe native home failed: {}",
+        String::from_utf8_lossy(&home_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&home_out.stdout),
+        DYN_PROBE_EXPECTED_ALLOW
+    );
 }

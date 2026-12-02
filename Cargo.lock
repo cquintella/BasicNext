@@ -373,6 +373,7 @@ dependencies = [
  "bn_host_env",
  "bn_host_exec",
  "bn_limits",
+ "bn_native_loader",
  "bn_os_process",
  "bn_types",
  "libc",

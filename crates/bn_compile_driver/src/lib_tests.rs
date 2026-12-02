@@ -46,7 +46,7 @@ fn compiler_configuration_selects_clang() {
 fn native_runtime_linking_adds_platform_system_libraries() {
     assert_eq!(
         crate::artifact::native_runtime_link_args_for_os("linux"),
-        ["-lm"]
+        ["-lm", "-ldl"]
     );
     assert!(
         crate::artifact::native_runtime_link_args_for_os("windows").contains(&"-lntdll"),

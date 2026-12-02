@@ -484,6 +484,103 @@ fn report_text(text: *const c_char) -> String {
     unsafe { bn_abi::bounded_text(text) }.unwrap_or_default()
 }
 
+/// Loads one dynamically-bound native provider at executable startup before
+/// `Start` executes (D-7f), resolving all required symbols and populating every
+/// non-null function-pointer slot. Refusal prints `LIBRARY_LOAD_REFUSED` and
+/// exits with status 2 before any user code runs.
+#[allow(
+    unsafe_code,
+    reason = "C ABI startup loader reads static metadata tables and populates function-pointer slots"
+)]
+#[expect(
+    clippy::exit,
+    clippy::print_stderr,
+    reason = "a refused native provider stops the compiled executable before Start with exit 2"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_native_load_provider(
+    archive: *const c_char,
+    expected_abi: u32,
+    expected_hash: *const u8,
+    symbol_names: *const *const c_char,
+    symbol_slots: *const *mut *const c_void,
+    symbol_count: u64,
+) {
+    if archive.is_null() || expected_hash.is_null() {
+        std::process::exit(2);
+    }
+    // SAFETY: `archive` is a static NUL-terminated C string emitted by `bnc`.
+    let Ok(archive_str) = (unsafe { std::ffi::CStr::from_ptr(archive) }).to_str() else {
+        std::process::exit(2);
+    };
+    let mut hash = [0u8; 32];
+    // SAFETY: `expected_hash` points to a static 32-byte array emitted by `bnc`.
+    let hash_slice = unsafe { std::slice::from_raw_parts(expected_hash, 32) };
+    hash.copy_from_slice(hash_slice);
+
+    let Ok(count) = usize::try_from(symbol_count) else {
+        std::process::exit(2);
+    };
+    if count > 0 && (symbol_names.is_null() || symbol_slots.is_null()) {
+        std::process::exit(2);
+    }
+    let name_ptrs: &[*const c_char] = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: `symbol_names` is a static array of `count` C string pointers emitted by `bnc`.
+        unsafe { std::slice::from_raw_parts(symbol_names, count) }
+    };
+    let slot_ptrs: &[*mut *const c_void] = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: `symbol_slots` is a static array of `count` slot pointers emitted by `bnc`.
+        unsafe { std::slice::from_raw_parts(symbol_slots, count) }
+    };
+
+    let mut names: Vec<&str> = Vec::with_capacity(count);
+    for &ptr in name_ptrs {
+        if ptr.is_null() {
+            std::process::exit(2);
+        }
+        // SAFETY: each entry of `symbol_names` is a static NUL-terminated C string emitted by `bnc`.
+        let Ok(name) = (unsafe { std::ffi::CStr::from_ptr(ptr) }).to_str() else {
+            std::process::exit(2);
+        };
+        names.push(name);
+    }
+
+    let request = bn_native_loader::ProviderRequest {
+        archive: archive_str,
+        expected_abi,
+        expected_hash: hash,
+        required_symbols: &names,
+    };
+    let native_home = bn_native_loader::bnc_native_home();
+    let configured_roots = crate::policy::native_roots();
+    let loaded = match bn_native_loader::load_provider(
+        native_home.as_deref(),
+        &configured_roots,
+        &request,
+    ) {
+        Ok(loaded) => loaded,
+        Err(refusal) => {
+            eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
+            std::process::exit(2);
+        }
+    };
+
+    for (name, &slot) in names.iter().zip(slot_ptrs.iter()) {
+        if slot.is_null() {
+            continue;
+        }
+        let Some(sym) = loaded.symbol(name) else {
+            std::process::exit(2);
+        };
+        // SAFETY: `slot` is an emitted internal `ptr` global in this executable, written before `Start`.
+        unsafe { slot.write(sym.as_ptr()) };
+    }
+}
+
 #[cfg(test)]
 #[path = "host_abi_tests.rs"]
 mod tests;

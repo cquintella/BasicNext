@@ -133,7 +133,9 @@ fn build_inner(
             return code;
         }
     };
-    if let Err(diagnostic) = check_used_native_archives(&frontend, options) {
+    if !build_options.dynamic_libraries
+        && let Err(diagnostic) = check_used_native_archives(&frontend, options)
+    {
         eprintln!(
             "{}",
             present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
@@ -250,6 +252,7 @@ fn build_inner(
             .iter()
             .map(|path| path.display().to_string())
             .collect(),
+        dynamic_libraries: build_options.dynamic_libraries,
     };
     // `-g`: every loaded source by the id its spans carry, as an absolute
     // path so debuggers find it from any working directory.

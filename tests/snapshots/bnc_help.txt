@@ -12,6 +12,7 @@ compile options:
   --emit llvm                print LLVM IR instead of compiling
   --emit ir                  print the validated BN IR instead of compiling
                              (tokens, ast and typed-ast are also accepted)
+  --dynamic-libraries        load native providers as shared objects at startup
   -v, --verbose              show pipeline stages (repeat for tokens: -v -v)
   -vv                        show stages and tokens
   --module-path <dir>        add an ordered import search directory (repeatable)

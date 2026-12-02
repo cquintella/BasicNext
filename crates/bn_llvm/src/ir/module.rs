@@ -198,6 +198,22 @@ impl LlvmModule {
         self.entry_pending || self.entry_slot.is_some()
     }
 
+    /// Removes and returns an external declaration named `name` (used when
+    /// dynamic provider mode replaces an external symbol with an internal slot
+    /// trampoline).
+    pub(crate) fn take_external_declaration(&mut self, name: &str) -> Option<ExternalSignature> {
+        self.declared.remove(name);
+        for list in [&mut self.pieces, &mut self.late_declarations] {
+            if let Some(pos) = list.iter().position(
+                |piece| matches!(piece, Piece::ExternalDeclaration(sig) if sig.name == name),
+            ) && let Piece::ExternalDeclaration(sig) = list.remove(pos)
+            {
+                return Some(sig);
+            }
+        }
+        None
+    }
+
     /// Defines a global.
     pub(crate) fn global(&mut self, global: LlvmGlobal) {
         self.append(Piece::Global(global));
