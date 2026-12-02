@@ -136,6 +136,35 @@ END FUNCTION
     }
 }
 
+/// The end-of-program check exits without running the remaining exit
+/// handlers, so it must flush buffered output first: with stdout a pipe
+/// (fully buffered), a line printed before the leak is still delivered.
+#[test]
+fn live_library_object_at_program_end_keeps_earlier_output_on_both_backends() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+FUNCTION Start() AS VOID
+    LET leaked AS INT64 = S.Shapes.ArcBoxNew(7)
+    PRINT S.Shapes.ArcBoxRead(leaked)
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-lib-leak-output", program);
+
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            !out.status.success(),
+            "{backend} must fail when a library object is still live at program end"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "7\n",
+            "{backend} lost output printed before the live-object report"
+        );
+    }
+}
+
 #[test]
 fn store_integer_fast_path_clears_released_symbol_on_both_backends() {
     let program = "\

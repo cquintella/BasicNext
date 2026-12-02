@@ -575,6 +575,50 @@ END FUNCTION
     assert_both_backends_succeed(&directory, "ok\n");
 }
 
+/// A trap raised in a callee, not in `Start`, ends the program while
+/// `Start` still holds a library handle: only the trap is reported.
+#[test]
+fn verifier_and_handle_invariants_trap_in_a_callee_with_live_library_handle_has_no_invalid_ir() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+FUNCTION Divide(z AS INTEGER) AS VOID
+    PRINT 1 DIV z
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET h AS S.ArcHandleBox = NEW S.ArcHandleBox(5)
+    PRINT h.Value()
+    Divide(0)
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-diag-callee-trap-live-lib-handle", program);
+
+    for (backend, output) in [
+        ("bni", run_bni(&directory)),
+        ("bnc", compile_and_run_bnc(&directory)),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "{backend} must fail on division by zero"
+        );
+        assert!(
+            stderr.contains("DIVISION_BY_ZERO"),
+            "{backend} missing DIVISION_BY_ZERO:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("INVALID_IR"),
+            "{backend} emitted spurious INVALID_IR after a callee's trap:\n{stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "5\n",
+            "{backend} lost the output printed before the trap"
+        );
+    }
+}
+
 #[test]
 fn verifier_and_handle_invariants_runtime_trap_with_live_task_has_no_invalid_ir() {
     let program = "\
