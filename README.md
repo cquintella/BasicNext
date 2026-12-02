@@ -69,7 +69,9 @@ model:
   (language server), and `dap` (debugger).
 - `bnc` compiles to a native executable through LLVM:
   `bnc hello.bn` (or `bnc hello.bn -o hello`). `bnc -g` adds debug information
-  (DWARF; a PDB on Windows).
+  (DWARF; a PDB on Windows). `bnc --dynamic-libraries` builds an executable
+  that loads native provider shared objects at startup instead of linking
+  static provider archives.
 
 The default executable is portable (`--opt 2`, generic CPU). For an
 executable optimized for the machine that builds it, run
@@ -90,9 +92,11 @@ opens the interactive REPL. The manuals are [`bni(1)`](man/bni.1),
 
 The interpreter and compiled executables read `bnconfig.toml` from the
 working directory when present. Set `BN_HOST_CONFIG` to select a file
-explicitly. Use the file to restrict HOST capabilities and provide string
-settings through `HOST.Config`. Registry writes require an explicit file
-and permission from the host. [HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
+explicitly. Use the file to restrict HOST capabilities, provide string
+settings through `HOST.Config`, and configure authorized native provider roots
+with `[host.libraries]` (`native_roots = [...]`). Registry writes require an
+explicit file and permission from the host.
+[HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
 
 ## Installation
 
@@ -173,6 +177,14 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 
 ## Release notes
 
+### 0.7.0
+
+- **Native library ABI and single host runtime**: generated `bn_abi.h` SDK header, verified Rust/C struct layout parity, host-table `STRING`, ARC handle, and policy-checked file services shared across `bni` and `bnc` so every provider calls one runtime under the effective execution policy.
+- **Native members and `HOST.NativeHandle`**: bodyless functions, methods, and constructors declare native operations without new keywords; classes extending `HOST.NativeHandle` (explicitly imported via `IMPORT HOST.NativeHandle`) represent ARC-managed opaque native handles whose provider destructor runs when the last strong reference ends.
+- **Binding descriptor v2 and interface hashing**: companion `.binding` descriptors (`binding 2`, `abi 0`, `archive`, `uses`) are cross-checked against provider symbols and `bn_<lib>_library_info` (`abi_version` and 32-byte `bn-interface-1` SHA-256 hash) across Mach-O 64, ELF64, and COFF/PE32+.
+- **Run-time shared-object loading (`bni run` and `bnc --dynamic-libraries`)**: authorized shared objects resolve before `Start` from the backend native home (`<prefix>/lib/<os>-<arch>/` or `<executable dir>/lib/<os>-<arch>/`) and `host.libraries.native_roots` in `bnconfig.toml`, with pre-load ownership, permission, symlink/reparse-point, ABI, and interface-hash verification (`LIBRARY_LOAD_REFUSED`, exit status 2 before any initializer runs).
+- **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); `config.toml` uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
+
 ### 0.6.14
 
 - **`BNCrypto` two-layer API**: safe-default operations and explicit options (`X` and `XWith`) across OS-backed CSPRNG (`RandomBytes`, `RandomInt`, `RandomToken`, `RandomUuidV4`, `UuidV7`, `RandomPassword`), typed keys (`SecretKey`, `PrivateKey`, `PublicKey`, `KeyPair`), authenticated `BNC1` envelopes (`Encrypt`, `Decrypt`, `EncryptWith`, `DecryptWith`, `EncryptText`, `DecryptText`, `EncryptFile`, `DecryptFile`, `EncryptFileWithPassword`, `DecryptFileWithPassword`), streaming hash and MAC (`Hasher`, `MacStream`), Argon2id passwords and key derivation (`HashPassword`, `HashPasswordWith`, `VerifyPassword`, `NeedsRehash`, `DeriveKey`, `DeriveSubkey`, `Hkdf`), Ed25519/ECDSA-P256/X25519 keys with encrypted PKCS#8 PEM and OpenSSH-style `Fingerprint`, FIPS 203/204 post-quantum primitives `ML-KEM-768` and `ML-DSA-65`, and per-call `Crypto.Policy`.
@@ -245,7 +257,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 ## Documentation
 
 - [Official Website](http://basicnext.org): releases, documentation, and news.
-- [Language specification 0.6](language/0.7/0.7.md), with its
+- [Language specification 0.7](language/0.7/0.7.md), with its
   [grammar](language/0.7/0.7.ebnf) and [keywords](language/0.7/keywords.md):
   the normative contract.
 - [The Basic Next book](https://github.com/cquintella/basicnext-book): the
