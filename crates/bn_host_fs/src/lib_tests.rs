@@ -527,10 +527,23 @@ fn directory_copy_move_delete_and_error_diagnostics() {
         .expect("file")
         .expect("release");
 
+    assert_fs_copy_move_delete(&mut provider, &mut core, &sub, &f1, &f2, &f3, span);
+    assert_fs_error_diagnostics(&mut provider, &mut core, span);
+}
+
+fn assert_fs_copy_move_delete(
+    provider: &mut FsProvider,
+    core: &mut TestCore,
+    sub: &std::path::Path,
+    f1: &std::path::Path,
+    f2: &std::path::Path,
+    f3: &std::path::Path,
+    span: Span,
+) {
     assert!(matches!(
         provider
             .call(
-                &mut core,
+                core,
                 "Copy",
                 vec![s(f1.display().to_string()), s(f2.display().to_string())],
                 span,
@@ -541,7 +554,7 @@ fn directory_copy_move_delete_and_error_diagnostics() {
     assert!(matches!(
         provider
             .call(
-                &mut core,
+                core,
                 "Move",
                 vec![s(f2.display().to_string()), s(f3.display().to_string())],
                 span,
@@ -551,38 +564,30 @@ fn directory_copy_move_delete_and_error_diagnostics() {
     ));
     assert!(matches!(
         provider
-            .call(&mut core, "Exists", vec![s(f3.display().to_string())], span)
+            .call(core, "Exists", vec![s(f3.display().to_string())], span)
             .expect("Exists"),
         Value::Boolean(true)
     ));
 
     provider
-        .call(
-            &mut core,
-            "DeleteFile",
-            vec![s(f1.display().to_string())],
-            span,
-        )
+        .call(core, "DeleteFile", vec![s(f1.display().to_string())], span)
         .expect("DeleteFile f1");
     provider
-        .call(
-            &mut core,
-            "DeleteFile",
-            vec![s(f3.display().to_string())],
-            span,
-        )
+        .call(core, "DeleteFile", vec![s(f3.display().to_string())], span)
         .expect("DeleteFile f3");
     provider
         .call(
-            &mut core,
+            core,
             "RemoveDirectory",
             vec![s(sub.display().to_string())],
             span,
         )
         .expect("RemoveDirectory");
+}
 
+fn assert_fs_error_diagnostics(provider: &mut FsProvider, core: &mut TestCore, span: Span) {
     let unknown_host = provider
-        .call(&mut core, "NoSuchOp", vec![], span)
+        .call(core, "NoSuchOp", vec![], span)
         .expect_err("unknown host member");
     assert_eq!(
         unknown_host.code,
@@ -590,12 +595,12 @@ fn directory_copy_move_delete_and_error_diagnostics() {
     );
 
     let bad_path = provider
-        .call(&mut core, "Exists", vec![i(42)], span)
+        .call(core, "Exists", vec![i(42)], span)
         .expect_err("non-STRING path");
     assert_eq!(bad_path.code, DiagId::TYPE_MISMATCH.code());
 
     let bad_receiver = provider
-        .call(&mut core, "File.Close", vec![Value::Null], span)
+        .call(core, "File.Close", vec![Value::Null], span)
         .expect_err("non-File receiver");
     assert_eq!(bad_receiver.code, DiagId::TYPE_MISMATCH.code());
 
@@ -604,7 +609,7 @@ fn directory_copy_move_delete_and_error_diagnostics() {
         .expect("file")
         .expect("handle");
     let bad_method = provider
-        .call(&mut core, "File.Nope", vec![handle.clone()], span)
+        .call(core, "File.Nope", vec![handle.clone()], span)
         .expect_err("unknown File method");
     assert_eq!(bad_method.code, DiagId::NAME_NOT_FOUND.code());
     provider

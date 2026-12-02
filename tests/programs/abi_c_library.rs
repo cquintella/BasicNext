@@ -1837,192 +1837,121 @@ fn assert_both_fail_binding_invalid(
     expected_fragments: &[&str],
     label: &str,
 ) {
-    let mut bni_cmd = bni();
-    bni_cmd.env("BN_HOME", home).arg("check").arg(entry);
+    let mut check_cmd = bni();
+    check_cmd.env("BN_HOME", home).arg("check").arg(entry);
     if let Some(dir) = lib_dir {
-        bni_cmd.arg("--library-path").arg(dir);
+        check_cmd.arg("--library-path").arg(dir);
     }
-    let bni_out = run(&mut bni_cmd, None, TOOL_TIMEOUT).expect("run bni check");
-    let bni_stderr = String::from_utf8_lossy(&bni_out.stderr);
+    let check_out = run(&mut check_cmd, None, TOOL_TIMEOUT).expect("run bni check");
+    let check_stderr = String::from_utf8_lossy(&check_out.stderr);
     assert!(
-        !bni_out.status.success(),
+        !check_out.status.success(),
         "{label}: bni check unexpectedly succeeded"
     );
     assert!(
-        bni_stderr.contains("BINDING_INVALID"),
-        "{label}: bni check expected BINDING_INVALID, got:\n{bni_stderr}"
+        check_stderr.contains("BINDING_INVALID"),
+        "{label}: bni check expected BINDING_INVALID, got:\n{check_stderr}"
     );
 
     let artifact = home.join(format!("out_{label}{}", std::env::consts::EXE_SUFFIX));
-    let mut bnc_cmd = bnc();
-    bnc_cmd
+    let mut compile_cmd = bnc();
+    compile_cmd
         .env("BN_HOME", home)
         .arg(entry)
         .arg("-o")
         .arg(&artifact);
     if let Some(dir) = lib_dir {
-        bnc_cmd.arg("--library-path").arg(dir);
+        compile_cmd.arg("--library-path").arg(dir);
     }
-    let bnc_out = run(&mut bnc_cmd, None, TOOL_TIMEOUT).expect("run bnc");
-    let bnc_stderr = String::from_utf8_lossy(&bnc_out.stderr);
+    let compile_out = run(&mut compile_cmd, None, TOOL_TIMEOUT).expect("run bnc");
+    let compile_stderr = String::from_utf8_lossy(&compile_out.stderr);
     assert!(
-        !bnc_out.status.success(),
+        !compile_out.status.success(),
         "{label}: bnc unexpectedly succeeded"
     );
     assert!(
-        bnc_stderr.contains("BINDING_INVALID"),
-        "{label}: bnc expected BINDING_INVALID, got:\n{bnc_stderr}"
+        compile_stderr.contains("BINDING_INVALID"),
+        "{label}: bnc expected BINDING_INVALID, got:\n{compile_stderr}"
     );
     for fragment in expected_fragments {
         assert!(
-            bni_stderr.contains(fragment),
-            "{label}: bni check missing `{fragment}` in:\n{bni_stderr}"
+            check_stderr.contains(fragment),
+            "{label}: bni check missing `{fragment}` in:\n{check_stderr}"
         );
         assert!(
-            bnc_stderr.contains(fragment),
-            "{label}: bnc missing `{fragment}` in:\n{bnc_stderr}"
+            compile_stderr.contains(fragment),
+            "{label}: bnc missing `{fragment}` in:\n{compile_stderr}"
         );
     }
 }
 
-#[test]
-fn native_members_match_descriptor_and_symbols() {
-    let header = header_path();
-    assert_generated_header(&header);
-    let profile_dir = header.parent().expect("target profile directory");
+fn assert_descriptor_case(
+    dir_name: &str,
+    module_name: &str,
+    module_src: &str,
+    binding_src: &str,
+    main_src: &str,
+    expected_fragments: &[&str],
+    label: &str,
+) {
+    let dir = TestDir::new(dir_name).expect("test dir");
+    let mod_dir = dir.join("modules/bn");
+    fs::create_dir_all(&mod_dir).expect("modules dir");
+    fs::write(mod_dir.join(format!("{module_name}.bn")), module_src).expect("write module .bn");
+    fs::write(mod_dir.join(format!("{module_name}.binding")), binding_src)
+        .expect("write module .binding");
+    let entry = dir.join("main.bn");
+    fs::write(&entry, main_src).expect("write main.bn");
+    assert_both_fail_binding_invalid(&entry, dir.path(), None, expected_fragments, label);
+}
 
-    // 1. Valid binding 2 fixture (BNAbiC) with derived shapes and naming rule passes both bni check and bnc.
-    let valid_probe = program();
-    let probe_check = run(
-        bni()
-            .env("BN_HOME", valid_probe.path())
-            .arg("check")
-            .arg("--library-path")
-            .arg(profile_dir)
-            .arg(valid_probe.join("main.bn")),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("bni check BNAbiC");
-    assert!(
-        probe_check.status.success(),
-        "bni check BNAbiC failed: {}",
-        String::from_utf8_lossy(&probe_check.stderr)
-    );
-    assert_eq!(stdout_of(&valid_probe, "bnc"), LINE.as_bytes());
-
+fn assert_binding_2_descriptor_refusals() {
     // 2. binding 1 descriptor is refused with BINDING_INVALID naming file, line 1, and version 2.
-    let legacy_dir = TestDir::new("binding-v1-refused").expect("test dir");
-    let legacy_mod = legacy_dir.join("modules/bn");
-    fs::create_dir_all(&legacy_mod).expect("modules dir");
-    fs::write(
-        legacy_mod.join("BNLegacy.bn"),
+    assert_descriptor_case(
+        "binding-v1-refused",
+        "BNLegacy",
         "EXPORT FUNCTION Ping() AS INT64\n",
-    )
-    .expect("write BNLegacy.bn");
-    fs::write(
-        legacy_mod.join("BNLegacy.binding"),
         "binding\t1\nabi\t0\narchive\tbn_legacy\nnative\tPing\tbn_legacy_ping\tstatic\t-\ti64\n",
-    )
-    .expect("write BNLegacy.binding");
-    let legacy_entry = legacy_dir.join("main.bn");
-    fs::write(
-        &legacy_entry,
         "IMPORT BNLegacy AS L\nFUNCTION Start() AS VOID\n    PRINT L.Ping()\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    assert_both_fail_binding_invalid(
-        &legacy_entry,
-        legacy_dir.path(),
-        None,
         &["BNLegacy.binding", "line 1", "2"],
         "binding_v1_refused",
     );
 
     // 3. Removed `handle` record is refused in binding 2.
-    let handle_rec_dir = TestDir::new("binding-v2-handle-refused").expect("test dir");
-    let handle_mod = handle_rec_dir.join("modules/bn");
-    fs::create_dir_all(&handle_mod).expect("modules dir");
-    fs::write(
-        handle_mod.join("BNHandleRec.bn"),
+    assert_descriptor_case(
+        "binding-v2-handle-refused",
+        "BNHandleRec",
         "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS Item EXTENDS NativeHandle\n    PUBLIC FUNCTION Value() AS INT64\nEND CLASS\n",
-    )
-    .expect("write BNHandleRec.bn");
-    fs::write(
-        handle_mod.join("BNHandleRec.binding"),
         "binding\t2\nabi\t0\narchive\tbn_handle_rec\nhandle\tItem\tbn_handle_rec_item_destroy\n",
-    )
-    .expect("write BNHandleRec.binding");
-    let handle_entry = handle_rec_dir.join("main.bn");
-    fs::write(
-        &handle_entry,
         "IMPORT BNHandleRec AS H\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    assert_both_fail_binding_invalid(
-        &handle_entry,
-        handle_rec_dir.path(),
-        None,
         &["BNHandleRec.binding", "handle"],
         "binding_v2_handle_refused",
     );
 
     // 4. Extra descriptor entry not declared in .bn is refused by both bni check and bnc.
-    let extra_dir = TestDir::new("binding-v2-extra-member").expect("test dir");
-    let extra_mod = extra_dir.join("modules/bn");
-    fs::create_dir_all(&extra_mod).expect("modules dir");
-    fs::write(
-        extra_mod.join("BNExtra.bn"),
+    assert_descriptor_case(
+        "binding-v2-extra-member",
+        "BNExtra",
         "EXPORT FUNCTION RealFn(x AS INT64) AS INT64\n",
-    )
-    .expect("write BNExtra.bn");
-    fs::write(
-        extra_mod.join("BNExtra.binding"),
         "binding\t2\nabi\t0\narchive\tbn_extra\nsymbol\tGhostFn\tbn_extra_ghost\n",
-    )
-    .expect("write BNExtra.binding");
-    let extra_entry = extra_dir.join("main.bn");
-    fs::write(
-        &extra_entry,
         "IMPORT BNExtra AS E\nFUNCTION Start() AS VOID\n    PRINT E.RealFn(1)\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    assert_both_fail_binding_invalid(
-        &extra_entry,
-        extra_dir.path(),
-        None,
         &["BNExtra.binding", "GhostFn"],
         "extra_member",
     );
 
     // 5. Mismatched explicit native shape is refused by both bni check and bnc.
-    let shape_dir = TestDir::new("binding-v2-shape-mismatch").expect("test dir");
-    let shape_mod = shape_dir.join("modules/bn");
-    fs::create_dir_all(&shape_mod).expect("modules dir");
-    fs::write(
-        shape_mod.join("BNShapeBad.bn"),
+    assert_descriptor_case(
+        "binding-v2-shape-mismatch",
+        "BNShapeBad",
         "EXPORT FUNCTION AddOne(x AS INT64) AS INT64\n",
-    )
-    .expect("write BNShapeBad.bn");
-    fs::write(
-        shape_mod.join("BNShapeBad.binding"),
         "binding\t2\nabi\t0\narchive\tbn_shape_bad\nnative\tAddOne\tbn_shape_bad_add_one\tstatic\tstring\ti64\n",
-    )
-    .expect("write BNShapeBad.binding");
-    let shape_entry = shape_dir.join("main.bn");
-    fs::write(
-        &shape_entry,
         "IMPORT BNShapeBad AS S\nFUNCTION Start() AS VOID\n    PRINT S.AddOne(1)\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    assert_both_fail_binding_invalid(
-        &shape_entry,
-        shape_dir.path(),
-        None,
         &["BNShapeBad.binding", "AddOne"],
         "shape_mismatch",
     );
+}
 
+fn assert_archive_symbol_and_hash_refusals(header: &Path) {
     // 6. Missing symbol in static archive (including destroy symbol) is refused by both bni check and bnc.
     let miss_dir = TestDir::new("binding-v2-missing-symbol").expect("test dir");
     let miss_mod = miss_dir.join("modules/bn");
@@ -2051,7 +1980,7 @@ END CLASS
     )
     .expect("write main.bn");
     let miss_libs = compile_c_archive(
-        &header,
+        header,
         miss_dir.path(),
         "bn_miss",
         "\
@@ -2091,7 +2020,7 @@ const bn_library_info bn_miss_library_info = { 0, {0} };
     )
     .expect("write main.bn");
     let hash_libs = compile_c_archive(
-        &header,
+        header,
         hash_dir.path(),
         "bn_hash",
         "\
@@ -2110,7 +2039,43 @@ const bn_library_info bn_hash_library_info = { 0, { 0xde, 0xad, 0xbe, 0xef } };
 }
 
 #[test]
+fn native_members_match_descriptor_and_symbols() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let profile_dir = header.parent().expect("target profile directory");
+
+    // 1. Valid binding 2 fixture (BNAbiC) with derived shapes and naming rule passes both bni check and bnc.
+    let valid_probe = program();
+    let probe_check = run(
+        bni()
+            .env("BN_HOME", valid_probe.path())
+            .arg("check")
+            .arg("--library-path")
+            .arg(profile_dir)
+            .arg(valid_probe.join("main.bn")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("bni check BNAbiC");
+    assert!(
+        probe_check.status.success(),
+        "bni check BNAbiC failed: {}",
+        String::from_utf8_lossy(&probe_check.stderr)
+    );
+    assert_eq!(stdout_of(&valid_probe, "bnc"), LINE.as_bytes());
+
+    assert_binding_2_descriptor_refusals();
+    assert_archive_symbol_and_hash_refusals(&header);
+}
+
+#[test]
 fn native_handle_base_behaves_alike() {
+    assert_native_handle_parity();
+    assert_native_handle_member_refusals();
+    assert_native_handle_async_and_uar_refusals();
+}
+
+fn assert_native_handle_parity() {
     let dir = shapes_program();
     let program = "\
 IMPORT BNAbiShapes AS S
@@ -2163,7 +2128,9 @@ FALSE TRUE
         expected,
         "bnc native handle parity"
     );
+}
 
+fn assert_native_handle_member_refusals() {
     // Negative 1: instance field, STATIC variable, and BN DESTRUCTOR in a HOST.NativeHandle
     // class are all rejected on both bni check and bnc with INVALID_NATIVE_DECLARATION.
     for (label, member_line) in [
@@ -2224,7 +2191,9 @@ FALSE TRUE
             );
         }
     }
+}
 
+fn assert_native_handle_async_and_uar_refusals() {
     // Negative 2: a native handle never crosses an ASYNC task boundary (rejected on both backends).
     let async_dir = shapes_program();
     let async_main = async_dir.join("main.bn");

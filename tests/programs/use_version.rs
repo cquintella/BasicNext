@@ -147,11 +147,29 @@ fn run_case(
     let open_refs: Vec<(&Path, &str)> = open_files.iter().map(|(p, s)| (p.as_path(), *s)).collect();
     let lsp = lsp_diagnostics(&main_path, &open_refs);
 
+    assert_use_version_warnings(
+        label,
+        &check_stderr,
+        &run_stderr,
+        &bnc_stderr,
+        &lsp,
+        expect_warning_in,
+    );
+}
+
+fn assert_use_version_warnings(
+    label: &str,
+    check_stderr: &str,
+    run_stderr: &str,
+    bnc_stderr: &str,
+    lsp: &HashMap<String, Vec<String>>,
+    expect_warning_in: Option<&str>,
+) {
     if let Some(expected_module) = expect_warning_in {
         for (tool, stderr) in [
-            ("bni check", check_stderr.as_ref()),
-            ("bni run", run_stderr.as_ref()),
-            ("bnc", bnc_stderr.as_ref()),
+            ("bni check", check_stderr),
+            ("bni run", run_stderr),
+            ("bnc", bnc_stderr),
         ] {
             assert!(
                 stderr.contains("warning[LANGUAGE_VERSION]"),
@@ -184,9 +202,9 @@ fn run_case(
         );
     } else {
         for (tool, stderr) in [
-            ("bni check", check_stderr.as_ref()),
-            ("bni run", run_stderr.as_ref()),
-            ("bnc", bnc_stderr.as_ref()),
+            ("bni check", check_stderr),
+            ("bni run", run_stderr),
+            ("bnc", bnc_stderr),
         ] {
             assert!(
                 !stderr.contains("LANGUAGE_VERSION"),

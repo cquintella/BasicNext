@@ -272,37 +272,8 @@ fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
 /// A descriptor form the native emitter has no marshaling for (here an
 /// `endpoint|error` result) is refused by `bnc` at the call, naming the
 /// member, instead of being emitted as invalid LLVM.
-#[test]
-fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
-    let endpoint_module = "\
-IMPORT HOST.NativeHandle AS NativeHandle
-IMPORT HOST.Net AS Net
-EXPORT CLASS Response EXTENDS NativeHandle
-    PUBLIC FUNCTION CONSTRUCTOR()
-    PUBLIC FUNCTION Status() AS INTEGER
-    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS Net.Endpoint OR Error
-END CLASS
-";
-    let endpoint_program = "\
-IMPORT HOST.Net AS Net
-IMPORT TestLib AS Web
-
-FUNCTION Start() AS VOID
-    LET response AS Web.Response = NEW Web.Response()
-    LET set AS Net.Endpoint OR Error = response.SetStatus(201)
-    IF set IS Error THEN
-        STOP 1
-    END IF
-    PRINT response.Status()
-END FUNCTION
-";
-    let directory = program_with_library_module("binding-unlowered", endpoint_module);
-    fs::write(directory.join("main.bn"), endpoint_program).expect("write endpoint main.bn");
-    let planted = "binding\t2\nabi\t0\narchive\ttest_lib\ndestroy\tResponse\tbn_rt_test_lib_response_destroy\nsymbol\tResponse.CONSTRUCTOR\tbn_test_lib_response_create\nsymbol\tResponse.SetStatus\tbn_test_lib_response_set_status\n";
-    fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
-    let entry = directory.join("main.bn");
-    // Build a matching archive so the archive/symbol check passes and lowering rejects endpoint|error.
-    let module = lowered(&entry);
+fn build_unlowered_stub_archive(directory: &TestDir, entry: &Path) -> std::path::PathBuf {
+    let module = lowered(entry);
     let table = module
         .library_bindings
         .values()
@@ -359,6 +330,39 @@ END FUNCTION
         "archive stub: {}",
         String::from_utf8_lossy(&ar_out.stderr)
     );
+    lib_dir
+}
+
+#[test]
+fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
+    let endpoint_module = "\
+IMPORT HOST.NativeHandle AS NativeHandle
+IMPORT HOST.Net AS Net
+EXPORT CLASS Response EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION Status() AS INTEGER
+    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS Net.Endpoint OR Error
+END CLASS
+";
+    let endpoint_program = "\
+IMPORT HOST.Net AS Net
+IMPORT TestLib AS Web
+
+FUNCTION Start() AS VOID
+    LET response AS Web.Response = NEW Web.Response()
+    LET set AS Net.Endpoint OR Error = response.SetStatus(201)
+    IF set IS Error THEN
+        STOP 1
+    END IF
+    PRINT response.Status()
+END FUNCTION
+";
+    let directory = program_with_library_module("binding-unlowered", endpoint_module);
+    fs::write(directory.join("main.bn"), endpoint_program).expect("write endpoint main.bn");
+    let planted = "binding\t2\nabi\t0\narchive\ttest_lib\ndestroy\tResponse\tbn_rt_test_lib_response_destroy\nsymbol\tResponse.CONSTRUCTOR\tbn_test_lib_response_create\nsymbol\tResponse.SetStatus\tbn_test_lib_response_set_status\n";
+    fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
+    let entry = directory.join("main.bn");
+    let lib_dir = build_unlowered_stub_archive(&directory, &entry);
 
     let artifact = directory.join("program");
     let mut command = bnc();

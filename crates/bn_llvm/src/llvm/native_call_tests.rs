@@ -132,13 +132,11 @@ fn native_binding_resolves_from_module_descriptors() {
         }),
     );
     let table = BindingTable {
-        version: 1,
+        version: 2,
         abi: None,
         archive: "libbntest.a".into(),
-        link: Vec::new(),
-        handles: BTreeMap::new(),
         members,
-        uses: Vec::new(),
+        ..BindingTable::default()
     };
     module
         .library_bindings
@@ -338,13 +336,11 @@ fn lower_native_call_no_branch_on_library_or_member_name() {
         }),
     );
     let table = BindingTable {
-        version: 1,
+        version: 2,
         abi: None,
         archive: "libquantum.a".into(),
-        link: Vec::new(),
-        handles: BTreeMap::new(),
         members,
-        uses: Vec::new(),
+        ..BindingTable::default()
     };
     module
         .library_bindings
@@ -393,13 +389,11 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
     module.library_bindings.insert(
         module_id,
         std::sync::Arc::new(BindingTable {
-            version: 1,
+            version: 2,
             abi: Some(0),
             archive: "libdesk.a".into(),
-            link: Vec::new(),
-            handles: BTreeMap::new(),
             members,
-            uses: Vec::new(),
+            ..BindingTable::default()
         }),
     );
     let analysis = test_analysis(&module, HashMap::new());
