@@ -189,6 +189,7 @@ pub(crate) fn is_namespace_type(ty: &Type) -> bool {
             | Type::HostExec
             | Type::HostEnv
             | Type::HostConfig
+            | Type::HostNativeHandle
             | Type::Module(_)
     )
 }

@@ -106,3 +106,13 @@ msg.core_task_invalid_args = invalid async task arguments
 msg.core_task_invalid_handle = invalid or released Task handle
 msg.core_task_missing_entry = missing async task entry point
 msg.core_task_failed = task failed
+
+# Native declarations and HOST.NativeHandle (0.7.0).
+msg.native_bodyless_outside_native = bodyless declaration '{name}' is valid only in a class extending HOST.NativeHandle or a module with a native archive
+msg.native_bodyless_async = ASYNC FUNCTION '{name}' cannot be bodyless
+msg.native_bodyless_destructor = DESTRUCTOR in '{class}' cannot be bodyless
+msg.native_handle_no_fields = native handle class '{class}' cannot declare instance field '{field}'
+msg.native_handle_no_static_var = native handle class '{class}' cannot declare STATIC variable '{field}'
+msg.native_handle_no_destructor = native handle class '{class}' cannot declare a BN DESTRUCTOR
+msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle class '{base}'
+msg.native_handle_import_context = the imports of this module (add IMPORT HOST.NativeHandle AS NativeHandle)

@@ -329,3 +329,31 @@ Networking in later releases is the capability **`HOST.Net`** (see
 must not be used** — it is not a capability. Time zones, concurrency, GPU
 devices, DOM access, and other optional capabilities remain outside 0.2 in
 this document's historical scope.
+
+## HOST.NativeHandle (0.7.0)
+
+`HOST.NativeHandle` is an explicitly imported base type for opaque native
+handle classes in native library modules (BDFL decision, 2026-11-30):
+
+```basic
+IMPORT HOST.NativeHandle AS NativeHandle
+
+EXPORT CLASS Counter EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR(start AS INT64)
+    PUBLIC FUNCTION Value() AS INT64
+END CLASS
+```
+
+`HOST.NativeHandle` requires `IMPORT HOST.NativeHandle AS …`, like
+`HOST.Config`. Once imported, both the alias (`EXTENDS NativeHandle`) and the
+qualified form (`EXTENDS HOST.NativeHandle`) are valid in `EXTENDS`
+(BDFL decision, 2026-12-01).
+
+`HOST.NativeHandle` declares no members. A class extending it declares no
+instance fields, no `STATIC` variables (`CONST` declarations are allowed), and
+no Basic Next `DESTRUCTOR`. Its lifetime is governed by ARC: `RELEASE` drops
+one strong reference and the provider's destroy function runs when the last
+strong reference ends. `IS` and `IS NULL` compare the handle identity, and
+values of a native handle class never cross an `ASYNC` task boundary. See
+[`0.7.md`](0.7.md#native-members-and-hostnativehandle-070) for the full
+normative rules.

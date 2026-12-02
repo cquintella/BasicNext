@@ -183,10 +183,17 @@ impl Parser<'_> {
             return Err(self.error("unexpected token after declaration name"));
         }
         self.consume_to_newline()?;
-        let (end, statements) = self.block(kind.end_word())?;
+        let (bodyless, end, statements) =
+            if kind == DeclarationKind::Function && self.is_bodyless_top_level_function() {
+                (true, self.previous().span.end, Vec::new())
+            } else {
+                let (end, statements) = self.block(kind.end_word())?;
+                (false, end, statements)
+            };
         Ok(Item::Declaration {
             exported,
             asynchronous,
+            bodyless,
             kind,
             name,
             base_class,
@@ -195,6 +202,74 @@ impl Parser<'_> {
             statements,
             span: Span { start, end },
         })
+    }
+
+    fn is_bodyless_top_level_function(&self) -> bool {
+        let mut cursor = self.index;
+        while matches!(
+            self.tokens.get(cursor).map(|token| &token.kind),
+            Some(TokenKind::Newline)
+        ) {
+            cursor += 1;
+        }
+        let Some(first) = self.tokens.get(cursor) else {
+            return true;
+        };
+        match &first.kind {
+            TokenKind::Eof => true,
+            TokenKind::Keyword(word) if word == "END" => !matches!(
+                self.tokens.get(cursor + 1).map(|token| &token.kind),
+                Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+            ),
+            TokenKind::Keyword(word)
+                if matches!(
+                    word.as_str(),
+                    "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
+                ) =>
+            {
+                true
+            }
+            TokenKind::Keyword(word)
+                if word == "ASYNC"
+                    && matches!(
+                        self.tokens.get(cursor + 1).map(|token| &token.kind),
+                        Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                    ) =>
+            {
+                true
+            }
+            TokenKind::Keyword(word) if word == "CONST" => {
+                !self.has_matching_end_function_at_top_level(cursor)
+            }
+            _ => false,
+        }
+    }
+
+    fn has_matching_end_function_at_top_level(&self, mut cursor: usize) -> bool {
+        while let Some(token) = self.tokens.get(cursor) {
+            match &token.kind {
+                TokenKind::Eof => return false,
+                TokenKind::Keyword(word) if word == "END" => {
+                    if matches!(
+                        self.tokens.get(cursor + 1).map(|next| &next.kind),
+                        Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                    ) {
+                        return true;
+                    }
+                }
+                TokenKind::Keyword(word)
+                    if matches!(
+                        word.as_str(),
+                        "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
+                    ) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            cursor += 1;
+        }
+        false
     }
 
     pub(crate) fn base_class(&self) -> Result<Option<crate::ast::TypeReference>, Diagnostic> {
@@ -288,10 +363,34 @@ impl Parser<'_> {
             }
             true
         };
+        let base_class_type = |index: &mut usize| {
+            if matches!(
+                tokens.get(*index).map(|token| &token.kind),
+                Some(TokenKind::Keyword(word)) if word == bn_catalog::text("frontend", "msg.host_2")
+            ) {
+                *index += 1;
+                if !matches!(
+                    tokens.get(*index).map(|token| &token.kind),
+                    Some(TokenKind::Symbol(Symbol::Dot))
+                ) {
+                    return false;
+                }
+                *index += 1;
+                if !matches!(
+                    tokens.get(*index).map(|token| &token.kind),
+                    Some(TokenKind::Identifier(_))
+                ) {
+                    return false;
+                }
+                *index += 1;
+                return true;
+            }
+            named_type(index)
+        };
         if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "EXTENDS")
         {
             index += 1;
-            if !named_type(&mut index) {
+            if !base_class_type(&mut index) {
                 return false;
             }
         }

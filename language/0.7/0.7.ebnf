@@ -32,6 +32,15 @@
   - O1 (class downcast via cast-suffix named-type) is DEFERRED: not in this
     grammar until Error is constructible (0.7.md § 0.5.2 additions, O1).
 
+  0.7.0 amendments (native members and HOST.NativeHandle):
+  - "NativeHandle" is an importable host capability name (IMPORT HOST.NativeHandle AS ...).
+  - class-declaration accepts "HOST" "." "NativeHandle" in EXTENDS in addition
+    to an imported alias (named-type), both requiring IMPORT HOST.NativeHandle.
+  - function-declaration and constructor-declaration may omit the statement-block
+    and "END" "FUNCTION" terminator for native declarations; semantic analysis
+    restricts bodyless declarations to classes extending HOST.NativeHandle or
+    modules whose binding descriptor names a native archive (0.7.md).
+
   Dialect: ISO 14977-style EBNF. Quoted text is a terminal; {} repeats zero
   or more times; [] is optional; () groups alternatives; and ?...? is a lexer
   predicate. The character range A…Z is inclusive. NEWLINE and EOF are lexer
@@ -49,8 +58,8 @@ import-declaration   = [ "EXPORT" ] "IMPORT" import-path "AS" identifier NEWLINE
                           HOST capability) under its alias; see 0.7.md "Modules". *)
 import-path          = host-import-path | module-import-path ;
 host-import-path     = "HOST" "." importable-host-capability-name { "." identifier } ;
-importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "Random" ;
-host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "NumProcs" | "Random" ;
+importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "NativeHandle" | "Net" | "Random" ;
+host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
 module-import-path   = identifier { "." identifier } ;
                        (* 0.5.2 (I1): with two or more segments the last segment
                           names an EXPORT of the preceding module when one exists;
@@ -75,9 +84,10 @@ interface-member-block = { NEWLINE | interface-function-declaration } ;
 (* Module declarations *)
 
 function-declaration = [ "ASYNC" ] "FUNCTION" identifier "(" [ parameters ] ")" "AS"
-                       return-type NEWLINE statement-block "END" "FUNCTION" NEWLINE ;
-class-declaration    = "CLASS" identifier [ "EXTENDS" named-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
+                       return-type NEWLINE [ statement-block "END" "FUNCTION" NEWLINE ] ;
+class-declaration    = "CLASS" identifier [ "EXTENDS" base-class-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
                        member-block "END" "CLASS" NEWLINE ;
+base-class-type      = named-type | "HOST" "." "NativeHandle" ;
 struct-declaration   = "STRUCT" identifier NEWLINE struct-member-block
                        "END" "STRUCT" NEWLINE ;
 interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
@@ -96,7 +106,7 @@ static-member        = "STATIC" ( static-field-declaration | function-declaratio
 field-declaration    = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 static-field-declaration = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 constructor-declaration = "FUNCTION" "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
-                       statement-block "END" "FUNCTION" NEWLINE ;
+                       [ statement-block "END" "FUNCTION" NEWLINE ] ;
 destructor-declaration = "FUNCTION" "DESTRUCTOR" "(" ")" NEWLINE statement-block
                        "END" "FUNCTION" NEWLINE ;
 struct-field-declaration = identifier "AS" field-type [ "=" expression ] NEWLINE ;

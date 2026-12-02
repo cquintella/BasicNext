@@ -39,6 +39,8 @@ mod loop_scope;
 mod module_graph;
 #[path = "frontend/narrowing_scope.rs"]
 mod narrowing_scope;
+#[path = "frontend/native_member_fixtures.rs"]
+mod native_member_fixtures;
 #[path = "frontend/numeric_literal_range.rs"]
 mod numeric_literal_range;
 #[path = "frontend/parser.rs"]

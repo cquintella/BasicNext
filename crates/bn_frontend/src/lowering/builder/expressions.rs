@@ -182,6 +182,13 @@ impl Builder<'_> {
                         ty,
                         span: expression.span,
                     }
+                } else if ty == Type::HostNativeHandle {
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Type(bn_types::HOST_NATIVE_HANDLE.into()),
+                        ty,
+                        span: expression.span,
+                    }
                 } else if matches!(ty, Type::TypeName(_) | Type::Module(_)) {
                     Instruction::Constant {
                         destination,

@@ -55,6 +55,7 @@ pub enum Item {
     Declaration {
         exported: bool,
         asynchronous: bool,
+        bodyless: bool,
         kind: DeclarationKind,
         name: String,
         base_class: Option<TypeReference>,

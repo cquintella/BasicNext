@@ -13,6 +13,7 @@ pub mod error_codes;
 pub const HOST_CONFIG: &str = "HOST.Config";
 pub const HOST_CONFIG_GET: &str = "HOST.Config.Get";
 pub const HOST_CONFIG_SET: &str = "HOST.Config.Set";
+pub const HOST_NATIVE_HANDLE: &str = "HOST.NativeHandle";
 pub mod literals;
 pub mod numeric_abi;
 pub mod pointers;
@@ -50,6 +51,7 @@ pub enum Type {
     HostExec,
     HostEnv,
     HostConfig,
+    HostNativeHandle,
     HostArgs,
     Named(String),
     TypeName(String),

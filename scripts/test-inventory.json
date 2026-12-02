@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/frontend::native_member_fixtures::native_handle_class_with_alias_and_bodyless_and_bn_members_analyzes",
+    "bn::test/frontend::native_member_fixtures::native_handle_class_with_qualified_host_extends_analyzes",
+    "bn::test/frontend::native_member_fixtures::bodyless_free_function_and_class_member_in_native_module_analyzes",
+    "bn::test/frontend::native_member_fixtures::ordinary_empty_void_function_and_constructor_still_analyze",
+    "bn::test/frontend::native_member_fixtures::bodyless_member_outside_native_type_or_module_is_rejected",
+    "bn::test/frontend::native_member_fixtures::native_handle_class_forbids_fields_static_vars_destructor_and_subclassing",
+    "bn::test/frontend::native_member_fixtures::missing_import_host_native_handle_is_rejected",
     "bn_source::lib/bn_source::tests::an_unknown_span_is_the_empty_range_at_line_one_column_one_of_no_source",
     "bn_cli::lib/bn_cli::config::tests::module_path_key_reads_paths_relative_to_the_config_file",
     "bn_cli::lib/bn_cli::config::tests::module_path_key_refuses_the_legacy_spelling_and_names_its_replacement",

@@ -100,6 +100,7 @@ pub(crate) enum Capability {
     Exec,
     Env,
     Config,
+    NativeHandle,
     NumProcs,
 }
 
@@ -116,6 +117,7 @@ impl Capability {
             Self::Exec => bn_capability::Capability::Exec.name(),
             Self::Env => bn_capability::Capability::Env.name(),
             Self::Config => bn_types::HOST_CONFIG,
+            Self::NativeHandle => bn_types::HOST_NATIVE_HANDLE,
             Self::NumProcs => "HOST.NumProcs",
         }
     }
@@ -133,6 +135,7 @@ pub(crate) fn capability(name: &str) -> Option<Capability> {
         "Exec" => Some(Capability::Exec),
         "Env" => Some(Capability::Env),
         "Config" => Some(Capability::Config),
+        "NativeHandle" => Some(Capability::NativeHandle),
         "NumProcs" => Some(Capability::NumProcs),
         _ => None,
     }

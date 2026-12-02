@@ -14,6 +14,7 @@ pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagn
         Some(crate::host_spec::Capability::Exec) => Ok(Type::HostExec),
         Some(crate::host_spec::Capability::Env) => Ok(Type::HostEnv),
         Some(crate::host_spec::Capability::Config) => Ok(Type::HostConfig),
+        Some(crate::host_spec::Capability::NativeHandle) => Ok(Type::HostNativeHandle),
         Some(crate::host_spec::Capability::NumProcs) => Ok(Type::Function {
             parameters: Vec::new(),
             return_type: Box::new(Type::Alternative(vec![
@@ -47,6 +48,7 @@ fn member_target_unguarded(object: &Type, name: &str) -> Option<MemberTarget> {
         Type::HostExec => Some(crate::host_spec::Capability::Exec),
         Type::HostEnv => Some(crate::host_spec::Capability::Env),
         Type::HostConfig => Some(crate::host_spec::Capability::Config),
+        Type::HostNativeHandle => Some(crate::host_spec::Capability::NativeHandle),
         Type::HostConsole => Some(crate::host_spec::Capability::Console),
         _ => None,
     };

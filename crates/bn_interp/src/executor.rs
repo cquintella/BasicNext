@@ -363,7 +363,8 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
             | Type::HostNet
             | Type::HostExec
             | Type::HostEnv
-            | Type::HostConfig,
+            | Type::HostConfig
+            | Type::HostNativeHandle,
         ) => Ok(value),
         (Value::Date(_), Type::Named(name)) if name == "DATE" => Ok(value),
         (Value::Time(_), Type::Named(name)) if name == "TIME" => Ok(value),

@@ -123,6 +123,8 @@ pub struct SemanticModel {
     pub layouts: HashMap<String, u64>,
     /// The class relation, with interfaces resolved to `#<module>.Name`.
     pub class_model: ClassModel,
+    /// The classes in this module that `EXTENDS HOST.NativeHandle`.
+    pub native_handle_classes: HashSet<String>,
     /// The classes a library module served through its binding descriptor
     /// counts (its `handle` records): a copy retains one, the end of the
     /// last binding releases it.
@@ -350,6 +352,8 @@ pub(crate) struct ImportedTypeInfo {
     interfaces: Vec<String>,
     /// Data fields in declaration order. Empty when `kind` is not a `STRUCT`.
     field_order: Vec<RecordMember>,
+    /// Whether this imported class extends `HOST.NativeHandle`.
+    is_native_handle: bool,
 }
 #[allow(clippy::struct_excessive_bools)]
 struct Analyzer {
@@ -372,6 +376,7 @@ struct Analyzer {
     /// namespace (local names bare, imported ones `#<module>.Name`): the one
     /// subtype relation (`bn_types::class_model`).
     class_model: ClassModel,
+    native_handle_classes: HashSet<String>,
     declared_members: HashMap<String, std::collections::HashSet<String>>,
     imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
     standard_modules: HashSet<ModuleId>,

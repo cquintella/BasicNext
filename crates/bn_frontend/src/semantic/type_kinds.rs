@@ -238,6 +238,7 @@ pub fn display(ty: &Type) -> String {
         Type::HostExec => "HOST.Exec".into(),
         Type::HostEnv => "HOST.Env".into(),
         Type::HostConfig => bn_types::HOST_CONFIG.into(),
+        Type::HostNativeHandle => bn_types::HOST_NATIVE_HANDLE.into(),
         Type::Module(id) => format!("MODULE {}", id.0),
         Type::Alternative(alternatives) => alternatives
             .iter()

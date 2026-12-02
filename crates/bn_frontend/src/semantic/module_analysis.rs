@@ -86,6 +86,7 @@ pub(crate) fn analyze_with_modules_mode(
         declaration_kinds: HashMap::new(),
         constructors: HashMap::new(),
         class_model: ClassModel::new(),
+        native_handle_classes: HashSet::new(),
         declared_members: HashMap::new(),
         imported_types,
         standard_modules,
@@ -125,6 +126,7 @@ pub(crate) fn analyze_with_modules_mode(
         return_types: analyzer.return_types,
         layouts: analyzer.layouts,
         class_model: analyzer.class_model,
+        native_handle_classes: analyzer.native_handle_classes,
         counted_library_classes: HashSet::new(),
         library_capabilities,
         standard_modules: analyzer.standard_modules,
@@ -537,11 +539,27 @@ pub(crate) fn imported_type_catalog(
     let mut catalog = HashMap::new();
     for module in &graph.modules {
         let aliases = module_imports(module);
+        let native_handle_aliases = module
+            .program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Import { path, alias, .. }
+                    if path.len() == 2
+                        && path[0] == bn_catalog::text("frontend", "msg.host_3")
+                        && path[1] == "NativeHandle" =>
+                {
+                    Some(alias.as_str())
+                }
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
         for item in &module.program.items {
             let Item::Declaration {
                 exported: true,
                 kind,
                 name,
+                base_class,
                 interfaces,
                 statements,
                 ..
@@ -552,6 +570,14 @@ pub(crate) fn imported_type_catalog(
             if *kind == DeclarationKind::Function {
                 continue;
             }
+            let is_native_handle = *kind == DeclarationKind::Class
+                && base_class.as_ref().is_some_and(|base| {
+                    base.alternatives.len() == 1 && {
+                        let base_name = qualified_type_name(&base.alternatives[0]);
+                        base_name == bn_types::HOST_NATIVE_HANDLE
+                            || native_handle_aliases.contains(base_name.as_str())
+                    }
+                });
             let mut members = HashMap::new();
             let mut constructor = None;
             for statement in statements {
@@ -674,6 +700,7 @@ pub(crate) fn imported_type_catalog(
                     members,
                     constructor,
                     field_order,
+                    is_native_handle,
                     interfaces: interfaces
                         .iter()
                         .filter_map(|interface| match interface.split_once('.') {

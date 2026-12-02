@@ -18,6 +18,7 @@ pub(super) fn display_type(ty: &Type) -> String {
         Type::HostArgs => bn_catalog::text("llvm", "msg.host_args").into(),
         Type::HostEnv => bn_catalog::text("llvm", "msg.host_env").into(),
         Type::HostConfig => bn_catalog::text("llvm", "msg.host_config").into(),
+        Type::HostNativeHandle => bn_catalog::text("llvm", "msg.host_native_handle").into(),
         Type::Unknown => "UNKNOWN".into(),
         Type::HostClock => "HOST.Clock".into(),
         Type::HostRandom => "HOST.Random".into(),

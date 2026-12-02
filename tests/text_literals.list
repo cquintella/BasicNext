@@ -1980,3 +1980,4 @@ crates/bn_types/src/error_codes.rs	identifier	WRONG_FAMILY
 crates/bn_types/src/lib.rs	identifier	HOST.Config
 crates/bn_types/src/lib.rs	identifier	HOST.Config.Get
 crates/bn_types/src/lib.rs	identifier	HOST.Config.Set
+crates/bn_types/src/lib.rs	identifier	HOST.NativeHandle

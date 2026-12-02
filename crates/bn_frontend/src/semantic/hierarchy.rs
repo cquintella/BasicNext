@@ -40,6 +40,68 @@ impl Analyzer {
         }
     }
 
+    fn try_native_handle_base(
+        &mut self,
+        class_name: &str,
+        base_class: &TypeReference,
+    ) -> Result<bool, Diagnostic> {
+        let base_name = qualified_type_name(&base_class.alternatives[0]);
+        if base_name == bn_types::HOST_NATIVE_HANDLE {
+            if let Some((alias, _)) = self
+                .host_aliases
+                .iter()
+                .find(|(_, path)| path.as_str() == bn_types::HOST_NATIVE_HANDLE)
+            {
+                self.type_alias_uses.borrow_mut().insert(alias.clone());
+                self.native_handle_classes.insert(class_name.to_owned());
+                return Ok(true);
+            }
+            return Err(name_not_found(
+                bn_types::HOST_NATIVE_HANDLE,
+                bn_catalog::text("frontend", "msg.native_handle_import_context"),
+                base_class.span,
+            ));
+        }
+        if self
+            .host_aliases
+            .get(&base_name)
+            .is_some_and(|path| path == bn_types::HOST_NATIVE_HANDLE)
+        {
+            self.type_alias_uses.borrow_mut().insert(base_name);
+            self.native_handle_classes.insert(class_name.to_owned());
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn reject_native_handle_subclasses(&self, program: &Program) -> Result<(), Diagnostic> {
+        for item in &program.items {
+            let Item::Declaration {
+                kind: DeclarationKind::Class,
+                name,
+                base_class: Some(base_class),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if let Some(base) = self.class_model.bases.get(name)
+                && self.native_handle_classes.contains(base)
+            {
+                return Err(error(
+                    DiagId::INVALID_NATIVE_DECLARATION,
+                    bn_catalog::fill(
+                        "frontend",
+                        "msg.native_handle_no_subclass",
+                        &[("class", name), ("base", base)],
+                    ),
+                    base_class.span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn declare_bases(&mut self, program: &Program) -> Result<(), Diagnostic> {
         for item in &program.items {
             let Item::Declaration {
@@ -59,18 +121,38 @@ impl Analyzer {
                     base_class.span,
                 ));
             }
+            if self.try_native_handle_base(name, base_class)? {
+                continue;
+            }
             let base = match self.resolve_reference(base_class) {
                 Type::Named(base)
                     if self.declaration_kinds.get(&base) == Some(&DeclarationKind::Class) =>
                 {
                     base
                 }
-                Type::ImportedNamed { module, name }
-                    if self
-                        .imported_types
-                        .get(&(module, name.clone()))
-                        .is_some_and(|info| info.kind == DeclarationKind::Class) =>
+                Type::ImportedNamed {
+                    module,
+                    name: imported_name,
+                } if self
+                    .imported_types
+                    .get(&(module, imported_name.clone()))
+                    .is_some_and(|info| info.kind == DeclarationKind::Class) =>
                 {
+                    let info = self
+                        .imported_types
+                        .get(&(module, imported_name.clone()))
+                        .expect("checked above");
+                    if info.is_native_handle {
+                        return Err(error(
+                            DiagId::INVALID_NATIVE_DECLARATION,
+                            bn_catalog::fill(
+                                "frontend",
+                                "msg.native_handle_no_subclass",
+                                &[("class", name), ("base", &imported_name)],
+                            ),
+                            base_class.span,
+                        ));
+                    }
                     if self.standard_modules.contains(&module) {
                         return Err(type_mismatch(
                             "user-defined CLASS",
@@ -79,11 +161,7 @@ impl Analyzer {
                             base_class.span,
                         ));
                     }
-                    let key = format!("#{}.{name}", module.0);
-                    let info = self
-                        .imported_types
-                        .get(&(module, name))
-                        .expect("checked above");
+                    let key = format!("#{}.{imported_name}", module.0);
                     self.members.insert(key.clone(), info.members.clone());
                     if let Some(constructor) = &info.constructor {
                         self.constructors.insert(key.clone(), constructor.clone());
@@ -104,6 +182,7 @@ impl Analyzer {
             };
             self.class_model.add_base(name.clone(), base);
         }
+        self.reject_native_handle_subclasses(program)?;
         for class in self.class_model.bases.keys() {
             let mut seen = std::collections::HashSet::new();
             let mut current = class.as_str();
@@ -311,17 +390,74 @@ impl Analyzer {
         for item in &program.items {
             let Item::Declaration {
                 name,
+                asynchronous,
+                bodyless,
                 kind,
                 signature,
                 statements,
+                span,
                 ..
             } = item
             else {
                 continue;
             };
+            if *kind == DeclarationKind::Function && *bodyless {
+                if *asynchronous {
+                    return Err(error(
+                        DiagId::INVALID_NATIVE_DECLARATION,
+                        bn_catalog::fill(
+                            "frontend",
+                            "msg.native_bodyless_async",
+                            &[("name", name)],
+                        ),
+                        *span,
+                    ));
+                }
+                if !self.is_standard_module {
+                    return Err(error(
+                        DiagId::INVALID_NATIVE_DECLARATION,
+                        bn_catalog::fill(
+                            "frontend",
+                            "msg.native_bodyless_outside_native",
+                            &[("name", name)],
+                        ),
+                        *span,
+                    ));
+                }
+            }
             if *kind != DeclarationKind::Function {
+                let is_native_handle =
+                    *kind == DeclarationKind::Class && self.native_handle_classes.contains(name);
                 validate_member_names(statements)?;
                 for statement in statements {
+                    if is_native_handle
+                        && let Statement::Binding {
+                            constant: false,
+                            is_static,
+                            name: field,
+                            span: field_span,
+                            ..
+                        } = statement
+                    {
+                        let detail = if *is_static {
+                            bn_catalog::fill(
+                                "frontend",
+                                "msg.native_handle_no_static_var",
+                                &[("class", name), ("field", field)],
+                            )
+                        } else {
+                            bn_catalog::fill(
+                                "frontend",
+                                "msg.native_handle_no_fields",
+                                &[("class", name), ("field", field)],
+                            )
+                        };
+                        return Err(error(
+                            DiagId::INVALID_NATIVE_DECLARATION,
+                            detail,
+                            *field_span,
+                        ));
+                    }
                     let Statement::MemberFunction {
                         name: member_name,
                         is_static,
@@ -334,6 +470,42 @@ impl Analyzer {
                     else {
                         continue;
                     };
+                    if is_native_handle && member_name == "DESTRUCTOR" {
+                        return Err(error(
+                            DiagId::INVALID_NATIVE_DECLARATION,
+                            bn_catalog::fill(
+                                "frontend",
+                                "msg.native_handle_no_destructor",
+                                &[("class", name)],
+                            ),
+                            *member_span,
+                        ));
+                    }
+                    if *kind == DeclarationKind::Class && body.is_none() {
+                        if member_name == "DESTRUCTOR" {
+                            return Err(error(
+                                DiagId::INVALID_NATIVE_DECLARATION,
+                                bn_catalog::fill(
+                                    "frontend",
+                                    "msg.native_bodyless_destructor",
+                                    &[("class", name)],
+                                ),
+                                *member_span,
+                            ));
+                        }
+                        if !is_native_handle && !self.is_standard_module {
+                            let qualified = format!("{name}.{member_name}");
+                            return Err(error(
+                                DiagId::INVALID_NATIVE_DECLARATION,
+                                bn_catalog::fill(
+                                    "frontend",
+                                    "msg.native_bodyless_outside_native",
+                                    &[("name", &qualified)],
+                                ),
+                                *member_span,
+                            ));
+                        }
+                    }
                     if matches!(member_name.as_str(), "CONSTRUCTOR" | "DESTRUCTOR") && *is_static {
                         return Err(error(
                             DiagId::INVALID_CONSTRUCTOR,
@@ -412,6 +584,7 @@ impl Analyzer {
             )?;
             self.current_class = previous_class;
             if *kind == DeclarationKind::Function
+                && !*bodyless
                 && let Some(signature) = signature
                 && (!self.is_standard_module || !statements.is_empty())
             {
