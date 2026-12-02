@@ -51,7 +51,11 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
                 names.insert(format!("{prefix}{name}.$init"));
                 names.insert(format!("{prefix}{name}.$fields"));
                 names.insert(format!("{prefix}{name}.$release"));
-                if base_class.is_some() {
+                if base_class.is_some()
+                    && !statements.iter().any(|statement| {
+                        matches!(statement, Statement::MemberFunction { name, body: None, .. } if name == "CONSTRUCTOR")
+                    })
+                {
                     names.insert(format!("{prefix}{name}.CONSTRUCTOR"));
                 }
             }
@@ -107,7 +111,6 @@ pub(crate) fn lower_program(
         let Item::Declaration {
             kind,
             name: type_name,
-            base_class,
             statements,
             span,
             ..
@@ -195,7 +198,7 @@ pub(crate) fn lower_program(
                         prefix,
                     )?);
                 }
-                if base_class.is_some()
+                if let Some(base) = resolved_base.as_deref()
                     && !statements.iter().any(|statement| {
                         matches!(statement, Statement::MemberFunction { name, .. } if name == "CONSTRUCTOR")
                     })
@@ -204,24 +207,22 @@ pub(crate) fn lower_program(
                         module_id,
                         prefix,
                         type_name,
-                        resolved_base.as_deref().expect("base class exists"),
+                        base,
                         *span,
                         method_names,
                     )?);
                 }
-                if base_class.is_some()
+                if let Some(base) = resolved_base.as_deref()
                     && !statements.iter().any(|statement| {
                         matches!(statement, Statement::MemberFunction { name, .. } if name == "DESTRUCTOR")
                     })
-                    && resolved_base.as_ref().is_some_and(|base| {
-                        method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))
-                    })
+                    && method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))
                 {
                     functions.push(lower_inherited_destructor(
                         module_id,
                         prefix,
                         type_name,
-                        resolved_base.as_deref().expect("base class exists"),
+                        base,
                         *span,
                         method_names,
                     )?);

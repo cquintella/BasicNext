@@ -2108,3 +2108,218 @@ const bn_library_info bn_hash_library_info = { 0, { 0xde, 0xad, 0xbe, 0xef } };
         "hash_mismatch",
     );
 }
+
+#[test]
+fn native_handle_base_behaves_alike() {
+    let dir = shapes_program();
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+FUNCTION Exercise() AS VOID
+    LET a AS S.Counter = NEW S.Counter(21)
+    LET alias AS S.Counter = a
+    LET other AS S.Counter = NEW S.Counter(21)
+    PRINT a.Value(), a.Doubled()
+    PRINT a = alias, a <> other
+    LET opt AS S.Counter OR NULL = a
+    PRINT opt IS S.Counter, opt IS NULL
+    opt = NULL
+    PRINT opt IS S.Counter, opt IS NULL
+    RELEASE a
+    PRINT S.Shapes.LiveCounters()
+    PRINT alias.Value()
+    RELEASE alias
+    PRINT S.Shapes.LiveCounters()
+    RELEASE other
+    PRINT S.Shapes.LiveCounters()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Exercise()
+    PRINT S.Shapes.LiveCounters()
+END FUNCTION
+";
+    fs::write(dir.join("main.bn"), program).expect("write native handle parity program");
+    let expected = "\
+21 42
+TRUE TRUE
+TRUE FALSE
+FALSE TRUE
+2
+21
+1
+0
+0
+";
+    let interpreted = stdout_of(&dir, "bni");
+    let compiled = stdout_of(&dir, "bnc");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted),
+        expected,
+        "bni native handle parity"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled),
+        expected,
+        "bnc native handle parity"
+    );
+
+    // Negative 1: instance field, STATIC variable, and BN DESTRUCTOR in a HOST.NativeHandle
+    // class are all rejected on both bni check and bnc with INVALID_NATIVE_DECLARATION.
+    for (label, member_line) in [
+        ("field", "    PUBLIC x AS INTEGER = 0"),
+        ("static", "    PUBLIC STATIC count AS INTEGER = 0"),
+        (
+            "destructor",
+            "    PUBLIC FUNCTION DESTRUCTOR()\n    END FUNCTION",
+        ),
+    ] {
+        let neg_dir = TestDir::new(&format!("native-handle-neg-{label}")).expect("neg dir");
+        let neg_mods = neg_dir.join("modules/bn");
+        fs::create_dir_all(&neg_mods).expect("create neg modules");
+        fs::write(
+            neg_mods.join("BadHandle.bn"),
+            format!(
+                "IMPORT HOST.NativeHandle AS NativeHandle\n\
+                 EXPORT CLASS Bad EXTENDS NativeHandle\n\
+                 {member_line}\n\
+                 END CLASS\n"
+            ),
+        )
+        .expect("write BadHandle.bn");
+        fs::write(
+            neg_mods.join("BadHandle.binding"),
+            "binding\t2\nabi\t0\narchive\tbn_bad_handle\n",
+        )
+        .expect("write BadHandle.binding");
+        let neg_main = neg_dir.join("main.bn");
+        fs::write(
+            &neg_main,
+            "IMPORT BadHandle AS B\nFUNCTION Start() AS VOID\n    LET x AS B.Bad OR NULL = NULL\n    PRINT x IS NULL\nEND FUNCTION\n",
+        )
+        .expect("write neg main");
+        for backend in ["bni", "bnc"] {
+            let mut cmd = if backend == "bni" {
+                let mut c = bni();
+                c.env("BN_HOME", neg_dir.path()).arg("check").arg(&neg_main);
+                c
+            } else {
+                let mut c = bnc();
+                c.env("BN_HOME", neg_dir.path())
+                    .arg(&neg_main)
+                    .arg("-o")
+                    .arg(neg_dir.join(format!("out_{label}")));
+                c
+            };
+            let mut out = run(&mut cmd, None, TOOL_TIMEOUT).expect("run negative check");
+            out.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success(),
+                "{label} ({backend}) unexpectedly succeeded"
+            );
+            assert!(
+                stderr.contains("INVALID_NATIVE_DECLARATION"),
+                "{label} ({backend}) expected INVALID_NATIVE_DECLARATION, got:\n{stderr}"
+            );
+        }
+    }
+
+    // Negative 2: a native handle never crosses an ASYNC task boundary (rejected on both backends).
+    let async_dir = shapes_program();
+    let async_main = async_dir.join("main.bn");
+    fs::write(
+        &async_main,
+        "\
+IMPORT BNAbiShapes AS S
+ASYNC FUNCTION BadWorker(c AS S.Counter) AS VOID OR Error
+    PRINT c.Value()
+    RETURN
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET c AS S.Counter = NEW S.Counter(1)
+    LET t AS Task = ASYNC BadWorker(c)
+    LET r AS VOID OR Error = AWAIT t
+    IF r IS Error THEN
+        RETURN
+    END IF
+END FUNCTION
+",
+    )
+    .expect("write async native handle program");
+    for backend in ["bni", "bnc"] {
+        let mut cmd = if backend == "bni" {
+            let mut c = bni();
+            c.env("BN_HOME", async_dir.path())
+                .arg("check")
+                .arg(&async_main);
+            c
+        } else {
+            let mut c = bnc();
+            c.env("BN_HOME", async_dir.path())
+                .arg(&async_main)
+                .arg("-o")
+                .arg(async_dir.join("out_async"));
+            c
+        };
+        let mut out = run(&mut cmd, None, TOOL_TIMEOUT).expect("run async negative check");
+        out.accept_expected_status();
+        assert!(
+            !out.status.success(),
+            "async native handle ({backend}) unexpectedly succeeded"
+        );
+    }
+
+    // Negative 3: use-after-RELEASE on a native handle binding stops with USE_AFTER_RELEASE
+    // on both bni run and the compiled bnc executable.
+    let uar_dir = shapes_program();
+    let uar_main = uar_dir.join("main.bn");
+    fs::write(
+        &uar_main,
+        "\
+IMPORT BNAbiShapes AS S
+FUNCTION Start() AS VOID
+    LET c AS S.Counter = NEW S.Counter(1)
+    RELEASE c
+    PRINT c.Value()
+END FUNCTION
+",
+    )
+    .expect("write use-after-release program");
+    let uar_bin = uar_dir.join(format!("out_uar{}", std::env::consts::EXE_SUFFIX));
+    let compiled_uar = run(
+        bnc()
+            .env("BN_HOME", uar_dir.path())
+            .arg(&uar_main)
+            .arg("-o")
+            .arg(&uar_bin),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile uar program");
+    assert!(
+        compiled_uar.status.success(),
+        "bnc compile uar failed: {}",
+        String::from_utf8_lossy(&compiled_uar.stderr)
+    );
+    for (backend, mut cmd) in [
+        ("bni", {
+            let mut c = bni();
+            c.env("BN_HOME", uar_dir.path()).arg("run").arg(&uar_main);
+            c
+        }),
+        ("bnc", Command::new(&uar_bin)),
+    ] {
+        let mut out = run(&mut cmd, None, TOOL_TIMEOUT).expect("run uar program");
+        out.accept_expected_status();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "use-after-release ({backend}) unexpectedly succeeded"
+        );
+        assert!(
+            stderr.contains("USE_AFTER_RELEASE"),
+            "use-after-release ({backend}) expected USE_AFTER_RELEASE, got:\n{stderr}"
+        );
+    }
+}
