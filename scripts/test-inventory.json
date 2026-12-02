@@ -669,7 +669,23 @@
     "bn::test/programs::abi_c_library::sdk_file_operations_obey_the_host_policy",
     "bn_rt::lib/bn_rt::host_abi::tests::host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_file_open_and_read_obey_policy_without_leaking_handles",
-    "bn::test/programs::abi_c_library::sdk_upgrade_preserves_static_callers_and_resolution"
+    "bn::test/programs::abi_c_library::sdk_upgrade_preserves_static_callers_and_resolution",
+    "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_create_private_file_and_dir_enforce_owner_only_mode_and_refuse_symlink",
+    "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_kind_distinguishes_file_dir_and_final_symlink_without_following",
+    "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_open_read_and_rename_refuse_final_symlinks_and_non_empty_dirs",
+    "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_sibling_rejects_traversal_and_root_refuses_writes",
+    "bn_host_exec::lib/bn_host_exec::tests::policy_and_argument_checks_reject_denied_empty_and_nul_inputs",
+    "bn_host_exec::lib/bn_host_exec::tests::read_pipe_enforces_exact_ceiling_drops_overflow_and_records_io_errors",
+    "bn_host_exec::lib/bn_host_exec::tests::run_captures_stdout_stderr_exit_code_and_maps_missing_program",
+    "bn_host_exec::lib/bn_host_exec::tests::run_enforces_capture_limit_invalid_utf8_containment_and_wait_failures",
+    "bn_host_exec::lib/bn_host_exec::tests::run_timeout_kills_child_and_drains_reader_threads",
+    "bn_host_fs::lib/bn_host_fs::tests::allocate_retain_release_and_double_release_enforces_handle_lifecycle",
+    "bn_host_fs::lib/bn_host_fs::tests::directory_copy_move_delete_and_error_diagnostics",
+    "bn_host_fs::lib/bn_host_fs::tests::open_new_write_read_text_and_binary_roundtrip_with_bounds_checks",
+    "bn_host_fs::lib/bn_host_fs::tests::policy_denial_and_invalid_open_mode_return_bn_error_values",
+    "bn_host_net::lib/bn_host_net::tests::address_endpoint_and_cidr_operations_validate_inputs_and_bounds",
+    "bn_host_net::lib/bn_host_net::tests::socket_buffer_bounds_stale_handles_and_unknown_members_fail_closed",
+    "bn_rt::lib/bn_rt::error_abi::tests::c_abi_hostile_null_and_stale_inputs_fail_closed"
   ],
   "matrices": [
     {

@@ -180,3 +180,72 @@ fn error_record_arc_double_release_traps() {
     assert_eq!(crate::string::bn_rt_str_release(record), 0);
     let _ = crate::string::bn_rt_str_release(record);
 }
+
+#[test]
+fn c_abi_hostile_null_and_stale_inputs_fail_closed() {
+    const CHILD: &str = "BN_RT_C_ABI_HOSTILE_CHILD";
+    const NAME: &str = "error_abi::tests::c_abi_hostile_null_and_stale_inputs_fail_closed";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+            .args(["--exact", NAME])
+            .env(CHILD, "1")
+            .output()
+            .expect("spawn hostile C ABI child");
+        assert!(
+            result.status.success(),
+            "status={:?}\nstdout={}\nstderr={}",
+            result.status,
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    // String retain/release on NULL are no-ops (0) and never crash.
+    assert_eq!(crate::string::bn_rt_str_retain(std::ptr::null()), 0);
+    assert_eq!(crate::string::bn_rt_str_release(std::ptr::null()), 0);
+
+    // Error ABI on NULL and out-of-range field indices fail closed without UB.
+    assert_eq!(bn_rt_error_code(std::ptr::null()), 1);
+    for field in [0, 1, 2, 3, 99] {
+        assert_eq!(text(bn_rt_error_field(std::ptr::null(), field)), "");
+    }
+    assert!(bn_rt_error_wrap(false, std::ptr::null_mut(), std::ptr::null()).is_null());
+    let wrapped_null = bn_rt_error_wrap(true, std::ptr::null_mut(), std::ptr::null());
+    assert!(!wrapped_null.is_null());
+    assert_eq!(crate::string::bn_rt_str_release(wrapped_null), 0);
+
+    // ARC C ABI on zero and destroyed (stale) object ids fails closed (-1 / null).
+    assert_eq!(crate::arc_abi::bn_rt_arc_retain(0, 0, 0), -1);
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(0, 0, 0), -1);
+    assert!(crate::arc_abi::bn_rt_arc_address(0).is_null());
+    let class_name = c"HostileBox";
+    let mut dummy = 0_u64;
+    let id = crate::arc_abi::bn_rt_arc_register(
+        class_name.as_ptr(),
+        std::ptr::from_mut(&mut dummy).cast(),
+        1,
+        1,
+    );
+    assert_ne!(id, 0);
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(id, 2, 1), 1);
+    assert_eq!(crate::arc_abi::bn_rt_arc_finish_destroy(id), 0);
+    assert!(crate::arc_abi::bn_rt_arc_address(id).is_null());
+    assert_eq!(crate::arc_abi::bn_rt_arc_retain(id, 3, 1), -1);
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(id, 4, 1), -1);
+
+    // File C ABI on NULL outputs/paths and invalid handles returns non-zero status.
+    assert_ne!(crate::file_abi::bn_rt_file_new(std::ptr::null_mut()), 0);
+    assert_ne!(
+        crate::file_abi::bn_rt_file_open(std::ptr::null(), 0, std::ptr::null_mut()),
+        0
+    );
+    assert_ne!(crate::file_abi::bn_rt_file_retain(0), 0);
+    assert_ne!(crate::file_abi::bn_rt_file_release(0), 0);
+    assert_ne!(crate::file_abi::bn_rt_file_close(0), 0);
+    assert_ne!(crate::file_abi::bn_rt_file_write(0, std::ptr::null()), 0);
+    assert_ne!(
+        crate::file_abi::bn_rt_file_read_all(0, std::ptr::null_mut()),
+        0
+    );
+}

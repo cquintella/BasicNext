@@ -143,3 +143,181 @@ fn core_async_rejects_invalid_surface_uses() {
         );
     }
 }
+
+#[test]
+fn core_async_concurrent_fan_out_and_reverse_await_match_across_backends() {
+    let source = r#"IMPORT HOST.FileSystem AS FS
+
+ASYNC FUNCTION Compute(n AS INTEGER) AS INTEGER OR Error
+    LET acc AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO n
+        acc = acc + i
+    END FOR
+    RETURN acc
+END FUNCTION
+
+ASYNC FUNCTION Tag(prefix AS STRING, suffix AS STRING) AS STRING OR Error
+    RETURN prefix + "-" + suffix
+END FUNCTION
+
+ASYNC FUNCTION MaybeFail(fail AS BOOLEAN) AS INTEGER OR Error
+    IF fail THEN
+        LET f AS FS.File OR Error = FS.Open("/nonexistent-core-async-fanout-file", 0)
+        IF f IS Error THEN
+            RETURN f
+        END IF
+    END IF
+    RETURN 99
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET t1 AS Task OR Error = ASYNC Compute(10)
+    LET t2 AS Task OR Error = ASYNC Compute(20)
+    LET t3 AS Task OR Error = ASYNC Tag("worker", "3")
+    LET t4 AS Task OR Error = ASYNC MaybeFail(TRUE)
+    LET t5 AS Task OR Error = ASYNC MaybeFail(FALSE)
+    IF t1 IS Error OR t2 IS Error OR t3 IS Error OR t4 IS Error OR t5 IS Error THEN
+        PRINT "SUBMIT_ERR"
+        RETURN
+    END IF
+
+    // Await in reverse order to exercise concurrent completion channels.
+    LET r5 AS INTEGER OR Error = AWAIT t5(5000)
+    LET r4 AS INTEGER OR Error = AWAIT t4(5000)
+    LET r3 AS STRING OR Error = AWAIT t3(5000)
+    LET r2 AS INTEGER OR Error = AWAIT t2(5000)
+    LET r1 AS INTEGER OR Error = AWAIT t1(5000)
+
+    IF r5 IS INTEGER THEN
+        PRINT r5
+    END IF
+    IF r4 IS Error THEN
+        PRINT "FAIL4"
+    END IF
+    IF r3 IS STRING THEN
+        PRINT r3
+    END IF
+    IF r2 IS INTEGER THEN
+        PRINT r2
+    END IF
+    IF r1 IS INTEGER THEN
+        PRINT r1
+    END IF
+END FUNCTION
+"#;
+    assert_dual_parity!(source, "99\nFAIL4\nworker-3\n210\n55\n");
+}
+
+#[test]
+fn core_async_worker_local_arc_objects_and_error_paths_clean_up_on_both_backends() {
+    let source = r#"IMPORT HOST.FileSystem AS FS
+
+CLASS Box
+    PUBLIC label AS STRING
+
+    PUBLIC FUNCTION CONSTRUCTOR(text AS STRING)
+        SELF.label = text
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        SELF.label = ""
+    END FUNCTION
+END CLASS
+
+ASYNC FUNCTION UseArc(fail AS BOOLEAN) AS STRING OR Error
+    LET b1 AS Box = NEW Box("alpha")
+    LET b2 AS Box = NEW Box("beta")
+    IF fail THEN
+        LET f AS FS.File OR Error = FS.Open("/nonexistent-core-async-arc-file", 0)
+        IF f IS Error THEN
+            RETURN f
+        END IF
+    END IF
+    RETURN b1.label + ":" + b2.label
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET ok_task AS Task OR Error = ASYNC UseArc(FALSE)
+    LET err_task AS Task OR Error = ASYNC UseArc(TRUE)
+    IF ok_task IS Error OR err_task IS Error THEN
+        PRINT "SUBMIT_ERR"
+        RETURN
+    END IF
+    LET r_ok AS STRING OR Error = AWAIT ok_task(5000)
+    LET r_err AS STRING OR Error = AWAIT err_task(5000)
+    IF r_ok IS STRING THEN
+        PRINT r_ok
+    END IF
+    IF r_err IS Error THEN
+        PRINT "ARC_ERR"
+    END IF
+END FUNCTION
+"#;
+    assert_dual_parity!(source, "alpha:beta\nARC_ERR\n");
+}
+
+#[test]
+fn core_async_await_timeout_returns_typed_error_then_completes_on_both_backends() {
+    let source = r#"IMPORT HOST.Clock AS Clock
+
+ASYNC FUNCTION SlowSum() AS INTEGER OR Error
+    LET start_ns AS INT64 = Clock.Timer()
+    LET target_ns AS INT64 = start_ns + 250000000
+    LET spins AS INTEGER = 0
+    WHILE Clock.Timer() < target_ns
+        spins = spins + 1
+    END WHILE
+    RETURN 123
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET t AS Task OR Error = ASYNC SlowSum()
+    IF t IS Error THEN
+        RETURN t
+    END IF
+    LET first AS INTEGER OR Error = AWAIT t(15)
+    IF first IS Error THEN
+        PRINT "TIMED_OUT"
+    ELSE
+        PRINT "TOO_FAST"
+    END IF
+    LET second AS INTEGER OR Error = AWAIT t(5000)
+    IF second IS INTEGER THEN
+        PRINT second
+    ELSE
+        PRINT "SECOND_ERR"
+    END IF
+END FUNCTION
+"#;
+    assert_dual_parity!(source, "TIMED_OUT\n123\n");
+}
+
+#[test]
+fn core_async_unawaited_and_released_tasks_clean_up_without_leaks() {
+    let source = r#"ASYNC FUNCTION Background(n AS INTEGER) AS INTEGER OR Error
+    RETURN n + 1
+END FUNCTION
+
+FUNCTION SpawnAndDrop() AS VOID OR Error
+    LET t1 AS Task OR Error = ASYNC Background(1)
+    IF t1 IS Error THEN
+        RETURN t1
+    END IF
+    RELEASE t1
+    LET t2 AS Task OR Error = ASYNC Background(2)
+    IF t2 IS Error THEN
+        RETURN t2
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET r AS VOID OR Error = SpawnAndDrop()
+    IF r IS Error THEN
+        PRINT "ERR"
+    ELSE
+        PRINT "CLEAN"
+    END IF
+END FUNCTION
+"#;
+    assert_dual_parity!(source, "CLEAN\n");
+}

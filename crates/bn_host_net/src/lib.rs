@@ -187,9 +187,6 @@ impl Provider for NetProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        // Every fallible HOST.Net operation returns `T OR Error` built by
-        // the shared core (`bn_rt::net`); no network failure bypasses BN
-        // control flow (host-net.md). Buffer misuse stays a diagnostic.
         self.host_net_call(core, &format!("HOST.Net.{member}"), &arguments, span)
     }
 }
@@ -988,7 +985,6 @@ impl NetProvider {
                 self.tcp_listeners.remove(&id);
                 Ok(Value::Null)
             }
-
             _ => Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
                 format!("host function '{name}' is not available"),
@@ -997,3 +993,6 @@ impl NetProvider {
         }
     }
 }
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

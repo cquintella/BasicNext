@@ -389,3 +389,7 @@ fn write_bytes_argument(
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;
