@@ -104,6 +104,12 @@ pub trait ProcessControl {
     ///
     /// The operating-system error when the child cannot be contained.
     fn contain(&self, child: &Child) -> io::Result<Box<dyn ContainedTree>>;
+
+    /// Whether Windows spawns the child suspended (`CREATE_SUSPENDED`) so
+    /// [`Self::contain`] can assign it to a job object before resuming it.
+    fn starts_suspended(&self) -> bool {
+        true
+    }
 }
 
 /// The execution policy in force for one call. The interpreter reads it from
@@ -352,10 +358,12 @@ fn run_checked(
     // Starts suspended on Windows so the child cannot start any process
     // before it is assigned to its job object.
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        0x0000_0004, // CREATE_SUSPENDED
-    );
+    if control.starts_suspended() {
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            0x0000_0004, // CREATE_SUSPENDED
+        );
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

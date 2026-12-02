@@ -244,7 +244,7 @@ fn invalid_native_roots_cases(
     let missing_dir = config_dir.join("missing_root");
     let missing_escaped = missing_dir.display().to_string().replace('\\', "\\\\");
     let file_escaped = regular_file.display().to_string().replace('\\', "\\\\");
-    let mut invalid_cases: Vec<(&'static str, String)> = vec![
+    let base_cases: Vec<(&'static str, String)> = vec![
         (
             "libraries not a table",
             "[host]\nlibraries = 1\n".to_owned(),
@@ -277,6 +277,7 @@ fn invalid_native_roots_cases(
 
     #[cfg(unix)]
     {
+        let mut invalid_cases = base_cases;
         let link_root = config_dir.join("linked_providers");
         std::os::unix::fs::symlink(valid_absolute, &link_root).expect("create symlink root");
         let link_escaped = link_root.display().to_string().replace('\\', "\\\\");
@@ -292,12 +293,13 @@ fn invalid_native_roots_cases(
             "symlink root with trailing dot",
             format!("[host.libraries]\nnative_roots = [\"{link_escaped}/.\"]\n"),
         ));
+        invalid_cases
     }
     #[cfg(not(unix))]
     {
         let _ = valid_absolute;
+        base_cases
     }
-    invalid_cases
 }
 
 #[test]

@@ -2463,8 +2463,8 @@ fn dyn_probe_c_source(abi_version: u32, hash: &[u8; 32], init_marker: Option<&Pa
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {{
     (void)hinst; (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {{
-        FILE *f = fopen("{escaped}", "wb");
-        if (f) {{ fputs("loaded", f); fclose(f); }}
+        FILE *f = NULL;
+        if (fopen_s(&f, "{escaped}", "wb") == 0 && f != NULL) {{ fputs("loaded", f); fclose(f); }}
     }}
     return TRUE;
 }}

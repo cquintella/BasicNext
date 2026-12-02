@@ -20,6 +20,10 @@ impl ProcessControl for DirectProcessControl {
     fn contain(&self, _child: &Child) -> io::Result<Box<dyn ContainedTree>> {
         Ok(Box::new(DirectTree))
     }
+
+    fn starts_suspended(&self) -> bool {
+        false
+    }
 }
 
 struct FailingControl;
@@ -243,7 +247,7 @@ fn run_enforces_capture_limit_invalid_utf8_containment_and_wait_failures() {
 
     let adopt_err = run(
         "/bin/sh",
-        &["-c", "sleep 30"],
+        &["-c", "exec sleep 30"],
         &default_policy(),
         &FailingControl,
     )
@@ -252,7 +256,7 @@ fn run_enforces_capture_limit_invalid_utf8_containment_and_wait_failures() {
 
     let wait_err = run(
         "/bin/sh",
-        &["-c", "sleep 30"],
+        &["-c", "exec sleep 30"],
         &default_policy(),
         &FailingWaitControl,
     )
@@ -271,7 +275,7 @@ fn run_timeout_kills_child_and_drains_reader_threads() {
     };
     let err = run(
         "/bin/sh",
-        &["-c", "sleep 30"],
+        &["-c", "exec sleep 30"],
         &short,
         &DirectProcessControl,
     )

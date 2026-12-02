@@ -22,7 +22,14 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn file_uri(path: &Path) -> String {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    format!("file://{}", canonical.display())
+    let raw = canonical.to_string_lossy();
+    let normalized = if cfg!(windows) {
+        let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+        format!("/{}", stripped.replace('\\', "/"))
+    } else {
+        raw.into_owned()
+    };
+    format!("file://{normalized}")
 }
 
 fn lsp_diagnostics(entry: &Path, files: &[(&Path, &str)]) -> HashMap<String, Vec<String>> {
