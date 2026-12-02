@@ -90,12 +90,12 @@ fn bnmath_exports_come_from_the_module_file() {
     fs::create_dir_all(&bn_dir).expect("create modules/bn");
     fs::write(
         bn_dir.join("BNMath.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\n",
     )
     .expect("write BNMath.bn");
     fs::write(
         bn_dir.join("BNMath.binding"),
-        "binding\t1\narchive\tbn_math\n",
+        "binding\t2\narchive\tbn_math\n",
     )
     .expect("write BNMath.binding");
     let main = temp.path().join("main.bn");
@@ -119,12 +119,12 @@ fn bnmath_unknown_export_is_rejected() {
     fs::create_dir_all(&bn_dir).expect("create modules/bn");
     fs::write(
         bn_dir.join("BNMath.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\n",
     )
     .expect("write BNMath.bn");
     fs::write(
         bn_dir.join("BNMath.binding"),
-        "binding\t1\narchive\tbn_math\n",
+        "binding\t2\narchive\tbn_math\n",
     )
     .expect("write BNMath.binding");
     let main = temp.path().join("main.bn");

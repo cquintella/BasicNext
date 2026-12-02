@@ -458,10 +458,13 @@ impl Loader<'_> {
             )
         })?);
         self.states.insert(path.clone(), State::Loaded(id));
-        let binding = crate::module_binding::read_descriptor(&path)
+        let raw_binding = crate::module_binding::read_descriptor(&path)
             .map_err(|failure| binding_invalid(&failure, importer))?;
-        if let Some(table) = binding.as_deref() {
-            crate::module_binding::check_typed_members(table, |public| declares(&program, public))
+        let binding = match raw_binding {
+            Some(table) => {
+                let resolved = crate::module_binding::resolve_and_validate_binding(
+                    &program, &table,
+                )
                 .map_err(|detail| {
                     let failure = crate::module_binding::DescriptorFailure {
                         path: crate::module_binding::descriptor_path(&path),
@@ -469,7 +472,10 @@ impl Loader<'_> {
                     };
                     binding_invalid(&failure, importer)
                 })?;
-        }
+                Some(std::sync::Arc::new(resolved))
+            }
+            None => None,
+        };
         self.modules.push(LoadedModule {
             id,
             path,
@@ -960,29 +966,4 @@ fn binding_invalid(
             .expect("binding-invalid diagnostic schema is registered"),
         ),
     }
-}
-
-/// Whether `program` declares `name`: a top-level declaration, or
-/// `Class.Member`, a member function of a class it declares.
-fn declares(program: &Program, name: &str) -> bool {
-    let (class, member) = match name.split_once('.') {
-        Some((class, member)) => (class, Some(member)),
-        None => (name, None),
-    };
-    program.items.iter().any(|item| {
-        let Item::Declaration {
-            name: declared,
-            statements,
-            ..
-        } = item
-        else {
-            return false;
-        };
-        declared == class
-            && member.is_none_or(|member| {
-                statements.iter().any(|statement| {
-                    matches!(statement, crate::ast::Statement::MemberFunction { name, .. } if name == member)
-                })
-            })
-    })
 }

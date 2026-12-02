@@ -14,7 +14,7 @@ EXPORT CLASS Shapes\n\
 END CLASS\n";
 
 fn thunk_of(record: &str) -> Result<Thunk, String> {
-    let table = BindingTable::parse(&format!("binding\t1\nabi\t0\narchive\tshapes\n{record}\n"))
+    let table = BindingTable::parse(&format!("binding\t2\nabi\t0\narchive\tshapes\n{record}\n"))
         .map_err(|error| format!("{error:?}"))?;
     let module = ModuleSource::parse(SOURCE)?;
     library_thunks(&table, &module, &Callee::C)?

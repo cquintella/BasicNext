@@ -235,12 +235,12 @@ fn library_provider_seam_routes_calls_and_reenters_the_core() {
     fs::create_dir_all(&modules).expect("create modules/bn");
     fs::write(
         modules.join("TestSeam.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\nEXPORT FUNCTION SQRT(x AS FLOAT) AS FLOAT\nEND FUNCTION\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEXPORT FUNCTION SQRT(x AS FLOAT) AS FLOAT\n",
     )
     .expect("write TestSeam.bn");
     fs::write(
         modules.join("TestSeam.binding"),
-        "binding\t1\narchive\ttest_seam\n",
+        "binding\t2\narchive\ttest_seam\n",
     )
     .expect("write TestSeam.binding");
     let main_path = dir.join("runtime.bn");

@@ -147,6 +147,11 @@ fn field_declaration(field: &Field, aliases: &BTreeMap<String, String>) -> Strin
     if let Some(template) = aliases.get(&field.ty) {
         return template.replace("{name}", &field.name);
     }
+    if let Some(inner) = field.ty.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        && let Some((elem, count)) = inner.split_once(';')
+    {
+        return format!("{} {}[{}]", c_type(elem.trim()), field.name, count.trim());
+    }
     let mut declaration = c_type(&field.ty);
     declaration.push(' ');
     declaration.push_str(&field.name);
@@ -231,6 +236,7 @@ fn c_named_parameters(arguments: &str) -> String {
 
 fn c_type(ty: &str) -> String {
     match ty {
+        "u8" => "uint8_t",
         "i32" => "int32_t",
         "u32" => "uint32_t",
         "i64" => "int64_t",

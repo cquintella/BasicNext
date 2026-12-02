@@ -38,12 +38,35 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ";
 
-const PLANTED: &str = "binding\t1\narchive\ttest_lib\nnative\tResponse.SetStatus\tplanted_set_status\tself\ti64\tvoid|error\n";
+const PLANTED: &str =
+    "binding\t2\narchive\ttest_lib\nsymbol\tResponse.SetStatus\tplanted_set_status\n";
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
+const NATIVE_MODULE: &str = "\
+IMPORT HOST.NativeHandle AS NativeHandle
+EXPORT CLASS Response EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION Status() AS INTEGER
+    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error
+END CLASS
+";
+
+const PLAIN_MODULE: &str = "\
+EXPORT CLASS Response
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Status() AS INTEGER
+        RETURN 200
+    END FUNCTION
+    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error
+        RETURN
+    END FUNCTION
+END CLASS
+";
+
 /// A scratch program whose standard library is a copy of `modules/bn`.
-fn program_with_library(label: &str) -> TestDir {
+fn program_with_library_module(label: &str, module_source: &str) -> TestDir {
     let directory = TestDir::new(label).expect("create a test directory");
     let library = directory.join("modules/bn");
     fs::create_dir_all(&library).expect("create the library directory");
@@ -54,13 +77,13 @@ fn program_with_library(label: &str) -> TestDir {
             fs::copy(&path, library.join(name)).expect("copy a library module");
         }
     }
-    fs::write(
-        library.join("TestLib.bn"),
-        "EXPORT CLASS Response\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Status() AS INTEGER\n        RETURN 200\n    END FUNCTION\n    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error\n        RETURN\n    END FUNCTION\nEND CLASS\n",
-    )
-    .expect("write mock TestLib.bn");
+    fs::write(library.join("TestLib.bn"), module_source).expect("write mock TestLib.bn");
     fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
     directory
+}
+
+fn program_with_library(label: &str) -> TestDir {
+    program_with_library_module(label, NATIVE_MODULE)
 }
 
 fn descriptor_path(directory: &TestDir) -> std::path::PathBuf {
@@ -118,7 +141,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
         binding,
         Some(MemberBinding::Native(NativeBinding {
             symbol: "planted_set_status".to_owned(),
-            parameters: vec![AbiType::Int64],
+            parameters: vec![AbiType::Int32],
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Instance,
             stops: Vec::new(),
@@ -134,12 +157,22 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
     let Callee::Library { binding, .. } = library_callee(&module, ".Response.Status") else {
         panic!("Response.Status is a library member");
     };
-    assert_eq!(binding, None, "a member the descriptor does not list");
+    assert_eq!(
+        binding,
+        Some(MemberBinding::Native(NativeBinding {
+            symbol: "bn_test_lib_response_status".to_owned(),
+            parameters: Vec::new(),
+            result: ResultConvention::Value(AbiType::Int32),
+            receiver: Receiver::Instance,
+            stops: Vec::new(),
+        })),
+        "an unlisted bodyless member derives its canonical symbol and ABI shape"
+    );
 }
 
 #[test]
 fn binding_carried_nothing_when_the_library_ships_no_descriptor() {
-    let directory = program_with_library("binding-absent");
+    let directory = program_with_library_module("binding-absent", PLAIN_MODULE);
     let module = lowered(&directory.join("main.bn"));
     assert!(module.library_bindings.is_empty());
     assert!(module.library_modules.is_empty());
@@ -190,7 +223,7 @@ fn binding_carried_a_malformed_descriptor_stops_both_backends() {
     let directory = program_with_library("binding-malformed");
     fs::write(
         descriptor_path(&directory),
-        "binding\t1\narchive\ttest_lib\nnative\tResponse.SetStatus\tsym\tthis\t-\tvoid\n",
+        "binding\t2\narchive\ttest_lib\nnative\tResponse.SetStatus\tsym\tthis\t-\tvoid\n",
     )
     .expect("plant a malformed descriptor");
     assert_refused_on_both_backends(&directory, "line 3");
@@ -199,7 +232,7 @@ fn binding_carried_a_malformed_descriptor_stops_both_backends() {
 #[test]
 fn binding_carried_an_oversized_descriptor_stops_both_backends() {
     let directory = program_with_library("binding-oversized");
-    let mut text = String::from("binding\t1\narchive\ttest_lib\n");
+    let mut text = String::from("binding\t2\narchive\ttest_lib\n");
     while text.len() <= bn_ir::binding::MAX_BINDING_BYTES {
         text.push_str("# padding padding padding padding padding padding padding\n");
     }
@@ -241,13 +274,100 @@ fn binding_carried_a_descriptor_that_is_a_directory_stops_both_backends() {
 /// member, instead of being emitted as invalid LLVM.
 #[test]
 fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
-    let directory = program_with_library("binding-unlowered");
-    let planted = "binding\t1\narchive\ttest_lib\nhandle\tResponse\tbn_rt_test_lib_response_destroy\nnative\tResponse.CONSTRUCTOR\tbn_test_lib_response_create\tstatic\t-\thandle\nnative\tResponse.SetStatus\tbn_test_lib_response_set_status\tself\ti64\tendpoint|error\n";
+    let endpoint_module = "\
+IMPORT HOST.NativeHandle AS NativeHandle
+IMPORT HOST.Net AS Net
+EXPORT CLASS Response EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION Status() AS INTEGER
+    PUBLIC FUNCTION SetStatus(status AS INTEGER) AS Net.Endpoint OR Error
+END CLASS
+";
+    let endpoint_program = "\
+IMPORT HOST.Net AS Net
+IMPORT TestLib AS Web
+
+FUNCTION Start() AS VOID
+    LET response AS Web.Response = NEW Web.Response()
+    LET set AS Net.Endpoint OR Error = response.SetStatus(201)
+    IF set IS Error THEN
+        STOP 1
+    END IF
+    PRINT response.Status()
+END FUNCTION
+";
+    let directory = program_with_library_module("binding-unlowered", endpoint_module);
+    fs::write(directory.join("main.bn"), endpoint_program).expect("write endpoint main.bn");
+    let planted = "binding\t2\nabi\t0\narchive\ttest_lib\ndestroy\tResponse\tbn_rt_test_lib_response_destroy\nsymbol\tResponse.CONSTRUCTOR\tbn_test_lib_response_create\nsymbol\tResponse.SetStatus\tbn_test_lib_response_set_status\n";
     fs::write(descriptor_path(&directory), planted).expect("plant a descriptor");
     let entry = directory.join("main.bn");
+    // Build a matching archive so the archive/symbol check passes and lowering rejects endpoint|error.
+    let module = lowered(&entry);
+    let table = module
+        .library_bindings
+        .values()
+        .next()
+        .expect("resolved TestLib binding");
+    let hash_bytes = table
+        .interface_hash
+        .expect("resolved interface hash")
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let c_src = format!(
+        "#include <stdint.h>\n\
+         typedef struct {{ uint32_t abi_version; uint8_t interface_hash[32]; }} info_t;\n\
+         const info_t bn_test_lib_library_info = {{ 0u, {{{hash_bytes}}} }};\n\
+         void bn_rt_test_lib_response_destroy(void *p) {{ (void)p; }}\n\
+         void *bn_test_lib_response_create(const void *c) {{ (void)c; return (void *)0; }}\n\
+         int32_t bn_test_lib_response_set_status(const void *c, void *r, int32_t s, void *o) {{ (void)c; (void)r; (void)s; (void)o; return 0; }}\n\
+         int32_t bn_test_lib_response_status(const void *c, void *r) {{ (void)c; (void)r; return 200; }}\n"
+    );
+    let c_path = directory.join("test_lib.c");
+    let o_path = directory.join("test_lib.o");
+    let lib_dir = directory.join("libs");
+    fs::create_dir_all(&lib_dir).expect("create libs");
+    let archive_name = if cfg!(windows) {
+        "test_lib.lib"
+    } else {
+        "libtest_lib.a"
+    };
+    let archive_path = lib_dir.join(archive_name);
+    fs::write(&c_path, c_src).expect("write test_lib.c");
+    let cc_bin = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let cc_out = std::process::Command::new(&cc_bin)
+        .args(["-c"])
+        .arg(&c_path)
+        .arg("-o")
+        .arg(&o_path)
+        .output()
+        .expect("compile stub");
+    assert!(
+        cc_out.status.success(),
+        "compile stub: {}",
+        String::from_utf8_lossy(&cc_out.stderr)
+    );
+    let ar_out = std::process::Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive_path)
+        .arg(&o_path)
+        .output()
+        .expect("archive stub");
+    assert!(
+        ar_out.status.success(),
+        "archive stub: {}",
+        String::from_utf8_lossy(&ar_out.stderr)
+    );
+
     let artifact = directory.join("program");
     let mut command = bnc();
-    command.arg(&entry).arg("-o").arg(&artifact);
+    command
+        .arg("--library-path")
+        .arg(&lib_dir)
+        .arg(&entry)
+        .arg("-o")
+        .arg(&artifact);
     let mut output = run(command.current_dir(directory.path()), None, TOOL_TIMEOUT)
         .unwrap_or_else(|error| panic!("run bnc: {error}"));
     output.accept_expected_status();
@@ -258,5 +378,5 @@ fn binding_carried_a_form_without_lowering_is_refused_at_its_call_on_bnc() {
         stderr.contains("TestLib calls: Response.SetStatus"),
         "{stderr}"
     );
-    assert!(stderr.contains("main.bn:5:"), "{stderr}");
+    assert!(stderr.contains("main.bn:6:"), "{stderr}");
 }

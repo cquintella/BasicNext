@@ -108,11 +108,9 @@ END CLASS
     fs::write(
         modules.join("NativeMod.binding"),
         "\
-binding\t1
+binding\t2
 abi\t0
 archive\tbn_native_mod
-native\tFreeAdd\tbn_native_mod_free_add\tstatic\ti32,i32\ti32
-native\tOps.Touch\tbn_native_mod_ops_touch\tstatic\t-\tvoid
 ",
     )
     .expect("write NativeMod.binding");

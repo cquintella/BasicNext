@@ -16,6 +16,10 @@ use std::sync::Arc;
 
 use bn_ir::binding::{BindingError, BindingErrorReason, BindingTable, MAX_BINDING_BYTES};
 
+#[path = "module_binding_resolve.rs"]
+mod resolve;
+pub(crate) use resolve::resolve_module_binding;
+
 /// The extension of a descriptor, beside the module's `.bn`.
 const BINDING_EXTENSION: &str = "binding";
 
@@ -155,4 +159,40 @@ pub(crate) fn check_typed_members(
         }
     }
     Ok(())
+}
+
+/// Resolves a module's binding descriptor against its AST and verifies typed
+/// overloads against the module's declared public members.
+pub(crate) fn resolve_and_validate_binding(
+    program: &crate::ast::Program,
+    table: &BindingTable,
+) -> Result<BindingTable, String> {
+    let resolved = resolve_module_binding(program, table.clone())?;
+    check_typed_members(&resolved, |public| declares(program, public))?;
+    Ok(resolved)
+}
+
+/// Whether `program` declares `name`: a top-level declaration, or
+/// `Class.Member`, a member function of a class it declares.
+fn declares(program: &crate::ast::Program, name: &str) -> bool {
+    let (class, member) = match name.split_once(MEMBER_SEPARATOR) {
+        Some((class, member)) => (class, Some(member)),
+        None => (name, None),
+    };
+    program.items.iter().any(|item| {
+        let crate::ast::Item::Declaration {
+            name: declared,
+            statements,
+            ..
+        } = item
+        else {
+            return false;
+        };
+        declared == class
+            && member.is_none_or(|member| {
+                statements.iter().any(|statement| {
+                    matches!(statement, crate::ast::Statement::MemberFunction { name, .. } if name == member)
+                })
+            })
+    })
 }

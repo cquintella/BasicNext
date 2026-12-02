@@ -92,6 +92,7 @@ dependencies = [
  "bn_catalog",
  "bn_diag",
  "bn_frontend",
+ "bn_ir",
  "bn_source",
  "libc",
  "serde_json",
@@ -300,6 +301,7 @@ dependencies = [
  "bn_diag",
  "bn_source",
  "bn_types",
+ "sha2",
 ]
 
 [[package]]

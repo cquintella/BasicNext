@@ -20,7 +20,6 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const MODULE: &str = "\
 EXPORT CLASS Probe\n\
     PUBLIC STATIC FUNCTION Write() AS VOID OR Error\n\
-    END FUNCTION\n\
 END CLASS\n";
 
 const PROGRAM: &str = "\
@@ -175,10 +174,34 @@ fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
         "libbn_generic_probe.a"
     };
     let archive = archive_dir.join(archive_name);
+    let mut table = bn_ir::binding::BindingTable {
+        version: bn_ir::binding::BINDING_FORMAT_VERSION,
+        abi: Some(0),
+        archive: "bn_generic_probe".to_owned(),
+        ..bn_ir::binding::BindingTable::default()
+    };
+    table.members.insert(
+        "Probe.Write".to_owned(),
+        bn_ir::binding::MemberBinding::Native(bn_ir::binding::NativeBinding {
+            symbol: "bn_generic_probe_write".to_owned(),
+            parameters: Vec::new(),
+            result: bn_ir::binding::ResultConvention::VoidOrError,
+            receiver: bn_ir::binding::Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    let hash_init = bn_ir::binding::compute_interface_hash(&table, &[])
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let text = fs::read_to_string(probe_source()).expect("read real C probe");
     fs::write(
         &source,
-        text.replace("bn_abi_c_probe_write", "bn_generic_probe_write"),
+        format!(
+            "{}\nconst bn_library_info bn_generic_probe_library_info = {{ 0u, {{{hash_init}}} }};\n",
+            text.replace("bn_abi_c_probe_write", "bn_generic_probe_write")
+        ),
     )
     .expect("write independently named probe");
     compile_probe(&header, &source, &object);
@@ -193,9 +216,10 @@ fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
         "{}",
         String::from_utf8_lossy(&archived.stderr)
     );
-    let binding = binding_text()
-        .replace("archive\tbn_abi_c", "archive\tbn_generic_probe")
-        .replace("bn_abi_c_probe_write", "bn_generic_probe_write");
+    let binding = format!(
+        "{}symbol\tProbe.Write\tbn_generic_probe_write\n",
+        binding_text().replace("archive\tbn_abi_c", "archive\tbn_generic_probe")
+    );
     fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
     let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let compiled = run(
@@ -256,7 +280,7 @@ fn an_unused_library_import_does_not_require_its_native_archive() {
         .expect("write mock module");
     fs::write(
         library.join("BNWeb.binding"),
-        "binding\t1\narchive\tbn_web\n",
+        "binding\t2\narchive\tbn_web\n",
     )
     .expect("write mock binding");
     let source = directory.join("main.bn");
@@ -757,8 +781,35 @@ fn run_compiled_probe_with_perturbed_slot(slot: usize, expected_field: &str) {
         "libbn_layout_mismatch.a"
     };
     let archive = archive_dir.join(archive_name);
+    let binding = format!(
+        "{}symbol\tProbe.Write\tbn_layout_mismatch_write\n",
+        binding_text().replace("archive\tbn_abi_c", "archive\tbn_layout_mismatch")
+    );
+    let mut table = bn_ir::binding::BindingTable {
+        version: bn_ir::binding::BINDING_FORMAT_VERSION,
+        abi: Some(0),
+        archive: "bn_layout_mismatch".to_owned(),
+        ..bn_ir::binding::BindingTable::default()
+    };
+    table.members.insert(
+        "Probe.Write".to_owned(),
+        bn_ir::binding::MemberBinding::Native(bn_ir::binding::NativeBinding {
+            symbol: "bn_layout_mismatch_write".to_owned(),
+            parameters: Vec::new(),
+            result: bn_ir::binding::ResultConvention::VoidOrError,
+            receiver: bn_ir::binding::Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
+    let hash_init = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let c_code = format!(
         "#include \"bn_abi.h\"\n\
+         const bn_library_info bn_layout_mismatch_library_info = {{ 0u, {{{hash_init}}} }};\n\
          int32_t bn_layout_mismatch_write(const bn_ctx *ctx) {{\n\
              uint32_t layout[BN_ABI_LAYOUT_COUNT] = {{BN_ABI_C_LAYOUT_VALUES}};\n\
              layout[{slot}] += 1u;\n\
@@ -778,9 +829,6 @@ fn run_compiled_probe_with_perturbed_slot(slot: usize, expected_field: &str) {
         "{}",
         String::from_utf8_lossy(&archived.stderr)
     );
-    let binding = binding_text()
-        .replace("archive\tbn_abi_c", "archive\tbn_layout_mismatch")
-        .replace("bn_abi_c_probe_write", "bn_layout_mismatch_write");
     fs::write(root.join("modules/bn/BNAbiC.binding"), binding).expect("write descriptor");
     let artifact = root.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let compiled = run(
@@ -1529,7 +1577,32 @@ fn assert_legacy_prefix_consumer_links_on_bnc(header: &Path) {
         "libbn_legacy_prefix.a"
     };
     let legacy_archive = archive_dir.join(legacy_archive_name);
-    fs::write(&legacy_c, LEGACY_PREFIX_C).expect("write legacy prefix C consumer");
+    let mut legacy_table = bn_ir::binding::BindingTable {
+        version: bn_ir::binding::BINDING_FORMAT_VERSION,
+        abi: Some(0),
+        archive: "bn_legacy_prefix".to_owned(),
+        ..bn_ir::binding::BindingTable::default()
+    };
+    legacy_table.members.insert(
+        "Probe.Write".to_owned(),
+        bn_ir::binding::MemberBinding::Native(bn_ir::binding::NativeBinding {
+            symbol: "bn_legacy_prefix_write".to_owned(),
+            parameters: Vec::new(),
+            result: bn_ir::binding::ResultConvention::VoidOrError,
+            receiver: bn_ir::binding::Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    let legacy_hash = bn_ir::binding::compute_interface_hash(&legacy_table, &[]);
+    let legacy_hash_init = legacy_hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let legacy_c_full = format!(
+        "{LEGACY_PREFIX_C}\ntypedef struct {{ uint32_t abi_version; uint8_t interface_hash[32]; }} legacy_library_info;\nconst legacy_library_info bn_legacy_prefix_library_info = {{ 0u, {{{legacy_hash_init}}} }};\n"
+    );
+    fs::write(&legacy_c, legacy_c_full).expect("write legacy prefix C consumer");
     compile_c_without_implicit_declarations(header, &legacy_c, &legacy_o);
     let archived = Command::new("llvm-ar")
         .arg("crs")
@@ -1542,9 +1615,10 @@ fn assert_legacy_prefix_consumer_links_on_bnc(header: &Path) {
         "{}",
         String::from_utf8_lossy(&archived.stderr)
     );
-    let legacy_binding = binding_text()
-        .replace("archive\tbn_abi_c", "archive\tbn_legacy_prefix")
-        .replace("bn_abi_c_probe_write", "bn_legacy_prefix_write");
+    let legacy_binding = format!(
+        "{}symbol\tProbe.Write\tbn_legacy_prefix_write\n",
+        binding_text().replace("archive\tbn_abi_c", "archive\tbn_legacy_prefix")
+    );
     fs::write(
         legacy_root.join("modules/bn/BNAbiC.binding"),
         legacy_binding,
@@ -1621,7 +1695,7 @@ fn assert_unused_and_missing_archive_resolution() {
     .expect("write unused module");
     fs::write(
         unused_lib.join("BNUnusedCompat.binding"),
-        "binding\t1\nabi\t0\narchive\tbn_unused_compat\n",
+        "binding\t2\nabi\t0\narchive\tbn_unused_compat\n",
     )
     .expect("write unused binding");
     let unused_src = unused_dir.join("main.bn");
@@ -1724,4 +1798,313 @@ fn sdk_upgrade_preserves_static_callers_and_resolution() {
 
     // 5. bnc still links an unused import without its archive and diagnoses missing used archive.
     assert_unused_and_missing_archive_resolution();
+}
+
+fn compile_c_archive(header: &Path, root: &Path, archive: &str, c_source: &str) -> PathBuf {
+    let c_path = root.join(format!("{archive}.c"));
+    let obj_path = root.join(format!("{archive}.o"));
+    let archive_file = if cfg!(windows) {
+        format!("{archive}.lib")
+    } else {
+        format!("lib{archive}.a")
+    };
+    let lib_dir = root.join("libs");
+    fs::create_dir_all(&lib_dir).expect("create libs dir");
+    let archive_path = lib_dir.join(archive_file);
+    if archive_path.exists() {
+        let _ = fs::remove_file(&archive_path);
+    }
+    fs::write(&c_path, c_source).expect("write test C provider");
+    compile_c_without_implicit_declarations(header, &c_path, &obj_path);
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive_path)
+        .arg(&obj_path)
+        .output()
+        .expect("run llvm-ar");
+    assert!(
+        archived.status.success(),
+        "llvm-ar failed: {}",
+        String::from_utf8_lossy(&archived.stderr)
+    );
+    lib_dir
+}
+
+fn assert_both_fail_binding_invalid(
+    entry: &Path,
+    home: &Path,
+    lib_dir: Option<&Path>,
+    expected_fragments: &[&str],
+    label: &str,
+) {
+    let mut bni_cmd = bni();
+    bni_cmd.env("BN_HOME", home).arg("check").arg(entry);
+    if let Some(dir) = lib_dir {
+        bni_cmd.arg("--library-path").arg(dir);
+    }
+    let bni_out = run(&mut bni_cmd, None, TOOL_TIMEOUT).expect("run bni check");
+    let bni_stderr = String::from_utf8_lossy(&bni_out.stderr);
+    assert!(
+        !bni_out.status.success(),
+        "{label}: bni check unexpectedly succeeded"
+    );
+    assert!(
+        bni_stderr.contains("BINDING_INVALID"),
+        "{label}: bni check expected BINDING_INVALID, got:\n{bni_stderr}"
+    );
+
+    let artifact = home.join(format!("out_{label}{}", std::env::consts::EXE_SUFFIX));
+    let mut bnc_cmd = bnc();
+    bnc_cmd
+        .env("BN_HOME", home)
+        .arg(entry)
+        .arg("-o")
+        .arg(&artifact);
+    if let Some(dir) = lib_dir {
+        bnc_cmd.arg("--library-path").arg(dir);
+    }
+    let bnc_out = run(&mut bnc_cmd, None, TOOL_TIMEOUT).expect("run bnc");
+    let bnc_stderr = String::from_utf8_lossy(&bnc_out.stderr);
+    assert!(
+        !bnc_out.status.success(),
+        "{label}: bnc unexpectedly succeeded"
+    );
+    assert!(
+        bnc_stderr.contains("BINDING_INVALID"),
+        "{label}: bnc expected BINDING_INVALID, got:\n{bnc_stderr}"
+    );
+    for fragment in expected_fragments {
+        assert!(
+            bni_stderr.contains(fragment),
+            "{label}: bni check missing `{fragment}` in:\n{bni_stderr}"
+        );
+        assert!(
+            bnc_stderr.contains(fragment),
+            "{label}: bnc missing `{fragment}` in:\n{bnc_stderr}"
+        );
+    }
+}
+
+#[test]
+fn native_members_match_descriptor_and_symbols() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let profile_dir = header.parent().expect("target profile directory");
+
+    // 1. Valid binding 2 fixture (BNAbiC) with derived shapes and naming rule passes both bni check and bnc.
+    let valid_probe = program();
+    let probe_check = run(
+        bni()
+            .env("BN_HOME", valid_probe.path())
+            .arg("check")
+            .arg("--library-path")
+            .arg(profile_dir)
+            .arg(valid_probe.join("main.bn")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("bni check BNAbiC");
+    assert!(
+        probe_check.status.success(),
+        "bni check BNAbiC failed: {}",
+        String::from_utf8_lossy(&probe_check.stderr)
+    );
+    assert_eq!(stdout_of(&valid_probe, "bnc"), LINE.as_bytes());
+
+    // 2. binding 1 descriptor is refused with BINDING_INVALID naming file, line 1, and version 2.
+    let legacy_dir = TestDir::new("binding-v1-refused").expect("test dir");
+    let legacy_mod = legacy_dir.join("modules/bn");
+    fs::create_dir_all(&legacy_mod).expect("modules dir");
+    fs::write(
+        legacy_mod.join("BNLegacy.bn"),
+        "EXPORT FUNCTION Ping() AS INT64\n",
+    )
+    .expect("write BNLegacy.bn");
+    fs::write(
+        legacy_mod.join("BNLegacy.binding"),
+        "binding\t1\nabi\t0\narchive\tbn_legacy\nnative\tPing\tbn_legacy_ping\tstatic\t-\ti64\n",
+    )
+    .expect("write BNLegacy.binding");
+    let legacy_entry = legacy_dir.join("main.bn");
+    fs::write(
+        &legacy_entry,
+        "IMPORT BNLegacy AS L\nFUNCTION Start() AS VOID\n    PRINT L.Ping()\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_both_fail_binding_invalid(
+        &legacy_entry,
+        legacy_dir.path(),
+        None,
+        &["BNLegacy.binding", "line 1", "2"],
+        "binding_v1_refused",
+    );
+
+    // 3. Removed `handle` record is refused in binding 2.
+    let handle_rec_dir = TestDir::new("binding-v2-handle-refused").expect("test dir");
+    let handle_mod = handle_rec_dir.join("modules/bn");
+    fs::create_dir_all(&handle_mod).expect("modules dir");
+    fs::write(
+        handle_mod.join("BNHandleRec.bn"),
+        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS Item EXTENDS NativeHandle\n    PUBLIC FUNCTION Value() AS INT64\nEND CLASS\n",
+    )
+    .expect("write BNHandleRec.bn");
+    fs::write(
+        handle_mod.join("BNHandleRec.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_handle_rec\nhandle\tItem\tbn_handle_rec_item_destroy\n",
+    )
+    .expect("write BNHandleRec.binding");
+    let handle_entry = handle_rec_dir.join("main.bn");
+    fs::write(
+        &handle_entry,
+        "IMPORT BNHandleRec AS H\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_both_fail_binding_invalid(
+        &handle_entry,
+        handle_rec_dir.path(),
+        None,
+        &["BNHandleRec.binding", "handle"],
+        "binding_v2_handle_refused",
+    );
+
+    // 4. Extra descriptor entry not declared in .bn is refused by both bni check and bnc.
+    let extra_dir = TestDir::new("binding-v2-extra-member").expect("test dir");
+    let extra_mod = extra_dir.join("modules/bn");
+    fs::create_dir_all(&extra_mod).expect("modules dir");
+    fs::write(
+        extra_mod.join("BNExtra.bn"),
+        "EXPORT FUNCTION RealFn(x AS INT64) AS INT64\n",
+    )
+    .expect("write BNExtra.bn");
+    fs::write(
+        extra_mod.join("BNExtra.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_extra\nsymbol\tGhostFn\tbn_extra_ghost\n",
+    )
+    .expect("write BNExtra.binding");
+    let extra_entry = extra_dir.join("main.bn");
+    fs::write(
+        &extra_entry,
+        "IMPORT BNExtra AS E\nFUNCTION Start() AS VOID\n    PRINT E.RealFn(1)\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_both_fail_binding_invalid(
+        &extra_entry,
+        extra_dir.path(),
+        None,
+        &["BNExtra.binding", "GhostFn"],
+        "extra_member",
+    );
+
+    // 5. Mismatched explicit native shape is refused by both bni check and bnc.
+    let shape_dir = TestDir::new("binding-v2-shape-mismatch").expect("test dir");
+    let shape_mod = shape_dir.join("modules/bn");
+    fs::create_dir_all(&shape_mod).expect("modules dir");
+    fs::write(
+        shape_mod.join("BNShapeBad.bn"),
+        "EXPORT FUNCTION AddOne(x AS INT64) AS INT64\n",
+    )
+    .expect("write BNShapeBad.bn");
+    fs::write(
+        shape_mod.join("BNShapeBad.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_shape_bad\nnative\tAddOne\tbn_shape_bad_add_one\tstatic\tstring\ti64\n",
+    )
+    .expect("write BNShapeBad.binding");
+    let shape_entry = shape_dir.join("main.bn");
+    fs::write(
+        &shape_entry,
+        "IMPORT BNShapeBad AS S\nFUNCTION Start() AS VOID\n    PRINT S.AddOne(1)\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_both_fail_binding_invalid(
+        &shape_entry,
+        shape_dir.path(),
+        None,
+        &["BNShapeBad.binding", "AddOne"],
+        "shape_mismatch",
+    );
+
+    // 6. Missing symbol in static archive (including destroy symbol) is refused by both bni check and bnc.
+    let miss_dir = TestDir::new("binding-v2-missing-symbol").expect("test dir");
+    let miss_mod = miss_dir.join("modules/bn");
+    fs::create_dir_all(&miss_mod).expect("modules dir");
+    fs::write(
+        miss_mod.join("BNMiss.bn"),
+        "\
+IMPORT HOST.NativeHandle AS NativeHandle
+EXPORT FUNCTION DoubleVal(x AS INT64) AS INT64
+EXPORT CLASS Box EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR(v AS INT64)
+    PUBLIC FUNCTION Get() AS INT64
+END CLASS
+",
+    )
+    .expect("write BNMiss.bn");
+    fs::write(
+        miss_mod.join("BNMiss.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_miss\n",
+    )
+    .expect("write BNMiss.binding");
+    let miss_entry = miss_dir.join("main.bn");
+    fs::write(
+        &miss_entry,
+        "IMPORT BNMiss AS M\nFUNCTION Start() AS VOID\n    PRINT M.DoubleVal(21)\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let miss_libs = compile_c_archive(
+        &header,
+        miss_dir.path(),
+        "bn_miss",
+        "\
+#include \"bn_abi.h\"
+int64_t bn_miss_double_val(const bn_ctx *ctx, int64_t x) { (void)ctx; return x * 2; }
+uint64_t bn_miss_box_new(const bn_ctx *ctx, int64_t v) { (void)ctx; return (uint64_t)v; }
+int64_t bn_miss_box_get(const bn_ctx *ctx, uint64_t h) { (void)ctx; return (int64_t)h; }
+const bn_library_info bn_miss_library_info = { 0, {0} };
+",
+    );
+    assert_both_fail_binding_invalid(
+        &miss_entry,
+        miss_dir.path(),
+        Some(&miss_libs),
+        &["bn_miss_box_destroy"],
+        "missing_destroy_symbol",
+    );
+
+    // 7. Mismatched interface hash in bn_<lib>_library_info is refused by both bni check and bnc.
+    let hash_dir = TestDir::new("binding-v2-hash-mismatch").expect("test dir");
+    let hash_mod = hash_dir.join("modules/bn");
+    fs::create_dir_all(&hash_mod).expect("modules dir");
+    fs::write(
+        hash_mod.join("BNHash.bn"),
+        "EXPORT FUNCTION Ping(x AS INT64) AS INT64\n",
+    )
+    .expect("write BNHash.bn");
+    fs::write(
+        hash_mod.join("BNHash.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_hash\n",
+    )
+    .expect("write BNHash.binding");
+    let hash_entry = hash_dir.join("main.bn");
+    fs::write(
+        &hash_entry,
+        "IMPORT BNHash AS H\nFUNCTION Start() AS VOID\n    PRINT H.Ping(1)\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let hash_libs = compile_c_archive(
+        &header,
+        hash_dir.path(),
+        "bn_hash",
+        "\
+#include \"bn_abi.h\"
+int64_t bn_hash_ping(const bn_ctx *ctx, int64_t x) { (void)ctx; return x; }
+const bn_library_info bn_hash_library_info = { 0, { 0xde, 0xad, 0xbe, 0xef } };
+",
+    );
+    assert_both_fail_binding_invalid(
+        &hash_entry,
+        hash_dir.path(),
+        Some(&hash_libs),
+        &["bn_hash_library_info", "interface hash"],
+        "hash_mismatch",
+    );
 }

@@ -1,0 +1,212 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Native symbol naming rules and canonical `bn-interface-1` SHA-256 hashing
+//! shared by the frontend, `bn_thunk_build`, `bni` and `bnc`.
+
+use std::fmt::Write as _;
+
+use sha2::{Digest as _, Sha256};
+
+use super::{
+    AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
+};
+
+/// Prefix line of the canonical interface hash input (`bn-interface-1`).
+pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-1";
+
+/// Converts a Basic Next identifier (`AddInt32`, `ArcHandleBox`, `TOHOUR`) to
+/// its deterministic lowercase `snake_case` C symbol component.
+#[must_use]
+pub fn to_snake_case(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut out = String::with_capacity(name.len() + 4);
+    for (index, &ch) in chars.iter().enumerate() {
+        if ch == '_' {
+            if !out.ends_with('_') {
+                out.push('_');
+            }
+            continue;
+        }
+        if ch.is_ascii_uppercase() {
+            let prev = index.checked_sub(1).and_then(|i| chars.get(i)).copied();
+            let next = chars.get(index + 1).copied();
+            let boundary = match prev {
+                None | Some('_') => false,
+                Some(p) if p.is_ascii_lowercase() || p.is_ascii_digit() => true,
+                Some(p) if p.is_ascii_uppercase() => next.is_some_and(|n| n.is_ascii_lowercase()),
+                _ => false,
+            };
+            if boundary && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// The C symbol prefix for an archive (`bn_abi_c` → `bn_abi_c`; `test_lib` → `bn_test_lib`).
+#[must_use]
+pub fn library_symbol_prefix(archive: &str) -> String {
+    if archive.starts_with("bn_") {
+        archive.to_owned()
+    } else {
+        format!("bn_{archive}")
+    }
+}
+
+/// Default C symbol name for a native member, constructor, or free function.
+#[must_use]
+pub fn default_member_symbol(archive: &str, class: Option<&str>, member: &str) -> String {
+    let prefix = library_symbol_prefix(archive);
+    match class {
+        Some(class) if member == "CONSTRUCTOR" => {
+            format!("{prefix}_{}_new", to_snake_case(class))
+        }
+        Some(class) => {
+            format!(
+                "{prefix}_{}_{}",
+                to_snake_case(class),
+                to_snake_case(member)
+            )
+        }
+        None => format!("{prefix}_{}", to_snake_case(member)),
+    }
+}
+
+/// Default C destroy symbol name for a class extending `HOST.NativeHandle`.
+#[must_use]
+pub fn default_destroy_symbol(archive: &str, class: &str) -> String {
+    format!(
+        "{}_{}_destroy",
+        library_symbol_prefix(archive),
+        to_snake_case(class)
+    )
+}
+
+/// The `bn_<lib>_library_info` symbol name for `archive`.
+#[must_use]
+pub fn library_info_symbol(archive: &str) -> String {
+    format!("{}_library_info", library_symbol_prefix(archive))
+}
+
+/// Canonical word for a receiver (`self` or `static`).
+#[must_use]
+pub const fn receiver_word(receiver: Receiver) -> &'static str {
+    match receiver {
+        Receiver::Instance => "self",
+        Receiver::Static => "static",
+    }
+}
+
+/// Canonical parameter list (`-` or comma-separated ABI words).
+#[must_use]
+pub fn params_word(parameters: &[AbiType]) -> String {
+    if parameters.is_empty() {
+        return "-".to_owned();
+    }
+    parameters
+        .iter()
+        .map(|ty| ty.word())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Canonical result word (including `|stop:ID+ID`).
+#[must_use]
+pub fn result_word(convention: ResultConvention, stops: &[bn_diag::DiagId]) -> String {
+    match convention {
+        ResultConvention::Void => "void".to_owned(),
+        ResultConvention::Value(ty) => ty.word().to_owned(),
+        ResultConvention::VoidOrError => "void|error".to_owned(),
+        ResultConvention::ValueOrError(ty) => format!("{}|error", ty.word()),
+        ResultConvention::ValueOrNa(ty) => format!("{}|na", ty.word()),
+        ResultConvention::ValueOrNaOrError(ty) => format!("{}|na|error", ty.word()),
+        ResultConvention::ErrorOrNa => "error|na".to_owned(),
+        ResultConvention::ValueOrStop(ty) => {
+            let ids = stops
+                .iter()
+                .map(|id| id.code())
+                .collect::<Vec<_>>()
+                .join("+");
+            format!("{}|stop:{ids}", ty.word())
+        }
+    }
+}
+
+/// Canonical `bn-interface-1` text hashed for `bn_<lib>_library_info`.
+///
+/// Includes the ABI version, sorted exported constants `(name, type, value)`,
+/// sorted native handle destroy symbols, and sorted native member shapes;
+/// excludes BN bodies, comments, layout, link requirements, and capabilities.
+#[must_use]
+pub fn canonical_interface_text(
+    table: &BindingTable,
+    exported_constants: &[(String, String, String)],
+) -> String {
+    let mut text = String::new();
+    let abi = table.abi.unwrap_or(0);
+    let _ = writeln!(text, "{INTERFACE_HASH_PREFIX}");
+    let _ = writeln!(text, "abi\t{abi}");
+
+    let mut constants: Vec<&(String, String, String)> = exported_constants.iter().collect();
+    constants.sort();
+    for (name, ty, value) in constants {
+        let _ = writeln!(text, "const\t{name}\t{ty}\t{value}");
+    }
+
+    for (class, handle) in &table.handles {
+        let HandleBinding::Arc { destructor } = handle;
+        let _ = writeln!(text, "handle\t{class}\t{destructor}");
+    }
+
+    for (member, binding) in &table.members {
+        let MemberBinding::Native(NativeBinding {
+            symbol,
+            parameters,
+            result,
+            receiver,
+            stops,
+        }) = binding
+        else {
+            continue;
+        };
+        let _ = writeln!(
+            text,
+            "native\t{member}\t{symbol}\t{}\t{}\t{}",
+            receiver_word(*receiver),
+            params_word(parameters),
+            result_word(*result, stops),
+        );
+    }
+
+    text
+}
+
+/// SHA-256 digest of [`canonical_interface_text`].
+#[must_use]
+pub fn compute_interface_hash(
+    table: &BindingTable,
+    exported_constants: &[(String, String, String)],
+) -> [u8; 32] {
+    let canonical = canonical_interface_text(table, exported_constants);
+    let digest = Sha256::digest(canonical.as_bytes());
+    let mut bytes = [0u8; 32];
+    bytes.copy_from_slice(&digest);
+    bytes
+}
+
+/// Lowercase hexadecimal representation of a 32-byte interface hash.
+#[must_use]
+pub fn format_interface_hash(hash: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for byte in hash {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}

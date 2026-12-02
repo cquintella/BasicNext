@@ -60,7 +60,7 @@ fn reading_a_fifo_answers_at_once() {
 
 fn typed_table() -> bn_ir::binding::BindingTable {
     bn_ir::binding::BindingTable::parse(
-        "binding\t1\narchive\tbn_math\nnative\tABS_INT64\tbn_math_abs_int64\tstatic\ti64\ti64\n",
+        "binding\t2\narchive\tbn_math\nnative\tABS_INT64\tbn_math_abs_int64\tstatic\ti64\ti64\n",
     )
     .expect("descriptor")
 }

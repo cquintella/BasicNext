@@ -31,7 +31,7 @@ fn program_with_abi(label: &str, abi: u32) -> TestDir {
     fs::write(directory.join("main.bn"), PROGRAM).expect("write the program");
     fs::write(
         library.join("BNWeb.binding"),
-        format!("binding\t1\nabi\t{abi}\narchive\tbn_web\n"),
+        format!("binding\t2\nabi\t{abi}\narchive\tbn_web\n"),
     )
     .expect("write the descriptor");
     directory

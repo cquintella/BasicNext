@@ -207,12 +207,12 @@ fn library_provider_is_not_lowered_as_executable_bn() {
     std::fs::create_dir_all(&bn_dir).expect("create modules/bn");
     std::fs::write(
         bn_dir.join("TestData.bn"),
-        "EXPORT CLASS DataBox\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nRETURN 0\nEND FUNCTION\nEND CLASS\n",
+        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS DataBox EXTENDS NativeHandle\nPUBLIC FUNCTION CONSTRUCTOR()\nPUBLIC FUNCTION RowCount() AS INTEGER\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nEND CLASS\n",
     )
     .expect("write TestData.bn");
     std::fs::write(
         bn_dir.join("TestData.binding"),
-        "binding\t1\nabi\t0\narchive\ttest_data\nhandle\tDataBox\tbn_rt_test_data_box_destroy\n",
+        "binding\t2\nabi\t0\narchive\ttest_data\ndestroy\tDataBox\tbn_rt_test_data_box_destroy\n",
     )
     .expect("write TestData.binding");
     let entry = temp.path().join("main.bn");

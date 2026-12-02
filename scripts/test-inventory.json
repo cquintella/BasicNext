@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::abi_c_library::native_members_match_descriptor_and_symbols",
+    "bn_cli::lib/bn_cli::native_archive::tests::elf64_archive_reads_symbols_and_library_info",
+    "bn_cli::lib/bn_cli::native_archive::tests::macho64_archive_reads_symbols_and_library_info",
+    "bn_cli::lib/bn_cli::native_archive::tests::coff_archive_reads_symbols_and_library_info",
     "bn::test/frontend::native_member_fixtures::native_handle_class_with_alias_and_bodyless_and_bn_members_analyzes",
     "bn::test/frontend::native_member_fixtures::native_handle_class_with_qualified_host_extends_analyzes",
     "bn::test/frontend::native_member_fixtures::bodyless_free_function_and_class_member_in_native_module_analyzes",

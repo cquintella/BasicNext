@@ -487,7 +487,24 @@ impl Analyzer {
                         validate_returns(&body.statements, &signature.return_type, false)?;
                     }
                 }
-                Statement::MemberFunction { body: None, .. } => {}
+                Statement::MemberFunction {
+                    parameters,
+                    signature,
+                    body: None,
+                    ..
+                } => {
+                    if let Some(signature) = signature {
+                        let return_type = self.resolve_reference(&signature.return_type);
+                        self.record_return_type(Some(signature), Some(&return_type));
+                        for parameter in &signature.parameters {
+                            let _ = self.resolve_reference(&parameter.type_ref);
+                        }
+                    } else {
+                        for parameter in parameters {
+                            let _ = self.resolve_reference(&parameter.type_ref);
+                        }
+                    }
+                }
             }
             terminated = matches!(
                 statement,

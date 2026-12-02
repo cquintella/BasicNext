@@ -140,6 +140,15 @@ pub struct bn_report {
     pub cause: *mut c_char,
 }
 
+/// Interface identity exported by a native provider as `bn_<lib>_library_info`.
+#[allow(non_camel_case_types, reason = "the C ABI spells this bn_library_info")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct bn_library_info {
+    pub abi_version: u32,
+    pub interface_hash: [u8; 32],
+}
+
 /// Answers whether the program declared `capability`.
 pub type BnAllows = extern "C" fn(*mut c_void, *const c_char) -> i32;
 

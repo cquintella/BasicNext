@@ -49,7 +49,7 @@ fn pi_and_angle_conversions_print_the_same_on_both_backends() {
     .expect("write synthetic BNMath.bn");
     fs::write(
         modules_dir.join("BNMath.binding"),
-        "binding\t1\narchive\tbn_math\nbody\tDegreeToRad\nbody\tRadToDegree\nbody\tDegreeToRad_FLOAT32\n",
+        "binding\t2\narchive\tbn_math\n",
     )
     .expect("write synthetic BNMath.binding");
     let source = directory.join("program.bn");

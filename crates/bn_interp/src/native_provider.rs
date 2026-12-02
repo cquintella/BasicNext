@@ -845,6 +845,23 @@ fn call_span() -> Span {
     }
 }
 
+/// Builds a native provider from a pre-resolved [`BindingTable`] and thunk
+/// table, or a provider that reports `LIBRARY_PROVIDER_UNAVAILABLE` on the
+/// first call when a thunk fails to load.
+#[must_use]
+pub fn native_library_table(
+    name: &'static str,
+    path: &'static str,
+    table: &BindingTable,
+    thunks: ThunkLookup,
+    fields: FieldLookup,
+) -> Box<dyn Provider> {
+    match NativeProvider::load(name, path, table, thunks, fields) {
+        Ok(provider) => Box::new(provider),
+        Err(_) => Box::new(Unloaded { name }),
+    }
+}
+
 /// Builds a native provider from its binding descriptor and thunk table, or a
 /// provider that reports `LIBRARY_PROVIDER_UNAVAILABLE` on the first call when
 /// the descriptor or a thunk fails to load.
@@ -859,10 +876,7 @@ pub fn native_library(
     let Ok(table) = BindingTable::parse(descriptor) else {
         return Box::new(Unloaded { name });
     };
-    match NativeProvider::load(name, path, &table, thunks, fields) {
-        Ok(provider) => Box::new(provider),
-        Err(_) => Box::new(Unloaded { name }),
-    }
+    native_library_table(name, path, &table, thunks, fields)
 }
 
 struct Unloaded {

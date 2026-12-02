@@ -21,7 +21,7 @@ use std::fs;
 use std::process::Command;
 use std::time::Duration;
 
-use bn_ir::binding::{BindingTable, HandleBinding};
+use bn_ir::binding::BindingTable;
 use support::{TestDir, bnc, bni, run, workspace_root};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -74,19 +74,17 @@ fn run_on_backend(directory: &TestDir, backend: &str) -> support::ProcessOutput 
 #[test]
 fn descriptor_parses_three_field_arc_handle_record() {
     let descriptor = "\
-binding\t1
+binding\t2
 archive\tprobe
-handle\tBox\tbn_probe_box_destroy
+destroy\tBox\tbn_probe_box_destroy
 ";
     let table = BindingTable::parse(descriptor).expect("valid descriptor");
     assert_eq!(
-        table.handle("Box"),
-        Some(&HandleBinding::Arc {
-            destructor: "bn_probe_box_destroy".to_owned(),
-        })
+        table.destroy_overrides.get("Box").map(String::as_str),
+        Some("bn_probe_box_destroy")
     );
     let legacy = "\
-binding\t1
+binding\t2
 archive\tprobe
 handle\tLegacy\tbn_probe_retain\tbn_probe_release
 ";

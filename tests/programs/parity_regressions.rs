@@ -332,7 +332,7 @@ fn bnmath_limits_class_reads_the_range_constants() {
     .expect("write synthetic BNMath.bn");
     fs::write(
         modules_dir.join("BNMath.binding"),
-        "binding\t1\narchive\tbn_math\n",
+        "binding\t2\narchive\tbn_math\n",
     )
     .expect("write synthetic BNMath.binding");
     let path = directory.join("limits.bn");
@@ -1417,7 +1417,9 @@ fn owned_temporary_tested_with_is_error_is_released_on_return() {
     fs::create_dir_all(&modules_dir).expect("create modules/bn");
     fs::write(
         modules_dir.join("BNData.bn"),
-        r"EXPORT CLASS DataFrame
+        r"IMPORT HOST.NativeHandle AS NativeHandle
+
+EXPORT CLASS DataFrame EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
 END CLASS
@@ -1426,14 +1428,15 @@ END CLASS
     .expect("write synthetic BNData.bn");
     fs::write(
         modules_dir.join("BNData.binding"),
-        "binding\t1\nabi\t0\narchive\tbn_data\nhandle\tDataFrame\tbn_rt_dataframe_destroy\nbody\tDataFrame.CONSTRUCTOR\n",
+        "binding\t2\nabi\t0\narchive\tbn_data\ndestroy\tDataFrame\tbn_rt_dataframe_destroy\n",
     )
     .expect("write synthetic BNData.binding");
     fs::write(
         modules_dir.join("BNSqlite.bn"),
-        r"IMPORT BNData AS Data
+        r"IMPORT HOST.NativeHandle AS NativeHandle
+IMPORT BNData AS Data
 
-EXPORT CLASS Connection
+EXPORT CLASS Connection EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
     PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
@@ -1445,7 +1448,7 @@ END CLASS
     .expect("write synthetic BNSqlite.bn");
     fs::write(
         modules_dir.join("BNSqlite.binding"),
-        "binding\t1\nabi\t0\narchive\tbn_sqlite\nhandle\tConnection\tbn_rt_sqlite_destroy\nbody\tConnection.CONSTRUCTOR\nbody\tConnection.Query\n",
+        "binding\t2\nabi\t0\narchive\tbn_sqlite\ndestroy\tConnection\tbn_rt_sqlite_destroy\n",
     )
     .expect("write synthetic BNSqlite.binding");
 

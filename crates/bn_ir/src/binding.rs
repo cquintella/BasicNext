@@ -16,8 +16,16 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+#[path = "binding_interface.rs"]
+mod interface;
+pub use interface::{
+    INTERFACE_HASH_PREFIX, canonical_interface_text, compute_interface_hash,
+    default_destroy_symbol, default_member_symbol, format_interface_hash, library_info_symbol,
+    library_symbol_prefix, params_word, receiver_word, result_word, to_snake_case,
+};
+
 /// The descriptor format this toolchain reads.
-pub const BINDING_FORMAT_VERSION: u32 = 1;
+pub const BINDING_FORMAT_VERSION: u32 = 2;
 
 /// The largest descriptor accepted, in bytes. The ceiling bounds the memory
 /// a hostile descriptor file can take.
@@ -43,9 +51,10 @@ const RECORD_BINDING: RecordShape = ("binding", 2);
 const RECORD_ABI: RecordShape = ("abi", 2);
 const RECORD_ARCHIVE: RecordShape = ("archive", 2);
 const RECORD_LINK: RecordShape = ("link", 4);
-const RECORD_HANDLE: RecordShape = ("handle", 3);
+const RECORD_SYMBOL: RecordShape = ("symbol", 3);
+const RECORD_DESTROY: RecordShape = ("destroy", 3);
+const RECORD_STOP: RecordShape = ("stop", 3);
 const RECORD_NATIVE: RecordShape = ("native", 6);
-const RECORD_BODY: RecordShape = ("body", 2);
 const RECORD_USES: RecordShape = ("uses", 2);
 
 /// The type of one value crossing the C ABI.
@@ -283,10 +292,20 @@ pub struct BindingTable {
     /// The native archive of the library (`my_lib`).
     pub archive: String,
     pub link: Vec<LinkRequirement>,
-    /// Class → its handle hooks.
+    /// Class → its handle hooks (populated from `EXTENDS HOST.NativeHandle`
+    /// plus any `destroy` exception in the descriptor).
     pub handles: BTreeMap<String, HandleBinding>,
-    /// `Class.Member` (or a free function's name) → its binding.
+    /// `Class.Member` (or a free function's name) → its resolved binding.
     pub members: BTreeMap<String, MemberBinding>,
+    /// Descriptor `symbol` exceptions (`Class.Member` or free function → C symbol).
+    pub symbol_overrides: BTreeMap<String, String>,
+    /// Descriptor `destroy` exceptions (`Class` → C destroy symbol).
+    pub destroy_overrides: BTreeMap<String, String>,
+    /// Descriptor `stop` exceptions (`Class.Member` or free function → declarable stops).
+    pub stop_overrides: BTreeMap<String, Vec<bn_diag::DiagId>>,
+    /// Canonical `bn-interface-1` SHA-256 digest computed once the descriptor is
+    /// resolved against its `.bn` module.
+    pub interface_hash: Option<[u8; 32]>,
     /// The `HOST` capabilities the library writes through (`Console`), so
     /// a program's import of one is used even with no member access.
     pub uses: Vec<String>,
@@ -322,6 +341,15 @@ pub enum BindingErrorReason {
         name: String,
     },
     DuplicateHandle {
+        name: String,
+    },
+    DuplicateSymbol {
+        name: String,
+    },
+    DuplicateDestroy {
+        name: String,
+    },
+    DuplicateStop {
         name: String,
     },
     DuplicateArchive,
@@ -463,6 +491,21 @@ impl fmt::Display for BindingErrorReason {
                 "binding.error.duplicate_handle",
                 &[("name", &echoed(name))],
             ),
+            Self::DuplicateSymbol { name } => bn_catalog::fill(
+                "modules",
+                "binding.error.duplicate_symbol",
+                &[("name", &echoed(name))],
+            ),
+            Self::DuplicateDestroy { name } => bn_catalog::fill(
+                "modules",
+                "binding.error.duplicate_destroy",
+                &[("name", &echoed(name))],
+            ),
+            Self::DuplicateStop { name } => bn_catalog::fill(
+                "modules",
+                "binding.error.duplicate_stop",
+                &[("name", &echoed(name))],
+            ),
             Self::DuplicateArchive => {
                 bn_catalog::text("modules", "binding.error.duplicate_archive").to_owned()
             }
@@ -589,13 +632,14 @@ impl Reader {
             check_field_count(fields, RECORD_BINDING)?;
             return self.version(fields[1]);
         }
-        let records: [(RecordShape, RecordReader); 7] = [
+        let records: [(RecordShape, RecordReader); 8] = [
             (RECORD_ABI, Self::abi_version),
             (RECORD_ARCHIVE, Self::archive),
             (RECORD_LINK, Self::link),
-            (RECORD_HANDLE, Self::handle),
+            (RECORD_SYMBOL, Self::symbol_override),
+            (RECORD_DESTROY, Self::destroy_override),
+            (RECORD_STOP, Self::stop_override),
             (RECORD_NATIVE, Self::native),
-            (RECORD_BODY, Self::body),
             (RECORD_USES, Self::uses),
         ];
         let Some((record, read)) = records.iter().find(|((name, _), _)| *name == word) else {
@@ -658,15 +702,33 @@ impl Reader {
         Ok(())
     }
 
-    fn handle(&mut self, fields: &[&str]) -> RecordResult {
+    fn symbol_override(&mut self, fields: &[&str]) -> RecordResult {
+        let member = member_name(fields[1])?;
+        if self.table.symbol_overrides.contains_key(&member) {
+            return Err(BindingErrorReason::DuplicateSymbol { name: member });
+        }
+        let symbol = identifier(fields[2], WordCategory::Symbol)?;
+        self.table.symbol_overrides.insert(member, symbol);
+        Ok(())
+    }
+
+    fn destroy_override(&mut self, fields: &[&str]) -> RecordResult {
         let class = identifier(fields[1], WordCategory::Class)?;
-        if self.table.handles.contains_key(&class) {
-            return Err(BindingErrorReason::DuplicateHandle { name: class });
+        if self.table.destroy_overrides.contains_key(&class) {
+            return Err(BindingErrorReason::DuplicateDestroy { name: class });
         }
         let destructor = identifier(fields[2], WordCategory::Symbol)?;
-        self.table
-            .handles
-            .insert(class, HandleBinding::Arc { destructor });
+        self.table.destroy_overrides.insert(class, destructor);
+        Ok(())
+    }
+
+    fn stop_override(&mut self, fields: &[&str]) -> RecordResult {
+        let member = member_name(fields[1])?;
+        if self.table.stop_overrides.contains_key(&member) {
+            return Err(BindingErrorReason::DuplicateStop { name: member });
+        }
+        let stops = parse_stop_ids(fields[2])?;
+        self.table.stop_overrides.insert(member, stops);
         Ok(())
     }
 
@@ -713,11 +775,6 @@ impl Reader {
                 stops,
             }),
         )
-    }
-
-    fn body(&mut self, fields: &[&str]) -> RecordResult {
-        let member = member_name(fields[1])?;
-        self.insert_member(member, MemberBinding::Body)
     }
 
     fn insert_member(&mut self, member: String, binding: MemberBinding) -> RecordResult {
@@ -825,6 +882,23 @@ fn result_convention(field: &str) -> Result<ResultWord, BindingErrorReason> {
     simple_result(field).map(|convention| (convention, Vec::new()))
 }
 
+fn parse_stop_ids(ids: &str) -> Result<Vec<bn_diag::DiagId>, BindingErrorReason> {
+    let mut stops = Vec::new();
+    for word in ids.split(STOP_SEPARATOR) {
+        if word.is_empty() || word.contains(ALTERNATIVE_SEPARATOR) {
+            return Err(unknown_word(ids, WordCategory::Diagnostic));
+        }
+        let id = bn_diag::DiagId::from_code(word)
+            .filter(|id| bn_diag::library_stop::is_declarable(*id))
+            .ok_or_else(|| unknown_word(word, WordCategory::Diagnostic))?;
+        if stops.contains(&id) {
+            return Err(unknown_word(ids, WordCategory::Diagnostic));
+        }
+        stops.push(id);
+    }
+    Ok(stops)
+}
+
 /// `base|stop:ids`: a value type (no `STRUCT` or `vector`: they return no
 /// value), then one or more distinct run-time errors whose facts a host can
 /// fill (`bn_diag::library_stop`).
@@ -833,19 +907,16 @@ fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, Binding
     let value = AbiType::from_word(base)
         .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector))
         .ok_or_else(malformed)?;
-    let mut stops = Vec::new();
-    for word in ids.split(STOP_SEPARATOR) {
-        if word.is_empty() || word.contains(ALTERNATIVE_SEPARATOR) {
-            return Err(malformed());
-        }
-        let id = bn_diag::DiagId::from_code(word)
-            .filter(|id| bn_diag::library_stop::is_declarable(*id))
-            .ok_or_else(|| unknown_word(word, WordCategory::Diagnostic))?;
-        if stops.contains(&id) {
-            return Err(malformed());
-        }
-        stops.push(id);
-    }
+    let stops = parse_stop_ids(ids).map_err(|err| match err {
+        BindingErrorReason::UnknownWord {
+            category: WordCategory::Diagnostic,
+            word,
+        } if word != ids => BindingErrorReason::UnknownWord {
+            word,
+            category: WordCategory::Diagnostic,
+        },
+        _ => malformed(),
+    })?;
     Ok((ResultConvention::ValueOrStop(value), stops))
 }
 

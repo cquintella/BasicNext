@@ -22,34 +22,72 @@ FUNCTION Start() AS VOID\n\
     PRINT Lib.MathBox.Add(19, 23)\n\
 END FUNCTION\n";
 
-fn compile_and_archive(header: &Path, source: &Path, object: &Path, archive: &Path) {
+fn compile_and_archive(header: &Path, sources: &[&Path], work_dir: &Path, archive: &Path) {
     let cc_bin = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
     let include = header.parent().expect("generated bn_abi.h directory");
-    let compiled_obj = Command::new(&cc_bin)
-        .args(["-Wall", "-Werror", "-c"])
-        .arg("-I")
-        .arg(include)
-        .arg(source)
-        .arg("-o")
-        .arg(object)
-        .output()
-        .expect("compile test_lib.c");
-    assert!(
-        compiled_obj.status.success(),
-        "failed to compile test_lib.c: {}",
-        String::from_utf8_lossy(&compiled_obj.stderr)
-    );
-    let archived = Command::new("llvm-ar")
-        .arg("crs")
-        .arg(archive)
-        .arg(object)
-        .output()
-        .expect("archive test_lib.o");
+    let mut objects = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let object = work_dir.join(format!("obj_{index}.o"));
+        let compiled_obj = Command::new(&cc_bin)
+            .args(["-Wall", "-Werror", "-c"])
+            .arg("-I")
+            .arg(include)
+            .arg(source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .expect("compile test_lib source");
+        assert!(
+            compiled_obj.status.success(),
+            "failed to compile {}: {}",
+            source.display(),
+            String::from_utf8_lossy(&compiled_obj.stderr)
+        );
+        objects.push(object);
+    }
+    let mut ar = Command::new("llvm-ar");
+    ar.arg("crs").arg(archive);
+    for object in &objects {
+        ar.arg(object);
+    }
+    let archived = ar.output().expect("archive test_lib objects");
     assert!(
         archived.status.success(),
         "failed to archive test_lib: {}",
         String::from_utf8_lossy(&archived.stderr)
     );
+}
+
+fn write_test_lib_info_c(path: &Path) {
+    let mut table = bn_ir::binding::BindingTable {
+        version: bn_ir::binding::BINDING_FORMAT_VERSION,
+        abi: Some(0),
+        archive: "test_lib".to_owned(),
+        ..bn_ir::binding::BindingTable::default()
+    };
+    table.members.insert(
+        "MathBox.Add".to_owned(),
+        bn_ir::binding::MemberBinding::Native(bn_ir::binding::NativeBinding {
+            symbol: "bn_test_lib_add".to_owned(),
+            parameters: vec![
+                bn_ir::binding::AbiType::Int64,
+                bn_ir::binding::AbiType::Int64,
+            ],
+            result: bn_ir::binding::ResultConvention::Value(bn_ir::binding::AbiType::Int64),
+            receiver: bn_ir::binding::Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
+    let bytes = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let info_c = format!(
+        "#include \"bn_abi.h\"\nconst bn_library_info bn_test_lib_library_info = {{ 0u, {{{bytes}}} }};\n"
+    );
+    fs::write(path, info_c).expect("write test_lib_info.c");
 }
 
 #[test]
@@ -86,9 +124,16 @@ fn bnc_links_a_synthetic_native_library_from_library_path() {
     } else {
         "libtest_lib.a"
     };
-    let object = directory.join("test_lib.o");
+    let info_c = directory.join("test_lib_info.c");
+    write_test_lib_info_c(&info_c);
     let archive = lib_dir.join(archive_name);
-    compile_and_archive(&header, &fixture_dir.join("test_lib.c"), &object, &archive);
+    let test_lib_c = fixture_dir.join("test_lib.c");
+    compile_and_archive(
+        &header,
+        &[test_lib_c.as_path(), info_c.as_path()],
+        directory.path(),
+        &archive,
+    );
 
     let artifact = directory.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let mut compile = bnc();

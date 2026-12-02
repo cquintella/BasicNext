@@ -3,7 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Compiles the C probe used by the ABI fixture.
+//! Compiles the C probes used by the ABI fixtures and emits their
+//! `bn_<lib>_library_info` definitions and interpreter thunks.
 
 #![expect(clippy::expect_used, reason = "a build script fails the build")]
 #![expect(clippy::panic, reason = "a build script fails the build")]
@@ -32,6 +33,21 @@ fn main() {
     let report_text = fs::read_to_string(&report_source).expect("read crates/bn_abi/src/report.rs");
     let header = generate_header(&format!("{lib_text}\n{report_text}"));
     fs::write(out.join("bn_abi.h"), &header).expect("write bn_abi.h");
+    probe(&manifest, &out, &profile);
+    shapes(&manifest, &out, &profile);
+}
+
+/// The C probe: its archive (including `bn_abi_c_library_info`) and thunks.
+fn probe(manifest: &Path, out: &Path, profile: &Path) {
+    let binding = manifest.join("fixtures/abi_c.binding");
+    let source = manifest.join("fixtures/BNAbiC.bn");
+    for path in [&binding, &source] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    let info_c = out.join("abi_c_info.c");
+    let info_code = bn_thunk_build::library_info_c(&binding, &source)
+        .unwrap_or_else(|error| panic!("probe library_info: {error}"));
+    fs::write(&info_c, info_code).expect("write probe library_info C");
     let archive_name = if cfg!(windows) {
         "bn_abi_c.lib"
     } else {
@@ -39,21 +55,11 @@ fn main() {
     };
     cc::Build::new()
         .file(manifest.join("abi_c/probe.c"))
-        .include(&out)
+        .file(&info_c)
+        .include(out)
         .warnings(true)
         .compile("bn_abi_c");
     fs::copy(out.join(archive_name), profile.join(archive_name)).expect("publish the C archive");
-    probe_thunks(&manifest, &out);
-    shapes(&manifest, &out, &profile);
-}
-
-/// The thunk of the C probe, generated from its descriptor and module.
-fn probe_thunks(manifest: &Path, out: &Path) {
-    let binding = manifest.join("fixtures/abi_c.binding");
-    let source = manifest.join("fixtures/BNAbiC.bn");
-    for path in [&binding, &source] {
-        println!("cargo:rerun-if-changed={}", path.display());
-    }
     let code = bn_thunk_build::library_code(&bn_thunk_build::Library {
         binding: &binding,
         source: &source,
@@ -66,8 +72,8 @@ fn probe_thunks(manifest: &Path, out: &Path) {
     fs::write(out.join("abi_c_thunks.rs"), code).expect("write the probe thunks");
 }
 
-/// The shapes probe: its C archive, published for `bnc` under the descriptor's
-/// archive name, and its thunks, generated from the descriptor and module.
+/// The shapes probe: its C archive (including `bn_abi_shapes_library_info`),
+/// published for `bnc`, and its thunks.
 fn shapes(manifest: &Path, out: &Path, profile: &Path) {
     let binding = manifest.join("fixtures/abi_shapes.binding");
     let source = manifest.join("fixtures/BNAbiShapes.bn");
@@ -75,6 +81,10 @@ fn shapes(manifest: &Path, out: &Path, profile: &Path) {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     println!("cargo:rerun-if-changed=abi_c/shapes.c");
+    let info_c = out.join("abi_shapes_info.c");
+    let info_code = bn_thunk_build::library_info_c(&binding, &source)
+        .unwrap_or_else(|error| panic!("shapes library_info: {error}"));
+    fs::write(&info_c, info_code).expect("write shapes library_info C");
     let archive_name = if cfg!(windows) {
         "bn_abi_shapes.lib"
     } else {
@@ -82,6 +92,7 @@ fn shapes(manifest: &Path, out: &Path, profile: &Path) {
     };
     cc::Build::new()
         .file(manifest.join("abi_c/shapes.c"))
+        .file(&info_c)
         .include(out)
         .warnings(true)
         .compile("bn_abi_shapes");

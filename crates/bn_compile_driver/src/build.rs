@@ -8,8 +8,9 @@ use std::{
 };
 
 use bn_cli::{
-    diagnostics::emit_frontend_warnings,
+    diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::load_frontend,
+    native_archive::check_used_native_archives,
     options::Options,
     output::{language_error, tool_error},
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
@@ -132,6 +133,13 @@ fn build_inner(
             return code;
         }
     };
+    if let Err(diagnostic) = check_used_native_archives(&frontend, options) {
+        eprintln!(
+            "{}",
+            present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
+        );
+        return language_error();
+    }
     process_log.event(
         LogLevel::Info,
         "frontend",

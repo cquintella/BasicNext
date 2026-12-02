@@ -9,7 +9,7 @@
 
 use std::mem::{align_of, offset_of, size_of};
 
-use crate::{bn_ctx, bn_host_v1, bn_report};
+use crate::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
 /// Status returned when a C layout measurement disagrees with Rust.
 pub const BN_LAYOUT_MISMATCH: i32 = 4;
@@ -44,6 +44,16 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
     metric("bn_report.operation", offset_of!(bn_report, operation)),
     metric("bn_report.message", offset_of!(bn_report, message)),
     metric("bn_report.cause", offset_of!(bn_report, cause)),
+    metric("bn_library_info.sizeof", size_of::<bn_library_info>()),
+    metric("bn_library_info.alignof", align_of::<bn_library_info>()),
+    metric(
+        "bn_library_info.abi_version",
+        offset_of!(bn_library_info, abi_version),
+    ),
+    metric(
+        "bn_library_info.interface_hash",
+        offset_of!(bn_library_info, interface_hash),
+    ),
     metric("bn_host_v1.sizeof", size_of::<bn_host_v1>()),
     metric("bn_host_v1.alignof", align_of::<bn_host_v1>()),
     metric(
