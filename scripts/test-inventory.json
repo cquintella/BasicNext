@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_native_loader::lib/bn_native_loader::tests::invalid_archive_names_are_refused",
+    "bn_native_loader::lib/bn_native_loader::tests::target_dir_and_library_info_symbol_follow_conventions",
+    "bn_native_loader::lib/bn_native_loader::tests::unserved_expected_abi_is_refused_before_searching_roots",
+    "bn::test/programs::host_registry::host_config_libraries_key_validates_native_roots_before_start",
+    "bn::test/programs::abi_c_library::bni_loads_a_provider_shared_object",
+    "bn::test/programs::abi_c_library::bnc_executable_loads_a_provider_shared_object",
+    "bn::test/programs::abi_c_library::shared_object_refusals_match_on_both_backends",
     "bn::test/programs::use_version_directive_warns_alike",
     "bn::test/programs::abi_c_library::native_handle_base_behaves_alike",
     "bn::test/programs::abi_c_library::native_members_match_descriptor_and_symbols",

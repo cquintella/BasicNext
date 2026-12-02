@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Dynamic native provider emission (`bnc --dynamic-libraries`, D-7f):
+//! Dynamic native provider emission (`bnc --dynamic-libraries`):
 //! replaces direct external calls to provider symbols with internal
 //! function-pointer slot trampolines and emits `@.bn_dyn_init`, which invokes
 //! `bn_rt_native_load_provider` for every used provider before `Start`.

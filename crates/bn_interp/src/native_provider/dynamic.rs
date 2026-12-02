@@ -58,7 +58,7 @@ impl EntryTarget {
         match self {
             Self::Static(entry) => entry.call(ctx, args),
             Self::Dynamic { ptr, result, .. } => {
-                bn_native_loader::call_symbol(*ptr, ctx, args, *result)
+                crate::library_call::invoke_dynamic_symbol(*ptr, ctx, args, *result)
             }
         }
     }

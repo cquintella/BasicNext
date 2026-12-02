@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Core native provider shared-object loader shared by `bni` and `bn_rt`
-//! startup (D-6, D-7b, D-7d, D-7e, D-14).
+//! startup.
 
 mod binary_info;
 mod dispatch;
@@ -14,11 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use bn_abi::bn_ctx;
-use bn_abi::thunk::{Argument, Failure, ResultShape, Value};
-
-pub use dispatch::invoke_thunk;
-pub use os::SymbolPtr;
+pub use os::{SymbolPtr, call_symbol};
 
 /// Request to resolve, verify, and load one native provider shared object.
 #[derive(Clone, Copy, Debug)]
@@ -489,22 +485,6 @@ fn format_hash(hash: &[u8; 32]) -> String {
         let _ = write!(hex, "{byte:02x}").ok();
     }
     hex
-}
-
-/// Calls a dynamically resolved ABI-0 symbol with typed arguments and result
-/// shape.
-///
-/// # Errors
-///
-/// Returns `Failure` when the callee returns a non-zero error status or the
-/// argument shape cannot be dispatched.
-pub fn call_symbol(
-    ptr: SymbolPtr,
-    ctx: &bn_ctx,
-    args: &[Argument],
-    result: ResultShape,
-) -> Result<Value, Failure> {
-    invoke_thunk(ptr, ctx, args, result)
 }
 
 #[cfg(test)]

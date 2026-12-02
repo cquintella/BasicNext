@@ -2446,6 +2446,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
     table
 }
 
+#[allow(clippy::too_many_lines)]
 fn dyn_probe_c_source(abi_version: u32, hash: &[u8; 32], init_marker: Option<&Path>) -> String {
     let hash_init = hash
         .iter()
@@ -2688,6 +2689,7 @@ fn compile_shared_provider(
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn bni_loads_a_provider_shared_object() {
     let header = header_path();
     assert_generated_header(&header);
@@ -2701,6 +2703,7 @@ fn bni_loads_a_provider_shared_object() {
     fs::write(&main_bn, DYN_PROBE_PROGRAM).expect("write main.bn");
     fs::write(root.join("sample.txt"), "from-host-file").expect("write sample.txt");
 
+    set_owner_only_write_mode(root);
     let provider_root = root.join("providers");
     let arch_dir = provider_root.join(dyn_target_dir());
     fs::create_dir_all(&arch_dir).expect("create provider arch dir");
@@ -2773,7 +2776,7 @@ fn bni_loads_a_provider_shared_object() {
         DYN_PROBE_EXPECTED_DENY
     );
 
-    // D-7e: bni check never loads or inspects the shared object even without bnconfig.toml.
+    // bni check never loads or inspects the shared object even without bnconfig.toml.
     let check_out = run(
         bni()
             .current_dir(root)
@@ -2940,6 +2943,7 @@ fn assert_shared_object_has_no_runtime_symbols(shlib: &Path) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn bnc_executable_loads_a_provider_shared_object() {
     let header = header_path();
     assert_generated_header(&header);
@@ -2955,6 +2959,7 @@ fn bnc_executable_loads_a_provider_shared_object() {
     // Compile with --dynamic-libraries without any static archive or shared object present.
     let deploy_dir = TestDir::new("dyn-bnc-deploy").expect("create deploy directory");
     let deploy_root = deploy_dir.path();
+    set_owner_only_write_mode(deploy_root);
     let artifact = deploy_root.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
     let compiled = run(
         bnc()
@@ -2999,7 +3004,7 @@ fn bnc_executable_loads_a_provider_shared_object() {
         "[host.libraries]\nnative_roots = [\"deploy_providers\"]\n",
     )
     .expect("write deploy bnconfig.toml");
-    let bni_out = run(
+    let interpreted_out = run(
         bni()
             .current_dir(deploy_root)
             .env("BN_HOME", build_root)
@@ -3012,12 +3017,12 @@ fn bnc_executable_loads_a_provider_shared_object() {
     )
     .expect("run bni for parity");
     assert_eq!(
-        bni_out.status.code(),
+        interpreted_out.status.code(),
         Some(0),
         "bni failed: {}",
-        String::from_utf8_lossy(&bni_out.stderr)
+        String::from_utf8_lossy(&interpreted_out.stderr)
     );
-    let bnc_out = run(
+    let compiled_out = run(
         Command::new(&artifact)
             .current_dir(deploy_root)
             .env_remove("BN_HOST_CONFIG")
@@ -3027,16 +3032,19 @@ fn bnc_executable_loads_a_provider_shared_object() {
     )
     .expect("run compiled dynamic executable");
     assert_eq!(
-        bnc_out.status.code(),
+        compiled_out.status.code(),
         Some(0),
         "bnc dynamic executable failed: {}",
-        String::from_utf8_lossy(&bnc_out.stderr)
+        String::from_utf8_lossy(&compiled_out.stderr)
     );
     assert_eq!(
-        String::from_utf8_lossy(&bnc_out.stdout),
+        String::from_utf8_lossy(&compiled_out.stdout),
         DYN_PROBE_EXPECTED_ALLOW
     );
-    assert_eq!(bnc_out.stdout, bni_out.stdout, "bni and bnc stdout differ");
+    assert_eq!(
+        compiled_out.stdout, interpreted_out.stdout,
+        "bni and bnc stdout differ"
+    );
 
     // 2. Filesystem deny in deployment bnconfig.toml governs the loaded provider through one runtime.
     let config_deny = deploy_root.join("deny.toml");
@@ -3066,7 +3074,7 @@ fn bnc_executable_loads_a_provider_shared_object() {
     );
 
     // 3. Refusal before Start when BN_LIBRARY_PATH is set matches bni diagnostic.
-    let mut bni_ref = run(
+    let mut interpreted_ref = run(
         bni()
             .current_dir(deploy_root)
             .env("BN_HOME", build_root)
@@ -3078,8 +3086,8 @@ fn bnc_executable_loads_a_provider_shared_object() {
         TOOL_TIMEOUT,
     )
     .expect("run refused bni");
-    bni_ref.accept_expected_status();
-    let mut bnc_ref = run(
+    interpreted_ref.accept_expected_status();
+    let mut compiled_ref = run(
         Command::new(&artifact)
             .current_dir(deploy_root)
             .env("BN_HOST_CONFIG", &config_allow)
@@ -3088,17 +3096,17 @@ fn bnc_executable_loads_a_provider_shared_object() {
         TOOL_TIMEOUT,
     )
     .expect("run refused bnc executable");
-    bnc_ref.accept_expected_status();
-    assert_eq!(bni_ref.status.code(), Some(2));
-    assert_eq!(bnc_ref.status.code(), Some(2));
-    assert!(bnc_ref.stdout.is_empty());
+    compiled_ref.accept_expected_status();
+    assert_eq!(interpreted_ref.status.code(), Some(2));
+    assert_eq!(compiled_ref.status.code(), Some(2));
+    assert!(compiled_ref.stdout.is_empty());
     assert_eq!(
-        String::from_utf8_lossy(&bnc_ref.stderr),
-        String::from_utf8_lossy(&bni_ref.stderr),
+        String::from_utf8_lossy(&compiled_ref.stderr),
+        String::from_utf8_lossy(&interpreted_ref.stderr),
         "refusal diagnostics must match across bni and bnc"
     );
 
-    // 4. D-7e native home: <executable directory>/lib/<os>-<arch>/ works with no bnconfig.toml.
+    // 4. Native home: <executable directory>/lib/<os>-<arch>/ works with no bnconfig.toml.
     fs::remove_file(&config_allow).expect("remove bnconfig.toml");
     let home_lib = deploy_root.join("lib");
     let home_arch = home_lib.join(dyn_target_dir());
@@ -3130,6 +3138,7 @@ fn bnc_executable_loads_a_provider_shared_object() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn shared_object_refusals_match_on_both_backends() {
     let header = header_path();
     assert_generated_header(&header);
@@ -3144,6 +3153,7 @@ fn shared_object_refusals_match_on_both_backends() {
 
     let run_dir = TestDir::new("dyn-roots-run").expect("create run dir");
     let run_root = run_dir.path();
+    set_owner_only_write_mode(run_root);
     let artifact = run_root.join(format!("dyn_refusals{}", std::env::consts::EXE_SUFFIX));
     let compiled = run(
         bnc()
@@ -3221,7 +3231,7 @@ fn shared_object_refusals_match_on_both_backends() {
         );
     };
 
-    // 1. Root outside host.libraries.native_roots (and BN_HOME/lib ignored per D-7e).
+    // 1. Root outside host.libraries.native_roots (and BN_HOME/lib is ignored).
     let outside_root = run_root.join("outside_root");
     let outside_arch = outside_root.join(&target);
     fs::create_dir_all(&outside_arch).expect("create outside arch dir");
@@ -3396,5 +3406,25 @@ fn shared_object_refusals_match_on_both_backends() {
         )
         .expect("write dir perms config");
         assert_refused_pair("group-writable-root-dir", &dir_perms_cfg, None);
+
+        // 6e. Non-sticky group-writable ancestor above root refused before load.
+        let unsafe_parent = run_root.join("unsafe_parent");
+        let nested_root = unsafe_parent.join("nested_root");
+        let nested_arch = nested_root.join(&target);
+        fs::create_dir_all(&nested_arch).expect("create nested arch dir");
+        let nested_so = nested_arch.join(&lib_file);
+        fs::copy(&outside_so, &nested_so).expect("copy nested shared object");
+        set_owner_only_write_mode(&nested_root);
+        set_owner_only_write_mode(&nested_arch);
+        set_owner_only_write_mode(&nested_so);
+        fs::set_permissions(&unsafe_parent, fs::Permissions::from_mode(0o775))
+            .expect("make ancestor group-writable");
+        let ancestor_cfg = run_root.join("ancestor_perms.toml");
+        fs::write(
+            &ancestor_cfg,
+            "[host.libraries]\nnative_roots = [\"unsafe_parent/nested_root\"]\n",
+        )
+        .expect("write ancestor perms config");
+        assert_refused_pair("group-writable-ancestor", &ancestor_cfg, None);
     }
 }

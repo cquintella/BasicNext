@@ -95,7 +95,9 @@ pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, Stri
     } else {
         "libbn_rt.a"
     };
-    if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
+    if let Some(home) =
+        env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
+    {
         let home = PathBuf::from(home);
         for subdir in ["lib", "share/bn/lib"] {
             let candidate = home.join(subdir).join(file_name);
@@ -147,7 +149,9 @@ pub(crate) fn configured_library_archive(
             return Ok(path);
         }
     }
-    if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
+    if let Some(home) =
+        env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
+    {
         let path = PathBuf::from(home).join("share/bn/lib").join(&file_name);
         if path.is_file() {
             return Ok(path);

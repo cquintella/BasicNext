@@ -130,7 +130,9 @@ pub fn locate_library_archive(
             return Ok(Some(path));
         }
     }
-    if let Some(home) = env::var_os(bn_catalog::text("cli", "msg.bn_home")) {
+    if let Some(home) =
+        env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
+    {
         let path = PathBuf::from(home).join("share/bn/lib").join(&file_name);
         if path.is_file() {
             return Ok(Some(path));
@@ -452,6 +454,29 @@ fn resolve_gnu_name(raw_name: &str, long_names: Option<&[u8]>) -> String {
     raw_name.trim_end_matches('/').to_owned()
 }
 
+const MAX_ARCHIVE_SYMBOLS: usize = 65_536;
+const MAX_ARCHIVE_SYMBOL_NAME_BYTES: usize = 4_096;
+const MAX_ARCHIVE_MEMBER_NAME_BYTES: usize = 4_096;
+const MAX_ARCHIVE_INDEX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MACHO_SECTIONS: usize = 65_536;
+
+fn cached_member_name(
+    archive: &[u8],
+    member_offset: usize,
+    long_names: Option<&[u8]>,
+    cache: &mut BTreeMap<usize, String>,
+) -> Option<String> {
+    if let Some(existing) = cache.get(&member_offset) {
+        return Some(existing.clone());
+    }
+    let resolved = parse_member(archive, member_offset, long_names)?.resolved_name;
+    if resolved.len() > MAX_ARCHIVE_MEMBER_NAME_BYTES {
+        return None;
+    }
+    cache.insert(member_offset, resolved.clone());
+    Some(resolved)
+}
+
 fn parse_bsd_symdef(
     archive: &[u8],
     payload: &[u8],
@@ -464,20 +489,32 @@ fn parse_bsd_symdef(
     let strtab_start = entries_end.checked_add(4)?;
     let strtab = payload.get(strtab_start..strtab_start.checked_add(strtab_bytes)?)?;
     let mut symbols = BTreeMap::new();
+    let mut member_names = BTreeMap::new();
+    let mut total_bytes = 0usize;
     let mut cursor = 0usize;
     while cursor.checked_add(8)? <= entries.len() {
+        if symbols.len() >= MAX_ARCHIVE_SYMBOLS {
+            return None;
+        }
         let strx = usize::try_from(read_u32_le(entries, cursor)?).ok()?;
-        let member_offset = usize::try_from(read_u32_le(entries, cursor + 4)?).ok()?;
-        let raw_symbol = read_c_string(strtab.get(strx..)?)?;
-        let object = parse_member(archive, member_offset, long_names)?.resolved_name;
+        let member_offset = usize::try_from(read_u32_le(entries, cursor.checked_add(4)?)?).ok()?;
+        let raw_symbol = read_c_string_bounded(strtab.get(strx..)?, MAX_ARCHIVE_SYMBOL_NAME_BYTES)?;
+        let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
+        let normalized = normalize_symbol(raw_symbol);
+        total_bytes = total_bytes
+            .checked_add(normalized.len())?
+            .checked_add(object.len())?;
+        if total_bytes > MAX_ARCHIVE_INDEX_BYTES {
+            return None;
+        }
         symbols.insert(
-            normalize_symbol(raw_symbol),
+            normalized,
             SymbolEntry {
                 object,
                 member_offset,
             },
         );
-        cursor += 8;
+        cursor = cursor.checked_add(8)?;
     }
     Some(symbols)
 }
@@ -493,10 +530,15 @@ fn parse_gnu_or_coff_symtab(
     } else {
         usize::try_from(read_u32_be(payload, 0)?).ok()?
     };
+    if count > MAX_ARCHIVE_SYMBOLS {
+        return None;
+    }
     let offsets_bytes = count.checked_mul(word_bytes)?;
     let strings_start = word_bytes.checked_add(offsets_bytes)?;
     let mut strings = payload.get(strings_start..)?;
     let mut symbols = BTreeMap::new();
+    let mut member_names = BTreeMap::new();
+    let mut total_bytes = 0usize;
     for index in 0..count {
         let slot = word_bytes.checked_add(index.checked_mul(word_bytes)?)?;
         let member_offset = if word_bytes == 8 {
@@ -504,12 +546,19 @@ fn parse_gnu_or_coff_symtab(
         } else {
             usize::try_from(read_u32_be(payload, slot)?).ok()?
         };
-        let raw_symbol = read_c_string(strings)?;
+        let raw_symbol = read_c_string_bounded(strings, MAX_ARCHIVE_SYMBOL_NAME_BYTES)?;
         let skip = raw_symbol.len().checked_add(1)?;
         strings = strings.get(skip..)?;
-        let object = parse_member(archive, member_offset, long_names)?.resolved_name;
+        let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
+        let normalized = normalize_symbol(raw_symbol);
+        total_bytes = total_bytes
+            .checked_add(normalized.len())?
+            .checked_add(object.len())?;
+        if total_bytes > MAX_ARCHIVE_INDEX_BYTES {
+            return None;
+        }
         symbols.insert(
-            normalize_symbol(raw_symbol),
+            normalized,
             SymbolEntry {
                 object,
                 member_offset,
@@ -536,26 +585,36 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
     let mut symtab: Option<(usize, usize, usize, usize)> = None;
     for _ in 0..ncmds {
         let cmd = read_u32_le(obj, cursor)?;
-        let cmdsize = usize::try_from(read_u32_le(obj, cursor + 4)?).ok()?;
+        let cmdsize = usize::try_from(read_u32_le(obj, cursor.checked_add(4)?)?).ok()?;
         if cmdsize < 8 || cursor.checked_add(cmdsize)? > obj.len() {
             return None;
         }
         if cmd == 0x19 {
             // LC_SEGMENT_64
-            let nsects = usize::try_from(read_u32_le(obj, cursor + 64)?).ok()?;
+            if cmdsize < 72 {
+                return None;
+            }
+            let nsects = usize::try_from(read_u32_le(obj, cursor.checked_add(64)?)?).ok()?;
+            let needed = nsects.checked_mul(80)?.checked_add(72)?;
+            if cmdsize < needed || sections.len().checked_add(nsects)? > MAX_MACHO_SECTIONS {
+                return None;
+            }
             let mut sect_off = cursor.checked_add(72)?;
             for _ in 0..nsects {
-                let addr = read_u64_le(obj, sect_off + 32)?;
-                let file_off = u64::from(read_u32_le(obj, sect_off + 48)?);
+                let addr = read_u64_le(obj, sect_off.checked_add(32)?)?;
+                let file_off = u64::from(read_u32_le(obj, sect_off.checked_add(48)?)?);
                 sections.push((addr, file_off));
                 sect_off = sect_off.checked_add(80)?;
             }
         } else if cmd == 0x02 {
             // LC_SYMTAB
-            let symoff = usize::try_from(read_u32_le(obj, cursor + 8)?).ok()?;
-            let nsyms = usize::try_from(read_u32_le(obj, cursor + 12)?).ok()?;
-            let stroff = usize::try_from(read_u32_le(obj, cursor + 16)?).ok()?;
-            let strsize = usize::try_from(read_u32_le(obj, cursor + 20)?).ok()?;
+            if cmdsize < 24 {
+                return None;
+            }
+            let symoff = usize::try_from(read_u32_le(obj, cursor.checked_add(8)?)?).ok()?;
+            let nsyms = usize::try_from(read_u32_le(obj, cursor.checked_add(12)?)?).ok()?;
+            let stroff = usize::try_from(read_u32_le(obj, cursor.checked_add(16)?)?).ok()?;
+            let strsize = usize::try_from(read_u32_le(obj, cursor.checked_add(20)?)?).ok()?;
             symtab = Some((symoff, nsyms, stroff, strsize));
         }
         cursor = cursor.checked_add(cmdsize)?;
@@ -565,9 +624,9 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
     for i in 0..nsyms {
         let entry = symoff.checked_add(i.checked_mul(16)?)?;
         let strx = usize::try_from(read_u32_le(obj, entry)?).ok()?;
-        let n_type = *obj.get(entry + 4)?;
-        let n_sect = usize::from(*obj.get(entry + 5)?);
-        let n_value = read_u64_le(obj, entry + 8)?;
+        let n_type = *obj.get(entry.checked_add(4)?)?;
+        let n_sect = usize::from(*obj.get(entry.checked_add(5)?)?);
+        let n_value = read_u64_le(obj, entry.checked_add(8)?)?;
         if (n_type & 0x0E) != 0x0E || n_sect == 0 {
             continue;
         }
@@ -575,7 +634,7 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
         if normalize_symbol(raw_name) != symbol {
             continue;
         }
-        let &(sect_addr, sect_file_off) = sections.get(n_sect - 1)?;
+        let &(sect_addr, sect_file_off) = sections.get(n_sect.checked_sub(1)?)?;
         let rel = n_value.checked_sub(sect_addr)?;
         let file_pos = usize::try_from(sect_file_off.checked_add(rel)?).ok()?;
         return obj.get(file_pos..file_pos.checked_add(len)?);
@@ -598,28 +657,28 @@ fn extract_elf64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&
     };
     for idx in 0..shnum {
         let sh = section_header(idx)?;
-        let sh_type = read_u32_le(obj, sh + 4)?;
+        let sh_type = read_u32_le(obj, sh.checked_add(4)?)?;
         if sh_type != 2 {
             // SHT_SYMTAB
             continue;
         }
-        let sym_off = usize::try_from(read_u64_le(obj, sh + 24)?).ok()?;
-        let sym_size = usize::try_from(read_u64_le(obj, sh + 32)?).ok()?;
-        let str_idx = usize::try_from(read_u32_le(obj, sh + 40)?).ok()?;
-        let entsize = usize::try_from(read_u64_le(obj, sh + 56)?).ok()?;
+        let sym_off = usize::try_from(read_u64_le(obj, sh.checked_add(24)?)?).ok()?;
+        let sym_size = usize::try_from(read_u64_le(obj, sh.checked_add(32)?)?).ok()?;
+        let str_idx = usize::try_from(read_u32_le(obj, sh.checked_add(40)?)?).ok()?;
+        let entsize = usize::try_from(read_u64_le(obj, sh.checked_add(56)?)?).ok()?;
         if entsize < 24 {
             return None;
         }
         let str_sh = section_header(str_idx)?;
-        let str_off = usize::try_from(read_u64_le(obj, str_sh + 24)?).ok()?;
-        let str_size = usize::try_from(read_u64_le(obj, str_sh + 32)?).ok()?;
+        let str_off = usize::try_from(read_u64_le(obj, str_sh.checked_add(24)?)?).ok()?;
+        let str_size = usize::try_from(read_u64_le(obj, str_sh.checked_add(32)?)?).ok()?;
         let strtab = obj.get(str_off..str_off.checked_add(str_size)?)?;
         let count = sym_size / entsize;
         for i in 0..count {
             let entry = sym_off.checked_add(i.checked_mul(entsize)?)?;
             let st_name = usize::try_from(read_u32_le(obj, entry)?).ok()?;
-            let st_shndx = usize::from(read_u16_le(obj, entry + 6)?);
-            let st_value = read_u64_le(obj, entry + 8)?;
+            let st_shndx = usize::from(read_u16_le(obj, entry.checked_add(6)?)?);
+            let st_value = read_u64_le(obj, entry.checked_add(8)?)?;
             if st_shndx == 0 || st_shndx >= 0xFF00 {
                 continue;
             }
@@ -628,7 +687,7 @@ fn extract_elf64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&
                 continue;
             }
             let target_sh = section_header(st_shndx)?;
-            let target_off = read_u64_le(obj, target_sh + 24)?;
+            let target_off = read_u64_le(obj, target_sh.checked_add(24)?)?;
             let file_pos = usize::try_from(target_off.checked_add(st_value)?).ok()?;
             return obj.get(file_pos..file_pos.checked_add(len)?);
         }
@@ -649,17 +708,20 @@ fn extract_coff_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&'
     let mut index = 0usize;
     while index < nsyms {
         let entry = symtab_off.checked_add(index.checked_mul(18)?)?;
-        let name_bytes = obj.get(entry..entry + 8)?;
+        let name_bytes = obj.get(entry..entry.checked_add(8)?)?;
         let raw_name = if name_bytes[0..4] == [0, 0, 0, 0] {
-            let offset = usize::try_from(read_u32_le(obj, entry + 4)?).ok()?;
+            let offset = usize::try_from(read_u32_le(obj, entry.checked_add(4)?)?).ok()?;
             read_c_string(obj.get(strtab_off.checked_add(offset)?..)?)?
         } else {
             let end = name_bytes.iter().position(|&b| b == 0).unwrap_or(8);
             std::str::from_utf8(&name_bytes[..end]).ok()?
         };
-        let value = read_u32_le(obj, entry + 8)?;
-        let sect_num = i16::from_le_bytes([*obj.get(entry + 12)?, *obj.get(entry + 13)?]);
-        let aux_count = usize::from(*obj.get(entry + 17)?);
+        let value = read_u32_le(obj, entry.checked_add(8)?)?;
+        let sect_num = i16::from_le_bytes([
+            *obj.get(entry.checked_add(12)?)?,
+            *obj.get(entry.checked_add(13)?)?,
+        ]);
+        let aux_count = usize::from(*obj.get(entry.checked_add(17)?)?);
         index = index.checked_add(1)?.checked_add(aux_count)?;
         if sect_num <= 0 || normalize_symbol(raw_name) != symbol {
             continue;
@@ -669,11 +731,20 @@ fn extract_coff_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&'
             continue;
         }
         let sect_hdr = sects_start.checked_add(sect_idx.checked_mul(40)?)?;
-        let raw_data_ptr = read_u32_le(obj, sect_hdr + 20)?;
+        let raw_data_ptr = read_u32_le(obj, sect_hdr.checked_add(20)?)?;
         let file_pos = usize::try_from(raw_data_ptr.checked_add(value)?).ok()?;
         return obj.get(file_pos..file_pos.checked_add(len)?);
     }
     None
+}
+
+fn read_c_string_bounded(bytes: &[u8], max_len: usize) -> Option<&str> {
+    let limit = bytes.len().min(max_len.saturating_add(1));
+    let end = bytes.get(..limit)?.iter().position(|&byte| byte == 0)?;
+    if end > max_len {
+        return None;
+    }
+    std::str::from_utf8(bytes.get(..end)?).ok()
 }
 
 fn normalize_symbol(raw: &str) -> String {

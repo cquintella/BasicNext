@@ -485,7 +485,7 @@ fn report_text(text: *const c_char) -> String {
 }
 
 /// Loads one dynamically-bound native provider at executable startup before
-/// `Start` executes (D-7f), resolving all required symbols and populating every
+/// `Start` executes, resolving all required symbols and populating every
 /// non-null function-pointer slot. Refusal prints `LIBRARY_LOAD_REFUSED` and
 /// exits with status 2 before any user code runs.
 #[allow(
@@ -506,11 +506,12 @@ pub extern "C" fn bn_rt_native_load_provider(
     symbol_slots: *const *mut *const c_void,
     symbol_count: u64,
 ) {
+    const MAX_PROVIDER_SYMBOLS: usize = 4096;
     if archive.is_null() || expected_hash.is_null() {
         std::process::exit(2);
     }
-    // SAFETY: `archive` is a static NUL-terminated C string emitted by `bnc`.
-    let Ok(archive_str) = (unsafe { std::ffi::CStr::from_ptr(archive) }).to_str() else {
+    // SAFETY: `archive` is a bounded NUL-terminated C string emitted by `bnc`.
+    let Some(archive_str) = (unsafe { bn_abi::bounded_text(archive) }) else {
         std::process::exit(2);
     };
     let mut hash = [0u8; 32];
@@ -521,36 +522,45 @@ pub extern "C" fn bn_rt_native_load_provider(
     let Ok(count) = usize::try_from(symbol_count) else {
         std::process::exit(2);
     };
-    if count > 0 && (symbol_names.is_null() || symbol_slots.is_null()) {
+    if count > MAX_PROVIDER_SYMBOLS {
+        std::process::exit(2);
+    }
+    if count > 0
+        && (symbol_names.is_null()
+            || symbol_slots.is_null()
+            || !symbol_names.is_aligned()
+            || !symbol_slots.is_aligned())
+    {
         std::process::exit(2);
     }
     let name_ptrs: &[*const c_char] = if count == 0 {
         &[]
     } else {
-        // SAFETY: `symbol_names` is a static array of `count` C string pointers emitted by `bnc`.
+        // SAFETY: `symbol_names` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` C string pointers emitted by `bnc`.
         unsafe { std::slice::from_raw_parts(symbol_names, count) }
     };
     let slot_ptrs: &[*mut *const c_void] = if count == 0 {
         &[]
     } else {
-        // SAFETY: `symbol_slots` is a static array of `count` slot pointers emitted by `bnc`.
+        // SAFETY: `symbol_slots` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` slot pointers emitted by `bnc`.
         unsafe { std::slice::from_raw_parts(symbol_slots, count) }
     };
 
-    let mut names: Vec<&str> = Vec::with_capacity(count);
+    let mut owned_names: Vec<String> = Vec::with_capacity(count);
     for &ptr in name_ptrs {
         if ptr.is_null() {
             std::process::exit(2);
         }
-        // SAFETY: each entry of `symbol_names` is a static NUL-terminated C string emitted by `bnc`.
-        let Ok(name) = (unsafe { std::ffi::CStr::from_ptr(ptr) }).to_str() else {
+        // SAFETY: each entry of `symbol_names` is a bounded NUL-terminated C string emitted by `bnc`.
+        let Some(name) = (unsafe { bn_abi::bounded_text(ptr) }) else {
             std::process::exit(2);
         };
-        names.push(name);
+        owned_names.push(name);
     }
+    let names: Vec<&str> = owned_names.iter().map(String::as_str).collect();
 
     let request = bn_native_loader::ProviderRequest {
-        archive: archive_str,
+        archive: &archive_str,
         expected_abi,
         expected_hash: hash,
         required_symbols: &names,
@@ -570,13 +580,13 @@ pub extern "C" fn bn_rt_native_load_provider(
     };
 
     for (name, &slot) in names.iter().zip(slot_ptrs.iter()) {
-        if slot.is_null() {
+        if slot.is_null() || !slot.is_aligned() {
             continue;
         }
         let Some(sym) = loaded.symbol(name) else {
             std::process::exit(2);
         };
-        // SAFETY: `slot` is an emitted internal `ptr` global in this executable, written before `Start`.
+        // SAFETY: `slot` is an aligned emitted internal `ptr` global in this executable, written before `Start`.
         unsafe { slot.write(sym.as_ptr()) };
     }
 }

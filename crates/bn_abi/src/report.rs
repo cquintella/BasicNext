@@ -142,7 +142,7 @@ pub extern "C" fn bn_abi_verify_layout(
     c_values: *const u32,
     count: u32,
 ) -> i32 {
-    if c_values.is_null() {
+    if c_values.is_null() || !c_values.is_aligned() {
         return BN_NULL_ARGUMENT;
     }
     let bounded = usize::try_from(count)

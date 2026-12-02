@@ -15,7 +15,6 @@
 //! no reader may rely on it.
 //! `ref_count == u64::MAX` is immortal (a static literal).
 
-#[cfg(debug_assertions)]
 use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
@@ -62,11 +61,6 @@ fn live_heap_strings() -> &'static Mutex<HashSet<usize>> {
 #[cfg(debug_assertions)]
 fn register_heap_string(ptr: *const c_char) {
     let addr = ptr.expose_provenance();
-    error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .freed
-        .remove(&addr);
     live_heap_strings()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -89,13 +83,13 @@ fn is_registered_heap_string(ptr: *const c_char) -> bool {
         .contains(&ptr.expose_provenance())
 }
 
-#[cfg(debug_assertions)]
+const MAX_FREED_ERROR_RECORDS: usize = 65_536;
+
 struct ErrorRecordRegistry {
     live: HashSet<usize>,
     freed: HashSet<usize>,
 }
 
-#[cfg(debug_assertions)]
 fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
     static REGISTRY: OnceLock<Mutex<ErrorRecordRegistry>> = OnceLock::new();
     REGISTRY.get_or_init(|| {
@@ -108,6 +102,10 @@ fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
 
 /// Live `TaggedErrorRecord` allocations. Tests read it; not a HOST surface.
 static LIVE_ERROR_RECORDS: AtomicU64 = AtomicU64::new(0);
+/// Count of `TaggedErrorRecord` allocations ever created in this process.
+/// Allows the `STRING` release fast path to skip the error-record registry lock
+/// when no error record has been created.
+static TOTAL_ERROR_RECORDS_CREATED: AtomicU64 = AtomicU64::new(0);
 
 /// How many heap `TaggedErrorRecord`s have not been freed yet.
 #[must_use]
@@ -116,21 +114,29 @@ pub fn live_error_record_count() -> u64 {
 }
 
 pub(crate) fn register_error_record(ptr: *const c_char) {
-    #[cfg(debug_assertions)]
-    {
-        let addr = ptr.expose_provenance();
-        let mut guard = error_record_registry()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        guard.freed.remove(&addr);
-        guard.live.insert(addr);
-    }
-    #[cfg(not(debug_assertions))]
-    let _ = ptr;
+    let addr = ptr.expose_provenance();
+    let mut guard = error_record_registry()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    guard.freed.remove(&addr);
+    guard.live.insert(addr);
+    drop(guard);
+    TOTAL_ERROR_RECORDS_CREATED.fetch_add(1, Ordering::Release);
     LIVE_ERROR_RECORDS.fetch_add(1, Ordering::Release);
 }
 
-#[cfg(debug_assertions)]
+fn clear_freed_error_record(ptr: *const c_char) {
+    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let addr = ptr.expose_provenance();
+    error_record_registry()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .freed
+        .remove(&addr);
+}
+
 fn unregister_error_record(ptr: *const c_char) -> bool {
     let addr = ptr.expose_provenance();
     let mut guard = error_record_registry()
@@ -138,13 +144,18 @@ fn unregister_error_record(ptr: *const c_char) -> bool {
         .unwrap_or_else(PoisonError::into_inner);
     let removed = guard.live.remove(&addr);
     if removed {
+        if guard.freed.len() >= MAX_FREED_ERROR_RECORDS {
+            guard.freed.clear();
+        }
         guard.freed.insert(addr);
     }
     removed
 }
 
-#[cfg(debug_assertions)]
 fn is_registered_error_record(ptr: *const c_char) -> bool {
+    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+        return false;
+    }
     error_record_registry()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -152,8 +163,10 @@ fn is_registered_error_record(ptr: *const c_char) -> bool {
         .contains(&ptr.expose_provenance())
 }
 
-#[cfg(debug_assertions)]
 fn was_freed_error_record(ptr: *const c_char) -> bool {
+    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+        return false;
+    }
     error_record_registry()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -228,7 +241,11 @@ pub extern "C" fn bn_rt_str_live_count() -> u64 {
 /// `HEADER_SIZE` bytes before it, aligned to 8.
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 fn header_mut<'a>(ptr: *mut c_char) -> Option<&'a StringHeader> {
-    if ptr.is_null() || !(ptr as usize).is_multiple_of(std::mem::align_of::<StringHeader>()) {
+    let addr = ptr as usize;
+    if ptr.is_null()
+        || addr < HEADER_SIZE
+        || !addr.is_multiple_of(std::mem::align_of::<StringHeader>())
+    {
         return None;
     }
     // SAFETY: Every non-null STRING payload has this header.
@@ -287,7 +304,6 @@ pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
-    #[cfg(debug_assertions)]
     if !ptr.is_null() && was_freed_error_record(ptr) {
         trap_count("release-of-zero");
     }
@@ -300,7 +316,6 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
             if current == 0 {
                 trap_count("release-of-zero");
             }
-            #[cfg(debug_assertions)]
             if !is_registered_error_record(ptr) {
                 trap_count("release-of-zero");
             }
@@ -313,7 +328,6 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
             }
             if current == 1 {
                 std::sync::atomic::fence(Ordering::Acquire);
-                #[cfg(debug_assertions)]
                 if !unregister_error_record(ptr) {
                     trap_count("release-of-zero");
                 }
@@ -416,6 +430,7 @@ fn allocate_string_with_capacity(
     // SAFETY: `terminator` is inside the block.
     unsafe { terminator.write(0) };
     let payload = data_ptr.cast::<c_char>();
+    clear_freed_error_record(payload);
     #[cfg(debug_assertions)]
     register_heap_string(payload);
     if cap > len {
@@ -830,15 +845,17 @@ pub(crate) struct TaggedErrorRecord {
 /// Returns the header of `pointer` when it is a live refcounted [`ErrorRecord`].
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 pub(crate) fn live_record_header<'a>(pointer: *const c_char) -> Option<&'a StringHeader> {
-    if pointer.is_null() || !(pointer as usize).is_multiple_of(std::mem::align_of::<StringHeader>())
+    let addr = pointer as usize;
+    if pointer.is_null()
+        || addr < HEADER_SIZE
+        || !addr.is_multiple_of(std::mem::align_of::<StringHeader>())
     {
         return None;
     }
-    #[cfg(debug_assertions)]
     if !is_registered_error_record(pointer) {
         return None;
     }
-    // SAFETY: every live ErrorRecord pointer is preceded by a 16-byte StringHeader.
+    // SAFETY: `pointer` is a registered live `ErrorRecord` preceded by a 16-byte `StringHeader`.
     let header_ptr = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE).cast::<StringHeader>() };
     // SAFETY: `header_ptr` is aligned and points to the header preceding `pointer`.
     let header = unsafe { &*header_ptr };
@@ -857,15 +874,17 @@ pub(crate) fn live_record_header<'a>(pointer: *const c_char) -> Option<&'a Strin
 /// through silently.
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 fn record_header_for_release<'a>(pointer: *const c_char) -> Option<&'a StringHeader> {
-    if pointer.is_null() || !(pointer as usize).is_multiple_of(std::mem::align_of::<StringHeader>())
+    let addr = pointer as usize;
+    if pointer.is_null()
+        || addr < HEADER_SIZE
+        || !addr.is_multiple_of(std::mem::align_of::<StringHeader>())
     {
         return None;
     }
-    #[cfg(debug_assertions)]
     if !is_registered_error_record(pointer) {
         return None;
     }
-    // SAFETY: every non-null STRING or ErrorRecord pointer is preceded by a 16-byte StringHeader.
+    // SAFETY: `pointer` is a registered live `ErrorRecord` preceded by a 16-byte `StringHeader`.
     let header_ptr = unsafe { pointer.cast::<u8>().sub(HEADER_SIZE).cast::<StringHeader>() };
     // SAFETY: `header_ptr` is aligned and points to the header preceding `pointer`.
     let header = unsafe { &*header_ptr };

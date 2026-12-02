@@ -201,9 +201,12 @@ fn c_abi_hostile_null_and_stale_inputs_fail_closed() {
         return;
     }
 
-    // String retain/release on NULL are no-ops (0) and never crash.
+    // String retain/release on NULL and small aligned non-null pointers are safe no-ops (0).
     assert_eq!(crate::string::bn_rt_str_retain(std::ptr::null()), 0);
     assert_eq!(crate::string::bn_rt_str_release(std::ptr::null()), 0);
+    let small_aligned = std::ptr::without_provenance::<std::ffi::c_char>(8);
+    assert_eq!(crate::string::bn_rt_str_retain(small_aligned), 0);
+    assert_eq!(crate::string::bn_rt_str_release(small_aligned), 0);
 
     // Error ABI on NULL and out-of-range field indices fail closed without UB.
     assert_eq!(bn_rt_error_code(std::ptr::null()), 1);

@@ -236,6 +236,70 @@ fn host_config_registry_set_checks_the_resolved_symlink_target() {
     }
 }
 
+fn invalid_native_roots_cases(
+    config_dir: &Path,
+    valid_absolute: &Path,
+    regular_file: &Path,
+) -> Vec<(&'static str, String)> {
+    let missing_dir = config_dir.join("missing_root");
+    let missing_escaped = missing_dir.display().to_string().replace('\\', "\\\\");
+    let file_escaped = regular_file.display().to_string().replace('\\', "\\\\");
+    let mut invalid_cases: Vec<(&'static str, String)> = vec![
+        (
+            "libraries not a table",
+            "[host]\nlibraries = 1\n".to_owned(),
+        ),
+        (
+            "not an array",
+            "[host.libraries]\nnative_roots = \"providers\"\n".to_owned(),
+        ),
+        (
+            "non-string element",
+            "[host.libraries]\nnative_roots = [123]\n".to_owned(),
+        ),
+        (
+            "empty string element",
+            "[host.libraries]\nnative_roots = [\"\"]\n".to_owned(),
+        ),
+        (
+            "missing relative root",
+            "[host.libraries]\nnative_roots = [\"does_not_exist\"]\n".to_owned(),
+        ),
+        (
+            "missing absolute root",
+            format!("[host.libraries]\nnative_roots = [\"{missing_escaped}\"]\n"),
+        ),
+        (
+            "regular file root",
+            format!("[host.libraries]\nnative_roots = [\"{file_escaped}\"]\n"),
+        ),
+    ];
+
+    #[cfg(unix)]
+    {
+        let link_root = config_dir.join("linked_providers");
+        std::os::unix::fs::symlink(valid_absolute, &link_root).expect("create symlink root");
+        let link_escaped = link_root.display().to_string().replace('\\', "\\\\");
+        invalid_cases.push((
+            "symlink root",
+            "[host.libraries]\nnative_roots = [\"linked_providers\"]\n".to_owned(),
+        ));
+        invalid_cases.push((
+            "symlink root with trailing slash",
+            format!("[host.libraries]\nnative_roots = [\"{link_escaped}/\"]\n"),
+        ));
+        invalid_cases.push((
+            "symlink root with trailing dot",
+            format!("[host.libraries]\nnative_roots = [\"{link_escaped}/.\"]\n"),
+        ));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = valid_absolute;
+    }
+    invalid_cases
+}
+
 #[test]
 fn host_config_libraries_key_validates_native_roots_before_start() {
     let directory = TestDir::new("host-config-libraries-key").expect("create test directory");
@@ -274,51 +338,7 @@ fn host_config_libraries_key_validates_native_roots_before_start() {
         assert_eq!(output.stdout, b"started\n");
     }
 
-    let missing_dir = config_dir.join("missing_root");
-    let missing_escaped = missing_dir.display().to_string().replace('\\', "\\\\");
-    let file_escaped = regular_file.display().to_string().replace('\\', "\\\\");
-    let mut invalid_cases: Vec<(&str, String)> = vec![
-        (
-            "libraries not a table",
-            "[host]\nlibraries = 1\n".to_owned(),
-        ),
-        (
-            "not an array",
-            "[host.libraries]\nnative_roots = \"providers\"\n".to_owned(),
-        ),
-        (
-            "non-string element",
-            "[host.libraries]\nnative_roots = [123]\n".to_owned(),
-        ),
-        (
-            "empty string element",
-            "[host.libraries]\nnative_roots = [\"\"]\n".to_owned(),
-        ),
-        (
-            "missing relative root",
-            "[host.libraries]\nnative_roots = [\"does_not_exist\"]\n".to_owned(),
-        ),
-        (
-            "missing absolute root",
-            format!("[host.libraries]\nnative_roots = [\"{missing_escaped}\"]\n"),
-        ),
-        (
-            "regular file root",
-            format!("[host.libraries]\nnative_roots = [\"{file_escaped}\"]\n"),
-        ),
-    ];
-
-    #[cfg(unix)]
-    {
-        let link_root = config_dir.join("linked_providers");
-        std::os::unix::fs::symlink(&valid_absolute, &link_root).expect("create symlink root");
-        invalid_cases.push((
-            "symlink root",
-            "[host.libraries]\nnative_roots = [\"linked_providers\"]\n".to_owned(),
-        ));
-    }
-
-    for (label, text) in invalid_cases {
+    for (label, text) in invalid_native_roots_cases(&config_dir, &valid_absolute, &regular_file) {
         fs::write(&config, &text).expect("write invalid native_roots");
         for (backend, mut command) in [
             ("bni", interpreted(&source)),
@@ -345,6 +365,38 @@ fn host_config_libraries_key_validates_native_roots_before_start() {
                         && stderr.contains("CONFIG_INVALID")
                         && stderr.contains("host.libraries")),
                 "{backend} ({label}) unexpected stderr: {stderr}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let dot_config = valid_absolute.join("dot-bnconfig.toml");
+        fs::write(&dot_config, "[host.libraries]\nnative_roots = [\".\"]\n")
+            .expect("write dot native_roots");
+        let symlinked_cfg_path = config_dir
+            .join("linked_providers")
+            .join("dot-bnconfig.toml");
+        for (backend, mut command) in [
+            ("bni", interpreted(&source)),
+            ("bnc", Command::new(&artifact)),
+        ] {
+            let mut output = run(
+                command.env("BN_HOST_CONFIG", &symlinked_cfg_path),
+                None,
+                DEADLINE,
+            )
+            .expect("run dot root under symlink config dir");
+            output.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{backend} (dot under symlink config dir) expected exit 2: {stderr}"
+            );
+            assert!(
+                stderr.contains("CONFIG_INVALID") && stderr.contains("host.libraries.native_roots"),
+                "{backend} (dot under symlink config dir) unexpected stderr: {stderr}"
             );
         }
     }

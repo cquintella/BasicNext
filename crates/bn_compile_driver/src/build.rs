@@ -165,7 +165,7 @@ fn build_inner(
             build_options.optimization,
             options.log_level,
             options.no_log,
-            std::env::var_os("BN_HOME").is_some(),
+            std::env::var_os("BN_HOME").is_some_and(|value| !value.is_empty()),
         ),
     );
     let resolved = frontend

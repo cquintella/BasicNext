@@ -8,6 +8,7 @@
 //! refused before the OS loader runs any shared-object initializer.
 
 const LIBRARY_INFO_BYTES: usize = 36;
+const MAX_MACHO_SECTIONS: usize = 65_536;
 
 /// Result of inspecting a shared object's raw bytes for `bn_<lib>_library_info`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,7 +62,14 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
         }
         if cmd == 0x19 {
             // LC_SEGMENT_64
+            if cmdsize < 72 {
+                return None;
+            }
             let nsects = usize::try_from(read_u32_le(obj, cursor.checked_add(64)?)?).ok()?;
+            let needed = nsects.checked_mul(80)?.checked_add(72)?;
+            if cmdsize < needed || sections.len().checked_add(nsects)? > MAX_MACHO_SECTIONS {
+                return None;
+            }
             let mut sect_off = cursor.checked_add(72)?;
             for _ in 0..nsects {
                 let addr = read_u64_le(obj, sect_off.checked_add(32)?)?;
@@ -71,6 +79,9 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
             }
         } else if cmd == 0x02 {
             // LC_SYMTAB
+            if cmdsize < 24 {
+                return None;
+            }
             let symoff = usize::try_from(read_u32_le(obj, cursor.checked_add(8)?)?).ok()?;
             let nsyms = usize::try_from(read_u32_le(obj, cursor.checked_add(12)?)?).ok()?;
             let stroff = usize::try_from(read_u32_le(obj, cursor.checked_add(16)?)?).ok()?;

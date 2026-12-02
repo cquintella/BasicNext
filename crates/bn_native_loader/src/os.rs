@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! OS-specific shared-object verification, loading, symbol lookup, and typed
-//! C ABI invocation for `bn_native_loader` (D-7b, D-7d).
+//! C ABI invocation for `bn_native_loader`.
 //!
 //! This is the sole file in `bn_native_loader` permitted to use `unsafe`.
 
@@ -77,6 +77,27 @@ pub(crate) fn is_symlink_or_reparse(metadata: &Metadata) -> bool {
     }
 }
 
+fn unsafe_perm(archive: &str, path: &Path) -> LoadRefusal {
+    LoadRefusal::UnsafePermissions {
+        archive: archive.to_owned(),
+        path: path.to_owned(),
+    }
+}
+
+fn not_regular(archive: &str, path: &Path) -> LoadRefusal {
+    LoadRefusal::NotRegularFile {
+        archive: archive.to_owned(),
+        path: path.to_owned(),
+    }
+}
+
+fn symlink_refusal(archive: &str, path: &Path) -> LoadRefusal {
+    LoadRefusal::Symlink {
+        archive: archive.to_owned(),
+        path: path.to_owned(),
+    }
+}
+
 fn read_bounded(file: &mut File, archive: &str, path: &Path) -> Result<Vec<u8>, LoadRefusal> {
     let mut bytes = Vec::new();
     file.take(MAX_SHARED_OBJECT_BYTES + 1)
@@ -104,10 +125,11 @@ mod platform {
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     use std::path::Path;
 
-    use super::{PreparedFile, SymbolPtr, read_bounded};
+    use super::{PreparedFile, SymbolPtr, not_regular, read_bounded, symlink_refusal, unsafe_perm};
     use crate::LoadRefusal;
 
     const GROUP_OR_OTHER_WRITE: u32 = 0o022;
+    const STICKY_BIT: u32 = 0o1000;
 
     pub(crate) struct NativeLibrary {
         handle: *mut c_void,
@@ -128,10 +150,23 @@ mod platform {
         let owner = meta.uid();
         let mode = meta.mode();
         if (owner != euid && owner != 0) || (mode & GROUP_OR_OTHER_WRITE) != 0 {
-            return Err(LoadRefusal::UnsafePermissions {
-                archive: archive.to_owned(),
-                path: path.to_owned(),
-            });
+            return Err(unsafe_perm(archive, path));
+        }
+        Ok(())
+    }
+
+    fn check_ancestors(root: &Path, euid: u32, archive: &str) -> Result<(), LoadRefusal> {
+        let mut cursor = root.parent();
+        while let Some(dir) = cursor {
+            let meta = std::fs::metadata(dir).map_err(|_| unsafe_perm(archive, dir))?;
+            let owner = meta.uid();
+            let mode = meta.mode();
+            let non_sticky_writable =
+                (mode & GROUP_OR_OTHER_WRITE) != 0 && (mode & STICKY_BIT) == 0;
+            if (owner != euid && owner != 0) || non_sticky_writable {
+                return Err(unsafe_perm(archive, dir));
+            }
+            cursor = dir.parent();
         }
         Ok(())
     }
@@ -143,42 +178,25 @@ mod platform {
         archive: &str,
     ) -> Result<PreparedFile, LoadRefusal> {
         let euid = current_euid();
+        check_ancestors(root, euid, archive)?;
         for dir in [root, arch_dir] {
-            let meta = std::fs::symlink_metadata(dir).map_err(|_| LoadRefusal::NotRegularFile {
-                archive: archive.to_owned(),
-                path: dir.to_owned(),
-            })?;
+            let meta = std::fs::symlink_metadata(dir).map_err(|_| not_regular(archive, dir))?;
             if meta.file_type().is_symlink() {
-                return Err(LoadRefusal::Symlink {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                });
+                return Err(symlink_refusal(archive, dir));
             }
             if !meta.is_dir() {
-                return Err(LoadRefusal::NotRegularFile {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                });
+                return Err(not_regular(archive, dir));
             }
             check_owner_and_mode(&meta, euid, archive, dir)?;
         }
 
         let lstat =
-            std::fs::symlink_metadata(candidate).map_err(|_| LoadRefusal::NotRegularFile {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            })?;
+            std::fs::symlink_metadata(candidate).map_err(|_| not_regular(archive, candidate))?;
         if lstat.file_type().is_symlink() {
-            return Err(LoadRefusal::Symlink {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            });
+            return Err(symlink_refusal(archive, candidate));
         }
         if !lstat.is_file() {
-            return Err(LoadRefusal::NotRegularFile {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            });
+            return Err(not_regular(archive, candidate));
         }
         let mut file = OpenOptions::new()
             .read(true)
@@ -186,10 +204,7 @@ mod platform {
             .open(candidate)
             .map_err(|error| {
                 if error.raw_os_error() == Some(libc::ELOOP) {
-                    LoadRefusal::Symlink {
-                        archive: archive.to_owned(),
-                        path: candidate.to_owned(),
-                    }
+                    symlink_refusal(archive, candidate)
                 } else {
                     LoadRefusal::OpenFailed {
                         archive: archive.to_owned(),
@@ -204,10 +219,7 @@ mod platform {
             detail: error.to_string(),
         })?;
         if !fstat.is_file() || (lstat.dev(), lstat.ino()) != (fstat.dev(), fstat.ino()) {
-            return Err(LoadRefusal::NotRegularFile {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            });
+            return Err(not_regular(archive, candidate));
         }
         check_owner_and_mode(&fstat, euid, archive, candidate)?;
         let bytes = read_bounded(&mut file, archive, candidate)?;
@@ -289,9 +301,9 @@ mod platform {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
-        WRITE_DAC, WRITE_OWNER,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, WRITE_DAC,
+        WRITE_OWNER,
     };
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
@@ -299,18 +311,18 @@ mod platform {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    use super::{PreparedFile, SymbolPtr, read_bounded};
+    use super::{PreparedFile, SymbolPtr, not_regular, read_bounded, symlink_refusal, unsafe_perm};
     use crate::LoadRefusal;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
     const GENERIC_ALL: u32 = 0x1000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const FILE_DISALLOWED_MASK: u32 = FILE_WRITE_DATA
         | FILE_APPEND_DATA
         | FILE_WRITE_EA
         | FILE_WRITE_ATTRIBUTES
-        | FILE_GENERIC_WRITE
         | DELETE
         | WRITE_DAC
         | WRITE_OWNER
@@ -423,12 +435,12 @@ mod platform {
         };
         // SAFETY: `token` was opened by `OpenProcessToken`.
         let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
-        if ok == 0 {
+        if ok == 0 || buf.len() < std::mem::size_of::<TOKEN_USER>() {
             return None;
         }
-        // SAFETY: `buf` begins with a `TOKEN_USER` structure written by `GetTokenInformation`.
-        let user_sid = unsafe { (*(buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
-        copy_sid(user_sid)
+        // SAFETY: `buf` has at least `size_of::<TOKEN_USER>()` bytes written by `GetTokenInformation`.
+        let token_user = unsafe { buf.as_ptr().cast::<TOKEN_USER>().read_unaligned() };
+        copy_sid(token_user.User.Sid)
     }
 
     #[allow(unsafe_code, reason = "copies a valid Win32 SID into an owned Vec<u8>")]
@@ -543,10 +555,7 @@ mod platform {
         };
         let _owned_sd = OwnedSecurityDescriptor(sd);
         if status != ERROR_SUCCESS || !allowed.contains(owner) || dacl.is_null() {
-            return Err(LoadRefusal::UnsafePermissions {
-                archive: archive.to_owned(),
-                path: path.to_owned(),
-            });
+            return Err(unsafe_perm(archive, path));
         }
         let mut info = ACL_SIZE_INFORMATION {
             AceCount: 0,
@@ -564,10 +573,7 @@ mod platform {
             )
         };
         if ok == 0 {
-            return Err(LoadRefusal::UnsafePermissions {
-                archive: archive.to_owned(),
-                path: path.to_owned(),
-            });
+            return Err(unsafe_perm(archive, path));
         }
         let disallowed = if is_dir {
             DIR_DISALLOWED_MASK
@@ -579,17 +585,16 @@ mod platform {
             // SAFETY: `index < info.AceCount` for the live `dacl`.
             let got = unsafe { GetAce(dacl, index, &raw mut ace_ptr) };
             if got == 0 || ace_ptr.is_null() {
-                return Err(LoadRefusal::UnsafePermissions {
-                    archive: archive.to_owned(),
-                    path: path.to_owned(),
-                });
+                return Err(unsafe_perm(archive, path));
             }
             // SAFETY: `ace_ptr` points to a valid `ACE_HEADER` within `dacl`.
             let ace_type = unsafe { (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).Header.AceType };
-            if ace_type != ACCESS_ALLOWED_ACE_TYPE {
-                continue;
+            match ace_type {
+                ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {}
+                1..=3 | 6..=8 | 10 | 12..=21 => continue,
+                _ => return Err(unsafe_perm(archive, path)),
             }
-            // SAFETY: `ace_type == ACCESS_ALLOWED_ACE_TYPE`, so `ace_ptr` is `ACCESS_ALLOWED_ACE`.
+            // SAFETY: `ACCESS_ALLOWED_ACE` and `ACCESS_ALLOWED_CALLBACK_ACE` share `(Header, Mask, SidStart)`.
             let mask = unsafe { (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).Mask };
             if (mask & disallowed) == 0 {
                 continue;
@@ -601,10 +606,7 @@ mod platform {
                     .cast::<c_void>()
             };
             if !allowed.contains(sid_ptr) {
-                return Err(LoadRefusal::UnsafePermissions {
-                    archive: archive.to_owned(),
-                    path: path.to_owned(),
-                });
+                return Err(unsafe_perm(archive, path));
             }
         }
         Ok(())
@@ -616,10 +618,7 @@ mod platform {
         candidate: &Path,
         archive: &str,
     ) -> Result<PreparedFile, LoadRefusal> {
-        let allowed = AllowedSids::collect().ok_or_else(|| LoadRefusal::UnsafePermissions {
-            archive: archive.to_owned(),
-            path: candidate.to_owned(),
-        })?;
+        let allowed = AllowedSids::collect().ok_or_else(|| unsafe_perm(archive, candidate))?;
         let mut held = Vec::with_capacity(3);
         for dir in [root, arch_dir] {
             let dir_handle = OpenOptions::new()
@@ -627,27 +626,15 @@ mod platform {
                 .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
                 .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(dir)
-                .map_err(|_| LoadRefusal::NotRegularFile {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                })?;
+                .map_err(|_| not_regular(archive, dir))?;
             let meta = dir_handle
                 .metadata()
-                .map_err(|_| LoadRefusal::NotRegularFile {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                })?;
+                .map_err(|_| not_regular(archive, dir))?;
             if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-                return Err(LoadRefusal::Symlink {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                });
+                return Err(symlink_refusal(archive, dir));
             }
             if !meta.is_dir() {
-                return Err(LoadRefusal::NotRegularFile {
-                    archive: archive.to_owned(),
-                    path: dir.to_owned(),
-                });
+                return Err(not_regular(archive, dir));
             }
             check_handle_acl(&dir_handle, &allowed, true, archive, dir)?;
             held.push(dir_handle);
@@ -669,16 +656,10 @@ mod platform {
             detail: error.to_string(),
         })?;
         if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return Err(LoadRefusal::Symlink {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            });
+            return Err(symlink_refusal(archive, candidate));
         }
         if !meta.is_file() {
-            return Err(LoadRefusal::NotRegularFile {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-            });
+            return Err(not_regular(archive, candidate));
         }
         check_handle_acl(&file, &allowed, false, archive, candidate)?;
         let bytes = read_bounded(&mut file, archive, candidate)?;
@@ -744,7 +725,37 @@ pub(crate) use platform::{open_library, verify_and_prepare};
 pub(crate) fn read_library_info(ptr: SymbolPtr) -> bn_library_info {
     // SAFETY: `ptr` was resolved from `bn_<lib>_library_info` inside a verified
     // never-unloaded shared object matching `bn_library_info`'s `#[repr(C)]` layout.
-    unsafe { *ptr.0.cast::<bn_library_info>() }
+    unsafe { ptr.0.cast::<bn_library_info>().read_unaligned() }
+}
+
+/// Calls a dynamically resolved symbol with ABI-0 arguments and result shape.
+///
+/// # Safety
+///
+/// `ptr` must point to a live `extern "C"` function whose C ABI signature
+/// matches `(ctx: *const bn_ctx, ...args, ...out_slots) -> ret` as described by
+/// `args` and `result`, and any pointer inside `args` must stay valid for the
+/// duration of the call.
+///
+/// # Errors
+///
+/// Returns `Failure` when the callee returns a non-zero error status or the
+/// argument shape cannot be dispatched.
+#[allow(
+    unsafe_code,
+    reason = "invokes an extern C function pointer verified by the caller's binding hash"
+)]
+pub unsafe fn call_symbol(
+    ptr: SymbolPtr,
+    ctx: &bn_ctx,
+    args: &[bn_abi::thunk::Argument],
+    result: bn_abi::thunk::ResultShape,
+) -> Result<bn_abi::thunk::Value, Failure> {
+    let ctx_ptr = std::ptr::from_ref(ctx);
+    crate::dispatch::invoke_thunk(args, result, |flat, ret| {
+        // SAFETY: caller upholds `call_symbol`'s signature and pointer validity contract.
+        unsafe { dispatch_flat(ptr, ctx_ptr, flat, ret) }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -834,7 +845,7 @@ macro_rules! invoke_exact {
     clippy::too_many_lines,
     reason = "exact-signature C ABI dispatch for dynamically resolved symbols"
 )]
-pub(crate) fn dispatch_flat(
+unsafe fn dispatch_flat(
     ptr: SymbolPtr,
     ctx: *const bn_ctx,
     args: &[FlatArg],

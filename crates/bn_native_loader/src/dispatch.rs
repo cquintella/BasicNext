@@ -8,12 +8,10 @@
 
 use std::ffi::c_char;
 
+use bn_abi::BN_OK;
 use bn_abi::thunk::{Argument, Failure, ResultShape, Value};
-use bn_abi::{BN_OK, bn_ctx};
 
-use crate::os::{
-    ERR_UNSUPPORTED_SIGNATURE, FlatArg, FlatRet, FlatRetValue, SymbolPtr, dispatch_flat,
-};
+use crate::os::{ERR_UNSUPPORTED_SIGNATURE, FlatArg, FlatRet, FlatRetValue};
 
 fn ptr_to_u64<T>(ptr: *const T) -> u64 {
     u64::try_from(ptr.expose_provenance()).unwrap_or(0)
@@ -60,58 +58,33 @@ fn flatten_args(args: &[Argument]) -> Result<Vec<FlatArg>, Failure> {
     Ok(flat)
 }
 
-/// Calls a dynamically loaded ABI-0 function pointer with marshalled arguments
-/// and converts its return value or out-parameter according to `result`.
-///
-/// # Errors
-///
-/// Returns `Failure` when the callee returns a non-zero error status or the
-/// signature shape is unsupported.
+/// Marshals ABI-0 arguments and converts the return value or out-parameter
+/// according to `result`, delegating the low-level C ABI call to `call`.
 #[allow(
     clippy::too_many_lines,
     reason = "covers every ABI-0 ResultShape cleanly"
 )]
-pub fn invoke_thunk(
-    ptr: SymbolPtr,
-    ctx: &bn_ctx,
+pub(crate) fn invoke_thunk(
     args: &[Argument],
     result: ResultShape,
+    call: impl FnOnce(&[FlatArg], FlatRet) -> Result<FlatRetValue, Failure>,
 ) -> Result<Value, Failure> {
     let mut flat = flatten_args(args)?;
-    let ctx_ptr = std::ptr::from_ref(ctx);
     match result {
         ResultShape::Void => {
-            let _ = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::Void)?;
+            let _ = call(&flat, FlatRet::Void)?;
             Ok(Value::None)
         }
         ResultShape::Status | ResultShape::VoidOrError => {
-            let FlatRetValue::I32(status) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I32)?
-            else {
-                return Err(Failure {
-                    status: ERR_UNSUPPORTED_SIGNATURE,
-                });
-            };
-            if status == BN_OK {
-                Ok(Value::None)
-            } else {
-                Err(Failure { status })
-            }
+            call_status(&flat, call)?;
+            Ok(Value::None)
         }
         ResultShape::ErrorOrNa => {
-            let FlatRetValue::I32(status) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I32)?
-            else {
-                return Err(Failure {
-                    status: ERR_UNSUPPORTED_SIGNATURE,
-                });
-            };
-            if status == BN_OK {
-                Ok(Value::NotAvailable)
-            } else {
-                Err(Failure { status })
-            }
+            call_status(&flat, call)?;
+            Ok(Value::NotAvailable)
         }
         ResultShape::Int32 => {
-            let FlatRetValue::I32(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I32)? else {
+            let FlatRetValue::I32(value) = call(&flat, FlatRet::I32)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -119,7 +92,7 @@ pub fn invoke_thunk(
             Ok(Value::Int64(i64::from(value)))
         }
         ResultShape::Int64 => {
-            let FlatRetValue::I64(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I64)? else {
+            let FlatRetValue::I64(value) = call(&flat, FlatRet::I64)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -127,7 +100,7 @@ pub fn invoke_thunk(
             Ok(Value::Int64(value))
         }
         ResultShape::Float64 => {
-            let FlatRetValue::F64(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::F64)? else {
+            let FlatRetValue::F64(value) = call(&flat, FlatRet::F64)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -135,7 +108,7 @@ pub fn invoke_thunk(
             Ok(Value::Float64(value))
         }
         ResultShape::Boolean => {
-            let FlatRetValue::I32(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I32)? else {
+            let FlatRetValue::I32(value) = call(&flat, FlatRet::I32)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -143,7 +116,7 @@ pub fn invoke_thunk(
             Ok(Value::Boolean(value != 0))
         }
         ResultShape::String => {
-            let FlatRetValue::Ptr(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::Ptr)? else {
+            let FlatRetValue::Ptr(value) = call(&flat, FlatRet::Ptr)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -151,7 +124,7 @@ pub fn invoke_thunk(
             Ok(Value::String(value))
         }
         ResultShape::Address => {
-            let FlatRetValue::Ptr(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::Ptr)? else {
+            let FlatRetValue::Ptr(value) = call(&flat, FlatRet::Ptr)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -159,7 +132,7 @@ pub fn invoke_thunk(
             Ok(Value::Address(value))
         }
         ResultShape::Handle => {
-            let FlatRetValue::U64(value) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::U64)? else {
+            let FlatRetValue::U64(value) = call(&flat, FlatRet::U64)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -169,20 +142,19 @@ pub fn invoke_thunk(
         ResultShape::Int64OrError => {
             let mut out: i64 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::Int64(out))
         }
         ResultShape::Float64OrError => {
             let mut out: f64 = 0.0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::Float64(out))
         }
         ResultShape::Float64OrNa => {
             let mut out: f64 = 0.0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            let FlatRetValue::I32(status) = dispatch_flat(ptr, ctx_ptr, &flat, FlatRet::I32)?
-            else {
+            let FlatRetValue::I32(status) = call(&flat, FlatRet::I32)? else {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -196,25 +168,25 @@ pub fn invoke_thunk(
         ResultShape::BooleanOrError => {
             let mut out: i32 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::Boolean(out != 0))
         }
         ResultShape::StringOrError => {
             let mut out: *mut c_char = std::ptr::null_mut();
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::String(out))
         }
         ResultShape::AddressOrError => {
             let mut out: *mut c_char = std::ptr::null_mut();
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::Address(out))
         }
         ResultShape::HandleOrError => {
             let mut out: u64 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(Value::Handle(out))
         }
         ResultShape::Int64OrNaOrError => {
@@ -222,7 +194,7 @@ pub fn invoke_thunk(
             let mut is_na: u8 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut is_na)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(if is_na != 0 {
                 Value::NotAvailable
             } else {
@@ -234,7 +206,7 @@ pub fn invoke_thunk(
             let mut is_na: u8 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut is_na)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(if is_na != 0 {
                 Value::NotAvailable
             } else {
@@ -246,7 +218,7 @@ pub fn invoke_thunk(
             let mut is_na: u8 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut is_na)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(if is_na != 0 {
                 Value::NotAvailable
             } else {
@@ -258,7 +230,7 @@ pub fn invoke_thunk(
             let mut is_na: u8 = 0;
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut is_na)));
-            call_status(ptr, ctx_ptr, &flat)?;
+            call_status(&flat, call)?;
             Ok(if is_na != 0 {
                 Value::NotAvailable
             } else {
@@ -271,8 +243,11 @@ pub fn invoke_thunk(
     }
 }
 
-fn call_status(ptr: SymbolPtr, ctx_ptr: *const bn_ctx, flat: &[FlatArg]) -> Result<(), Failure> {
-    let FlatRetValue::I32(status) = dispatch_flat(ptr, ctx_ptr, flat, FlatRet::I32)? else {
+fn call_status(
+    flat: &[FlatArg],
+    call: impl FnOnce(&[FlatArg], FlatRet) -> Result<FlatRetValue, Failure>,
+) -> Result<(), Failure> {
+    let FlatRetValue::I32(status) = call(flat, FlatRet::I32)? else {
         return Err(Failure {
             status: ERR_UNSUPPORTED_SIGNATURE,
         });

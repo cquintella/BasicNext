@@ -48,7 +48,7 @@ pub struct BuildOptions {
     pub cpu: CpuTarget,
     /// `--emit`: print a frontend artifact or LLVM IR instead of compiling.
     pub emit: Option<Emit>,
-    /// `--dynamic-libraries`: emit run-time shared-object loading (D-7f)
+    /// `--dynamic-libraries`: emit run-time shared-object loading
     /// instead of linking static provider archives.
     pub dynamic_libraries: bool,
 }

@@ -145,8 +145,10 @@ pub extern "C" fn bn_rt_arc_account_static(id: u64) {
     if id == 0 {
         return;
     }
-    CORE.with(|thread| {
-        *thread.static_refs.borrow_mut().entry(id).or_insert(0) += 1;
+    let _ = CORE.try_with(|thread| {
+        let mut refs = thread.static_refs.borrow_mut();
+        let count = refs.entry(id).or_insert(0);
+        *count = count.saturating_add(1);
     });
 }
 

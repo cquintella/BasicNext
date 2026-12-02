@@ -856,13 +856,16 @@ fn resolve_native_roots(
         } else {
             raw_path.to_path_buf()
         };
-        let meta = std::fs::symlink_metadata(&candidate)
+        // Strip trailing path separators and `.` components so `symlink_metadata`
+        // inspects the root entry itself rather than following it via `/` or `/.`.
+        let normalized: PathBuf = candidate.components().collect();
+        let meta = std::fs::symlink_metadata(&normalized)
             .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
         if is_symlink_or_reparse(&meta) || !meta.is_dir() {
             return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
         }
         let canonical =
-            std::fs::canonicalize(&candidate).map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+            std::fs::canonicalize(&normalized).map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
         resolved.push(canonical);
     }
     Ok(resolved)

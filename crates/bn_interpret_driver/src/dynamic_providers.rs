@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Resolves and loads dynamic native provider shared objects for `bni run`
-//! before `Start` executes (D-6, D-7b, D-7d, D-7e).
+//! before `Start` executes.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

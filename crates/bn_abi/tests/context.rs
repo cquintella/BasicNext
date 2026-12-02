@@ -569,4 +569,9 @@ fn host_table_slot_validation_checks_abi_and_readable_size() {
             && offset_of!(bn_host_v1, file_open) < offset_of!(bn_host_v1, file_read),
         "STRING and file slots are appended in order after arc_release"
     );
+    // Unaligned c_values pointer is rejected even when count == 0.
+    assert_eq!(
+        bn_abi::bn_abi_verify_layout(std::ptr::null(), std::ptr::without_provenance::<u32>(1), 0),
+        bn_abi::BN_NULL_ARGUMENT
+    );
 }

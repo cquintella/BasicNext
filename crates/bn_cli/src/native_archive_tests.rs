@@ -155,6 +155,19 @@ fn elf64_archive_reads_symbols_and_library_info() {
         Some((0, hash))
     );
     let _ = fs::remove_file(&path);
+
+    // Hostile ELF64 with overflowing e_shoff must return None without panicking.
+    let mut hostile_elf = vec![0u8; 64];
+    hostile_elf[0..4].copy_from_slice(b"\x7fELF");
+    hostile_elf[4] = 2;
+    hostile_elf[5] = 1;
+    hostile_elf[40..48].copy_from_slice(&(u64::MAX - 3).to_le_bytes());
+    hostile_elf[58..60].copy_from_slice(&64u16.to_le_bytes());
+    hostile_elf[60..62].copy_from_slice(&1u16.to_le_bytes());
+    assert_eq!(
+        super::extract_elf64_symbol(&hostile_elf, sym_name, 36),
+        None
+    );
 }
 
 #[test]
@@ -212,6 +225,17 @@ fn macho64_archive_reads_symbols_and_library_info() {
         Some((0, hash))
     );
     let _ = fs::remove_file(&path);
+
+    // Hostile Mach-O 64 with truncated LC_SEGMENT_64 (cmdsize = 8) must return None.
+    let mut hostile_macho = vec![0u8; 256];
+    hostile_macho[0..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]);
+    hostile_macho[16..20].copy_from_slice(&1u32.to_le_bytes());
+    hostile_macho[32..36].copy_from_slice(&0x19u32.to_le_bytes());
+    hostile_macho[36..40].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(
+        super::extract_macho64_symbol(&hostile_macho, "bn_demo_library_info", 36),
+        None
+    );
 }
 
 #[test]
