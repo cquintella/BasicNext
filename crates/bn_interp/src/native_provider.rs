@@ -21,7 +21,9 @@ use bn_value::Value;
 use crate::LibraryCall;
 use crate::provider::{CoreContext, HookHost, Provider};
 
+mod dynamic;
 mod marshal;
+use dynamic::{EntryTarget, dynamic_entry};
 pub(crate) use marshal::error_value;
 use marshal::{finish, handle_argument, int_argument, library_call, marshal_with_pins};
 
@@ -65,7 +67,7 @@ struct PinnedRegion {
 
 #[derive(Clone, Debug)]
 struct Member {
-    entry: &'static Entry,
+    entry: EntryTarget,
     handle_class: String,
     /// The member is `<Class>.CONSTRUCTOR`: `NEW` calls it with the
     /// arguments ([`Provider::construct`]); the later call does nothing.
@@ -130,7 +132,7 @@ impl NativeProvider {
                 thunks_by_id.push(None);
                 continue;
             };
-            let entry = ready(path, native, thunks, fields)?;
+            let entry = EntryTarget::Static(ready(path, native, thunks, fields)?);
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);
             let has_regions = entry
@@ -155,6 +157,62 @@ impl NativeProvider {
             hooks,
             thunks,
             fields,
+            pinned_regions: std::sync::Mutex::new(Vec::new()),
+        })))
+    }
+
+    /// Builds a provider backed by a verified shared object loaded through
+    /// [`bn_native_loader`].
+    ///
+    /// # Errors
+    ///
+    /// Returns `BINDING_INVALID` when a native member symbol or shape cannot be
+    /// bound to the loaded shared object.
+    pub fn load_dynamic(
+        library: &str,
+        path: &str,
+        table: &BindingTable,
+        loaded: &bn_native_loader::LoadedProvider,
+    ) -> Result<Self, Diagnostic> {
+        fn no_thunks(_: &str) -> Option<&'static Entry> {
+            None
+        }
+        fn no_fields(_: &str) -> Option<&'static [FieldKind]> {
+            None
+        }
+        let mut members = HashMap::new();
+        let mut thunks_by_id = Vec::with_capacity(table.members.len());
+        for (name, binding) in &table.members {
+            let MemberBinding::Native(native) = binding else {
+                thunks_by_id.push(None);
+                continue;
+            };
+            let entry = dynamic_entry(native, loaded, String::new())
+                .ok_or_else(|| shape(path, &native.symbol))?;
+            let handle_class = class_of(library, name);
+            let constructor = *name == bn_ir::names::constructor_name(&handle_class);
+            let has_regions = entry
+                .parameters()
+                .iter()
+                .any(|word| matches!(word, Word::Vector(_) | Word::Region(_)));
+            let member = Member {
+                entry,
+                handle_class,
+                constructor,
+                has_regions,
+                stops: native.stops.clone(),
+                name: bn_diag::library_stop::member_name(library, name),
+            };
+            members.insert(name.clone(), member.clone());
+            thunks_by_id.push(Some(member));
+        }
+        Ok(Self(std::sync::Arc::new(NativeProviderInner {
+            library: library.to_owned(),
+            members,
+            thunks_by_id,
+            hooks: HashMap::new(),
+            thunks: no_thunks,
+            fields: no_fields,
             pinned_regions: std::sync::Mutex::new(Vec::new()),
         })))
     }
@@ -232,7 +290,7 @@ impl NativeProvider {
         span: Span,
     ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
         let marshalled = marshal_with_pins(
-            ready.entry,
+            &ready.entry,
             arguments,
             self.fields,
             pinned_args,

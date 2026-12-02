@@ -310,9 +310,28 @@ impl HostEnv {
 
     /// Registers or replaces a single library provider factory on this host.
     #[must_use]
-    pub fn with_library(mut self, name: &'static str, factory: provider::ProviderFactory) -> Self {
+    pub fn with_library(
+        mut self,
+        name: impl Into<std::borrow::Cow<'static, str>>,
+        factory: provider::ProviderFactory,
+    ) -> Self {
         self.libraries.register(name, factory);
         self
+    }
+
+    /// Whether a provider for `name` is already registered on this host.
+    #[must_use]
+    pub fn has_library(&self, name: &str) -> bool {
+        self.libraries.contains(name)
+    }
+
+    /// Registers or replaces a single library provider factory in place.
+    pub fn register_library(
+        &mut self,
+        name: impl Into<std::borrow::Cow<'static, str>>,
+        factory: provider::ProviderFactory,
+    ) {
+        self.libraries.register(name, factory);
     }
 
     pub fn exec_allowed(&self) -> bool {

@@ -261,6 +261,7 @@ dependencies = [
  "bn_core_text",
  "bn_diag",
  "bn_ir",
+ "bn_native_loader",
  "bn_rt",
  "bn_runtime",
  "bn_runtime_instrumentation",
@@ -284,6 +285,7 @@ dependencies = [
  "bn_host_net",
  "bn_interp",
  "bn_ir",
+ "bn_native_loader",
  "bn_os_process",
  "bn_rt",
  "bn_runtime_instrumentation",
@@ -335,6 +337,16 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bn_native_loader"
+version = "0.7.0"
+dependencies = [
+ "bn_abi",
+ "bn_catalog",
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

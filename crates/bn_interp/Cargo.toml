@@ -19,6 +19,7 @@ bn_catalog = { path = "../bn_catalog" }
 bn_core_text = { path = "../bn_core_text" }
 bn_diag = { path = "../bn_diag" }
 bn_ir = { path = "../bn_ir" }
+bn_native_loader = { path = "../bn_native_loader" }
 bn_copy_abi = { path = "../bn_copy_abi" } # each task and handler runs on a fresh module copy
 bn_rt = { path = "../bn_rt", default-features = false, features = ["net"] }
 bn_runtime = { path = "../bn_runtime" }

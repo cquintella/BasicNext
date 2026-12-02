@@ -92,3 +92,19 @@ library_stop.lengths_differ = the vectors passed to {member} differ in length
 library_stop.civil_range = {member} needs a timestamp in the years 0001 through 9999
 library_stop.undeclared = {member} stopped with {reported}, which its binding does not declare
 library_stop.unnamed = {member} signalled a stop without naming a run-time error
+
+# Native provider shared-object loader (bn_native_loader).
+loader.env_library_path = BN_LIBRARY_PATH
+loader.win_trusted_installer = NT SERVICE\\TrustedInstaller
+loader.refused_line = error[LIBRARY_LOAD_REFUSED]: {detail}
+loader.error.library_path_env = BN_LIBRARY_PATH is set and not allowed for native providers
+loader.error.invalid_archive = `{archive}` is not a valid native library archive name
+loader.error.missing = native provider `{archive}` was not found in any authorized root
+loader.error.symlink = native provider `{archive}` refused symbolic link `{path}`
+loader.error.not_regular_file = native provider `{archive}` refused non-regular file `{path}`
+loader.error.unsafe_permissions = native provider `{archive}` refused unsafe owner or write permissions on `{path}`
+loader.error.open_failed = native provider `{archive}` could not be loaded from `{path}`: {detail}
+loader.error.missing_library_info = native provider `{archive}` does not export `{symbol}`
+loader.error.unserved_abi = native provider `{archive}` `{symbol}` reports ABI {found}; expected {expected} (host serves ABI {host})
+loader.error.interface_hash_mismatch = native provider `{archive}` `{symbol}` interface hash does not match ({found} != {expected})
+loader.error.missing_symbol = native provider `{archive}` does not export required symbol `{symbol}`

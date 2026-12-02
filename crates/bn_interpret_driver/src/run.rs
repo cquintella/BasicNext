@@ -138,7 +138,7 @@ pub fn run_loaded(
             eprintln!("{}", render_diagnostic(promotion, source, options));
         }
     }
-    let host = match crate::environment::host_env(options, interpreter, arguments) {
+    let mut host = match crate::environment::host_env(options, interpreter, arguments) {
         Ok(host) => host,
         Err(message) => {
             if options.output_format == OutputFormat::Json {
@@ -148,6 +148,18 @@ pub fn run_loaded(
             return tool_error();
         }
     };
+    if let Err(refusal) = crate::dynamic_providers::load_used_providers(frontend, &mut host) {
+        if options.output_format == OutputFormat::Json {
+            return eval_json_error(
+                DiagId::LIBRARY_LOAD_REFUSED.code(),
+                refusal.to_string(),
+                "runtime",
+                2,
+            );
+        }
+        eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
+        return tool_error();
+    }
     let stdin = io::stdin();
     let (mut emitter, profiler_stats) = {
         let needs_emitter = interpreter.trace_events.is_some() || interpreter.profile.is_some();

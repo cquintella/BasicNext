@@ -1,0 +1,962 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! OS-specific shared-object verification, loading, symbol lookup, and typed
+//! C ABI invocation for `bn_native_loader` (D-7b, D-7d).
+//!
+//! This is the sole file in `bn_native_loader` permitted to use `unsafe`.
+
+use std::ffi::{c_char, c_void};
+use std::fs::{File, Metadata};
+use std::io::Read as _;
+use std::path::Path;
+
+use bn_abi::thunk::Failure;
+use bn_abi::{bn_ctx, bn_library_info};
+
+use crate::LoadRefusal;
+
+const MAX_SHARED_OBJECT_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const ERR_UNSUPPORTED_SIGNATURE: i32 = -100;
+
+/// Address of a resolved native symbol inside a loaded shared object that is
+/// never unloaded for the lifetime of the process.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SymbolPtr(*const c_void);
+
+#[allow(
+    unsafe_code,
+    reason = "loaded shared objects are never unloaded so symbol addresses remain valid across threads"
+)]
+// SAFETY: Shared objects loaded by `bn_native_loader` are intentionally never
+// unloaded, so resolved symbol addresses remain valid for the process lifetime.
+unsafe impl Send for SymbolPtr {}
+
+#[allow(
+    unsafe_code,
+    reason = "loaded shared objects are never unloaded so symbol addresses remain valid across threads"
+)]
+// SAFETY: Shared objects loaded by `bn_native_loader` are intentionally never
+// unloaded, so resolved symbol addresses remain valid for the process lifetime.
+unsafe impl Sync for SymbolPtr {}
+
+impl SymbolPtr {
+    #[must_use]
+    pub const fn as_ptr(self) -> *const c_void {
+        self.0
+    }
+}
+
+/// Verified file bytes and OS handles pinned across the shared-object load.
+pub(crate) struct PreparedFile {
+    bytes: Vec<u8>,
+    _held: Vec<File>,
+}
+
+impl PreparedFile {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+pub(crate) fn is_symlink_or_reparse(metadata: &Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        return (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn read_bounded(file: &mut File, archive: &str, path: &Path) -> Result<Vec<u8>, LoadRefusal> {
+    let mut bytes = Vec::new();
+    file.take(MAX_SHARED_OBJECT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| LoadRefusal::OpenFailed {
+            archive: archive.to_owned(),
+            path: path.to_owned(),
+            detail: error.to_string(),
+        })?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SHARED_OBJECT_BYTES {
+        return Err(LoadRefusal::OpenFailed {
+            archive: archive.to_owned(),
+            path: path.to_owned(),
+            detail: format!("{MAX_SHARED_OBJECT_BYTES}"),
+        });
+    }
+    Ok(bytes)
+}
+
+#[cfg(unix)]
+mod platform {
+    use std::ffi::{CStr, CString, c_void};
+    use std::fs::OpenOptions;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use std::path::Path;
+
+    use super::{PreparedFile, SymbolPtr, read_bounded};
+    use crate::LoadRefusal;
+
+    const GROUP_OR_OTHER_WRITE: u32 = 0o022;
+
+    pub(crate) struct NativeLibrary {
+        handle: *mut c_void,
+    }
+
+    #[allow(unsafe_code, reason = "queries process effective user id via libc")]
+    fn current_euid() -> u32 {
+        // SAFETY: `geteuid` has no preconditions and is always safe to call.
+        unsafe { libc::geteuid() }
+    }
+
+    fn check_owner_and_mode(
+        meta: &std::fs::Metadata,
+        euid: u32,
+        archive: &str,
+        path: &Path,
+    ) -> Result<(), LoadRefusal> {
+        let owner = meta.uid();
+        let mode = meta.mode();
+        if (owner != euid && owner != 0) || (mode & GROUP_OR_OTHER_WRITE) != 0 {
+            return Err(LoadRefusal::UnsafePermissions {
+                archive: archive.to_owned(),
+                path: path.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_and_prepare(
+        root: &Path,
+        arch_dir: &Path,
+        candidate: &Path,
+        archive: &str,
+    ) -> Result<PreparedFile, LoadRefusal> {
+        let euid = current_euid();
+        for dir in [root, arch_dir] {
+            let meta = std::fs::symlink_metadata(dir).map_err(|_| LoadRefusal::NotRegularFile {
+                archive: archive.to_owned(),
+                path: dir.to_owned(),
+            })?;
+            if meta.file_type().is_symlink() {
+                return Err(LoadRefusal::Symlink {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                });
+            }
+            if !meta.is_dir() {
+                return Err(LoadRefusal::NotRegularFile {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                });
+            }
+            check_owner_and_mode(&meta, euid, archive, dir)?;
+        }
+
+        let lstat =
+            std::fs::symlink_metadata(candidate).map_err(|_| LoadRefusal::NotRegularFile {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            })?;
+        if lstat.file_type().is_symlink() {
+            return Err(LoadRefusal::Symlink {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            });
+        }
+        if !lstat.is_file() {
+            return Err(LoadRefusal::NotRegularFile {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            });
+        }
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(candidate)
+            .map_err(|error| {
+                if error.raw_os_error() == Some(libc::ELOOP) {
+                    LoadRefusal::Symlink {
+                        archive: archive.to_owned(),
+                        path: candidate.to_owned(),
+                    }
+                } else {
+                    LoadRefusal::OpenFailed {
+                        archive: archive.to_owned(),
+                        path: candidate.to_owned(),
+                        detail: error.to_string(),
+                    }
+                }
+            })?;
+        let fstat = file.metadata().map_err(|error| LoadRefusal::OpenFailed {
+            archive: archive.to_owned(),
+            path: candidate.to_owned(),
+            detail: error.to_string(),
+        })?;
+        if !fstat.is_file() || (lstat.dev(), lstat.ino()) != (fstat.dev(), fstat.ino()) {
+            return Err(LoadRefusal::NotRegularFile {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            });
+        }
+        check_owner_and_mode(&fstat, euid, archive, candidate)?;
+        let bytes = read_bounded(&mut file, archive, candidate)?;
+        Ok(PreparedFile {
+            bytes,
+            _held: vec![file],
+        })
+    }
+
+    #[allow(unsafe_code, reason = "loads a verified shared object with dlopen")]
+    pub(crate) fn open_library(
+        candidate: &Path,
+        archive: &str,
+        _prepared: PreparedFile,
+    ) -> Result<NativeLibrary, LoadRefusal> {
+        let cpath = CString::new(candidate.as_os_str().as_bytes()).map_err(|_| {
+            LoadRefusal::OpenFailed {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+                detail: String::from("nul"),
+            }
+        })?;
+        // SAFETY: `cpath` is a valid NUL-terminated path to a verified regular shared object.
+        let handle = unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if handle.is_null() {
+            // SAFETY: `dlerror` returns a thread-local C string describing the last failure, or null.
+            let err_ptr = unsafe { libc::dlerror() };
+            let detail = if err_ptr.is_null() {
+                String::from("dlopen")
+            } else {
+                // SAFETY: `err_ptr` was checked non-null and points to a NUL-terminated string.
+                unsafe { CStr::from_ptr(err_ptr) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            return Err(LoadRefusal::OpenFailed {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+                detail,
+            });
+        }
+        Ok(NativeLibrary { handle })
+    }
+
+    impl NativeLibrary {
+        #[allow(
+            unsafe_code,
+            reason = "resolves an exported symbol from a live dlopen handle"
+        )]
+        pub(crate) fn lookup(&self, symbol: &str) -> Option<SymbolPtr> {
+            let cname = CString::new(symbol).ok()?;
+            // SAFETY: `self.handle` is a valid never-unloaded `dlopen` handle and `cname` is NUL-terminated.
+            let ptr = unsafe { libc::dlsym(self.handle, cname.as_ptr()) };
+            if ptr.is_null() {
+                None
+            } else {
+                Some(SymbolPtr(ptr.cast_const()))
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::ffi::{CString, c_void};
+    use std::fs::{File, OpenOptions};
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use std::os::windows::io::AsRawHandle as _;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, CreateWellKnownSid,
+        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation, GetTokenInformation,
+        LookupAccountNameW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
+        TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_WRITE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
+        WRITE_DAC, WRITE_OWNER,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+        LoadLibraryExW,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    use super::{PreparedFile, SymbolPtr, read_bounded};
+    use crate::LoadRefusal;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_DISALLOWED_MASK: u32 = FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | FILE_WRITE_ATTRIBUTES
+        | FILE_GENERIC_WRITE
+        | DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_WRITE
+        | GENERIC_ALL;
+    const DIR_DISALLOWED_MASK: u32 = FILE_ADD_FILE
+        | FILE_ADD_SUBDIRECTORY
+        | FILE_DELETE_CHILD
+        | FILE_WRITE_EA
+        | FILE_WRITE_ATTRIBUTES
+        | DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | GENERIC_WRITE
+        | GENERIC_ALL;
+
+    pub(crate) struct NativeLibrary {
+        handle: *mut c_void,
+    }
+
+    struct OwnedSecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+    impl Drop for OwnedSecurityDescriptor {
+        #[allow(
+            unsafe_code,
+            reason = "frees Win32 security descriptor returned by GetSecurityInfo"
+        )]
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` was allocated by `GetSecurityInfo` and has not been freed.
+                let _ = unsafe { LocalFree(self.0) };
+            }
+        }
+    }
+
+    struct AllowedSids {
+        entries: Vec<Vec<u8>>,
+    }
+
+    impl AllowedSids {
+        #[allow(
+            unsafe_code,
+            reason = "queries current process token and well-known Windows SIDs"
+        )]
+        fn collect() -> Option<Self> {
+            let mut entries = Vec::new();
+            entries.push(current_user_sid()?);
+            if let Some(admin) = well_known_sid(WinBuiltinAdministratorsSid) {
+                entries.push(admin);
+            }
+            if let Some(system) = well_known_sid(WinLocalSystemSid) {
+                entries.push(system);
+            }
+            if let Some(trusted) = trusted_installer_sid() {
+                entries.push(trusted);
+            }
+            Some(Self { entries })
+        }
+
+        #[allow(unsafe_code, reason = "compares Win32 SIDs via EqualSid")]
+        fn contains(&self, sid: PSID) -> bool {
+            if sid.is_null() {
+                return false;
+            }
+            for allowed in &self.entries {
+                let allowed_ptr = allowed.as_ptr().cast_mut().cast::<c_void>();
+                // SAFETY: Both `sid` and `allowed_ptr` are valid Win32 SID buffers.
+                let equal = unsafe { EqualSid(sid, allowed_ptr) };
+                if equal != 0 {
+                    return true;
+                }
+            }
+            false
+        }
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "queries TokenUser SID of current process via Win32 API"
+    )]
+    fn current_user_sid() -> Option<Vec<u8>> {
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: `GetCurrentProcess` returns a pseudo-handle valid for the current process.
+        let process = unsafe { GetCurrentProcess() };
+        // SAFETY: `token` is a valid out pointer for `OpenProcessToken`.
+        let opened = unsafe { OpenProcessToken(process, TOKEN_QUERY, &raw mut token) };
+        if opened == 0 || token.is_null() {
+            return None;
+        }
+        let mut needed: u32 = 0;
+        // SAFETY: Querying buffer size with null buffer and valid `needed` pointer.
+        let _ = unsafe {
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &raw mut needed)
+        };
+        if needed == 0 {
+            // SAFETY: `token` was opened by `OpenProcessToken`.
+            let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
+            return None;
+        }
+        let mut buf = vec![0u8; usize::try_from(needed).ok()?];
+        // SAFETY: `buf` has `needed` bytes for `GetTokenInformation`.
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr().cast::<c_void>(),
+                needed,
+                &raw mut needed,
+            )
+        };
+        // SAFETY: `token` was opened by `OpenProcessToken`.
+        let _ = unsafe { windows_sys::Win32::Foundation::CloseHandle(token) };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: `buf` begins with a `TOKEN_USER` structure written by `GetTokenInformation`.
+        let user_sid = unsafe { (*(buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+        copy_sid(user_sid)
+    }
+
+    #[allow(unsafe_code, reason = "copies a valid Win32 SID into an owned Vec<u8>")]
+    fn copy_sid(sid: PSID) -> Option<Vec<u8>> {
+        if sid.is_null() {
+            return None;
+        }
+        // SAFETY: `sid` is a valid Win32 SID.
+        let len = unsafe { windows_sys::Win32::Security::GetLengthSid(sid) };
+        let size = usize::try_from(len).ok()?;
+        let mut owned = vec![0u8; size];
+        // SAFETY: `sid` has `size` readable bytes.
+        let slice = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), size) };
+        owned.copy_from_slice(slice);
+        Some(owned)
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "constructs a well-known Windows SID buffer via CreateWellKnownSid"
+    )]
+    fn well_known_sid(kind: i32) -> Option<Vec<u8>> {
+        let mut size: u32 = 68;
+        let mut buf = vec![0u8; usize::try_from(size).ok()?];
+        // SAFETY: `buf` is writable for `size` bytes.
+        let ok = unsafe {
+            CreateWellKnownSid(
+                kind,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast::<c_void>(),
+                &raw mut size,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        buf.truncate(usize::try_from(size).ok()?);
+        Some(buf)
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "resolves NT SERVICE\\TrustedInstaller SID via LookupAccountNameW"
+    )]
+    fn trusted_installer_sid() -> Option<Vec<u8>> {
+        let name: Vec<u16> = bn_catalog::text("modules", "loader.win_trusted_installer")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let mut sid_size: u32 = 0;
+        let mut domain_size: u32 = 0;
+        let mut use_kind: i32 = 0;
+        // SAFETY: Size query with null output buffers.
+        let _ = unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                &raw mut sid_size,
+                std::ptr::null_mut(),
+                &raw mut domain_size,
+                &raw mut use_kind,
+            )
+        };
+        if sid_size == 0 {
+            return None;
+        }
+        let mut sid = vec![0u8; usize::try_from(sid_size).ok()?];
+        let mut domain = vec![0u16; usize::try_from(domain_size.max(1)).ok()?];
+        // SAFETY: `sid` and `domain` are sized according to the size query.
+        let ok = unsafe {
+            LookupAccountNameW(
+                std::ptr::null(),
+                name.as_ptr(),
+                sid.as_mut_ptr().cast::<c_void>(),
+                &raw mut sid_size,
+                domain.as_mut_ptr(),
+                &raw mut domain_size,
+                &raw mut use_kind,
+            )
+        };
+        if ok == 0 { None } else { Some(sid) }
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "inspects owner SID and DACL on an open Windows file or directory handle"
+    )]
+    fn check_handle_acl(
+        file: &File,
+        allowed: &AllowedSids,
+        is_dir: bool,
+        archive: &str,
+        path: &Path,
+    ) -> Result<(), LoadRefusal> {
+        let mut owner: PSID = std::ptr::null_mut();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let handle = file.as_raw_handle().cast::<c_void>();
+        // SAFETY: `handle` is an open file or directory handle; output pointers are valid.
+        let status = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &raw mut owner,
+                std::ptr::null_mut(),
+                &raw mut dacl,
+                std::ptr::null_mut(),
+                &raw mut sd,
+            )
+        };
+        let _owned_sd = OwnedSecurityDescriptor(sd);
+        if status != ERROR_SUCCESS || !allowed.contains(owner) || dacl.is_null() {
+            return Err(LoadRefusal::UnsafePermissions {
+                archive: archive.to_owned(),
+                path: path.to_owned(),
+            });
+        }
+        let mut info = ACL_SIZE_INFORMATION {
+            AceCount: 0,
+            AclBytesInUse: 0,
+            AclBytesFree: 0,
+        };
+        let info_len = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(0);
+        // SAFETY: `dacl` is non-null and `info` has `info_len` writable bytes.
+        let ok = unsafe {
+            GetAclInformation(
+                dacl,
+                (&raw mut info).cast::<c_void>(),
+                info_len,
+                AclSizeInformation,
+            )
+        };
+        if ok == 0 {
+            return Err(LoadRefusal::UnsafePermissions {
+                archive: archive.to_owned(),
+                path: path.to_owned(),
+            });
+        }
+        let disallowed = if is_dir {
+            DIR_DISALLOWED_MASK
+        } else {
+            FILE_DISALLOWED_MASK
+        };
+        for index in 0..info.AceCount {
+            let mut ace_ptr: *mut c_void = std::ptr::null_mut();
+            // SAFETY: `index < info.AceCount` for the live `dacl`.
+            let got = unsafe { GetAce(dacl, index, &raw mut ace_ptr) };
+            if got == 0 || ace_ptr.is_null() {
+                return Err(LoadRefusal::UnsafePermissions {
+                    archive: archive.to_owned(),
+                    path: path.to_owned(),
+                });
+            }
+            // SAFETY: `ace_ptr` points to a valid `ACE_HEADER` within `dacl`.
+            let ace_type = unsafe { (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).Header.AceType };
+            if ace_type != ACCESS_ALLOWED_ACE_TYPE {
+                continue;
+            }
+            // SAFETY: `ace_type == ACCESS_ALLOWED_ACE_TYPE`, so `ace_ptr` is `ACCESS_ALLOWED_ACE`.
+            let mask = unsafe { (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).Mask };
+            if (mask & disallowed) == 0 {
+                continue;
+            }
+            // SAFETY: `SidStart` is the inline SID inside `ACCESS_ALLOWED_ACE`.
+            let sid_ptr = unsafe {
+                (&raw const (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).SidStart)
+                    .cast_mut()
+                    .cast::<c_void>()
+            };
+            if !allowed.contains(sid_ptr) {
+                return Err(LoadRefusal::UnsafePermissions {
+                    archive: archive.to_owned(),
+                    path: path.to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify_and_prepare(
+        root: &Path,
+        arch_dir: &Path,
+        candidate: &Path,
+        archive: &str,
+    ) -> Result<PreparedFile, LoadRefusal> {
+        let allowed = AllowedSids::collect().ok_or_else(|| LoadRefusal::UnsafePermissions {
+            archive: archive.to_owned(),
+            path: candidate.to_owned(),
+        })?;
+        let mut held = Vec::with_capacity(3);
+        for dir in [root, arch_dir] {
+            let dir_handle = OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(dir)
+                .map_err(|_| LoadRefusal::NotRegularFile {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                })?;
+            let meta = dir_handle
+                .metadata()
+                .map_err(|_| LoadRefusal::NotRegularFile {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                })?;
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return Err(LoadRefusal::Symlink {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                });
+            }
+            if !meta.is_dir() {
+                return Err(LoadRefusal::NotRegularFile {
+                    archive: archive.to_owned(),
+                    path: dir.to_owned(),
+                });
+            }
+            check_handle_acl(&dir_handle, &allowed, true, archive, dir)?;
+            held.push(dir_handle);
+        }
+
+        let mut file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(candidate)
+            .map_err(|error| LoadRefusal::OpenFailed {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+                detail: error.to_string(),
+            })?;
+        let meta = file.metadata().map_err(|error| LoadRefusal::OpenFailed {
+            archive: archive.to_owned(),
+            path: candidate.to_owned(),
+            detail: error.to_string(),
+        })?;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return Err(LoadRefusal::Symlink {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            });
+        }
+        if !meta.is_file() {
+            return Err(LoadRefusal::NotRegularFile {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+            });
+        }
+        check_handle_acl(&file, &allowed, false, archive, candidate)?;
+        let bytes = read_bounded(&mut file, archive, candidate)?;
+        held.push(file);
+        Ok(PreparedFile { bytes, _held: held })
+    }
+
+    #[allow(
+        unsafe_code,
+        reason = "loads a verified DLL with LoadLibraryExW while holding non-write-shared handles"
+    )]
+    pub(crate) fn open_library(
+        candidate: &Path,
+        archive: &str,
+        prepared: PreparedFile,
+    ) -> Result<NativeLibrary, LoadRefusal> {
+        let wide: Vec<u16> = candidate
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is a NUL-terminated absolute UTF-16 path pinned by `prepared`.
+        let handle = unsafe {
+            LoadLibraryExW(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        drop(prepared);
+        if handle.is_null() {
+            let error = std::io::Error::last_os_error();
+            return Err(LoadRefusal::OpenFailed {
+                archive: archive.to_owned(),
+                path: candidate.to_owned(),
+                detail: error.to_string(),
+            });
+        }
+        Ok(NativeLibrary { handle })
+    }
+
+    impl NativeLibrary {
+        #[allow(
+            unsafe_code,
+            reason = "resolves an exported symbol from a live LoadLibraryExW handle"
+        )]
+        pub(crate) fn lookup(&self, symbol: &str) -> Option<SymbolPtr> {
+            let cname = CString::new(symbol).ok()?;
+            // SAFETY: `self.handle` is a valid never-unloaded DLL handle and `cname` is NUL-terminated.
+            let proc = unsafe { GetProcAddress(self.handle, cname.as_ptr().cast::<u8>()) }?;
+            let addr = proc as usize;
+            Some(SymbolPtr(std::ptr::with_exposed_provenance(addr)))
+        }
+    }
+}
+
+pub(crate) use platform::{open_library, verify_and_prepare};
+
+#[allow(
+    unsafe_code,
+    reason = "reads bn_library_info static exported by a verified shared object"
+)]
+pub(crate) fn read_library_info(ptr: SymbolPtr) -> bn_library_info {
+    // SAFETY: `ptr` was resolved from `bn_<lib>_library_info` inside a verified
+    // never-unloaded shared object matching `bn_library_info`'s `#[repr(C)]` layout.
+    unsafe { *ptr.0.cast::<bn_library_info>() }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FlatArg {
+    I32(i32),
+    U64(u64),
+    F64(f64),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FlatRet {
+    Void,
+    I32,
+    I64,
+    U64,
+    F64,
+    Ptr,
+}
+
+pub(crate) enum FlatRetValue {
+    Void,
+    I32(i32),
+    I64(i64),
+    U64(u64),
+    F64(f64),
+    Ptr(*mut c_char),
+}
+
+macro_rules! invoke_exact {
+    ($ptr:expr, $ctx:expr, $ret:expr, ( $( ($arg_ty:ty, $arg_val:expr) ),* )) => {{
+        match $ret {
+            FlatRet::Void => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                unsafe { func($ctx, $( $arg_val ),*) };
+                Ok(FlatRetValue::Void)
+            }
+            FlatRet::I32 => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) -> i32 = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                Ok(FlatRetValue::I32(unsafe { func($ctx, $( $arg_val ),*) }))
+            }
+            FlatRet::I64 => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) -> i64 = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                Ok(FlatRetValue::I64(unsafe { func($ctx, $( $arg_val ),*) }))
+            }
+            FlatRet::U64 => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) -> u64 = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                Ok(FlatRetValue::U64(unsafe { func($ctx, $( $arg_val ),*) }))
+            }
+            FlatRet::F64 => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) -> f64 = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                Ok(FlatRetValue::F64(unsafe { func($ctx, $( $arg_val ),*) }))
+            }
+            FlatRet::Ptr => {
+                let func: unsafe extern "C" fn(*const bn_ctx, $( $arg_ty ),*) -> *mut c_char = {
+                    // SAFETY: caller verified symbol signature matches these exact C ABI parameter and return types.
+                    unsafe { std::mem::transmute($ptr.0) }
+                };
+                // SAFETY: `ctx` is live for the call and arguments match the verified descriptor signature.
+                Ok(FlatRetValue::Ptr(unsafe { func($ctx, $( $arg_val ),*) }))
+            }
+        }
+    }};
+}
+
+#[allow(
+    unsafe_code,
+    clippy::too_many_lines,
+    reason = "exact-signature C ABI dispatch for dynamically resolved symbols"
+)]
+pub(crate) fn dispatch_flat(
+    ptr: SymbolPtr,
+    ctx: *const bn_ctx,
+    args: &[FlatArg],
+    ret: FlatRet,
+) -> Result<FlatRetValue, Failure> {
+    match args {
+        [] => invoke_exact!(ptr, ctx, ret, ()),
+        [FlatArg::I32(a)] => invoke_exact!(ptr, ctx, ret, ((i32, *a))),
+        [FlatArg::U64(a)] => invoke_exact!(ptr, ctx, ret, ((u64, *a))),
+        [FlatArg::F64(a)] => invoke_exact!(ptr, ctx, ret, ((f64, *a))),
+
+        [FlatArg::I32(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b))),
+        [FlatArg::I32(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b))),
+        [FlatArg::I32(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (f64, *b))),
+        [FlatArg::U64(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b))),
+        [FlatArg::U64(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b))),
+        [FlatArg::U64(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b))),
+        [FlatArg::F64(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (i32, *b))),
+        [FlatArg::F64(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (u64, *b))),
+        [FlatArg::F64(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (f64, *b))),
+
+        [FlatArg::I32(a), FlatArg::I32(b), FlatArg::I32(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b), (i32, *c)))
+        }
+        [FlatArg::I32(a), FlatArg::I32(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b), (u64, *c)))
+        }
+        [FlatArg::I32(a), FlatArg::U64(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b), (u64, *c)))
+        }
+        [FlatArg::U64(a), FlatArg::I32(b), FlatArg::I32(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (i32, *c)))
+        }
+        [FlatArg::U64(a), FlatArg::I32(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (u64, *c)))
+        }
+        [FlatArg::U64(a), FlatArg::U64(b), FlatArg::I32(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (i32, *c)))
+        }
+        [FlatArg::U64(a), FlatArg::U64(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (u64, *c)))
+        }
+        [FlatArg::U64(a), FlatArg::F64(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b), (u64, *c)))
+        }
+        [FlatArg::F64(a), FlatArg::U64(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((f64, *a), (u64, *b), (u64, *c)))
+        }
+        [FlatArg::F64(a), FlatArg::F64(b), FlatArg::U64(c)] => {
+            invoke_exact!(ptr, ctx, ret, ((f64, *a), (f64, *b), (u64, *c)))
+        }
+
+        [
+            FlatArg::U64(a),
+            FlatArg::I32(b),
+            FlatArg::I32(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (i32, *c), (u64, *d)))
+        }
+        [
+            FlatArg::U64(a),
+            FlatArg::U64(b),
+            FlatArg::U64(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (u64, *c), (u64, *d)))
+        }
+        [
+            FlatArg::U64(a),
+            FlatArg::U64(b),
+            FlatArg::I32(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (i32, *c), (u64, *d)))
+        }
+        [
+            FlatArg::U64(a),
+            FlatArg::F64(b),
+            FlatArg::U64(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b), (u64, *c), (u64, *d)))
+        }
+        [
+            FlatArg::I32(a),
+            FlatArg::U64(b),
+            FlatArg::U64(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b), (u64, *c), (u64, *d)))
+        }
+        [
+            FlatArg::U64(a0),
+            FlatArg::I32(a1),
+            FlatArg::I32(a2),
+            FlatArg::U64(a3),
+            FlatArg::U64(a4),
+        ] => {
+            invoke_exact!(
+                ptr,
+                ctx,
+                ret,
+                ((u64, *a0), (i32, *a1), (i32, *a2), (u64, *a3), (u64, *a4))
+            )
+        }
+        [
+            FlatArg::U64(a0),
+            FlatArg::U64(a1),
+            FlatArg::U64(a2),
+            FlatArg::U64(a3),
+            FlatArg::U64(a4),
+        ] => {
+            invoke_exact!(
+                ptr,
+                ctx,
+                ret,
+                ((u64, *a0), (u64, *a1), (u64, *a2), (u64, *a3), (u64, *a4))
+            )
+        }
+        _ => Err(Failure {
+            status: ERR_UNSUPPORTED_SIGNATURE,
+        }),
+    }
+}

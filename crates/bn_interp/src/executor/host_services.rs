@@ -85,6 +85,7 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
     }
 
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn provider::Provider>) {
-        self.libraries.insert(library, provider);
+        self.libraries
+            .insert(std::borrow::Cow::Borrowed(library), provider);
     }
 }

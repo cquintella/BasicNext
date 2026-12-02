@@ -143,9 +143,10 @@ impl<'a> Executor<'a, '_> {
         value: &Value,
         span: Span,
     ) -> Option<Result<(), Diagnostic>> {
-        let libraries: Vec<&'static str> = self.libraries.keys().copied().collect();
+        let libraries: Vec<std::borrow::Cow<'static, str>> =
+            self.libraries.keys().cloned().collect();
         for library in libraries {
-            let mut provider = self.libraries.remove(library).unwrap_or_else(|| {
+            let mut provider = self.libraries.remove(library.as_ref()).unwrap_or_else(|| {
                 panic!("{}", bn_catalog::text("frontend", "msg.key_just_listed"))
             });
             let result = provider.release(value, span);
@@ -163,9 +164,10 @@ impl<'a> Executor<'a, '_> {
         value: &Value,
         span: Span,
     ) -> Option<Result<(), Diagnostic>> {
-        let libraries: Vec<&'static str> = self.libraries.keys().copied().collect();
+        let libraries: Vec<std::borrow::Cow<'static, str>> =
+            self.libraries.keys().cloned().collect();
         for library in libraries {
-            let Some(mut provider) = self.libraries.remove(library) else {
+            let Some(mut provider) = self.libraries.remove(library.as_ref()) else {
                 continue;
             };
             let result = provider.retain(value, span);

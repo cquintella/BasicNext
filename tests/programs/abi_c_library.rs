@@ -2292,3 +2292,649 @@ END FUNCTION
         );
     }
 }
+
+const DYN_PROBE_MODULE: &str = "\
+IMPORT HOST.FileSystem AS FS
+IMPORT HOST.NativeHandle AS NativeHandle
+
+EXPORT CLASS BoxHandle EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR(initial AS INT64)
+    PUBLIC FUNCTION Value() AS INT64
+    PUBLIC FUNCTION Bump(delta AS INT64) AS INT64
+    PUBLIC FUNCTION Doubled() AS INT64
+        RETURN SELF.Value() * 2
+    END FUNCTION
+END CLASS
+
+EXPORT FUNCTION WriteLine(text AS STRING) AS VOID OR Error
+EXPORT FUNCTION Echo(text AS STRING) AS STRING OR Error
+EXPORT FUNCTION DestroyCount() AS INT64
+EXPORT FUNCTION ReadFile(path AS STRING) AS STRING OR Error
+";
+
+const DYN_PROBE_BINDING: &str = "\
+binding\t2
+abi\t0
+archive\tbn_dyn_probe
+uses\tConsole
+uses\tFileSystem
+";
+
+const DYN_PROBE_PROGRAM: &str = "\
+IMPORT BNDynProbe AS Dyn
+
+FUNCTION Start() AS VOID
+    LET wrote AS VOID OR Error = Dyn.WriteLine(\"dyn-console\")
+    IF wrote IS Error THEN
+        PRINT \"write-err\"
+        RETURN
+    END IF
+    LET echoed AS STRING OR Error = Dyn.Echo(\"hello-dyn\")
+    IF echoed IS Error THEN
+        PRINT \"echo-err\"
+        RETURN
+    END IF
+    PRINT echoed
+    LET box AS Dyn.BoxHandle = NEW Dyn.BoxHandle(10)
+    LET bumped AS INT64 = box.Bump(5)
+    PRINT bumped
+    PRINT box.Doubled()
+    RELEASE box
+    PRINT Dyn.DestroyCount()
+    LET content AS STRING OR Error = Dyn.ReadFile(\"sample.txt\")
+    IF content IS Error THEN
+        PRINT \"file-denied\"
+    ELSE
+        PRINT content
+    END IF
+END FUNCTION
+";
+
+const DYN_PROBE_EXPECTED_ALLOW: &str = "dyn-console\nhello-dyn\n15\n30\n1\nfrom-host-file\n";
+const DYN_PROBE_EXPECTED_DENY: &str = "dyn-console\nhello-dyn\n15\n30\n1\nfile-denied\n";
+
+fn dyn_probe_table() -> bn_ir::binding::BindingTable {
+    use bn_ir::binding::{
+        AbiType, BINDING_FORMAT_VERSION, BindingTable, HandleBinding, MemberBinding, NativeBinding,
+        Receiver, ResultConvention,
+    };
+    let mut table = BindingTable {
+        version: BINDING_FORMAT_VERSION,
+        abi: Some(0),
+        archive: "bn_dyn_probe".to_owned(),
+        ..BindingTable::default()
+    };
+    table.handles.insert(
+        "BoxHandle".to_owned(),
+        HandleBinding::Arc {
+            destructor: "bn_dyn_probe_box_handle_destroy".to_owned(),
+        },
+    );
+    table.members.insert(
+        "BoxHandle.CONSTRUCTOR".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_box_handle_new".to_owned(),
+            parameters: vec![AbiType::Int64],
+            result: ResultConvention::Value(AbiType::Handle),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    table.members.insert(
+        "BoxHandle.Value".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_box_handle_value".to_owned(),
+            parameters: Vec::new(),
+            result: ResultConvention::Value(AbiType::Int64),
+            receiver: Receiver::Instance,
+            stops: Vec::new(),
+        }),
+    );
+    table.members.insert(
+        "BoxHandle.Bump".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_box_handle_bump".to_owned(),
+            parameters: vec![AbiType::Int64],
+            result: ResultConvention::Value(AbiType::Int64),
+            receiver: Receiver::Instance,
+            stops: Vec::new(),
+        }),
+    );
+    table
+        .members
+        .insert("BoxHandle.Doubled".to_owned(), MemberBinding::Body);
+    table.members.insert(
+        "WriteLine".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_write_line".to_owned(),
+            parameters: vec![AbiType::String],
+            result: ResultConvention::VoidOrError,
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    table.members.insert(
+        "Echo".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_echo".to_owned(),
+            parameters: vec![AbiType::String],
+            result: ResultConvention::ValueOrError(AbiType::String),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    table.members.insert(
+        "DestroyCount".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_destroy_count".to_owned(),
+            parameters: Vec::new(),
+            result: ResultConvention::Value(AbiType::Int64),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    table.members.insert(
+        "ReadFile".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_dyn_probe_read_file".to_owned(),
+            parameters: vec![AbiType::String],
+            result: ResultConvention::ValueOrError(AbiType::String),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+        }),
+    );
+    table
+}
+
+fn dyn_probe_c_source(abi_version: u32, hash: &[u8; 32], init_marker: Option<&Path>) -> String {
+    let hash_init = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ctor_code = match init_marker {
+        Some(marker) => {
+            let escaped = marker.display().to_string().replace('\\', "\\\\");
+            format!(
+                r#"
+#if defined(_WIN32)
+#include <windows.h>
+BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {{
+    (void)hinst; (void)reserved;
+    if (reason == DLL_PROCESS_ATTACH) {{
+        FILE *f = fopen("{escaped}", "wb");
+        if (f) {{ fputs("loaded", f); fclose(f); }}
+    }}
+    return TRUE;
+}}
+#else
+__attribute__((constructor)) static void bn_dyn_probe_on_load(void) {{
+    FILE *f = fopen("{escaped}", "wb");
+    if (f) {{ fputs("loaded", f); fclose(f); }}
+}}
+#endif
+"#
+            )
+        }
+        None => String::new(),
+    };
+    format!(
+        r#"#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bn_abi.h"
+
+#if defined(_WIN32)
+#define BN_EXPORT __declspec(dllexport)
+#else
+#define BN_EXPORT __attribute__((visibility("default")))
+#endif
+{ctor_code}
+typedef struct {{
+    int64_t value;
+}} dyn_box;
+
+static int64_t g_destroy_count = 0;
+
+BN_EXPORT void bn_dyn_probe_box_handle_destroy(void *payload) {{
+    if (payload != NULL) {{
+        g_destroy_count += 1;
+        free(payload);
+    }}
+}}
+
+BN_EXPORT uint64_t bn_dyn_probe_box_handle_new(const bn_ctx *ctx, int64_t initial) {{
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_register == NULL) {{
+        return 0;
+    }}
+    dyn_box *box = (dyn_box *)malloc(sizeof(dyn_box));
+    if (box == NULL) {{
+        return 0;
+    }}
+    box->value = initial;
+    uint64_t id = ctx->host->arc_register(
+        ctx->host_context,
+        "BNDynProbe.BoxHandle",
+        box,
+        bn_dyn_probe_box_handle_destroy
+    );
+    if (id == 0) {{
+        free(box);
+    }}
+    return id;
+}}
+
+BN_EXPORT int64_t bn_dyn_probe_box_handle_value(const bn_ctx *ctx, uint64_t handle) {{
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_resolve == NULL) {{
+        return -1;
+    }}
+    dyn_box *box = (dyn_box *)ctx->host->arc_resolve(
+        ctx->host_context,
+        handle,
+        "BNDynProbe.BoxHandle"
+    );
+    return box != NULL ? box->value : -1;
+}}
+
+BN_EXPORT int64_t bn_dyn_probe_box_handle_bump(const bn_ctx *ctx, uint64_t handle, int64_t delta) {{
+    if (ctx == NULL || ctx->host == NULL || ctx->host->arc_resolve == NULL) {{
+        return -1;
+    }}
+    dyn_box *box = (dyn_box *)ctx->host->arc_resolve(
+        ctx->host_context,
+        handle,
+        "BNDynProbe.BoxHandle"
+    );
+    if (box == NULL) {{
+        return -1;
+    }}
+    box->value += delta;
+    return box->value;
+}}
+
+BN_EXPORT int32_t bn_dyn_probe_write_line(const bn_ctx *ctx, const char *text) {{
+    if (ctx == NULL || ctx->host == NULL || ctx->host->string_bytes == NULL || ctx->host->console_write == NULL) {{
+        return 1;
+    }}
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {{
+        return 1;
+    }}
+    if (ctx->host->console_write(ctx->host_context, bytes, (int64_t)len) != 0) {{
+        return 1;
+    }}
+    const uint8_t nl = '\n';
+    return ctx->host->console_write(ctx->host_context, &nl, 1);
+}}
+
+BN_EXPORT int32_t bn_dyn_probe_echo(const bn_ctx *ctx, const char *text, char **out) {{
+    if (out != NULL) {{
+        *out = NULL;
+    }}
+    if (ctx == NULL || ctx->host == NULL || ctx->host->string_bytes == NULL || ctx->host->string_new == NULL || out == NULL) {{
+        return 1;
+    }}
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {{
+        return 1;
+    }}
+    return ctx->host->string_new(ctx->host_context, bytes, (int64_t)len, out);
+}}
+
+BN_EXPORT int64_t bn_dyn_probe_destroy_count(const bn_ctx *ctx) {{
+    (void)ctx;
+    return g_destroy_count;
+}}
+
+BN_EXPORT int32_t bn_dyn_probe_read_file(const bn_ctx *ctx, const char *path, char **out) {{
+    if (out != NULL) {{
+        *out = NULL;
+    }}
+    if (ctx == NULL || ctx->host == NULL || ctx->host->file_open == NULL || ctx->host->file_read == NULL
+        || ctx->host->file_close == NULL || ctx->host->string_bytes == NULL || ctx->host->string_new == NULL
+        || out == NULL) {{
+        return 1;
+    }}
+    const uint8_t *path_bytes = NULL;
+    uint64_t path_len = 0;
+    if (ctx->host->string_bytes(ctx->host_context, path, &path_bytes, &path_len) != 0 || path_len > 1023) {{
+        return 1;
+    }}
+    char path_buf[1024];
+    memcpy(path_buf, path_bytes, (size_t)path_len);
+    path_buf[path_len] = '\0';
+    uint64_t file = 0;
+    int32_t opened = ctx->host->file_open(ctx->host_context, path_buf, 0, &file);
+    if (opened != 0) {{
+        if (ctx->report != NULL) {{
+            ctx->report->code = 2;
+        }}
+        return 2;
+    }}
+    uint8_t buf[256];
+    int64_t n = 0;
+    int32_t rd = ctx->host->file_read(ctx->host_context, file, buf, 255, &n);
+    (void)ctx->host->file_close(ctx->host_context, file);
+    if (rd != 0) {{
+        if (ctx->report != NULL) {{
+            ctx->report->code = 3;
+        }}
+        return 3;
+    }}
+    return ctx->host->string_new(ctx->host_context, buf, n, out);
+}}
+
+BN_EXPORT const bn_library_info bn_dyn_probe_library_info = {{ {abi_version}u, {{{hash_init}}} }};
+"#
+    )
+}
+
+fn dyn_target_dir() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn dyn_shared_lib_name(archive: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("lib{archive}.dylib")
+    } else if cfg!(windows) {
+        format!("{archive}.dll")
+    } else {
+        format!("lib{archive}.so")
+    }
+}
+
+fn set_owner_only_write_mode(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn compile_shared_provider(
+    header: &Path,
+    source_path: &Path,
+    source_text: &str,
+    output_path: &Path,
+) {
+    fs::write(source_path, source_text).expect("write dynamic provider C source");
+    let cc_bin = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let include = header.parent().expect("header directory");
+    let mut cmd = Command::new(&cc_bin);
+    cmd.args(["-Wall", "-Werror", "-shared"]);
+    if !cfg!(windows) {
+        cmd.arg("-fPIC");
+    }
+    cmd.arg("-I")
+        .arg(include)
+        .arg(source_path)
+        .arg("-o")
+        .arg(output_path);
+    let out = cmd.output().expect("compile shared provider");
+    assert!(
+        out.status.success(),
+        "failed to compile shared provider {}: {}",
+        output_path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    set_owner_only_write_mode(output_path);
+}
+
+#[test]
+fn bni_loads_a_provider_shared_object() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = TestDir::new("dyn-bni-provider").expect("create test directory");
+    let root = directory.path();
+    let modules_dir = root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNDynProbe.bn"), DYN_PROBE_MODULE).expect("write module");
+    fs::write(modules_dir.join("BNDynProbe.binding"), DYN_PROBE_BINDING).expect("write binding");
+    let main_bn = root.join("main.bn");
+    fs::write(&main_bn, DYN_PROBE_PROGRAM).expect("write main.bn");
+    fs::write(root.join("sample.txt"), "from-host-file").expect("write sample.txt");
+
+    let provider_root = root.join("providers");
+    let arch_dir = provider_root.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+    set_owner_only_write_mode(&provider_root);
+    set_owner_only_write_mode(&arch_dir);
+
+    let table = dyn_probe_table();
+    let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
+    let shlib = arch_dir.join(dyn_shared_lib_name("bn_dyn_probe"));
+    let src_c = root.join("dyn_probe.c");
+    compile_shared_provider(&header, &src_c, &dyn_probe_c_source(0, &hash, None), &shlib);
+    assert_shared_object_has_no_runtime_symbols(&shlib);
+
+    let config_allow = root.join("allow.toml");
+    fs::write(
+        &config_allow,
+        "[host.libraries]\nnative_roots = [\"providers\"]\n",
+    )
+    .expect("write allow config");
+    let output = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", &config_allow)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni with shared provider");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "bni dynamic provider failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        DYN_PROBE_EXPECTED_ALLOW
+    );
+
+    // Policy enforcement through the one host runtime: deny filesystem denies provider file_open.
+    let config_deny = root.join("deny.toml");
+    fs::write(
+        &config_deny,
+        "[host.filesystem]\nmode = \"deny\"\n[host.libraries]\nnative_roots = [\"providers\"]\n",
+    )
+    .expect("write deny config");
+    let denied = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", &config_deny)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni with denied fs");
+    assert_eq!(
+        denied.status.code(),
+        Some(0),
+        "bni deny policy failed: {}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&denied.stdout),
+        DYN_PROBE_EXPECTED_DENY
+    );
+
+    // D-7e: bni check never loads or inspects the shared object even without bnconfig.toml.
+    let check_out = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env_remove("BN_HOST_CONFIG")
+            .arg("check")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni check");
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "bni check must not require shared object: {}",
+        String::from_utf8_lossy(&check_out.stderr)
+    );
+
+    // Missing root / BN_LIBRARY_PATH set -> LIBRARY_LOAD_REFUSED exit 2 before Start.
+    let mut env_refused = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", &config_allow)
+            .env("BN_LIBRARY_PATH", &arch_dir)
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni with BN_LIBRARY_PATH");
+    env_refused.accept_expected_status();
+    let stderr = String::from_utf8_lossy(&env_refused.stderr);
+    assert_eq!(env_refused.status.code(), Some(2), "{stderr}");
+    assert!(env_refused.stdout.is_empty());
+    assert!(stderr.contains("LIBRARY_LOAD_REFUSED"), "{stderr}");
+
+    // Refusals for missing root (outside key), symlink, unserved ABI, and hash mismatch,
+    // verifying no shared-object initializer runs on any refused load.
+    let marker = root.join("refused-init-marker.txt");
+    let assert_bni_refused = |cfg: &Path, label: &str| {
+        let _ = fs::remove_file(&marker);
+        let mut out = run(
+            bni()
+                .current_dir(root)
+                .env("BN_HOME", root)
+                .env("BN_HOST_CONFIG", cfg)
+                .env_remove("BN_LIBRARY_PATH")
+                .arg("run")
+                .arg(&main_bn),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run refused bni case");
+        out.accept_expected_status();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{label}: {err}");
+        assert!(out.stdout.is_empty(), "{label}: stdout must be empty");
+        assert!(err.contains("LIBRARY_LOAD_REFUSED"), "{label}: {err}");
+        assert!(
+            !marker.exists(),
+            "{label}: shared object initializer ran despite refusal"
+        );
+    };
+
+    // Outside key (empty native_roots)
+    let empty_cfg = root.join("empty.toml");
+    fs::write(&empty_cfg, "[host.libraries]\nnative_roots = []\n").expect("write empty config");
+    assert_bni_refused(&empty_cfg, "outside-key");
+
+    // Unserved ABI (abi_version = 99)
+    let bad_abi_root = root.join("bad_abi_root");
+    let bad_abi_arch = bad_abi_root.join(dyn_target_dir());
+    fs::create_dir_all(&bad_abi_arch).expect("create bad abi dir");
+    set_owner_only_write_mode(&bad_abi_root);
+    set_owner_only_write_mode(&bad_abi_arch);
+    compile_shared_provider(
+        &header,
+        &root.join("bad_abi.c"),
+        &dyn_probe_c_source(99, &hash, Some(&marker)),
+        &bad_abi_arch.join(dyn_shared_lib_name("bn_dyn_probe")),
+    );
+    let bad_abi_cfg = root.join("bad_abi.toml");
+    fs::write(
+        &bad_abi_cfg,
+        "[host.libraries]\nnative_roots = [\"bad_abi_root\"]\n",
+    )
+    .expect("write bad abi config");
+    assert_bni_refused(&bad_abi_cfg, "unserved-abi");
+
+    // Interface hash mismatch
+    let bad_hash_root = root.join("bad_hash_root");
+    let bad_hash_arch = bad_hash_root.join(dyn_target_dir());
+    fs::create_dir_all(&bad_hash_arch).expect("create bad hash dir");
+    set_owner_only_write_mode(&bad_hash_root);
+    set_owner_only_write_mode(&bad_hash_arch);
+    let mut wrong_hash = hash;
+    wrong_hash[0] ^= 0xff;
+    compile_shared_provider(
+        &header,
+        &root.join("bad_hash.c"),
+        &dyn_probe_c_source(0, &wrong_hash, Some(&marker)),
+        &bad_hash_arch.join(dyn_shared_lib_name("bn_dyn_probe")),
+    );
+    let bad_hash_cfg = root.join("bad_hash.toml");
+    fs::write(
+        &bad_hash_cfg,
+        "[host.libraries]\nnative_roots = [\"bad_hash_root\"]\n",
+    )
+    .expect("write bad hash config");
+    assert_bni_refused(&bad_hash_cfg, "hash-mismatch");
+
+    // Symlink below root (Unix)
+    #[cfg(unix)]
+    {
+        let sym_root = root.join("sym_root");
+        let sym_arch = sym_root.join(dyn_target_dir());
+        fs::create_dir_all(&sym_arch).expect("create sym dir");
+        set_owner_only_write_mode(&sym_root);
+        set_owner_only_write_mode(&sym_arch);
+        let target_so = root.join("real_target_for_sym.so");
+        compile_shared_provider(
+            &header,
+            &root.join("sym_target.c"),
+            &dyn_probe_c_source(0, &hash, Some(&marker)),
+            &target_so,
+        );
+        std::os::unix::fs::symlink(
+            &target_so,
+            sym_arch.join(dyn_shared_lib_name("bn_dyn_probe")),
+        )
+        .expect("create symlinked shared object");
+        let sym_cfg = root.join("sym.toml");
+        fs::write(
+            &sym_cfg,
+            "[host.libraries]\nnative_roots = [\"sym_root\"]\n",
+        )
+        .expect("write sym config");
+        assert_bni_refused(&sym_cfg, "symlink");
+    }
+}
+
+fn assert_shared_object_has_no_runtime_symbols(shlib: &Path) {
+    #[cfg(unix)]
+    {
+        let out = Command::new("nm").arg(shlib).output().expect("run nm");
+        assert!(
+            out.status.success(),
+            "nm failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            assert!(
+                !line.contains("bn_rt_"),
+                "shared provider must not define or import bn_rt_* symbols (one host runtime): {line}"
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = shlib;
+    }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "bn_native_loader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next native provider shared-object loader shared by bni and bn_rt"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bn_abi = { path = "../bn_abi" }
+bn_catalog = { path = "../bn_catalog" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[lints]
+workspace = true

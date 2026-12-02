@@ -9,6 +9,7 @@
 //! [`CoreContext`]; the provider owns its own resources and never sees the
 //! `Executor`.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::{collections::HashMap, sync::Arc};
 
@@ -304,7 +305,7 @@ pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn Provider> + Send + Sync>;
 /// "provider unavailable" `Error` at call time, never a language error.
 #[derive(Clone, Default)]
 pub struct Providers {
-    factories: HashMap<&'static str, ProviderFactory>,
+    factories: HashMap<Cow<'static, str>, ProviderFactory>,
 }
 
 impl std::fmt::Debug for Providers {
@@ -316,8 +317,13 @@ impl std::fmt::Debug for Providers {
 }
 
 impl Providers {
-    pub fn register(&mut self, name: &'static str, factory: ProviderFactory) {
-        self.factories.insert(name, factory);
+    pub fn register(&mut self, name: impl Into<Cow<'static, str>>, factory: ProviderFactory) {
+        self.factories.insert(name.into(), factory);
+    }
+
+    #[must_use]
+    pub fn contains(&self, name: &str) -> bool {
+        self.factories.contains_key(name)
     }
 
     #[must_use]
@@ -325,7 +331,7 @@ impl Providers {
         ProviderSet(
             self.factories
                 .iter()
-                .map(|(name, factory)| (*name, factory()))
+                .map(|(name, factory)| (name.clone(), factory()))
                 .collect(),
         )
     }
@@ -340,7 +346,7 @@ impl Providers {
 /// closes each provider ([`Provider::close_all`]): resources a program still
 /// holds are released at program end, worker teardown and session reset.
 #[derive(Default)]
-pub struct ProviderSet(HashMap<&'static str, Box<dyn Provider>>);
+pub struct ProviderSet(HashMap<Cow<'static, str>, Box<dyn Provider>>);
 
 impl std::fmt::Debug for ProviderSet {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -349,7 +355,7 @@ impl std::fmt::Debug for ProviderSet {
 }
 
 impl std::ops::Deref for ProviderSet {
-    type Target = HashMap<&'static str, Box<dyn Provider>>;
+    type Target = HashMap<Cow<'static, str>, Box<dyn Provider>>;
 
     fn deref(&self) -> &Self::Target {
         &self.0

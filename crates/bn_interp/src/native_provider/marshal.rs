@@ -3,14 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Word};
+use bn_abi::thunk::{Argument, Failure, FieldKind, ResultShape, Word};
 use bn_diag::Diagnostic;
 use bn_rt::string::{bn_rt_str_release, c_string_from_bytes, string_text};
 use bn_source::Span;
 use bn_types::{FloatType, IntegerType};
 use bn_value::{Value, shared_string};
 
-use super::{FieldLookup, Member};
+use super::{EntryTarget, FieldLookup, Member};
 
 /// The declared result types that cross as `int32_t` and are not integers.
 const DATE_TYPE: &str = "DATE";
@@ -52,7 +52,7 @@ impl Drop for Marshalled {
 }
 
 pub(super) fn marshal_with_pins(
-    entry: &Entry,
+    entry: &EntryTarget,
     arguments: &[Value],
     fields: FieldLookup,
     pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
@@ -539,8 +539,8 @@ pub(super) fn finish(
         Ok(bn_abi::thunk::Value::None | bn_abi::thunk::Value::Handle(0)) => Value::Null,
         Ok(bn_abi::thunk::Value::NotAvailable) => Value::NotAvailable,
         Ok(bn_abi::thunk::Value::Boolean(flag)) => Value::Boolean(flag),
-        Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, member.entry, span)?,
-        Ok(bn_abi::thunk::Value::Float64(number)) => float_result(number, member.entry),
+        Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, &member.entry, span)?,
+        Ok(bn_abi::thunk::Value::Float64(number)) => float_result(number, &member.entry),
         Ok(bn_abi::thunk::Value::String(pointer)) => {
             let text = string_text(pointer).unwrap_or_default();
             let _ = bn_rt_str_release(pointer);
@@ -632,7 +632,7 @@ fn handle_class<'a>(library: &'a str, member: &'a Member) -> (&'a str, &'a str) 
 
 /// The integer type the module declares for the result; an `int32_t` result
 /// without a declaration is `INT32`, any other `INT64`.
-fn integer_kind(entry: &Entry) -> IntegerType {
+fn integer_kind(entry: &EntryTarget) -> IntegerType {
     match bn_types::scalar_test_type(entry.declared()) {
         Some(bn_types::Type::Integer(kind)) => kind,
         _ if entry.result() == ResultShape::Int32 => IntegerType::Int32,
@@ -642,7 +642,7 @@ fn integer_kind(entry: &Entry) -> IntegerType {
 
 /// A `UINT64` result crosses as the bits of an `int64_t`; any other kind is
 /// the value itself, refused when it does not fit the declared type.
-fn integer_result(number: i64, entry: &Entry, span: Span) -> Result<Value, Diagnostic> {
+fn integer_result(number: i64, entry: &EntryTarget, span: Span) -> Result<Value, Diagnostic> {
     let overflow = || crate::runtime_error(bn_diag::DiagId::NUMERIC_OVERFLOW, library_call(), span);
     // `DATE` and `TIME` cross as `int32_t`, as a compiled program reads them.
     match entry.declared() {
@@ -672,7 +672,7 @@ fn integer_result(number: i64, entry: &Entry, span: Span) -> Result<Value, Diagn
 }
 
 /// A `double` result keeps the floating type the module declares.
-fn float_result(number: f64, entry: &Entry) -> Value {
+fn float_result(number: f64, entry: &EntryTarget) -> Value {
     match bn_types::scalar_test_type(entry.declared()) {
         Some(bn_types::Type::Float(kind)) => Value::Float(number, kind),
         _ => Value::Float(number, FloatType::Float64),

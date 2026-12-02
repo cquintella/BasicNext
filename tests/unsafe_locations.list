@@ -9,6 +9,7 @@ crates/bn_copy_abi/src/lib.rs	C ABI with no safe API: clone and drop function po
 crates/bn_core_fs/src/secure.rs	OS call with no safe API: openat and descriptor ownership (2026-10-09)
 crates/bn_core_net/src/icmp.rs	OS call with no safe API: raw ICMP receive buffer (2026-10-09)
 crates/bn_interp/src/library_call.rs	interpreter's per-call library context: callbacks read bounded spans and paths (2026-11-13)
+crates/bn_native_loader/src/os.rs	OS dynamic library loader, permission checks and C ABI symbol dispatch (D-7d, 2026-11-30)
 crates/bn_os_process/src/lib.rs	process control for HOST.Exec: groups, job objects, signal handler (2026-11-06)
 crates/bn_rt/src/arc_abi.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)
 crates/bn_rt/src/civil.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)

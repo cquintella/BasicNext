@@ -19,6 +19,7 @@
 )]
 
 pub mod cli;
+pub(crate) mod dynamic_providers;
 pub mod environment;
 pub(crate) mod eval;
 pub(crate) mod hosts;

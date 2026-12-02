@@ -64,15 +64,17 @@ impl Executor<'_, '_> {
             return Err(host_unavailable(capability, span));
         };
         let result = provider.allocate(class, span);
-        self.hosts.insert(capability, provider);
+        self.hosts
+            .insert(std::borrow::Cow::Borrowed(capability), provider);
         result.unwrap_or_else(|| Err(host_unavailable(capability, span)))
     }
 
     /// One more binding holds a handle owned by a HOST capability.
     pub(crate) fn host_retain(&mut self, value: &Value, span: Span) -> Result<(), Diagnostic> {
-        let capabilities: Vec<&'static str> = self.hosts.keys().copied().collect();
+        let capabilities: Vec<std::borrow::Cow<'static, str>> =
+            self.hosts.keys().cloned().collect();
         for capability in capabilities {
-            let mut provider = self.hosts.remove(capability).unwrap_or_else(|| {
+            let mut provider = self.hosts.remove(capability.as_ref()).unwrap_or_else(|| {
                 panic!("{}", bn_catalog::text("frontend", "msg.key_just_listed"))
             });
             let result = provider.retain(value, span);
@@ -90,9 +92,10 @@ impl Executor<'_, '_> {
 
     /// `RELEASE` of a handle owned by a HOST capability.
     pub(crate) fn host_release(&mut self, value: &Value, span: Span) -> Result<(), Diagnostic> {
-        let capabilities: Vec<&'static str> = self.hosts.keys().copied().collect();
+        let capabilities: Vec<std::borrow::Cow<'static, str>> =
+            self.hosts.keys().cloned().collect();
         for capability in capabilities {
-            let mut provider = self.hosts.remove(capability).unwrap_or_else(|| {
+            let mut provider = self.hosts.remove(capability.as_ref()).unwrap_or_else(|| {
                 panic!("{}", bn_catalog::text("frontend", "msg.key_just_listed"))
             });
             let result = provider.release(value, span);
