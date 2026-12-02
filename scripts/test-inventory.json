@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::use_version_directive_warns_alike",
     "bn::test/programs::abi_c_library::native_handle_base_behaves_alike",
     "bn::test/programs::abi_c_library::native_members_match_descriptor_and_symbols",
     "bn_cli::lib/bn_cli::native_archive::tests::elf64_archive_reads_symbols_and_library_info",
@@ -756,6 +757,7 @@
     "text_literals": "gates",
     "u1": "frontend",
     "unsafe_locations": "gates",
+    "use_version": "programs",
     "validated_ir": "frontend",
     "value_matrix": "values",
     "values": "values"

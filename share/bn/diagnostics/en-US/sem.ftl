@@ -29,6 +29,12 @@ unreachable-code = This code is unreachable ({$context}).
     .label = unreachable
     .cause = an earlier RETURN, EXIT, CONTINUE, or STOP always leaves this block first
     .help = remove the code, or move it before the statement that leaves the block
+language-version = Language version directive in '{$path}': {$detail}.
+    .title = Language version mismatch
+    .code = LANGUAGE_VERSION
+    .label = version directive
+    .cause = the //use_version directive names another language line, a newer version than this toolchain, or is malformed
+    .help = update the //use_version=X.Y.Z directive to match this toolchain or run the matching Basic Next version
 ASYNC_RETURN_TYPE = {$message}
     .title = Invalid async return type
     .code = ASYNC_RETURN_TYPE

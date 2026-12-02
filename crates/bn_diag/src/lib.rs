@@ -137,6 +137,7 @@ diagnostic_registry! {
     UNUSED_BINDING { code: "UNUSED_BINDING", fluent: "unused-binding", severity: Warning, schema: NAME },
     UNUSED_IMPORT { code: "UNUSED_IMPORT", fluent: "unused-import", severity: Warning, schema: MODULE },
     UNREACHABLE_CODE { code: "UNREACHABLE_CODE", fluent: "unreachable-code", severity: Warning, schema: CONTEXT },
+    LANGUAGE_VERSION { fluent: "language-version", severity: Warning, schema: PATH_DETAIL },
     ALLOCATION_SIZE_INVALID { code: "ALLOCATION_SIZE_INVALID", fluent: "ALLOCATION_SIZE_INVALID", severity: Error, schema: DETAIL },
     ALLOCATION_SIZE_OVERFLOW { code: "ALLOCATION_SIZE_OVERFLOW", fluent: "ALLOCATION_SIZE_OVERFLOW", severity: Error, schema: DETAIL },
     ALLOCATION_TOO_LARGE { code: "ALLOCATION_TOO_LARGE", fluent: "ALLOCATION_TOO_LARGE", severity: Error, schema: DETAIL },

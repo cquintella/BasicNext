@@ -31,6 +31,7 @@ pub use session::{
     SubmissionCompleteness, SubmissionKind, classify_submission,
 };
 pub mod token;
+pub(crate) mod use_version;
 
 #[path = "lowering.rs"]
 pub mod lowering;

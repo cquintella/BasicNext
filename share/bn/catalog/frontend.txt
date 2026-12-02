@@ -116,3 +116,8 @@ msg.native_handle_no_static_var = native handle class '{class}' cannot declare S
 msg.native_handle_no_destructor = native handle class '{class}' cannot declare a BN DESTRUCTOR
 msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle class '{base}'
 msg.native_handle_import_context = the imports of this module (add IMPORT HOST.NativeHandle AS NativeHandle)
+
+# Language version directive (//use_version=X.Y.Z, 0.7.0).
+msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {toolchain})
+msg.use_version_newer = recommends newer Basic Next {requested} (toolchain is {toolchain})
+msg.use_version_malformed = malformed directive '{raw}'; expected //use_version=X.Y.Z

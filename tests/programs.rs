@@ -24,6 +24,11 @@ fn migrated_programs_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("programs");
 }
 
+#[test]
+fn use_version_directive_warns_alike() {
+    use_version::run_use_version_directive_warns_alike();
+}
+
 #[path = "programs/abi_c_library.rs"]
 mod abi_c_library;
 #[path = "programs/abi_version.rs"]
@@ -76,3 +81,5 @@ mod source_limits;
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]
 mod struct_vector_literals;
+#[path = "programs/use_version.rs"]
+mod use_version;

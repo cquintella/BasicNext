@@ -626,6 +626,14 @@ fn analyze_graph(
         models.push(model);
         if collect_warnings {
             warnings.extend(
+                crate::use_version::check_source(&module.source)
+                    .into_iter()
+                    .map(|diagnostic| ModuleAnalysisError {
+                        module: module.id,
+                        diagnostic: Box::new(diagnostic),
+                    }),
+            );
+            warnings.extend(
                 analysis
                     .warnings
                     .into_iter()
