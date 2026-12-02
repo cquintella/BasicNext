@@ -215,7 +215,7 @@ EXPORT CLASS PairFactory
     END FUNCTION
 END CLASS
 ";
-    let extra_binding = "body\tPairFactory.Make";
+    let extra_binding = "";
     let program = "\
 IMPORT BNAbiShapes AS S
 
