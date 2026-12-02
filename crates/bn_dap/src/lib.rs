@@ -28,6 +28,9 @@ use bn_frontend::{
 use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// The most frames one `stackTrace` response carries: 200 frames with a
+/// 4 KiB path each stay under [`MAX_MESSAGE_BYTES`].
+const MAX_STACK_FRAMES: usize = 200;
 
 /// Bytes of one transport header line, its `\r\n` included (DEC-71).
 const MAX_HEADER_LINE_BYTES: usize = 1024;
@@ -164,25 +167,13 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     if let Ok(mut state_guard) = state.0.lock() {
                         state_guard.stop_on_entry = stop_on_entry;
                     }
-                    let breakpoints_for_thread = Arc::clone(&breakpoints);
-                    let event_state = Arc::clone(&state);
-                    execution = Some(thread::spawn(move || {
-                        let result =
-                            execute_prepared(&prepared, &program, &state, &breakpoints_for_thread);
-                        let (lock, condvar) = &*event_state;
-                        if let Ok(mut state) = lock.lock() {
-                            state.events.push(json!({
-                                "type": "event",
-                                "event": "exited",
-                                "body": {"exitCode": result.unwrap_or(1)},
-                            }));
-                            state
-                                .events
-                                .push(json!({"type": "event", "event": "terminated", "body": {}}));
+                    match start_program(prepared, program, state, Arc::clone(&breakpoints)) {
+                        Ok(handle) => {
+                            execution = Some(handle);
+                            (true, json!({}), None)
                         }
-                        condvar.notify_all();
-                    }));
-                    (true, json!({}), None)
+                        Err(error) => (false, json!({}), Some(error.to_string())),
+                    }
                 }
                 Ok(_) => (
                     false,
@@ -223,7 +214,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "threads" => (true, json!({"threads": [{"id": 1, "name": "Start"}]}), None),
-            "stackTrace" => (true, stack_response(&session), None),
+            "stackTrace" => (true, stack_response(&session, &message), None),
             "scopes" if requested_top_frame(&message) => (
                 true,
                 json!({"scopes": [
@@ -444,6 +435,32 @@ fn advance_frame(
     true
 }
 
+/// Starts the program `launch` prepared on a BN program thread, as `bni run`
+/// uses (same stack and budget, so the debugger reaches the same depth);
+/// when it ends, queues the `exited` and `terminated` events.
+fn start_program(
+    prepared: Prepared,
+    program: String,
+    session: SharedSession,
+    breakpoints: Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+) -> io::Result<thread::JoinHandle<()>> {
+    bn_interp::spawn_program_thread("bni-dap", move || {
+        let result = execute_prepared(&prepared, &program, &session, &breakpoints);
+        let (lock, condvar) = &*session;
+        if let Ok(mut state) = lock.lock() {
+            state.events.push(json!({
+                "type": "event",
+                "event": "exited",
+                "body": {"exitCode": result.unwrap_or(1)},
+            }));
+            state
+                .events
+                .push(json!({"type": "event", "event": "terminated", "body": {}}));
+        }
+        condvar.notify_all();
+    })
+}
+
 /// Runs a program `launch` already prepared, under the debug hook: it stops
 /// at breakpoints of any of its sources, at steps and on pause requests.
 fn execute_prepared(
@@ -585,25 +602,60 @@ fn terminate_session(session: &SharedSession) {
     }
 }
 
-fn stack_response(session: &SharedSession) -> Value {
-    let frames = session.0.lock().ok().filter(|state| state.paused).map_or_else(Vec::new, |state| {
-        state.frame.iter().chain(state.callers.iter().rev()).zip(1_u64..).map(|(frame, id)| {
+/// The `stackTrace` page the request names: `startFrame` and `levels` as the
+/// DAP defines them, never more than [`MAX_STACK_FRAMES`] frames, so the
+/// response fits one message however deep the program is; `totalFrames`
+/// counts the whole stack so the editor can ask for the next page.
+fn stack_response(session: &SharedSession, request: &Value) -> Value {
+    let arguments = request.get("arguments");
+    let start = arguments
+        .and_then(|arguments| arguments.get("startFrame"))
+        .and_then(Value::as_u64)
+        .and_then(|start| usize::try_from(start).ok())
+        .unwrap_or(0);
+    let levels = arguments
+        .and_then(|arguments| arguments.get("levels"))
+        .and_then(Value::as_u64)
+        .and_then(|levels| usize::try_from(levels).ok())
+        .filter(|levels| *levels > 0)
+        .map_or(MAX_STACK_FRAMES, |levels| levels.min(MAX_STACK_FRAMES));
+    let Some(state) = session.0.lock().ok().filter(|state| state.paused) else {
+        return json!({"stackFrames": [], "totalFrames": 0});
+    };
+    let total = usize::from(state.frame.is_some()) + state.callers.len();
+    let frames: Vec<Value> = state
+        .frame
+        .iter()
+        .chain(state.callers.iter().rev())
+        .zip(1_u64..)
+        .skip(start)
+        .take(levels)
+        .map(|(frame, id)| {
             let mut name = frame.function.clone();
             let mut value = json!({"id": id, "line": frame.line, "column": 1});
             if let Some(path) = state.sources.get(&frame.source) {
                 if let Some((prefix, member)) = frame.function.split_once('.')
-                    && prefix.strip_prefix('#').is_some_and(|index| index.parse::<u32>().is_ok())
+                    && prefix
+                        .strip_prefix('#')
+                        .is_some_and(|index| index.parse::<u32>().is_ok())
                     && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
                 {
                     name = format!("{module}.{member}");
                 }
-                value["source"] = json!({"name": path.file_name().map(|name| name.to_string_lossy()), "path": path});
+                let mut source =
+                    json!({"name": path.file_name().map(|name| name.to_string_lossy())});
+                // A path that is not UTF-8 cannot be sent as a JSON string the
+                // editor could open; the frame keeps its name and line.
+                if let Some(text) = path.to_str() {
+                    source["path"] = json!(text);
+                }
+                value["source"] = source;
             }
             value["name"] = json!(name);
             value
-        }).collect()
-    });
-    json!({"stackFrames": frames, "totalFrames": frames.len()})
+        })
+        .collect();
+    json!({"stackFrames": frames, "totalFrames": total})
 }
 
 fn requested_top_frame(request: &Value) -> bool {

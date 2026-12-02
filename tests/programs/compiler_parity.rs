@@ -860,6 +860,67 @@ END FUNCTION
     }
 }
 
+/// A program whose only host effect is a registry read (no `PRINT`, which
+/// would add the console capability) still loads the startup configuration
+/// under `bnc`: the value is read (status 0, not 3 or 4) and a malformed
+/// file stops it with `CONFIG_INVALID` (status 2), as under `bni`.
+#[test]
+fn host_config_registry_get_alone_loads_the_startup_configuration_on_both_backends() {
+    let build = TestDir::new("host-config-registry-get-alone").expect("create directory");
+    let source = build.join("registry_only.bn");
+    fs::write(
+        &source,
+        r#"IMPORT HOST.Config AS Config
+
+FUNCTION Start() AS VOID
+    LET value AS STRING OR Error = Config.Get("project.name")
+    IF value IS Error THEN
+        STOP 3
+    END IF
+    IF value <> "demo" THEN
+        STOP 4
+    END IF
+END FUNCTION
+"#,
+    )
+    .expect("write registry program");
+    let artifact = compile_native(&source, &build);
+    let config = build.join("selected.toml");
+
+    fs::write(&config, "[registry]\n'project.name' = 'demo'\n").expect("write registry");
+    for (backend, mut command) in [
+        ("bni", {
+            let mut interpreted = bni();
+            interpreted.arg("run").arg(&source);
+            interpreted
+        }),
+        ("native", Command::new(&artifact)),
+    ] {
+        let output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_success(&output, backend);
+        assert!(output.stdout.is_empty(), "{backend}");
+    }
+
+    fs::write(&config, "[registry]\n'project.name' = 3\n").expect("write invalid registry");
+    for (backend, mut command) in [
+        ("bni", {
+            let mut interpreted = bni();
+            interpreted.arg("run").arg(&source);
+            interpreted
+        }),
+        ("native", Command::new(&artifact)),
+    ] {
+        let mut output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_eq!(output.status.code(), Some(2), "{backend}");
+        assert!(output.stdout.is_empty(), "{backend}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("CONFIG_INVALID"),
+            "{backend}"
+        );
+        output.accept_expected_status();
+    }
+}
+
 #[test]
 fn host_config_network_allows_and_denies_on_both_backends() {
     let build = TestDir::new("host-network-policy").expect("create directory");

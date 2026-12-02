@@ -42,7 +42,7 @@ mod render;
 pub mod session;
 mod stack;
 mod static_table;
-pub use stack::set_stack_budget;
+pub use stack::spawn_program_thread;
 pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
 mod temporal_ops;
 

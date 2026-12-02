@@ -528,7 +528,7 @@ fn a_breakpoint_in_an_imported_module_stops() {
     assert!(frame.function.ends_with("One"), "{}", frame.function);
     assert!(frame.view.is_some(), "a stopped frame shows its bindings");
     drop(state);
-    let stack = super::stack_response(&session);
+    let stack = super::stack_response(&session, &json!({}));
     resume_session(&session, None);
     assert_eq!(worker.join().unwrap(), Ok(0));
     let helper = helper.canonicalize().unwrap();
@@ -546,5 +546,174 @@ fn a_breakpoint_in_an_imported_module_stops() {
     assert_eq!(
         stack["stackFrames"][1]["source"]["path"],
         entry.to_string_lossy().as_ref()
+    );
+}
+
+/// Waits until the program `session` runs is paused, or fails the test.
+fn wait_for_pause(session: &super::SharedSession) {
+    let (lock, condvar) = &**session;
+    let state = lock.lock().unwrap();
+    let (state, waited) = condvar
+        .wait_timeout_while(state, std::time::Duration::from_secs(30), |state| {
+            !state.paused && !state.terminate
+        })
+        .unwrap();
+    assert!(!waited.timed_out(), "the program never stopped");
+    assert!(state.paused, "the program ended instead of pausing");
+}
+
+/// A source whose canonical path is not UTF-8 (reached here through a
+/// UTF-8 symbolic link) is listed without a `path`: the adapter neither
+/// panics nor sends a path the editor cannot open.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn a_frame_whose_canonical_path_is_not_utf8_has_no_path() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let base = std::env::temp_dir().join(format!("bn-dap-non-utf8-{}", std::process::id()));
+    let real = base.join(std::ffi::OsStr::from_bytes(b"real-\xff"));
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(
+        real.join("main.bn"),
+        "FUNCTION Start() AS INTEGER\n    PRINT 1\n    RETURN 0\nEND FUNCTION\n",
+    )
+    .unwrap();
+    let link = base.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let program = link.join("main.bn").to_string_lossy().into_owned();
+    let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
+    session.0.lock().unwrap().stop_on_entry = true;
+    let breakpoints = Arc::new(Mutex::new(HashMap::new()));
+    let worker_session = Arc::clone(&session);
+    let worker =
+        std::thread::spawn(move || execute_program(&program, &worker_session, &breakpoints));
+    wait_for_pause(&session);
+    let stack = std::panic::catch_unwind(|| super::stack_response(&session, &json!({})));
+    // A panic inside `stack_response` poisons the session lock; clear it so
+    // the program can be resumed and the test fails instead of hanging.
+    session.0.clear_poison();
+    resume_session(&session, None);
+    let exit = worker.join().unwrap();
+    std::fs::remove_dir_all(&base).unwrap();
+    let stack = stack.expect("stackTrace must not panic on a non-UTF-8 path");
+    assert_eq!(exit, Ok(0));
+    let source = &stack["stackFrames"][0]["source"];
+    assert_eq!(source["name"], "main.bn", "{stack}");
+    assert!(source.get("path").is_none(), "{stack}");
+}
+
+/// Every `stackTrace` response fits one DAP message: it honours
+/// `startFrame` and `levels`, never sends more than `MAX_STACK_FRAMES`
+/// frames, and `totalFrames` counts the whole stack so the editor can page.
+#[test]
+fn a_deep_stack_is_paged_within_the_message_bound() {
+    const DEPTH: usize = 300;
+    let directory = std::env::temp_dir().join(format!("bn-dap-deep-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entry = directory.join("main.bn");
+    std::fs::write(
+        &entry,
+        format!(
+            "FUNCTION Down(n AS INTEGER) AS INTEGER\n    IF n = 0 THEN\n        RETURN 0\n    END IF\n    RETURN Down(n - 1)\nEND FUNCTION\n\nFUNCTION Start() AS INTEGER\n    RETURN Down({DEPTH})\nEND FUNCTION\n"
+        ),
+    )
+    .unwrap();
+    let program = entry.to_string_lossy().into_owned();
+    let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
+    let mut registry = HashMap::new();
+    breakpoint_response(
+        &json!({"arguments": {"source": {"path": program}, "breakpoints": [{"line": 3}]}}),
+        &mut registry,
+    );
+    let breakpoints = Arc::new(Mutex::new(registry));
+    let prepared =
+        validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");
+    let worker = super::start_program(prepared, program, Arc::clone(&session), breakpoints)
+        .expect("the program thread starts");
+    wait_for_pause(&session);
+    let whole = super::stack_response(&session, &json!({}));
+    let first = super::stack_response(&session, &json!({"arguments": {"levels": 20}}));
+    let tail = super::stack_response(
+        &session,
+        &json!({"arguments": {"startFrame": super::MAX_STACK_FRAMES, "levels": super::MAX_STACK_FRAMES}}),
+    );
+    let past = super::stack_response(&session, &json!({"arguments": {"startFrame": 10_000}}));
+    breakpoints_cleared_and_resumed(&session);
+    worker.join().unwrap();
+    assert_eq!(exit_code(&session), Some(0));
+    std::fs::remove_dir_all(&directory).unwrap();
+
+    let total = DEPTH + 2; // Down(DEPTH) .. Down(0), then Start.
+    for stack in [&whole, &first, &tail, &past] {
+        assert_eq!(stack["totalFrames"], total, "{stack}");
+        let bytes = serde_json::to_vec(stack).unwrap().len();
+        assert!(bytes <= super::MAX_MESSAGE_BYTES, "{bytes} bytes");
+    }
+    let frames = |stack: &serde_json::Value| stack["stackFrames"].as_array().unwrap().clone();
+    assert_eq!(frames(&whole).len(), super::MAX_STACK_FRAMES);
+    assert_eq!(frames(&whole)[0]["name"], "Down");
+    assert_eq!(frames(&whole)[0]["line"], 3);
+    assert_eq!(frames(&first).len(), 20);
+    assert_eq!(frames(&tail).len(), total - super::MAX_STACK_FRAMES);
+    assert_eq!(frames(&tail).last().unwrap()["name"], "Start");
+    assert_eq!(
+        frames(&tail)[0]["id"],
+        u64::try_from(super::MAX_STACK_FRAMES + 1).unwrap(),
+        "frame ids stay stable across pages"
+    );
+    assert!(frames(&past).is_empty());
+}
+
+/// Lets a paused program run to its end with no breakpoint left.
+fn breakpoints_cleared_and_resumed(session: &super::SharedSession) {
+    loop {
+        resume_session(session, None);
+        let (lock, condvar) = &**session;
+        let state = lock.lock().unwrap();
+        let (state, _) = condvar
+            .wait_timeout_while(state, std::time::Duration::from_millis(200), |state| {
+                !state.paused && !state.terminate
+            })
+            .unwrap();
+        if !state.paused {
+            return;
+        }
+    }
+}
+
+/// The `exitCode` of the `exited` event the session queued, if any.
+fn exit_code(session: &super::SharedSession) -> Option<u64> {
+    session.0.lock().unwrap().events.iter().find_map(|event| {
+        (event["event"] == "exited").then(|| event["body"]["exitCode"].as_u64())?
+    })
+}
+
+/// `bni dap` runs a program on the same stack and budget as `bni run`, so a
+/// recursion `bni run` completes also completes under the debugger (depth
+/// 300 completes under a debug `bni run`; the 2 MiB thread stopped at 50).
+#[test]
+fn a_launched_program_recurses_as_deep_as_bni_run() {
+    let directory = std::env::temp_dir().join(format!("bn-dap-depth-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let entry = directory.join("main.bn");
+    std::fs::write(
+        &entry,
+        "FUNCTION Down(n AS INTEGER) AS INTEGER\n    IF n = 0 THEN\n        RETURN 0\n    END IF\n    RETURN Down(n - 1)\nEND FUNCTION\n\nFUNCTION Start() AS INTEGER\n    RETURN Down(300)\nEND FUNCTION\n",
+    )
+    .unwrap();
+    let program = entry.to_string_lossy().into_owned();
+    let prepared =
+        validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");
+    let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
+    let breakpoints = Arc::new(Mutex::new(HashMap::new()));
+    super::start_program(prepared, program, Arc::clone(&session), breakpoints)
+        .expect("the program thread starts")
+        .join()
+        .unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert_eq!(
+        exit_code(&session),
+        Some(0),
+        "the program stopped before its end"
     );
 }

@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::compiler_parity::host_config_registry_get_alone_loads_the_startup_configuration_on_both_backends",
+    "bn_dap::lib/bn_dap::tests::a_deep_stack_is_paged_within_the_message_bound",
+    "bn_dap::lib/bn_dap::tests::a_frame_whose_canonical_path_is_not_utf8_has_no_path",
+    "bn_dap::lib/bn_dap::tests::a_launched_program_recurses_as_deep_as_bni_run",
     "bn_native_loader::lib/bn_native_loader::tests::invalid_archive_names_are_refused",
     "bn_native_loader::lib/bn_native_loader::tests::target_dir_and_library_info_symbol_follow_conventions",
     "bn_native_loader::lib/bn_native_loader::tests::unserved_expected_abi_is_refused_before_searching_roots",
