@@ -17,6 +17,9 @@ pub const EXEC_CAPTURE: &str = "host.exec.capture_limit_bytes";
 pub const EXEC_TIMEOUT: &str = "host.exec.timeout_ms";
 pub const ENV_MODE: &str = "host.env.mode";
 pub const NET_MODE: &str = "host.net.mode";
+pub const NATIVE_ROOTS: &str = "host.libraries.native_roots";
+const LIBRARIES: &str = "libraries";
+const LIBRARIES_KEY: &str = "host.libraries";
 const REGISTRY: &str = "registry";
 const REGISTRY_WRITE: &str = "host.registry.write";
 
@@ -47,6 +50,7 @@ pub struct HostConfig {
     pub exec_capture_bytes: Option<u64>,
     pub exec_timeout_ms: Option<u64>,
     pub registry_write: RegistryWrite,
+    pub native_roots: Vec<String>,
 }
 
 /// Why a configuration document was refused.
@@ -164,6 +168,7 @@ impl ConfigDocument {
             .and_then(|table| table.get("write"))
             .map(|item| item.as_bool().ok_or(ConfigErrorKind::Field(REGISTRY_WRITE)))
             .transpose()?;
+        let native_roots = native_roots(table(host, LIBRARIES, LIBRARIES_KEY)?)?;
         Ok(HostConfig {
             filesystem,
             exec_denied: denied(exec, EXEC_MODE)?,
@@ -175,6 +180,7 @@ impl ConfigDocument {
                 Some(true) => RegistryWrite::Enabled,
                 _ => RegistryWrite::Disabled,
             },
+            native_roots,
         })
     }
 
@@ -287,6 +293,24 @@ fn nonnegative(
                 .ok_or(ConfigErrorKind::Field(key))
         })
         .transpose()
+}
+
+fn native_roots(table: Option<&dyn TableLike>) -> Result<Vec<String>, ConfigErrorKind> {
+    let Some(item) = table.and_then(|table| table.get("native_roots")) else {
+        return Ok(Vec::new());
+    };
+    let array = item
+        .as_array()
+        .ok_or(ConfigErrorKind::Field(NATIVE_ROOTS))?;
+    let mut roots = Vec::with_capacity(array.len());
+    for element in array {
+        let entry = element
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or(ConfigErrorKind::Field(NATIVE_ROOTS))?;
+        roots.push(entry.to_owned());
+    }
+    Ok(roots)
 }
 
 #[cfg(test)]

@@ -88,6 +88,18 @@ Print an artifact instead of compiling.
 is the validated BN IR, and
 .B llvm
 is the lowered textual LLVM IR.
+.TP
+.B --dynamic-libraries
+Do not link native provider archives statically. Instead embed each required
+provider's library name, ABI version, interface hash and symbols so the
+executable's runtime loads matching shared objects at startup before
+.B Start
+from
+.I <executable directory>/lib/<os>-<arch>/
+and
+.B host.libraries.native_roots
+in the deployment's
+.IR bnconfig.toml .
 .SH COMMON OPTIONS
 Shared with
 .BR bni (1)
@@ -174,10 +186,18 @@ affected.
 .B BN_LIBRARY_PATH
 Colon-separated (semicolon-separated on Windows) list of directory candidates used by compiled binaries to resolve dynamic libraries imported with
 .BR BNFfi .
+Never read for native provider shared objects: setting a nonempty
+.B BN_LIBRARY_PATH
+stops startup of a dynamically-loaded executable before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
 .TP
 .B BN_HOME
 Explicit Basic Next home for the standard-library modules (see
 .BR bni (1)).
+Never locates native provider shared objects at run time.
 .TP
 .B BN_RT_LIB
 Absolute path to the native runtime static library
@@ -199,10 +219,26 @@ Path to the HOST runtime configuration read by the compiled executable.
 When empty or unset, the executable reads
 .I bnconfig.toml
 from the working directory if present. The configuration can narrow the
-artifact's HOST capabilities. Invalid configuration and nonempty legacy
-policy variables cause
+artifact's HOST capabilities and list additional allowed native provider roots
+under
+.B [host.libraries]
+via
+.B native_roots
+(searched after
+.I <executable directory>/lib/<os>-<arch>/
+under
+.IR <root>/<os>-<arch>/ ).
+Invalid configuration, invalid
+.B host.libraries.native_roots
+entries, and nonempty legacy policy variables cause
 .B CONFIG_INVALID
-at binary startup before user code runs.
+(exit status 2) at binary startup before user code runs.
+Unauthorized, missing, symlinked, or mismatched native provider shared objects
+stop startup before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
 Programs can read the selected file's string registry through
 .BR HOST.Config.Get .
 .B HOST.Config.Set

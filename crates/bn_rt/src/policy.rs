@@ -28,7 +28,7 @@ pub(crate) use bn_capability::{
 pub use bn_capability::{POLICY_CONSOLE, POLICY_DISPATCH, POLICY_FILESYSTEM, POLICY_NET};
 use bn_core_config::{
     ConfigDocument, ConfigErrorKind, ENV_MODE, EXEC_CAPTURE, EXEC_MODE, EXEC_TIMEOUT,
-    FILESYSTEM_MODE, FilesystemMode, HostConfig, NET_MODE, RegistryWrite,
+    FILESYSTEM_MODE, FilesystemMode, HostConfig, NATIVE_ROOTS, NET_MODE, RegistryWrite,
 };
 
 #[cfg(test)]
@@ -337,6 +337,7 @@ pub struct Policy {
     startup_filesystem_denied: bool,
     config_path: Option<PathBuf>,
     registry_write_enabled: bool,
+    native_roots: Vec<PathBuf>,
 }
 
 impl Policy {
@@ -352,6 +353,7 @@ impl Policy {
             startup_filesystem_denied: false,
             config_path: None,
             registry_write_enabled: false,
+            native_roots: Vec::new(),
         }
     }
 
@@ -424,16 +426,23 @@ impl Policy {
         }
     }
 
+    /// Validated native library roots configured by `host.libraries.native_roots`.
+    #[must_use]
+    pub fn native_roots(&self) -> &[PathBuf] {
+        &self.native_roots
+    }
+
     /// Reads validated startup settings and narrows the policy in one step.
     ///
     /// # Errors
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        let (config, path, explicit) = load_startup()?;
+        let (config, path, explicit, native_roots) = load_startup()?;
         self.apply_config(&config);
         self.config_path = path;
         self.registry_write_enabled = explicit && config.registry_write == RegistryWrite::Enabled;
+        self.native_roots = native_roots;
         Ok(())
     }
 
@@ -551,6 +560,12 @@ pub(crate) fn env_policy() -> bn_host_env::Policy {
 #[must_use]
 pub fn allows_path(path: &Path, write: bool) -> bool {
     current().fs().allows_path(path, write)
+}
+
+/// Validated `host.libraries.native_roots` directories of the live policy.
+#[must_use]
+pub fn native_roots() -> Vec<PathBuf> {
+    current().native_roots.clone()
 }
 
 /// Runs `f` against the effective filesystem policy.
@@ -767,7 +782,7 @@ const LEGACY_POLICIES: [(&str, &str); 6] = [
 ///
 /// A nonempty legacy input, or a selected file that is not bounded, regular
 /// UTF-8 TOML with valid settings.
-fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool), ConfigError> {
+fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, Vec<PathBuf>), ConfigError> {
     let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
     let path = explicit
         .as_deref()
@@ -789,7 +804,7 @@ fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool), ConfigError> {
                     metadata_error.kind() == io::ErrorKind::NotFound
                 }) =>
         {
-            return Ok((HostConfig::default(), None, false));
+            return Ok((HostConfig::default(), None, false, Vec::new()));
         }
         Err(_) => return Err(invalid(ConfigErrorKind::Read)),
     };
@@ -797,7 +812,60 @@ fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool), ConfigError> {
         .and_then(|document| document.settings())
         .map_err(invalid)?;
     let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
-    Ok((config, Some(path), explicit.is_some()))
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let roots = resolve_native_roots(base_dir, &config.native_roots).map_err(invalid)?;
+    Ok((config, Some(path), explicit.is_some(), roots))
+}
+
+fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        return (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn resolve_native_roots(
+    base_dir: &Path,
+    raw_roots: &[String],
+) -> Result<Vec<PathBuf>, ConfigErrorKind> {
+    let mut resolved = Vec::with_capacity(raw_roots.len());
+    for entry in raw_roots {
+        let raw_path = Path::new(entry);
+        let candidate = if raw_path.is_relative() {
+            let mut walked = base_dir.to_path_buf();
+            for component in raw_path.components() {
+                walked.push(component);
+                if matches!(component, std::path::Component::Normal(_)) {
+                    let meta = std::fs::symlink_metadata(&walked)
+                        .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+                    if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+                        return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
+                    }
+                }
+            }
+            walked
+        } else {
+            raw_path.to_path_buf()
+        };
+        let meta = std::fs::symlink_metadata(&candidate)
+            .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+            return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
+        }
+        let canonical =
+            std::fs::canonicalize(&candidate).map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+        resolved.push(canonical);
+    }
+    Ok(resolved)
 }
 
 fn read_registry(path: Option<&Path>, key: &str) -> Result<String, RegistryError> {

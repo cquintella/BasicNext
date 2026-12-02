@@ -235,3 +235,117 @@ fn host_config_registry_set_checks_the_resolved_symlink_target() {
         }
     }
 }
+
+#[test]
+fn host_config_libraries_key_validates_native_roots_before_start() {
+    let directory = TestDir::new("host-config-libraries-key").expect("create test directory");
+    let source = directory.join("main.bn");
+    fs::write(
+        &source,
+        "FUNCTION Start() AS VOID\n    PRINT \"started\"\nEND FUNCTION\n",
+    )
+    .expect("write program");
+    let artifact = compile_native(&source, &directory);
+
+    let config_dir = directory.join("cfg");
+    let valid_relative = config_dir.join("providers");
+    let valid_absolute = directory.join("abs_providers");
+    let regular_file = config_dir.join("not_a_dir.txt");
+    fs::create_dir_all(&valid_relative).expect("create relative provider root");
+    fs::create_dir_all(&valid_absolute).expect("create absolute provider root");
+    fs::write(&regular_file, "file").expect("write regular file");
+
+    let config = config_dir.join("bnconfig.toml");
+    let abs_escaped = valid_absolute.display().to_string().replace('\\', "\\\\");
+    fs::write(
+        &config,
+        format!("[host.libraries]\nnative_roots = [\"providers\", \"{abs_escaped}\"]\n"),
+    )
+    .expect("write valid native_roots");
+    for mut command in [interpreted(&source), Command::new(&artifact)] {
+        let output = run(command.env("BN_HOST_CONFIG", &config), None, DEADLINE)
+            .expect("run with valid native_roots");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "valid native_roots must succeed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"started\n");
+    }
+
+    let missing_dir = config_dir.join("missing_root");
+    let missing_escaped = missing_dir.display().to_string().replace('\\', "\\\\");
+    let file_escaped = regular_file.display().to_string().replace('\\', "\\\\");
+    let mut invalid_cases: Vec<(&str, String)> = vec![
+        (
+            "libraries not a table",
+            "[host]\nlibraries = 1\n".to_owned(),
+        ),
+        (
+            "not an array",
+            "[host.libraries]\nnative_roots = \"providers\"\n".to_owned(),
+        ),
+        (
+            "non-string element",
+            "[host.libraries]\nnative_roots = [123]\n".to_owned(),
+        ),
+        (
+            "empty string element",
+            "[host.libraries]\nnative_roots = [\"\"]\n".to_owned(),
+        ),
+        (
+            "missing relative root",
+            "[host.libraries]\nnative_roots = [\"does_not_exist\"]\n".to_owned(),
+        ),
+        (
+            "missing absolute root",
+            format!("[host.libraries]\nnative_roots = [\"{missing_escaped}\"]\n"),
+        ),
+        (
+            "regular file root",
+            format!("[host.libraries]\nnative_roots = [\"{file_escaped}\"]\n"),
+        ),
+    ];
+
+    #[cfg(unix)]
+    {
+        let link_root = config_dir.join("linked_providers");
+        std::os::unix::fs::symlink(&valid_absolute, &link_root).expect("create symlink root");
+        invalid_cases.push((
+            "symlink root",
+            "[host.libraries]\nnative_roots = [\"linked_providers\"]\n".to_owned(),
+        ));
+    }
+
+    for (label, text) in invalid_cases {
+        fs::write(&config, &text).expect("write invalid native_roots");
+        for (backend, mut command) in [
+            ("bni", interpreted(&source)),
+            ("bnc", Command::new(&artifact)),
+        ] {
+            let mut output = run(command.env("BN_HOST_CONFIG", &config), None, DEADLINE)
+                .expect("run invalid native_roots");
+            output.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{backend} ({label}) expected exit 2, got {:?}: {stderr}",
+                output.status.code()
+            );
+            assert!(
+                output.stdout.is_empty(),
+                "{backend} ({label}) must stop before Start, stdout: {:?}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                stderr.contains("CONFIG_INVALID") && stderr.contains("host.libraries.native_roots")
+                    || (label == "libraries not a table"
+                        && stderr.contains("CONFIG_INVALID")
+                        && stderr.contains("host.libraries")),
+                "{backend} ({label}) unexpected stderr: {stderr}"
+            );
+        }
+    }
+}

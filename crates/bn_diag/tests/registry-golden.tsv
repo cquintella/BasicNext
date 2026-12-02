@@ -63,6 +63,7 @@ IO	IO	Error	message:Text
 IR_LOWERING	ir-lowering	Error	detail:Text
 LANGUAGE_VERSION	language-version	Warning	path:Text,detail:Text
 LIBRARY_CONTRACT_BROKEN	LIBRARY_CONTRACT_BROKEN	Error	detail:Text
+LIBRARY_LOAD_REFUSED	library-load-refused	Error	detail:Text
 LIBRARY_PROVIDER_UNAVAILABLE	LIBRARY_PROVIDER_UNAVAILABLE	Error	detail:Text
 LIMIT	LIMIT	Error	message:Text
 MISSING_RETURN	MISSING_RETURN	Error	message:Text

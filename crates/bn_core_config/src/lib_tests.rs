@@ -14,6 +14,10 @@ fn each_setting_rejects_a_wrong_type_or_value_by_name() {
         ("[host.env]\nmode = 'read-only'", ENV_MODE),
         ("[host.net]\nmode = 'bogus'", NET_MODE),
         ("[host.registry]\nwrite = 'yes'", "host.registry.write"),
+        ("[host]\nlibraries = 1", "host.libraries"),
+        ("[host.libraries]\nnative_roots = 'dir'", NATIVE_ROOTS),
+        ("[host.libraries]\nnative_roots = [1]", NATIVE_ROOTS),
+        ("[host.libraries]\nnative_roots = ['']", NATIVE_ROOTS),
         ("host = 1", "host"),
         ("registry = true", "registry"),
         ("[registry]\nnumber = 1", "registry"),
@@ -41,7 +45,8 @@ fn settings_default_to_the_baseline_and_read_every_field() {
         "[host.filesystem]\nmode = 'read-only'\n\
          [host.exec]\nmode = 'deny'\ncapture_limit_bytes = 1024\ntimeout_ms = 200\n\
          [host.env]\nmode = 'deny'\n[host.net]\nmode = 'deny'\n\
-         [host.registry]\nwrite = true",
+         [host.registry]\nwrite = true\n\
+         [host.libraries]\nnative_roots = ['libs', '/opt/bn/libs']",
     )
     .expect("restrictive configuration");
     assert_eq!(full.filesystem, FilesystemMode::ReadOnly);
@@ -49,6 +54,7 @@ fn settings_default_to_the_baseline_and_read_every_field() {
     assert_eq!(full.exec_capture_bytes, Some(1024));
     assert_eq!(full.exec_timeout_ms, Some(200));
     assert_eq!(full.registry_write, RegistryWrite::Enabled);
+    assert_eq!(full.native_roots, ["libs", "/opt/bn/libs"]);
 }
 
 #[test]

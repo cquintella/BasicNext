@@ -159,6 +159,7 @@ diagnostic_registry! {
     HOST_ARGS_SCOPE { code: "HOST_ARGS_SCOPE", fluent: "HOST_ARGS_SCOPE", severity: Error, schema: LEGACY_MESSAGE },
     HOST_CAPABILITY_UNAVAILABLE { code: "HOST_CAPABILITY_UNAVAILABLE", fluent: "HOST_CAPABILITY_UNAVAILABLE", severity: Error, schema: DETAIL },
     LIBRARY_CONTRACT_BROKEN { code: "LIBRARY_CONTRACT_BROKEN", fluent: "LIBRARY_CONTRACT_BROKEN", severity: Error, schema: DETAIL },
+    LIBRARY_LOAD_REFUSED { fluent: "library-load-refused", severity: Error, schema: DETAIL },
     LIBRARY_PROVIDER_UNAVAILABLE { code: "LIBRARY_PROVIDER_UNAVAILABLE", fluent: "LIBRARY_PROVIDER_UNAVAILABLE", severity: Error, schema: DETAIL },
     HOST_IMPORT_SCOPE { code: "HOST_IMPORT_SCOPE", fluent: "HOST_IMPORT_SCOPE", severity: Error, schema: LEGACY_MESSAGE },
     IMPORTED_START { code: "IMPORTED_START", fluent: "IMPORTED_START", severity: Error, schema: LEGACY_MESSAGE },

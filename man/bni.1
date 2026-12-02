@@ -286,16 +286,38 @@ Colon-separated (semicolon-separated on Windows) list of directory candidates us
 .B BNFfi
 to resolve dynamic libraries. Evaluated after explicit
 .B --ffi-path
-options.
+options. Never read for native provider shared objects: setting a nonempty
+.B BN_LIBRARY_PATH
+causes native provider loading to stop before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
 .TP
 .B BN_HOST_CONFIG
 Path to the HOST runtime configuration.
 When empty or unset, the interpreter reads
 .I bnconfig.toml
 from the working directory if present. The configuration can narrow HOST
-capabilities. Invalid configuration and nonempty legacy policy variables cause
+capabilities and list additional allowed native provider roots under
+.B [host.libraries]
+via
+.B native_roots
+(searched after the installation's native home under
+.IR <root>/<os>-<arch>/ ).
+Invalid configuration, invalid
+.B host.libraries.native_roots
+entries (non-array, empty string, missing directory, or symbolic link), and
+nonempty legacy policy variables cause
 .B CONFIG_INVALID
-at startup.
+(exit status 2) at startup before
+.BR Start .
+Unauthorized, missing, symlinked, or mismatched native provider shared objects
+stop startup before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
 Programs can read the selected file's string registry through
 .BR HOST.Config.Get .
 .B HOST.Config.Set
@@ -308,10 +330,10 @@ and write permission under the effective HOST filesystem policy.
 .SH FILES
 .TP
 .I language/0.7/0.7.ebnf
-Accepted grammar for the 0.6 line.
+Accepted grammar for the 0.7 line.
 .TP
 .I language/0.7/0.7.md
-Consolidated 0.6 language specification.
+Consolidated 0.7 language specification.
 .TP
 .I language/0.7/keywords.md
 Keyword and reserved-form contract.
