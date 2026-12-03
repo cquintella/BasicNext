@@ -8,10 +8,10 @@
 //! only fills the facts known when the trap fires and prints the text. No
 //! catalog text lives here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set when a runtime trap terminates the process: live locals and handles at
 /// a trap exit are expected and must not raise a second `INVALID_IR` report.
@@ -148,19 +148,29 @@ fn fill(text: &str, facts: [i128; 2]) -> String {
 const CALL_SITE: char = '\u{3}';
 /// Starts a note line of such a trap: it takes the call site's indent.
 const NOTE_INDENT: char = '\u{4}';
+/// Stands, in a call site's location block, for the label after its carets.
+const SITE_LABEL: char = '\u{5}';
+/// Ends, in a library trap, the label that follows [`CALL_SITE`]: the trap's
+/// own label, which fills [`SITE_LABEL`].
+const LABEL_END: char = '\u{6}';
 /// Separates a call site's location block from its note indent.
 const SITE_FIELD: char = '\u{1f}';
 
-/// The location of the program's call into a library member written in BN,
-/// `block\u{1f}indent`, set by emitted code around the call.
-static LIBRARY_CALL_SITE: AtomicPtr<c_char> = AtomicPtr::new(std::ptr::null_mut());
+thread_local! {
+    /// The location of this thread's call into a library member written in
+    /// BN, `block\u{1f}indent`, set by emitted code around the call. Each
+    /// thread has its own: an `ASYNC` task's call never moves the place a
+    /// trap on another thread is reported at.
+    static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
+}
 
-/// Sets the call site a trap inside a library body is reported at; returns
-/// the previous one, which the caller restores after the call.
+/// Sets the calling thread's call site, the one a trap inside a library body
+/// on that thread is reported at; returns the previous one, which the caller
+/// restores after the call.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char {
-    LIBRARY_CALL_SITE.swap(site.cast_mut(), Ordering::AcqRel)
+    LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
 }
 
 /// `text` with a library trap's marks replaced by the current call site.
@@ -169,7 +179,7 @@ fn at_call_site(text: &str) -> String {
     if !text.contains(CALL_SITE) {
         return text.to_owned();
     }
-    let site = LIBRARY_CALL_SITE.load(Ordering::Acquire);
+    let site = LIBRARY_CALL_SITE.with(Cell::get);
     let site = if site.is_null() {
         String::new()
     } else {
@@ -180,7 +190,10 @@ fn at_call_site(text: &str) -> String {
             .into_owned()
     };
     let (block, indent) = site.split_once(SITE_FIELD).unwrap_or((site.as_str(), "  "));
-    text.replace(CALL_SITE, block).replace(NOTE_INDENT, indent)
+    let (head, rest) = text.split_once(CALL_SITE).unwrap_or((text, ""));
+    let (label, notes) = rest.split_once(LABEL_END).unwrap_or(("", rest));
+    let block = block.replace(SITE_LABEL, label);
+    format!("{head}{block}{notes}").replace(NOTE_INDENT, indent)
 }
 
 /// Prints the diagnostic of a trap site to standard error. The emitted code

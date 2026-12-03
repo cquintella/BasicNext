@@ -61,6 +61,12 @@ const CALL_SITE_PREFIX: &str = "@.bn_callsite_";
 const CALL_SITE: char = '\u{3}';
 /// Starts a note line of such a trap: it takes the call site's indent.
 const NOTE_INDENT: char = '\u{4}';
+/// Stands, in a call site's location block, for the label after its carets:
+/// the label belongs to the trap, which the call site does not know.
+const SITE_LABEL: char = '\u{5}';
+/// Ends, in such a trap, the label that follows [`CALL_SITE`] and fills
+/// [`SITE_LABEL`].
+const LABEL_END: char = '\u{6}';
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
 
@@ -536,7 +542,8 @@ fn define_call_sites(
 }
 
 /// The location lines of a rendered diagnostic (after its first line, before
-/// its notes) and, after `\u{1f}`, the indent its notes take.
+/// its notes), with the label after the carets replaced by [`SITE_LABEL`],
+/// and, after `\u{1f}`, the indent its notes take.
 fn location_block(rendered: &str) -> String {
     let mut block = String::new();
     let mut indent = String::from("  ");
@@ -547,26 +554,52 @@ fn location_block(rendered: &str) -> String {
         if let Some(arrow) = line.find("-->") {
             indent = " ".repeat(arrow + 1);
         }
-        block.push_str(line);
+        match caret_end(line) {
+            Some(end) => {
+                block.push_str(&line[..end]);
+                block.push(SITE_LABEL);
+            }
+            None => block.push_str(line),
+        }
         block.push('\n');
     }
     format!("{block}{FIELD}{indent}")
 }
 
-/// `rendered` with its location lines replaced by [`CALL_SITE`] and each
-/// note line starting with [`NOTE_INDENT`] instead of its own indent.
+/// The byte index just after the carets of a rendered caret line
+/// (`  |     ^^^ label`), or `None` when `line` is not one.
+fn caret_end(line: &str) -> Option<usize> {
+    let gutter = line.find('|')?;
+    let after = &line[gutter + 1..];
+    let marks = after.trim_start();
+    if !marks.starts_with('^') {
+        return None;
+    }
+    let start = gutter + 1 + (after.len() - marks.len());
+    let carets = marks.len() - marks.trim_start_matches('^').len();
+    Some(start + carets)
+}
+
+/// `rendered` with its location lines replaced by [`CALL_SITE`], then the
+/// label after its carets and [`LABEL_END`], and each note line starting
+/// with [`NOTE_INDENT`] instead of its own indent.
 fn at_call_site(rendered: &str) -> String {
     let mut lines = rendered.lines();
     let mut text = lines.next().unwrap_or_default().to_owned();
     text.push('\n');
     text.push(CALL_SITE);
+    let mut label = "";
     let mut notes = Vec::new();
     for line in lines {
         let trimmed = line.trim_start();
         if trimmed.starts_with("= ") || !notes.is_empty() {
             notes.push(format!("{NOTE_INDENT}{trimmed}"));
+        } else if let Some(end) = caret_end(line) {
+            label = &line[end..];
         }
     }
+    text.push_str(label);
+    text.push(LABEL_END);
     text.push_str(&notes.join("\n"));
     text
 }

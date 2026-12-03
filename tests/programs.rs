@@ -57,6 +57,8 @@ mod fs_directories_policy;
 mod host_handle_release;
 #[path = "programs/host_registry.rs"]
 mod host_registry;
+#[path = "programs/library_call_site.rs"]
+mod library_call_site;
 #[path = "programs/library_path.rs"]
 mod library_path;
 #[path = "programs/loop_scope.rs"]
