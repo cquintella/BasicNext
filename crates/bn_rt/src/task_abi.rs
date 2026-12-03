@@ -35,6 +35,39 @@ const STATUS_SATURATED: i32 = 4;
 const STATUS_TASK_FAILED: i32 = 6;
 const STATUS_INVALID_HANDLE: i32 = 7;
 
+/// `Error.Code` of an `AWAIT` whose task ran `STOP` (0.7.md, "`STOP`";
+/// bndispatch.md, "Errors").
+pub const STATUS_STOPPED: i32 = 9;
+
+/// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on
+/// both backends.
+#[must_use]
+pub fn stopped_message(code: i32) -> String {
+    bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
+}
+
+/// Writes the `STOPPED` outcome of a task that ran `STOP code` to
+/// `out_error` and returns the failing status a task trampoline returns.
+/// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
+    if !out_error.is_null() {
+        let message = stopped_message(code);
+        let text = crate::string::c_string_from_bytes(message.as_bytes());
+        let length = u32::try_from(message.len()).unwrap_or(u32::MAX);
+        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_STOPPED.cast_unsigned(),
+                message: text,
+                message_length: length,
+            };
+        }
+    }
+    1
+}
+
 #[derive(Clone, Copy, Debug)]
 struct SendValue(BnCallbackValue);
 

@@ -732,3 +732,65 @@ END FUNCTION
         "expected at least one library retain and one library release call in emitted IR, found {checked}"
     );
 }
+
+/// `STOP` on the thread of an `ASYNC` task ends
+/// that task only (0.7.md, "`STOP`"): the task's chain is released, its
+/// copy (with a library object in a `STATIC` field) is discarded without an
+/// `INVALID_IR` report, `AWAIT` yields `STOPPED` (9), and `Start` goes on to
+/// its own end with the library object it holds released normally.
+#[test]
+fn verifier_and_handle_invariants_stop_in_a_task_ends_the_task_and_await_yields_stopped() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+CLASS Holder
+    PUBLIC STATIC kept AS S.ArcHandleBox OR NULL = NULL
+END CLASS
+
+ASYNC FUNCTION Halt(code AS INTEGER) AS INTEGER OR Error
+    Holder.kept = NEW S.ArcHandleBox(9)
+    LET local AS S.ArcHandleBox = NEW S.ArcHandleBox(8)
+    PRINT local.Value()
+    STOP code
+END FUNCTION
+
+FUNCTION Start() AS INTEGER
+    LET h AS S.ArcHandleBox = NEW S.ArcHandleBox(5)
+    PRINT h.Value()
+    LET task AS Task OR Error = ASYNC Halt(3)
+    IF task IS Error THEN
+        RETURN 1
+    END IF
+    LET result AS INTEGER OR Error = AWAIT task(5000)
+    IF result IS Error THEN
+        PRINT result.Code
+    ELSE
+        PRINT \"value\", result
+    END IF
+    PRINT \"end\"
+    RETURN 0
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-diag-stop-in-a-task", program);
+
+    for (backend, output) in [
+        ("bni", run_bni(&directory)),
+        ("bnc", compile_and_run_bnc(&directory)),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("INVALID_IR"),
+            "{backend} reported a live handle after STOP in a task:\n{stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut lines: Vec<&str> = stdout.lines().collect();
+        // Task output is forwarded in no order relative to Start's.
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            ["5", "8", "9", "end"],
+            "{backend} stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert_eq!(output.status.code(), Some(0), "{backend}:\n{stderr}");
+    }
+}

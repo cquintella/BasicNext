@@ -51,10 +51,11 @@ pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
     ));
 }
 
-/// In a dispatch trampoline, after the task returns: a task that stopped
-/// ends the program with its code (a task's caller is the runtime, so no BN
-/// function is left to release its locals).
-pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
+/// In a dispatch trampoline, after the task returns: a task that ran `STOP`
+/// ends that task only (0.7.md, "`STOP`"). Its chain already released its
+/// locals; the flag is cleared for the worker's next task and the trampoline
+/// returns the `STOPPED` outcome `bn_rt_task_stopped` writes to `error`.
+pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
     use crate::ir::InstSink;
     text.assign(
         "dispatch_stopping",
@@ -70,12 +71,25 @@ pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
         "dispatch_stop_code",
         LlvmInst::load(LlvmType::I32, LlvmOperand::global(STOP_CODE_GLOBAL)),
     );
-    text.emit(LlvmInst::call(
-        LlvmType::Void,
-        "exit",
-        vec![(LlvmType::I32, reg("dispatch_stop_code"))],
+    text.emit(LlvmInst::store(
+        LlvmType::I1,
+        LlvmOperand::bool(false),
+        LlvmOperand::global(STOPPING_GLOBAL),
     ));
-    text.emit(LlvmInst::Unreachable);
+    text.assign(
+        "dispatch_stop_status",
+        LlvmInst::call(
+            LlvmType::I32,
+            crate::runtime_abi::TASK_STOPPED.name,
+            vec![
+                (LlvmType::Ptr, reg("error")),
+                (LlvmType::I32, reg("dispatch_stop_code")),
+            ],
+        ),
+    );
+    text.emit(LlvmInst::Ret {
+        val: Some((LlvmType::I32, reg("dispatch_stop_status"))),
+    });
     text.label("dispatch_went_on");
 }
 

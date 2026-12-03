@@ -89,6 +89,7 @@ signatures! {
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
+    TASK_STOPPED = "bn_rt_task_stopped"(Ptr, I32) -> I32;
     TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr, Ptr) -> I32;
     TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr, Ptr) -> I32;
     TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr, Ptr) -> I64;

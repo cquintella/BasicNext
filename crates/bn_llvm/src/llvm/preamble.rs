@@ -224,6 +224,9 @@ pub(crate) fn emit_preamble(
             }
         }
     }
+    if may_stop && !trampolines.is_empty() {
+        write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
+    }
     for task in trampolines {
         let Some((task_fn, task_analysis)) =
             functions.iter().find(|(function, _)| function.name == task)
@@ -410,7 +413,7 @@ fn emit_trampoline(
     }
     let stop_check = |text: &mut crate::ir::LlvmModule| {
         if may_stop {
-            super::arc_runtime::stop_exit_check(text);
+            super::arc_runtime::stop_task_check(text);
         }
     };
     let payload_at = |base: O| I::gep(T::I8, base, vec![(T::I64, O::int(8))]);

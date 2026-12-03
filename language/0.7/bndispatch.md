@@ -106,3 +106,4 @@ it. (BDFL decision, 2026-10-15.)
 | `TASK_FAILED` | 6 | The worker returned an `Error`; `Cause` carries its code and message, and `ticket.Error()` returns it unchanged |
 | `INVALID_STATE` | 7 | `Group.Leave` at 0, `Semaphore.Release` with every permit available, `Mutex.Unlock` by a task that does not hold it, a queue joined or closed from its own worker |
 | `UNAVAILABLE` | 8 | The system cannot provide the operation: no processor count for `Queue.Auto()`, no entropy for ticket identifiers |
+| `STOPPED` | 9 | `AWAIT` of a task that ran `STOP` (0.7.md, "`STOP`"); `Message` names the stop code |

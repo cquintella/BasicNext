@@ -628,7 +628,15 @@ pub(crate) fn execute_named_shared_with_host(
     match outcome? {
         Flow::Return(Some(value)) => Ok(value),
         Flow::Return(None) => Ok(Value::Null),
-        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
+        // `STOP` in a task ends that task only; its `AWAIT` yields `STOPPED`
+        // (0.7.md, "`STOP`"). The code is in `0..255`, checked by `STOP`.
+        Flow::Stop(code) => {
+            let code = i32::try_from(code).unwrap_or(i32::MAX);
+            Ok(Value::error(
+                bn_rt::task_abi::STATUS_STOPPED,
+                bn_rt::task_abi::stopped_message(code).into(),
+            ))
+        }
     }
 }
 
