@@ -386,6 +386,24 @@ impl Loader<'_> {
         Ok(program)
     }
 
+    /// Refuses the importing edge once the graph already holds `MAX_MODULES`
+    /// modules, before the next file is read (DEC-78).
+    fn check_module_limit(&self, importer: Option<(&SourceFile, Span)>) -> Result<(), ModuleError> {
+        if self.states.len() < bn_limits::source::MAX_MODULES {
+            return Ok(());
+        }
+        let (source, span) = importer.expect("the root module is the first one loaded");
+        Err(module_error(
+            source,
+            "MODULE_LIMIT",
+            format!(
+                "module graph exceeds {} modules",
+                bn_limits::source::MAX_MODULES
+            ),
+            span,
+        ))
+    }
+
     fn visit(
         &mut self,
         path: &Path,
@@ -424,18 +442,7 @@ impl Loader<'_> {
                 }
             };
         }
-        if self.states.len() >= bn_limits::source::MAX_MODULES {
-            let (source, span) = importer.expect("the root module is the first one loaded");
-            return Err(module_error(
-                source,
-                "MODULE_LIMIT",
-                format!(
-                    "module graph exceeds {} modules",
-                    bn_limits::source::MAX_MODULES
-                ),
-                span,
-            ));
-        }
+        self.check_module_limit(importer)?;
         let source = read_source(&path, importer, self.session, &self.overlays)?;
         let program = self.program_of(&source, importer.is_none())?;
         self.states.insert(path.clone(), State::Visiting);

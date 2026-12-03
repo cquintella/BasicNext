@@ -17,7 +17,7 @@ pub mod semantic {
     use bn_frontend::lexer::lex;
     use bn_frontend::module_graph::load_with_overlays;
     use bn_frontend::parser::parse;
-    use bn_frontend::semantic::{analyze, analyze_modules};
+    use bn_frontend::semantic::analyze;
     use bn_source::SourceFile;
 
     fn analyze_err(name: &str, source: &str) -> Diagnostic {
