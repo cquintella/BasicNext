@@ -252,8 +252,13 @@ struct LibraryHeaderBox {
 
 /// Returns the unique 16-byte `[class_ptr, core_id]` header box for a live
 /// library handle `id` in this thread's ARC core, allocating and recording it
-/// on first use. Returns null when `id` is 0, not a live library handle, or
-/// `class` is null.
+/// on first use. Returns null when `id` is 0, not a live library handle,
+/// `class` is null, the thread core is tearing down, or a subsequent call
+/// passes a different `class` constant for an already-boxed handle.
+///
+/// Safety contract for callers: `class` must point to a `'static` NUL-terminated
+/// class-name constant emitted by `bnc` (`@.bn_cls_*`); the box stores the
+/// pointer for identity comparison during dispatch and never frees it.
 #[allow(unsafe_code)] // C ABI export; allocates and initializes a 16-byte C header block.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c_void {
@@ -261,12 +266,19 @@ pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c
         return std::ptr::null_mut();
     }
     let object_id = ObjectId::from_bits(id);
-    let existing = with_core(|core| core.library_box(object_id));
-    let Some(box_address) = existing else {
+    let Ok(Some(box_address)) = CORE.try_with(|thread| thread.core.borrow().library_box(object_id))
+    else {
         return std::ptr::null_mut();
     };
     if box_address != 0 {
-        return bn_abi::payload_ptr(box_address);
+        let existing = bn_abi::payload_ptr(box_address);
+        // SAFETY: `existing` is a live `LibraryHeaderBox` allocated by this
+        // function for `object_id` and remains valid while the slot is live.
+        let stored_class = unsafe { existing.cast::<LibraryHeaderBox>().read().class };
+        if stored_class != class {
+            return std::ptr::null_mut();
+        }
+        return existing;
     }
     let bytes = std::mem::size_of::<LibraryHeaderBox>();
     // SAFETY: allocates one zeroed `LibraryHeaderBox` on the C heap, freed by
@@ -275,13 +287,18 @@ pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c
     if raw.is_null() {
         return std::ptr::null_mut();
     }
-    // SAFETY: `raw` is non-null, properly aligned by `calloc`, and sized for `LibraryHeaderBox`.
+    // SAFETY: `raw` is non-null, properly aligned by `calloc`, and sized for
+    // `LibraryHeaderBox`. `class` is a `'static` `@.bn_cls_*` constant per the
+    // C ABI contract above.
     unsafe {
         raw.cast::<LibraryHeaderBox>()
             .write(LibraryHeaderBox { class, id });
     }
     let address = u64::try_from(raw.expose_provenance()).expect("addresses fit 64 bits");
-    if with_core(|core| core.set_library_box(object_id, address)).is_err() {
+    let recorded = CORE
+        .try_with(|thread| thread.core.borrow_mut().set_library_box(object_id, address))
+        .is_ok_and(|result| result.is_ok());
+    if !recorded {
         free_object(address);
         return std::ptr::null_mut();
     }

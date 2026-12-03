@@ -28,8 +28,13 @@ use bn_frontend::{
 use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// The most frames one `stackTrace` response carries: 200 frames with a
-/// 4 KiB path each stay under [`MAX_MESSAGE_BYTES`].
+/// Bytes reserved for the DAP response envelope around `stackFrames`.
+const STACK_RESPONSE_ENVELOPE_RESERVE_BYTES: usize = 4096;
+/// Serialized byte ceiling for the `stackFrames` array inside one `stackTrace`
+/// response so `write_message` never exceeds [`MAX_MESSAGE_BYTES`].
+const MAX_STACK_RESPONSE_BYTES: usize = MAX_MESSAGE_BYTES - STACK_RESPONSE_ENVELOPE_RESERVE_BYTES;
+/// The most frames one `stackTrace` response carries (further bounded by
+/// [`MAX_STACK_RESPONSE_BYTES`] when frame names or paths are long).
 const MAX_STACK_FRAMES: usize = 200;
 
 /// Bytes of one transport header line, its `\r\n` included (DEC-71).
@@ -623,38 +628,43 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
         return json!({"stackFrames": [], "totalFrames": 0});
     };
     let total = usize::from(state.frame.is_some()) + state.callers.len();
-    let frames: Vec<Value> = state
+    let mut frames = Vec::new();
+    let mut used_bytes = 0_usize;
+    for (frame, id) in state
         .frame
         .iter()
         .chain(state.callers.iter().rev())
         .zip(1_u64..)
         .skip(start)
         .take(levels)
-        .map(|(frame, id)| {
-            let mut name = frame.function.clone();
-            let mut value = json!({"id": id, "line": frame.line, "column": 1});
-            if let Some(path) = state.sources.get(&frame.source) {
-                if let Some((prefix, member)) = frame.function.split_once('.')
-                    && prefix
-                        .strip_prefix('#')
-                        .is_some_and(|index| index.parse::<u32>().is_ok())
-                    && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
-                {
-                    name = format!("{module}.{member}");
-                }
-                let mut source =
-                    json!({"name": path.file_name().map(|name| name.to_string_lossy())});
-                // A path that is not UTF-8 cannot be sent as a JSON string the
-                // editor could open; the frame keeps its name and line.
-                if let Some(text) = path.to_str() {
-                    source["path"] = json!(text);
-                }
-                value["source"] = source;
+    {
+        let mut name = frame.function.clone();
+        let mut value = json!({"id": id, "line": frame.line, "column": 1});
+        if let Some(path) = state.sources.get(&frame.source) {
+            if let Some((prefix, member)) = frame.function.split_once('.')
+                && prefix
+                    .strip_prefix('#')
+                    .is_some_and(|index| index.parse::<u32>().is_ok())
+                && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
+            {
+                name = format!("{module}.{member}");
             }
-            value["name"] = json!(name);
-            value
-        })
-        .collect();
+            let mut source = json!({"name": path.file_name().map(|name| name.to_string_lossy())});
+            // A path that is not UTF-8 cannot be sent as a JSON string the
+            // editor could open; the frame keeps its name and line.
+            if let Some(text) = path.to_str() {
+                source["path"] = json!(text);
+            }
+            value["source"] = source;
+        }
+        value["name"] = json!(name);
+        let frame_bytes = serde_json::to_vec(&value).map_or(0, |buf| buf.len()) + 1;
+        if !frames.is_empty() && used_bytes.saturating_add(frame_bytes) > MAX_STACK_RESPONSE_BYTES {
+            break;
+        }
+        used_bytes = used_bytes.saturating_add(frame_bytes);
+        frames.push(value);
+    }
     json!({"stackFrames": frames, "totalFrames": total})
 }
 

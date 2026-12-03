@@ -104,6 +104,11 @@ fn library_box_is_unique_per_handle_serves_weak_and_frees_on_release() {
     assert!(!first.is_null());
     let second = bn_rt_arc_box_library(id, class.as_ptr());
     assert_eq!(first, second, "aliasing returns the same 16-byte box");
+    let other_class = c"#2.Other";
+    assert!(
+        bn_rt_arc_box_library(id, other_class.as_ptr()).is_null(),
+        "a mismatched class constant for an already-boxed handle is refused"
+    );
     assert_eq!(
         bn_rt_arc_address(id),
         first,

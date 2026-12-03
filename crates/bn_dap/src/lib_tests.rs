@@ -664,6 +664,52 @@ fn a_deep_stack_is_paged_within_the_message_bound() {
     assert!(frames(&past).is_empty());
 }
 
+/// Even below `MAX_STACK_FRAMES`, frames with long function names or paths
+/// cannot push one `stackTrace` response past `MAX_MESSAGE_BYTES`.
+#[test]
+fn stack_response_bounds_serialized_bytes_with_long_frame_names() {
+    let long_name = "F".repeat(6 * 1024);
+    let source_id = bn_source::SourceId(1);
+    let mut state = SessionState {
+        paused: true,
+        frame: Some(super::DebugFrame {
+            function: long_name.clone(),
+            depth: super::MAX_STACK_FRAMES,
+            line: 1,
+            source: source_id,
+            view: None,
+        }),
+        ..SessionState::default()
+    };
+    state
+        .sources
+        .insert(source_id, std::path::PathBuf::from("/tmp/long.bn"));
+    for depth in 0..super::MAX_STACK_FRAMES {
+        state.callers.push(super::DebugFrame {
+            function: long_name.clone(),
+            depth,
+            line: 1,
+            source: source_id,
+            view: None,
+        });
+    }
+    let total = state.callers.len() + 1;
+    let session = Arc::new((Mutex::new(state), Condvar::new()));
+    let stack = super::stack_response(&session, &json!({}));
+    assert_eq!(stack["totalFrames"], total);
+    let frames = stack["stackFrames"].as_array().unwrap();
+    assert!(!frames.is_empty());
+    assert!(
+        frames.len() < super::MAX_STACK_FRAMES,
+        "byte cap must trim the page before 200 x 6 KiB frames exceed 1 MiB"
+    );
+    let bytes = serde_json::to_vec(&stack).unwrap().len();
+    assert!(
+        bytes <= super::MAX_MESSAGE_BYTES - 1024,
+        "serialized stackTrace page ({bytes} bytes) must fit inside MAX_MESSAGE_BYTES"
+    );
+}
+
 /// Lets a paused program run to its end with no breakpoint left.
 fn breakpoints_cleared_and_resumed(session: &super::SharedSession) {
     loop {

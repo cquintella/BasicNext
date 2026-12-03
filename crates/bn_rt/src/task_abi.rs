@@ -55,7 +55,11 @@ pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32)
     if !out_error.is_null() {
         let message = stopped_message(code);
         let text = crate::string::c_string_from_bytes(message.as_bytes());
-        let length = u32::try_from(message.len()).unwrap_or(u32::MAX);
+        let length = if text.is_null() {
+            0
+        } else {
+            u32::try_from(message.len()).unwrap_or(u32::MAX)
+        };
         // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
         unsafe {
             *out_error = BnCallbackError {
