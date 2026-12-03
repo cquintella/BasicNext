@@ -22,6 +22,12 @@ pub mod source {
     /// `SOURCE_TOO_LARGE`, refused before its text is buffered (BDFL decision,
     /// 2026-11-26: the LSP document ceiling, 8 MiB).
     pub const SOURCE_BYTES: usize = 8 * 1024 * 1024;
+
+    /// Distinct modules loaded in one module graph (executable module plus
+    /// every transitive `IMPORT`). Past it the loader refuses the importing
+    /// edge with `MODULE_LIMIT` before reading the file (BDFL decision,
+    /// 2026-12-03).
+    pub const MAX_MODULES: usize = 512;
 }
 
 const LIMITS_REGISTRY: &str = include_str!("../../../config/limits.toml");

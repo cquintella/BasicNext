@@ -97,17 +97,20 @@ pub(crate) fn statement_uses_super(statement: &Statement) -> bool {
     }
 }
 
-pub(crate) fn statement_has_invalid_super(statement: &Statement) -> bool {
+/// Span of the first `SUPER` in `statement` used outside `SUPER(...)` or
+/// `SUPER.Name(...)`; `None` when every use is valid.
+pub(crate) fn statement_invalid_super(statement: &Statement) -> Option<Span> {
+    let any = |values: &[Statement]| values.iter().find_map(statement_invalid_super);
     match statement {
         Statement::Assignment { target, value, .. } => {
-            expression_has_invalid_super(target) || expression_has_invalid_super(value)
+            expression_invalid_super(target).or_else(|| expression_invalid_super(value))
         }
-        Statement::Return { value, .. } => value.as_ref().is_some_and(expression_has_invalid_super),
-        Statement::Print { values, .. } => values.iter().any(expression_has_invalid_super),
-        Statement::Input { prompt, target, .. } => {
-            prompt.as_deref().is_some_and(expression_has_invalid_super)
-                || expression_has_invalid_super(target)
-        }
+        Statement::Return { value, .. } => value.as_ref().and_then(expression_invalid_super),
+        Statement::Print { values, .. } => values.iter().find_map(expression_invalid_super),
+        Statement::Input { prompt, target, .. } => prompt
+            .as_deref()
+            .and_then(expression_invalid_super)
+            .or_else(|| expression_invalid_super(target)),
         Statement::ClearScreen { console, .. }
         | Statement::Beep { console, .. }
         | Statement::Release { value: console, .. }
@@ -115,41 +118,32 @@ pub(crate) fn statement_has_invalid_super(statement: &Statement) -> bool {
         | Statement::Call {
             expression: console,
             ..
-        } => expression_has_invalid_super(console),
-        Statement::Binding { initializer, .. } => initializer
-            .as_ref()
-            .is_some_and(expression_has_invalid_super),
-        Statement::Destructuring { source, .. } => expression_has_invalid_super(source),
+        } => expression_invalid_super(console),
+        Statement::Binding { initializer, .. } => {
+            initializer.as_ref().and_then(expression_invalid_super)
+        }
+        Statement::Destructuring { source, .. } => expression_invalid_super(source),
         Statement::If {
             branches,
             otherwise,
             ..
-        } => {
-            branches.iter().any(|branch| {
-                expression_has_invalid_super(&branch.condition)
-                    || branch
-                        .body
-                        .statements
-                        .iter()
-                        .any(statement_has_invalid_super)
-            }) || otherwise
-                .as_ref()
-                .is_some_and(|body| body.statements.iter().any(statement_has_invalid_super))
-        }
+        } => branches
+            .iter()
+            .find_map(|branch| {
+                expression_invalid_super(&branch.condition).or_else(|| any(&branch.body.statements))
+            })
+            .or_else(|| otherwise.as_ref().and_then(|body| any(&body.statements))),
         Statement::While {
             condition, body, ..
         }
         | Statement::Repeat {
             condition, body, ..
-        } => {
-            expression_has_invalid_super(condition)
-                || body.statements.iter().any(statement_has_invalid_super)
-        }
+        } => expression_invalid_super(condition).or_else(|| any(&body.statements)),
         Statement::For { body, .. }
         | Statement::MemberFunction {
             body: Some(body), ..
-        } => body.statements.iter().any(statement_has_invalid_super),
-        _ => false,
+        } => any(&body.statements),
+        _ => None,
     }
 }
 
@@ -227,29 +221,32 @@ fn expression_uses_super_unguarded(expression: &Expression) -> bool {
     }
 }
 
-pub(crate) fn expression_has_invalid_super(expression: &Expression) -> bool {
-    crate::stack::guarded(|| expression_has_invalid_super_unguarded(expression))
+pub(crate) fn expression_invalid_super(expression: &Expression) -> Option<Span> {
+    crate::stack::guarded(|| expression_invalid_super_unguarded(expression))
 }
 
-fn expression_has_invalid_super_unguarded(expression: &Expression) -> bool {
+fn expression_invalid_super_unguarded(expression: &Expression) -> Option<Span> {
+    let any = |values: &[Expression]| values.iter().find_map(expression_invalid_super);
     match &expression.kind {
-        ExpressionKind::Super => true,
+        ExpressionKind::Super => Some(expression.span),
         ExpressionKind::Call { callee, arguments }
             if matches!(callee.kind, ExpressionKind::Super)
                 || matches!(callee.kind, ExpressionKind::Member { ref object, .. } if matches!(object.kind, ExpressionKind::Super)) =>
         {
-            arguments.iter().any(expression_has_invalid_super)
+            any(arguments)
         }
         ExpressionKind::Call { callee, arguments } => {
-            expression_has_invalid_super(callee)
-                || arguments.iter().any(expression_has_invalid_super)
+            expression_invalid_super(callee).or_else(|| any(arguments))
         }
         ExpressionKind::AsyncCoreSubmit { target, arguments } => {
-            expression_has_invalid_super(target)
-                || arguments.iter().any(expression_has_invalid_super)
+            expression_invalid_super(target).or_else(|| any(arguments))
         }
         ExpressionKind::Member { object, .. } => {
-            matches!(object.kind, ExpressionKind::Super) || expression_has_invalid_super(object)
+            if matches!(object.kind, ExpressionKind::Super) {
+                Some(object.span)
+            } else {
+                expression_invalid_super(object)
+            }
         }
         ExpressionKind::Unary { operand, .. }
         | ExpressionKind::Cast { value: operand, .. }
@@ -257,17 +254,17 @@ fn expression_has_invalid_super_unguarded(expression: &Expression) -> bool {
             target: operand, ..
         }
         | ExpressionKind::Length { operand }
-        | ExpressionKind::SizeOf { operand } => expression_has_invalid_super(operand),
+        | ExpressionKind::SizeOf { operand } => expression_invalid_super(operand),
         ExpressionKind::Binary { left, right, .. } => {
-            expression_has_invalid_super(left) || expression_has_invalid_super(right)
+            expression_invalid_super(left).or_else(|| expression_invalid_super(right))
         }
         ExpressionKind::Index { object, index } => {
-            expression_has_invalid_super(object) || expression_has_invalid_super(index)
+            expression_invalid_super(object).or_else(|| expression_invalid_super(index))
         }
         ExpressionKind::Vector { values }
         | ExpressionKind::New {
             arguments: values, ..
-        } => values.iter().any(expression_has_invalid_super),
-        _ => false,
+        } => any(values),
+        _ => None,
     }
 }

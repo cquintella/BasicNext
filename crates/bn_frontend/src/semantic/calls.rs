@@ -109,13 +109,6 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        if !matches!(target.kind, ExpressionKind::Name { .. }) {
-            return Err(error(
-                DiagId::ASYNC_TARGET,
-                "ASYNC submission requires a named function target",
-                span,
-            ));
-        }
         let target_type = self.expression(target, locals)?;
         let Type::Function { parameters, .. } = target_type else {
             return Err(type_mismatch(

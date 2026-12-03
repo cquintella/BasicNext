@@ -350,10 +350,7 @@ impl<'a> ExpressionParser<'a> {
                 return Err(self.error(bn_catalog::text("frontend", "msg.async_requires_call")));
             };
             if !matches!(callee.kind, ExpressionKind::Name { .. }) {
-                return Err(self.error(bn_catalog::text(
-                    "frontend",
-                    "msg.async_requires_named_target",
-                )));
+                return Err(async_target_error(callee.span));
             }
             return Ok(Expression {
                 id: ExprId::fresh(),
@@ -714,4 +711,24 @@ fn syntax_error(message: impl Into<String>, span: Span) -> Diagnostic {
         span,
         structured: None,
     })
+}
+
+/// `ASYNC_TARGET`: an `ASYNC` submission whose target is not a named function.
+fn async_target_error(span: Span) -> Diagnostic {
+    use crate::diagnostic::{DiagId, DiagnosticValue, Label, LabelStyle};
+    Diagnostic::structured(
+        DiagId::ASYNC_TARGET,
+        vec![(
+            "message".into(),
+            DiagnosticValue::Text(
+                bn_catalog::text("frontend", "msg.async_requires_named_target").into(),
+            ),
+        )],
+        vec![Label {
+            span,
+            style: LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .expect("ASYNC_TARGET takes one message argument")
 }

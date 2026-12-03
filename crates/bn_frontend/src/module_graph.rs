@@ -424,6 +424,18 @@ impl Loader<'_> {
                 }
             };
         }
+        if self.states.len() >= bn_limits::source::MAX_MODULES {
+            let (source, span) = importer.expect("the root module is the first one loaded");
+            return Err(module_error(
+                source,
+                "MODULE_LIMIT",
+                format!(
+                    "module graph exceeds {} modules",
+                    bn_limits::source::MAX_MODULES
+                ),
+                span,
+            ));
+        }
         let source = read_source(&path, importer, self.session, &self.overlays)?;
         let program = self.program_of(&source, importer.is_none())?;
         self.states.insert(path.clone(), State::Visiting);

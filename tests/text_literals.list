@@ -728,7 +728,6 @@ crates/bn_frontend/src/semantic/assignment_targets.rs	prose	non-assignable membe
 crates/bn_frontend/src/semantic/assignment_targets.rs	prose	non-mutable value
 crates/bn_frontend/src/semantic/assignment_targets.rs	prose	parameter '{name}' (parameters are constant)
 crates/bn_frontend/src/semantic/calls.rs	prose	1 timeout argument
-crates/bn_frontend/src/semantic/calls.rs	prose	ASYNC submission requires a named function target
 crates/bn_frontend/src/semantic/calls.rs	prose	AWAIT timeout must be between 1 and 60000 milliseconds
 crates/bn_frontend/src/semantic/calls.rs	prose	Async provider
 crates/bn_frontend/src/semantic/calls.rs	prose	Async target

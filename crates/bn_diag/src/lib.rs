@@ -238,7 +238,7 @@ impl DiagId {
     }
 
     #[must_use]
-    pub(crate) fn fluent_id(self) -> &'static str {
+    pub fn fluent_id(self) -> &'static str {
         self.desc().fluent_id
     }
 

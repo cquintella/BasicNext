@@ -17,11 +17,11 @@ impl Analyzer {
     ) -> Result<(), Diagnostic> {
         let mut terminated = false;
         for statement in statements {
-            if statement_has_invalid_super(statement) {
+            if let Some(super_span) = statement_invalid_super(statement) {
                 return Err(error(
                     DiagId::INVALID_SUPER,
                     "SUPER is only valid as SUPER(...) or SUPER.Name(...)",
-                    statement_span(statement),
+                    super_span,
                 ));
             }
             if terminated {
