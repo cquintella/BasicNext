@@ -17,8 +17,12 @@ use crate::ir::{
 use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
-    CallSite, assign_float_result, assign_integer_result, extract_address_ptr, extract_bytes_parts,
-    extract_cidr_parts, extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
+    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
+    extract_address_ptr, extract_bytes_parts, extract_cidr_parts, extract_endpoint_parts,
+    extract_handle, extract_int32, extract_int64,
+};
+pub(crate) use crate::native_args::{
+    emit_adopt_report, emit_program_context, symbol_takes_context,
 };
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
 
@@ -162,58 +166,6 @@ fn return_type(binding: &NativeBinding) -> T {
 /// The external declaration of `binding`'s symbol, from the C arguments this
 /// call passes (a `struct` parameter is as many as its fields) and the
 /// out-parameter of a `T OR Error` result.
-/// Initializes a caller-allocated `(bn_ctx, bn_report)` pair for one call.
-const PROGRAM_CONTEXT_INIT: &str = "bn_abi_program_context_init";
-/// Copies that call's report into the thread-local the compiled `Error` reads.
-const ADOPT_REPORT: &str = "bn_abi_adopt_report";
-
-/// Whether `symbol` is a native or handle hook of a version-0 library ABI.
-#[must_use]
-pub(crate) fn symbol_takes_context(module: &Module, symbol: &str) -> bool {
-    module
-        .library_bindings
-        .values()
-        .any(|table| table.passes_context(symbol))
-}
-
-/// Stack-allocates a call-scoped `(bn_ctx, bn_report)` pair, initializes it via
-/// `bn_abi_program_context_init`, and returns the context pointer.
-pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) -> (T, O) {
-    let report_reg = format!("{reg}_report");
-    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
-    let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
-    text.entry_alloca(&report_reg, report_ty);
-    text.entry_alloca(reg, ctx_ty);
-    text.declare_external(ExternalSignature {
-        name: PROGRAM_CONTEXT_INIT.to_string(),
-        ret: T::Void,
-        params: vec![T::Ptr, T::Ptr],
-        variadic: false,
-    });
-    text.emit(I::call(
-        T::Void,
-        PROGRAM_CONTEXT_INIT,
-        vec![(T::Ptr, O::reg(reg)), (T::Ptr, O::reg(&report_reg))],
-    ));
-    (T::Ptr, O::reg(reg))
-}
-
-/// After a context-taking call that can fail, copies `abictx{dest}`'s report
-/// before the compiled `Error` reads the thread-local.
-pub(crate) fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
-    text.declare_external(ExternalSignature {
-        name: ADOPT_REPORT.to_string(),
-        ret: T::Void,
-        params: vec![T::Ptr],
-        variadic: false,
-    });
-    text.emit(I::call(
-        T::Void,
-        ADOPT_REPORT,
-        vec![(T::Ptr, O::reg(format!("abictx{dest}")))],
-    ));
-}
-
 fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> ExternalSignature {
     let mut params: Vec<T> = call_args.iter().map(|(ty, _)| ty.clone()).collect();
     if matches!(
@@ -339,7 +291,27 @@ pub(crate) fn lower_native_call(
     arguments: &[ValueId],
     analysis: &LoweringAnalysis<'_>,
 ) {
-    let dest = destination.0;
+    lower_native_call_into(
+        text,
+        site,
+        destination,
+        destination.0,
+        binding,
+        arguments,
+        analysis,
+    );
+}
+
+pub(crate) fn lower_native_call_into(
+    text: &mut crate::ir::LlvmModule,
+    site: &mut CallSite<'_>,
+    destination: ValueId,
+    dest: u32,
+    binding: &NativeBinding,
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+) {
+    let dest_id = ValueId(dest);
     let mut call_args = Vec::new();
     let mut arg_idx = 0;
     let takes_context = symbol_takes_context(analysis.module, &binding.symbol);
@@ -449,7 +421,7 @@ pub(crate) fn lower_native_call(
             crate::native_stop::lower_stop_call(
                 text,
                 site,
-                destination,
+                (destination, dest),
                 binding,
                 call_args,
                 context,
@@ -465,7 +437,7 @@ pub(crate) fn lower_native_call(
             if takes_context {
                 emit_adopt_report(text, dest);
             }
-            emit_void_result(text, destination, &O::reg(rc_reg));
+            emit_void_result(text, dest_id, &O::reg(rc_reg));
         }
         ResultConvention::ErrorOrNa => {
             let rc_reg = format!("nbrc{dest}");
@@ -603,10 +575,7 @@ pub(crate) fn lower_native_call(
             AbiType::Handle => {
                 let h_reg = format!("nbh{dest}");
                 text.assign(&h_reg, I::call(T::I64, &binding.symbol, call_args));
-                text.assign(
-                    format!("v{dest}"),
-                    I::cast(CastOp::IntToPtr, T::I64, O::reg(h_reg), T::Ptr),
-                );
+                assign_handle_result(text, dest, O::reg(h_reg), destination, analysis);
             }
             AbiType::Endpoint | AbiType::Cidr => {
                 text.assign(
@@ -642,12 +611,12 @@ pub(crate) fn lower_native_call(
 
             match ty {
                 AbiType::Handle => {
-                    emit_handle_result(text, destination, &O::reg(&rc_reg), &O::reg(&val_reg));
+                    emit_handle_result(text, dest_id, &O::reg(&rc_reg), &O::reg(&val_reg));
                 }
                 AbiType::String | AbiType::Address => {
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::reg(&val_reg),
@@ -662,7 +631,7 @@ pub(crate) fn lower_native_call(
                     );
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::null(),
@@ -672,7 +641,7 @@ pub(crate) fn lower_native_call(
                 AbiType::Int64 => {
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::null(),
@@ -687,7 +656,7 @@ pub(crate) fn lower_native_call(
                     );
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::null(),
@@ -702,7 +671,7 @@ pub(crate) fn lower_native_call(
                     );
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::null(),
@@ -712,7 +681,7 @@ pub(crate) fn lower_native_call(
                 _ => {
                     emit_status_result(
                         text,
-                        destination,
+                        dest_id,
                         &O::reg(&rc_reg),
                         None,
                         &O::null(),

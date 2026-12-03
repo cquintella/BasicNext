@@ -335,14 +335,32 @@ pub(crate) fn lower_call_instruction(
             // A call from program code into a library member written in BN
             // names the program's call as the place a stop inside it is
             // reported (error.md; BDFL decision, 2026-11-26).
+            // A call through an interface or a class enters the library when
+            // any class the receiver may have runs a library body for it.
             let target = name.strip_prefix("@super:").unwrap_or(name);
+            let mut targets = vec![target];
+            if let Some((owner, method)) = target.rsplit_once('.') {
+                targets.extend(
+                    bn_ir::dispatch::dispatch_targets(module, owner, method)
+                        .into_iter()
+                        .map(|(_, function)| function),
+                );
+            }
             let enters_library = !state.library_body
-                && module
-                    .functions
-                    .iter()
-                    .any(|function| function.name == target && module.is_library_body(function));
+                && module.functions.iter().any(|function| {
+                    targets.contains(&function.name.as_str()) && module.is_library_body(function)
+                });
             let previous = enters_library.then(|| crate::traps::enter_library_call(text, state));
-            lower_user_call(text, module, *destination, name, arguments, analysis, state);
+            lower_user_call(
+                text,
+                module,
+                block_id,
+                *destination,
+                name,
+                arguments,
+                analysis,
+                state,
+            );
             if let Some(previous) = previous {
                 crate::traps::leave_library_call(text, &previous);
             }

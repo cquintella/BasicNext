@@ -470,6 +470,9 @@ fn lower_graph_unvalidated(
                 class_model.add_interface(&sub, iface);
             }
         }
+        // Every module's interfaces, a library's included: a call through
+        // one dispatches on the receiver's runtime class.
+        interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
         if let Some(binding) = loaded.binding.as_ref() {
             // Its STRUCTs are values programs build (`Log.Event`); its classes
             // are native resources with no fields.
@@ -509,7 +512,6 @@ fn lower_graph_unvalidated(
             })?);
             continue;
         }
-        interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
         let declared = qualify::declared_type_names(&loaded.program);
         collect_layouts(
             &loaded.program,

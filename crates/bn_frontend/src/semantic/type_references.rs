@@ -174,10 +174,17 @@ pub(crate) fn type_from_reference(reference: &TypeReference) -> Type {
 
 pub(crate) fn type_from_atom(atom: &crate::ast::TypeAtom) -> Type {
     if atom.name == "WEAK" {
-        return atom
-            .parts
-            .first()
-            .map_or(Type::Unknown, |name| Type::Named(name.clone()));
+        let Some((first, rest)) = atom.parts.split_first() else {
+            return Type::Unknown;
+        };
+        let mut name = first.clone();
+        let mut parts = rest.iter();
+        while matches!(parts.next(), Some(part) if part == "Dot") {
+            let Some(part) = parts.next() else { break };
+            name.push('.');
+            name.push_str(part);
+        }
+        return Type::Named(name);
     }
     if atom.name == "FUNCTION" {
         return function_type_from_parts(&atom.parts);

@@ -72,7 +72,11 @@ pub use {
 };
 
 use allocation::{add_sizes, display_element, pointer_element_default, pointer_element_size};
-use compare::{equals, host_file_member, is_host_file_type, is_value, value_matches_type};
+#[cfg(test)]
+use compare::is_value;
+use compare::{
+    equals, host_file_member, is_host_file_type, is_value_in_module, value_matches_type,
+};
 use frame_storage::{FramePool, IdMap, IdSet, ValueSlots};
 use helpers::{
     constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,

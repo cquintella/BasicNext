@@ -354,7 +354,7 @@ impl Executor<'_, '_> {
                     right_value,
                     ty,
                     *span,
-                    &self.module.class_model,
+                    self.module,
                     pointer_len,
                 )?;
                 set(values, *destination, result);

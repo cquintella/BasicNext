@@ -320,7 +320,17 @@ fn union_success_operand(
             )
         }
         _ if llvm_type(ty) == Some(LlvmType::Ptr) => {
-            if crate::type_names::is_integer_handle_type(module, ty) {
+            if crate::type_names::boxed_library_handle_class(module, ty).is_some() {
+                crate::arc_ops::library_ownership::emit_unbox_library_handle(
+                    text,
+                    own,
+                    format!("retunionbits{v}"),
+                );
+                (
+                    LlvmOperand::null(),
+                    LlvmOperand::reg(format!("retunionbits{v}")),
+                )
+            } else if crate::type_names::is_integer_handle_type(module, ty) {
                 text.assign(
                     format!("retunionbits{v}"),
                     LlvmInst::cast(CastOp::PtrToInt, LlvmType::Ptr, own, LlvmType::I64),

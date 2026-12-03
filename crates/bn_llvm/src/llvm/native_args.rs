@@ -5,11 +5,65 @@
 
 //! Argument and result marshaling for a native call.
 
-use super::{BlockId, EmissionState, IntegerType, LoweringAnalysis, Type, ValueId};
+use super::{BlockId, EmissionState, IntegerType, LoweringAnalysis, Module, Type, ValueId};
 use crate::casts::emit_i128_fit_trunc;
 use crate::helpers::extend_to_i64;
-use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::ir::{
+    CastOp, ExternalSignature, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
+};
 use crate::layout::{handle_result_ty, llvm_type};
+
+/// Initializes a caller-allocated `(bn_ctx, bn_report)` pair for one call.
+const PROGRAM_CONTEXT_INIT: &str = "bn_abi_program_context_init";
+/// Copies that call's report into the thread-local the compiled `Error` reads.
+const ADOPT_REPORT: &str = "bn_abi_adopt_report";
+
+/// Whether `symbol` is a native or handle hook of a version-0 library ABI.
+#[must_use]
+pub(crate) fn symbol_takes_context(module: &Module, symbol: &str) -> bool {
+    module
+        .library_bindings
+        .values()
+        .any(|table| table.passes_context(symbol))
+}
+
+/// Stack-allocates a call-scoped `(bn_ctx, bn_report)` pair, initializes it via
+/// `bn_abi_program_context_init`, and returns the context pointer.
+pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) -> (T, O) {
+    let report_reg = format!("{reg}_report");
+    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
+    let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
+    text.entry_alloca(&report_reg, report_ty);
+    text.entry_alloca(reg, ctx_ty);
+    text.declare_external(ExternalSignature {
+        name: PROGRAM_CONTEXT_INIT.to_string(),
+        ret: T::Void,
+        params: vec![T::Ptr, T::Ptr],
+        variadic: false,
+    });
+    text.emit(I::call(
+        T::Void,
+        PROGRAM_CONTEXT_INIT,
+        vec![(T::Ptr, O::reg(reg)), (T::Ptr, O::reg(&report_reg))],
+    ));
+    (T::Ptr, O::reg(reg))
+}
+
+/// After a context-taking call that can fail, copies `abictx{dest}`'s report
+/// before the compiled `Error` reads the thread-local.
+pub(crate) fn emit_adopt_report(text: &mut crate::ir::LlvmModule, dest: u32) {
+    text.declare_external(ExternalSignature {
+        name: ADOPT_REPORT.to_string(),
+        ret: T::Void,
+        params: vec![T::Ptr],
+        variadic: false,
+    });
+    text.emit(I::call(
+        T::Void,
+        ADOPT_REPORT,
+        vec![(T::Ptr, O::reg(format!("abictx{dest}")))],
+    ));
+}
 
 /// Where a native call may stop the program: its block and the emission state.
 pub(crate) struct CallSite<'s> {
@@ -90,6 +144,32 @@ fn assign_at_width(
     }
 }
 
+pub(crate) fn assign_handle_result(
+    text: &mut crate::ir::LlvmModule,
+    dest: u32,
+    handle: O,
+    destination: ValueId,
+    analysis: &LoweringAnalysis<'_>,
+) {
+    if let Some(class_name) = analysis
+        .values
+        .get(&destination)
+        .and_then(|ty| crate::type_names::boxed_library_handle_class(analysis.module, ty))
+    {
+        crate::arc_ops::library_ownership::emit_box_library_handle(
+            text,
+            &class_name,
+            handle,
+            format!("v{dest}"),
+        );
+    } else {
+        text.assign(
+            format!("v{dest}"),
+            I::cast(CastOp::IntToPtr, T::I64, handle, T::Ptr),
+        );
+    }
+}
+
 pub(crate) fn extract_handle(
     text: &mut crate::ir::LlvmModule,
     dest: u32,
@@ -99,16 +179,24 @@ pub(crate) fn extract_handle(
 ) -> O {
     let reg_name = format!("nbh{dest}_{tag}");
     let own = O::reg(format!("v{}", val_id.0));
-    let inst = if matches!(analysis.values.get(&val_id), Some(Type::Alternative(_)))
-        || analysis.values.get(&val_id).and_then(llvm_type) == Some(handle_result_ty())
+    let ty = analysis.values.get(&val_id);
+    if matches!(ty, Some(Type::Alternative(_)))
+        || ty.and_then(llvm_type) == Some(handle_result_ty())
     {
-        I::extract(handle_result_ty(), own, 2)
-    } else if analysis.values.get(&val_id).and_then(llvm_type) == Some(T::I64) {
+        text.assign(&reg_name, I::extract(handle_result_ty(), own, 2));
+        return O::reg(reg_name);
+    }
+    if ty.and_then(llvm_type) == Some(T::I64) {
         return own;
-    } else {
-        I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64)
-    };
-    text.assign(&reg_name, inst);
+    }
+    if ty.is_some_and(|ty| {
+        crate::type_names::boxed_library_handle_class(analysis.module, ty).is_some()
+            || crate::type_names::is_interface_type(analysis.module, ty)
+    }) {
+        crate::arc_ops::library_ownership::emit_unbox_library_handle(text, own, &reg_name);
+        return O::reg(reg_name);
+    }
+    text.assign(&reg_name, I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64));
     O::reg(reg_name)
 }
 

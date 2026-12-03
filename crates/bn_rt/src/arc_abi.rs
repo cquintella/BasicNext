@@ -241,6 +241,53 @@ pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *m
     bn_abi::payload_ptr(address)
 }
 
+/// Compiled object-header box for a `HOST.NativeHandle` (`+0` class constant
+/// `@.bn_cls_*`, `+8` core `ObjectId`), matching the 16-byte header of every
+/// Basic Next `CLASS` instance.
+#[repr(C)]
+struct LibraryHeaderBox {
+    class: *const c_char,
+    id: u64,
+}
+
+/// Returns the unique 16-byte `[class_ptr, core_id]` header box for a live
+/// library handle `id` in this thread's ARC core, allocating and recording it
+/// on first use. Returns null when `id` is 0, not a live library handle, or
+/// `class` is null.
+#[allow(unsafe_code)] // C ABI export; allocates and initializes a 16-byte C header block.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c_void {
+    if id == 0 || class.is_null() {
+        return std::ptr::null_mut();
+    }
+    let object_id = ObjectId::from_bits(id);
+    let existing = with_core(|core| core.library_box(object_id));
+    let Some(box_address) = existing else {
+        return std::ptr::null_mut();
+    };
+    if box_address != 0 {
+        return bn_abi::payload_ptr(box_address);
+    }
+    let bytes = std::mem::size_of::<LibraryHeaderBox>();
+    // SAFETY: allocates one zeroed `LibraryHeaderBox` on the C heap, freed by
+    // `free_object` when the owning ARC slot ends.
+    let raw = unsafe { libc::calloc(1, bytes) };
+    if raw.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `raw` is non-null, properly aligned by `calloc`, and sized for `LibraryHeaderBox`.
+    unsafe {
+        raw.cast::<LibraryHeaderBox>()
+            .write(LibraryHeaderBox { class, id });
+    }
+    let address = u64::try_from(raw.expose_provenance()).expect("addresses fit 64 bits");
+    if with_core(|core| core.set_library_box(object_id, address)).is_err() {
+        free_object(address);
+        return std::ptr::null_mut();
+    }
+    raw
+}
+
 /// What a weak binding holding `id` reads: the object while it is alive,
 /// else null (it is gone, or its slot holds a newer object).
 #[allow(unsafe_code)] // C ABI export.
@@ -275,15 +322,18 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
     let outcome = with_core(|core| {
         let last = core.release(id, at)?;
         let library = if last {
-            core.library_destructor(id)
+            core.library_destructor_and_box(id)
         } else {
             None
         };
         Ok((last, library))
     });
     match outcome {
-        Ok((true, Some((destructor, payload)))) => {
+        Ok((true, Some((destructor, payload, box_address)))) => {
             bn_abi::run_library_destructor(destructor, payload);
+            if box_address != 0 {
+                free_object(box_address);
+            }
             if let Err(error) = with_core(|core| core.finish_destroy(id)) {
                 invariant(error);
                 return -1;
@@ -334,12 +384,15 @@ pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
     for address in finished.live_addresses() {
         free_object(address);
     }
-    for (destructor, address) in finished.drain_live_library_objects() {
+    for (destructor, address, box_address) in finished.drain_live_library_objects_with_boxes() {
         if let Some(destroy) = destructor
             && let Ok(address) = usize::try_from(address)
         {
             let payload = std::ptr::with_exposed_provenance_mut::<c_void>(address);
             destroy(payload);
+        }
+        if box_address != 0 {
+            free_object(box_address);
         }
     }
     result

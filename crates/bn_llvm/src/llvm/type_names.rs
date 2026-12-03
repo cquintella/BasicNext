@@ -257,6 +257,61 @@ fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool 
         .is_some_and(|table| table.handle(name).is_some())
 }
 
+/// Qualified class name (`#<module>.<Name>`) when `ty` is a `HOST.NativeHandle`
+/// library handle (or `Handle OR NULL` sentinel) represented as a 16-byte
+/// `[cls_ptr, core_id]` box on the native target. Returns `None` for status
+/// unions (`Handle OR Error`, which keep `i64` in field 2), `Task`, and built-in
+/// `HOST.*` handles.
+pub(crate) fn boxed_library_handle_class(module: &Module, ty: &Type) -> Option<String> {
+    match ty {
+        Type::ImportedNamed {
+            module: mod_id,
+            name,
+        }
+        | Type::ImportedTypeName {
+            module: mod_id,
+            name,
+        } => is_provider_handle(module, (*mod_id).into(), name)
+            .then(|| format!("#{}.{name}", mod_id.0)),
+        Type::Named(name) | Type::TypeName(name) => {
+            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
+                && let Ok(id) = id_str.parse::<u32>()
+                && is_provider_handle(module, bn_ir::ModuleId(id), base)
+            {
+                return Some(name.clone());
+            }
+            let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+            tables.sort_by_key(|(id, _)| id.0);
+            tables
+                .into_iter()
+                .find_map(|(id, table)| table.handle(name).map(|_| format!("#{}.{name}", id.0)))
+        }
+        Type::Alternative(members) if members.len() == 2 && members.contains(&Type::Null) => {
+            members
+                .iter()
+                .filter(|member| !matches!(member, Type::Null))
+                .find_map(|member| boxed_library_handle_class(module, member))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `ty` is an `INTERFACE` (or `INTERFACE OR NULL`) declared in `module`.
+pub(crate) fn is_interface_type(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => module.interfaces.contains(name),
+        Type::ImportedNamed { module: id, name } => {
+            module.interfaces.contains(&format!("#{}.{name}", id.0))
+        }
+        Type::Alternative(members) if members.len() == 2 && members.contains(&Type::Null) => {
+            members
+                .iter()
+                .any(|member| is_interface_type(module, member))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::Named(name) | Type::TypeName(name) => {

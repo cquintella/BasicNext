@@ -98,11 +98,34 @@ pub(crate) fn call_instruction_supported(
                     .is_some_and(|ty| llvm_type(ty).is_some() || is_void_type(ty))
             })
         }
-        Some(name) if interface_call_targets(module, name).is_some() => {
+        Some(name) if let Some(targets) = interface_call_targets(module, name) => {
             arguments.iter().all(|argument| {
                 values
                     .get(argument)
                     .is_some_and(|ty| llvm_type(ty).is_some() || is_void_type(ty))
+            }) && targets.iter().all(|(_, target)| match target {
+                bn_ir::dispatch::DispatchTarget::Body(_) => true,
+                bn_ir::dispatch::DispatchTarget::Native {
+                    module: mod_id,
+                    member,
+                } => module
+                    .library_bindings
+                    .get(mod_id)
+                    .and_then(|table| table.member(member))
+                    .is_some_and(|binding| match binding {
+                        bn_ir::binding::MemberBinding::Native(native) => {
+                            crate::native_call::lowering_supported(native)
+                                && crate::native_call::call_arity_matches(
+                                    member,
+                                    native,
+                                    arguments.len(),
+                                )
+                                && crate::native_call::struct_arguments_supported(
+                                    module, native, arguments, values,
+                                )
+                        }
+                        bn_ir::binding::MemberBinding::Body => true,
+                    }),
             })
         }
         Some(name) => {
@@ -122,17 +145,17 @@ pub(crate) fn call_instruction_supported(
 }
 
 /// A call to `Interface.Method`: the implementations a receiver of that
-/// interface can reach, one per class (`bn_ir::dispatch::dispatch_targets`).
+/// interface can reach, one per class (`bn_ir::dispatch::resolve_dispatch_targets`).
 /// `None` when `name` is not an interface method or nothing implements it.
 pub(crate) fn interface_call_targets<'a>(
     module: &'a Module,
     name: &str,
-) -> Option<Vec<(&'a str, &'a str)>> {
+) -> Option<Vec<(&'a str, bn_ir::dispatch::DispatchTarget<'a>)>> {
     let (interface, method) = name.rsplit_once('.')?;
     if !module.interfaces.contains(interface) {
         return None;
     }
-    let targets = bn_ir::dispatch::dispatch_targets(module, interface, method);
+    let targets = bn_ir::dispatch::resolve_dispatch_targets(module, interface, method);
     (!targets.is_empty()).then_some(targets)
 }
 

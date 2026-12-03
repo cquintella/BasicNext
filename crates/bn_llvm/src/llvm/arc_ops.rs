@@ -306,7 +306,9 @@ fn emit_general_alternative_ownership(
             false_dest: next.clone(),
         });
         state.control_flow.label(text, step.clone());
-        if is_object_type(module, member) {
+        if is_object_type(module, member)
+            || crate::type_names::boxed_library_handle_class(module, member).is_some()
+        {
             let glue = match op {
                 Ownership::Retain => arc_runtime::RETAIN,
                 Ownership::Release => arc_runtime::RELEASE,

@@ -547,18 +547,19 @@ pub(crate) fn vector_member(member: &Type) -> bool {
     matches!(member, Type::Vector { .. }) && llvm_type(member) == Some(vector_ty())
 }
 
-/// A class instance member (a `ptr` to the object). Two of them in one
-/// alternative share the `OBJECT` code, so `general_members` rejects that;
-/// whether the name is a class and not a `STRUCT` needs the module, so
-/// `general_alternative_supported` checks it.
+/// A class or interface instance member (a `ptr` to an object or boxed
+/// `HOST.NativeHandle`). Two of them in one alternative share the `OBJECT`
+/// code, so `general_members` rejects that; whether an imported name is a
+/// class/interface and not a `STRUCT` is checked by target validation.
 pub(crate) fn pointer_member(member: &Type) -> bool {
-    // Only a class of this program, a plain name: a qualified or imported
-    // name (`Exec.Result`, `Json.Json`, `#3.Box`) may be a HOST or module
-    // handle that `bn_rt` returns in its own form.
-    matches!(member, Type::Named(name) if !name.contains(['.', '#']) && !is_known_handle_name(name))
+    (is_local_class_pointer(member) || matches!(member, Type::ImportedNamed { .. }))
         && !is_error_type(member)
         && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
         && llvm_type(member) == Some(LlvmType::Ptr)
+}
+
+fn is_local_class_pointer(member: &Type) -> bool {
+    matches!(member, Type::Named(name) if !name.contains(['.', '#']) && !is_known_handle_name(name))
 }
 
 fn is_known_handle_name(name: &str) -> bool {
@@ -588,7 +589,7 @@ pub(crate) fn opaque_or_error(alternatives: &[Type]) -> bool {
             .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
         && alternatives.iter().any(|ty| {
             !is_error_type(ty)
-                && !general_alternative::pointer_member(ty)
+                && !is_local_class_pointer(ty)
                 && matches!(
                     ty,
                     Type::Named(_) | Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }

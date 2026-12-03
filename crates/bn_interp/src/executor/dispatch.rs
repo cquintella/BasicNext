@@ -43,6 +43,45 @@ impl<'a> Executor<'a, '_> {
         callees.method(self.module, runtime_class, method)
     }
 
+    /// What `method` of the library class `kind` that `provider` serves is:
+    /// a member written in BN (its function index), a native member (its
+    /// descriptor id), or neither.
+    pub(crate) fn library_handle_method(
+        &self,
+        provider: &str,
+        kind: &str,
+        method: &str,
+    ) -> LibraryMethod {
+        let Some(module) = self
+            .module
+            .library_modules
+            .iter()
+            .find_map(|(id, name)| (name == provider).then_some(*id))
+        else {
+            return LibraryMethod::Missing;
+        };
+        let symbol = format!(
+            "{}{}.{kind}.{method}",
+            bn_ir::names::MODULE_PREFIX,
+            module.0
+        );
+        if let Some(index) = self
+            .module
+            .functions
+            .iter()
+            .position(|function| function.name == symbol)
+        {
+            return LibraryMethod::Body(index);
+        }
+        let member = format!("{kind}.{method}");
+        match self.module.library_bindings.get(&module) {
+            Some(table) if table.member(&member).is_some() => {
+                LibraryMethod::Native(table.member_id(&member))
+            }
+            _ => LibraryMethod::Missing,
+        }
+    }
+
     /// Splits a library type into (library name, class): `#3.Box` →
     /// (`"Lib"`, `"Box"`) when the IR says module 3 provides `Lib`.
     pub(crate) fn library_type<'n>(&self, name: &'n str) -> Option<(&'a str, &'n str)> {
@@ -52,4 +91,14 @@ impl<'a> Executor<'a, '_> {
         let library = program.standard_library_of(ModuleId(module.parse().ok()?))?;
         Some((library, member))
     }
+}
+
+/// What a library class's method reached through an interface is.
+pub(crate) enum LibraryMethod {
+    /// A member written in BN: the index of its function.
+    Body(usize),
+    /// A native member: its descriptor id, if the descriptor numbers it.
+    Native(Option<u16>),
+    /// The class has no such member.
+    Missing,
 }

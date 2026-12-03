@@ -139,6 +139,21 @@ pub(crate) fn emit_preamble(
     static_state.emit(text, module);
     let resets_statics = !static_state.is_empty();
     let mut class_names = BTreeSet::new();
+    let mut binding_tables = module.library_bindings.iter().collect::<Vec<_>>();
+    binding_tables.sort_by_key(|(module_id, _)| module_id.0);
+    for (module_id, table) in binding_tables {
+        for handle_name in table.handles.keys() {
+            class_names.insert(format!("#{}.{handle_name}", module_id.0));
+        }
+    }
+    for class in module
+        .class_model
+        .interfaces
+        .keys()
+        .chain(module.class_model.bases.keys())
+    {
+        class_names.insert(class.clone());
+    }
     for (function, _) in functions {
         for block in &function.blocks {
             for instruction in &block.instructions {

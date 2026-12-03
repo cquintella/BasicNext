@@ -617,6 +617,12 @@ pub(crate) fn analyze_function<'a>(
         || (function.blocks.iter().flat_map(|block| &block.instructions)).any(|instruction| {
             matches!(instruction, Instruction::Call { ty, .. } if vectors::carries_nested_vector(ty))
         });
+    uses_arc |= values.values().chain(symbols.values()).any(|ty| {
+        crate::type_names::boxed_library_handle_class(module, ty).is_some()
+            || crate::type_names::is_interface_type(module, ty)
+    }) || crate::type_names::boxed_library_handle_class(module, &function.return_type)
+        .is_some()
+        || crate::type_names::is_interface_type(module, &function.return_type);
     uses_arc |= function
         .blocks
         .iter()

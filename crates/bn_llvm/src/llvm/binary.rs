@@ -212,6 +212,10 @@ pub(crate) fn emit_runtime_binary(
         ("Equal" | "Assign" | "NotEqual", LlvmType::Ptr)
             if is_class_type(module, left_ty)
                 || is_class_type(module, right_ty)
+                || crate::type_names::is_interface_type(module, left_ty)
+                || crate::type_names::is_interface_type(module, right_ty)
+                || crate::type_names::boxed_library_handle_class(module, left_ty).is_some()
+                || crate::type_names::boxed_library_handle_class(module, right_ty).is_some()
                 || *left_ty == Type::Null
                 || *right_ty == Type::Null
                 || matches!(left_ty, Type::Pointer { .. })

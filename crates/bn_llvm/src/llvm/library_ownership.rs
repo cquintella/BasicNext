@@ -9,9 +9,54 @@
 //! `T OR Error`.
 
 use super::{Ownership, fresh};
-use crate::ir::{BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType};
+use crate::ir::{
+    BinaryOp, CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType,
+};
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
+
+/// Boxes a raw library ARC handle `i64` into its unique 16-byte `[cls_ptr, core_id]`
+/// header box via `bn_rt_arc_box_library` (returns null for handle 0).
+pub(crate) fn emit_box_library_handle(
+    text: &mut crate::ir::LlvmModule,
+    class_name: &str,
+    handle: LlvmOperand,
+    dest_reg: impl Into<String>,
+) {
+    text.declare_external(ExternalSignature {
+        name: crate::runtime_abi::ARC_BOX_LIBRARY.name.to_string(),
+        ret: LlvmType::Ptr,
+        params: vec![LlvmType::I64, LlvmType::Ptr],
+        variadic: false,
+    });
+    let class_global =
+        LlvmOperand::global(format!(".bn_cls_{}", crate::sanitize_symbol(class_name)));
+    text.assign(
+        dest_reg,
+        LlvmInst::call(
+            LlvmType::Ptr,
+            crate::runtime_abi::ARC_BOX_LIBRARY.name,
+            vec![(LlvmType::I64, handle), (LlvmType::Ptr, class_global)],
+        ),
+    );
+}
+
+/// Extracts the raw `i64` core handle id from a 16-byte `[cls_ptr, core_id]`
+/// header box pointer via `@bn_arc_weak_id` (returns `0` for null).
+pub(crate) fn emit_unbox_library_handle(
+    text: &mut crate::ir::LlvmModule,
+    ptr_operand: LlvmOperand,
+    dest_reg: impl Into<String>,
+) {
+    text.assign(
+        dest_reg,
+        LlvmInst::call(
+            LlvmType::I64,
+            crate::arc_runtime::WEAK_ID,
+            vec![(LlvmType::Ptr, ptr_operand)],
+        ),
+    );
+}
 
 /// Bytes of the refcount header preceding a heap-boxed `STRUCT` carried in a
 /// `{ i1, ptr, i64 }` (`Struct OR Error`) alternative.
@@ -58,6 +103,9 @@ pub(super) fn emit_if_counted(
     state: &mut crate::EmissionState,
     walk_value: OwnershipWalk,
 ) -> bool {
+    if crate::general_alternative::general_alternative(ty).is_some() {
+        return false;
+    }
     if let Some(HandleCounting::Arc) = handle_counting(module, ty) {
         emit_arc_handle(text, module, ty, op, operand, state, walk_value);
         return true;
@@ -243,6 +291,42 @@ fn emit_arc_handle(
             dest: done_label.clone(),
         });
         state.control_flow.label(text, ok_label);
+        LlvmOperand::reg(format!("{tag}handle"))
+    } else if crate::type_names::boxed_library_handle_class(module, ty).is_some() {
+        // A boxed `HOST.NativeHandle` carries its core id at `+8` (same header
+        // as any BN `CLASS`); null means an empty/released binding.
+        let non_null_label = format!("{tag}box");
+        text.assign(
+            format!("{tag}null"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                LlvmType::Ptr,
+                operand.clone(),
+                LlvmOperand::null(),
+            ),
+        );
+        text.emit(LlvmInst::CondBr {
+            cond: LlvmOperand::reg(format!("{tag}null")),
+            true_dest: done_label.clone(),
+            false_dest: non_null_label.clone(),
+        });
+        state.control_flow.label(text, non_null_label);
+        text.assign(
+            format!("{tag}idptr"),
+            LlvmInst::GetElementPtr {
+                inbounds: false,
+                elem_ty: LlvmType::I8,
+                ptr: operand.clone(),
+                indices: vec![(
+                    LlvmType::I64,
+                    LlvmOperand::int(crate::arc_runtime::ID_OFFSET),
+                )],
+            },
+        );
+        text.assign(
+            format!("{tag}handle"),
+            LlvmInst::load(LlvmType::I64, LlvmOperand::reg(format!("{tag}idptr"))),
+        );
         LlvmOperand::reg(format!("{tag}handle"))
     } else {
         text.assign(

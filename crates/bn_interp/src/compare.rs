@@ -3,6 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::collections::HashMap;
+
+use bn_ir::ModuleId;
 use bn_types::{Type, class_model::ClassModel};
 
 use super::Value;
@@ -83,10 +86,26 @@ pub fn equals(left: &Value, right: &Value) -> bool {
 /// class is that type or reaches it through `classes` (a subclass, or a
 /// class implementing the interface: `0.7.md`, "IS" on declared
 /// alternatives).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "unit-tested entry point without module map")
+)]
 pub(super) fn is_value(
     value: &Value,
     test: &str,
     classes: &ClassModel,
+    pointer_len: Option<u64>,
+) -> bool {
+    is_value_in_module(value, test, classes, &HashMap::new(), pointer_len)
+}
+
+/// `value IS test`, also resolving library module prefixes so a `LibraryHandle`
+/// or library BN class matches interfaces declared in its module.
+pub(super) fn is_value_in_module(
+    value: &Value,
+    test: &str,
+    classes: &ClassModel,
+    library_modules: &HashMap<ModuleId, String>,
     pointer_len: Option<u64>,
 ) -> bool {
     if let Some(ty) = bn_types::scalar_test_type(test) {
@@ -127,33 +146,63 @@ pub(super) fn is_value(
             let close = open + test[open..].find(']').expect("closing bracket");
             let element = format!("{}{}", &test[..open], &test[close + 1..]);
             matches!(value, Value::Vector(items)
-                if test[open + 1..close].parse::<usize>() == Ok(items.len())
-                    && items.iter().all(|item| is_value(item, &element, classes, None)))
+            if test[open + 1..close].parse::<usize>() == Ok(items.len())
+                && items.iter().all(|item| {
+                    is_value_in_module(item, &element, classes, library_modules, None)
+                }))
         }
-        _ => is_opaque_or_object_value(value, test, classes),
+        _ => is_opaque_or_object_value(value, test, classes, library_modules),
     }
 }
 
-fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) -> bool {
+fn is_opaque_or_object_value(
+    value: &Value,
+    test: &str,
+    classes: &ClassModel,
+    library_modules: &HashMap<ModuleId, String>,
+) -> bool {
     match value {
         Value::File(_) => is_host_file_type(test),
         // HOST type tests arrive under their canonical names (lowering).
         Value::TcpStream(_) => test == "HOST.Net.TCPStream",
         Value::TcpListener(_) => test == "HOST.Net.TCPListener",
         Value::UdpSocket(_) => test == "HOST.Net.UDPSocket",
-        // As an object of its class: the qualified or the short class name.
+        // As an object of its class: the qualified or short class name, or any
+        // interface the class implements in `classes`.
         Value::LibraryHandle { provider, kind, .. } => {
-            test == kind.as_ref()
+            if test == kind.as_ref()
                 || test
                     .strip_prefix(provider.as_ref())
                     .and_then(|rest| rest.strip_prefix('.'))
                     == Some(kind.as_ref())
                 || test.rsplit('.').next() == Some(kind.as_ref())
+            {
+                return true;
+            }
+            library_modules
+                .iter()
+                .find_map(|(id, name)| (name == provider.as_ref()).then_some(*id))
+                .is_some_and(|module_id| {
+                    let qualified = format!("#{}.{kind}", module_id.0);
+                    classes.is_upcast(&qualified, test)
+                        || (!test.contains('.')
+                            && classes.is_upcast(&qualified, &format!("#{}.{test}", module_id.0)))
+                })
         }
         Value::Object { class, .. } => {
-            class.as_ref() == test
+            if class.as_ref() == test
                 || class.rsplit('.').next() == Some(test)
                 || classes.is_upcast(class, test)
+            {
+                return true;
+            }
+            if !test.contains('.')
+                && let Some((prefix, _)) = class.split_once('.')
+                && prefix.starts_with(bn_ir::names::MODULE_PREFIX)
+            {
+                return classes.is_upcast(class, &format!("{prefix}.{test}"));
+            }
+            false
         }
         Value::Record { record } => {
             record.type_name().as_ref() == test

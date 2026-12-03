@@ -49,7 +49,7 @@ fn binary(
     right: &Value,
     ty: &Type,
     span: Span,
-    classes: &bn_types::class_model::ClassModel,
+    module: &bn_ir::Module,
     pointer_len: Option<u64>,
 ) -> Result<Value, Diagnostic> {
     if operator == "IS" {
@@ -60,7 +60,13 @@ fn binary(
                 span,
             ));
         };
-        return Ok(Value::Boolean(is_value(left, test, classes, pointer_len)));
+        return Ok(Value::Boolean(is_value_in_module(
+            left,
+            test,
+            &module.class_model,
+            &module.library_modules,
+            pointer_len,
+        )));
     }
     if matches!(operator, "Assign" | "NotEqual") {
         let equal = equals(left, right);

@@ -167,6 +167,15 @@ fn resolve(module: &Module, functions: &HashMap<String, FunctionId>, name: &str)
         && let Ok(module_id) = module_id.parse::<u32>()
         && module.standard_library_of(ModuleId(module_id)).is_some()
     {
+        // A method of an interface the library declares names no provider
+        // member: the receiver's runtime class does (`#2.Divider.Divide`).
+        if let Some((owner, method)) = name.rsplit_once('.')
+            && module.interfaces.contains(owner)
+        {
+            return Callee::Virtual {
+                method: method.to_owned(),
+            };
+        }
         let table = module.library_bindings.get(&ModuleId(module_id));
         let binding = table.and_then(|table| table.member(member)).cloned();
         let member_id = table.and_then(|table| table.member_id(member));

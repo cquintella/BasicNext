@@ -112,15 +112,31 @@ pub(crate) fn coerce_to_type(
                 ),
             );
             let ptag = format!("unhdlptr{}_{}", value.0, text.fresh_tag());
-            text.assign(
-                ptag.clone(),
-                crate::ir::LlvmInst::cast(
-                    crate::ir::CastOp::IntToPtr,
-                    LlvmType::I64,
+            let boxed_class =
+                crate::type_names::boxed_library_handle_class(module, to).or_else(|| match from {
+                    Type::Alternative(members) => members.iter().find_map(|member| {
+                        crate::type_names::boxed_library_handle_class(module, member)
+                    }),
+                    _ => crate::type_names::boxed_library_handle_class(module, from),
+                });
+            if let Some(class_name) = boxed_class {
+                crate::arc_ops::library_ownership::emit_box_library_handle(
+                    text,
+                    &class_name,
                     crate::ir::LlvmOperand::reg(tag),
-                    LlvmType::Ptr,
-                ),
-            );
+                    ptag.clone(),
+                );
+            } else {
+                text.assign(
+                    ptag.clone(),
+                    crate::ir::LlvmInst::cast(
+                        crate::ir::CastOp::IntToPtr,
+                        LlvmType::I64,
+                        crate::ir::LlvmOperand::reg(tag),
+                        LlvmType::Ptr,
+                    ),
+                );
+            }
             return crate::ir::LlvmOperand::reg(&ptag);
         }
         let tag = format!("unptrpayload{}_{}", value.0, text.fresh_tag());

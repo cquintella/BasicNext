@@ -59,6 +59,8 @@ mod host_handle_release;
 mod host_registry;
 #[path = "programs/library_call_site.rs"]
 mod library_call_site;
+#[path = "programs/library_dispatch.rs"]
+mod library_dispatch;
 #[path = "programs/library_path.rs"]
 mod library_path;
 #[path = "programs/loop_scope.rs"]
@@ -67,6 +69,8 @@ mod loop_scope;
 mod math_expressions;
 #[path = "programs/narrowing.rs"]
 mod narrowing;
+#[path = "programs/native_handle_interface.rs"]
+mod native_handle_interface;
 #[path = "programs/nesting_limits.rs"]
 mod nesting_limits;
 #[path = "programs/parity.rs"]

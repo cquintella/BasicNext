@@ -174,10 +174,26 @@ fn call_operand(
             LlvmInst::extract(handle_result_ty(), value, 1),
         );
         let raw = union_payload(text, &tag);
-        text.assign(
-            format!("{tag}payload"),
-            LlvmInst::cast(CastOp::IntToPtr, I64, raw, Ptr),
-        );
+        let boxed_class = crate::type_names::boxed_library_handle_class(analysis.module, param_ty)
+            .or_else(|| match arg_ty {
+                Type::Alternative(members) => members.iter().find_map(|member| {
+                    crate::type_names::boxed_library_handle_class(analysis.module, member)
+                }),
+                _ => crate::type_names::boxed_library_handle_class(analysis.module, arg_ty),
+            });
+        if let Some(class_name) = boxed_class {
+            crate::arc_ops::library_ownership::emit_box_library_handle(
+                text,
+                &class_name,
+                raw,
+                format!("{tag}payload"),
+            );
+        } else {
+            text.assign(
+                format!("{tag}payload"),
+                LlvmInst::cast(CastOp::IntToPtr, I64, raw, Ptr),
+            );
+        }
         text.assign(
             format!("{tag}hasmsg"),
             LlvmInst::icmp(
@@ -201,9 +217,11 @@ fn call_operand(
     coerce_to_type(text, analysis.module, argument, arg_ty, param_ty)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_user_call(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
+    block_id: BlockId,
     destination: ValueId,
     name: &str,
     arguments: &[ValueId],
@@ -215,13 +233,29 @@ pub(crate) fn lower_user_call(
     // `Interface.Method` has no body: every receiver is one of the classes
     // that implement it, so the last implementation is the fallback of the
     // dispatch and its signature (the interface's, checked by semantics)
-    // types the call.
+    // types the call. When any implementor is a bodyless native member, each
+    // branch dispatches either to a BN function or inline to `lower_native_call`.
     let interface_targets = crate::analysis_calls::interface_call_targets(module, resolved);
-    if let Some((_, last)) = interface_targets
-        .as_ref()
-        .and_then(|targets| targets.last())
-    {
-        resolved = last;
+    if let Some(targets) = interface_targets.as_ref() {
+        let has_native = targets
+            .iter()
+            .any(|(_, target)| matches!(target, bn_ir::dispatch::DispatchTarget::Native { .. }));
+        if has_native {
+            emit_mixed_interface_dispatch(
+                text,
+                module,
+                block_id,
+                destination,
+                targets,
+                arguments,
+                analysis,
+                state,
+            );
+            return;
+        }
+        if let Some((_, bn_ir::dispatch::DispatchTarget::Body(last))) = targets.last() {
+            resolved = last;
+        }
     }
     let callee = module
         .functions
@@ -229,47 +263,16 @@ pub(crate) fn lower_user_call(
         .find(|function| function.name == resolved)
         .unwrap_or_else(|| panic!("validated user function {resolved}"));
     let ret = function_return_llvm(&callee.return_type).expect("validated user return type");
-    let mut args = Vec::with_capacity(arguments.len());
-    for (index, (argument, param_symbol)) in arguments.iter().zip(&callee.parameters).enumerate() {
-        let arg_ty = analysis
-            .values
-            .get(argument)
-            .expect("validated call argument type");
-        // The type the signature declares (`emit_user_signature`): a parameter
-        // the callee never reads takes its declared type.
-        let declared = super::analysis::declared_parameter(module, resolved, index);
-        let param_ty = parameter_semantic_type(callee, *param_symbol)
-            .or(declared.as_ref())
-            .unwrap_or(arg_ty);
-        if llvm_type(param_ty) == Some(crate::layout::optional_float_ty())
-            || (llvm_type(arg_ty) == Some(crate::layout::optional_float_ty())
-                && matches!(param_ty, Type::Float(_) | Type::FloatLiteral))
-        {
-            let temp = format!("callopt{}", argument.0);
-            text.assign(
-                temp.clone(),
-                LlvmInst::extract(
-                    LlvmType::struct_of([I1, LlvmType::Double]),
-                    value_reg(*argument),
-                    1,
-                ),
-            );
-            args.push((LlvmType::Double, LlvmOperand::reg(temp)));
-            continue;
-        }
-        let param_llvm = llvm_type(param_ty).unwrap_or(LlvmType::Ptr);
-        let operand = call_operand(
-            text,
-            destination,
-            *argument,
-            arg_ty,
-            param_ty,
-            &param_llvm,
-            analysis,
-            state,
-        );
-        args.push((param_llvm, operand));
-    }
+    let args = prepare_user_args(
+        text,
+        module,
+        destination,
+        resolved,
+        callee,
+        arguments,
+        analysis,
+        state,
+    );
     let method = resolved.rsplit('.').next().unwrap_or(resolved);
     let virtualish = !is_super
         && !matches!(
@@ -421,6 +424,261 @@ fn emit_virtual_method_call(
                 ty: ret.clone(),
                 incoming,
             },
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_user_args(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    destination: ValueId,
+    resolved: &str,
+    callee: &bn_ir::Function,
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+    state: &mut EmissionState,
+) -> Vec<Argument> {
+    let mut args = Vec::with_capacity(arguments.len());
+    for (index, (argument, param_symbol)) in arguments.iter().zip(&callee.parameters).enumerate() {
+        let arg_ty = analysis
+            .values
+            .get(argument)
+            .expect("validated call argument type");
+        // The type the signature declares (`emit_user_signature`): a parameter
+        // the callee never reads takes its declared type.
+        let declared = super::analysis::declared_parameter(module, resolved, index);
+        let param_ty = parameter_semantic_type(callee, *param_symbol)
+            .or(declared.as_ref())
+            .unwrap_or(arg_ty);
+        if llvm_type(param_ty) == Some(crate::layout::optional_float_ty())
+            || (llvm_type(arg_ty) == Some(crate::layout::optional_float_ty())
+                && matches!(param_ty, Type::Float(_) | Type::FloatLiteral))
+        {
+            let temp = format!("callopt{}_{}", argument.0, text.fresh_tag());
+            text.assign(
+                temp.clone(),
+                LlvmInst::extract(
+                    LlvmType::struct_of([I1, LlvmType::Double]),
+                    value_reg(*argument),
+                    1,
+                ),
+            );
+            args.push((LlvmType::Double, LlvmOperand::reg(temp)));
+            continue;
+        }
+        let param_llvm = llvm_type(param_ty).unwrap_or(LlvmType::Ptr);
+        let operand = call_operand(
+            text,
+            destination,
+            *argument,
+            arg_ty,
+            param_ty,
+            &param_llvm,
+            analysis,
+            state,
+        );
+        args.push((param_llvm, operand));
+    }
+    args
+}
+
+/// Allocates a register number above every IR `ValueId` in the function so
+/// multiple native dispatch cases in one virtual call never collide.
+fn next_native_dispatch_reg(analysis: &LoweringAnalysis<'_>, state: &mut EmissionState) -> u32 {
+    let max_id = analysis.values.keys().map(|id| id.0).max().unwrap_or(0);
+    let offset = u32::try_from(state.continuation_count).unwrap_or(u32::MAX);
+    state.continuation_count += 1;
+    max_id.saturating_add(1).saturating_add(offset)
+}
+
+fn native_target_binding<'a>(
+    module: &'a Module,
+    mod_id: bn_ir::ModuleId,
+    member: &str,
+) -> &'a bn_ir::binding::NativeBinding {
+    let Some(bn_ir::binding::MemberBinding::Native(binding)) = module
+        .library_bindings
+        .get(&mod_id)
+        .and_then(|table| table.member(member))
+    else {
+        panic!("validated native dispatch target #{}.{member}", mod_id.0);
+    };
+    binding
+}
+
+/// Emits one branch (either a BN function body or an inline native C ABI call)
+/// inside a mixed interface dispatch, returning its result operand when
+/// `ret != Void`.
+#[allow(clippy::too_many_arguments)]
+fn emit_mixed_dispatch_branch(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    block_id: BlockId,
+    destination: ValueId,
+    target: &bn_ir::dispatch::DispatchTarget<'_>,
+    arguments: &[ValueId],
+    ret: &LlvmType,
+    case_reg: String,
+    analysis: &LoweringAnalysis<'_>,
+    state: &mut EmissionState,
+) -> Option<LlvmOperand> {
+    match target {
+        bn_ir::dispatch::DispatchTarget::Body(symbol) => {
+            let callee = module
+                .functions
+                .iter()
+                .find(|function| function.name == *symbol)
+                .unwrap_or_else(|| panic!("validated user function {symbol}"));
+            let args = prepare_user_args(
+                text,
+                module,
+                destination,
+                symbol,
+                callee,
+                arguments,
+                analysis,
+                state,
+            );
+            let call = LlvmInst::call(ret.clone(), &llvm_function_symbol(symbol), args);
+            if *ret == Void {
+                text.emit(call);
+                None
+            } else {
+                text.assign(case_reg.clone(), call);
+                Some(LlvmOperand::reg(case_reg))
+            }
+        }
+        bn_ir::dispatch::DispatchTarget::Native {
+            module: mod_id,
+            member,
+        } => {
+            let binding = native_target_binding(module, *mod_id, member);
+            let reg_id = next_native_dispatch_reg(analysis, state);
+            let mut site = crate::native_args::CallSite { block_id, state };
+            crate::native_call::lower_native_call_into(
+                text,
+                &mut site,
+                destination,
+                reg_id,
+                binding,
+                arguments,
+                analysis,
+            );
+            (*ret != Void).then(|| LlvmOperand::reg(format!("v{reg_id}")))
+        }
+    }
+}
+
+/// Dispatches an `INTERFACE` call when one or more implementing classes use
+/// bodyless native members (`HOST.NativeHandle`). Each receiver carries its
+/// `@.bn_cls_*` pointer at `+0`, matching ordinary BN `CLASS` instances.
+#[allow(clippy::too_many_arguments)]
+fn emit_mixed_interface_dispatch(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    block_id: BlockId,
+    destination: ValueId,
+    targets: &[(&str, bn_ir::dispatch::DispatchTarget<'_>)],
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+    state: &mut EmissionState,
+) {
+    if let [
+        (
+            _,
+            bn_ir::dispatch::DispatchTarget::Native {
+                module: mod_id,
+                member,
+            },
+        ),
+    ] = targets
+    {
+        let binding = native_target_binding(module, *mod_id, member);
+        let mut site = crate::native_args::CallSite { block_id, state };
+        crate::native_call::lower_native_call(
+            text,
+            &mut site,
+            destination,
+            binding,
+            arguments,
+            analysis,
+        );
+        return;
+    }
+    let ret = analysis
+        .values
+        .get(&destination)
+        .and_then(function_return_llvm)
+        .unwrap_or(Void);
+    let receiver = arguments[0];
+    let reg = LlvmOperand::reg;
+    let n = state.continuation_count;
+    state.continuation_count += 1;
+    text.assign(format!("vcls{n}"), LlvmInst::load(Ptr, value_reg(receiver)));
+    let join = format!("vjoin{n}");
+    let fallback_label = format!("vfallback{n}");
+    let (overrides, fallback) = targets.split_at(targets.len() - 1);
+    let (_, fallback_target) = &fallback[0];
+    let mut incoming = Vec::new();
+    for (index, (class, target)) in overrides.iter().enumerate() {
+        let label = format!("vcase{n}_{index}");
+        let next = if index + 1 == overrides.len() {
+            fallback_label.clone()
+        } else {
+            format!("vnext{n}_{index}")
+        };
+        let class_global = LlvmOperand::global(format!(".bn_cls_{}", sanitize_symbol(class)));
+        text.assign(
+            format!("vhit{n}_{index}"),
+            LlvmInst::icmp(ICmpCond::Eq, Ptr, reg(format!("vcls{n}")), class_global),
+        );
+        text.emit(LlvmInst::CondBr {
+            cond: reg(format!("vhit{n}_{index}")),
+            true_dest: label.clone(),
+            false_dest: next.clone(),
+        });
+        state.control_flow.label(text, label);
+        if let Some(value) = emit_mixed_dispatch_branch(
+            text,
+            module,
+            block_id,
+            destination,
+            target,
+            arguments,
+            &ret,
+            format!("vtmp{n}_{index}"),
+            analysis,
+            state,
+        ) {
+            incoming.push((value, state.control_flow.current_label().to_owned()));
+        }
+        text.emit(LlvmInst::Br { dest: join.clone() });
+        if index + 1 != overrides.len() {
+            state.control_flow.label(text, next);
+        }
+    }
+    state.control_flow.label(text, fallback_label);
+    if let Some(value) = emit_mixed_dispatch_branch(
+        text,
+        module,
+        block_id,
+        destination,
+        fallback_target,
+        arguments,
+        &ret,
+        format!("vfb{n}"),
+        analysis,
+        state,
+    ) {
+        incoming.push((value, state.control_flow.current_label().to_owned()));
+    }
+    text.emit(LlvmInst::Br { dest: join.clone() });
+    state.control_flow.label(text, join);
+    if ret != Void {
+        text.assign(
+            format!("v{}", destination.0),
+            LlvmInst::Phi { ty: ret, incoming },
         );
     }
 }

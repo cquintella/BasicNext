@@ -1,6 +1,7 @@
 //! Calls to named functions, the `ASYNC` and `AWAIT` core calls, and the lifecycle dispatch they apply.
 
 #![allow(clippy::wildcard_imports)]
+use super::dispatch::LibraryMethod;
 use super::library_calls::relocate;
 use super::*;
 
@@ -147,10 +148,30 @@ impl<'a> Executor<'a, '_> {
             Some(bn_ir::callee::Callee::Function { id, method }) => {
                 self.dispatch_index(callees, *id, method.as_deref(), &arguments)
             }
-            Some(bn_ir::callee::Callee::Virtual { method }) => self
-                .receiver_method(callees, method, &arguments)
-                .ok_or_else(not_found)?
-                .index(),
+            Some(bn_ir::callee::Callee::Virtual { method }) => {
+                if let Some(id) = self.receiver_method(callees, method, &arguments) {
+                    id.index()
+                } else if let Some(Value::LibraryHandle { provider, kind, .. }) = arguments.first()
+                {
+                    // A library handle reached through an interface: its
+                    // class's member written in BN runs here, a native one
+                    // goes to the provider, as a direct call would.
+                    let provider = std::sync::Arc::clone(provider);
+                    let kind = std::sync::Arc::clone(kind);
+                    match self.library_handle_method(&provider, &kind, method) {
+                        LibraryMethod::Body(index) => index,
+                        LibraryMethod::Native(member_id) => {
+                            let member = format!("{kind}.{method}");
+                            return self.call_library_slice(
+                                &provider, member_id, &member, &arguments, span,
+                            );
+                        }
+                        LibraryMethod::Missing => return Err(not_found()),
+                    }
+                } else {
+                    return Err(not_found());
+                }
+            }
             _ => {
                 return Err(not_found());
             }

@@ -177,10 +177,19 @@ pub(crate) fn emit_narrowed_load(
     );
     let payload = reg("narrowpayload");
     if llvm_type(loaded) == Some(T::Ptr) {
-        text.assign(
-            format!("v{dest}"),
-            I::cast(CastOp::IntToPtr, T::I64, payload, T::Ptr),
-        );
+        if let Some(class_name) = crate::type_names::boxed_library_handle_class(module, loaded) {
+            crate::arc_ops::library_ownership::emit_box_library_handle(
+                text,
+                &class_name,
+                payload,
+                format!("v{dest}"),
+            );
+        } else {
+            text.assign(
+                format!("v{dest}"),
+                I::cast(CastOp::IntToPtr, T::I64, payload, T::Ptr),
+            );
+        }
         return;
     }
     let conversion = match (loaded, llvm_type(loaded)) {
@@ -556,7 +565,11 @@ fn wrap_success(
     let bits = O::reg(format!("wrapbits{v}"));
     let (pointer, payload) = match from_llvm {
         T::Ptr => {
-            if crate::type_names::is_integer_handle_type(module, from) {
+            if crate::type_names::boxed_library_handle_class(module, from).is_some() {
+                let htag = format!("handlecast{v}_{}", text.fresh_tag());
+                crate::arc_ops::library_ownership::emit_unbox_library_handle(text, own, &htag);
+                (O::null(), O::reg(&htag))
+            } else if crate::type_names::is_integer_handle_type(module, from) {
                 let htag = format!("handlecast{v}_{}", text.fresh_tag());
                 text.assign(htag.clone(), I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64));
                 (O::null(), O::reg(&htag))

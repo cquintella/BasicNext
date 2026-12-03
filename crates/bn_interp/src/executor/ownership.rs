@@ -244,10 +244,15 @@ impl Executor<'_, '_> {
     }
 
     /// The value a weak binding or a weak field reads: `NULL` once its
-    /// object is gone.
+    /// object or native library handle is gone.
     pub(crate) fn weak_read(&self, value: Value) -> Value {
         match value {
             Value::Object { handle, .. } if !self.arc.alive(id_of(handle)) => Value::Null,
+            Value::LibraryHandle { id, .. }
+                if id != 0 && !self.arc.alive(ObjectId::from_bits(id)) =>
+            {
+                Value::Null
+            }
             value => value,
         }
     }

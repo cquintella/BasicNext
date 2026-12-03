@@ -15,10 +15,11 @@ use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, ResultConvention};
 
 use super::{LoweringAnalysis, ValueId};
 use crate::ir::{
-    CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
-    LlvmType as T,
+    ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
-use crate::native_args::{CallSite, assign_float_result, assign_integer_result};
+use crate::native_args::{
+    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
+};
 
 /// Records the failure of a `stop` call (`bn_rt::library_stop_abi`).
 const LIBRARY_STOP: &str = "bn_rt_library_stop";
@@ -57,18 +58,18 @@ fn member_name(module: &bn_ir::Module, binding: &NativeBinding) -> Option<String
 pub(crate) fn lower_stop_call(
     text: &mut crate::ir::LlvmModule,
     site: &mut CallSite<'_>,
-    destination: ValueId,
+    target: (ValueId, u32),
     binding: &NativeBinding,
     mut call_args: Vec<(T, O)>,
     context: Option<O>,
     analysis: &LoweringAnalysis<'_>,
 ) {
+    let (destination, dest) = target;
     let ResultConvention::ValueOrStop(value) = binding.result else {
         return;
     };
     let member = member_name(analysis.module, binding).unwrap_or_default();
     let member = member.as_str();
-    let dest = destination.0;
     let (slot_ty, init) = slot_of(value);
     let slot = format!("nbout{dest}");
     text.entry_alloca(&slot, slot_ty.clone());
@@ -143,10 +144,7 @@ pub(crate) fn lower_stop_call(
         AbiType::Handle => {
             let handle = format!("nbh{dest}");
             text.assign(&handle, load);
-            text.assign(
-                format!("v{dest}"),
-                I::cast(CastOp::IntToPtr, T::I64, O::reg(handle), T::Ptr),
-            );
+            assign_handle_result(text, dest, O::reg(handle), destination, analysis);
         }
         _ => text.assign(format!("v{dest}"), load),
     }

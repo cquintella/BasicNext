@@ -157,7 +157,9 @@ fn type_may_hold_library_handle_inner(
     ty: &Type,
     visited: &mut HashSet<String>,
 ) -> bool {
-    if arc_ops::library_ownership::is_counted_library_handle(module, ty) {
+    if arc_ops::library_ownership::is_counted_library_handle(module, ty)
+        || crate::type_names::is_interface_type(module, ty)
+    {
         return true;
     }
     match ty {
@@ -192,7 +194,9 @@ fn emit_account_value(
     operand: &O,
     state: &mut crate::EmissionState,
 ) {
-    if arc_ops::library_ownership::is_counted_library_handle(module, ty) {
+    if arc_ops::library_ownership::is_counted_library_handle(module, ty)
+        || crate::type_names::is_interface_type(module, ty)
+    {
         let tag = fresh(state, "stacc");
         let handle = if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
             let union = crate::layout::handle_result_ty();
@@ -209,6 +213,15 @@ fn emit_account_value(
                     O::int(0),
                     O::reg(format!("{tag}_raw")),
                 ),
+            );
+            O::reg(format!("{tag}_hdl"))
+        } else if crate::type_names::boxed_library_handle_class(module, ty).is_some()
+            || crate::type_names::is_interface_type(module, ty)
+        {
+            crate::arc_ops::library_ownership::emit_unbox_library_handle(
+                text,
+                operand.clone(),
+                format!("{tag}_hdl"),
             );
             O::reg(format!("{tag}_hdl"))
         } else {

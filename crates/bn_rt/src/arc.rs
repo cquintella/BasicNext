@@ -103,6 +103,10 @@ enum SlotKind {
     Object,
     Library {
         destructor: Option<LibraryDestructor>,
+        /// Optional 16-byte `[cls_ptr, core_id]` heap box allocated by `bnc`
+        /// so a `HOST.NativeHandle` carries the same object header as a BN
+        /// `CLASS` (one box per `ObjectId`, zero when unboxed).
+        box_address: u64,
     },
 }
 
@@ -223,7 +227,15 @@ impl ArcCore {
         destructor: Option<LibraryDestructor>,
         at: Site,
     ) -> ObjectId {
-        self.register_slot(class, payload, SlotKind::Library { destructor }, at)
+        self.register_slot(
+            class,
+            payload,
+            SlotKind::Library {
+                destructor,
+                box_address: 0,
+            },
+            at,
+        )
     }
 
     fn register_slot(
@@ -275,13 +287,56 @@ impl ArcCore {
     /// Returns the destructor and payload of a library object being destroyed.
     #[must_use]
     pub fn library_destructor(&self, id: ObjectId) -> Option<(Option<LibraryDestructor>, u64)> {
+        self.library_destructor_and_box(id)
+            .map(|(destructor, payload, _)| (destructor, payload))
+    }
+
+    /// Returns `(destructor, payload, box_address)` of a library object being destroyed.
+    #[must_use]
+    pub(crate) fn library_destructor_and_box(
+        &self,
+        id: ObjectId,
+    ) -> Option<(Option<LibraryDestructor>, u64, u64)> {
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
-            && let SlotKind::Library { destructor } = slot.kind
+            && let SlotKind::Library {
+                destructor,
+                box_address,
+            } = slot.kind
         {
-            Some((destructor, slot.address))
+            Some((destructor, slot.address, box_address))
         } else {
             None
+        }
+    }
+
+    /// Returns the heap box address (`0` when not yet boxed) of a live library
+    /// handle, or `None` when `id` is not a live library slot.
+    #[must_use]
+    pub(crate) fn library_box(&self, id: ObjectId) -> Option<u64> {
+        let slot = self.slots.get(id.index())?;
+        if slot.generation == id.generation()
+            && slot.strong > 0
+            && let SlotKind::Library { box_address, .. } = slot.kind
+        {
+            Some(box_address)
+        } else {
+            None
+        }
+    }
+
+    /// Associates a compiled 16-byte object-header box with a live library slot.
+    pub(crate) fn set_library_box(
+        &mut self,
+        id: ObjectId,
+        new_box_address: u64,
+    ) -> Result<(), ArcError> {
+        let slot = self.slot(id)?;
+        if let SlotKind::Library { box_address, .. } = &mut slot.kind {
+            *box_address = new_box_address;
+            Ok(())
+        } else {
+            Err(ArcError::NotAlive(id))
         }
     }
 
@@ -319,14 +374,30 @@ impl ArcCore {
     /// `STATIC` fields) when the copy ends.
     #[must_use]
     pub fn drain_live_library_objects(&mut self) -> Vec<(Option<LibraryDestructor>, u64)> {
+        self.drain_live_library_objects_with_boxes()
+            .into_iter()
+            .map(|(destructor, payload, _)| (destructor, payload))
+            .collect()
+    }
+
+    /// Drains `(destructor, payload, box_address)` for every still-live library
+    /// object so a finished task's module copy destroys payloads and frees any
+    /// compiled header boxes.
+    #[must_use]
+    pub(crate) fn drain_live_library_objects_with_boxes(
+        &mut self,
+    ) -> Vec<(Option<LibraryDestructor>, u64, u64)> {
         self.slots
             .iter_mut()
             .filter_map(|slot| {
                 if slot.strong > 0
-                    && let SlotKind::Library { destructor } = slot.kind
+                    && let SlotKind::Library {
+                        destructor,
+                        box_address,
+                    } = slot.kind
                 {
                     slot.strong = 0;
-                    Some((destructor, slot.address))
+                    Some((destructor, slot.address, box_address))
                 } else {
                     None
                 }
@@ -419,13 +490,17 @@ impl ArcCore {
 
     /// The address registered for `id` while it is alive, else zero: what a
     /// weak binding reads (`NULL` once the object is gone, or its slot holds
-    /// a newer object).
+    /// a newer object). For a library handle, returns its compiled header box
+    /// address (never the raw native payload pointer).
     #[must_use]
     pub fn address(&self, id: ObjectId) -> u64 {
-        if self.alive(id) {
-            self.slots[id.index()].address
-        } else {
-            0
+        if !self.alive(id) {
+            return 0;
+        }
+        let slot = &self.slots[id.index()];
+        match slot.kind {
+            SlotKind::Object => slot.address,
+            SlotKind::Library { box_address, .. } => box_address,
         }
     }
 
