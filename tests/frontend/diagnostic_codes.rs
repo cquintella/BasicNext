@@ -332,3 +332,80 @@ END FUNCTION
         );
     }
 }
+
+/// Codes the lexer and the statement checks emit: same assertions as
+/// `semantic` (code, `line:column`, catalog key), kept apart so each module
+/// counts its own tests.
+pub mod input_and_lexical {
+    use bn_diag::{Catalog, DiagId, Diagnostic};
+    use bn_frontend::lexer::lex;
+    use bn_frontend::parser::parse;
+    use bn_frontend::semantic::analyze;
+    use bn_source::SourceFile;
+
+    fn assert_diagnostic(
+        diagnostic: &Diagnostic,
+        expected: DiagId,
+        expected_start: (usize, usize),
+        expected_catalog_key: &str,
+    ) {
+        assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
+        assert_eq!(
+            (diagnostic.span.start.line, diagnostic.span.start.column),
+            expected_start,
+            "primary span line:column for {}",
+            expected.code()
+        );
+        let spec = diagnostic
+            .structured
+            .as_ref()
+            .expect("structured diagnostic payload");
+        assert_eq!(spec.id, expected, "structured DiagId");
+        assert_eq!(spec.id.fluent_id(), expected_catalog_key, "catalog key");
+        let rendered = Catalog::selected(None)
+            .expect("load default catalog")
+            .render(spec)
+            .expect("catalog renders diagnostic spec");
+        assert_eq!(rendered.code, expected.code(), "catalog-rendered code");
+    }
+
+    #[test]
+    fn lexical() {
+        let file = SourceFile::new(
+            "lexical.bn",
+            "FUNCTION Start() AS VOID\n    PRINT \"abc\nEND FUNCTION\n",
+        );
+        let diagnostic = lex(&file).expect_err("an unterminated string is a lexical error");
+        // The lexer builds the unstructured form (`Diagnostic::lexical`); the
+        // registry still owns the machine code and the catalog key.
+        assert_eq!(diagnostic.code, DiagId::LEXICAL.code(), "diagnostic code");
+        assert_eq!(diagnostic.code, "E0001");
+        assert_eq!(DiagId::LEXICAL.fluent_id(), "lexical-error", "catalog key");
+        assert_eq!(
+            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (2, 11),
+            "primary span line:column"
+        );
+        assert_eq!(
+            &*diagnostic.message,
+            "string literals cannot contain a line break"
+        );
+    }
+
+    #[test]
+    fn input_prompt_type() {
+        let file = SourceFile::new(
+            "input_prompt_type.bn",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 0\n    INPUT 5, x\nEND FUNCTION\n",
+        );
+        let tokens = lex(&file).expect("lex source");
+        let program = parse(&tokens).expect("parse source");
+        let diagnostic = analyze(&program).expect_err("a non-STRING prompt is rejected");
+        assert_diagnostic(
+            &diagnostic,
+            DiagId::INPUT_PROMPT_TYPE,
+            (3, 11),
+            "INPUT_PROMPT_TYPE",
+        );
+    }
+}

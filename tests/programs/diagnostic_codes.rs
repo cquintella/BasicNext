@@ -1,0 +1,218 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Exact tests for the emitted codes a program reaches at run time: each case
+//! is the smallest program that triggers its code and asserts the full report
+//! header (`error[CODE]: message`) and its `line:column`. A code the native
+//! backend also reaches is asserted on `bnc` too; where `bnc` refuses the
+//! program earlier (`TARGET_UNSUPPORTED_ENTRYPOINT`) only `bni` is checked.
+
+use super::support::bni;
+use super::support::{ProcessOutput, TestDir, compile_native, run};
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a report must say: severity word, code, message, and primary span.
+struct Expected {
+    severity: &'static str,
+    code: &'static str,
+    message: &'static str,
+    line: usize,
+    column: usize,
+}
+
+/// Asserts that `stderr` holds the exact header line of `expected` and that
+/// the location line that follows it ends with `:line:column`.
+fn assert_report(stderr: &str, expected: &Expected, backend: &str) {
+    let header = format!(
+        "{}[{}]: {}",
+        expected.severity, expected.code, expected.message
+    );
+    let mut lines = stderr.lines();
+    let found = lines.by_ref().any(|line| line == header);
+    assert!(
+        found,
+        "{backend}: expected header `{header}` in stderr:\n{stderr}"
+    );
+    let location = lines.next().expect("location line after the header");
+    let suffix = format!(":{}:{}", expected.line, expected.column);
+    assert!(
+        location.trim_start().starts_with("--> ") && location.ends_with(&suffix),
+        "{backend}: expected location ending `{suffix}`, got `{location}`"
+    );
+}
+
+fn write_source(directory: &TestDir, source: &str) -> std::path::PathBuf {
+    let path = directory.join("case.bn");
+    fs::write(&path, source).expect("write source");
+    path
+}
+
+fn interpreted(path: &Path, input: Option<&[u8]>) -> ProcessOutput {
+    run(bni().arg("run").arg(path), input, TIMEOUT).expect("run bni")
+}
+
+fn compiled(directory: &TestDir, path: &Path) -> ProcessOutput {
+    let artifact = compile_native(path, directory);
+    run(&mut std::process::Command::new(artifact), None, TIMEOUT).expect("run compiled program")
+}
+
+/// Runs `source` on `bni` and, when `native` is set, on `bnc`; both must stop
+/// with `expected` and an unsuccessful status.
+fn assert_stops(prefix: &str, source: &str, expected: &Expected, native: bool) {
+    let directory = TestDir::new(prefix).expect("create directory");
+    let path = write_source(&directory, source);
+    let mut outcomes = vec![("bni", interpreted(&path, None))];
+    if native {
+        outcomes.push(("bnc", compiled(&directory, &path)));
+    }
+    for (backend, mut output) in outcomes {
+        output.accept_expected_status();
+        assert!(!output.status.success(), "{backend}: should stop");
+        assert_report(&String::from_utf8_lossy(&output.stderr), expected, backend);
+    }
+}
+
+#[test]
+fn start_not_found() {
+    assert_stops(
+        "diag-start-not-found",
+        "FUNCTION Other() AS VOID\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "START_NOT_FOUND",
+            message: "FUNCTION Start not found: executable module requires FUNCTION Start",
+            line: 1,
+            column: 1,
+        },
+        false,
+    );
+}
+
+#[test]
+fn invalid_start() {
+    assert_stops(
+        "diag-invalid-start",
+        "FUNCTION Start() AS STRING\n    RETURN \"x\"\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "INVALID_START",
+            message: "Invalid FUNCTION Start: FUNCTION Start must return VOID or INTEGER",
+            line: 1,
+            column: 1,
+        },
+        false,
+    );
+}
+
+#[test]
+fn input_error() {
+    let directory = TestDir::new("diag-input-error").expect("create directory");
+    let path = write_source(
+        &directory,
+        "FUNCTION Start() AS VOID\n    LET s AS STRING OR EOF = \"\"\n    INPUT \"n\", s\n    PRINT s\nEND FUNCTION\n",
+    );
+    // Not valid UTF-8: the interpreter's line read fails.
+    let mut output = interpreted(&path, Some(&[0xFF, 0xFE, b'\n']));
+    output.accept_expected_status();
+    assert!(!output.status.success(), "bni: should stop");
+    assert_report(
+        &String::from_utf8_lossy(&output.stderr),
+        &Expected {
+            severity: "error",
+            code: "INPUT_ERROR",
+            message: "Cannot read input: cannot read input: stream did not contain valid UTF-8",
+            line: 3,
+            column: 5,
+        },
+        "bni",
+    );
+}
+
+#[test]
+fn invalid_shift_count() {
+    assert_stops(
+        "diag-shift-count",
+        "FUNCTION Start() AS INTEGER\n    LET n AS INTEGER = 40\n    PRINT 1 SHL n\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "INVALID_SHIFT_COUNT",
+            message: "Invalid shift count: shift count must be in 0..32",
+            line: 3,
+            column: 11,
+        },
+        true,
+    );
+}
+
+#[test]
+fn invalid_numeric_conversion() {
+    assert_stops(
+        "diag-numeric-conversion",
+        "FUNCTION Start() AS INTEGER\n    LET zero AS FLOAT = 0.0\n    LET value AS FLOAT = zero / zero\n    PRINT value AS INTEGER\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "INVALID_NUMERIC_CONVERSION",
+            message: "Invalid numeric conversion: NAN and infinity cannot convert to an integer",
+            line: 4,
+            column: 11,
+        },
+        true,
+    );
+}
+
+#[test]
+fn allocation_size_overflow() {
+    assert_stops(
+        "diag-allocation-overflow",
+        "FUNCTION Start() AS VOID\n    LET n AS INT64 = 9223372036854775807\n    LET region AS POINTER TO INT64[] = NEW INT64[n]\n    region[0] = 1\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "ALLOCATION_SIZE_OVERFLOW",
+            message: "Allocation size overflow: allocation byte size overflowed",
+            line: 3,
+            column: 40,
+        },
+        false,
+    );
+}
+
+#[test]
+fn dispatch() {
+    assert_stops(
+        "diag-dispatch",
+        "IMPORT HOST.Net AS Net\nFUNCTION Start() AS VOID OR Error\n    LET a AS Net.Address OR Error = Net.Address.Parse(\"not-an-address\")\n    IF a IS Error THEN\n        RETURN a\n    END IF\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "DISPATCH",
+            message: "Dispatch failure: 1: cannot parse \"not-an-address\" as an IP address",
+            line: 2,
+            column: 1,
+        },
+        false,
+    );
+}
+
+#[test]
+fn eval_start_promoted() {
+    let output = run(
+        bni().args(["eval", "FUNCTION Start() AS VOID\nEND FUNCTION"]),
+        None,
+        TIMEOUT,
+    )
+    .expect("run bni eval");
+    assert!(
+        output.status.success(),
+        "a warning does not stop eval: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let header = "warning[EVAL_START_PROMOTED]: Eval input promoted to a program: top-level FUNCTION Start was detected; evaluating as a complete program";
+    assert!(stderr.lines().any(|line| line == header), "{stderr}");
+    assert!(stderr.contains(" --> <eval>:1:1"), "{stderr}");
+}
