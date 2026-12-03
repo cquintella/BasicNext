@@ -216,3 +216,87 @@ fn eval_start_promoted() {
     assert!(stderr.lines().any(|line| line == header), "{stderr}");
     assert!(stderr.contains(" --> <eval>:1:1"), "{stderr}");
 }
+
+// Runtime trap texts (`bn_diag::trap_texts`): the program that reaches each
+// one, with the code and the complete text, on `bni` and `bnc` alike.
+
+#[test]
+fn trap_exponent_too_large() {
+    assert_stops(
+        "trap-exponent-large",
+        "FUNCTION Start() AS INTEGER\n    LET e AS INT64 = 5000000000\n    PRINT 2 ** e\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "INVALID_EXPONENT",
+            message: "Invalid integer exponent: integer exponent is too large",
+            line: 3,
+            column: 11,
+        },
+        true,
+    );
+}
+
+#[test]
+fn trap_exponent_negative() {
+    assert_stops(
+        "trap-exponent-negative",
+        "FUNCTION Start() AS INTEGER\n    LET e AS INTEGER = -1\n    PRINT 2 ** e\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "INVALID_EXPONENT",
+            message: "Invalid integer exponent: integer exponent cannot be negative",
+            line: 3,
+            column: 11,
+        },
+        true,
+    );
+}
+
+/// `10 ** 40` passes `i128` before the destination type is checked.
+#[test]
+fn trap_performing_integer_operation() {
+    assert_stops(
+        "trap-integer-operation",
+        "FUNCTION Start() AS INTEGER\n    LET b AS INT64 = 10\n    LET e AS INTEGER = 40\n    PRINT b ** e\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "NUMERIC_OVERFLOW",
+            message: "Numeric overflow: Numeric overflow while performing an integer operation.",
+            line: 4,
+            column: 11,
+        },
+        true,
+    );
+}
+
+#[test]
+fn trap_null_pointer_index() {
+    assert_stops(
+        "trap-null-pointer",
+        "FUNCTION Start() AS INTEGER\n    LET value AS POINTER TO INTEGER OR NULL = NULL\n    value[0] = 1\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "NULL_POINTER_ACCESS",
+            message: "NULL pointer access: cannot index a NULL pointer",
+            line: 3,
+            column: 5,
+        },
+        true,
+    );
+}
+
+#[test]
+fn trap_binding_already_released() {
+    assert_stops(
+        "trap-double-release",
+        "FUNCTION Start() AS INTEGER\n    LET region AS POINTER TO INTEGER[] = NEW INTEGER[2]\n    RELEASE region\n    RELEASE region\n    RETURN 0\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "DOUBLE_RELEASE",
+            message: "Value was released more than once: binding was already released",
+            line: 4,
+            column: 13,
+        },
+        true,
+    );
+}
