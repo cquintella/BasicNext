@@ -29,7 +29,7 @@ use rustix::{
 #[cfg(unix)]
 use wait_timeout::ChildExt;
 
-use crate::support::{bnc, bni};
+use crate::support::{TestDir, bnc, bni};
 
 /// The process log's text with its field escapes undone (`\\` is `\`, `\s`
 /// is a space) and every path separator written `/`: values may hold
@@ -492,8 +492,8 @@ fn build_executes_nullable_integer_collection_results_like_interpret() {
         .expect("interpret linear collections");
     assert_eq!(interpreted.status.code(), Some(0));
 
-    let artifact =
-        std::env::temp_dir().join(format!("bn-linear-collections-{}", std::process::id()));
+    let directory = TestDir::new("linear-collections").expect("create build directory");
+    let artifact = directory.join(format!("linear{}", std::env::consts::EXE_SUFFIX));
     let built = bnc()
         .args([
             "examples/linear_collections.bn",
@@ -518,7 +518,6 @@ fn build_executes_nullable_integer_collection_results_like_interpret() {
         .expect("run compiled linear collections");
     assert_eq!(compiled.status.code(), Some(0));
     assert_eq!(compiled.stdout, interpreted.stdout);
-    let _ = fs::remove_file(artifact);
 }
 
 #[test]

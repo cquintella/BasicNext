@@ -13,20 +13,18 @@ use std::{
     fmt::Write as _,
     fs,
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
+mod common;
+use common::TestDirectory;
+
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(5);
-static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
 struct LspClient {
     child: Child,
@@ -237,32 +235,6 @@ fn file_uri(path: &std::path::Path) -> String {
     uri
 }
 
-struct TestDirectory(PathBuf);
-
-impl TestDirectory {
-    /// The space forces the server to decode the editor's file URI.
-    fn new() -> Self {
-        let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("basic next lsp-{}-{id}", std::process::id()));
-        fs::create_dir(&path).expect("create LSP test directory");
-        Self(path)
-    }
-
-    fn join(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDirectory {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0)
-            && !std::thread::panicking()
-        {
-            panic!("remove LSP test directory {}: {error}", self.0.display());
-        }
-    }
-}
-
 #[test]
 fn advertised_requests_and_full_sync_change() {
     let mut client = LspClient::spawn();
@@ -271,7 +243,7 @@ fn advertised_requests_and_full_sync_change() {
 
     // An unsaved buffer in a real directory, as an editor names it (a
     // drive-less `file:///tmp/…` is not a Windows editor URI).
-    let directory = TestDirectory::new();
+    let directory = TestDirectory::new("basic next lsp");
     let uri = &file_uri(&directory.join("basic-next-lsp.bn"));
     let text = "FUNCTION Start() AS VOID\n    PRINT \"ok\"\nEND FUNCTION\n";
     client.send(&json!({
@@ -337,7 +309,7 @@ fn advertised_requests_and_full_sync_change() {
 
 #[test]
 fn unsaved_import_change_republishes_dependent_diagnostics() {
-    let root = TestDirectory::new();
+    let root = TestDirectory::new("basic next lsp");
     let main_path = root.join("main.bn");
     let module_path = root.join("Module.bn");
     let main_uri = file_uri(&main_path);
@@ -375,7 +347,7 @@ fn unsaved_import_change_republishes_dependent_diagnostics() {
 /// must decode the entry URI (`%20`, and `/C:` on Windows) into a real path.
 #[test]
 fn closed_import_resolves_from_disk_under_an_encoded_path() {
-    let root = TestDirectory::new();
+    let root = TestDirectory::new("basic next lsp");
     let main_path = root.join("main.bn");
     let main_uri = file_uri(&main_path);
     assert!(main_uri.contains("%20"), "{main_uri}");
@@ -406,7 +378,7 @@ fn closed_import_resolves_from_disk_under_an_encoded_path() {
 fn hostile_buffers_keep_the_server_up() {
     let mut client = LspClient::spawn();
     initialize(&mut client, 1);
-    let directory = TestDirectory::new();
+    let directory = TestDirectory::new("basic next lsp");
     let uri = &file_uri(&directory.join("typing.bn"));
     client.send(&json!({
         "jsonrpc": "2.0",

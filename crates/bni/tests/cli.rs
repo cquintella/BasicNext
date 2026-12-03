@@ -28,6 +28,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod common;
+use common::TestDirectory;
+
 const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Runs `bni` from the workspace root (the fixtures use workspace-relative
@@ -594,8 +597,7 @@ fn file_uri(path: &std::path::Path) -> String {
 
 #[test]
 fn check_and_lsp_report_the_same_multi_file_diagnostic_owner() {
-    let directory = std::env::temp_dir().join(format!("bn-cli-lsp-parity-{}", std::process::id()));
-    fs::create_dir_all(&directory).expect("create parity fixture directory");
+    let directory = TestDirectory::new("bn-cli-lsp-parity");
     let main_path = directory.join("main.bn");
     let module_path = directory.join("Module.bn");
     let main_text = "IMPORT Module AS Module\nFUNCTION Start() AS INTEGER\nRETURN Module.Value()\nEND FUNCTION\n";
