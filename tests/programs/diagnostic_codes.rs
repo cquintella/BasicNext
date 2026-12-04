@@ -210,6 +210,22 @@ fn allocation_size_invalid() {
 }
 
 #[test]
+fn allocation_count_above_integer_is_too_large() {
+    assert_stops(
+        "diag-allocation-integer",
+        "FUNCTION Start() AS VOID\n    LET n AS INT64 = 2147483648\n    LET region AS POINTER TO BYTE[] = NEW BYTE[n]\n    region[0] = 1\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "ALLOCATION_TOO_LARGE",
+            message: "Allocation too large: the region length does not fit INTEGER, the type of its LEN",
+            line: 3,
+            column: 39,
+        },
+        true,
+    );
+}
+
+#[test]
 fn dispatch() {
     assert_stops(
         "diag-dispatch",

@@ -22,8 +22,8 @@ fn failure(code_key: &str, detail_key: &str) -> RuntimeFailure {
 /// `ALLOCATION_SIZE_INVALID`; a count or byte size past the host's range is
 /// `ALLOCATION_SIZE_OVERFLOW`; a byte size past `isize::MAX` is
 /// `ALLOCATION_TOO_LARGE`. A count past `INTEGER` is `ALLOCATION_TOO_LARGE`
-/// too, as the region's `LEN` is an `INTEGER`; this last rule is interim
-/// until the specification states it.
+/// too, as the region's `LEN` is an `INTEGER` (`0.7.md`, "Pointer region
+/// length").
 ///
 /// # Errors
 /// The `RuntimeFailure` of the first rule `count` breaks.

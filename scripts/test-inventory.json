@@ -105,6 +105,7 @@
     "bn::test/frontend::diagnostic_codes::semantic::module_not_resolved",
     "bn::test/frontend::diagnostic_codes::semantic::type_name_as_value",
     "bn::test/frontend::diagnostic_codes::semantic::unresolved_type",
+    "bn::test/programs::diagnostic_codes::allocation_count_above_integer_is_too_large",
     "bn::test/programs::diagnostic_codes::allocation_size_invalid",
     "bn::test/programs::diagnostic_codes::allocation_size_overflow",
     "bn::test/programs::diagnostic_codes::dispatch",
