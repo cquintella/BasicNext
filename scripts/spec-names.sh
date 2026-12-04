@@ -15,12 +15,12 @@
 #   scripts/spec-names.sh [--modules <dir>]... <name>...
 #
 #   --modules <dir>   also search the module declarations in <dir> (repeatable),
-#                     e.g. ../bnstandardlibs/modules/bn
+#                     e.g. ../bnstd/modules/bn
 #   -h, --help        this text
 #
 # Examples
 #   scripts/spec-names.sh ASYNC AWAIT Release
-#   scripts/spec-names.sh --modules ../bnstandardlibs/modules/bn ABS Dot
+#   scripts/spec-names.sh --modules ../bnstd/modules/bn ABS Dot
 #   scripts/spec-names.sh ELSEIF WEND
 #
 # Exit status: 0 every name is defined as spelled; 1 a name is missing, found

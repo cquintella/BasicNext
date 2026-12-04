@@ -226,3 +226,37 @@ fn static_lib_lookup_prefers_release_when_optimized_and_debug_when_unoptimized()
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A native archive that is nowhere is a diagnostic that names every place
+/// `bnc` looked: the library paths, then the workspace `target` (never a
+/// sibling repository).
+#[test]
+fn a_missing_native_archive_names_every_place_it_looked() {
+    let directory = std::env::temp_dir().join(format!("bn-missing-archive-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file_name = if cfg!(windows) {
+        "bn_zz_missing.lib"
+    } else {
+        "libbn_zz_missing.a"
+    };
+    let result = crate::toolchain::configured_library_archive(
+        "bn_zz_missing",
+        std::slice::from_ref(&directory),
+        false,
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+    let message = result.expect_err("the archive does not exist");
+    assert!(message.contains("bn_zz_missing"), "{message}");
+    assert!(
+        message.contains(&directory.join(file_name).display().to_string()),
+        "names the library path it searched: {message}"
+    );
+    let workspace_target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target")
+        .join("debug")
+        .join(file_name);
+    assert!(
+        message.contains(&workspace_target.display().to_string()),
+        "names the workspace target it searched: {message}"
+    );
+}

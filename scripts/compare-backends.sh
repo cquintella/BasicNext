@@ -25,7 +25,7 @@
 # Examples
 #   scripts/compare-backends.sh /tmp/overflow.bn
 #   scripts/compare-backends.sh --head tests/runtime-traps/bnmath-abs-overflow.bn
-#   BN_HOME=../bnstandardlibs/target/home scripts/compare-backends.sh prog.bn
+#   BN_HOME=../bnstd/target/home scripts/compare-backends.sh prog.bn
 #
 # Exit status: 0 the backends agree (and, with --head, nothing changed);
 # 1 they differ or changed; 2 invalid use or a missing binary.

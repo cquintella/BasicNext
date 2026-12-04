@@ -59,7 +59,6 @@ crates/bn_compile_driver/src/options.rs	prose	--cpu expects generic or native
 crates/bn_compile_driver/src/options.rs	prose	--opt expects none, 1, 2, 3, or s
 crates/bn_compile_driver/src/toolchain.rs	identifier	BN_RT_LIB
 crates/bn_compile_driver/src/toolchain.rs	prose	BN_RT_LIB is not a file: {}
-crates/bn_compile_driver/src/toolchain.rs	prose	libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB
 crates/bn_compile_driver/src/toolchain.rs	prose	toolchain.{key} must be a quoted command
 crates/bn_compile_driver/src/toolchain.rs	prose	toolchain.{key} must not be empty
 crates/bn_core_net/src/addressing.rs	identifier	HOST.Net.Address.Parse

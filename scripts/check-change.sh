@@ -3,7 +3,7 @@
 # and print only what matters.
 #
 # What it is for
-#   After editing Rust in a Cargo workspace (basicnext or bnstandardlibs), run
+#   After editing Rust in a Cargo workspace (basicnext or bnstd), run
 #   format, clippy and the tests of the packages the change touched, plus any
 #   workspace test targets named with --test. Full output goes to a log under
 #   $TMPDIR; the terminal shows one line per step, the failing test names and
@@ -16,7 +16,7 @@
 #
 # Options
 #   --workspace <dir>   Cargo workspace root (default: the repository holding
-#                       this script). Example: --workspace ../bnstandardlibs
+#                       this script). Example: --workspace ../bnstd
 #   --since <rev>       compare the working tree with <rev> to find the changed
 #                       files (default: HEAD; untracked files count too)
 #   --package <name>    check this package too (repeatable); with no changed
@@ -49,7 +49,7 @@
 #   scripts/check-change.sh
 #   scripts/check-change.sh --test programs:abi_c_library --test gates
 #   scripts/check-change.sh --test programs --baseline HEAD
-#   scripts/check-change.sh --workspace ../bnstandardlibs --test math_programs
+#   scripts/check-change.sh --workspace ../bnstd --test math_programs
 #
 # Exit status: 0 all steps passed (or, with --baseline, no new failure);
 # 1 a step failed; 2 invalid use.

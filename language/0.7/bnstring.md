@@ -3,7 +3,7 @@
 ## Status
 
 Official **extras** module (Carlos lock 2026-09-12 via Quorra). Source of truth:
-`modules/bn/BNString.bn` in the `bnstandardlibs` repository. Installed as
+`modules/bn/BNString.bn` in the `bnstd` repository. Installed as
 `share/bn/modules/bn/BNString.bn` under the configured home.
 Implemented in Basic Next (LEN + index + loops) — not a
 `bn_rt` native stub. Primary `STRING` remains unchanged.
@@ -61,7 +61,7 @@ Preferred over Split→`STRING[]`.
 
 No `.bno` / module object pipeline in the toolchain yet. **Intent (0.6.x):** ship
 precompiled module artifacts alongside source. Until then, distribute
-`modules/bn/BNString.bn` source only from `bnstandardlibs`; no native archive
+`modules/bn/BNString.bn` source only from `bnstd`; no native archive
 or binding descriptor is needed (`modules/README.md`).
 
 ## Tour

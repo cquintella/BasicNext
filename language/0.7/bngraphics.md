@@ -3,7 +3,7 @@
 ## Status
 
 Official standard module (converted from `BNPallet`, BDFL decision 2026-11-15).
-Source of truth: `modules/bn/BNGraphics.bn` in the `bnstandardlibs` repository.
+Source of truth: `modules/bn/BNGraphics.bn` in the `bnstd` repository.
 Installed as `share/bn/modules/bn/BNGraphics.bn` under the configured home.
 Implemented in Basic Next as pure exported constants — no native archive required.
 

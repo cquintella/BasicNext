@@ -31,7 +31,8 @@ msg.trace_failed = warning[TRACE_FAILED]: failed to create trace file {path}: {e
 msg.bn_home = BN_HOME
 msg.native_archive_invalid = Invalid native archive name: {archive}
 msg.native_archive_override_invalid = {setting} is not a file: {path}
-msg.native_archive_missing = Native archive {archive} not found; install it under BN_HOME/share/bn/lib or set {setting}
+msg.native_archive_missing = Native archive {archive} not found; install it under BN_HOME/share/bn/lib or set {setting}; searched: {searched}
+msg.runtime_archive_missing = {file} not found; install it under $PREFIX/lib (scripts/install.sh), build the bn_rt crate (cargo build -p bn_rt) or set BN_RT_LIB; searched: {searched}
 msg.cargo_target_dir = CARGO_TARGET_DIR
 help.bnc = {version}\nusage: bnc [compile-options] <entry.bn>\n\nCompiles the program to a native executable.\n\ncompile options:\n  -o, --output <file>        write the artifact to <file> (defaults to entry name)\n  --target native            select the target (default native)\n  --opt none|1|2|3|s         optimization level (default 2)\n  -g, --debug                emit debug information (DWARF; PDB on Windows)\n  --cpu native|generic       target host CPU instructions (default generic)\n  --emit llvm                print LLVM IR instead of compiling\n  --emit ir                  print the validated BN IR instead of compiling\n                             (tokens, ast and typed-ast are also accepted)\n  --dynamic-libraries        load native providers as shared objects at startup\n{common_options}\nSee also: man bnc\nMore information: {book_url}\n
 

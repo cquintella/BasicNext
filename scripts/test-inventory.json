@@ -140,6 +140,7 @@
     "bn_dap::test/dap_session::session::variables_and_arc_counts_are_read_while_paused",
     "bn_dap::test/dap_session::session::a_client_that_closes_its_stream_mid_run_ends_the_adapter",
     "bn_dap::test/dap_session::session::a_disconnect_request_mid_run_ends_the_adapter",
+    "bn_compile_driver::lib/bn_compile_driver::tests::a_missing_native_archive_names_every_place_it_looked",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_object_survives_its_turn_with_its_mutations",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::an_allocation_survives_its_turn",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_string_vector_keeps_its_element_mutations",

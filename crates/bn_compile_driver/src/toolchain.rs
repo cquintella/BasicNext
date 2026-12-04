@@ -19,24 +19,42 @@ fn profile_order(prefer_release: bool) -> [&'static str; 2] {
     }
 }
 
+/// The `<root>/<profile>/<file_name>` paths, the preferred profile first.
+fn root_candidates(roots: &[PathBuf], file_name: &str, prefer_release: bool) -> Vec<PathBuf> {
+    profile_order(prefer_release)
+        .into_iter()
+        .flat_map(|profile| {
+            roots
+                .iter()
+                .map(move |root| root.join(profile).join(file_name))
+        })
+        .collect()
+}
+
 pub(crate) fn find_static_lib_in_roots(
     roots: &[PathBuf],
     file_name: &str,
     prefer_release: bool,
 ) -> Option<PathBuf> {
-    let profiles = profile_order(prefer_release);
-    for profile in profiles {
-        for root in roots {
-            let candidate = root.join(profile).join(file_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    root_candidates(roots, file_name, prefer_release)
+        .into_iter()
+        .find(|candidate| candidate.is_file())
 }
 
-fn find_static_lib(file_name: &str, prefer_release: bool) -> Option<PathBuf> {
+/// The build roots `bnc` searches after the installed layout: this
+/// workspace's `target` (this crate lives two levels below the root) and
+/// `CARGO_TARGET_DIR`. No other repository is searched.
+fn build_roots() -> Vec<PathBuf> {
+    let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target")];
+    if let Ok(dir) = env::var(bn_catalog::text("cli", "msg.cargo_target_dir")) {
+        roots.push(PathBuf::from(dir));
+    }
+    roots
+}
+
+/// `file_name` beside the executable, in the installed layout or in a build
+/// root; when it is nowhere, every path searched, in order.
+fn find_static_lib(file_name: &str, prefer_release: bool) -> Result<PathBuf, Vec<PathBuf>> {
     let mut candidates = Vec::new();
     let preferred_profile = profile_order(prefer_release)[0];
     if let Ok(exe) = env::current_exe()
@@ -67,19 +85,24 @@ fn find_static_lib(file_name: &str, prefer_release: bool) -> Option<PathBuf> {
             candidates.push(parent.join("share").join("bn").join("lib").join(file_name));
         }
     }
-    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
-        return Some(found);
+    if let Some(found) = candidates.iter().find(|path| path.is_file()) {
+        return Ok(found.clone());
     }
-    // Workspace target directory (this crate lives two levels below the root).
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut roots = vec![
-        workspace.join("target"),
-        workspace.join("../bnstandardlibs/target"),
-    ];
-    if let Ok(dir) = env::var(bn_catalog::text("cli", "msg.cargo_target_dir")) {
-        roots.push(PathBuf::from(dir));
+    let roots = build_roots();
+    if let Some(found) = find_static_lib_in_roots(&roots, file_name, prefer_release) {
+        return Ok(found);
     }
-    find_static_lib_in_roots(&roots, file_name, prefer_release)
+    candidates.extend(root_candidates(&roots, file_name, prefer_release));
+    Err(candidates)
+}
+
+/// The searched paths of a missing archive, as a diagnostic lists them.
+fn searched_text(searched: &[PathBuf]) -> String {
+    searched
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, String> {
@@ -95,6 +118,7 @@ pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, Stri
     } else {
         "libbn_rt.a"
     };
+    let mut searched = Vec::new();
     if let Some(home) =
         env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
     {
@@ -104,9 +128,20 @@ pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, Stri
             if candidate.is_file() {
                 return Ok(candidate);
             }
+            searched.push(candidate);
         }
     }
-    find_static_lib(file_name, prefer_release).ok_or_else(|| "libbn_rt.a not found; install it under $PREFIX/lib (scripts/install.sh) or build the bn_rt crate (cargo build -p bn_rt) / set BN_RT_LIB".into())
+    find_static_lib(file_name, prefer_release).map_err(|rest| {
+        searched.extend(rest);
+        bn_catalog::fill(
+            "cli",
+            "msg.runtime_archive_missing",
+            &[
+                ("file", &file_name),
+                ("searched", &searched_text(&searched)),
+            ],
+        )
+    })
 }
 
 pub(crate) fn configured_library_archive(
@@ -143,11 +178,13 @@ pub(crate) fn configured_library_archive(
     } else {
         format!("lib{archive}.a")
     };
+    let mut searched = Vec::new();
     for directory in library_paths {
         let path = directory.join(&file_name);
         if path.is_file() {
             return Ok(path);
         }
+        searched.push(path);
     }
     if let Some(home) =
         env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
@@ -156,12 +193,18 @@ pub(crate) fn configured_library_archive(
         if path.is_file() {
             return Ok(path);
         }
+        searched.push(path);
     }
-    find_static_lib(&file_name, prefer_release).ok_or_else(|| {
+    find_static_lib(&file_name, prefer_release).map_err(|rest| {
+        searched.extend(rest);
         bn_catalog::fill(
             "cli",
             "msg.native_archive_missing",
-            &[("archive", &archive), ("setting", &setting)],
+            &[
+                ("archive", &archive),
+                ("setting", &setting),
+                ("searched", &searched_text(&searched)),
+            ],
         )
     })
 }
