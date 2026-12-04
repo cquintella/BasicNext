@@ -146,7 +146,7 @@ impl Executor<'_, '_> {
                     self.default_value(element, &[], span)?
                 };
                 for length in dimensions.iter().rev() {
-                    value = Value::vector(vec![value; *length]);
+                    value = Value::vector(bn_runtime::allocation_payload(*length, value, span)?);
                 }
                 Ok(value)
             }
