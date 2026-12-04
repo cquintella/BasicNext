@@ -28,9 +28,6 @@ pub const NAN_OR_INF_TO_INT: &str = "NAN and infinity cannot convert to an integ
 /// "pointer element type does not match destination type"
 pub const POINTER_TYPE_MISMATCH: &str = "pointer element type does not match destination type";
 
-/// "pointer length does not fit INTEGER"
-pub const POINTER_LENGTH_HOST: &str = "pointer length does not fit INTEGER";
-
 /// "cannot index a NULL pointer"
 pub const NULL_POINTER_INDEX: &str = "cannot index a NULL pointer";
 

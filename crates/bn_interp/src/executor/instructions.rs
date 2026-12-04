@@ -336,15 +336,7 @@ impl Executor<'_, '_> {
                     }
                 }
                 let pointer_len = if let Value::Pointer { handle, .. } = left_value {
-                    Some(
-                        u64::try_from(self.memory.len(*handle, *span)?).map_err(|_| {
-                            runtime_error(
-                                bn_diag::DiagId::POINTER_LENGTH_MISMATCH,
-                                bn_diag::trap_texts::POINTER_LENGTH_HOST,
-                                *span,
-                            )
-                        })?,
-                    )
+                    Some(self.memory.len(*handle, *span)? as u64)
                 } else {
                     None
                 };

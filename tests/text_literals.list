@@ -423,7 +423,6 @@ crates/bn_diag/src/trap_texts.rs	prose	integer exponent cannot be negative
 crates/bn_diag/src/trap_texts.rs	prose	integer exponent is too large
 crates/bn_diag/src/trap_texts.rs	prose	performing an integer operation
 crates/bn_diag/src/trap_texts.rs	prose	pointer element type does not match destination type
-crates/bn_diag/src/trap_texts.rs	prose	pointer length does not fit INTEGER
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args
 crates/bn_frontend/src/host_spec.rs	identifier	HOST.Args

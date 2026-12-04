@@ -53,13 +53,7 @@ impl Executor<'_, '_> {
                 matches!(target_element.as_ref(), Type::Named(name) if name == "VOID");
             if !is_void_target {
                 let to_code = bn_types::alternatives::member_code(target_element).unwrap_or(0);
-                let actual_len = u64::try_from(self.memory.len(*handle, span)?).map_err(|_| {
-                    runtime_error(
-                        bn_diag::DiagId::POINTER_LENGTH_MISMATCH,
-                        bn_diag::trap_texts::POINTER_LENGTH_HOST,
-                        span,
-                    )
-                })?;
+                let actual_len = self.memory.len(*handle, span)? as u64;
                 let to_len = match target_length {
                     PointerLength::Fixed(expected) => Some(*expected),
                     PointerLength::One => Some(1),
