@@ -260,19 +260,36 @@ fn vector_length_above_integer_is_numeric_overflow() {
 }
 
 #[test]
-fn dispatch() {
-    assert_stops(
-        "diag-dispatch",
+fn start_error() {
+    let directory = TestDir::new("diag-start-error").expect("create directory");
+    let path = write_source(
+        &directory,
         "IMPORT HOST.Net AS Net\nFUNCTION Start() AS VOID OR Error\n    LET a AS Net.Address OR Error = Net.Address.Parse(\"not-an-address\")\n    IF a IS Error THEN\n        RETURN a\n    END IF\nEND FUNCTION\n",
-        &Expected {
-            severity: "error",
-            code: "DISPATCH",
-            message: "Dispatch failure: 1: cannot parse \"not-an-address\" as an IP address",
-            line: 2,
-            column: 1,
-        },
-        true,
     );
+    for (backend, mut output) in [
+        ("bni", interpreted(&path, None)),
+        ("bnc", compiled(&directory, &path)),
+    ] {
+        output.accept_expected_status();
+        assert_eq!(output.status.code(), Some(1), "{backend}");
+        assert!(output.stdout.is_empty(), "{backend}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_report(
+            &stderr,
+            &Expected {
+                severity: "error",
+                code: "START_ERROR",
+                message: "Start returned an Error: Error 1 in HOST.Net.Address.Parse: cannot parse \"not-an-address\" as an IP address (cause: an address is IPv4 (four decimal octets, 192.0.2.1) or IPv6 (hexadecimal groups, 2001:db8::1), without a port or a name)",
+                line: 2,
+                column: 1,
+            },
+            backend,
+        );
+        assert!(
+            stderr.contains("handle the Error before returning from Start"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

@@ -244,36 +244,27 @@ pub fn code_and_message(error: *const c_char, fallback_code: i64) -> (i64, Strin
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_print(code: i64, error: *const c_char) {
     use std::io::Write as _;
-    let line = bn_types::text::error(
+    let _ = super::LibcStdout.write_all(error_text(code, error).as_bytes());
+}
+
+fn error_text(code: i64, error: *const c_char) -> String {
+    bn_types::text::error(
         code,
         text(bn_rt_error_field(error, 1)),
         text(bn_rt_error_field(error, 0)),
         text(bn_rt_error_field(error, 2)),
-    );
-    let _ = super::LibcStdout.write_all(line.as_bytes());
-}
-
-/// The `DISPATCH` detail when `Start` returns an `Error` with `code` and
-/// `message`, shared by `bni` and native builds.
-#[must_use]
-pub fn start_error_detail(code: i64, message: &str) -> String {
-    bn_catalog::fill(
-        "entry",
-        "start.error",
-        &[("code", &code), ("message", &message)],
     )
 }
 
-/// Records `DISPATCH` for an `Error` with `code` and pointer `error` that
+/// Records `START_ERROR` for an `Error` with `code` and pointer `error` that
 /// `Start` returned; the `Start` site prints it
 /// (`bn_rt_trap_report_failure`), as `bni` stops there.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_start_error(code: i64, error: *const c_char) {
-    let message = text(bn_rt_error_field(error, 0));
     crate::trap_abi::record_failure(crate::RuntimeFailure {
         code: bn_catalog::text("entry", "start.error_code"),
-        facts: vec![("detail", start_error_detail(code, message))],
+        facts: vec![("detail", error_text(code, error))],
     });
 }
 

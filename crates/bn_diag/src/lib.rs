@@ -149,7 +149,7 @@ diagnostic_registry! {
     BUILD_TOOLCHAIN_UNAVAILABLE { code: "BUILD_TOOLCHAIN_UNAVAILABLE", fluent: "BUILD_TOOLCHAIN_UNAVAILABLE", severity: Error, schema: LEGACY_MESSAGE },
     CONFIG_INVALID { code: "CONFIG_INVALID", fluent: "CONFIG_INVALID", severity: Error, schema: LEGACY_MESSAGE },
     DEBUG_TERMINATED { code: "DEBUG_TERMINATED", fluent: "DEBUG_TERMINATED", severity: Error, schema: LEGACY_MESSAGE },
-    DISPATCH { code: "DISPATCH", fluent: "DISPATCH", severity: Error, schema: DETAIL },
+    START_ERROR { fluent: "start-error", severity: Error, schema: DETAIL },
     DIVISION_BY_ZERO { code: "DIVISION_BY_ZERO", fluent: "DIVISION_BY_ZERO", severity: Error, schema: OPERATION },
     DUPLICATE_INTERFACE { code: "DUPLICATE_INTERFACE", fluent: "DUPLICATE_INTERFACE", severity: Error, schema: LEGACY_MESSAGE },
     DUPLICATE_NAME { code: "DUPLICATE_NAME", fluent: "DUPLICATE_NAME", severity: Error, schema: NAME },

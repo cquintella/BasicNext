@@ -109,7 +109,7 @@
     "bn::test/programs::diagnostic_codes::allocation_count_above_integer_is_too_large",
     "bn::test/programs::diagnostic_codes::allocation_size_invalid",
     "bn::test/programs::diagnostic_codes::allocation_size_overflow",
-    "bn::test/programs::diagnostic_codes::dispatch",
+    "bn::test/programs::diagnostic_codes::start_error",
     "bn::test/programs::diagnostic_codes::eval_start_promoted",
     "bn::test/programs::diagnostic_codes::input_error",
     "bn::test/programs::diagnostic_codes::invalid_numeric_conversion",

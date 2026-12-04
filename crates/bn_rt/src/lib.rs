@@ -76,7 +76,7 @@ pub use bn_core_fs::FsEntryPolicy;
 pub use console::{ConsoleError, beep, cls, num_cols, num_rows, print_at};
 pub use error_abi::{
     bn_rt_error_code, bn_rt_error_field, bn_rt_error_print, bn_rt_error_take, bn_rt_error_wrap,
-    bn_rt_start_error, set_error, set_error_report, start_error_detail, take_error_report,
+    bn_rt_start_error, set_error, set_error_report, take_error_report,
 };
 pub use exec::*;
 pub use file_abi::*;

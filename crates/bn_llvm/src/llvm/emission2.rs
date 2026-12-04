@@ -243,7 +243,7 @@ pub(crate) fn lower_terminator(
                     ),
                     (LlvmType::Ptr, LlvmOperand::reg(format!("starterrptr{tag}"))),
                 ];
-                // `DISPATCH` at `Start`, as `bni` reports a returned `Error`.
+                // `START_ERROR` at `Start`, as `bni` reports a returned `Error`.
                 text.emit(LlvmInst::call(
                     LlvmType::Void,
                     crate::runtime_abi::ERROR_START.name,
@@ -253,7 +253,7 @@ pub(crate) fn lower_terminator(
                 if let Some(entry) = module.entry() {
                     state.span = entry.span;
                 }
-                let set = traps::trap_set_symbol(state, &[bn_diag::DiagId::DISPATCH]);
+                let set = traps::trap_set_symbol(state, &[bn_diag::DiagId::START_ERROR]);
                 state.span = saved;
                 text.emit(crate::runtime_abi::TRAP_REPORT_FAILURE.call([LlvmOperand::global(set)]));
                 arc_ops::emit_string_buffer(

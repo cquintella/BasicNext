@@ -295,12 +295,12 @@ impl InteractiveSession {
                     Some(Value::Integer(code, bn_types::IntegerType::Int32)),
                 )
             }
-            Flow::Return(Some(Value::Error { code, message, .. })) => {
+            Flow::Return(Some(error @ Value::Error { .. })) => {
                 self.state = backup_state;
                 self.cancel_flag.store(false, Ordering::Relaxed);
                 return Err(runtime_error(
-                    bn_diag::DiagId::DISPATCH,
-                    format!("{code}: {message}"),
+                    bn_diag::DiagId::START_ERROR,
+                    crate::render::render(&error),
                     start.span,
                 ));
             }
