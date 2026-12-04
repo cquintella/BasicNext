@@ -123,6 +123,12 @@ impl Executor<'_, '_> {
                         span,
                     ));
                 };
+                // The element count is the vector's `LEN`.
+                let count = dimensions
+                    .iter()
+                    .try_fold(1_u64, |count, length| count.checked_mul(*length as u64))
+                    .unwrap_or(u64::MAX);
+                super::overflow::vector_length(count, span)?;
                 let element_size = static_size_of(element).unwrap_or(1);
                 let total = dimensions.iter().try_fold(element_size, |size, length| {
                     size.checked_mul(u64::try_from(*length).ok()?)

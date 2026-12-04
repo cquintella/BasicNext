@@ -226,6 +226,40 @@ fn allocation_count_above_integer_is_too_large() {
 }
 
 #[test]
+fn vector_dimension_above_integer_is_numeric_overflow() {
+    assert_stops(
+        "diag-vector-dimension",
+        "FUNCTION Start() AS VOID\n    LET n AS INT64 = 2147483648\n    LET v AS INTEGER[n]\n    PRINT v[0]\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "NUMERIC_OVERFLOW",
+            message: "Numeric overflow: Numeric overflow while converting a value to INTEGER.",
+            line: 3,
+            column: 5,
+        },
+        true,
+    );
+}
+
+/// `bnc` does not lower a local vector of several declaration-time
+/// dimensions (`TARGET_UNSUPPORTED_TYPE`), so only `bni` reaches the length.
+#[test]
+fn vector_length_above_integer_is_numeric_overflow() {
+    assert_stops(
+        "diag-vector-length",
+        "FUNCTION Start() AS VOID\n    LET n AS INTEGER = 65536\n    LET v AS BYTE[n][n]\n    PRINT LEN(v)\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "NUMERIC_OVERFLOW",
+            message: "Numeric overflow: Numeric overflow while converting a value to INTEGER.",
+            line: 3,
+            column: 5,
+        },
+        false,
+    );
+}
+
+#[test]
 fn dispatch() {
     assert_stops(
         "diag-dispatch",

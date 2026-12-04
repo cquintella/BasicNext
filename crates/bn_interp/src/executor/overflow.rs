@@ -57,3 +57,10 @@ pub fn conversion_overflow(value: i128, kind: IntegerType, span: Span) -> Diagno
         span,
     )
 }
+
+/// The length of a vector of `count` elements: it is its `LEN`, so it must
+/// fit `INTEGER` (`0.7.md`, "Vectors"), else `NUMERIC_OVERFLOW`.
+pub(super) fn vector_length(count: u64, span: Span) -> Result<usize, Diagnostic> {
+    integer_from_u64(count, span)?;
+    usize::try_from(count).map_err(|_| integer_overflow(span))
+}

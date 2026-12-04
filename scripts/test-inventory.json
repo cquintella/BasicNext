@@ -120,6 +120,8 @@
     "bn::test/programs::diagnostic_codes::trap_exponent_too_large",
     "bn::test/programs::diagnostic_codes::trap_null_pointer_index",
     "bn::test/programs::diagnostic_codes::trap_performing_integer_operation",
+    "bn::test/programs::diagnostic_codes::vector_dimension_above_integer_is_numeric_overflow",
+    "bn::test/programs::diagnostic_codes::vector_length_above_integer_is_numeric_overflow",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_turn_reads_input_and_writes_its_output_through",
     "bn_os_process::test/interrupt::an_interrupt_sets_the_flag_and_the_process_goes_on",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_class_object_survives_its_turn_with_its_mutations",

@@ -110,7 +110,7 @@ impl Executor<'_, '_> {
                         *span,
                     )?
                     .0;
-                    let dimension = usize::try_from(value).map_err(|_| {
+                    let dimension = u64::try_from(value).map_err(|_| {
                         runtime_error(
                             if value < 0 {
                                 bn_diag::DiagId::INVALID_VECTOR_DIMENSION
@@ -121,6 +121,7 @@ impl Executor<'_, '_> {
                             *span,
                         )
                     })?;
+                    let dimension = super::overflow::vector_length(dimension, *span)?;
                     evaluated.push(dimension);
                 }
                 set(
