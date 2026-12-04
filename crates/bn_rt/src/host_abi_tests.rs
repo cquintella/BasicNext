@@ -204,12 +204,28 @@ fn host_context(ctx: *const bn_ctx) -> *mut std::ffi::c_void {
     unsafe { (*ctx).host_context }
 }
 
+#[test]
+fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
+    const CHILD: &str = "BN_HOST_STRING_LIVE_COUNT_CHILD";
+    const NAME: &str =
+        "host_abi::tests::host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs";
+    if std::env::var_os(CHILD).is_none() {
+        let result = crate::string::reexec::run_exact_child(NAME, CHILD);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    check_host_string_services();
+}
+
 #[allow(
     unsafe_code,
     reason = "tests host_string_bytes, host_string_new, and host_string_release across the C ABI"
 )]
-#[test]
-fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
+fn check_host_string_services() {
     let ctx = super::bn_abi_program_context();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);

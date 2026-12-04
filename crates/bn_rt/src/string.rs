@@ -948,7 +948,7 @@ pub(crate) unsafe fn free_record(pointer: *const c_char) {
 
 #[cfg(test)]
 #[path = "string_tests.rs"]
-mod reexec;
+pub(crate) mod reexec;
 
 #[cfg(test)]
 #[path = "string_unit_tests.rs"]

@@ -8,9 +8,9 @@
 
 use std::process::Output;
 
-pub(super) fn run_exact_child(name: &str, child_env: &str) -> Output {
+pub(crate) fn run_exact_child(name: &str, child_env: &str) -> Output {
     std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name])
+        .args(["--exact", name, "--nocapture"])
         .env(child_env, "1")
         .output()
         .expect("spawn string test child")
