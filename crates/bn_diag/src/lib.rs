@@ -135,7 +135,6 @@ diagnostic_registry! {
     TARGET_UNSUPPORTED_HOST { code: "TARGET_UNSUPPORTED_HOST", fluent: "target-unsupported-host", severity: Error, schema: TARGET_SUPPORT },
     TARGET_UNSUPPORTED_OP { code: "TARGET_UNSUPPORTED_OP", fluent: "target-unsupported-op", severity: Error, schema: TARGET_SUPPORT },
     TARGET_UNSUPPORTED_TYPE { code: "TARGET_UNSUPPORTED_TYPE", fluent: "target-unsupported-type", severity: Error, schema: TARGET_SUPPORT },
-    TARGET_UNSUPPORTED_LLVM { code: "TARGET_UNSUPPORTED_LLVM", fluent: "target-unsupported-llvm", severity: Error, schema: TARGET_SUPPORT },
     UNUSED_BINDING { code: "UNUSED_BINDING", fluent: "unused-binding", severity: Warning, schema: NAME },
     UNUSED_IMPORT { code: "UNUSED_IMPORT", fluent: "unused-import", severity: Warning, schema: MODULE },
     UNREACHABLE_CODE { code: "UNREACHABLE_CODE", fluent: "unreachable-code", severity: Warning, schema: CONTEXT },

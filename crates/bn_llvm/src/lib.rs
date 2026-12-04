@@ -402,10 +402,8 @@ pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), D
         ));
     }
     analyze_reachable(module, start).map_err(|error| {
-        let (code, message) = support_diagnostic(error.message());
-        let id = DiagId::from_code(code).unwrap_or(DiagId::TARGET_UNSUPPORTED_LLVM);
         let span = error.span().unwrap_or(start.span);
-        support_fact(id, target, message, span)
+        support_fact(error.id(), target, error.detail(), span)
     })?;
     Ok(())
 }
@@ -430,23 +428,6 @@ fn target_name(target: Target) -> &'static str {
     match target {
         Target::Native => "native",
     }
-}
-
-fn support_diagnostic(message: &str) -> (&'static str, &str) {
-    for code in [
-        "TARGET_UNSUPPORTED_HOST",
-        "TARGET_UNSUPPORTED_TYPE",
-        "TARGET_UNSUPPORTED_OP",
-        "TARGET_UNSUPPORTED_LLVM",
-    ] {
-        if let Some(rest) = message
-            .strip_prefix(code)
-            .and_then(|rest| rest.strip_prefix(": "))
-        {
-            return (code, rest);
-        }
-    }
-    ("TARGET_UNSUPPORTED_LLVM", message)
 }
 
 /// The capabilities the program requires (host-traits.md): those it imports

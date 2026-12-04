@@ -372,7 +372,6 @@ crates/bn_diag/src/lib.rs	identifier	STATIC_INITIALIZATION_CYCLE
 crates/bn_diag/src/lib.rs	identifier	STATIC_INITIALIZATION_CYCLE
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_ENTRYPOINT
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_HOST
-crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_OP
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_TYPE
 crates/bn_diag/src/lib.rs	identifier	TLS_PROVIDER_UNAVAILABLE
@@ -1470,11 +1469,6 @@ crates/bn_llvm/src/display_type.rs	prose	FUNCTION({}) AS {}
 crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}
 crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[]
 crates/bn_llvm/src/display_type.rs	prose	POINTER TO {}[{length}]
-crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_HOST
-crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
-crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_LLVM
-crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_OP
-crates/bn_llvm/src/lib.rs	identifier	TARGET_UNSUPPORTED_TYPE
 crates/bn_llvm/src/lib.rs	prose	LLVM entry point requires FUNCTION Start(), found {} parameter(s)
 crates/bn_llvm/src/lib.rs	prose	LLVM target requires an executable Start function
 crates/bn_llvm/src/lib.rs	prose	Start return type '{}' is unsupported; LLVM entry point supports VOID, VOID OR Error, or INTEGER
@@ -1529,11 +1523,7 @@ crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	prose	BYTE buffer
-crates/bn_llvm/src/llvm/functions.rs	prose	TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported
 crates/bn_llvm/src/llvm/general_alternative.rs	prose	a general alternative contains only `Class OR NULL` or `T OR Error`
-crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_HOST
-crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_OP
-crates/bn_llvm/src/llvm/helpers.rs	identifier	TARGET_UNSUPPORTED_TYPE
 crates/bn_llvm/src/llvm/helpers.rs	prose	<unknown source>
 crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for Phi with type '{}' is unavailable
 crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for allocation of '{type_name}' as '{}' is unavailable
@@ -1562,7 +1552,6 @@ crates/bn_llvm/src/llvm/helpers.rs	prose	unary operations
 crates/bn_llvm/src/llvm/helpers.rs	prose	unsupported HOST
 crates/bn_llvm/src/llvm/helpers.rs	prose	unsupported HOST call {name}
 crates/bn_llvm/src/llvm/helpers.rs	prose	validated return type
-crates/bn_llvm/src/llvm/helpers.rs	prose	{code}: {source_name}:{}:{}: {detail} in FUNCTION {}
 crates/bn_llvm/src/llvm/indirect_call.rs	prose	validated indirect function type
 crates/bn_llvm/src/llvm/is_emission.rs	prose	sentinel layout of an alternative
 crates/bn_llvm/src/llvm/is_emission.rs	prose	status layout of an alternative

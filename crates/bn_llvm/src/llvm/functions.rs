@@ -126,12 +126,18 @@ pub(crate) fn analyze_reachable<'a>(
     Ok(ordered)
 }
 
-fn validate_user_function(function: &Function) -> Result<(), String> {
+fn validate_user_function(function: &Function) -> Result<(), LoweringError> {
     if function_return_llvm(&function.return_type).is_none() {
-        return Err(format!(
-            "TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported",
-            function.name,
-            crate::display_type(&function.return_type)
+        return Err(LoweringError::unplaced(
+            bn_diag::DiagId::TARGET_UNSUPPORTED_TYPE,
+            bn_catalog::fill(
+                "llvm",
+                "function.return.unsupported",
+                &[
+                    ("name", &function.name),
+                    ("type", &crate::display_type(&function.return_type)),
+                ],
+            ),
         ));
     }
     Ok(())

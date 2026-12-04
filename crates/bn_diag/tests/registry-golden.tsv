@@ -99,7 +99,6 @@ START_NOT_FOUND	START_NOT_FOUND	Error	message:Text
 STATIC_INITIALIZATION_CYCLE	STATIC_INITIALIZATION_CYCLE	Error	message:Text
 TARGET_UNSUPPORTED_ENTRYPOINT	target-unsupported-entrypoint	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_HOST	target-unsupported-host	Error	target:Text,detail:Text
-TARGET_UNSUPPORTED_LLVM	target-unsupported-llvm	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_OP	target-unsupported-op	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_TYPE	target-unsupported-type	Error	target:Text,detail:Text
 TLS_PROVIDER_UNAVAILABLE	TLS_PROVIDER_UNAVAILABLE	Error	message:Text

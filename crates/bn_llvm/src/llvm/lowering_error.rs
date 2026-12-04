@@ -3,30 +3,48 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// The error of the lowering analysis: its message and, when one instruction
-// caused it, that instruction's source span, so that the target diagnostic
-// points at the call or statement rather than at the entry point.
+// The error of the lowering analysis: its target-support code, its detail and,
+// when one instruction caused it, that instruction's source span, so that the
+// target diagnostic points at the call or statement rather than at the entry
+// point. The code is a typed `DiagId`: every error names its own, so no
+// message is parsed to recover it.
 
+use bn_diag::DiagId;
 use bn_source::Span;
 use std::fmt;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LoweringError {
-    message: String,
+    id: DiagId,
+    detail: String,
     span: Option<Span>,
 }
 
 impl LoweringError {
     /// An error caused by the instruction at `span`.
-    pub(crate) fn at(message: String, span: Span) -> Self {
+    pub(crate) fn at(id: DiagId, detail: String, span: Span) -> Self {
         Self {
-            message,
+            id,
+            detail,
             span: Some(span),
         }
     }
 
-    pub(crate) fn message(&self) -> &str {
-        &self.message
+    /// An error with no single instruction behind it (a function signature).
+    pub(crate) fn unplaced(id: DiagId, detail: String) -> Self {
+        Self {
+            id,
+            detail,
+            span: None,
+        }
+    }
+
+    pub(crate) fn id(&self) -> DiagId {
+        self.id
+    }
+
+    pub(crate) fn detail(&self) -> &str {
+        &self.detail
     }
 
     /// The span of the instruction that caused the error, if one did.
@@ -35,25 +53,15 @@ impl LoweringError {
     }
 }
 
-/// An error with no single instruction behind it (a function signature).
-impl From<String> for LoweringError {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            span: None,
-        }
-    }
-}
-
 impl From<LoweringError> for String {
     fn from(error: LoweringError) -> Self {
-        error.message
+        error.to_string()
     }
 }
 
 impl fmt::Display for LoweringError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
+        write!(formatter, "{}: {}", self.id.code(), self.detail)
     }
 }
 

@@ -538,8 +538,8 @@ pub(crate) fn unsupported_instruction(
 ) -> LoweringError {
     let span = instruction.span();
     let source_name = module.source_name.as_deref().unwrap_or("<unknown source>");
-    let code = if detail.starts_with("unsupported HOST") {
-        "TARGET_UNSUPPORTED_HOST"
+    let id = if detail.starts_with("unsupported HOST") {
+        bn_diag::DiagId::TARGET_UNSUPPORTED_HOST
     } else if matches!(
         instruction,
         Instruction::Vector { .. }
@@ -548,15 +548,22 @@ pub(crate) fn unsupported_instruction(
             | Instruction::Index { .. }
             | Instruction::SetIndex { .. }
     ) {
-        "TARGET_UNSUPPORTED_TYPE"
+        bn_diag::DiagId::TARGET_UNSUPPORTED_TYPE
     } else {
-        "TARGET_UNSUPPORTED_OP"
+        bn_diag::DiagId::TARGET_UNSUPPORTED_OP
     };
-    let message = format!(
-        "{code}: {source_name}:{}:{}: {detail} in FUNCTION {}",
-        span.start.line, span.start.column, function.name
+    let detail = bn_catalog::fill(
+        "llvm",
+        "instruction.unsupported",
+        &[
+            ("source", &source_name),
+            ("line", &span.start.line),
+            ("column", &span.start.column),
+            ("detail", &detail),
+            ("function", &function.name),
+        ],
     );
-    LoweringError::at(message, span)
+    LoweringError::at(id, detail, span)
 }
 
 pub(crate) fn parse_integer(value: &str) -> Option<i128> {
