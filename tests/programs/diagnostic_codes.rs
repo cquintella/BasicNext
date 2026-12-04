@@ -58,8 +58,12 @@ fn interpreted(path: &Path, input: Option<&[u8]>) -> ProcessOutput {
 }
 
 fn compiled(directory: &TestDir, path: &Path) -> ProcessOutput {
+    compiled_with_input(directory, path, None)
+}
+
+fn compiled_with_input(directory: &TestDir, path: &Path, input: Option<&[u8]>) -> ProcessOutput {
     let artifact = compile_native(path, directory);
-    run(&mut std::process::Command::new(artifact), None, TIMEOUT).expect("run compiled program")
+    run(&mut std::process::Command::new(artifact), input, TIMEOUT).expect("run compiled program")
 }
 
 /// Runs `source` on `bni` and, when `native` is set, on `bnc`; both must stop
@@ -117,21 +121,28 @@ fn input_error() {
         &directory,
         "FUNCTION Start() AS VOID\n    LET s AS STRING OR EOF = \"\"\n    INPUT \"n\", s\n    PRINT s\nEND FUNCTION\n",
     );
-    // Not valid UTF-8: the interpreter's line read fails.
-    let mut output = interpreted(&path, Some(&[0xFF, 0xFE, b'\n']));
-    output.accept_expected_status();
-    assert!(!output.status.success(), "bni: should stop");
-    assert_report(
-        &String::from_utf8_lossy(&output.stderr),
-        &Expected {
-            severity: "error",
-            code: "INPUT_ERROR",
-            message: "Cannot read input: cannot read input: stream did not contain valid UTF-8",
-            line: 3,
-            column: 5,
-        },
-        "bni",
-    );
+    // Not valid UTF-8: the line read fails on both backends; neither takes
+    // it for the end of input.
+    let input: &[u8] = &[0xFF, 0xFE, b'\n'];
+    let outcomes = [
+        ("bni", interpreted(&path, Some(input))),
+        ("bnc", compiled_with_input(&directory, &path, Some(input))),
+    ];
+    for (backend, mut output) in outcomes {
+        output.accept_expected_status();
+        assert!(!output.status.success(), "{backend}: should stop");
+        assert_report(
+            &String::from_utf8_lossy(&output.stderr),
+            &Expected {
+                severity: "error",
+                code: "INPUT_ERROR",
+                message: "Cannot read input: cannot read input: stream did not contain valid UTF-8",
+                line: 3,
+                column: 5,
+            },
+            backend,
+        );
+    }
 }
 
 #[test]

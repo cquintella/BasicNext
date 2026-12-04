@@ -77,6 +77,12 @@ impl ConsoleError {
     }
 }
 
+/// Format an input read error consistently across backends (`INPUT_ERROR`).
+#[must_use]
+pub fn cannot_read_input(error: &impl std::fmt::Display) -> String {
+    bn_catalog::fill("console", "input.cannot_read", &[("error", error)])
+}
+
 /// Format an output write error consistently across backends.
 #[must_use]
 pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {

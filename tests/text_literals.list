@@ -1223,7 +1223,6 @@ crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding was released
 crates/bn_interp/src/executor/instructions.rs	prose	cannot flush output: {error}
-crates/bn_interp/src/executor/instructions.rs	prose	cannot read input: {error}
 crates/bn_interp/src/executor/instructions.rs	prose	cannot read the length of a NULL pointer
 crates/bn_interp/src/executor/instructions.rs	prose	field path store lacks resolved fields
 crates/bn_interp/src/executor/instructions.rs	prose	field path store lacks resolved fields

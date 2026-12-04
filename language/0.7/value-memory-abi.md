@@ -47,7 +47,7 @@ closed by its owning `*_close` operation.
 | BN integer `BYTE`/`INT8`/`INT16`/`INT32`/`INT64` and unsigned widths | LLVM `i8`/`i16`/`i32`/`i64`; signedness is an operation rule, not a different bit layout | Value copied; no pointer ownership | Checked language overflow/trap path, never LLVM poison | `src/llvm.rs`; `tests/codegen_tests.rs` numeric fixtures |
 | BN `FLOAT32` / `FLOAT64` | LLVM `float` / `double` | Value copied | BN floating semantics; no `nsw`/`nuw` flags | `src/llvm.rs`; `tests/codegen_tests.rs` |
 | BN `STRING` passed to `bn_rt` | LLVM `ptr` to a payload. A 16-byte header precedes it: atomic count, then byte length. A trailing NUL follows the payload. The length is authoritative | The buffer count is the value copy. `bn_rt_str_retain` / `bn_rt_str_release` adjust it. A count of `u64::MAX` is immortal. The callee borrows the payload for the call | A count past `i64::MAX`, or a release of zero, traps with a catalog sentence. A boundary that forbids U+0000 returns `Error` | `crates/bn_rt/src/string.rs`; `crates/bn_llvm/src/llvm/layout.rs` |
-| `INPUT()` result stored in a local variable | Heap STRING from `bn_rt_input_line`, or the payload of the static `@.bn_eof` sentinel | The assignment releases the previous STRING. End of input does not free a buffer; the sentinel is immortal | A null return from the runtime selects the EOF payload | `crates/bn_llvm/src/llvm/input_runtime.rs`; `crates/bn_rt/src/string.rs` |
+| `INPUT()` result stored in a local variable | Heap STRING from `bn_rt_input_line`, or the payload of the static `@.bn_eof` sentinel | The assignment releases the previous STRING. End of input does not free a buffer; the sentinel is immortal | A null return from the runtime selects the EOF payload; when `bn_rt_input_failed` reports a failed read instead, the program stops at the `INPUT` with `INPUT_ERROR`, as on `bni` | `crates/bn_llvm/src/llvm/input_runtime.rs`; `crates/bn_rt/src/string.rs` |
 | `BNValue` dispatch argument/result | `#[repr(C)] { kind: u32, flags: u32, payload: union }`; byte payload is `(const u8*, u32)` | Task copies the value; pointer payload is borrowed for task duration; result storage is caller-owned | `BNDispatchStatus`, distinct from language `Error` | `crates/bn_rt/src/dispatch_abi.rs` layout tests |
 | `BNDispatchError` | `#[repr(C)] { code: u32, message: char*, message_length: u32 }` | Runtime owns allocated message until freed (runtime exports `bn_rt_dispatch_error_free`; emitted AWAIT call-site free pending); null is accepted | Dispatch/tool failure, not a BN `Error` value | `crates/bn_rt/src/dispatch_abi.rs` |
 | Opaque network/dispatch handles | LLVM/C `i64` handle | Owning close operation invalidates the handle; use-after-close returns status/diagnostic | Runtime handle failure, never undefined behaviour | `src/llvm/runtime.rs`; `tests/runtime.rs` handle fixtures |
@@ -418,6 +418,7 @@ bn_rt_console_num_rows
 bn_rt_console_print_at
 bn_rt_host_num_procs
 bn_rt_input_line
+bn_rt_input_failed
 bn_rt_cstr_copy
 bn_rt_dataframe_close
 bn_rt_dataframe_column_count

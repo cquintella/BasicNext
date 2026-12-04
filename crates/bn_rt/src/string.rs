@@ -797,14 +797,32 @@ pub extern "C" fn bn_rt_print_str(text: *const c_char, _len: i64) {
     }
 }
 
-/// One line from stdin, without its trailing newline. Null means end of input.
+thread_local! {
+    /// Set when this thread's last `bn_rt_input_line` failed to read (an
+    /// `INPUT_ERROR` it recorded), as opposed to reaching the end of input.
+    static INPUT_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One line from stdin, without its trailing newline. Null means end of input
+/// or a failed read: [`bn_rt_input_failed`] tells them apart, and a failed
+/// read records its `INPUT_ERROR` for the calling site to report, as `bni`
+/// stops there.
 /// `reusable` is unused: the caller releases the previous buffer.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_input_line(_reusable: *mut c_char) -> *mut c_char {
     let mut line = String::new();
-    match std::io::stdin().read_line(&mut line) {
-        Ok(0) | Err(_) => std::ptr::null_mut(),
+    let read = std::io::stdin().read_line(&mut line);
+    INPUT_FAILED.with(|failed| failed.set(read.is_err()));
+    match read {
+        Ok(0) => std::ptr::null_mut(),
+        Err(error) => {
+            crate::trap_abi::record_failure(crate::RuntimeFailure {
+                code: bn_catalog::text("console", "input.error_code"),
+                facts: vec![("detail", crate::cannot_read_input(&error))],
+            });
+            std::ptr::null_mut()
+        }
         Ok(_) => {
             if line.ends_with('\n') {
                 line.pop();
@@ -815,6 +833,14 @@ pub extern "C" fn bn_rt_input_line(_reusable: *mut c_char) -> *mut c_char {
             c_string_from_bytes(line.as_bytes())
         }
     }
+}
+
+/// Nonzero when this thread's last `bn_rt_input_line` failed to read; its
+/// `INPUT_ERROR` is recorded for `bn_rt_trap_report_failure`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_input_failed() -> i32 {
+    i32::from(INPUT_FAILED.with(std::cell::Cell::get))
 }
 
 // The error record shares the STRING header and its release path: a STRING

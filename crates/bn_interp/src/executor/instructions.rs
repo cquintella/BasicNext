@@ -524,7 +524,7 @@ impl Executor<'_, '_> {
                 let count = self.input.read_line(&mut line).map_err(|error| {
                     runtime_error(
                         bn_diag::DiagId::INPUT_ERROR,
-                        format!("cannot read input: {error}"),
+                        bn_rt::cannot_read_input(&error),
                         *span,
                     )
                 })?;

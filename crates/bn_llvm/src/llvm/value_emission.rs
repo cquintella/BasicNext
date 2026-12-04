@@ -36,6 +36,18 @@ pub(crate) fn lower_value_emission(
             };
             let read = I::call(T::Ptr, func_name, vec![(T::Ptr, O::null())]);
             text.assign(format!("v{}", destination.0), read);
+            // A failed read is not the end of input: stop at this INPUT with the
+            // INPUT_ERROR the runtime recorded, as `bni` does.
+            crate::checked_status::emit_checked_i32(
+                text,
+                block_id,
+                *destination,
+                crate::runtime_abi::STR_INPUT_FAILED.call([]),
+                &format!("inputfailed{}", destination.0),
+                ICmpCond::Ne,
+                &[bn_diag::DiagId::INPUT_ERROR],
+                state,
+            );
         }
         Instruction::Length {
             destination,
