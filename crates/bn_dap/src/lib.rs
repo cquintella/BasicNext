@@ -60,6 +60,9 @@ struct SessionState {
     paused: bool,
     pause_requested: bool,
     step: Option<StepMode>,
+    /// Where a `next` was requested: it steps over that line, so the line
+    /// does not stop it again when a call on it returns.
+    step_origin: Option<(bn_source::SourceId, u64)>,
     terminate: bool,
     started: bool,
     stop_on_entry: bool,
@@ -514,7 +517,12 @@ fn execute_prepared(
             });
         let pause_requested = state.pause_requested;
         let step_pause = match state.step {
-            Some(StepMode::Next(target)) => (depth < target) || (depth <= target && line_changed),
+            Some(StepMode::Next(target)) => {
+                depth < target
+                    || (depth == target
+                        && line_changed
+                        && state.step_origin != Some((span.start.source_id, cur_line)))
+            }
             Some(StepMode::In) => line_changed || depth > prev_depth,
             Some(StepMode::Out(target)) => depth <= target && (depth < prev_depth || line_changed),
             None => false,
@@ -574,6 +582,7 @@ fn resume_session(session: &SharedSession, step: Option<StepMode>) {
     let (lock, condvar) = &**session;
     if let Ok(mut state) = lock.lock() {
         state.step = step;
+        state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
         state.paused = false;
         state
             .events
