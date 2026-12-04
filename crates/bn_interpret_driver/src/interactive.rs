@@ -273,6 +273,33 @@ fn top_level_bindings(program: &bn_frontend::ast::Program) -> std::collections::
     names
 }
 
+/// What frees each kind of holder named in `holders`, from the catalog: a
+/// variable is defined again or released, `_` is replaced by another
+/// expression turn, a `STATIC` field (`Class.field`) is assigned `NULL`.
+fn release_help(holders: &[String]) -> String {
+    let action_of = |holder: &String| {
+        if holder == "_" {
+            bn_catalog::text("session", "redefinition.release.underscore")
+        } else if holder.contains('.') {
+            bn_catalog::text("session", "redefinition.release.static")
+        } else {
+            bn_catalog::text("session", "redefinition.release.variable")
+        }
+    };
+    let mut actions: Vec<&str> = Vec::new();
+    for holder in holders {
+        let action = action_of(holder);
+        if !actions.contains(&action) {
+            actions.push(action);
+        }
+    }
+    bn_catalog::fill(
+        "session",
+        "redefinition.help",
+        &[("actions", &actions.join("; "))],
+    )
+}
+
 /// `SESSION_REDEFINITION_IN_USE` when the turn defines again a `CLASS` one of
 /// whose objects a carried value reaches, at the turn's first character.
 fn class_in_use(
@@ -315,6 +342,7 @@ fn class_in_use(
         vec![
             ("name".into(), class.into()),
             ("context".into(), holders.join(", ").into()),
+            ("release".into(), release_help(&holders).into()),
         ],
         vec![Label {
             span: Span {
@@ -325,7 +353,7 @@ fn class_in_use(
             text: None,
         }],
     );
-    // The schema (`name`, `context`) and the primary label are fixed here.
+    // The schema (`name`, `context`, `release`) and the primary label are fixed here.
     Some(diagnostic.unwrap_or_else(|reason| unreachable!("{reason}")))
 }
 

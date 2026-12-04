@@ -24,6 +24,7 @@ pub use crate::types::ModuleId;
 
 /// The environment variable that names the standard-library home.
 const BN_HOME_VARIABLE: &str = "BN_HOME";
+const MODULE_LIMIT_CODE: &str = "MODULE_LIMIT";
 
 /// Where an effective import root came from. Logged per root and per resolved
 /// module so a stray ancestor `modules/bn` can never hijack resolution silently.
@@ -395,10 +396,11 @@ impl Loader<'_> {
         let (source, span) = importer.expect("the root module is the first one loaded");
         Err(module_error(
             source,
-            "MODULE_LIMIT",
-            format!(
-                "module graph exceeds {} modules",
-                bn_limits::source::MAX_MODULES
+            MODULE_LIMIT_CODE,
+            bn_catalog::fill(
+                "frontend",
+                "msg.module_limit",
+                &[("limit", &bn_limits::source::MAX_MODULES)],
             ),
             span,
         ))
@@ -471,7 +473,7 @@ impl Loader<'_> {
         let id = ModuleId(u32::try_from(self.modules.len()).map_err(|_| {
             module_error(
                 &source,
-                "MODULE_LIMIT",
+                MODULE_LIMIT_CODE,
                 "module graph exceeds the portable module limit",
                 Span::unknown(),
             )

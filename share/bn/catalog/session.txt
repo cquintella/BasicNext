@@ -1,0 +1,8 @@
+# Interactive session texts (bn_interpret_driver). One `key = value` per
+# line; code refers to the key, never to the value.
+
+# SESSION_REDEFINITION_IN_USE: what frees each kind of holder.
+redefinition.release.variable = define the variable again or release it
+redefinition.release.underscore = run another expression turn, which replaces `_`
+redefinition.release.static = assign NULL to the STATIC field
+redefinition.help = {actions}; then define the class again

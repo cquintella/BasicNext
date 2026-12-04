@@ -63,6 +63,8 @@ mod schema {
     pub(super) const LIMIT: &[ArgumentSpec] = &[text("limit")];
     pub(super) const PATH_LIMIT: &[ArgumentSpec] = &[text("path"), text("limit")];
     pub(super) const NAME_CONTEXT: &[ArgumentSpec] = &[text("name"), text("context")];
+    pub(super) const NAME_CONTEXT_RELEASE: &[ArgumentSpec] =
+        &[text("name"), text("context"), text("release")];
     pub(super) const OPERATION: &[ArgumentSpec] = &[text("operation")];
     pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] =
         &[text("index"), text("bound"), text("context")];
@@ -217,7 +219,7 @@ diagnostic_registry! {
     SCRAPER_INPUT { code: "SCRAPER_INPUT", fluent: "SCRAPER_INPUT", severity: Error, schema: LEGACY_MESSAGE },
     SERVER_STATE { code: "SERVER_STATE", fluent: "SERVER_STATE", severity: Error, schema: LEGACY_MESSAGE },
     SESSION_CONFIG { code: "SESSION_CONFIG", fluent: "SESSION_CONFIG", severity: Error, schema: LEGACY_MESSAGE },
-    SESSION_REDEFINITION_IN_USE { code: "SESSION_REDEFINITION_IN_USE", fluent: "SESSION_REDEFINITION_IN_USE", severity: Error, schema: NAME_CONTEXT },
+    SESSION_REDEFINITION_IN_USE { code: "SESSION_REDEFINITION_IN_USE", fluent: "SESSION_REDEFINITION_IN_USE", severity: Error, schema: NAME_CONTEXT_RELEASE },
     STALE_HANDLE { code: "STALE_HANDLE", fluent: "STALE_HANDLE", severity: Error, schema: LEGACY_MESSAGE },
     START_NOT_FOUND { code: "START_NOT_FOUND", fluent: "START_NOT_FOUND", severity: Error, schema: LEGACY_MESSAGE },
     STATIC_INITIALIZATION_CYCLE { code: "STATIC_INITIALIZATION_CYCLE", fluent: "STATIC_INITIALIZATION_CYCLE", severity: Error, schema: LEGACY_MESSAGE },

@@ -207,4 +207,4 @@ SESSION_REDEFINITION_IN_USE = Class '{$name}' cannot be defined again while {$co
     .code = SESSION_REDEFINITION_IN_USE
     .label = class defined again
     .cause = a carried value reaches an object made by the earlier definition of this class
-    .help = define that variable again or release it, then define the class again
+    .help = {$release}

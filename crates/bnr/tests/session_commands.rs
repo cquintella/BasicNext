@@ -79,3 +79,70 @@ fn doc_names_the_members_of_a_host_capability() {
         "HOST.Fs is not a capability"
     );
 }
+
+/// `SESSION_REDEFINITION_IN_USE` help: each kind of holder is freed by its own
+/// action, not always by defining a variable again.
+mod redefinition_help {
+    use super::{ExecutionOutcome, ReplSession, ok, session};
+
+    const BOX_V1: &str = "CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS";
+    const BOX_V2: &str = "CLASS Box\n    PUBLIC size AS INTEGER = 1\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS";
+
+    /// The rendered refusal of the second `Box` definition.
+    fn refusal(session: &mut ReplSession, options: &bn_cli::options::Options) -> String {
+        match session.execute(BOX_V2, options) {
+            ExecutionOutcome::Failure {
+                diagnostic: Some(text),
+                ..
+            } => text,
+            other => panic!("expected SESSION_REDEFINITION_IN_USE, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_variable_holder_is_defined_again_or_released() {
+        let (mut session, options) = session();
+        ok(&mut session, &options, BOX_V1);
+        ok(&mut session, &options, "LET b AS Box = NEW Box()");
+        let text = refusal(&mut session, &options);
+        assert!(text.contains("SESSION_REDEFINITION_IN_USE"), "{text}");
+        assert!(
+            text.contains(
+                "help: define the variable again or release it; then define the class again"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_underscore_holder_is_replaced_by_another_expression_turn() {
+        let (mut session, options) = session();
+        ok(&mut session, &options, BOX_V1);
+        ok(&mut session, &options, "NEW Box()");
+        let text = refusal(&mut session, &options);
+        assert!(
+            text.contains(
+                "help: run another expression turn, which replaces `_`; then define the class again"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_static_field_holder_is_assigned_null() {
+        let (mut session, options) = session();
+        ok(&mut session, &options, BOX_V1);
+        ok(
+            &mut session,
+            &options,
+            "CLASS Holder\n    PUBLIC STATIC keep AS Box OR NULL = NULL\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS",
+        );
+        ok(&mut session, &options, "Holder.keep = NEW Box()");
+        ok(&mut session, &options, "1");
+        let text = refusal(&mut session, &options);
+        assert!(
+            text.contains("help: assign NULL to the STATIC field; then define the class again"),
+            "{text}"
+        );
+    }
+}
