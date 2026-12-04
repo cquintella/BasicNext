@@ -308,3 +308,43 @@ fn socket_buffer_bounds_stale_handles_and_unknown_members_fail_closed() {
         .expect_err("unknown member");
     assert_eq!(unknown.code, DiagId::HOST_CAPABILITY_UNAVAILABLE.code());
 }
+
+/// `INVALID_VALUE` in `CIDR.Contains` is an internal invariant: a `CIDR` value
+/// is made only by `CIDR.Parse`, which validates its text, so a program never
+/// hands the provider a network it cannot read. The guard is proved here, in
+/// the phase that emits it, with a record no program can build.
+#[test]
+fn a_cidr_record_with_an_unreadable_network_is_an_invalid_value() {
+    let mut core = TestCore::new(HostEnv::system(vec![]));
+    let mut provider = NetProvider::default();
+    let position = bn_source::Position {
+        source_id: bn_source::SourceId::UNKNOWN,
+        revision: bn_source::Revision::UNKNOWN,
+        offset: 0,
+        line: 4,
+        column: 11,
+    };
+    let span = Span {
+        start: position,
+        end: position,
+    };
+    let address = provider
+        .call(&mut core, "Address.Parse", vec![s("10.0.0.1")], span)
+        .expect("parse address");
+    let unreadable = Value::Record {
+        record: bn_value::RecordValue::new("HOST.Net.CIDR", vec![s("not-a-network"), i(8)]),
+    };
+    let error = provider
+        .call(&mut core, "CIDR.Contains", vec![unreadable, address], span)
+        .expect_err("a network that is not an address");
+    assert_eq!(error.code, DiagId::INVALID_VALUE.code());
+    assert_eq!(error.span, span);
+    let spec = error.structured.as_ref().expect("structured diagnostic");
+    assert_eq!(spec.id, DiagId::INVALID_VALUE);
+    assert_eq!(spec.id.fluent_id(), "INVALID_VALUE");
+    let rendered = bn_diag::Catalog::selected(None)
+        .expect("load default catalog")
+        .render(spec)
+        .expect("catalog renders diagnostic spec");
+    assert_eq!(rendered.code, "INVALID_VALUE");
+}

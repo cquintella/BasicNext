@@ -67,3 +67,26 @@ fn imported_pointer_identity_replaces_only_the_element() {
         "POINTER TO #2.Logger LeftBracket 3 RightBracket"
     );
 }
+
+/// `IR_LOWERING` is an internal invariant: the semantic pass records a type for
+/// every declaration it accepts, so lowering never finds one missing. The guard
+/// is proved here, in the phase that emits it, with a model that recorded none.
+#[test]
+fn a_declaration_without_a_recorded_type_is_an_ir_lowering_error() {
+    let mut at = span();
+    at.start.line = 6;
+    at.start.column = 9;
+    at.end = at.start;
+    let error = super::type_at(&crate::semantic::SemanticModel::default(), at)
+        .expect_err("the model recorded no type");
+    assert_eq!(error.code, bn_diag::DiagId::IR_LOWERING.code());
+    assert_eq!((error.span.start.line, error.span.start.column), (6, 9));
+    let spec = error.structured.as_ref().expect("structured diagnostic");
+    assert_eq!(spec.id, bn_diag::DiagId::IR_LOWERING);
+    assert_eq!(spec.id.fluent_id(), "ir-lowering");
+    let rendered = bn_diag::Catalog::selected(None)
+        .expect("load default catalog")
+        .render(spec)
+        .expect("catalog renders diagnostic spec");
+    assert_eq!(rendered.code, "IR_LOWERING");
+}

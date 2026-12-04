@@ -321,3 +321,92 @@ fn the_arc_verifier_reports_a_count_without_references() {
         error.message
     );
 }
+
+/// Asserts the code, the primary position and the catalog key of an
+/// interpreter diagnostic, and that the catalog renders it.
+fn assert_interpreter_diagnostic(
+    diagnostic: &bn_diag::Diagnostic,
+    expected: bn_diag::DiagId,
+    expected_span: bn_source::Span,
+    expected_catalog_key: &str,
+) {
+    assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
+    assert_eq!(diagnostic.span, expected_span, "primary span");
+    let spec = diagnostic
+        .structured
+        .as_ref()
+        .expect("structured diagnostic payload");
+    assert_eq!(spec.id, expected, "structured DiagId");
+    assert_eq!(spec.id.fluent_id(), expected_catalog_key, "catalog key");
+    let rendered = bn_diag::Catalog::selected(None)
+        .expect("load default catalog")
+        .render(spec)
+        .expect("catalog renders diagnostic spec");
+    assert_eq!(rendered.code, expected.code(), "catalog-rendered code");
+}
+
+fn span_at(line: usize, column: usize) -> bn_source::Span {
+    let position = bn_source::Position {
+        source_id: bn_source::SourceId::UNKNOWN,
+        revision: bn_source::Revision::UNKNOWN,
+        offset: 0,
+        line,
+        column,
+    };
+    bn_source::Span {
+        start: position,
+        end: position,
+    }
+}
+
+/// `UNINITIALIZED_VALUE` is an internal invariant: the semantic pass rejects a
+/// binding whose type has no default (a POINTER needs an initializer), so the
+/// validated IR never asks the interpreter for one. The guard is proved here,
+/// in the phase that emits it.
+#[test]
+fn a_default_for_a_type_without_one_is_an_uninitialized_value() {
+    let module = Module::default();
+    let mut input = std::io::Cursor::new(Vec::<u8>::new());
+    let mut output = Vec::new();
+    let host = HostEnv::system(Vec::new());
+    let mut executor = Executor::new(&module, &mut input, &mut output, &host, None, None, None);
+    let pointer = Type::Pointer {
+        element: Box::new(Type::Integer(IntegerType::Int32)),
+        length: bn_types::PointerLength::One,
+    };
+    let error = executor
+        .default_value(&pointer, &[], span_at(3, 9))
+        .expect_err("a POINTER has no default value");
+    assert_interpreter_diagnostic(
+        &error,
+        bn_diag::DiagId::UNINITIALIZED_VALUE,
+        span_at(3, 9),
+        "UNINITIALIZED_VALUE",
+    );
+}
+
+/// `FUNCTION_NOT_FOUND` from the named-call entry: the library callback takes
+/// the task name from the IR itself, so only a caller of the API can name a
+/// function the module does not define.
+#[test]
+fn a_named_call_to_a_function_the_module_lacks_is_function_not_found() {
+    let module = Module::default();
+    let mut input = std::io::Cursor::new(Vec::<u8>::new());
+    let mut output = Vec::new();
+    let host = HostEnv::system(Vec::new());
+    let error = super::execute_named_with_host(
+        &module,
+        "Missing",
+        Vec::new(),
+        &mut input,
+        &mut output,
+        &host,
+    )
+    .expect_err("the module defines no function named Missing");
+    assert_interpreter_diagnostic(
+        &error,
+        bn_diag::DiagId::FUNCTION_NOT_FOUND,
+        default_span(),
+        "function-not-found",
+    );
+}
