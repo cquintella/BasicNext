@@ -48,3 +48,19 @@ fn a_byte_size_past_the_address_range_overflows() {
     // 4 * 2^62 = 2^64, one past u64::MAX.
     assert_eq!(region_length(4, 1 << 62), Err(expected));
 }
+
+/// The rule is the count (`0.7.md`, "Pointer region length"): a count above
+/// the largest `INTEGER` is `ALLOCATION_TOO_LARGE` whatever its byte size.
+#[test]
+fn a_count_above_integer_is_too_large_even_when_its_byte_size_overflows() {
+    let expected = failure("allocation.too_large_code", "allocation.length_not_integer");
+    // 2^63 - 1 elements of 8 bytes do not fit a u64.
+    assert_eq!(region_length(i128::from(i64::MAX), 8), Err(expected));
+}
+
+#[test]
+fn a_count_past_the_address_range_is_too_large() {
+    let expected = failure("allocation.too_large_code", "allocation.length_not_integer");
+    assert_eq!(region_length(1 << 64, 1), Err(expected));
+    assert_eq!(region_length(i128::MAX, u64::MAX), Err(expected));
+}

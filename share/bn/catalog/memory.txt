@@ -3,8 +3,7 @@
 
 # ALLOCATION_SIZE_INVALID detail: the element count is negative.
 allocation.negative = numeric NEW length cannot be negative
-# ALLOCATION_SIZE_OVERFLOW details: the count or its byte size does not fit.
-allocation.length_overflow = allocation length does not fit the host
+# ALLOCATION_SIZE_OVERFLOW detail: the byte size of the region does not fit.
 allocation.byte_overflow = allocation byte size overflowed
 # ALLOCATION_TOO_LARGE details.
 allocation.host_limit = allocation exceeds the host limit

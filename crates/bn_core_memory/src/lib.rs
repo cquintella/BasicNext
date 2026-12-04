@@ -28,13 +28,17 @@ impl RegionFailure {
     }
 }
 
+// Basic Next targets 64-bit hosts only (DEC-80): a count that fits `INTEGER`
+// fits `usize`, and a `usize` converts to `u64` without loss.
+const _: [(); 64] = [(); usize::BITS as usize];
+
 /// The element count of a region of `count` elements of `element_bytes`
-/// each, or the failure that stops `NEW`: a negative count is
-/// `ALLOCATION_SIZE_INVALID`; a count or byte size past the host's range is
+/// each, or the failure that stops `NEW`, by the first rule `count` breaks: a
+/// negative count is `ALLOCATION_SIZE_INVALID`; a count past `INTEGER` is
+/// `ALLOCATION_TOO_LARGE` whatever its byte size, as the region's `LEN` is an
+/// `INTEGER` (`0.7.md`, "Pointer region length"); a byte size past `u64` is
 /// `ALLOCATION_SIZE_OVERFLOW`; a byte size past `isize::MAX` is
-/// `ALLOCATION_TOO_LARGE`. A count past `INTEGER` is `ALLOCATION_TOO_LARGE`
-/// too, as the region's `LEN` is an `INTEGER` (`0.7.md`, "Pointer region
-/// length").
+/// `ALLOCATION_TOO_LARGE`.
 ///
 /// # Errors
 /// The `RegionFailure` of the first rule `count` breaks.
@@ -45,12 +49,15 @@ pub fn region_length(count: i128, element_bytes: u64) -> Result<usize, RegionFai
             "allocation.negative",
         ));
     }
-    let length = usize::try_from(count).map_err(|_| {
-        RegionFailure::new("allocation.overflow_code", "allocation.length_overflow")
-    })?;
-    let bytes = u64::try_from(length)
-        .ok()
-        .and_then(|length| length.checked_mul(element_bytes))
+    let Ok(integer) = i32::try_from(count) else {
+        return Err(RegionFailure::new(
+            "allocation.too_large_code",
+            "allocation.length_not_integer",
+        ));
+    };
+    let length = integer.unsigned_abs();
+    let bytes = u64::from(length)
+        .checked_mul(element_bytes)
         .ok_or_else(|| {
             RegionFailure::new("allocation.overflow_code", "allocation.byte_overflow")
         })?;
@@ -60,13 +67,7 @@ pub fn region_length(count: i128, element_bytes: u64) -> Result<usize, RegionFai
             "allocation.host_limit",
         ));
     }
-    if i32::try_from(length).is_err() {
-        return Err(RegionFailure::new(
-            "allocation.too_large_code",
-            "allocation.length_not_integer",
-        ));
-    }
-    Ok(length)
+    Ok(length as usize)
 }
 
 #[cfg(test)]

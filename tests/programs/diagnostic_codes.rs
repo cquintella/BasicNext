@@ -178,22 +178,6 @@ fn invalid_numeric_conversion() {
 }
 
 #[test]
-fn allocation_size_overflow() {
-    assert_stops(
-        "diag-allocation-overflow",
-        "FUNCTION Start() AS VOID\n    LET n AS INT64 = 9223372036854775807\n    LET region AS POINTER TO INT64[] = NEW INT64[n]\n    region[0] = 1\nEND FUNCTION\n",
-        &Expected {
-            severity: "error",
-            code: "ALLOCATION_SIZE_OVERFLOW",
-            message: "Allocation size overflow: allocation byte size overflowed",
-            line: 3,
-            column: 40,
-        },
-        true,
-    );
-}
-
-#[test]
 fn allocation_size_invalid() {
     assert_stops(
         "diag-allocation-invalid",
@@ -220,6 +204,24 @@ fn allocation_count_above_integer_is_too_large() {
             message: "Allocation too large: the region length does not fit INTEGER, the type of its LEN",
             line: 3,
             column: 39,
+        },
+        true,
+    );
+}
+
+/// The rule is the count, not its byte size: a count so large that its byte
+/// size overflows the address range is still a count above `INTEGER`.
+#[test]
+fn allocation_count_far_above_integer_is_too_large() {
+    assert_stops(
+        "diag-allocation-far-above-integer",
+        "FUNCTION Start() AS VOID\n    LET n AS INT64 = 9223372036854775807\n    LET region AS POINTER TO INT64[] = NEW INT64[n]\n    region[0] = 1\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "ALLOCATION_TOO_LARGE",
+            message: "Allocation too large: the region length does not fit INTEGER, the type of its LEN",
+            line: 3,
+            column: 40,
         },
         true,
     );
