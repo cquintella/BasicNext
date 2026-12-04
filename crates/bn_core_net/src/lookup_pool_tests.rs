@@ -102,6 +102,13 @@ fn the_ceiling_refuses_lookups_past_the_places_in_flight() {
         thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(pool.in_flight(), IN_FLIGHT_MAX);
+    // Open the gate only once every refused caller has returned: a caller that
+    // starts late would otherwise find a free place and be admitted.
+    while callers.iter().filter(|c| c.is_finished()).count() < CALLERS - IN_FLIGHT_MAX
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
     silence.open.store(true, Ordering::Release);
     let outcomes: Vec<_> = callers.into_iter().map(|c| c.join().unwrap()).collect();
     let refused = outcomes
