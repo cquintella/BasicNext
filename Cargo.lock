@@ -131,6 +131,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_core_memory"
+version = "0.7.0"
+dependencies = [
+ "bn_catalog",
+]
+
+[[package]]
 name = "bn_core_net"
 version = "0.7.0"
 dependencies = [
@@ -258,6 +265,7 @@ dependencies = [
  "bn_abi",
  "bn_catalog",
  "bn_copy_abi",
+ "bn_core_memory",
  "bn_core_text",
  "bn_diag",
  "bn_ir",
@@ -368,6 +376,7 @@ dependencies = [
  "bn_copy_abi",
  "bn_core_config",
  "bn_core_fs",
+ "bn_core_memory",
  "bn_core_net",
  "bn_core_text",
  "bn_host_env",

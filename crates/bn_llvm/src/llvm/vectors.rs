@@ -252,7 +252,7 @@ fn memory_fact(key: &str) -> Fact {
     Fact::Text(bn_catalog::text("memory", key).into())
 }
 
-/// The size rule of `NEW T[n]` (`bn_rt::region_length`, shared with `bni`)
+/// The size rule of `NEW T[n]` (`bn_core_memory::region_length`, shared with `bni`)
 /// before the allocation: the runtime records the failure and the site
 /// reports it. `count` is an `i128`.
 fn emit_region_size_checks(

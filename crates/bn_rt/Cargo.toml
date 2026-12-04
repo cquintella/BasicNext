@@ -25,6 +25,7 @@ bn_catalog = { path = "../bn_catalog" }
 bn_copy_abi = { path = "../bn_copy_abi" } # handle tables of one module copy
 bn_core_config = { path = "../bn_core_config" }
 bn_core_fs = { path = "../bn_core_fs" }
+bn_core_memory = { path = "../bn_core_memory" }
 bn_core_net = { path = "../bn_core_net", optional = true }
 bn_core_text = { path = "../bn_core_text" }
 bn_host_env = { path = "../bn_host_env" }

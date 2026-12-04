@@ -44,15 +44,10 @@ impl Executor<'_, '_> {
             Some(argument) => integer(value(values, *argument, span)?, span)?.0,
             None => 1,
         };
-        let count = bn_rt::region_length(requested, element_size).map_err(|failure| {
+        let count = bn_core_memory::region_length(requested, element_size).map_err(|failure| {
             let id = bn_diag::DiagId::from_code(failure.code)
                 .unwrap_or(bn_diag::DiagId::ALLOCATION_TOO_LARGE);
-            let detail = failure
-                .facts
-                .into_iter()
-                .map(|(_, detail)| detail)
-                .collect::<String>();
-            runtime_error(id, detail, span)
+            runtime_error(id, failure.detail.to_owned(), span)
         })?;
         let initial = pointer_element_default(element, span)?;
         let handle = self.register_allocation(&display_element(element), span);
