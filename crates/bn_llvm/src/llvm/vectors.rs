@@ -179,22 +179,36 @@ pub(crate) fn emit_allocate(
             T::I64 | T::Double | T::Ptr => 8,
             _ => 4,
         };
-        let len_op = if let Some(len_value) = arguments.first().copied() {
+        let count = if let Some(len_value) = arguments.first().copied() {
             let len_ty = analysis
                 .values
                 .get(&len_value)
                 .expect("validated allocate length type");
-            coerce_to_type(
-                text,
-                analysis.module,
-                len_value,
-                len_ty,
-                &Type::Integer(IntegerType::Int32),
-            )
+            let width = llvm_type(len_ty).expect("validated allocate length type");
+            if width == T::I128 {
+                v(len_value)
+            } else {
+                let widen = if crate::type_names::is_unsigned(len_ty) {
+                    CastOp::ZExt
+                } else {
+                    CastOp::SExt
+                };
+                text.assign(
+                    format!("alloccount{dest}"),
+                    I::cast(widen, width, v(len_value), T::I128),
+                );
+                r("alloccount")
+            }
         } else {
-            O::int(1)
+            O::int128(1)
         };
-        let length = len_op;
+        emit_region_size_checks(text, site, dest, &count, elem_bytes);
+        // The checks leave a count that fits `INTEGER`, the region's length.
+        text.assign(
+            format!("alloclen32{dest}"),
+            I::cast(CastOp::Trunc, T::I128, count, T::I32),
+        );
+        let length = r("alloclen32");
         let wide = I::cast(CastOp::ZExt, T::I32, length.clone(), T::I64);
         text.assign(format!("alloclen{dest}"), wide);
         let bytes = I::binary(BinaryOp::Mul, T::I64, r("alloclen"), O::uint(elem_bytes));
@@ -206,6 +220,17 @@ pub(crate) fn emit_allocate(
         text.assign(format!("allocall{dest}"), all);
         let args = vec![(T::I64, O::int(1)), (T::I64, r("allocall"))];
         text.assign(format!("allocbase{dest}"), I::call(T::Ptr, "calloc", args));
+        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r("allocbase"), O::null());
+        text.assign(format!("allocnull{dest}"), failed);
+        traps::emit_trap(
+            text,
+            site.block_id,
+            site.state,
+            &r("allocnull"),
+            format!("allocreserved{dest}"),
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            vec![("detail", memory_fact("allocation.not_reserved"))],
+        );
         let elements = I::gep(T::I8, r("allocbase"), vec![(T::I64, header)]);
         text.assign(format!("allocptr{dest}"), elements);
         emit_fat(
@@ -220,6 +245,54 @@ pub(crate) fn emit_allocate(
     let bytes = object_bytes.max(u64::from(OBJECT_HEADER_BYTES) + 4);
     let args = vec![(T::I64, O::int(1)), (T::I64, O::uint(bytes))];
     text.assign(format!("v{dest}"), I::call(T::Ptr, "calloc", args));
+}
+
+/// A catalog text of the `memory` domain as a trap fact.
+fn memory_fact(key: &str) -> Fact {
+    Fact::Text(bn_catalog::text("memory", key).into())
+}
+
+/// The size rule of `NEW T[n]` (`bn_rt::region_length`, shared with `bni`)
+/// before the allocation: the runtime records the failure and the site
+/// reports it. `count` is an `i128`.
+fn emit_region_size_checks(
+    text: &mut crate::ir::LlvmModule,
+    site: &mut crate::native_args::CallSite<'_>,
+    dest: u32,
+    count: &O,
+    elem_bytes: u64,
+) {
+    let low = format!("alloccountlo{dest}");
+    text.assign(&low, I::cast(CastOp::Trunc, T::I128, count.clone(), T::I64));
+    let upper = format!("alloccounthi128_{dest}");
+    let shift = I::binary(BinaryOp::LShr, T::I128, count.clone(), O::int128(64));
+    text.assign(&upper, shift);
+    let high = format!("alloccounthi{dest}");
+    text.assign(
+        &high,
+        I::cast(CastOp::Trunc, T::I128, O::reg(&upper), T::I64),
+    );
+    let call =
+        crate::runtime_abi::REGION_LENGTH.call([O::reg(&low), O::reg(&high), O::uint(elem_bytes)]);
+    let status = format!("allocrule{dest}");
+    text.assign(&status, call);
+    let failed = format!("allocrulefailed{dest}");
+    text.assign(
+        &failed,
+        I::icmp(ICmpCond::Ne, T::I32, O::reg(&status), O::int(0)),
+    );
+    traps::emit_failure_trap(
+        text,
+        site.block_id,
+        site.state,
+        &O::reg(&failed),
+        format!("allocruleok{dest}"),
+        &[
+            bn_diag::DiagId::ALLOCATION_SIZE_INVALID,
+            bn_diag::DiagId::ALLOCATION_SIZE_OVERFLOW,
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+        ],
+    );
 }
 
 pub(crate) fn emit_store_object_class(

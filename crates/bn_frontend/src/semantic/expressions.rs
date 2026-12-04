@@ -239,7 +239,7 @@ impl Analyzer {
                     {
                         return Err(error(
                             DiagId::ALLOCATION_SIZE_INVALID,
-                            "numeric NEW length cannot be negative",
+                            bn_catalog::text("memory", "allocation.negative"),
                             argument.span,
                         ));
                     }

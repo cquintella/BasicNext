@@ -383,6 +383,7 @@ dependencies = [
 name = "bn_runtime"
 version = "0.7.0"
 dependencies = [
+ "bn_catalog",
  "bn_diag",
  "bn_source",
  "bn_value",

@@ -893,7 +893,7 @@ fn execute_with_host_inner<'debug>(
         }
         Flow::Return(Some(Value::Error { code, message, .. })) => Err(runtime_error(
             bn_diag::DiagId::DISPATCH,
-            format!("{code}: {message}"),
+            bn_rt::start_error_detail(i64::from(code), &message),
             start.span,
         )),
         Flow::Return(Some(_)) => Err(runtime_error(

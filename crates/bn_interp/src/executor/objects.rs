@@ -32,25 +32,6 @@ impl Executor<'_, '_> {
         values: &ValueSlots,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let count = if let Some(argument) = arguments.first() {
-            let (count, _) = integer(value(values, *argument, span)?, span)?;
-            if count < 0 {
-                return Err(runtime_error(
-                    bn_diag::DiagId::ALLOCATION_SIZE_INVALID,
-                    "numeric NEW length cannot be negative",
-                    span,
-                ));
-            }
-            usize::try_from(count).map_err(|_| {
-                runtime_error(
-                    bn_diag::DiagId::ALLOCATION_SIZE_OVERFLOW,
-                    "allocation length does not fit the host",
-                    span,
-                )
-            })?
-        } else {
-            1
-        };
         let element_size = pointer_element_size(element).ok_or_else(|| {
             super::type_mismatch(
                 "numeric pointer element",
@@ -59,23 +40,20 @@ impl Executor<'_, '_> {
                 span,
             )
         })?;
-        let bytes = u64::try_from(count)
-            .ok()
-            .and_then(|count| count.checked_mul(element_size))
-            .ok_or_else(|| {
-                runtime_error(
-                    bn_diag::DiagId::ALLOCATION_SIZE_OVERFLOW,
-                    "allocation byte size overflowed",
-                    span,
-                )
-            })?;
-        if bytes > isize::MAX as u64 {
-            return Err(runtime_error(
-                bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-                "allocation exceeds the host limit",
-                span,
-            ));
-        }
+        let requested = match arguments.first() {
+            Some(argument) => integer(value(values, *argument, span)?, span)?.0,
+            None => 1,
+        };
+        let count = bn_rt::region_length(requested, element_size).map_err(|failure| {
+            let id = bn_diag::DiagId::from_code(failure.code)
+                .unwrap_or(bn_diag::DiagId::ALLOCATION_TOO_LARGE);
+            let detail = failure
+                .facts
+                .into_iter()
+                .map(|(_, detail)| detail)
+                .collect::<String>();
+            runtime_error(id, detail, span)
+        })?;
         let initial = pointer_element_default(element, span)?;
         let handle = self.register_allocation(&display_element(element), span);
         self.memory.insert(handle, count, initial, span)?;

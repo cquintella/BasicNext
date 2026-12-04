@@ -152,7 +152,7 @@ fn allocation_payload<T: Clone>(
     payload.try_reserve_exact(length).map_err(|_| {
         heap_error(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-            "allocation payload cannot be reserved",
+            bn_catalog::text("memory", "allocation.not_reserved"),
             span,
         )
     })?;

@@ -265,3 +265,20 @@ pub fn fail_at(trap: *const c_char, code: &str, message: &str) -> ! {
 #[cfg(test)]
 #[path = "trap_abi_tests.rs"]
 mod tests;
+
+/// [`crate::region::region_length`] for native code: `count` is the `i128`
+/// split into its low and high halves. Returns 0 when the region may be
+/// allocated, else 1 after recording the failure for the calling site
+/// ([`bn_rt_trap_report_failure`]).
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_region_length(low: u64, high: i64, element_bytes: u64) -> i32 {
+    let count = (i128::from(high) << 64) | i128::from(low);
+    match crate::region::region_length(count, element_bytes) {
+        Ok(_) => 0,
+        Err(failure) => {
+            record_failure(failure);
+            1
+        }
+    }
+}

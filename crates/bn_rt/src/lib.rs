@@ -48,6 +48,7 @@ mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
 pub mod library_stop_abi;
+pub mod region;
 mod stack_abi;
 #[cfg(feature = "net")]
 pub use bn_core_net as net;
@@ -66,6 +67,7 @@ mod vector_abi;
 pub use console::{cannot_read_input, cannot_write_output};
 pub use console::{libc_fflush, libc_write_stdout};
 pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
+pub use region::region_length;
 pub use stack_abi::bn_rt_stack_check;
 pub use string::c_string;
 pub use vector_abi::{Row, bn_rt_vector_nest};
@@ -74,7 +76,7 @@ pub use bn_core_fs::FsEntryPolicy;
 pub use console::{ConsoleError, beep, cls, num_cols, num_rows, print_at};
 pub use error_abi::{
     bn_rt_error_code, bn_rt_error_field, bn_rt_error_print, bn_rt_error_take, bn_rt_error_wrap,
-    set_error, set_error_report, take_error_report,
+    bn_rt_start_error, set_error, set_error_report, start_error_detail, take_error_report,
 };
 pub use exec::*;
 pub use file_abi::*;

@@ -189,7 +189,23 @@ fn allocation_size_overflow() {
             line: 3,
             column: 40,
         },
-        false,
+        true,
+    );
+}
+
+#[test]
+fn allocation_size_invalid() {
+    assert_stops(
+        "diag-allocation-invalid",
+        "FUNCTION Start() AS VOID\n    LET n AS INT64 = -1\n    LET region AS POINTER TO INT64[] = NEW INT64[n]\n    region[0] = 1\nEND FUNCTION\n",
+        &Expected {
+            severity: "error",
+            code: "ALLOCATION_SIZE_INVALID",
+            message: "Invalid allocation length: numeric NEW length cannot be negative",
+            line: 3,
+            column: 40,
+        },
+        true,
     );
 }
 
@@ -205,7 +221,7 @@ fn dispatch() {
             line: 2,
             column: 1,
         },
-        false,
+        true,
     );
 }
 

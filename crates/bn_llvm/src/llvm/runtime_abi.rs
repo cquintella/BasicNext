@@ -52,6 +52,8 @@ signatures! {
     ERROR_CODE = "bn_rt_error_code"(Ptr) -> I64;
     ERROR_FIELD = "bn_rt_error_field"(Ptr, I32) -> Ptr;
     ERROR_PRINT = "bn_rt_error_print"(I64, Ptr) -> Void;
+    ERROR_START = "bn_rt_start_error"(I64, Ptr) -> Void;
+    REGION_LENGTH = "bn_rt_region_length"(I64, I64, I64) -> I32;
     ERROR_SET_REPORT = "bn_rt_error_set_report"(I32, Ptr, Ptr, Ptr) -> Void;
     ERROR_TAKE = "bn_rt_error_take"(I32, Ptr) -> Ptr;
     ERROR_WRAP = "bn_rt_error_wrap"(I1, Ptr, Ptr) -> Ptr;

@@ -774,7 +774,6 @@ crates/bn_frontend/src/semantic/expressions.rs	prose	indexable value
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexed expression has no resolved type
 crates/bn_frontend/src/semantic/expressions.rs	prose	inferable element type
 crates/bn_frontend/src/semantic/expressions.rs	prose	number or BOOLEAN
-crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length cannot be negative
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length must be integral
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric assignment target
 crates/bn_frontend/src/semantic/expressions.rs	prose	operand accepted by operator
@@ -1234,11 +1233,7 @@ crates/bn_interp/src/executor/instructions.rs	prose	value without length
 crates/bn_interp/src/executor/instructions.rs	prose	vector dimension is unavailable
 crates/bn_interp/src/executor/instructions.rs	prose	vector dimension must be a non-negative size
 crates/bn_interp/src/executor/library_calls.rs	prose	{library} provider unavailable
-crates/bn_interp/src/executor/objects.rs	prose	allocation byte size overflowed
-crates/bn_interp/src/executor/objects.rs	prose	allocation exceeds the host limit
-crates/bn_interp/src/executor/objects.rs	prose	allocation length does not fit the host
 crates/bn_interp/src/executor/objects.rs	prose	non-numeric type
-crates/bn_interp/src/executor/objects.rs	prose	numeric NEW length cannot be negative
 crates/bn_interp/src/executor/objects.rs	prose	numeric pointer element
 crates/bn_interp/src/executor/objects.rs	prose	pointer allocation
 crates/bn_interp/src/executor/observation.rs	prose	execution terminated by debugger
@@ -1922,7 +1917,6 @@ crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path traverses a non-dire
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path traverses a symlink
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem target is not a regular file
 crates/bn_runtime/src/heap.rs	prose	allocation handle refers to released memory
-crates/bn_runtime/src/heap.rs	prose	allocation payload cannot be reserved
 crates/bn_runtime/src/heap.rs	prose	the ARC core issued a handle whose slot is still in use
 crates/bn_runtime/src/heap.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
