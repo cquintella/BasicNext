@@ -4,3 +4,10 @@
 
 transport.header_too_long = {protocol} header line exceeds {limit} bytes
 transport.threads_failed = {protocol} transport threads failed to start: {error}
+
+# A value in the debug adapter's `variables` (ide-tooling.md): the text
+# `PRINT` writes, then its canonical type name; a STRING is quoted.
+debug.typed_value = {text} AS {type}
+debug.quoted_text = "{text}"
+debug.string_type = STRING
+debug.boolean_type = BOOLEAN

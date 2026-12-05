@@ -148,6 +148,15 @@ pub fn operator_spelling(operator: &str) -> &str {
     }
 }
 
+/// The canonical BN name of a floating-point type (`TYPEOF`).
+#[must_use]
+pub const fn float_type_name(kind: FloatType) -> &'static str {
+    match kind {
+        FloatType::Float32 => "FLOAT32",
+        FloatType::Float64 => "FLOAT64",
+    }
+}
+
 /// The BN spelling of an integer type (`INT32`), for diagnostics on both
 /// backends.
 #[must_use]

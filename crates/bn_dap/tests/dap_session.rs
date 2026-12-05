@@ -453,8 +453,8 @@ mod session {
                 .unwrap_or_else(|| panic!("local {name}: {locals:?}"))
                 .clone()
         };
-        // A scalar's text is not specified yet (ide-tooling.md says "value
-        // snapshots"; the issue log asks for the form): the binding is shown.
+        // A scalar is its PRINT text and its canonical type (ide-tooling.md).
+        assert_eq!(local("count")["value"], "3 AS INT32");
         assert_eq!(local("count")["variablesReference"], 0);
         let object = local("b");
         let value = object["value"].as_str().expect("object value");
@@ -478,7 +478,9 @@ mod session {
             .expect("children")
             .clone();
         assert!(
-            children.iter().any(|child| child["name"] == "label"),
+            children
+                .iter()
+                .any(|child| child["name"] == "label" && child["value"] == "\"b\" AS STRING"),
             "{children:?}"
         );
         assert!(

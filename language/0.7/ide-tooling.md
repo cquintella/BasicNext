@@ -42,6 +42,12 @@ that callback. It reports instruction source spans and read-only symbol/value
 snapshots without evaluating user expressions; DAP `scopes` and `variables`
 expose those snapshots.
 
+A scalar value in `variables` is the text `PRINT` writes for it, followed by
+` AS ` and its canonical type name (`TYPEOF`): `3 AS INT32`, `2.5 AS FLOAT64`,
+`TRUE AS BOOLEAN`; a `STRING` is shown between double quotes (`"b" AS STRING`).
+`NULL`, `NA` and `EOF` are shown as themselves. An object keeps its class,
+id and strong count.
+
 ## Boundaries
 
 - LSP and DAP are tools, not BN syntax, keywords, `HOST` capabilities, or
