@@ -38,8 +38,8 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ```
 
-- `FUNCTION Start()`: every program begins here. `Start` returns `VOID` or
-  `INTEGER`; an `INTEGER` becomes the process exit status.
+- `FUNCTION Start()`: every program begins here. `Start` returns `VOID`,
+  `INTEGER` or `VOID OR Error`; an `INTEGER` becomes the process exit status.
 - `PRINT "Basic Next", counter`: prints its values separated by a space.
 - `LET counter AS INTEGER = 0`: a variable states its type and starts with a
   value.

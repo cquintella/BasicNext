@@ -319,11 +319,8 @@ fn failed_build_writes_partial_process_log_with_failure_stage() {
     fs::create_dir_all(&directory).expect("failed build log directory");
     let log_path = directory.join("failed.log");
     let entry_path = directory.join("entry.bn");
-    fs::write(
-        &entry_path,
-        "FUNCTION Start() AS STRING\n    RETURN \"unsupported\"\nEND FUNCTION\n",
-    )
-    .expect("write entry source");
+    fs::write(&entry_path, "FUNCTION Helper() AS VOID\nEND FUNCTION\n")
+        .expect("write entry source");
     let output = bnc()
         .args([
             entry_path.to_str().expect("UTF-8 entry path"),
@@ -392,11 +389,8 @@ fn config_file_controls_process_log_level_and_destination() {
     let output_path = directory.join("hello");
     let log_path = directory.join("configured.log");
     let entry_path = directory.join("entry.bn");
-    fs::write(
-        &entry_path,
-        "FUNCTION Start() AS STRING\n    RETURN \"unsupported\"\nEND FUNCTION\n",
-    )
-    .expect("write entry source");
+    fs::write(&entry_path, "FUNCTION Helper() AS VOID\nEND FUNCTION\n")
+        .expect("write entry source");
     fs::write(
         &config_path,
         format!(

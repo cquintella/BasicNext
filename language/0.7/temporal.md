@@ -47,7 +47,7 @@ IANA identifiers (`UTC`, `Area/Location`, `Etc/GMT*`). `Parse` checks the
 shape only; it does not look the name up in the TZDB. An identifier of the right
 shape that the TZDB does not know (`Not/AZone`) is a `TIMEZONE` until an
 operation needs its rules: `TimeZone.Offset`, `TimeZone.IsDST`,
-`Timestamp.AtZone` and `Timestamp.FromLocal` raise `INVALID_TIMEZONE` then (BDFL
-decision, 2026-12-05). `Timestamp.AtZone` formats
+`Timestamp.AtZone` and `Timestamp.FromLocal` raise `INVALID_TIMEZONE` then
+(BDFL decision, 2026-12-05). `Timestamp.AtZone` formats
 local civil components and timezone offset. `Timestamp.FromLocal` converts local
 civil date and time in a timezone back into UTC `TIMESTAMP`.

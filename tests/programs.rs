@@ -49,6 +49,8 @@ mod conformance;
 mod destructuring;
 #[path = "programs/diagnostic_codes.rs"]
 mod diagnostic_codes;
+#[path = "programs/entry_point.rs"]
+mod entry_point;
 #[path = "programs/exec_signal_child.rs"]
 mod exec_signal_child;
 #[path = "programs/float32_literals.rs"]

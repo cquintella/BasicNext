@@ -561,6 +561,15 @@ impl Analyzer {
                 .as_ref()
                 .map(|signature| self.resolve_reference(&signature.return_type));
             self.record_return_type(signature.as_ref(), return_type.as_ref());
+            if *kind == DeclarationKind::Function && name == bn_ir::names::ENTRY {
+                entry_point::validate_entry(
+                    signature
+                        .as_ref()
+                        .map_or(0, |signature| signature.parameters.len()),
+                    return_type.as_ref(),
+                    *span,
+                )?;
+            }
             let previous_class = std::mem::replace(
                 &mut self.current_class,
                 (*kind == DeclarationKind::Class).then(|| name.clone()),

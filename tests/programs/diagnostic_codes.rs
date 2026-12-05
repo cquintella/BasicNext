@@ -106,7 +106,7 @@ fn invalid_start() {
         &Expected {
             severity: "error",
             code: "INVALID_START",
-            message: "Invalid FUNCTION Start: FUNCTION Start must return VOID or INTEGER",
+            message: "Invalid FUNCTION Start: FUNCTION Start must return VOID, INTEGER or VOID OR Error",
             line: 1,
             column: 1,
         },

@@ -22,6 +22,8 @@ pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
 #[path = "semantic/diagnostics.rs"]
 mod diagnostics;
+#[path = "semantic/entry_point.rs"]
+mod entry_point;
 #[path = "semantic/integer_literals.rs"]
 mod integer_literals;
 #[path = "semantic/member_targets.rs"]
