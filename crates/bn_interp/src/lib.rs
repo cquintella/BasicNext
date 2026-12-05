@@ -928,3 +928,11 @@ enum Flow {
 mod executor;
 use diagnostics::integer_overflow;
 use executor::FunctionExecution;
+
+#[cfg(test)]
+#[path = "program_tests.rs"]
+mod program_tests;
+
+#[cfg(test)]
+#[path = "host_env_tests.rs"]
+mod host_env_tests;

@@ -31,6 +31,7 @@ bn_value = { path = "../bn_value" }
 
 [dev-dependencies]
 bn_diag = { path = "../bn_diag" }
+bn_frontend = { path = "../bn_frontend" }
 bn_ir = { path = "../bn_ir" }
 bn_rt = { path = "../bn_rt" }
 bn_types = { path = "../bn_types" }

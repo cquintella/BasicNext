@@ -67,3 +67,181 @@ fn an_empty_vector_passes_a_null_pointer() {
     assert!(argument.pointer.is_null());
     assert_eq!(argument.length, 0);
 }
+
+fn ints(kind: IntegerType, items: &[i128]) -> Vec<Value> {
+    items
+        .iter()
+        .map(|item| Value::Integer(*item, kind))
+        .collect()
+}
+
+fn same(left: &[Value], right: &[Value]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| crate::compare::equals(a, b))
+}
+
+#[test]
+fn every_integer_kind_packs_and_reads_back_the_same_elements() {
+    for (name, kind, items) in [
+        ("BYTE", IntegerType::Byte, vec![0, 1, 255]),
+        ("INT8", IntegerType::Int8, vec![-128, 0, 127]),
+        ("INT16", IntegerType::Int16, vec![-32768, 0, 32767]),
+        (
+            "INT32",
+            IntegerType::Int32,
+            vec![i128::from(i32::MIN), 0, i128::from(i32::MAX)],
+        ),
+        (
+            "INT64",
+            IntegerType::Int64,
+            vec![i128::from(i64::MIN), 0, i128::from(i64::MAX)],
+        ),
+        ("UINT16", IntegerType::UInt16, vec![0, 1, 65535]),
+        (
+            "UINT32",
+            IntegerType::UInt32,
+            vec![0, 1, i128::from(u32::MAX)],
+        ),
+        (
+            "UINT64",
+            IntegerType::UInt64,
+            vec![0, 1, i128::from(u64::MAX)],
+        ),
+    ] {
+        let layout = Layout::of(name).unwrap_or_else(|| panic!("{name}"));
+        assert_eq!(
+            Layout::of_value(&Value::Integer(0, kind)).map(Layout::code),
+            Some(layout.code())
+        );
+        let values = ints(kind, &items);
+        let packed = layout
+            .pack(&values, &mut Vec::new(), test_span())
+            .expect(name);
+        assert!(same(&packed.values(), &values), "{name}");
+        let argument = packed.argument(layout, test_span()).expect(name);
+        assert_eq!(argument.length, 3, "{name}");
+        assert_eq!(argument.element, layout.code(), "{name}");
+        assert!(layout.is_number(), "{name}");
+    }
+}
+
+#[test]
+fn an_integer_just_past_its_kind_is_refused_at_each_end() {
+    for (name, too_low, too_high) in [
+        ("BYTE", -1, 256),
+        ("INT8", -129, 128),
+        ("INT16", -32769, 32768),
+        ("UINT16", -1, 65536),
+        ("UINT32", -1, i128::from(u32::MAX) + 1),
+        ("UINT64", -1, i128::from(u64::MAX) + 1),
+    ] {
+        let layout = Layout::of(name).expect(name);
+        for bad in [too_low, too_high] {
+            let items = [Value::Integer(bad, IntegerType::Int64)];
+            assert!(
+                layout.pack(&items, &mut Vec::new(), test_span()).is_err(),
+                "{name} {bad}"
+            );
+        }
+    }
+}
+
+#[test]
+fn floats_booleans_and_strings_pack_by_their_own_layout() {
+    let floats = [
+        Value::Float(0.25, FloatType::Float64),
+        Value::Float(-1.5, FloatType::Float64),
+    ];
+    let layout = Layout::of("FLOAT").expect("FLOAT");
+    assert!(same(
+        &layout
+            .pack(&floats, &mut Vec::new(), test_span())
+            .unwrap()
+            .values(),
+        &floats
+    ));
+    let single = Layout::of("FLOAT32").expect("FLOAT32");
+    let narrowed = [Value::Float(0.5, FloatType::Float32)];
+    assert!(same(
+        &single
+            .pack(&narrowed, &mut Vec::new(), test_span())
+            .unwrap()
+            .values(),
+        &narrowed
+    ));
+    assert_eq!(
+        Layout::of_value(&narrowed[0]).map(Layout::code),
+        Some(single.code())
+    );
+    assert!(
+        layout
+            .pack(
+                &[Value::Integer(1, IntegerType::Int32)],
+                &mut Vec::new(),
+                test_span()
+            )
+            .is_err()
+    );
+
+    let flags = [Value::Boolean(true), Value::Boolean(false)];
+    let boolean = Layout::of("BOOLEAN").expect("BOOLEAN");
+    assert!(same(
+        &boolean
+            .pack(&flags, &mut Vec::new(), test_span())
+            .unwrap()
+            .values(),
+        &flags
+    ));
+    assert!(
+        boolean
+            .pack(&[Value::Null], &mut Vec::new(), test_span())
+            .is_err()
+    );
+    assert!(!boolean.is_number());
+    assert_eq!(Layout::of_value(&flags[0]).map(Layout::code), Some(0));
+
+    let mut held = Vec::new();
+    let text = Layout::of("STRING").expect("STRING");
+    let packed = text
+        .pack(
+            &[Value::String(bn_value::shared_string("hi"))],
+            &mut held,
+            test_span(),
+        )
+        .expect("a string packs");
+    assert_eq!(held.len(), 1, "the copy is held for release after the call");
+    assert!(
+        packed.values().is_empty(),
+        "a string buffer is never read back"
+    );
+    assert!(
+        text.pack(&[Value::Boolean(true)], &mut Vec::new(), test_span())
+            .is_err()
+    );
+    assert_eq!(
+        Layout::of_value(&Value::String(bn_value::shared_string("x"))).map(Layout::code),
+        Some(0)
+    );
+    assert!(Layout::of_value(&Value::Null).is_none());
+    for pointer in held {
+        let _ = bn_rt::string::bn_rt_str_release(pointer);
+    }
+}
+
+#[test]
+fn a_numeric_buffer_holds_only_numbers_and_an_empty_argument_is_null() {
+    let layout = Layout::of("INT32").expect("INT32");
+    let items = ints(IntegerType::Int32, &[1, 2]);
+    assert!(NumericBuffer::pack(layout, &items, test_span()).is_ok());
+    let boolean = Layout::of("BOOLEAN").expect("BOOLEAN");
+    assert!(NumericBuffer::pack(boolean, &[Value::Boolean(true)], test_span()).is_err());
+    let empty = layout
+        .pack(&[], &mut Vec::new(), test_span())
+        .expect("empty");
+    let argument = empty.argument(layout, test_span()).expect("argument");
+    assert_eq!(argument.length, 0);
+    assert!(argument.pointer.is_null());
+}

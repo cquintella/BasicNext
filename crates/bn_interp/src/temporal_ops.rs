@@ -196,3 +196,7 @@ pub(crate) fn temporal_call(
         _ => Err(super::name_not_found(name, "temporal function", span)),
     }
 }
+
+#[cfg(test)]
+#[path = "temporal_ops_tests.rs"]
+mod tests;

@@ -284,3 +284,7 @@ pub(super) fn is_host_file_method(name: &str) -> bool {
             )
     })
 }
+
+#[cfg(test)]
+#[path = "compare_tests.rs"]
+mod tests;
