@@ -12,6 +12,24 @@ use bn_frontend::lowering::lower_graph_validated;
 use bn_frontend::module_graph::load_with_overlays;
 use bn_frontend::semantic::analyze_modules;
 
+/// `opt` from PATH, else the one beside the `clang` on PATH (a distribution
+/// directory such as `/usr/lib/llvm-22/bin` need not be on PATH itself).
+fn find_opt() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "opt.exe" } else { "opt" };
+    let directories: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH")?).collect();
+    let beside_clang = directories
+        .iter()
+        .map(|directory| directory.join(if cfg!(windows) { "clang.exe" } else { "clang" }))
+        .find(|clang| clang.is_file())
+        .and_then(|clang| clang.canonicalize().ok())
+        .and_then(|clang| clang.parent().map(std::path::Path::to_path_buf));
+    directories
+        .into_iter()
+        .chain(beside_clang)
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 /// The LLVM IR of the BN program `source`, which `opt -passes=verify` accepts.
 fn verified_ir(source: &str) -> String {
     let entry = PathBuf::from("/virtual/main.bn");
@@ -21,7 +39,15 @@ fn verified_ir(source: &str) -> String {
     let models = analyze_modules(&graph).expect("analyze the program");
     let validated = lower_graph_validated(&graph, &models).expect("lower the program");
     let ir = crate::lower_validated_module_for_target(&validated).expect("emit the program");
-    let mut verifier = Command::new("opt")
+    let Some(opt) = find_opt() else {
+        // The Windows LLVM distribution ships no `opt`: the shape checks
+        // still run there; everywhere else a missing `opt` is a failure.
+        #[cfg(not(windows))]
+        panic!("`opt` is on neither PATH nor beside clang (install the LLVM tools)");
+        #[cfg(windows)]
+        return ir;
+    };
+    let mut verifier = Command::new(opt)
         .args(["-passes=verify", "-disable-output", "-"])
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
