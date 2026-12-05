@@ -28,10 +28,27 @@ impl Builder<'_> {
                 additional_name_spans,
                 additional_initializers,
                 type_ref,
+                supplied,
                 span,
                 ..
             } => {
                 let ty = type_at(self.model, *span)?;
+                if *supplied {
+                    // The session holds the value: the turn stores nothing. The
+                    // binding still owns it for `RELEASE`; the session entry's
+                    // outer scope is never released at the end of the turn.
+                    let symbol = self.symbol(*span)?;
+                    if type_ref
+                        .alternatives
+                        .first()
+                        .is_some_and(|atom| atom.name == "WEAK")
+                    {
+                        self.weak_locals.insert(symbol);
+                    } else if self.is_arc(&ty) {
+                        self.declare_owner(symbol, ty, *span);
+                    }
+                    return Ok(());
+                }
                 let mut bindings = vec![(self.symbol(*span)?, initializer.as_ref(), *span)];
                 bindings.extend(additional_names.iter().enumerate().map(|(index, _)| {
                     let binding_span = additional_name_spans[index];
@@ -83,9 +100,9 @@ impl Builder<'_> {
                 if compound_binary_operator(operator).is_some() {
                     self.compound_assignment(target, value, *span)?;
                 } else {
-                    // The place first, then the value (0.6.md, "Evaluation
+                    // The place first, then the value (0.7.md, "Evaluation
                     // order"); the write uses that one place.
-                    let target_type = type_at(self.model, target.span)?;
+                    let target_type = expression_type(self.model, target)?;
                     let place = self.resolve_place(target)?;
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
@@ -111,7 +128,7 @@ impl Builder<'_> {
                     .as_ref()
                     .map(|prompt| self.expression(prompt))
                     .transpose()?;
-                let ty = type_at(self.model, target.span)?;
+                let ty = expression_type(self.model, target)?;
                 let destination = self.value();
                 self.emit(Instruction::Input {
                     destination,
@@ -151,7 +168,7 @@ impl Builder<'_> {
             }
             Statement::Stop { code, .. } => {
                 let code = self.expression(code)?;
-                // 0.6.md, "`STOP`": this function's locals are released;
+                // 0.7.md, "`STOP`": this function's locals are released;
                 // each caller releases its own after the call (`stop_check`).
                 self.release_scopes(0);
                 self.terminate(Terminator::Stop { code });
@@ -196,7 +213,7 @@ impl Builder<'_> {
     /// assignment statements and increment-expressions (0.6.1 S1').
     /// `target op= b`, which the parser wrote as `target = (target) op b`
     /// (`ast::Statement::assignment`). The place is evaluated once and first,
-    /// then read, then `b` (0.6.md, "Evaluation order", "Compound
+    /// then read, then `b` (0.7.md, "Evaluation order", "Compound
     /// assignment"); the read and the write use that one place.
     fn compound_assignment(
         &mut self,
@@ -221,10 +238,10 @@ impl Builder<'_> {
             operator: operator.clone(),
             left: current,
             right: operand,
-            ty: type_at(self.model, value.span)?,
+            ty: expression_type(self.model, value)?,
             span,
         });
-        let target_type = type_at(self.model, target.span)?;
+        let target_type = expression_type(self.model, target)?;
         self.assign_place(place, result, &target_type, span)
     }
 
@@ -235,139 +252,11 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(), Diagnostic> {
         let place = self.resolve_place(target)?;
-        let target_type = type_at(self.model, target.span)?;
+        let target_type = expression_type(self.model, target)?;
         self.assign_place(place, value, &target_type, span)
     }
 
-    /// Emits the write instruction for `place`.
-    #[allow(clippy::too_many_lines)] // One arm per assignable place.
-    pub(super) fn write_place(
-        &mut self,
-        place: AssignPlace,
-        value: ValueId,
-        previous: Option<ValueId>,
-        ty: &Type,
-        span: Span,
-    ) {
-        match place {
-            AssignPlace::Binding { symbol, indices } if indices.is_empty() => {
-                self.emit(Instruction::Store {
-                    previous,
-                    symbol,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::Binding { symbol, indices } => {
-                self.emit(Instruction::SetIndex {
-                    previous,
-                    symbol,
-                    indices,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::Member {
-                object,
-                name,
-                owner,
-            } => {
-                self.emit(Instruction::SetMember {
-                    previous,
-                    object,
-                    field: None,
-                    name,
-                    owner,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::MemberIndex {
-                object,
-                name,
-                owner,
-                indices,
-            } => {
-                self.emit(Instruction::SetMemberIndex {
-                    previous,
-                    object,
-                    field: None,
-                    name,
-                    owner,
-                    indices,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::Field {
-                symbol,
-                root_owner,
-                path,
-            } => {
-                self.emit(Instruction::SetField {
-                    previous,
-                    symbol,
-                    root_owner,
-                    path,
-                    fields: None,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::FieldIndex {
-                symbol,
-                root_owner,
-                path,
-                indices,
-            } => {
-                self.emit(Instruction::SetFieldIndex {
-                    previous,
-                    symbol,
-                    root_owner,
-                    path,
-                    fields: None,
-                    indices,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::Static { class, field } => {
-                self.ensure_class(&class, span);
-                self.emit(Instruction::StoreStatic {
-                    previous,
-                    class,
-                    field,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-            AssignPlace::StaticIndex {
-                class,
-                field,
-                indices,
-            } => {
-                self.ensure_class(&class, span);
-                self.emit(Instruction::SetStaticIndex {
-                    previous,
-                    class,
-                    field,
-                    indices,
-                    value,
-                    ty: ty.clone(),
-                    span,
-                });
-            }
-        }
-    }
-
-    /// `RELEASE x` (0.6.md, "`RELEASE`"): the
+    /// `RELEASE x` (0.7.md, "`RELEASE`"): the
     /// binding ends (`EndBinding`); a local that owns a reference gives it up
     /// (`Take` + `Release`); a parameter or a weak local owns none; a local
     /// of another type hands its content to `Release`, which closes a native
@@ -379,7 +268,7 @@ impl Builder<'_> {
         if !indices.is_empty() {
             return Err(ir_error("RELEASE target is not a binding", span));
         }
-        let ty = type_at(self.model, value.span)?;
+        let ty = expression_type(self.model, value)?;
         // The diagnostics of a released binding point at its name.
         self.emit(Instruction::EndBinding {
             symbol,
@@ -396,7 +285,7 @@ impl Builder<'_> {
         if !owner && borrowed {
             return Ok(());
         }
-        let destructor = destructor_name(self.model, value.span, &self.methods, &self.prefix);
+        let destructor = destructor_name(self.model, value, self.methods, &self.prefix);
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,
@@ -410,5 +299,460 @@ impl Builder<'_> {
             span,
         });
         Ok(())
+    }
+
+    /// Lowers a block body in its own scope: its ARC locals are released
+    /// when the block falls through.
+    pub(crate) fn scoped_statements(&mut self, statements: &[Statement]) -> Result<(), Diagnostic> {
+        self.scopes.push(Vec::new());
+        let lowered = self.statements(statements);
+        if lowered.is_ok() && !self.terminated() {
+            self.release_scopes(self.scopes.len() - 1);
+        }
+        self.scopes.pop();
+        lowered
+    }
+}
+
+/// One `FOR EACH`: the scalar binding, its body, and the block `EXIT FOR` uses.
+struct Each<'a> {
+    element_type: &'a Type,
+    symbol: SymbolId,
+    body: &'a [Statement],
+    leave: BlockId,
+    span: Span,
+}
+
+/// The index of one rank of a `FOR EACH` (a row, or the scalar elements).
+struct IndexCursor {
+    preheader: BlockId,
+    condition_block: BlockId,
+    next_block: BlockId,
+    index: ValueId,
+    loop_index: ValueId,
+    next_index: ValueId,
+}
+
+impl Builder<'_> {
+    pub(super) fn if_statement(
+        &mut self,
+        branches: &[crate::ast::IfBranch],
+        otherwise: Option<&AstBlock>,
+    ) -> Result<(), Diagnostic> {
+        let join = self.block();
+        for branch in branches {
+            let body = self.block();
+            let next = self.block();
+            let condition = self.expression(&branch.condition)?;
+            self.terminate(Terminator::Branch {
+                condition,
+                then_block: body,
+                else_block: next,
+            });
+            self.current = body;
+            self.scoped_statements(&branch.body.statements)?;
+            self.jump_if_open(join);
+            self.current = next;
+        }
+        if let Some(otherwise) = otherwise {
+            self.scoped_statements(&otherwise.statements)?;
+        }
+        self.jump_if_open(join);
+        self.current = join;
+        Ok(())
+    }
+
+    pub(super) fn while_statement(
+        &mut self,
+        condition: &Expression,
+        body: &AstBlock,
+    ) -> Result<(), Diagnostic> {
+        let condition_block = self.block();
+        let body_block = self.block();
+        let exit = self.block();
+        self.terminate(Terminator::Jump {
+            target: condition_block,
+        });
+        self.current = condition_block;
+        let value = self.expression(condition)?;
+        self.terminate(Terminator::Branch {
+            condition: value,
+            then_block: body_block,
+            else_block: exit,
+        });
+        self.current = body_block;
+        self.loops.push(LoopTargets {
+            kind: "WHILE",
+            exit,
+            continue_at: condition_block,
+            scope_depth: self.scopes.len(),
+        });
+        self.scoped_statements(&body.statements)?;
+        self.loops.pop();
+        self.jump_if_open(condition_block);
+        self.current = exit;
+        Ok(())
+    }
+
+    pub(super) fn repeat_statement(
+        &mut self,
+        body: &AstBlock,
+        condition: &Expression,
+    ) -> Result<(), Diagnostic> {
+        let body_block = self.block();
+        let condition_block = self.block();
+        let exit = self.block();
+        self.terminate(Terminator::Jump { target: body_block });
+        self.current = body_block;
+        self.loops.push(LoopTargets {
+            kind: "REPEAT",
+            exit,
+            continue_at: condition_block,
+            scope_depth: self.scopes.len(),
+        });
+        self.scoped_statements(&body.statements)?;
+        self.loops.pop();
+        self.jump_if_open(condition_block);
+        self.current = condition_block;
+        let value = self.expression(condition)?;
+        self.terminate(Terminator::Branch {
+            condition: value,
+            then_block: exit,
+            else_block: body_block,
+        });
+        self.current = exit;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)] // Counted and FOR EACH lowering share loop target handling.
+    pub(super) fn for_statement(
+        &mut self,
+        header: &ForHeader,
+        body: &AstBlock,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        match header {
+            ForHeader::Counted {
+                type_ref,
+                variable_span,
+                start,
+                end,
+                step,
+                ..
+            } => {
+                let binding_span = type_ref
+                    .as_ref()
+                    .map_or(*variable_span, |type_ref| type_ref.span);
+                let symbol = self.symbol(binding_span)?;
+                let variable_type = type_at(self.model, binding_span)?;
+                let start = self.expression(start)?;
+                let end = self.expression(end)?;
+                let step = if let Some(step) = step {
+                    self.expression(step)?
+                } else {
+                    self.integer_one(variable_type.clone(), span)
+                };
+                self.emit(Instruction::Store {
+                    previous: None,
+                    symbol,
+                    value: start,
+                    ty: variable_type.clone(),
+                    span,
+                });
+                let condition_block = self.block();
+                let body_block = self.block();
+                let next_block = self.block();
+                let exit = self.block();
+                self.terminate(Terminator::Jump {
+                    target: condition_block,
+                });
+                self.current = condition_block;
+                let current = self.load(symbol, variable_type.clone(), span);
+                let condition = self.value();
+                let for_condition = self.function_constant(bn_ir::names::FOR_CONDITION, span);
+                self.emit(Instruction::Call {
+                    destination: condition,
+                    callee: for_condition,
+                    arguments: vec![current, end, step],
+                    ty: Type::Boolean,
+                    span,
+                });
+                self.terminate(Terminator::Branch {
+                    condition,
+                    then_block: body_block,
+                    else_block: exit,
+                });
+                self.current = body_block;
+                self.loops.push(LoopTargets {
+                    kind: "FOR",
+                    exit,
+                    continue_at: next_block,
+                    scope_depth: self.scopes.len(),
+                });
+                self.scoped_statements(&body.statements)?;
+                self.loops.pop();
+                self.jump_if_open(next_block);
+                self.current = next_block;
+                let current = self.load(symbol, variable_type.clone(), span);
+                let fits = self.value();
+                let for_fits = self.function_constant(bn_ir::names::FOR_FITS, span);
+                self.emit(Instruction::Call {
+                    destination: fits,
+                    callee: for_fits,
+                    arguments: vec![current, step],
+                    ty: Type::Boolean,
+                    span,
+                });
+                let step_block = self.block();
+                self.terminate(Terminator::Branch {
+                    condition: fits,
+                    then_block: step_block,
+                    else_block: exit,
+                });
+                self.current = step_block;
+                let current = self.load(symbol, variable_type.clone(), span);
+                let next = self.value();
+                self.emit(Instruction::Binary {
+                    destination: next,
+                    operator: "Plus".into(),
+                    left: current,
+                    right: step,
+                    ty: variable_type.clone(),
+                    span,
+                });
+                self.emit(Instruction::Store {
+                    previous: None,
+                    symbol,
+                    value: next,
+                    ty: variable_type,
+                    span,
+                });
+                self.terminate(Terminator::Jump {
+                    target: condition_block,
+                });
+                self.current = exit;
+            }
+            ForHeader::Each {
+                type_ref,
+                variable_span,
+                iterable,
+                ..
+            } => {
+                let binding_span = type_ref
+                    .as_ref()
+                    .map_or(*variable_span, |type_ref| type_ref.span);
+                let symbol = self.symbol(binding_span)?;
+                let vector = self.expression(iterable)?;
+                let vector_ty = expression_type(self.model, iterable)?;
+                let element_type = type_at(self.model, binding_span)?;
+                let exit = self.block();
+                let each = Each {
+                    element_type: &element_type,
+                    symbol,
+                    body: &body.statements,
+                    leave: exit,
+                    span,
+                };
+                self.for_each_over(vector, &vector_ty, exit, &each)?;
+                self.current = exit;
+            }
+        }
+        Ok(())
+    }
+
+    /// `FOR EACH` over `vector`. A vector of more than one dimension is stored
+    /// as rows; each row is visited, then its elements, in row-major order.
+    /// `finished` follows this rank (the next outer row, or `each.leave`).
+    fn for_each_over(
+        &mut self,
+        vector: ValueId,
+        vector_ty: &Type,
+        finished: BlockId,
+        each: &Each<'_>,
+    ) -> Result<(), Diagnostic> {
+        // `terminate` releases owned temporaries. A vector literal is owned,
+        // and the loop uses it after that release. Hold it until the loop ends.
+        self.hold_across_loop(vector, finished, each.leave, each.span);
+        let row = match vector_ty {
+            Type::Vector {
+                element,
+                dimensions,
+            } if dimensions.len() > 1 => Some(Type::Vector {
+                element: element.clone(),
+                dimensions: dimensions[1..].to_vec(),
+            }),
+            _ => None,
+        };
+        let index_ty = Type::Integer(crate::types::IntegerType::Int32);
+        let index = self.value();
+        self.emit(Instruction::Constant {
+            destination: index,
+            value: Constant::Integer("0".into()),
+            ty: index_ty.clone(),
+            span: each.span,
+        });
+        let length = self.value();
+        self.emit(Instruction::Length {
+            destination: length,
+            vector,
+            span: each.span,
+        });
+        let condition_block = self.block();
+        let body_block = self.block();
+        let next_block = self.block();
+        let cursor = IndexCursor {
+            preheader: self.current,
+            condition_block,
+            next_block,
+            index,
+            loop_index: self.value(),
+            next_index: self.value(),
+        };
+        self.terminate(Terminator::Jump {
+            target: condition_block,
+        });
+        self.current = condition_block;
+        let condition = self.value();
+        self.emit(Instruction::Binary {
+            destination: condition,
+            operator: "Less".into(),
+            left: cursor.loop_index,
+            right: length,
+            ty: Type::Boolean,
+            span: each.span,
+        });
+        self.terminate(Terminator::Branch {
+            condition,
+            then_block: body_block,
+            else_block: finished,
+        });
+        self.current = body_block;
+        let element = self.value();
+        let indexed = row.clone().unwrap_or_else(|| each.element_type.clone());
+        self.emit(Instruction::Index {
+            destination: element,
+            object: vector,
+            index: cursor.loop_index,
+            ty: indexed,
+            span: each.span,
+        });
+        // A row walks its own loop and branches here when that row ends, so
+        // this rank always has a back edge. A scalar body may leave instead.
+        let continues = if let Some(row_ty) = row {
+            self.for_each_over(element, &row_ty, next_block, each)?;
+            true
+        } else {
+            self.bind_each_element(element, each, next_block)?
+        };
+        self.finish_index_loop(&cursor, &index_ty, continues, each.span);
+        self.current = finished;
+        self.held.retain(|(held, _)| *held != vector);
+        Ok(())
+    }
+
+    /// An owned temporary must survive the jump that opens the loop.
+    /// `EXIT FOR` and normal completion are different blocks when this rank
+    /// is a row; each path releases the value once. `RETURN` releases it
+    /// through `held` because that path never reaches those blocks.
+    fn hold_across_loop(&mut self, value: ValueId, finished: BlockId, leave: BlockId, span: Span) {
+        let Some(index) = self.owned.iter().position(|(owned, _)| *owned == value) else {
+            return;
+        };
+        self.owned.remove(index);
+        self.held.push((value, span));
+        self.release_on_arrival(finished, value, span);
+        if leave != finished {
+            self.release_on_arrival(leave, value, span);
+        }
+    }
+
+    fn release_on_arrival(&mut self, block: BlockId, value: ValueId, span: Span) {
+        self.blocks[block.0 as usize].instructions.insert(
+            0,
+            Instruction::Release {
+                value,
+                destructor: None,
+                span,
+            },
+        );
+    }
+
+    /// Binds one scalar element, runs the body, and reports whether any path
+    /// reaches `next_block`. The element is its own scope when it is counted.
+    fn bind_each_element(
+        &mut self,
+        mut element: ValueId,
+        each: &Each<'_>,
+        next_block: BlockId,
+    ) -> Result<bool, Diagnostic> {
+        let scope_depth = self.scopes.len();
+        let owns_element = self.is_arc(each.element_type);
+        if owns_element {
+            element = self.owned_value(element, each.span);
+            self.scopes.push(Vec::new());
+            self.declare_owner(each.symbol, each.element_type.clone(), each.span);
+        }
+        self.emit(Instruction::Store {
+            previous: None,
+            symbol: each.symbol,
+            value: element,
+            ty: each.element_type.clone(),
+            span: each.span,
+        });
+        self.loops.push(LoopTargets {
+            kind: "FOR",
+            exit: each.leave,
+            continue_at: next_block,
+            scope_depth,
+        });
+        self.scoped_statements(each.body)?;
+        self.loops.pop();
+        if owns_element {
+            if !self.terminated() {
+                self.release_scopes(self.scopes.len() - 1);
+            }
+            self.scopes.pop();
+        }
+        let continues = !self.terminated();
+        self.jump_if_open(next_block);
+        Ok(continues)
+    }
+
+    /// Increments the index and joins it with the value from the preheader.
+    fn finish_index_loop(
+        &mut self,
+        cursor: &IndexCursor,
+        index_ty: &Type,
+        continues: bool,
+        span: Span,
+    ) {
+        self.current = cursor.next_block;
+        let one = self.integer_one(index_ty.clone(), span);
+        self.emit(Instruction::Binary {
+            destination: cursor.next_index,
+            operator: "Plus".into(),
+            left: cursor.loop_index,
+            right: one,
+            ty: index_ty.clone(),
+            span,
+        });
+        self.terminate(Terminator::Jump {
+            target: cursor.condition_block,
+        });
+        let mut incoming = vec![(cursor.preheader, cursor.index)];
+        if continues {
+            incoming.push((cursor.next_block, cursor.next_index));
+        }
+        self.blocks[cursor.condition_block.0 as usize]
+            .instructions
+            .insert(
+                0,
+                Instruction::Phi {
+                    destination: cursor.loop_index,
+                    incoming,
+                    ty: index_ty.clone(),
+                    span,
+                },
+            );
     }
 }

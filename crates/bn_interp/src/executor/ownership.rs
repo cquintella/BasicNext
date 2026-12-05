@@ -75,15 +75,22 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                provider,
+                kind,
+                *id,
+                super::library_handle::HandleHook::Retain,
+                span,
+            ),
             // `FS.File` is counted by `HOST.FileSystem`, not by a seam library.
             Value::File(_) => self.host_retain(value, span),
-            // A counted library handle (`BNLog.Logger`) is counted by its library.
+            // A counted handle of a seam library is counted by its library.
             other => self.library_retain(other, span).unwrap_or(Ok(())),
         }
     }
 
     /// `Release`: one strong reference fewer to every object and region
-    /// `value` holds; the last one destroys it (0.6.md, "Zero strong →
+    /// `value` holds; the last one destroys it (0.7.md, "Zero strong →
     /// destructor"). A vector releases its elements in index order, a
     /// `STRUCT` its fields in reverse declaration order, as an object.
     pub(crate) fn release_owned_value(
@@ -93,6 +100,15 @@ impl Executor<'_, '_> {
     ) -> Result<(), Diagnostic> {
         match value {
             Value::Object { handle, class } => {
+                if !self.module.field_layouts.contains_key(class.as_ref()) {
+                    let target = Value::Object {
+                        handle,
+                        class: std::sync::Arc::clone(&class),
+                    };
+                    if let Some(released) = self.release_from_library(&target, span) {
+                        released?;
+                    }
+                }
                 if self
                     .arc
                     .release(id_of(handle), site(span))
@@ -130,15 +146,15 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            // A counted crypto value inside a record (`KeyPair`). A handle on
-            // its own is released by `release_value` before it reaches here.
-            Value::CryptoBytes(_)
-            | Value::CryptoKey(_)
-            | Value::CryptoSecret(_)
-            | Value::CryptoSecretKey(_) => {
-                self.release_from_library(&value, span).unwrap_or(Ok(()))
-            }
-            _ => Ok(()),
+            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
+                &provider,
+                &kind,
+                id,
+                super::library_handle::HandleHook::Release,
+                span,
+            ),
+            Value::File(_) => self.host_release(&value, span),
+            other => self.release_from_library(&other, span).unwrap_or(Ok(())),
         }
     }
 
@@ -191,7 +207,7 @@ impl Executor<'_, '_> {
         match (target, indices) {
             (Value::Null, _) => Ok(Value::Null),
             (Value::Pointer { .. }, [index]) => self.index_value(target, *index, span),
-            _ => Ok(super::part10::indexed_value(target, indices, span)?.clone()),
+            _ => Ok(super::indexing::indexed_value(target, indices, span)?.clone()),
         }
     }
 
@@ -228,11 +244,29 @@ impl Executor<'_, '_> {
     }
 
     /// The value a weak binding or a weak field reads: `NULL` once its
-    /// object is gone.
+    /// object or native library handle is gone.
     pub(crate) fn weak_read(&self, value: Value) -> Value {
         match value {
             Value::Object { handle, .. } if !self.arc.alive(id_of(handle)) => Value::Null,
+            Value::LibraryHandle { id, .. }
+                if id != 0 && !self.arc.alive(ObjectId::from_bits(id)) =>
+            {
+                Value::Null
+            }
             value => value,
+        }
+    }
+}
+
+impl Executor<'_, '_> {
+    /// Tells every library the core destroyed the object at `handle`.
+    pub(crate) fn notify_object_destroyed(&mut self, handle: Handle) {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each library forgets only its own handle: the order changes nothing"
+        )]
+        for provider in self.libraries.values_mut() {
+            provider.object_destroyed(handle);
         }
     }
 }

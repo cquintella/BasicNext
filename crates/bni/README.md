@@ -38,7 +38,7 @@ crates/bni/
 
 ```text
 src/main.rs
-  → bn_interpret_driver::cli::main(VERSION, args, Protocols { lsp, dap })
+  → bn_interpret_driver::cli::main(VERSION, args, Protocols { lsp, dap, libraries })
 ```
 
 `Protocols` is passed in because `bn_dap` depends on `bn_interpret_driver`;
@@ -79,22 +79,10 @@ Common flags (`-v`, `--module-path`, `--sandbox`, warning policy, logging,
 
 ## Features
 
-Default features enable the shipped `BN*` module adapters on the interpreter
-path. Each maps to a feature of `bn_interpret_driver`:
-
-| Feature | Module surface |
-| --- | --- |
-| `lib-math` | `BNMath` |
-| `lib-json` | `BNJson` |
-| `lib-log` | `BNLog` |
-| `lib-data` | `BNData` |
-| `lib-dispatch` | `BNDispatch` |
-| `lib-web` | `BNWeb` |
-| `lib-crypto` | `BNCrypto` |
-| `lib-sqlite` | `BNSqlite` |
-
-`bni --no-default-features` is language + HOST only (no LLVM; that stays in
-`bnc`).
+Default features enable the fixture library adapters on the interpreter
+path through `bn_interpret_driver`'s `native-libraries` feature.
+`bni --no-default-features` is language and HOST only (no LLVM; that stays
+in `bnc`).
 
 ## Dependencies
 

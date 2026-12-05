@@ -16,11 +16,8 @@ use super::{instructions::LlvmInst, operands::LlvmOperand, types::LlvmType};
 pub(crate) enum AbiType {
     Void,
     I1,
-    I8,
-    I16,
     I32,
     I64,
-    Float,
     Double,
     Ptr,
 }
@@ -30,11 +27,8 @@ impl From<AbiType> for LlvmType {
         match ty {
             AbiType::Void => Self::Void,
             AbiType::I1 => Self::I1,
-            AbiType::I8 => Self::I8,
-            AbiType::I16 => Self::I16,
             AbiType::I32 => Self::I32,
             AbiType::I64 => Self::I64,
-            AbiType::Float => Self::Float,
             AbiType::Double => Self::Double,
             AbiType::Ptr => Self::Ptr,
         }
@@ -83,6 +77,32 @@ pub struct Signature {
 }
 
 impl fmt::Display for Signature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut params: Vec<String> = self.params.iter().map(ToString::to_string).collect();
+        if self.variadic {
+            params.push("...".into());
+        }
+        write!(
+            f,
+            "declare {} @{}({})",
+            self.ret,
+            self.name,
+            params.join(", ")
+        )
+    }
+}
+
+/// An external function signature whose symbol name is dynamic (e.g. read
+/// from a library's binding descriptor).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExternalSignature {
+    pub name: String,
+    pub ret: LlvmType,
+    pub params: Vec<LlvmType>,
+    pub variadic: bool,
+}
+
+impl fmt::Display for ExternalSignature {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut params: Vec<String> = self.params.iter().map(ToString::to_string).collect();
         if self.variadic {
@@ -192,36 +212,5 @@ pub(crate) fn write_declarations(module: &mut super::LlvmModule, group: &[&dyn D
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const EXEC_RUN: RuntimeFn<4> = RuntimeFn {
-        name: "bn_rt_exec_run",
-        ret: AbiType::I32,
-        params: [AbiType::Ptr, AbiType::Ptr, AbiType::I32, AbiType::Ptr],
-    };
-
-    #[test]
-    fn signature_types_every_argument_and_renders_its_declaration() {
-        let call = EXEC_RUN.call([
-            LlvmOperand::reg("v0"),
-            LlvmOperand::reg("args"),
-            LlvmOperand::reg("argc"),
-            LlvmOperand::reg("out"),
-        ]);
-        assert_eq!(
-            call.to_string(),
-            "call i32 @bn_rt_exec_run(ptr %v0, ptr %args, i32 %argc, ptr %out)"
-        );
-        assert_eq!(
-            EXEC_RUN.declaration(),
-            "declare i32 @bn_rt_exec_run(ptr, ptr, i32, ptr)"
-        );
-        let none: RuntimeFn<0> = RuntimeFn {
-            name: "bn_rt_none",
-            ret: AbiType::Void,
-            params: [],
-        };
-        assert_eq!(none.declaration(), "declare void @bn_rt_none()");
-    }
-}
+#[path = "abi_tests.rs"]
+mod tests;

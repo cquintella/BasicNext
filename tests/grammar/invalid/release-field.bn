@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // RELEASE takes a local binding or a parameter, as Swift `consume`
-// (0.6.md, "`RELEASE`"); a field lets go by assigning NULL.
+// (0.7.md, "`RELEASE`"); a field lets go by assigning NULL.
 CLASS Item
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION

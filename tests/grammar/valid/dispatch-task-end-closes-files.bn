@@ -7,14 +7,11 @@
 // tasks each keep an open file in a STATIC; each closes with its copy, so a
 // low descriptor limit (the test runs it under `ulimit -n 64`) is never
 // reached. Writes fd.txt and seed.txt in the working directory.
-IMPORT BNDispatch AS Dispatch
 IMPORT HOST.FileSystem AS FS
 
 CLASS Keep
     PUBLIC STATIC file AS FS.File OR Error = FS.Open("seed.txt", FS.WRITE)
 END CLASS
-
-
 
 ASYNC FUNCTION Hold(round AS INTEGER) AS INTEGER OR Error
     LET output AS FS.File OR Error = FS.Open("fd.txt", FS.WRITE)
@@ -26,18 +23,15 @@ ASYNC FUNCTION Hold(round AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN
-    END IF
     LET ok AS INTEGER = 0
     LET failed AS INTEGER = 0
     FOR round AS INTEGER = 1 TO 200
-        LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Hold(round)
+        LET ticket AS Task OR Error = ASYNC Hold(round)
         IF ticket IS Error THEN
             RETURN
         END IF
         LET done AS INTEGER OR Error = AWAIT ticket(5000)
+        RELEASE ticket
         IF done IS Error THEN
             failed = failed + 1
         ELSE

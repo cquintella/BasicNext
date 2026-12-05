@@ -38,8 +38,8 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ```
 
-- `FUNCTION Start()`: every program begins here. `Start` returns `VOID` or
-  `INTEGER`; an `INTEGER` becomes the process exit status.
+- `FUNCTION Start()`: every program begins here. `Start` returns `VOID`,
+  `INTEGER` or `VOID OR Error`; an `INTEGER` becomes the process exit status.
 - `PRINT "Basic Next", counter`: prints its values separated by a space.
 - `LET counter AS INTEGER = 0`: a variable states its type and starts with a
   value.
@@ -69,7 +69,9 @@ model:
   (language server), and `dap` (debugger).
 - `bnc` compiles to a native executable through LLVM:
   `bnc hello.bn` (or `bnc hello.bn -o hello`). `bnc -g` adds debug information
-  (DWARF; a PDB on Windows).
+  (DWARF; a PDB on Windows). `bnc --dynamic-libraries` builds an executable
+  that loads native provider shared objects at startup instead of linking
+  static provider archives.
 
 The default executable is portable (`--opt 2`, generic CPU). For an
 executable optimized for the machine that builds it, run
@@ -87,6 +89,14 @@ program's results (no fast-math).
 A program needs no project file: `bni hello.bn` or `bnc hello.bn` is enough; `bnr`
 opens the interactive REPL. The manuals are [`bni(1)`](man/bni.1),
 [`bnc(1)`](man/bnc.1) and [`bnr(1)`](man/bnr.1).
+
+The interpreter and compiled executables read `bnconfig.toml` from the
+working directory when present. Set `BN_HOST_CONFIG` to select a file
+explicitly. Use the file to restrict HOST capabilities, provide string
+settings through `HOST.Config`, and configure authorized native provider roots
+with `[host.libraries]` (`native_roots = [...]`). Registry writes require an
+explicit file and permission from the host.
+[HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
 
 ## Installation
 
@@ -155,6 +165,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/conversions.bn`](examples/conversions.bn) | Every `AS` conversion |
 | [`examples/filesystem_tour.bn`](examples/filesystem_tour.bn) | `HOST.FileSystem` |
 | [`examples/socket.bn`](examples/socket.bn) | `HOST.Net` |
+| [`examples/host_config_registry.bn`](examples/host_config_registry.bn) | `HOST.Config` registry: read, write and read back each key, with [`host_config_registry.toml`](examples/host_config_registry.toml) (run on a copy) |
 | [`examples/exec-demo.bn`](examples/exec-demo.bn) | `HOST.Exec` |
 | [`examples/bnlog_tour.bn`](examples/bnlog_tour.bn) | `BNLog` console and file transports |
 | [`examples/bnstring_tour.bn`](examples/bnstring_tour.bn) | `BNString` |
@@ -165,6 +176,14 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/parallel-examples.md`](examples/parallel-examples.md) | `BNDispatch`, including a parallel computation of pi |
 
 ## Release notes
+
+### 0.7.0
+
+- **Native library ABI and single host runtime**: generated `bn_abi.h` SDK header, verified Rust/C struct layout parity, host-table `STRING`, ARC handle, and policy-checked file services shared across `bni` and `bnc` so every provider calls one runtime under the effective execution policy.
+- **Native members and `HOST.NativeHandle`**: bodyless functions, methods, and constructors declare native operations without new keywords; classes extending `HOST.NativeHandle` (explicitly imported via `IMPORT HOST.NativeHandle`) represent ARC-managed opaque native handles whose provider destructor runs when the last strong reference ends.
+- **Binding descriptor v2 and interface hashing**: companion `.binding` descriptors (`binding 2`, `abi 0`, `archive`, `uses`) are cross-checked against provider symbols and `bn_<lib>_library_info` (`abi_version` and 32-byte `bn-interface-1` SHA-256 hash) across Mach-O 64, ELF64, and COFF/PE32+.
+- **Run-time shared-object loading (`bni run` and `bnc --dynamic-libraries`)**: authorized shared objects resolve before `Start` from the backend native home (`<prefix>/lib/<os>-<arch>/` or `<executable dir>/lib/<os>-<arch>/`) and `host.libraries.native_roots` in `bnconfig.toml`, with pre-load ownership, permission, symlink/reparse-point, ABI, and interface-hash verification (`LIBRARY_LOAD_REFUSED`, exit status 2 before any initializer runs).
+- **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); `config.toml` uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
 
 ### 0.6.14
 
@@ -206,7 +225,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 - **Runtime instrumentation and event tracing**: new event-driven layer (`bn_runtime_instrumentation`) embedded in `bn_interp` with zero overhead when inactive; `--trace-events <file>` streams execution history in structured NDJSON format.
 - **Function execution profiler**: `--profile table|json` collects execution statistics (call counts, self-time, cumulative time) with high-precision metrics.
 - **DAP modernization**: `bn_dap` decoupled from legacy hooks through `DebuggerConsumer`, preserving 100% protocol parity.
-- **Modular standard libraries extraction**: domain libraries (`BNWeb`, `BNLog`, `BNSqlite`, `BNData`, `BNJson`, `BNDispatch`, `BNCrypto`, `BNString`, `BNMath`) relocated strictly under `libraries/` and `bn_stdlib`, decoupling the core compiler and runtime.
+- **Modular standard libraries extraction**: domain libraries (`BNWeb`, `BNLog`, `BNSqlite`, `BNData`, `BNJson`, `BNDispatch`, `BNCrypto`, `BNString`, `BNMath`) relocated strictly into separate library crates, decoupling the core compiler and runtime.
 - **Native Host parity**: closed gaps in `HOST.Random` and host execution policies across compiler and interpreter.
 
 ### 0.6.7
@@ -238,12 +257,12 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 ## Documentation
 
 - [Official Website](http://basicnext.org): releases, documentation, and news.
-- [Language specification 0.6](language/0.6/0.6.md), with its
-  [grammar](language/0.6/0.6.ebnf) and [keywords](language/0.6/keywords.md):
+- [Language specification 0.7](language/0.7/0.7.md), with its
+  [grammar](language/0.7/0.7.ebnf) and [keywords](language/0.7/keywords.md):
   the normative contract.
 - [The Basic Next book](https://github.com/cquintella/basicnext-book): the
   tutorial.
-- [Runtime ABI contract](language/0.6/value-memory-abi.md).
+- [Runtime ABI contract](language/0.7/value-memory-abi.md).
 - Edit `.bn` files with the [VS Code extension](https://github.com/cquintella/basicnext-vscode).
   Download the latest `.vsix` from that repository's releases and install it with
   `code --install-extension basicnext-*.vsix`.
@@ -263,3 +282,12 @@ proposal and changes the specification, with examples, before the code.
 ## License
 
 [MPL 2.0](LICENSE.md).
+
+
+The full `scripts/test-battery.sh` includes documentation tests by default;
+`DOCTESTS=0` explicitly skips them. Conformance matrices run serially by
+default even when they contain many cells. Set `BN_TEST_MATRIX_JOBS` to a
+positive integer to opt into parallel cells, capped at the available CPU
+count. `JOBS` and `THREADS` control test binaries and libtest threads in the
+battery separately. Fuzzing remains an explicit, separate run as described
+in [`fuzz/README.md`](fuzz/README.md).

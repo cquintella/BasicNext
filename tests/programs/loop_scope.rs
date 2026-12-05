@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Sibling loops that reuse their variable name run the same on both
-//! backends (0.6.md, "Scopes and bindings").
+//! backends (0.7.md, "Scopes and bindings").
 
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
 use std::process::Command;

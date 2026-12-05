@@ -1,0 +1,24 @@
+[package]
+name = "bn_distribution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Static composition of native Basic Next library providers"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+bn_thunk_build = { path = "../../crates/bn_thunk_build" }
+cc = "1.4.6"
+
+[dependencies]
+bn_abi = { path = "../../crates/bn_abi" }
+bn_interp = { path = "../../crates/bn_interp" }
+bn_ir = { path = "../../crates/bn_ir" }
+bn_value = { path = "../../crates/bn_value" }
+bn_source = { path = "../../crates/bn_source" }
+bn_diag = { path = "../../crates/bn_diag" }
+bn_catalog = { path = "../../crates/bn_catalog" }

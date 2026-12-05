@@ -64,7 +64,7 @@ pub(crate) fn lower_load(
         // lives, else NULL.
         block_state.constants.remove(destination);
         text.assign(format!("weakslot{dest}"), I::load(T::Ptr, slot));
-        arc_ops::weak_read(
+        crate::weak_ref::weak_read(
             text,
             &format!("v{dest}"),
             &O::reg(format!("weakslot{dest}")),

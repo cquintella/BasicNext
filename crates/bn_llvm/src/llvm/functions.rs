@@ -15,52 +15,14 @@ use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::vector_ty;
 use std::collections::HashSet;
 
-/// LLVM symbol for a BN function name. The entry name is fixed by the
-/// language (`FUNCTION Start`), so mapping it to `main` is spec, not a
-/// lowering convention.
-pub(crate) fn llvm_function_symbol(name: &str) -> String {
-    if name == bn_ir::names::ENTRY {
-        return "main".into();
-    }
-    let mut symbol = String::from("bn_");
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || byte == b'_' {
-            symbol.push(byte as char);
-        } else {
-            let _ = write!(symbol, "_{byte:02x}");
-        }
-    }
-    symbol
-}
-
 pub(crate) fn dispatch_trampoline_symbol(name: &str) -> String {
-    format!("bn_dispatch_trampoline_{}", llvm_function_symbol(name))
-}
-
-pub(crate) fn string_global(function_name: &str, value: u32) -> String {
-    if function_name == bn_ir::names::ENTRY {
-        format!("@.bn_str{value}")
-    } else {
-        format!("@.bn_str_{}_{value}", llvm_function_symbol(function_name))
-    }
-}
-
-pub(crate) fn is_void_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "VOID")
-}
-
-pub(crate) fn function_return_llvm(ty: &Type) -> Option<T> {
-    if is_void_type(ty) {
-        Some(T::Void)
-    } else {
-        llvm_type(ty)
-    }
+    format!("bn_async_trampoline_{}", llvm_function_symbol(name))
 }
 
 pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
-) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, String> {
+) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, LoweringError> {
     let module_functions = module
         .functions
         .iter()
@@ -164,12 +126,18 @@ pub(crate) fn analyze_reachable<'a>(
     Ok(ordered)
 }
 
-fn validate_user_function(function: &Function) -> Result<(), String> {
+fn validate_user_function(function: &Function) -> Result<(), LoweringError> {
     if function_return_llvm(&function.return_type).is_none() {
-        return Err(format!(
-            "TARGET_UNSUPPORTED_TYPE: function '{}' return type '{}' is unsupported",
-            function.name,
-            crate::display_type(&function.return_type)
+        return Err(LoweringError::unplaced(
+            bn_diag::DiagId::TARGET_UNSUPPORTED_TYPE,
+            bn_catalog::fill(
+                "llvm",
+                "function.return.unsupported",
+                &[
+                    ("name", &function.name),
+                    ("type", &crate::display_type(&function.return_type)),
+                ],
+            ),
         ));
     }
     Ok(())
@@ -216,6 +184,7 @@ pub(crate) fn emit_function(
         span: traps::unknown_span(),
         is_start,
         synchronize_prints,
+        library_body: module.is_library_body(function),
         return_llvm: if is_start {
             T::I32
         } else {
@@ -249,17 +218,25 @@ pub(crate) fn emit_function(
                 crate::platform_stdio::emit_windows_binary_stdio(text, synchronize_prints);
                 // Every native program applies the environment policy, so a
                 // malformed input stops it (CONFIG_INVALID, exit 2) as it
-                // stops `bni`, imports or not (0.6.md).
-                let ceiling = super::policy_ceiling(module);
+                // stops `bni`, imports or not (0.7.md).
+                let ceiling = super::policy_ceiling(module).bits();
                 if ceiling != 0 || synchronize_prints {
-                    let args = vec![(T::I32, O::int(1)), (T::I64, O::uint(ceiling))];
+                    let args = vec![
+                        (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
+                        (T::I64, O::uint(ceiling)),
+                    ];
                     let init = I::call(T::I32, "bn_rt_policy_init", args);
                     text.assign("bn_policy_status", init);
                     let status = vec![(T::I32, O::reg("bn_policy_status"))];
                     text.emit(I::call(T::Void, "bn_rt_policy_check", status));
                     if policy.sandboxed {
                         let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
-                        text.emit(sandbox);
+                        text.assign("bn_sandbox_status", sandbox);
+                        text.emit(I::call(
+                            T::Void,
+                            "bn_rt_policy_check",
+                            vec![(T::I32, O::reg("bn_sandbox_status"))],
+                        ));
                         // Read roots (mode 0) come first, then write roots (mode 1).
                         let modes = policy
                             .read_roots
@@ -269,8 +246,24 @@ pub(crate) fn emit_function(
                         for (index, mode) in modes.enumerate() {
                             let root = O::global(format!(".bn_policy_root{index}"));
                             let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
-                            text.emit(I::call(T::I32, "bn_rt_policy_filesystem_root", args));
+                            let root_status = format!("bn_root_status{index}");
+                            text.assign(
+                                &root_status,
+                                I::call(T::I32, "bn_rt_policy_filesystem_root", args),
+                            );
+                            text.emit(I::call(
+                                T::Void,
+                                "bn_rt_policy_check",
+                                vec![(T::I32, O::reg(root_status))],
+                            ));
                         }
+                    }
+                    if policy.dynamic_libraries {
+                        text.emit(I::call(
+                            T::Void,
+                            super::dynamic_providers::DYN_INIT_FN,
+                            Vec::new(),
+                        ));
                     }
                 }
             }
@@ -361,10 +354,10 @@ pub(crate) fn emit_function(
                     text.emit(I::store(T::Ptr, O::null(), slot.clone()));
                 }
                 if general_alternative(ty).is_some()
-                    && object_class(module, ty).is_some()
+                    && arc_ops::holds_references(module, ty)
                     && !function.parameters.contains(symbol)
                 {
-                    // Tag 0 holds no object, so the first Store releases nothing.
+                    // Tag 0 holds no value, so the first Store releases nothing.
                     let layout = crate::general_alternative::layout();
                     text.emit(I::store(layout, O::zero_initializer(), slot.clone()));
                 }
@@ -390,6 +383,15 @@ pub(crate) fn emit_function(
             owned_struct_results.sort_by_key(|value| value.0);
             for value in owned_struct_results {
                 emit_flag_slot(text, &format!("structowned{}", value.0), T::Ptr, O::null());
+            }
+            let mut dynamic_vector_defaults = analysis
+                .dynamic_vector_defaults
+                .iter()
+                .copied()
+                .collect::<Vec<_>>();
+            dynamic_vector_defaults.sort_by_key(|value| value.0);
+            for value in dynamic_vector_defaults {
+                emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
             }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();
             multi_defs.sort_by_key(|value| value.0);
@@ -501,17 +503,6 @@ fn emit_traps(
     }
 }
 
-/// The register of the flag that says the binding `symbol`, which a
-/// `RELEASE` ends, is live.
-fn live_flag_name(symbol: SymbolId) -> String {
-    format!("slive.sym{}", symbol.0)
-}
-
-/// The flag of [`live_flag_name`] as an operand.
-pub(crate) fn live_flag(symbol: SymbolId) -> crate::ir::LlvmOperand {
-    O::reg(live_flag_name(symbol))
-}
-
 /// `%{name} = alloca ty` holding `initial`.
 fn emit_flag_slot(text: &mut crate::ir::LlvmModule, name: &str, ty: T, initial: O) {
     text.assign(name, I::alloca(ty.clone()));
@@ -539,47 +530,5 @@ fn first_unused_value(function: &Function, typed: impl Iterator<Item = ValueId>)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::first_unused_value;
-    use bn_ir::{
-        BasicBlock, BlockId, Constant, Function, FunctionKind, Instruction, Terminator, Type,
-        ValueId,
-    };
-
-    fn constant(destination: u32) -> Instruction {
-        Instruction::Constant {
-            destination: ValueId(destination),
-            value: Constant::Integer("1".into()),
-            ty: Type::Integer(bn_types::IntegerType::Int32),
-            span: crate::traps::unknown_span(),
-        }
-    }
-
-    /// A value the analysis did not type still bounds the synthetic ids: the
-    /// first one is above every destination of the function.
-    #[test]
-    fn a_synthetic_value_is_above_every_defined_value() {
-        let function = Function {
-            name: "f".into(),
-            kind: FunctionKind::User,
-            owner: None,
-            asynchronous: false,
-            parameters: Vec::new(),
-            weak_symbols: std::collections::HashSet::new(),
-            return_type: Type::Null,
-            entry: BlockId(0),
-            blocks: vec![BasicBlock {
-                id: BlockId(0),
-                instructions: vec![constant(3), constant(41)],
-                terminator: Terminator::Return { value: None },
-            }],
-            symbol_names: std::collections::HashMap::new(),
-            span: crate::traps::unknown_span(),
-        };
-        assert_eq!(first_unused_value(&function, [ValueId(3)].into_iter()), 42);
-        assert_eq!(
-            first_unused_value(&function, [ValueId(99)].into_iter()),
-            100
-        );
-    }
-}
+#[path = "functions_tests.rs"]
+mod tests;

@@ -153,3 +153,42 @@ fn lowering_assigns_field_ids_deterministically() {
         assert_eq!(actual, expected);
     }
 }
+
+/// A compound assignment desugars to a read of its place that shares the
+/// place's source text. The semantic model indexes nodes by `ExprId`, not by
+/// span, so the read and the target are two entries and lowering finds both.
+#[test]
+fn compound_assignment_read_and_target_are_distinct_model_entries() {
+    use bn_frontend::ast::{ExpressionKind, Item, Statement};
+
+    let source = SourceFile::new(
+        "compound.bn",
+        "FUNCTION Start() AS VOID\n    LET total AS INTEGER = 1\n    total += 2\n    PRINT total\nEND FUNCTION\n",
+    );
+    let tokens = lex(&source).expect("lex source");
+    let program = parse(&tokens).expect("parse source");
+    let model = analyze(&program).expect("analyze source");
+    let (target, read) = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Declaration { statements, .. } => {
+                statements.iter().find_map(|statement| match statement {
+                    Statement::Assignment { target, value, .. } => match &value.kind {
+                        ExpressionKind::Binary { left, .. } => Some((target, left.as_ref())),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .expect("the compound assignment");
+    assert_eq!(read.span, target.span, "the read is the place's own text");
+    assert_ne!(read.id, target.id, "the read is its own node");
+    let target_entry = model.expression(target.id).expect("target recorded");
+    let read_entry = model.expression(read.id).expect("read recorded");
+    assert_eq!(target_entry.id, target.id);
+    assert_eq!(read_entry.id, read.id);
+    bn_frontend::lowering::lower_validated(&program, &model).expect("lower and validate");
+}

@@ -21,7 +21,7 @@ pub(crate) fn emit_preamble(
 ) {
     let uses_arc = functions.iter().any(|(_, analysis)| analysis.uses_arc);
     // A STOP outside Start, and the `$stopping` checks after calls, share
-    // two globals (0.6.md, "`STOP`").
+    // two globals (0.7.md, "`STOP`").
     let may_stop = functions.iter().any(|(function, analysis)| {
         analysis
             .functions
@@ -57,7 +57,7 @@ pub(crate) fn emit_preamble(
                 }));
         for (value, string) in &analysis.strings {
             let global = string_global(&function.name, value.0);
-            text.global(LlvmGlobal::bn_string(global, string, false));
+            text.global(LlvmGlobal::string_literal(global, string, false));
         }
         intrinsics.extend(analysis.intrinsics.iter().cloned());
     }
@@ -76,14 +76,8 @@ pub(crate) fn emit_preamble(
     if uses_bn_rt {
         write_declarations(text, runtime_abi::BN_RT_DECLARATIONS);
     }
-    if !module.bnweb_providers.is_empty() {
-        crate::web_ops::declare_web_abi(text);
-    }
-    if functions
-        .iter()
-        .any(|(_, analysis)| analysis.uses_bn_rt_math)
-    {
-        write_declarations(text, runtime_abi::BN_RT_MATH_DECLARATIONS);
+    if functions.iter().any(|(_, analysis)| analysis.uses_temporal) {
+        write_declarations(text, runtime_abi::TEMPORAL_DECLARATIONS);
     }
     if functions
         .iter()
@@ -105,7 +99,7 @@ pub(crate) fn emit_preamble(
             })
         })
     {
-        text.global(LlvmGlobal::bn_string(".bn_na", "NA", false));
+        text.global(LlvmGlobal::string_literal(".bn_na", "NA", false));
     }
     if functions.iter().any(|(function, analysis)| {
         analysis.values.values().any(|ty| {
@@ -142,9 +136,24 @@ pub(crate) fn emit_preamble(
         }
     }
     let static_state = super::statics::StaticState::collect(module);
-    static_state.emit(text);
+    static_state.emit(text, module);
     let resets_statics = !static_state.is_empty();
     let mut class_names = BTreeSet::new();
+    let mut binding_tables = module.library_bindings.iter().collect::<Vec<_>>();
+    binding_tables.sort_by_key(|(module_id, _)| module_id.0);
+    for (module_id, table) in binding_tables {
+        for handle_name in table.handles.keys() {
+            class_names.insert(format!("#{}.{handle_name}", module_id.0));
+        }
+    }
+    for class in module
+        .class_model
+        .interfaces
+        .keys()
+        .chain(module.class_model.bases.keys())
+    {
+        class_names.insert(class.clone());
+    }
     for (function, _) in functions {
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -163,13 +172,6 @@ pub(crate) fn emit_preamble(
             class_names.insert(class.rsplit('.').next().unwrap_or(class).to_string());
             class_names.insert(class.to_string());
         }
-    }
-    if !class_names.is_empty()
-        && !functions
-            .iter()
-            .any(|(_, analysis)| analysis.uses_string_ops)
-    {
-        write_declarations(text, &[&runtime_abi::STR_EQ]);
     }
     if uses_arc {
         // The classes `NEW` creates: the destruction dispatches on them, and
@@ -225,21 +227,20 @@ pub(crate) fn emit_preamble(
         .collect();
     write_declarations(text, &intrinsics);
     let mut trampolines = BTreeSet::new();
-    for (_, analysis) in functions {
-        for name in analysis.functions.values().copied() {
-            if name.starts_with("@super:") {
-                continue;
-            }
-            if functions.iter().any(|(function, _)| {
-                function.blocks.iter().any(|block| {
-                    block.instructions.iter().any(|instruction| {
-                        matches!(instruction, Instruction::DispatchSubmit { task, .. } if analysis.functions.get(task).copied() == Some(name))
-                    })
-                })
-            }) {
-                trampolines.insert(name.to_string());
+    for (function, analysis) in functions {
+        for block in &function.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::DispatchSubmit { task, .. } = instruction
+                    && let Some(&name) = analysis.functions.get(task)
+                    && !name.starts_with("@super:")
+                {
+                    trampolines.insert(name.to_string());
+                }
             }
         }
+    }
+    if may_stop && !trampolines.is_empty() {
+        write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
     for task in trampolines {
         let Some((task_fn, task_analysis)) =
@@ -427,7 +428,7 @@ fn emit_trampoline(
     }
     let stop_check = |text: &mut crate::ir::LlvmModule| {
         if may_stop {
-            super::arc_runtime::stop_exit_check(text);
+            super::arc_runtime::stop_task_check(text);
         }
     };
     let payload_at = |base: O| I::gep(T::I8, base, vec![(T::I64, O::int(8))]);
@@ -539,9 +540,9 @@ pub(crate) fn emit_module_header(text: &mut crate::ir::LlvmModule) {
             bn_core_text::builtin::char_operation(),
         ),
     ] {
-        text.global(LlvmGlobal::bn_string(name, value, true));
+        text.global(LlvmGlobal::string_literal(name, value, true));
     }
-    text.global(LlvmGlobal::bn_string(".bn_eof", "EOF", false));
+    text.global(LlvmGlobal::string_literal(".bn_eof", "EOF", false));
     let private =
         |name: &str, ty, init| LlvmGlobal::variable(name, ty, init).with_linkage(Linkage::Private);
     text.global(private(

@@ -45,52 +45,6 @@ fn assert_native_parity(path: &Path, input: Option<&[u8]>) {
 }
 
 #[test]
-fn csv_audit_cases_match_native_and_interpreter() {
-    let path = valid_fixture("build-csv-audit.bn");
-    let directory = TestDir::new("csv-audit").expect("create CSV directory");
-    let artifact = compile_native(&path, &directory);
-    let csv = directory.join("data.csv");
-    let cases: [(&str, &str, &[u8]); 7] = [
-        ("\"é,quoted\",\n", "no-header", "1 2\né,quoted\n".as_bytes()),
-        ("", "no-header", b"0 0\n"),
-        ("Column1,b\n", "header", b"0 2\n"),
-        ("a,b\n1\n", "header", b"csv-error\n"),
-        ("a,b\n1,2,3\n", "header", b"csv-error\n"),
-        ("a,a\n1,2\n", "header", b"csv-error\n"),
-        ("a\n\"unfinished", "header", b"csv-error\n"),
-    ];
-    for (content, mode, expected) in cases {
-        fs::write(&csv, content).expect("write CSV fixture");
-        let interpreted = execute(
-            bni().args(["run"]).arg(&path).arg("--").arg(&csv).arg(mode),
-            None,
-        );
-        let compiled = execute_artifact(
-            &artifact,
-            &[csv.to_str().expect("UTF-8 CSV path"), mode],
-            None,
-        );
-        assert_success(&interpreted, content);
-        assert_success(&compiled, content);
-        assert_eq!(interpreted.stdout, expected, "{content:?}");
-        assert_eq!(compiled.stdout, expected, "{content:?}");
-    }
-}
-
-#[test]
-fn slice_rejects_huge_counts_without_materializing_indices() {
-    let path = valid_fixture("build-slice-audit.bn");
-    let directory = TestDir::new("slice-audit").expect("create slice directory");
-    let artifact = compile_native(&path, &directory);
-    let interpreted = interpret(&path, None);
-    let compiled = execute_artifact(&artifact, &[], None);
-    for output in [&interpreted, &compiled] {
-        assert_success(output, "slice audit");
-        assert_eq!(output.stdout, b"TRUE\nTRUE\n20\n");
-    }
-}
-
-#[test]
 fn supported_constant_programs_match_interpreter() {
     for fixture in [
         "examples/hello.bn",
@@ -367,7 +321,7 @@ fn native_runtime_traps_print_the_interpreter_diagnostic() {
         .collect::<Vec<_>>();
     paths.sort();
     assert!(
-        paths.len() >= 19,
+        paths.len() >= 16,
         "fixtures missing from {}",
         directory.display()
     );
@@ -406,7 +360,89 @@ fn native_runtime_traps_print_the_interpreter_diagnostic() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// `BN_FS_POLICY=deny` narrows both backends the same way: the capability
+#[test]
+fn host_config_discovery_on_both_backends() {
+    let source = valid_fixture("print-string.bn");
+    let directory = TestDir::new("host-config-discovery").expect("create working directory");
+    let artifact = compile_native(&source, &directory);
+    let fallback = directory.join("bnconfig.toml");
+    let alternate = directory.join("selected.toml");
+    fs::write(&alternate, "# Valid empty configuration\n").expect("write explicit configuration");
+
+    for (selector, succeeds) in [
+        (None, true),
+        (Some(""), true),
+        (Some("missing.toml"), false),
+    ] {
+        assert_host_config_startup(&source, &artifact, &fallback, selector, succeeds);
+    }
+
+    fs::create_dir(directory.join("directory.toml")).expect("create non-regular input");
+    fs::write(directory.join("invalid-utf8.toml"), [0xff]).expect("write invalid UTF-8");
+    let oversized = fs::File::create(directory.join("oversized.toml")).expect("create large input");
+    oversized
+        .set_len(1024 * 1024 + 1)
+        .expect("size large input");
+    for selector in ["directory.toml", "invalid-utf8.toml", "oversized.toml"] {
+        assert_host_config_startup(&source, &artifact, &fallback, Some(selector), false);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("missing.toml", directory.join("dangling.toml"))
+            .expect("create dangling path");
+        assert_host_config_startup(&source, &artifact, &fallback, Some("dangling.toml"), false);
+        assert!(
+            Command::new("mkfifo")
+                .arg(directory.join("fifo.toml"))
+                .status()
+                .expect("create FIFO")
+                .success()
+        );
+        assert_host_config_startup(&source, &artifact, &fallback, Some("fifo.toml"), false);
+    }
+
+    fs::write(&fallback, "[host\n").expect("write malformed default configuration");
+    for (selector, succeeds) in [
+        (None, false),
+        (Some(""), false),
+        (Some("selected.toml"), true),
+    ] {
+        assert_host_config_startup(&source, &artifact, &fallback, selector, succeeds);
+    }
+}
+
+fn assert_host_config_startup(
+    source: &Path,
+    artifact: &Path,
+    fallback: &Path,
+    selector: Option<&str>,
+    succeeds: bool,
+) {
+    let directory = fallback.parent().expect("configuration directory");
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(source);
+    for mut command in [interpreted, Command::new(artifact)] {
+        command.current_dir(directory).env_remove("BN_HOST_CONFIG");
+        if let Some(path) = selector {
+            command.env("BN_HOST_CONFIG", path);
+        }
+        let mut output = execute(&mut command, None);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let backend = Path::new(command.get_program()).display();
+        if succeeds {
+            assert_eq!(output.status.code(), Some(0), "{backend}: {stderr}");
+            assert_eq!(output.stdout, b"Hello LLVM\n", "{backend}");
+            assert!(stderr.is_empty(), "{backend}: {stderr}");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{backend}: {stderr}");
+            assert!(output.stdout.is_empty(), "{backend}: Start ran");
+            assert!(stderr.contains("CONFIG_INVALID"), "{backend}: {stderr}");
+            output.accept_expected_status();
+        }
+    }
+}
+
+/// A deny mode narrows both backends the same way: the capability
 /// stays bound and every operation returns `Error(FS.POLICY_DENIED)`. The
 /// interpreter used to fail before Start as if the host had no filesystem,
 /// and the native runtime printed an extra line and returned Code 1.
@@ -415,11 +451,13 @@ fn filesystem_policy_deny_returns_policy_denied_on_both_backends() {
     let path = workspace_root().join("tests/host/fs_policy_deny.bn");
     let build = TestDir::new("fs-policy-deny").expect("create directory");
     let artifact = compile_native(&path, &build);
+    let config = build.join("bnconfig.toml");
+    fs::write(&config, "[host.filesystem]\nmode = \"deny\"\n").expect("write policy");
     let interpreted = execute(
-        bni().arg("run").arg(&path).env("BN_FS_POLICY", "deny"),
+        bni().arg("run").arg(&path).env("BN_HOST_CONFIG", &config),
         None,
     );
-    let compiled = execute(Command::new(&artifact).env("BN_FS_POLICY", "deny"), None);
+    let compiled = execute(Command::new(&artifact).env("BN_HOST_CONFIG", &config), None);
     let expected = "TRUE Error 9 in HOST.FileSystem.Exists: cannot check whether \"policy-deny.txt\" exists (cause: the execution policy denies file access)\n\
                     TRUE HOST.FileSystem.Open\n";
     for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
@@ -437,18 +475,20 @@ fn filesystem_policy_deny_returns_policy_denied_on_both_backends() {
     }
 }
 
-/// `BN_ENV_POLICY=deny` narrows both backends the same way: the capability
+/// A deny mode narrows both backends the same way: the capability
 /// stays bound and every operation returns `Error(Env.POLICY_DENIED)`.
 #[test]
 fn env_policy_deny_returns_policy_denied_on_both_backends() {
     let path = workspace_root().join("tests/host/env_policy_deny.bn");
     let build = TestDir::new("env-policy-deny").expect("create directory");
     let artifact = compile_native(&path, &build);
+    let config = build.join("bnconfig.toml");
+    fs::write(&config, "[host.env]\nmode = \"deny\"\n").expect("write policy");
     let interpreted = execute(
-        bni().arg("run").arg(&path).env("BN_ENV_POLICY", "deny"),
+        bni().arg("run").arg(&path).env("BN_HOST_CONFIG", &config),
         None,
     );
-    let compiled = execute(Command::new(&artifact).env("BN_ENV_POLICY", "deny"), None);
+    let compiled = execute(Command::new(&artifact).env("BN_HOST_CONFIG", &config), None);
     let expected = "TRUE HOST.Env.Get\nTRUE HOST.Env.Has\n";
     for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
         assert_eq!(output.status.code(), Some(0), "{backend}");
@@ -466,7 +506,7 @@ fn env_policy_deny_returns_policy_denied_on_both_backends() {
 }
 
 /// A malformed policy input stops every program before Start on both
-/// backends (0.6.md: `CONFIG_INVALID`, exit 2) with the same text; natively the
+/// backends (0.7.md: `CONFIG_INVALID`, exit 2) with the same text; natively the
 /// check ran only when the program imported a HOST capability.
 #[test]
 fn malformed_policy_stops_programs_without_host_imports() {
@@ -478,19 +518,36 @@ fn malformed_policy_stops_programs_without_host_imports() {
     )
     .expect("write program");
     let artifact = compile_native(&source, &directory);
-    let interpreted = execute(
-        bni().arg("run").arg(&source).env("BN_EXEC_POLICY", "allow"),
-        None,
-    );
-    let compiled = execute(Command::new(&artifact).env("BN_EXEC_POLICY", "allow"), None);
-    for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-        assert_eq!(output.status.code(), Some(2), "{backend}");
-        assert!(output.stdout.is_empty(), "{backend}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            "error[CONFIG_INVALID]: invalid BN_EXEC_POLICY 'allow' (expected deny)\n",
-            "{backend}"
-        );
+    for (variable, value, replacement) in [
+        ("BN_FS_POLICY", "deny", "host.filesystem.mode"),
+        ("BN_EXEC_POLICY", "deny", "host.exec.mode"),
+        (
+            "BN_EXEC_CAPTURE_LIMIT",
+            "1024",
+            "host.exec.capture_limit_bytes",
+        ),
+        ("BN_EXEC_TIMEOUT_MS", "200", "host.exec.timeout_ms"),
+        ("BN_ENV_POLICY", "deny", "host.env.mode"),
+        ("BN_NET_POLICY", "allow", "host.net.mode"),
+    ] {
+        let mut interpreted = bni();
+        interpreted.arg("run").arg(&source);
+        for mut command in [interpreted, Command::new(&artifact)] {
+            command.current_dir(directory.path());
+            let mut denied = execute(command.env(variable, value), None);
+            let stderr = String::from_utf8_lossy(&denied.stderr);
+            let backend = Path::new(command.get_program()).display();
+            assert_eq!(denied.status.code(), Some(2), "{backend}: {stderr}");
+            assert!(denied.stdout.is_empty(), "{backend}: Start ran");
+            assert!(stderr.contains("CONFIG_INVALID"), "{backend}: {stderr}");
+            assert!(stderr.contains(variable), "{backend}: {stderr}");
+            assert!(stderr.contains(replacement), "{backend}: {stderr}");
+            denied.accept_expected_status();
+
+            let allowed = execute(command.env(variable, ""), None);
+            assert_success(&allowed, variable);
+            assert_eq!(allowed.stdout, b"ran\n", "{variable} was empty");
+        }
     }
 }
 
@@ -652,26 +709,236 @@ fn env_value_not_utf8_is_invalid_utf8_on_both_backends() {
     }
 }
 
-/// A malformed `BN_ENV_POLICY` stops the program before `Start` on both
+/// A malformed `host.env.mode` stops the program before `Start` on both
 /// backends (`CONFIG_INVALID`, exit 2) with the same text.
 #[test]
 fn malformed_env_policy_stops_both_backends() {
     let path = workspace_root().join("tests/host/env_policy_deny.bn");
     let build = TestDir::new("env-policy-bogus").expect("create directory");
     let artifact = compile_native(&path, &build);
+    let config = build.join("bnconfig.toml");
+    fs::write(&config, "[host.env]\nmode = \"bogus\"\n").expect("write invalid policy");
     let interpreted = execute(
-        bni().arg("run").arg(&path).env("BN_ENV_POLICY", "bogus"),
+        bni().arg("run").arg(&path).env("BN_HOST_CONFIG", &config),
         None,
     );
-    let compiled = execute(Command::new(&artifact).env("BN_ENV_POLICY", "bogus"), None);
+    let compiled = execute(Command::new(&artifact).env("BN_HOST_CONFIG", &config), None);
     for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
         assert_eq!(output.status.code(), Some(2), "{backend}");
         assert!(output.stdout.is_empty(), "{backend}");
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            "error[CONFIG_INVALID]: invalid BN_ENV_POLICY 'bogus' (expected deny)\n",
+        assert_eq!(output.stderr, interpreted.stderr, "{backend}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("CONFIG_INVALID"), "{backend}: {stderr}");
+        assert!(stderr.contains("host.env.mode"), "{backend}: {stderr}");
+    }
+}
+
+#[test]
+fn host_config_policy_applies_exec_mode_and_capture_limit() {
+    let build = TestDir::new("host-exec-policy").expect("create directory");
+    let child_build = TestDir::new("host-exec-child").expect("create child directory");
+    let source = workspace_root().join("tests/host/exec_config_policy.bn");
+    let child = compile_native(valid_fixture("print-string.bn"), &child_build);
+    let artifact = compile_native(&source, &build);
+    let config = build.join("bnconfig.toml");
+    for (policy, expected) in [
+        ("mode = \"allow\"", &b"0\n"[..]),
+        ("mode = \"deny\"", &b"11\n"[..]),
+        ("capture_limit_bytes = 2", &b"8\n"[..]),
+    ] {
+        fs::write(&config, format!("[host.exec]\n{policy}\n")).expect("write execution policy");
+        let interpreted = execute(
+            bni()
+                .arg("run")
+                .arg(&source)
+                .arg("--")
+                .arg(&child)
+                .env("BN_HOST_CONFIG", &config),
+            None,
+        );
+        let compiled = execute(
+            Command::new(&artifact)
+                .arg(&child)
+                .env("BN_HOST_CONFIG", &config),
+            None,
+        );
+        for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
+            assert_success(output, backend);
+            assert_eq!(output.stdout, expected, "{backend}: {policy}");
+        }
+    }
+}
+
+#[test]
+fn host_config_registry_get_reads_strings_and_reports_errors_on_both_backends() {
+    let build = TestDir::new("host-config-registry-get").expect("create directory");
+    let source = build.join("registry.bn");
+    fs::write(
+        &source,
+        r#"IMPORT HOST.Config AS Registry
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION Start() AS VOID
+    IF LEN(HOST.Args) = 3 THEN
+        LET removed AS VOID OR Error = FS.DeleteFile(HOST.Args[2])
+        IF removed IS Error THEN
+            PRINT removed.Code
+            RETURN
+        END IF
+    END IF
+    LET value AS STRING OR Error = HOST.Config.Get(HOST.Args[1])
+    IF value IS Error THEN
+        IF value.Code = Registry.INVALID_KEY THEN
+            PRINT "invalid key"
+            RETURN
+        END IF
+        IF value.Code = Registry.NOT_FOUND THEN
+            PRINT "missing key"
+            RETURN
+        END IF
+        IF value.Code = Registry.IO_ERROR THEN
+            PRINT "I/O error"
+            RETURN
+        END IF
+        PRINT value.Code
+    ELSE
+        PRINT "[" + value + "]"
+    END IF
+END FUNCTION
+"#,
+    )
+    .expect("write registry program");
+    let artifact = compile_native(&source, &build);
+    let config = build.join("selected.toml");
+    fs::write(
+        &config,
+        "[registry]\n'project.name' = 'Basic Next'\nempty = ''\n",
+    )
+    .expect("write registry");
+
+    for (key, expected) in [
+        ("project.name", &b"[Basic Next]\n"[..]),
+        ("Project.name", &b"missing key\n"[..]),
+        ("empty", &b"[]\n"[..]),
+        ("", &b"invalid key\n"[..]),
+    ] {
+        let mut interpreted = bni();
+        interpreted.arg("run").arg(&source).arg("--").arg(key);
+        let mut native = Command::new(&artifact);
+        native.arg(key);
+        for mut command in [interpreted, native] {
+            let output = execute(command.env("BN_HOST_CONFIG", &config), None);
+            assert_success(&output, key);
+            assert_eq!(output.stdout, expected, "registry key {key:?}");
+        }
+    }
+
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&source).arg("--");
+    for mut command in [interpreted, Command::new(&artifact)] {
+        fs::write(&config, "[registry]\nkey = 'value'\n").expect("write registry");
+        let output = execute(
+            command
+                .arg("key")
+                .arg(&config)
+                .env("BN_HOST_CONFIG", &config),
+            None,
+        );
+        assert_success(&output, "read removed registry");
+        assert_eq!(output.stdout, b"I/O error\n");
+    }
+
+    fs::write(&config, "[registry]\ninvalid = 1\n").expect("write invalid registry");
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&source);
+    for mut command in [interpreted, Command::new(&artifact)] {
+        let mut output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("CONFIG_INVALID"));
+        output.accept_expected_status();
+    }
+}
+
+/// A program whose only host effect is a registry read (no `PRINT`, which
+/// would add the console capability) still loads the startup configuration
+/// under `bnc`: the value is read (status 0, not 3 or 4) and a malformed
+/// file stops it with `CONFIG_INVALID` (status 2), as under `bni`.
+#[test]
+fn host_config_registry_get_alone_loads_the_startup_configuration_on_both_backends() {
+    let build = TestDir::new("host-config-registry-get-alone").expect("create directory");
+    let source = build.join("registry_only.bn");
+    fs::write(
+        &source,
+        r#"IMPORT HOST.Config AS Config
+
+FUNCTION Start() AS VOID
+    LET value AS STRING OR Error = Config.Get("project.name")
+    IF value IS Error THEN
+        STOP 3
+    END IF
+    IF value <> "demo" THEN
+        STOP 4
+    END IF
+END FUNCTION
+"#,
+    )
+    .expect("write registry program");
+    let artifact = compile_native(&source, &build);
+    let config = build.join("selected.toml");
+
+    fs::write(&config, "[registry]\n'project.name' = 'demo'\n").expect("write registry");
+    for (backend, mut command) in [
+        ("bni", {
+            let mut interpreted = bni();
+            interpreted.arg("run").arg(&source);
+            interpreted
+        }),
+        ("native", Command::new(&artifact)),
+    ] {
+        let output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_success(&output, backend);
+        assert!(output.stdout.is_empty(), "{backend}");
+    }
+
+    fs::write(&config, "[registry]\n'project.name' = 3\n").expect("write invalid registry");
+    for (backend, mut command) in [
+        ("bni", {
+            let mut interpreted = bni();
+            interpreted.arg("run").arg(&source);
+            interpreted
+        }),
+        ("native", Command::new(&artifact)),
+    ] {
+        let mut output = execute(command.env("BN_HOST_CONFIG", &config), None);
+        assert_eq!(output.status.code(), Some(2), "{backend}");
+        assert!(output.stdout.is_empty(), "{backend}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("CONFIG_INVALID"),
             "{backend}"
         );
+        output.accept_expected_status();
+    }
+}
+
+#[test]
+fn host_config_network_allows_and_denies_on_both_backends() {
+    let build = TestDir::new("host-network-policy").expect("create directory");
+    let source = workspace_root().join("tests/host/net_config_policy.bn");
+    let artifact = compile_native(&source, &build);
+    let config = build.join("bnconfig.toml");
+    for (mode, expected) in [("allow", &b"127.0.0.1\n"[..]), ("deny", &b"TRUE\n"[..])] {
+        fs::write(&config, format!("[host.net]\nmode = \"{mode}\"\n"))
+            .expect("write network policy");
+        let interpreted = execute(
+            bni().arg("run").arg(&source).env("BN_HOST_CONFIG", &config),
+            None,
+        );
+        let compiled = execute(Command::new(&artifact).env("BN_HOST_CONFIG", &config), None);
+        for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
+            assert_success(output, backend);
+            assert_eq!(output.stdout, expected, "{backend}: {mode}");
+        }
     }
 }
 
@@ -810,8 +1077,6 @@ fn nul_in_a_string_matches_on_both_backends() {
         case("input", "3\n", Vec::new(), Some(b"a\0b\n")),
         case("file_read_all", "all 4\n", file.clone(), None),
         case("file_read_line", "line 3\n", file, None),
-        case("json", "json 3\n", Vec::new(), None),
-        case("sqlite", "sqlite 3\n", Vec::new(), None),
     ];
     if cfg!(unix) {
         cases.push(case("exec", "stdout 3\n", Vec::new(), None));
@@ -850,98 +1115,6 @@ fn nul_in_a_string_matches_on_both_backends() {
             expected,
             "{name}: native stdout matches bni"
         );
-    }
-}
-
-/// A log file the filesystem policy denies is `Error(Log.IO_FAILED)` from
-/// `Logger.New` on both backends, and the program goes on (bnlog.md "Errors").
-/// `bni` stopped with `EXECUTION_POLICY_DENIED` under
-/// `read-only` and returned `CAPABILITY_REQUIRED` under `deny`.
-#[test]
-fn denied_log_file_is_io_failed_on_both_backends() {
-    let path = workspace_root().join("tests/host/log_denied.bn");
-    let build = TestDir::new("log-denied").expect("create directory");
-    let artifact = compile_native(&path, &build);
-    for policy in ["deny", "read-only"] {
-        let interpreted = execute(
-            bni()
-                .arg("run")
-                .arg(&path)
-                .current_dir(build.path())
-                .env("BN_FS_POLICY", policy),
-            None,
-        );
-        let compiled = execute(
-            Command::new(&artifact)
-                .current_dir(build.path())
-                .env("BN_FS_POLICY", policy),
-            None,
-        );
-        for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-            assert_eq!(output.status.code(), Some(0), "{policy} {backend}");
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                "TRUE BNLog.Logger.New\nwent on\n",
-                "{policy} {backend}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        assert!(
-            !build.join("bn-log-denied.log").exists(),
-            "{policy}: a denied log file was created"
-        );
-    }
-}
-
-/// The `BNLog` API (bnlog.md, "API (0.6.5)"): JSON, SYSLOG and APACHE
-/// records from `Log.Event` and `Log.Apache`, defaults, the minimum level,
-/// the null destination and `Close`, on both backends. Only the record time,
-/// the host name and the process identifier may differ.
-#[test]
-fn bnlog_api_matches_on_both_backends() {
-    let path = workspace_root().join("tests/host/log_api.bn");
-    let build = TestDir::new("log-api").expect("create directory");
-    let artifact = compile_native(&path, &build);
-    let event =
-        "\"fields\":{\"code\":\"7\",\"route\":\"/signin\",\"service\":\"users\",\"user\":\"ana\"}";
-    let expected = format!(
-        "{{{event},\"label\":\"app\",\"level\":\"INFO\",\"message\":\"signed in\",\"timestamp\":\"T\"}}\n\
-         {{{event},\"label\":\"app\",\"level\":\"DEBUG\",\"message\":\"written now\",\"timestamp\":\"T\"}}\n\
-         <12>1 T H app P - - slow code=7 route=/signin user=ana\n\
-         10.0.0.1 - - [T] \"GET /items HTTP/1.1\" 200 - \"-\" \"curl\"\n\
-         {{\"fields\":{{\"http.method\":\"GET\",\"http.path\":\"/items\",\
-         \"http.protocol\":\"HTTP/1.1\",\"http.remote\":\"10.0.0.1\",\"http.status\":\"200\"}},\
-         \"label\":\"app\",\"level\":\"HTTP\",\"message\":\"\",\"timestamp\":\"T\"}}\n\
-         FALSE FALSE FALSE FALSE FALSE\nFALSE FALSE FALSE FALSE FALSE\nFALSE FALSE FALSE\n"
-    );
-    let masked = |stdout: &[u8]| {
-        String::from_utf8_lossy(stdout)
-            .lines()
-            .map(|line| {
-                if let (Some(start), Some(end)) = (line.find("\"timestamp\":\""), line.rfind("\"}"))
-                {
-                    format!("{}\"timestamp\":\"T{}", &line[..start], &line[end..])
-                } else if let (Some(start), Some(end)) = (line.find(" ["), line.find(" +0000]")) {
-                    format!("{} [T{}", &line[..start], &line[end + " +0000".len()..])
-                } else if line.starts_with('<') {
-                    // SYSLOG: PRI and VERSION, TIMESTAMP, HOSTNAME, APP-NAME, PROCID.
-                    let mut parts = line.splitn(6, ' ').collect::<Vec<_>>();
-                    parts[1] = "T";
-                    parts[2] = "H";
-                    parts[4] = "P";
-                    parts.join(" ")
-                } else {
-                    line.to_owned()
-                }
-            })
-            .map(|line| line + "\n")
-            .collect::<String>()
-    };
-    let interpreted = execute(bni().arg("run").arg(&path), None);
-    let compiled = execute(&mut Command::new(&artifact), None);
-    for (backend, output) in [("bni", &interpreted), ("native", &compiled)] {
-        assert_eq!(output.status.code(), Some(0), "{backend}");
-        assert_eq!(masked(&output.stdout), expected, "{backend}");
     }
 }
 

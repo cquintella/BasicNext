@@ -31,6 +31,27 @@ NAN INF -INF\n\
 #[test]
 fn pi_and_angle_conversions_print_the_same_on_both_backends() {
     let directory = TestDir::new("bnmath-angles").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(
+        modules_dir.join("BNMath.bn"),
+        "EXPORT CONST Pi AS FLOAT = 3.141592653589793\n\
+         EXPORT FUNCTION DegreeToRad(degrees AS FLOAT) AS FLOAT\n\
+             RETURN degrees * (Pi / 180.0)\n\
+         END FUNCTION\n\
+         EXPORT FUNCTION RadToDegree(radians AS FLOAT) AS FLOAT\n\
+             RETURN radians * (180.0 / Pi)\n\
+         END FUNCTION\n\
+         FUNCTION DegreeToRad_FLOAT32(degrees AS FLOAT32) AS FLOAT32\n\
+             RETURN ((degrees AS FLOAT) * (Pi / 180.0)) AS FLOAT32\n\
+         END FUNCTION\n",
+    )
+    .expect("write synthetic BNMath.bn");
+    fs::write(
+        modules_dir.join("BNMath.binding"),
+        "binding\t2\narchive\tbn_math\n",
+    )
+    .expect("write synthetic BNMath.binding");
     let source = directory.join("program.bn");
     fs::write(&source, ANGLES_PROGRAM).expect("write source");
     let interpreted =

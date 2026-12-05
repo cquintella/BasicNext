@@ -66,10 +66,10 @@ declare -a backend_paths=(
   src/dataframe.rs src/llvm.rs src/llvm crates/bn_rt/src crates/bn_runtime/src
   crates/bn_value/src crates/bn_llvm/src crates/bn_interp/src
   crates/bn_host_exec/src crates/bn_host_fs/src crates/bn_host_net/src
-  libraries/bn_stdlib/src libraries/bn_web/src
-  libraries/bn_lib_math/src libraries/bn_lib_json/src libraries/bn_lib_log/src
+  libraries/bn_distribution/src
+  libraries/bn_lib_math/src libraries/bn_lib_json/src
   libraries/bn_lib_data/src libraries/bn_lib_dispatch/src libraries/bn_lib_web/src
-  libraries/bn_lib_crypto/src libraries/bn_lib_ffi/src libraries/bn_lib_sqlite/src
+  libraries/bn_lib_crypto/src libraries/bn_lib_ffi/src
   crates/bn_limits/src
 )
 
@@ -85,7 +85,11 @@ check_matches() {
       printf 'forbidden dependency (%s): %s\n' "$rule" "$record" >&2
       found=1
     fi
+  # Unit-test files (`*_tests.rs`, `tests.rs`) compile only under cfg(test):
+  # they may name bn_frontend through a dev-dependency, which shipped code
+  # cannot reach because Cargo does not link it into the library.
   done < <(rg -n --with-filename --no-heading --glob '*.rs' \
+    --glob '!*_tests.rs' --glob '!tests.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \
     -e '(^|[^[:alnum:]_])(semantic|ast|module_graph|frontend_session|lowering|keyword_registry)::' \
     -e '(^|[^[:alnum:]_])super::(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \

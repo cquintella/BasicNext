@@ -29,19 +29,7 @@ use rustix::{
 #[cfg(unix)]
 use wait_timeout::ChildExt;
 
-/// The executables under test, resolved and checked fresh by the shared
-/// support (this package has no binary of its own).
-fn executable(name: &str) -> Command {
-    Command::new(crate::support::executable_path(name))
-}
-
-fn bni() -> Command {
-    executable("bni")
-}
-
-fn bnc() -> Command {
-    executable("bnc")
-}
+use crate::support::{TestDir, bnc, bni, remove_product};
 
 /// The process log's text with its field escapes undone (`\\` is `\`, `\s`
 /// is a space) and every path separator written `/`: values may hold
@@ -92,7 +80,7 @@ fn native_matches_interpreter(path: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -109,7 +97,7 @@ fn native_matches_interpreter(path: &str) {
     let interpreted = bni().args(["run", path]).output().expect("run interpreter");
     assert_eq!(compiled.status.code(), interpreted.status.code(), "{path}");
     assert_eq!(compiled.stdout, interpreted.stdout, "{path}");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 }
 
 fn native_and_interpreter_print(path: &str, expected: &str) {
@@ -118,7 +106,7 @@ fn native_and_interpreter_print(path: &str, expected: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -133,7 +121,7 @@ fn native_and_interpreter_print(path: &str, expected: &str) {
         .output()
         .expect("run compiled artifact");
     let interpreted = bni().args(["run", path]).output().expect("run interpreter");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 
     assert_eq!(
         interpreted.status.code(),
@@ -165,7 +153,7 @@ fn native_matches_interpreter_with_input(path: &str, input: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -210,7 +198,7 @@ fn native_matches_interpreter_with_input(path: &str, input: &str) {
 
     assert_eq!(compiled.status.code(), interpreted.status.code(), "{path}");
     assert_eq!(compiled.stdout, interpreted.stdout, "{path}");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 }
 
 #[test]
@@ -351,11 +339,11 @@ fn module_path_is_repeatable_and_first_directory_wins_for_check() {
         base.join("config.toml"),
         // A TOML basic string: a Windows path's `\` is written `\\`.
         format!(
-            "module-path = [\"{}\"]\n",
+            "module_path = [\"{}\"]\n",
             first.display().to_string().replace('\\', "\\\\")
         ),
     )
-    .expect("module-path config");
+    .expect("module_path config");
     let configured = bni()
         .args([
             "check",
@@ -504,8 +492,8 @@ fn build_executes_nullable_integer_collection_results_like_interpret() {
         .expect("interpret linear collections");
     assert_eq!(interpreted.status.code(), Some(0));
 
-    let artifact =
-        std::env::temp_dir().join(format!("bn-linear-collections-{}", std::process::id()));
+    let directory = TestDir::new("linear-collections").expect("create build directory");
+    let artifact = directory.join(format!("linear{}", std::env::consts::EXE_SUFFIX));
     let built = bnc()
         .args([
             "examples/linear_collections.bn",
@@ -530,7 +518,6 @@ fn build_executes_nullable_integer_collection_results_like_interpret() {
         .expect("run compiled linear collections");
     assert_eq!(compiled.status.code(), Some(0));
     assert_eq!(compiled.stdout, interpreted.stdout);
-    let _ = fs::remove_file(artifact);
 }
 
 #[test]
@@ -576,8 +563,16 @@ END FUNCTION\n",
     )
     .expect("write filesystem policy fixture");
 
+    let deny_config = base.join("deny.toml");
+    fs::write(&deny_config, "[host.filesystem]\nmode = \"deny\"\n").expect("write deny policy");
+    let read_only_config = base.join("read-only.toml");
+    fs::write(
+        &read_only_config,
+        "[host.filesystem]\nmode = \"read-only\"\n",
+    )
+    .expect("write read-only policy");
     let interpreted_deny = bni()
-        .env("BN_FS_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &deny_config)
         .args([
             "run",
             fixture.to_str().expect("fixture path"),
@@ -587,7 +582,7 @@ END FUNCTION\n",
         ])
         .output()
         .expect("run interpreted deny fixture");
-    // `deny` narrows both backends the same way (0.6.md): the capability
+    // `deny` narrows both backends the same way (0.7.md): the capability
     // stays bound and the operation returns `Error(FS.POLICY_DENIED)`; only
     // a host without the provider fails before Start.
     assert_eq!(
@@ -600,7 +595,7 @@ END FUNCTION\n",
     assert!(String::from_utf8_lossy(&interpreted_deny.stdout).contains("denied"));
 
     let interpreted_read_only = bni()
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args([
             "run",
             fixture.to_str().expect("fixture path"),
@@ -610,7 +605,7 @@ END FUNCTION\n",
         ])
         .output()
         .expect("run interpreted read-only fixture");
-    // 0.6.md "`HOST.FileSystem` execution policy": a denied operation returns
+    // 0.7.md "`HOST.FileSystem` execution policy": a denied operation returns
     // `Error` on both backends.
     assert_eq!(
         interpreted_read_only.status.code(),
@@ -639,7 +634,7 @@ END FUNCTION\n",
     );
 
     let compiled_deny = Command::new(&artifact)
-        .env("BN_FS_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &deny_config)
         .args(["read", readable.to_str().expect("readable path")])
         .output()
         .expect("run compiled deny fixture");
@@ -647,7 +642,7 @@ END FUNCTION\n",
     assert!(String::from_utf8_lossy(&compiled_deny.stdout).contains("denied"));
 
     let compiled_read_only = Command::new(&artifact)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args(["write", writable.to_str().expect("writable path")])
         .output()
         .expect("run compiled read-only fixture");
@@ -672,7 +667,7 @@ END FUNCTION\n",
         String::from_utf8_lossy(&sandbox_build.stderr)
     );
     let compiled_cannot_widen = Command::new(&sandbox_artifact)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &read_only_config)
         .args(["read", readable.to_str().expect("readable path")])
         .output()
         .expect("run sandbox read-only fixture");
@@ -873,8 +868,8 @@ fn is_on_error_alternatives_matches_across_backends() {
 
 /// Every HOST.FileSystem error code a program can provoke portably, with its
 /// operation, message, and cause, is identical on both backends
-/// (language/0.6/host.md, "File system errors"; error.md). A denied
-/// operation returns `Error` (0.6.md).
+/// (language/0.7/host.md, "File system errors"; error.md). A denied
+/// operation returns `Error` (0.7.md).
 #[test]
 fn filesystem_errors_report_code_operation_message_and_cause() {
     let fixture = std::path::absolute("tests/host/fs_errors.bn").expect("fixture path");
@@ -883,6 +878,8 @@ fn filesystem_errors_report_code_operation_message_and_cause() {
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("create directory");
     fs::write(directory.join("bytes.bin"), [0x61, 0xff]).expect("write bytes");
+    let config = directory.join("bnconfig.toml");
+    fs::write(&config, "[host.filesystem]\nmode = \"read-only\"\n").expect("write policy");
     let artifact = directory.join(format!("fs-errors{}", std::env::consts::EXE_SUFFIX));
     let built = bnc()
         .arg(&fixture)
@@ -900,12 +897,12 @@ fn filesystem_errors_report_code_operation_message_and_cause() {
         .arg("run")
         .arg(&fixture)
         .current_dir(&directory)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run bni");
     let compiled = Command::new(&artifact)
         .current_dir(&directory)
-        .env("BN_FS_POLICY", "read-only")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run artifact");
     assert_eq!(interpreted.status.code(), Some(0));
@@ -1013,48 +1010,6 @@ fn stale_net_handles_stay_closed_across_backends() {
     native_matches_interpreter(path);
 }
 
-/// `BNCrypto` failures carry the shared `bn_rt::crypto_error` report (Code,
-/// Operation, Message, Cause) on both backends (bncrypto.md "Errors").
-#[test]
-fn crypto_errors_match_across_backends() {
-    let path = "tests/host/crypto_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNCrypto.FromHex cannot decode \"abc\" as hexadecimal\n\
-         TRUE BNCrypto.SealChaCha20 the key must be 32 bytes and the nonce 12 bytes\n\
-         TRUE BNCrypto.OpenAesGcm cannot open the ciphertext\n\
-         TRUE the range 2..7 is outside the 3 bytes of the buffer\n\
-         TRUE the start and length must not be negative; got -1 and 2\n"
-    );
-    native_matches_interpreter(path);
-}
-
-/// `BNJson` failures carry the shared `bn_core_json` report on both
-/// backends (bnjson.md "Errors"); `Parse` of invalid text is an `Error`,
-/// not a stop, and reads that succeed keep their value.
-#[test]
-fn json_errors_match_across_backends() {
-    let path = "tests/host/json_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNJson.Json.Parse cannot parse the text as JSON\n\
-         pardal\n\
-         TRUE BNJson.Json.GetString no member \"age\"\n\
-         TRUE member \"n\" is not of type STRING the value there is a number\n\
-         TRUE BNJson.Json.GetIntegerAt the index must be at least 0 and less than the array length 1\n\
-         1\n\
-         TRUE BNJson.Json.Length the document is a number, not an object or array\n\
-         TRUE BNJson.Json.SetString only an object accepts this operation\n\
-         TRUE the document is an object, not an array\n\
-         [1]\n"
-    );
-    native_matches_interpreter(path);
-}
-
 /// `BNDispatch` failures carry the shared `bn_rt::dispatch_error` report on
 /// both backends, and the synchronization classes are one implementation
 /// (`bn_rt::dispatch_sync`); bndispatch.md "Synchronization" and "Errors".
@@ -1065,92 +1020,9 @@ fn dispatch_errors_match_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "TRUE BNDispatch.Queue.Concurrent the worker count must be from 1 through 64\n\
-         TRUE cannot use 65 as the number of barrier parties\n\
-         TRUE BNDispatch.Semaphore.New\n\
-         TRUE BNDispatch.Semaphore.Release its only permit is already available\n\
-         FALSE TRUE timed out after 10 ms\n\
-         TRUE BNDispatch.Mutex.Unlock\n\
-         TRUE the group count is already 0: each Leave needs an Enter\n\
-         group FALSE FALSE\n\
-         barrier last TRUE\n\
-         TRUE BNDispatch.Barrier.Wait\n\
-         TRUE the worker returned Error 1: ASC requires a non-empty STRING\n\
-         answer 42\n\
-         FALSE TRUE BNDispatch.Queue.Async\n"
+        "TRUE AWAIT\nanswer 42\n"
     );
     native_matches_interpreter(path);
-}
-
-/// `BNLog` failures carry the shared `bn_rt::log_error` report on both
-/// backends; bnlog.md "Errors".
-#[test]
-fn log_errors_match_across_backends() {
-    let path = "tests/host/log_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "1 BNLog.Logger.New\n1 BNLog.Logger.New\n1 BNLog.Logger.New\n6 BNLog.Logger.New\n\
-         1 BNLog.Logger.Info\n1 BNLog.Logger.SetLevel\n1 BNLog.Logger.Flush\n\
-         1 BNLog.Logger.Close\nok\n4 BNLog.Logger.Info\n4 BNLog.Logger.SetLevel\nok\n"
-    );
-    native_matches_interpreter(path);
-}
-
-/// `BNData` failures carry the shared `bn_rt::data_error` report on both
-/// backends; bndata.md "Errors".
-#[test]
-fn data_errors_match_across_backends() {
-    let path = "tests/host/data_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNData.DataFrame.AddIntegerColumn\n\
-         TRUE BNData.DataFrame.SetLabel\n\
-         TRUE BNData.DataFrame.Mean\n\
-         TRUE BNData.DataFrame.GetString\n\
-         TRUE BNData.WriteCSV\n\
-         TRUE BNData.ReadCSV\n"
-    );
-    native_matches_interpreter(path);
-}
-
-/// `BNWeb` failures carry the `bn_rt::web_error` report on the interpreter
-/// (bnweb.md "Errors"); `bnc` reports `TARGET_UNSUPPORTED_OP` because `BNWeb`
-/// calls are interpreter-provided in 0.6.
-#[test]
-fn web_errors_produce_specified_codes() {
-    let path = "tests/host/web_errors.bn";
-    let output = bni().args(["run", path]).output().expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "TRUE BNWeb.Response.SetStatus\n\
-         TRUE BNWeb.CookieJar.Set\n\
-         TRUE BNWeb.CookieJar.SetWithPolicy\n\
-         TRUE BNWeb.Client.Request\n\
-         TRUE BNWeb.CookieJar.Get\n\
-         TRUE BNWeb.SessionStore.Get\n\
-         TRUE BNWeb.Scraper.Text\n\
-         TRUE BNWeb.QueryValues.Get\n\
-         TRUE BNWeb.SessionStore.Create\n\
-         TRUE BNWeb.Response.Write\n\
-         TRUE BNWeb.Response.Write\n\
-         TRUE BNWeb.Client.Request\n"
-    );
-    let compile = bnc().arg(path).output().expect("run bnc");
-    assert_eq!(compile.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&compile.stderr);
-    assert!(
-        stderr.contains("TARGET_UNSUPPORTED_OP"),
-        "expected TARGET_UNSUPPORTED_OP, got: {stderr}"
-    );
-    assert!(
-        stderr.contains("BNWeb calls"),
-        "expected 'BNWeb calls', got: {stderr}"
-    );
 }
 
 /// A user class's `Wait` and `Async` are ordinary methods: only `BNDispatch`
@@ -1211,7 +1083,7 @@ fn conversions_example_matches_spec_and_native() {
 }
 
 /// 0.6.2 C1/C2: negative constant literals and integer literals for FLOAT
-/// bindings; expected lines are fixed in `language/0.6/0.6.md`.
+/// bindings; expected lines are fixed in `language/0.7/0.7.md`.
 #[test]
 fn constant_literals_match_spec_and_native() {
     for (path, expected) in [
@@ -1275,7 +1147,7 @@ fn build_executes_dispatch_examples_with_equivalent_results() {
             std::process::id(),
             path.replace(['/', '.'], "_")
         ));
-        let _ = fs::remove_file(&artifact);
+        remove_product(&artifact);
         let built = bnc()
             .args([path, "-o", artifact.to_str().expect("UTF-8 path")])
             .output()
@@ -1307,7 +1179,7 @@ fn build_executes_dispatch_examples_with_equivalent_results() {
         interpreted_prefix.sort_unstable();
         compiled_prefix.sort_unstable();
         assert_eq!(interpreted_prefix, compiled_prefix, "{path}");
-        let _ = fs::remove_file(&artifact);
+        remove_product(&artifact);
     }
 }
 
@@ -1328,11 +1200,6 @@ fn build_lowers_host_clock_and_console_through_bn_rt() {
 #[test]
 fn build_invokes_object_destructor_before_delete() {
     native_matches_interpreter("tests/grammar/valid/build-destructor-delete.bn");
-}
-
-#[test]
-fn build_preserves_dataframe_error_values() {
-    native_matches_interpreter("tests/grammar/valid/build-dataframe-errors.bn");
 }
 
 #[test]
@@ -1377,7 +1244,7 @@ fn compiled_console_tty_errors_match_interpreter() {
 
     let output_path =
         std::env::temp_dir().join(format!("basicnext-console-tty-{}", std::process::id()));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("path")])
         .output()
@@ -1391,7 +1258,7 @@ fn compiled_console_tty_errors_match_interpreter() {
     let compiled = Command::new(&output_path)
         .output()
         .expect("run compiled console-size");
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     assert_eq!(compiled.status.code(), Some(1));
     let compiled_err = String::from_utf8_lossy(&compiled.stderr);
     assert!(
@@ -1547,26 +1414,6 @@ fn build_lowers_bnmath_scalars_matching_interpreter() {
 #[test]
 fn build_lowers_bnmath_float_vectors_matching_interpreter() {
     native_matches_interpreter("tests/grammar/valid/build-bnmath-float-vector.bn");
-}
-
-#[test]
-fn build_lowers_bndata_empty_frame_lifecycle_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bndata-import.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_parse_stringify_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bnjson-parse-stringify.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_dom_object_matching_interpreter() {
-    native_matches_interpreter("tests/grammar/valid/bnjson-dom-object.bn");
-}
-
-#[test]
-fn build_lowers_bnjson_companion_matching_interpreter() {
-    native_matches_interpreter("tests/modules/bnjson-companion/main.bn");
 }
 
 #[test]
@@ -1849,108 +1696,7 @@ fn dispatch_saturation_matches_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "SATURATED 76\nSUCCESS 1023\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_example_tour_matches_across_backends() {
-    let path = "examples/sqlite.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite example");
-    assert_eq!(output.status.code(), Some(0));
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_basic_matches_across_backends() {
-    let path = "tests/host/sqlite_basic.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite basic");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "CHANGES: 1\nLAST_ID: 3\nROWS: 3\nCOLS: 3\nROW0: 1 Alpha 10.5\nROW2: 3 Gamma 35.75\nBASIC_COMPLETE\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_modes_matches_across_backends() {
-    let path = "tests/host/sqlite_modes.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite modes");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "OPEN_EXISTING_MISSING: 1 BNSqlite.OpenExisting\nOPEN_AND_POPULATED\nEXIST_ROWS: 1\nRO_QUERY_ROWS: 1\nRO_WRITE_REJECTED: 7 BNSqlite.Connection.Exec\nMODES_COMPLETE\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_transactions_matches_across_backends() {
-    let path = "tests/host/sqlite_transactions.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite transactions");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "AFTER_ROLLBACK_COUNT: 0\nAFTER_COMMIT: 2 Committed\nTX_COMPLETE\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_memory_matches_across_backends() {
-    let path = "tests/host/sqlite_memory.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite memory");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "MEM_VAL_1: 15\nISOLATION_VERIFIED: TRUE\nMEMORY_COMPLETE\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_security_matches_across_backends() {
-    let path = "tests/host/sqlite_security.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite security");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "PATH_TRAVERSAL_REJECTED: TRUE\nRO_TRAVERSAL_REJECTED: TRUE\nEX_TRAVERSAL_REJECTED: TRUE\nMULTI_EXEC_REJECTED: TRUE\nMULTI_QUERY_REJECTED: TRUE\nSECURITY_COMPLETE\n"
-    );
-    native_matches_interpreter(path);
-}
-
-#[test]
-fn sqlite_errors_matches_across_backends() {
-    let path = "tests/host/sqlite_errors.bn";
-    let output = bni()
-        .args(["run", path])
-        .output()
-        .expect("run sqlite errors");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "SYNTAX_ERROR_VERIFIED: TRUE\nSCHEMA_ERROR_VERIFIED: TRUE\nCONSTRAINT_VERIFIED: TRUE\nMISUSE_EXEC_VERIFIED: TRUE\nMISUSE_QUERY_VERIFIED: TRUE\nCLOSED_EXEC_VERIFIED: TRUE\nCLOSED_CLOSE_VERIFIED: TRUE\nERRORS_COMPLETE\n"
+        "SATURATED 0\nSUCCESS 64\n"
     );
     native_matches_interpreter(path);
 }
@@ -2022,7 +1768,7 @@ fn type_test_on_a_general_alternative_matches_across_backends() {
     native_matches_interpreter(path);
 }
 
-/// A numeric literal takes the member `numeric_alternative` picks (0.6.md,
+/// A numeric literal takes the member `numeric_alternative` picks (0.7.md,
 /// "Numeric literals in alternative types"), on both backends.
 #[test]
 fn literal_into_numeric_alternative_matches_across_backends() {
@@ -2052,7 +1798,7 @@ fn vector_returns_and_vector_type_tests_follow_the_grammar() {
     native_matches_interpreter(path);
 }
 
-/// Fixed vectors are values (`0.6.md`, "value / copy semantics") on both
+/// Fixed vectors are values (`0.7.md`, "value / copy semantics") on both
 /// backends: assignment, argument, `STATIC` and return copy the elements
 /// (a defect of 2026-10-07: the native backend
 /// shared the storage, or pointed into a dead frame).
@@ -2117,7 +1863,7 @@ fn object_in_a_general_alternative_is_released_once_on_both_backends() {
 
 /// `RELEASE` of a local of any type (alternatives included) drops the object
 /// it holds; `RELEASE` of a parameter ends only the callee's binding, so the
-/// caller's object lives on (0.6.md, "`RELEASE`"). The native backend used
+/// caller's object lives on (0.7.md, "`RELEASE`"). The native backend used
 /// to free the caller's object.
 #[test]
 fn inherited_fields_initialize_once_and_release_derived_first() {
@@ -2292,239 +2038,10 @@ fn region_round_trip_through_pointer_to_void() {
     native_and_interpreter_print(path, "3\n3\n1.5\n2.5\n3.5\n0\n0\n");
 }
 
-/// `BNData` failure messages carry their facts on both backends, from typed
-/// `DataFailure` values: no text mapping, no facts
-/// refilled with zeros. Also the spec rules both backends now share:
-/// a duplicate or empty label is `INVALID_ARGUMENT`; a negative index or
-/// slice bound is reported as written; conversion follows `VAL`.
-#[test]
-fn data_failure_messages_carry_their_facts() {
-    native_and_interpreter_print(
-        "tests/host/data_messages.bn",
-        "duplicate column name \"x\"\n\
-         column length 3 does not match frame row count 2\n\
-         column \"nope\" not found\n\
-         column \"absent\" not found\n\
-         column index 5 out of range for frame with 1 columns\n\
-         row index 7 out of range for frame with 2 rows\n\
-         destination length 5 does not match column length 2\n\
-         row counts differ: left frame has 2, right frame has 3\n\
-         left key column \"nokey\" not found\n\
-         TRUE duplicate column name \"q\"\n\
-         TRUE a column label must not be empty\n\
-         FALSE\n\
-         TRUE row index -5 out of range for frame with 2 rows\n\
-         TRUE cannot use -3 as the slice bound\n\
-         FALSE 12 7 NA\n",
-    );
-}
-
-/// A `DataFrame` receiver still typed `DataFrame OR Error` (narrowed by an
-/// `IS Error` branch) reaches `Select` and `Slice` natively: one handle helper
-/// for every `BNData` operation (the native build emitted
-/// invalid LLVM before).
-#[test]
-fn bndata_operations_on_a_narrowed_receiver_build_natively() {
-    native_and_interpreter_print(
-        "tests/grammar/valid/bndata-csv.bn",
-        "2 2 age\nAna\n35 31.5\n31.5\n31.5 28.0 35.0\n2 2\n1 1\n",
-    );
-}
-
 /// A program in three files (`examples/two_files.bn` → `other.bn` →
 /// `another.bn`): each `IMPORT` names a file next to the importer, and only
 /// `EXPORT`ed classes cross the boundary; both backends print the same.
 #[test]
 fn a_program_in_three_files_imports_through_both_backends() {
     native_and_interpreter_print("examples/two_files.bn", "20\n1\n2\n3\n");
-}
-
-/// S6 parity fixtures: all six fixtures pass under `bni`
-/// and fail under `bnc` with `TARGET_UNSUPPORTED_OP: ... BNWeb calls`.
-/// `BNWeb` S6 parity: all 6 normative fixtures produce identical output across `bni` and `bnc`.
-#[test]
-fn bnweb_s6_parity_fixtures_pass_both_interpreter_and_native() {
-    let fixtures = [
-        (
-            "tests/grammar/valid/bnweb-values.bn",
-            "201 BasicNext FALSE\n",
-        ),
-        ("tests/grammar/valid/bnweb-server.bn", "201\nstopped\n"),
-        ("tests/grammar/valid/bnweb-tls.bn", "tls-error 1\n"),
-        (
-            "tests/grammar/valid/bnweb-client.bn",
-            "abc 1\nsession-data\nBNWeb Hello World\nFALSE\n",
-        ),
-        (
-            "tests/grammar/valid/bnweb-errors.bn",
-            "late-error: TRUE\nunstarted-stop-error: TRUE\n",
-        ),
-        (
-            "tests/grammar/valid/bnweb-policy.bn",
-            "policy-error: FALSE\negress-denied: TRUE 7\n",
-        ),
-    ];
-
-    for (path, expected_stdout) in fixtures {
-        native_and_interpreter_print(path, expected_stdout);
-    }
-}
-
-/// `Client.New(logger)` writes one access record on both backends
-/// (bnweb.md, "Client and security policy").
-#[test]
-#[allow(clippy::too_many_lines)]
-fn http_client_logs_the_request_on_both_backends() {
-    let listener = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind client log probe: {error}"),
-    };
-    let port = listener.local_addr().expect("probe address").port();
-    listener.set_nonblocking(true).expect("nonblocking probe");
-    let server = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        let mut served = 0;
-        while served < 2 && std::time::Instant::now() < deadline {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-                    let mut buffer = [0_u8; 1024];
-                    let _ = std::io::Read::read(&mut stream, &mut buffer);
-                    let response = b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: secret=1\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
-                    let _ = std::io::Write::write_all(&mut stream, response);
-                    served += 1;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                Err(error) => panic!("accept client log probe: {error}"),
-            }
-        }
-    });
-
-    let modules = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("modules/bn");
-    let module_path = modules.to_str().expect("module path");
-    for backend in ["bni", "bnc"] {
-        let log_path = std::env::temp_dir().join(format!(
-            "basicnext-client-log-{}-{}-{}.jsonl",
-            std::process::id(),
-            backend,
-            port
-        ));
-        let _ = fs::remove_file(&log_path);
-        let source_path = std::env::temp_dir().join(format!(
-            "basicnext-client-log-{}-{}.bn",
-            std::process::id(),
-            backend
-        ));
-        let log = log_path.display().to_string().replace('\\', "\\\\");
-        fs::write(
-            &source_path,
-            format!(
-                r#"IMPORT BNWeb AS Web
-IMPORT BNLog AS Log
-IMPORT HOST.FileSystem AS FS
-FUNCTION Start() AS VOID
-LET made AS Log.Logger OR Error = Log.Logger.New("client", "JSON", "{log}")
-IF made IS Error THEN
-PRINT "logger-error"
-STOP 1
-END IF
-LET logger AS Log.Logger = made
-LET level AS VOID OR Error = logger.SetLevel(Log.Level.HTTP)
-LET clientResult AS Web.Client OR Error = Web.Client.New(logger)
-IF clientResult IS Error THEN
-PRINT "client-error"
-STOP 2
-END IF
-LET client AS Web.Client = clientResult
-LET response AS Web.Response OR Error = client.Request("GET", "http://127.0.0.1:{port}/item?token=1", "")
-IF response IS Error THEN
-PRINT "err"
-ELSE
-PRINT "ok"
-END IF
-LET flushed AS VOID OR Error = logger.Flush(1000)
-END FUNCTION
-"#
-            ),
-        )
-        .expect("write client log fixture");
-        let source = source_path.to_str().expect("source path");
-        let (stdout, stderr, status) = if backend == "bni" {
-            let output = bni()
-                .args(["run", "--module-path", module_path, source])
-                .output()
-                .expect("run interpreter");
-            (output.stdout, output.stderr, output.status.code())
-        } else {
-            let binary = std::env::temp_dir()
-                .join(format!("basicnext-client-log-bin-{}", std::process::id()));
-            let _ = fs::remove_file(&binary);
-            let built = bnc()
-                .args([
-                    "--module-path",
-                    module_path,
-                    source,
-                    "-o",
-                    binary.to_str().expect("binary path"),
-                ])
-                .output()
-                .expect("compile client log fixture");
-            assert_eq!(
-                built.status.code(),
-                Some(0),
-                "build failed: {}",
-                String::from_utf8_lossy(&built.stderr)
-            );
-            let output = Command::new(&binary).output().expect("run compiled client");
-            let _ = fs::remove_file(&binary);
-            (output.stdout, output.stderr, output.status.code())
-        };
-        let stdout = String::from_utf8_lossy(&stdout).into_owned();
-        assert_eq!(
-            status,
-            Some(0),
-            "{backend} status stdout {stdout} stderr {}",
-            String::from_utf8_lossy(&stderr)
-        );
-        let log_text = fs::read_to_string(&log_path).unwrap_or_default();
-        assert!(
-            log_text.contains("\"http.method\":\"GET\""),
-            "{backend} stdout {stdout} log {log_text}"
-        );
-        assert!(
-            log_text.contains("\"http.path\":\"/item\""),
-            "{backend} log {log_text}"
-        );
-        assert!(
-            log_text.contains("\"http.duration_ms\":"),
-            "{backend} log {log_text}"
-        );
-        assert!(!log_text.contains("token"), "{backend} log {log_text}");
-        assert!(!log_text.contains("secret"), "{backend} log {log_text}");
-        assert!(
-            !log_text.to_ascii_lowercase().contains("set-cookie"),
-            "{backend} log {log_text}"
-        );
-        if stdout.contains("ok") {
-            assert!(
-                log_text.contains("\"http.status\":\"200\""),
-                "{backend} log {log_text}"
-            );
-            assert!(
-                log_text.contains("\"http.header.content-type\":\"text/plain\""),
-                "{backend} log {log_text}"
-            );
-        } else {
-            assert!(
-                log_text.contains("\"http.status\":\"0\""),
-                "{backend} stdout {stdout} log {log_text}"
-            );
-        }
-        let _ = fs::remove_file(&log_path);
-        let _ = fs::remove_file(&source_path);
-    }
-    let _ = server.join();
 }

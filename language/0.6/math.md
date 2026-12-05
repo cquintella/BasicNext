@@ -162,8 +162,8 @@ functions do not read a clock:
 | --- | --- |
 | `BNMath.TOHOUR(timestamp)` | `TIMESTAMP` to `INTEGER` from `0` through `23`, in UTC. |
 | `BNMath.TOWEEKDAY(timestamp)` | `TIMESTAMP` to ISO 8601 `INTEGER`; Monday is `1` and Sunday is `7`, in UTC. |
-| `BNMath.TODATE(timestamp)` | `TIMESTAMP` to UTC `DATE`. |
-| `BNMath.TOTIME(timestamp)` | `TIMESTAMP` to UTC `TIME`. |
+| `BNMath.TODATE(timestamp)` | `TIMESTAMP` to UTC `DATE`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
+| `BNMath.TOTIME(timestamp)` | `TIMESTAMP` to UTC `TIME`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIMESTAMP(date, time)` | UTC `DATE` and `TIME` to `TIMESTAMP`. |
 
 Negative timestamps use Euclidean day division, so instants before the Unix

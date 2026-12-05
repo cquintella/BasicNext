@@ -25,7 +25,7 @@ use crate::runtime_abi::{
 /// Byte offset of the core id in an object or region header.
 pub(crate) const ID_OFFSET: i64 = crate::layout::POINTER_BYTES as i64;
 
-/// A `STOP` outside `Start` (0.6.md, "`STOP`"): the function stores its
+/// A `STOP` outside `Start` (0.7.md, "`STOP`"): the function stores its
 /// code, raises the flag, and returns; each caller's `$stopping` check reads
 /// and clears the flag, releases its locals, and stops in turn.
 pub(crate) const STOPPING_GLOBAL: &str = ".bn_stopping";
@@ -34,8 +34,11 @@ pub(crate) const STOP_CODE_GLOBAL: &str = ".bn_stop_code";
 /// The definitions of the two `STOP` globals.
 pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
     use crate::ir::{Linkage, LlvmGlobal};
-    let private =
-        |name: &str, ty, init| LlvmGlobal::variable(name, ty, init).with_linkage(Linkage::Private);
+    let private = |name: &str, ty, init| {
+        LlvmGlobal::variable(name, ty, init)
+            .with_linkage(Linkage::Private)
+            .thread_local()
+    };
     text.global(private(
         STOPPING_GLOBAL,
         LlvmType::I1,
@@ -48,10 +51,11 @@ pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
     ));
 }
 
-/// In a dispatch trampoline, after the task returns: a task that stopped
-/// ends the program with its code (a task's caller is the runtime, so no BN
-/// function is left to release its locals).
-pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
+/// In a dispatch trampoline, after the task returns: a task that ran `STOP`
+/// ends that task only (0.7.md, "`STOP`"). Its chain already released its
+/// locals; the flag is cleared for the worker's next task and the trampoline
+/// returns the `STOPPED` outcome `bn_rt_task_stopped` writes to `error`.
+pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
     use crate::ir::InstSink;
     text.assign(
         "dispatch_stopping",
@@ -67,12 +71,25 @@ pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
         "dispatch_stop_code",
         LlvmInst::load(LlvmType::I32, LlvmOperand::global(STOP_CODE_GLOBAL)),
     );
-    text.emit(LlvmInst::call(
-        LlvmType::Void,
-        "exit",
-        vec![(LlvmType::I32, reg("dispatch_stop_code"))],
+    text.emit(LlvmInst::store(
+        LlvmType::I1,
+        LlvmOperand::bool(false),
+        LlvmOperand::global(STOPPING_GLOBAL),
     ));
-    text.emit(LlvmInst::Unreachable);
+    text.assign(
+        "dispatch_stop_status",
+        LlvmInst::call(
+            LlvmType::I32,
+            crate::runtime_abi::TASK_STOPPED.name,
+            vec![
+                (LlvmType::Ptr, reg("error")),
+                (LlvmType::I32, reg("dispatch_stop_code")),
+            ],
+        ),
+    );
+    text.emit(LlvmInst::Ret {
+        val: Some((LlvmType::I32, reg("dispatch_stop_status"))),
+    });
     text.label("dispatch_went_on");
 }
 
@@ -80,7 +97,7 @@ pub(crate) fn stop_exit_check(text: &mut crate::ir::LlvmModule) {
 pub(crate) const RETAIN: &str = "bn_arc_retain";
 pub(crate) const RELEASE: &str = "bn_arc_release";
 pub(crate) const WEAK_ID: &str = "bn_arc_weak_id";
-pub(crate) const WEAK_READ: &str = "bn_arc_weak_read";
+pub(crate) use crate::weak_ref::WEAK_READ;
 const DESTROY: &str = "bn_arc_destroy";
 
 fn reg(name: &str) -> LlvmOperand {
@@ -376,13 +393,7 @@ fn weak_read() -> LlvmFunction {
     function
 }
 
-pub(crate) fn struct_copy_witness_name(owner: &str) -> String {
-    format!("__bn_copy_{}", sanitize_symbol(owner))
-}
-
-pub(crate) fn struct_destroy_witness_name(owner: &str) -> String {
-    format!("__bn_destroy_{}", sanitize_symbol(owner))
-}
+pub(crate) use crate::names::{struct_copy_witness_name, struct_destroy_witness_name};
 
 fn element_storage_bytes(module: &Module, ty: &bn_types::Type) -> u64 {
     if let Some(owner) = super::layout::struct_owner(module, ty) {

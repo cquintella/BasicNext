@@ -61,6 +61,18 @@ RS
 done
 echo "frontend-module spelling and re-lowering negatives passed"
 
+# A backend crate's unit-test files (`*_tests.rs`, `tests.rs`) compile only
+# under cfg(test) and may reach bn_frontend through a dev-dependency to build
+# real programs; shipped files still cannot.
+rm -f "$fixture/src/runtime/illegal.rs"
+printf 'use bn_frontend::module_graph::load_with_overlays;\n' > "$fixture/src/runtime/emitted_ir_tests.rs"
+if ! "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+  echo "checker refused a backend unit-test file that builds programs through bn_frontend" >&2
+  exit 1
+fi
+rm -f "$fixture/src/runtime/emitted_ir_tests.rs"
+echo "backend unit-test files may use the frontend"
+
 mkdir -p "$fixture/crates/bn_interp/src"
 for probe in 'use crate::libraries::web::execute_callback;' 'let s = crate::web::ServerState::new();' 'use tokio::net::TcpListener;' 'use crate::hosts::net::NetProvider;'; do
   cat > "$fixture/crates/bn_interp/src/illegal.rs" <<RS
@@ -126,7 +138,7 @@ dependencies_of() {
 }
 bnc_dependencies=$(dependencies_of bnc) || { echo "cargo tree failed for bnc" >&2; exit 1; }
 runtime_dependencies=$(dependencies_of bn_rt) || { echo "cargo tree failed for bn_rt" >&2; exit 1; }
-for forbidden in tokio hyper rustls rusqlite libffi libloading bn_core_json bn_stdlib bn_web; do
+for forbidden in tokio hyper rustls rusqlite libffi libloading bn_core_json bn_web; do
   if grep -qx "$forbidden" <<< "$bnc_dependencies"; then
     echo "bnc unexpectedly depends on optional library crate: $forbidden" >&2
     exit 1

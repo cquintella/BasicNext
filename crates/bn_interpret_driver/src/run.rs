@@ -14,15 +14,33 @@ use bn_cli::{
     options::{Options, OutputFormat},
     output::{language_error, log, module_index, tokens_text, tool_error},
 };
-use bn_diag::{DiagId, Level};
+use bn_diag::{DiagId, Diagnostic, Level};
 use bn_frontend::token::Token;
 use bn_interp::execute_validated_with_host_emitter;
 use bn_source::SourceFile;
 
-use crate::{
-    eval::{eval_json_error, eval_promotion_diagnostic},
-    options::InterpreterOptions,
-};
+use crate::options::InterpreterOptions;
+
+/// Prints a JSON v1 envelope holding one configuration error and returns
+/// `exit_code`.
+pub(crate) fn eval_json_error(
+    code: &str,
+    message: impl Into<String>,
+    phase: &str,
+    exit_code: u8,
+) -> ExitCode {
+    println!(
+        "{}",
+        serde_json::json!({
+            "schema_version": 1, "ok": false, "exit_code": exit_code,
+            "stdout": "", "stderr": "",
+            "diagnostics": [{"code": code, "severity": "error", "phase": phase,
+                "title": "Invalid eval configuration", "message": message.into(),
+                "labels": [], "causes": [], "help": serde_json::Value::Null}],
+        })
+    );
+    ExitCode::from(exit_code)
+}
 
 /// Prepares `options.path` and executes it.
 #[must_use]
@@ -36,15 +54,13 @@ pub fn run(
         Ok(frontend) => frontend,
         Err(code) => return code,
     };
-    run_loaded(source, tokens, options, interpreter, &frontend)
+    run_loaded(source, tokens, options, interpreter, &frontend, None)
 }
 
 /// Executes an already prepared program (text or JSON v1 output).
 ///
-/// # Panics
-///
-/// When `options.eval_promotion_warning` is set without
-/// `eval_promotion_span`; `eval` always sets both together.
+/// `promotion` is the `EVAL_START_PROMOTED` diagnostic that `eval` built
+/// when it ran a snippet as a complete program; `run` passes `None`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_loaded(
@@ -53,6 +69,7 @@ pub fn run_loaded(
     options: &Options,
     interpreter: &InterpreterOptions,
     frontend: &Frontend,
+    promotion: Option<&Diagnostic>,
 ) -> ExitCode {
     if emit_frontend_warnings(frontend, source, options) {
         if options.output_format == OutputFormat::Json {
@@ -100,13 +117,7 @@ pub fn run_loaded(
         .map_or_else(|_| options.path.clone(), |path| path.display().to_string());
     let mut arguments = vec![executable];
     arguments.extend(options.program_arguments.iter().cloned());
-    if options.eval_promotion_warning {
-        let promotion = eval_promotion_diagnostic(
-            options.eval_source_text.as_deref().unwrap_or(""),
-            options
-                .eval_promotion_span
-                .expect("promotion warning has a source span"),
-        );
+    if let Some(promotion) = promotion {
         let level = options.warning_policy.level(DiagId::EVAL_START_PROMOTED);
         if level == Level::Error {
             if options.output_format == OutputFormat::Json {
@@ -115,19 +126,19 @@ pub fn run_loaded(
                     serde_json::json!({
                         "schema_version": 1, "ok": false, "exit_code": 1,
                         "stdout": "", "stderr": "",
-                        "diagnostics": [diagnostic_json(&promotion, source, options, "cli", None)],
+                        "diagnostics": [diagnostic_json(promotion, source, options, "cli", None)],
                     })
                 );
             } else {
-                eprintln!("{}", render_diagnostic(&promotion, source, options));
+                eprintln!("{}", render_diagnostic(promotion, source, options));
             }
             return language_error();
         }
         if level == Level::Warn && options.output_format == OutputFormat::Text {
-            eprintln!("{}", render_diagnostic(&promotion, source, options));
+            eprintln!("{}", render_diagnostic(promotion, source, options));
         }
     }
-    let host = match crate::environment::host_env(options, interpreter, arguments) {
+    let mut host = match crate::environment::host_env(options, interpreter, arguments) {
         Ok(host) => host,
         Err(message) => {
             if options.output_format == OutputFormat::Json {
@@ -137,6 +148,18 @@ pub fn run_loaded(
             return tool_error();
         }
     };
+    if let Err(refusal) = crate::dynamic_providers::load_used_providers(frontend, &mut host) {
+        if options.output_format == OutputFormat::Json {
+            return eval_json_error(
+                DiagId::LIBRARY_LOAD_REFUSED.code(),
+                refusal.to_string(),
+                "runtime",
+                2,
+            );
+        }
+        eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
+        return tool_error();
+    }
     let stdin = io::stdin();
     let (mut emitter, profiler_stats) = {
         let needs_emitter = interpreter.trace_events.is_some() || interpreter.profile.is_some();
@@ -207,16 +230,10 @@ pub fn run_loaded(
                 ))
             })
             .collect::<Vec<_>>();
-        if options.eval_promotion_warning {
-            let promotion = eval_promotion_diagnostic(
-                options.eval_source_text.as_deref().unwrap_or(""),
-                options
-                    .eval_promotion_span
-                    .expect("promotion warning has a source span"),
-            );
-            if options.warning_policy.level(DiagId::EVAL_START_PROMOTED) != Level::Allow {
-                diagnostics.insert(0, diagnostic_json(&promotion, source, options, "cli", None));
-            }
+        if let Some(promotion) = promotion
+            && options.warning_policy.level(DiagId::EVAL_START_PROMOTED) != Level::Allow
+        {
+            diagnostics.insert(0, diagnostic_json(promotion, source, options, "cli", None));
         }
         let (ok, exit_code) = match result {
             Ok(code) => (code == 0, code),
@@ -262,7 +279,7 @@ pub fn run_loaded(
         }
         ExitCode::from(exit_code)
     } else {
-        let stdout = io::stdout();
+        let mut stdout = io::stdout();
         let mut input = JupyterInput {
             input: stdin.lock(),
             notify: interpreter.jupyter_stdin,
@@ -270,7 +287,7 @@ pub fn run_loaded(
         let code = match execute_validated_with_host_emitter(
             module,
             &mut input,
-            &mut stdout.lock(),
+            &mut stdout,
             &host,
             emitter.as_mut(),
         ) {

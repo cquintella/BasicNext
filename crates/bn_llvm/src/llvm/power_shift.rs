@@ -4,9 +4,8 @@ use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 pub(crate) fn emit_integer_not(
     text: &mut crate::ir::LlvmModule,
@@ -345,11 +344,17 @@ pub(crate) fn emit_string_concat(
     destination: ValueId,
     left: ValueId,
     right: ValueId,
+    consume_left: bool,
 ) {
     let dest = destination.0;
+    let symbol = if consume_left {
+        "bn_rt_str_concat_owned"
+    } else {
+        "bn_rt_str_concat"
+    };
     let call = I::call(
         T::Ptr,
-        "bn_rt_str_concat",
+        symbol,
         vec![
             (T::Ptr, v(left)),
             (T::I64, O::int(-1)),

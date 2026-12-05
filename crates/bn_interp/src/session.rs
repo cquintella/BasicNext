@@ -2,6 +2,7 @@
 // Preserves interpreter memory, ARC heap, and providers state between turns
 // with transactional rollback on runtime errors (W1–W5).
 
+use crate::executor::FunctionExecution;
 use std::{
     collections::{BTreeMap, HashMap},
     io::{BufRead, Write},
@@ -17,8 +18,8 @@ use bn_runtime::Heap;
 use bn_value::{Handle, Value};
 
 use crate::{
-    ClassInit, Executor, Flow, FramePool, HostEnv, IdSet, Instance, default_span, function_index,
-    provider::Provider, runtime_error, stack_address, stack_budget,
+    ClassInit, Executor, Flow, FramePool, HostEnv, Instance, default_span, runtime_error,
+    stack_address, stack_budget,
 };
 
 /// Result of an executed interactive submission.
@@ -41,21 +42,24 @@ pub struct ArcInspection {
 /// Transactional persistent state of an interactive session.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SessionState {
-    pub(crate) statics: HashMap<(String, String), Value>,
+    pub(crate) statics: crate::static_table::StaticTable,
     pub(crate) class_init: HashMap<String, ClassInit>,
     pub(crate) arc: bn_rt::arc::ArcCore,
     pub(crate) objects: Heap<Instance>,
     pub(crate) memory: Heap<Value>,
     pub(crate) pinned_dispatch: Vec<(Handle, String)>,
     pub(crate) variable_values: BTreeMap<String, Value>,
+    /// Values the session dropped (a variable redefined or released); the
+    /// next turn releases them before it runs.
+    pub(crate) pending_release: Vec<Value>,
 }
 
 /// Persistent interpreter execution session holding memory and providers across turns.
 pub struct InteractiveSession {
     host: HostEnv,
     state: SessionState,
-    libraries: HashMap<&'static str, Box<dyn Provider>>,
-    hosts: HashMap<&'static str, Box<dyn Provider>>,
+    libraries: crate::provider::ProviderSet,
+    hosts: crate::provider::ProviderSet,
     cancel_flag: Arc<AtomicBool>,
 }
 
@@ -114,8 +118,36 @@ impl InteractiveSession {
         &self.state.variable_values
     }
 
-    /// Removes a variable from the active session state.
+    /// Drops a variable the session owns: its value is released before the
+    /// next turn runs (ide-tooling.md, "Interactive sessions").
     pub fn remove_variable(&mut self, name: &str) {
+        if let Some(value) = self.state.variable_values.remove(name) {
+            self.state.pending_release.push(value);
+        }
+    }
+
+    /// The carried variables and `STATIC` fields whose value reaches an object
+    /// of `class`: held itself, or through a field, an element or a pointer
+    /// (ide-tooling.md, "Interactive sessions"). Variables come first, in
+    /// name order, then fields as `Class.field`.
+    #[must_use]
+    pub fn holders_of_class(&self, class: &str) -> Vec<String> {
+        let mut reach = crate::class_reach::ClassReach::new(&self.state, class);
+        let variables = self
+            .state
+            .variable_values
+            .iter()
+            .map(|(name, value)| (name.clone(), value));
+        variables
+            .chain(self.state.statics.named_values())
+            .filter(|(_, value)| reach.reaches(value))
+            .map(|(name, _)| name)
+            .collect()
+    }
+
+    /// Forgets a name the session does not own (a block's binding, already
+    /// released by its block), without releasing its value.
+    pub fn forget_variable(&mut self, name: &str) {
         self.state.variable_values.remove(name);
     }
 
@@ -169,16 +201,19 @@ impl InteractiveSession {
 
         // 2. Prepare restored symbols
         let mut session_bindings = HashMap::new();
-        let mut session_restored_symbols = IdSet::default();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "inserts into and removes from maps by name: the order changes nothing"
+        )]
         for (name, symbol_id) in variable_symbol_map {
             if let Some(val) = self.state.variable_values.get(name) {
                 session_bindings.insert(*symbol_id, val.clone());
-                session_restored_symbols.insert(*symbol_id);
             }
         }
         let session_captured = session_bindings.clone();
 
         // 3. Move session state into Executor
+        bn_rt::policy::install(self.host.policy());
         let statics = std::mem::take(&mut self.state.statics);
         let class_init = std::mem::take(&mut self.state.class_init);
         let arc = std::mem::take(&mut self.state.arc);
@@ -190,11 +225,12 @@ impl InteractiveSession {
 
         let mut executor = Executor {
             module,
-            function_index: function_index(module),
+            callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
             output,
+            async_outputs: Vec::new(),
             host: &self.host,
             stop_code: None,
             unwinding: None,
@@ -212,14 +248,25 @@ impl InteractiveSession {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
+            in_library_body: false,
+            stop_in_program: false,
             session_bindings,
-            session_restored_symbols,
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
         };
 
-        // 4. Run the turn
-        let flow_result = executor.function(start, Vec::new());
+        // 4. Release what the session dropped, then run the turn.
+        let released = std::mem::take(&mut self.state.pending_release);
+        let mut flow_result = Ok(Flow::Return(None));
+        for value in released {
+            if let Err(diagnostic) = executor.release_value(value, default_span()) {
+                flow_result = Err(diagnostic);
+                break;
+            }
+        }
+        if flow_result.is_ok() {
+            flow_result = executor.function(start, Vec::new());
+        }
 
         // 5. Restore providers back to session
         self.libraries = executor.libraries;
@@ -248,12 +295,12 @@ impl InteractiveSession {
                     Some(Value::Integer(code, bn_types::IntegerType::Int32)),
                 )
             }
-            Flow::Return(Some(Value::Error { code, message, .. })) => {
+            Flow::Return(Some(error @ Value::Error { .. })) => {
                 self.state = backup_state;
                 self.cancel_flag.store(false, Ordering::Relaxed);
                 return Err(runtime_error(
-                    bn_diag::DiagId::DISPATCH,
-                    format!("{code}: {message}"),
+                    bn_diag::DiagId::START_ERROR,
+                    crate::render::render(&error),
                     start.span,
                 ));
             }
@@ -263,6 +310,10 @@ impl InteractiveSession {
         // 7. Extract updated variable bindings
         let captured = executor.session_captured_symbols.take().unwrap_or_default();
         let mut updated_variables = BTreeMap::new();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "inserts into and removes from maps by name: the order changes nothing"
+        )]
         for (name, symbol_id) in variable_symbol_map {
             if let Some(val) = captured.get(symbol_id) {
                 updated_variables.insert(name.clone(), val.clone());

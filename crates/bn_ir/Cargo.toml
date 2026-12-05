@@ -2,7 +2,7 @@
 name = "bn_ir"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next language IR model and validator"
 license.workspace = true
 publish = false
@@ -15,6 +15,7 @@ bn_catalog = { path = "../bn_catalog" }
 bn_diag = { path = "../bn_diag" }
 bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
+sha2 = "0.10"
 
 [lints]
 workspace = true

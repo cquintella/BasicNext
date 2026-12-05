@@ -4,13 +4,14 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Registry of the `HOST` capability providers. `HOST` is part of the language
-//! (`language/0.6/0.6.md`), so every capability is always built: the
+//! (`language/0.7/0.7.md`), so every capability is always built: the
 //! large ones are crates (`bn_host_net`, `bn_host_fs`, and `bn_host_exec`
 //! behind the `exec` shell here), the small shells (`clock`, `random`,
 //! `console`, `exec`) live in this directory. `BN*` libraries are registered
 //! in `crate::libraries` (same crate) and never mix with these.
 
 pub mod clock;
+mod config;
 pub mod console;
 pub mod env;
 pub(crate) mod exec;
@@ -32,10 +33,11 @@ pub(crate) fn default_hosts() -> Providers {
     );
     hosts.register(
         bn_host_fs::NAME,
-        Arc::new(|| Box::new(bn_host_fs::FsProvider::default())),
+        Arc::new(|| Box::new(bn_host_fs::FsProvider)),
     );
     hosts.register(exec::NAME, Arc::new(|| Box::new(exec::ExecProvider)));
     hosts.register(env::NAME, Arc::new(|| Box::new(env::EnvProvider)));
+    hosts.register(config::NAME, Arc::new(|| Box::new(config::ConfigProvider)));
     hosts.register(clock::NAME, Arc::new(|| Box::new(clock::ClockProvider)));
     hosts.register(random::NAME, Arc::new(|| Box::new(random::RandomProvider)));
     hosts.register(

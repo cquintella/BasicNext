@@ -1,0 +1,25 @@
+IMPORT HOST.Config AS Config
+
+FUNCTION Start() AS VOID
+    IF LEN(HOST.Args) = 3 THEN
+        LET result AS VOID OR Error = Config.Set(HOST.Args[1], HOST.Args[2])
+        IF result IS Error THEN
+            IF result.Code = Config.POLICY_DENIED THEN
+                PRINT "denied"
+                RETURN
+            END IF
+            IF result.Code = Config.INVALID_KEY THEN
+                PRINT "invalid key"
+                RETURN
+            END IF
+            PRINT result.Code
+            RETURN
+        END IF
+    END IF
+    LET value AS STRING OR Error = Config.Get(HOST.Args[1])
+    IF value IS Error THEN
+        PRINT value.Code
+    ELSE
+        PRINT value
+    END IF
+END FUNCTION

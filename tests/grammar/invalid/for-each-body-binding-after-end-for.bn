@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // The body of a FOR EACH is a block: a binding declared inside is not
-// visible after END FOR (0.6.md, "Scopes and bindings"): NAME_NOT_FOUND.
+// visible after END FOR (0.7.md, "Scopes and bindings"): NAME_NOT_FOUND.
 FUNCTION Start() AS VOID
     FOR EACH c AS STRING IN "ab"
         LET y AS STRING = c

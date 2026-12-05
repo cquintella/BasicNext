@@ -1,0 +1,17 @@
+[package]
+name = "bn_core_memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next memory core: the size rule of a pointer region (NEW T[n]) shared by the interpreter and the native runtime"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bn_catalog = { path = "../bn_catalog" }
+
+[lints]
+workspace = true

@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // The variable of a counted FOR and of a FOR EACH belongs to the loop
-// (0.6.md, "Scopes and bindings"): sibling loops may reuse its name, and a
+// (0.7.md, "Scopes and bindings"): sibling loops may reuse its name, and a
 // later declaration of that name in the enclosing block is not a duplicate.
 FUNCTION Start() AS VOID
     LET total AS INTEGER = 0

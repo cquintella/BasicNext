@@ -1,0 +1,405 @@
+//! Configuration registry write conformance in both backends.
+
+use std::{fs, path::Path, process::Command, sync::Barrier, thread, time::Duration};
+
+use crate::support::{TestDir, bnc, bni, compile_native, run, workspace_root};
+
+const CONFIG: &str = "# operator comment\n[host.env]\nmode = 'deny' # keep restriction\n";
+const WRITE: &str = "[host.registry]\nwrite = true\n";
+const DEADLINE: Duration = Duration::from_secs(20);
+
+fn assert_set(command: &mut Command, key: &str, value: &str, expected: &[u8]) {
+    let output = run(command.arg(key).arg(value), None, DEADLINE).expect("run registry writer");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        output.stdout, expected,
+        "registry writer result for {key:?}"
+    );
+}
+
+fn interpreted(source: &Path) -> Command {
+    let mut command = bni();
+    command.arg("run").arg(source).arg("--");
+    command
+}
+
+#[test]
+fn host_config_registry_set_requires_explicit_selection_and_write_permission() {
+    let directory = TestDir::new("registry-permissions").expect("create directory");
+    let source = workspace_root().join("tests/host/config_registry_set.bn");
+    let artifact = compile_native(&source, &directory);
+    let config = directory.join("bnconfig.toml");
+    let enabled = format!("{CONFIG}{WRITE}");
+    let disabled = format!("{CONFIG}[host.registry]\nwrite = false\n");
+    let read_only = format!("{enabled}[host.filesystem]\nmode = 'read-only'\n");
+    for (explicit, original) in [
+        (true, CONFIG),
+        (true, &disabled),
+        (true, &read_only),
+        (false, &enabled),
+    ] {
+        fs::write(&config, original).expect("write registry policy");
+        for mut command in [interpreted(&source), Command::new(&artifact)] {
+            command.current_dir(directory.path());
+            if explicit {
+                command.env("BN_HOST_CONFIG", &config);
+            } else {
+                command.env_remove("BN_HOST_CONFIG");
+            }
+            assert_set(&mut command, "key", "value", b"denied\n");
+            assert_eq!(
+                fs::read_to_string(&config).expect("read registry"),
+                original
+            );
+        }
+    }
+
+    let sandbox = directory.join(format!("sandbox{}", std::env::consts::EXE_SUFFIX));
+    let built = run(
+        bnc().arg("--sandbox").arg(&source).arg("-o").arg(&sandbox),
+        None,
+        DEADLINE,
+    )
+    .expect("compile sandboxed writer");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut restricted = bni();
+    restricted
+        .args(["run", "--no-filesystem"])
+        .arg(&source)
+        .arg("--");
+    for mut command in [restricted, Command::new(&sandbox)] {
+        assert_set(
+            command.env("BN_HOST_CONFIG", &config),
+            "key",
+            "value",
+            b"denied\n",
+        );
+        assert_eq!(fs::read_to_string(&config).expect("read registry"), enabled);
+    }
+    for mut command in [interpreted(&source), Command::new(&artifact)] {
+        assert_set(
+            command.env("BN_HOST_CONFIG", &config),
+            "",
+            "value",
+            b"invalid key\n",
+        );
+        assert_eq!(fs::read_to_string(&config).expect("read registry"), enabled);
+    }
+}
+
+#[test]
+fn host_config_registry_set_keeps_concurrent_updates_and_host_settings() {
+    let directory = TestDir::new("registry-concurrent-writers").expect("create directory");
+    let source = workspace_root().join("tests/host/config_registry_set.bn");
+    let artifact = compile_native(&source, &directory);
+    let config = directory.join("selected.toml");
+    let original = format!("{CONFIG}{WRITE}\n[registry]\nexisting = 'original' # keep value\n");
+    fs::write(&config, &original).expect("write registry policy");
+
+    let start = Barrier::new(2);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            assert_set(
+                interpreted(&source).env("BN_HOST_CONFIG", &config),
+                "first.key",
+                "one",
+                b"one\n",
+            );
+        });
+        scope.spawn(|| {
+            start.wait();
+            assert_set(
+                Command::new(&artifact).env("BN_HOST_CONFIG", &config),
+                "second.key",
+                "two",
+                b"two\n",
+            );
+        });
+    });
+
+    let committed = fs::read_to_string(&config).expect("read committed registry");
+    assert!(committed.contains(&original), "{committed}");
+    for (key, expected) in [("first.key", &b"one\n"[..]), ("second.key", &b"two\n"[..])] {
+        for mut command in [interpreted(&source), Command::new(&artifact)] {
+            let output = run(
+                command.arg(key).env("BN_HOST_CONFIG", &config),
+                None,
+                DEADLINE,
+            )
+            .expect("read the committed key in another process");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(output.stdout, expected);
+        }
+    }
+    for (value, mut command) in [
+        ("interpreter", interpreted(&source)),
+        ("native", Command::new(&artifact)),
+    ] {
+        let expected = format!("{value}\n");
+        assert_set(
+            command.env("BN_HOST_CONFIG", &config),
+            "existing",
+            value,
+            expected.as_bytes(),
+        );
+        let updated = fs::read_to_string(&config).expect("read replacement");
+        assert!(updated.contains(CONFIG), "{updated}");
+        assert!(updated.contains("# keep value"), "{updated}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn host_config_registry_set_checks_the_resolved_symlink_target() {
+    let directory = TestDir::new("registry-link").expect("create link directory");
+    let outside = TestDir::new("registry-link-destination").expect("create destination directory");
+    let source = workspace_root().join("tests/host/config_registry_set.bn");
+    let artifact = compile_native(&source, &directory);
+    let target = outside.join("actual.toml");
+    let selector = directory.join("selected.toml");
+    let original = format!("{CONFIG}{WRITE}");
+    std::os::unix::fs::symlink(&target, &selector).expect("link to configuration");
+    for mut command in [interpreted(&source), Command::new(&artifact)] {
+        fs::write(&target, &original).expect("write registry policy");
+        assert_set(
+            command.env("BN_HOST_CONFIG", &selector),
+            "key",
+            "value",
+            b"value\n",
+        );
+        assert_eq!(
+            fs::read_link(&selector).expect("preserve symbolic link"),
+            target
+        );
+    }
+
+    for (root, expected) in [
+        (directory.path(), &b"denied\n"[..]),
+        (outside.path(), &b"value\n"[..]),
+    ] {
+        let sandbox = directory.join("sandbox");
+        let built = run(
+            bnc()
+                .args(["--sandbox", "--write-root"])
+                .arg(root)
+                .arg(&source)
+                .arg("-o")
+                .arg(&sandbox),
+            None,
+            DEADLINE,
+        )
+        .expect("compile sandboxed registry writer");
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let mut restricted = bni();
+        restricted
+            .args(["run", "--sandbox", "--write-root"])
+            .arg(root)
+            .arg(&source)
+            .arg("--");
+        for mut command in [restricted, Command::new(&sandbox)] {
+            fs::write(&target, &original).expect("reset registry policy");
+            assert_set(
+                command.env("BN_HOST_CONFIG", &selector),
+                "key",
+                "value",
+                expected,
+            );
+            if expected == b"denied\n" {
+                assert_eq!(
+                    fs::read_to_string(&target).expect("read destination"),
+                    original
+                );
+            }
+            assert_eq!(
+                fs::read_link(&selector).expect("preserve symbolic link"),
+                target
+            );
+        }
+    }
+}
+
+fn invalid_native_roots_cases(
+    config_dir: &Path,
+    valid_absolute: &Path,
+    regular_file: &Path,
+) -> Vec<(&'static str, String)> {
+    let missing_dir = config_dir.join("missing_root");
+    let missing_escaped = missing_dir.display().to_string().replace('\\', "\\\\");
+    let file_escaped = regular_file.display().to_string().replace('\\', "\\\\");
+    let base_cases: Vec<(&'static str, String)> = vec![
+        (
+            "libraries not a table",
+            "[host]\nlibraries = 1\n".to_owned(),
+        ),
+        (
+            "not an array",
+            "[host.libraries]\nnative_roots = \"providers\"\n".to_owned(),
+        ),
+        (
+            "non-string element",
+            "[host.libraries]\nnative_roots = [123]\n".to_owned(),
+        ),
+        (
+            "empty string element",
+            "[host.libraries]\nnative_roots = [\"\"]\n".to_owned(),
+        ),
+        (
+            "missing relative root",
+            "[host.libraries]\nnative_roots = [\"does_not_exist\"]\n".to_owned(),
+        ),
+        (
+            "missing absolute root",
+            format!("[host.libraries]\nnative_roots = [\"{missing_escaped}\"]\n"),
+        ),
+        (
+            "regular file root",
+            format!("[host.libraries]\nnative_roots = [\"{file_escaped}\"]\n"),
+        ),
+    ];
+
+    #[cfg(unix)]
+    {
+        let mut invalid_cases = base_cases;
+        let link_root = config_dir.join("linked_providers");
+        std::os::unix::fs::symlink(valid_absolute, &link_root).expect("create symlink root");
+        let link_escaped = link_root.display().to_string().replace('\\', "\\\\");
+        invalid_cases.push((
+            "symlink root",
+            "[host.libraries]\nnative_roots = [\"linked_providers\"]\n".to_owned(),
+        ));
+        invalid_cases.push((
+            "symlink root with trailing slash",
+            format!("[host.libraries]\nnative_roots = [\"{link_escaped}/\"]\n"),
+        ));
+        invalid_cases.push((
+            "symlink root with trailing dot",
+            format!("[host.libraries]\nnative_roots = [\"{link_escaped}/.\"]\n"),
+        ));
+        invalid_cases
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = valid_absolute;
+        base_cases
+    }
+}
+
+#[test]
+fn host_config_libraries_key_validates_native_roots_before_start() {
+    let directory = TestDir::new("host-config-libraries-key").expect("create test directory");
+    let source = directory.join("main.bn");
+    fs::write(
+        &source,
+        "FUNCTION Start() AS VOID\n    PRINT \"started\"\nEND FUNCTION\n",
+    )
+    .expect("write program");
+    let artifact = compile_native(&source, &directory);
+
+    let config_dir = directory.join("cfg");
+    let valid_relative = config_dir.join("providers");
+    let valid_absolute = directory.join("abs_providers");
+    let regular_file = config_dir.join("not_a_dir.txt");
+    fs::create_dir_all(&valid_relative).expect("create relative provider root");
+    fs::create_dir_all(&valid_absolute).expect("create absolute provider root");
+    fs::write(&regular_file, "file").expect("write regular file");
+
+    let config = config_dir.join("bnconfig.toml");
+    let abs_escaped = valid_absolute.display().to_string().replace('\\', "\\\\");
+    fs::write(
+        &config,
+        format!("[host.libraries]\nnative_roots = [\"providers\", \"{abs_escaped}\"]\n"),
+    )
+    .expect("write valid native_roots");
+    for mut command in [interpreted(&source), Command::new(&artifact)] {
+        let output = run(command.env("BN_HOST_CONFIG", &config), None, DEADLINE)
+            .expect("run with valid native_roots");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "valid native_roots must succeed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"started\n");
+    }
+
+    for (label, text) in invalid_native_roots_cases(&config_dir, &valid_absolute, &regular_file) {
+        fs::write(&config, &text).expect("write invalid native_roots");
+        for (backend, mut command) in [
+            ("bni", interpreted(&source)),
+            ("bnc", Command::new(&artifact)),
+        ] {
+            let mut output = run(command.env("BN_HOST_CONFIG", &config), None, DEADLINE)
+                .expect("run invalid native_roots");
+            output.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{backend} ({label}) expected exit 2, got {:?}: {stderr}",
+                output.status.code()
+            );
+            assert!(
+                output.stdout.is_empty(),
+                "{backend} ({label}) must stop before Start, stdout: {:?}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(
+                stderr.contains("CONFIG_INVALID") && stderr.contains("host.libraries.native_roots")
+                    || (label == "libraries not a table"
+                        && stderr.contains("CONFIG_INVALID")
+                        && stderr.contains("host.libraries")),
+                "{backend} ({label}) unexpected stderr: {stderr}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let dot_config = valid_absolute.join("dot-bnconfig.toml");
+        fs::write(&dot_config, "[host.libraries]\nnative_roots = [\".\"]\n")
+            .expect("write dot native_roots");
+        let symlinked_cfg_path = config_dir
+            .join("linked_providers")
+            .join("dot-bnconfig.toml");
+        for (backend, mut command) in [
+            ("bni", interpreted(&source)),
+            ("bnc", Command::new(&artifact)),
+        ] {
+            let mut output = run(
+                command.env("BN_HOST_CONFIG", &symlinked_cfg_path),
+                None,
+                DEADLINE,
+            )
+            .expect("run dot root under symlink config dir");
+            output.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{backend} (dot under symlink config dir) expected exit 2: {stderr}"
+            );
+            assert!(
+                stderr.contains("CONFIG_INVALID") && stderr.contains("host.libraries.native_roots"),
+                "{backend} (dot under symlink config dir) unexpected stderr: {stderr}"
+            );
+        }
+    }
+}

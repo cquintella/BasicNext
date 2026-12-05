@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// An object held by an alternative (`Box OR STRING`) follows ARC (0.6.md):
+// An object held by an alternative (`Box OR STRING`) follows ARC (0.7.md):
 // it is freed when its last strong binding ends, here by reassignment and
 // at the end of each function. Each flow runs in its own function so the
 // order of releases inside one block (not specified) is never observed.

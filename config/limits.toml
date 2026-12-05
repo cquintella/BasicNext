@@ -1,0 +1,16 @@
+# Basic Next core production-hardening limits registry.
+# Hosts may lower values, but may not raise them above these maxima.
+
+[net]
+socket_handles_max = 256
+resolved_addresses_max = 16
+datagram_max_bytes = 65536
+
+[dispatch]
+worker_count_default = 8
+worker_count_max = 64
+pending_tickets_default = 128
+pending_tickets_max = 1024
+timeout_min_ms = 1
+timeout_max_ms = 60000
+output_max_bytes = 65536

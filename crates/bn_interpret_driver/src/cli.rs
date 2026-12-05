@@ -20,12 +20,17 @@ use crate::{eval::eval, options::InterpreterOptions, run::run};
 
 const USAGE: &str = "usage: bni <eval|check|lex|run|lsp|dap> [options] <file.bn>\ntry: bni --help";
 
-/// The protocol servers `bni lsp` and `bni dap` start. They are passed in
-/// because `bn_dap` depends on this crate.
+/// What the binary brings to the driver: the protocol servers `bni lsp` and
+/// `bni dap` start (passed in because `bn_dap` depends on this crate), and
+/// the registration of the libraries the binary was built with, beside the
+/// driver's own. A `bni` assembled outside the core composes its libraries
+/// here; the core knows none of them.
 #[derive(Clone, Copy, Debug)]
 pub struct Protocols {
     pub lsp: fn() -> Result<(), String>,
     pub dap: fn() -> Result<(), String>,
+    pub libraries: fn(&mut bn_interp::provider::Providers),
+    pub program_entry: fn(Option<&std::path::Path>),
 }
 
 /// The whole help, printed by `--help` and after an option error.
@@ -78,27 +83,15 @@ fn protocol(name: &str, result: Result<(), String>) -> ExitCode {
     }
 }
 
-/// Stack for the command thread. The tree-walking interpreter recurses once
-/// per BN call; the main thread's default (1 MiB on Windows, 8 MiB on Unix)
-/// made the recursion depth platform-dependent, and a debug build overflowed
-/// on Windows at `Factorial(10)`.
-const COMMAND_STACK: usize = 64 * 1024 * 1024;
-
-/// The part of [`COMMAND_STACK`] BN calls do not use: the frames of one more
-/// call and the `STACK_OVERFLOW` report.
-const STACK_MARGIN: usize = 8 * 1024 * 1024;
-
-/// Runs `bni` with `arguments` (without the program name) on a thread with
-/// [`COMMAND_STACK`]; `version` is the line `--version` prints.
+/// Runs `bni` with `arguments` (without the program name) on a BN program
+/// thread (`bn_interp::spawn_program_thread`): the main thread's default
+/// stack (1 MiB on Windows, 8 MiB on Unix) would make the recursion depth
+/// platform-dependent; `version` is the line `--version` prints.
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
-    std::thread::Builder::new()
-        .name("bni".into())
-        .stack_size(COMMAND_STACK)
-        .spawn(move || {
-            bn_interp::set_stack_budget(COMMAND_STACK - STACK_MARGIN);
-            command(version, arguments, protocols)
-        })
+    crate::libraries::compose(protocols.libraries);
+    crate::libraries::configure_program_hook(protocols.program_entry);
+    bn_interp::spawn_program_thread("bni", move || command(version, arguments, protocols))
         .map_or_else(
             |error| {
                 eprintln!("error: cannot start the interpreter thread: {error}");

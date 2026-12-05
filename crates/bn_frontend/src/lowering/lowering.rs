@@ -12,14 +12,6 @@ pub(crate) fn module_prefix(root: ModuleId, id: ModuleId) -> String {
     }
 }
 
-pub(crate) fn class_method_name(prefix: &str, class: &str, method: &str) -> String {
-    if class.starts_with('#') || is_host_or_builtin_owner(class) {
-        format!("{class}.{method}")
-    } else {
-        format!("{prefix}{class}.{method}")
-    }
-}
-
 pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
@@ -59,7 +51,11 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
                 names.insert(format!("{prefix}{name}.$init"));
                 names.insert(format!("{prefix}{name}.$fields"));
                 names.insert(format!("{prefix}{name}.$release"));
-                if base_class.is_some() {
+                if base_class.is_some()
+                    && !statements.iter().any(|statement| {
+                        matches!(statement, Statement::MemberFunction { name, body: None, .. } if name == "CONSTRUCTOR")
+                    })
+                {
                     names.insert(format!("{prefix}{name}.CONSTRUCTOR"));
                 }
             }
@@ -108,14 +104,13 @@ pub(crate) fn lower_program(
     model: &SemanticModel,
     module_id: FrontendModuleId,
     prefix: &str,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Vec<Function>, Diagnostic> {
     let mut functions = Vec::new();
     for item in &program.items {
         let Item::Declaration {
             kind,
             name: type_name,
-            base_class,
             statements,
             span,
             ..
@@ -199,11 +194,11 @@ pub(crate) fn lower_program(
                             .then(|| resolved_base.clone())
                             .flatten()
                             .filter(|base| method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))),
-                        method_names.clone(),
+                        method_names,
                         prefix,
                     )?);
                 }
-                if base_class.is_some()
+                if let Some(base) = resolved_base.as_deref()
                     && !statements.iter().any(|statement| {
                         matches!(statement, Statement::MemberFunction { name, .. } if name == "CONSTRUCTOR")
                     })
@@ -212,24 +207,22 @@ pub(crate) fn lower_program(
                         module_id,
                         prefix,
                         type_name,
-                        resolved_base.as_deref().expect("base class exists"),
+                        base,
                         *span,
                         method_names,
                     )?);
                 }
-                if base_class.is_some()
+                if let Some(base) = resolved_base.as_deref()
                     && !statements.iter().any(|statement| {
                         matches!(statement, Statement::MemberFunction { name, .. } if name == "DESTRUCTOR")
                     })
-                    && resolved_base.as_ref().is_some_and(|base| {
-                        method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))
-                    })
+                    && method_names.contains(&class_method_name(prefix, base, "DESTRUCTOR"))
                 {
                     functions.push(lower_inherited_destructor(
                         module_id,
                         prefix,
                         type_name,
-                        resolved_base.as_deref().expect("base class exists"),
+                        base,
                         *span,
                         method_names,
                     )?);
@@ -293,7 +286,7 @@ pub(crate) fn lower_program(
             None,
             None,
             None,
-            method_names.clone(),
+            method_names,
             prefix,
         )?);
     }
@@ -307,7 +300,7 @@ pub(crate) fn lower_static_init(
     class_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Option<Function>, Diagnostic> {
     let statics: Vec<_> = statements
         .iter()
@@ -324,7 +317,7 @@ pub(crate) fn lower_static_init(
     if statics.is_empty() {
         return Ok(None);
     }
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let class = format!("{prefix}{class_name}");
     for statement in statics {
         let Statement::Binding {
@@ -390,9 +383,9 @@ pub(crate) fn lower_instance_fields(
     class_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     builder.receiver = Some((SYNTHETIC_SELF, Type::Named(class_name.into())));
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     emit_field_inits(
@@ -424,7 +417,7 @@ pub(crate) fn lower_instance_fields(
 /// `arc-shared-core-0.6.5`, "Destruction sequence, generated once"): run by
 /// ARC after the destructor chain, it releases the class's own strong fields
 /// in reverse declaration order, then calls its base class's, so derived
-/// fields go before base fields (0.6.md, "Zero strong → destructor").
+/// fields go before base fields (0.7.md, "Zero strong → destructor").
 /// The declaration of a class being lowered: its module prefix, name, base
 /// class, member statements and span.
 pub(crate) struct ClassBody<'a> {
@@ -439,7 +432,7 @@ pub(crate) fn lower_field_release(
     model: &SemanticModel,
     module_id: FrontendModuleId,
     class: &ClassBody<'_>,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
     let ClassBody {
         prefix,
@@ -450,7 +443,7 @@ pub(crate) fn lower_field_release(
     } = *class;
     let owner = qualified_class_name(prefix, class_name);
     let self_type = Type::Named(class_name.into());
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let receiver = builder.load(SYNTHETIC_SELF, self_type, span);
     for statement in statements.iter().rev() {
         let Statement::Binding {
@@ -523,28 +516,10 @@ pub(crate) fn lower_inherited_constructor(
     class_name: &str,
     base_class: &str,
     span: Span,
-    methods: &HashSet<String>,
+    methods: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let empty_model = SemanticModel {
-        symbols: Vec::new(),
-        expressions: Vec::new(),
-        layouts: std::collections::HashMap::new(),
-        class_model: bn_types::class_model::ClassModel::new(),
-        bnmath_modules: HashSet::new(),
-        bnlog_modules: HashSet::new(),
-        bncrypto_modules: HashSet::new(),
-        bnjson_modules: HashSet::new(),
-        bndata_modules: HashSet::new(),
-        bnsqlite_modules: HashSet::new(),
-        bncompress_modules: HashSet::new(),
-        standard_modules: HashSet::new(),
-        module_constants: std::collections::HashMap::new(),
-        record_members: std::collections::HashMap::new(),
-        struct_fields: std::collections::HashMap::new(),
-        host_aliases: std::collections::HashMap::new(),
-        destructured_fields: Vec::new(),
-    };
-    let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
+    let empty_model = SemanticModel::default();
+    let mut builder = Builder::new(&empty_model, methods, prefix, module_id);
     builder.derived_fields = Some(format!("{prefix}{class_name}.$fields"));
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     builder.emit_super_construction(base_class, receiver, Vec::new(), span);
@@ -571,28 +546,10 @@ pub(crate) fn lower_inherited_destructor(
     class_name: &str,
     base_class: &str,
     span: Span,
-    methods: &HashSet<String>,
+    methods: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let empty_model = SemanticModel {
-        symbols: Vec::new(),
-        expressions: Vec::new(),
-        layouts: std::collections::HashMap::new(),
-        class_model: bn_types::class_model::ClassModel::new(),
-        bnmath_modules: HashSet::new(),
-        bnlog_modules: HashSet::new(),
-        bncrypto_modules: HashSet::new(),
-        bnjson_modules: HashSet::new(),
-        bndata_modules: HashSet::new(),
-        bnsqlite_modules: HashSet::new(),
-        bncompress_modules: HashSet::new(),
-        standard_modules: HashSet::new(),
-        module_constants: std::collections::HashMap::new(),
-        record_members: std::collections::HashMap::new(),
-        struct_fields: std::collections::HashMap::new(),
-        host_aliases: std::collections::HashMap::new(),
-        destructured_fields: Vec::new(),
-    };
-    let mut builder = Builder::new(&empty_model, methods.clone(), prefix, module_id);
+    let empty_model = SemanticModel::default();
+    let mut builder = Builder::new(&empty_model, methods, prefix, module_id);
     let receiver = builder.load(SYNTHETIC_SELF, Type::Named(class_name.into()), span);
     let callee = builder.function_constant(
         &format!(
@@ -632,9 +589,9 @@ pub(crate) fn lower_struct_default(
     struct_name: &str,
     statements: &[Statement],
     span: Span,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
 ) -> Result<Function, Diagnostic> {
-    let mut builder = Builder::new(model, method_names.clone(), prefix, module_id);
+    let mut builder = Builder::new(model, method_names, prefix, module_id);
     let storage_ty = Type::Named(qualified_class_name(prefix, struct_name));
     let record = builder.value();
     builder.emit(Instruction::Default {
@@ -718,21 +675,25 @@ pub(crate) fn emit_field_inits(
     Ok(())
 }
 
-/// The data of a standard module, and nothing else: the `STATIC` field
-/// initializers of its classes (`Log.Level.INFO`) and the default value of
-/// its STRUCTs (`Log.Event`). Its method bodies are bound natively.
+/// The data and `body`-bound functions of a standard module: the `STATIC`
+/// field initializers of its classes (`Log.Level.INFO`), the default value of
+/// its STRUCTs (`Log.Event`), and any members marked `body` in its `.binding`.
 pub(crate) fn lower_standard_module_data(
     program: &Program,
     model: &SemanticModel,
     module_id: FrontendModuleId,
     prefix: &str,
-    method_names: &HashSet<String>,
+    method_names: &MethodIndex,
+    binding: &bn_ir::binding::BindingTable,
+    skip_static: bool,
 ) -> Result<Vec<Function>, Diagnostic> {
     let mut functions = Vec::new();
     for item in &program.items {
         let Item::Declaration {
             kind,
             name,
+            signature,
+            asynchronous,
             statements,
             span,
             ..
@@ -742,7 +703,20 @@ pub(crate) fn lower_standard_module_data(
         };
         match kind {
             DeclarationKind::Class => {
-                if let Some(init) = lower_static_init(
+                if !skip_static
+                    && let Some(init) = lower_static_init(
+                        model,
+                        module_id,
+                        prefix,
+                        name,
+                        statements,
+                        *span,
+                        method_names,
+                    )?
+                {
+                    functions.push(init);
+                }
+                functions.push(lower_instance_fields(
                     model,
                     module_id,
                     prefix,
@@ -750,9 +724,17 @@ pub(crate) fn lower_standard_module_data(
                     statements,
                     *span,
                     method_names,
-                )? {
-                    functions.push(init);
-                }
+                )?);
+                lower_standard_class_methods(
+                    &mut functions,
+                    model,
+                    module_id,
+                    prefix,
+                    name,
+                    statements,
+                    method_names,
+                    binding,
+                )?;
             }
             DeclarationKind::Struct => functions.push(lower_struct_default(
                 model,
@@ -763,8 +745,84 @@ pub(crate) fn lower_standard_module_data(
                 *span,
                 method_names,
             )?),
-            _ => {}
+            DeclarationKind::Function => {
+                if let Some(signature) = signature
+                    && binding.member(name) == Some(&bn_ir::binding::MemberBinding::Body)
+                {
+                    functions.push(lower_callable(
+                        model,
+                        module_id,
+                        &format!("{prefix}{name}"),
+                        FunctionKind::User,
+                        None,
+                        *asynchronous,
+                        Some(signature),
+                        &signature.parameters,
+                        statements,
+                        *span,
+                        None,
+                        None,
+                        None,
+                        method_names,
+                        prefix,
+                    )?);
+                }
+            }
+            DeclarationKind::Interface => {}
         }
     }
     Ok(functions)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_standard_class_methods(
+    functions: &mut Vec<Function>,
+    model: &SemanticModel,
+    module_id: FrontendModuleId,
+    prefix: &str,
+    name: &str,
+    statements: &[Statement],
+    method_names: &MethodIndex,
+    binding: &bn_ir::binding::BindingTable,
+) -> Result<(), Diagnostic> {
+    for statement in statements {
+        let Statement::MemberFunction {
+            name: method,
+            is_static,
+            parameters,
+            signature,
+            body: Some(body),
+            span,
+            ..
+        } = statement
+        else {
+            continue;
+        };
+        if binding.member(&format!("{name}.{method}")) != Some(&bn_ir::binding::MemberBinding::Body)
+        {
+            continue;
+        }
+        functions.push(lower_callable(
+            model,
+            module_id,
+            &format!("{prefix}{name}.{method}"),
+            match method.as_str() {
+                "CONSTRUCTOR" => FunctionKind::Constructor,
+                "DESTRUCTOR" => FunctionKind::Destructor,
+                _ => FunctionKind::User,
+            },
+            Some(format!("{prefix}{name}")),
+            false,
+            signature.as_ref(),
+            parameters,
+            &body.statements,
+            *span,
+            (!*is_static).then_some(body.span),
+            None,
+            None,
+            method_names,
+            prefix,
+        )?);
+    }
+    Ok(())
 }

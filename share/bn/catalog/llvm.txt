@@ -1,7 +1,10 @@
 # llvm texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
+call.provider_member.unsupported = {provider} calls: {member}
 call.user_function.unsupported = calls to user-defined function '{name}' are unavailable in the LLVM backend; function calls are not supported by this build target yet (use 'bni run' or inline the call)
+function.return.unsupported = function '{name}' return type '{type}' is unsupported
+instruction.unsupported = {source}:{line}:{column}: {detail} in FUNCTION {function}
 is.unsupported = IS {test} on a value of type '{value}' has no LLVM lowering yet (use 'bni run')
 type.pointer_to_void = POINTER TO VOID
 
@@ -9,10 +12,11 @@ type.pointer_to_void = POINTER TO VOID
 msg.string_length_fits_i64 = string length fits i64
 msg.host_args = HOST.Args
 msg.host_env = HOST.Env
+msg.host_config = HOST.Config
+msg.host_native_handle = HOST.NativeHandle
 msg.date_must_be_yyyy_mm_dd = DATE must be YYYY-MM-DD
 msg.time_must_be_hh_mm_ss_mmm = TIME must be HH:MM:SS.mmm
 msg.invalid_rfc_3339_timestamp = invalid RFC 3339 TIMESTAMP
-msg.validated_bnweb_method = validated BNWeb method
 msg.validated_timestamp_argument = validated timestamp argument
 msg.a_positive_element_count = a positive element count
 msg.integer_vector_element = integer vector element
@@ -26,7 +30,6 @@ msg.validated_vector_element_type = validated vector element type
 msg.vector_dimension_must_be_a_non_negative_size = vector dimension must be a non-negative size
 msg.host_net = HOST.Net.
 msg.fits_usize_2 = fits usize
-msg.bnsqlite = BNSqlite
 msg.validated_member_indexed_element = validated member indexed element
 msg.validated_static_indexed_element = validated static indexed element
 msg.struct_size_fits_u32 = struct size fits u32
@@ -40,7 +43,7 @@ msg.validated_value_type = validated value type
 msg.validated_power_operand = validated power operand
 msg.validated_exit_code_type = validated exit code type
 msg.fits_usize_3 = fits usize
-msg.unhandled_bnweb_resource_allocation = unhandled BNWeb resource allocation
 msg.vector_field_store_on_non_vector_type = vector field store on non-vector type
-msg.int_type = int type
-msg.unsupported_bnweb_method = unsupported BNWeb method in lowering: {other}
+msg.vector_allocation_failed = vector allocation failed
+msg.dynamic_vector_copy_or_alias = copy or alias of a dynamically sized vector
+msg.dynamic_vector_return = returning a dynamically sized vector

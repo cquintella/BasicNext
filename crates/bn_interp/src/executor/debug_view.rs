@@ -54,7 +54,7 @@ impl Executor<'_, '_> {
         let Value::Object { handle, class } = value else {
             return DebugVariable {
                 name,
-                value: format!("{value:?}"),
+                value: debug_text(value),
                 children: Vec::new(),
             };
         };
@@ -118,7 +118,33 @@ impl Executor<'_, '_> {
                 || "dead".into(),
                 |info| format!("{}{} (strong {})", info.class, info.id, info.strong),
             ),
-            other => format!("{other:?}"),
+            other => debug_text(other),
         }
     }
+}
+
+/// A value that is not an object, as a debugger shows it
+/// (`language/0.7/ide-tooling.md`): a scalar is the text `PRINT` writes and
+/// its canonical type name, a `STRING` between double quotes; `NULL`, `NA`,
+/// `EOF` and every other value, the text `PRINT` writes.
+fn debug_text(value: &Value) -> String {
+    let type_name = match value {
+        Value::Integer(_, ty) => bn_types::integer_type_name(*ty),
+        Value::Float(_, ty) => bn_types::float_type_name(*ty),
+        Value::Boolean(_) => bn_catalog::text("protocol", "debug.boolean_type"),
+        Value::String(text) => {
+            let quoted = bn_catalog::fill("protocol", "debug.quoted_text", &[("text", text)]);
+            return typed(&quoted, bn_catalog::text("protocol", "debug.string_type"));
+        }
+        other => return crate::render::render(other),
+    };
+    typed(&crate::render::render(value), type_name)
+}
+
+fn typed(text: &str, type_name: &str) -> String {
+    bn_catalog::fill(
+        "protocol",
+        "debug.typed_value",
+        &[("text", &text), ("type", &type_name)],
+    )
 }

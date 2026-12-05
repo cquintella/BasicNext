@@ -3,16 +3,26 @@ use super::*;
 
 /// The binding level of `**`. A unary `-` or `NOT` parses its operand from
 /// this level, so the operand takes in a power: `-2 ** 2` is `-(2 ** 2)`
-/// (`0.6.ebnf` `unary-expression`; 0.6.md "Operators").
+/// (`0.7.ebnf` `unary-expression`; 0.7.md "Operators").
 const POWER_PRECEDENCE: u8 = 10;
 
 pub(crate) struct ExpressionParser<'a> {
     pub(crate) tokens: &'a [Token],
     pub(crate) index: usize,
+    /// Nesting levels open at the cursor: the enclosing blocks plus the
+    /// parentheses and brackets taken and not yet closed.
+    pub(crate) depth: usize,
 }
 
 impl<'a> ExpressionParser<'a> {
     pub(crate) fn expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
+        if self.depth > bn_limits::source::NESTING_DEPTH {
+            return Err(super::nesting_too_deep(self.peek().span));
+        }
+        crate::stack::guarded(|| self.unbounded_expression(minimum))
+    }
+
+    fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
         let mut left = self.prefix()?;
         loop {
             if self.at_end() {
@@ -59,6 +69,7 @@ impl<'a> ExpressionParser<'a> {
                 end: right.span.end,
             };
             left = Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Binary {
                     operator,
                     left: Box::new(left),
@@ -108,6 +119,7 @@ impl<'a> ExpressionParser<'a> {
             }
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::Increment {
                 target: Box::new(target),
                 delta,
@@ -139,6 +151,7 @@ impl<'a> ExpressionParser<'a> {
             self.expect_symbol(Symbol::LeftParen)?;
             let end = self.expect_symbol(Symbol::RightParen)?.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Input { prompt: None },
                 span: Span { start, end },
             });
@@ -158,6 +171,7 @@ impl<'a> ExpressionParser<'a> {
             };
             require_host_capability_name(name).map_err(|message| self.error(message))?;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::HostCapability { name: name.clone() },
                 span: Span {
                     start,
@@ -205,6 +219,7 @@ impl<'a> ExpressionParser<'a> {
                 arguments.push(self.expression(0)?);
                 let end = self.expect_symbol(Symbol::RightBracket)?.end;
                 return Ok(Expression {
+                    id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
@@ -228,6 +243,7 @@ impl<'a> ExpressionParser<'a> {
                 }
                 let end = self.expect_symbol(Symbol::RightParen)?.end;
                 return Ok(Expression {
+                    id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
@@ -239,6 +255,7 @@ impl<'a> ExpressionParser<'a> {
                 return Err(self.error("CLASS construction requires parentheses"));
             }
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::New {
                     type_name,
                     arguments,
@@ -263,6 +280,7 @@ impl<'a> ExpressionParser<'a> {
             }
             let end = self.expect_symbol(Symbol::RightBracket)?.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Vector { values },
                 span: Span { start, end },
             });
@@ -272,6 +290,7 @@ impl<'a> ExpressionParser<'a> {
             let operand = self.expression(POWER_PRECEDENCE)?;
             let end = operand.span.end;
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: ExpressionKind::Unary {
                     operator: text(token),
                     operand: Box::new(operand),
@@ -306,6 +325,7 @@ impl<'a> ExpressionParser<'a> {
         {
             let token = self.take();
             return Ok(Expression {
+                id: ExprId::fresh(),
                 kind: expression_atom(token),
                 span: token.span,
             });
@@ -315,10 +335,33 @@ impl<'a> ExpressionParser<'a> {
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start;
-        // The queue operand is intentionally a single primary in the initial
-        // contract; parsing it without consuming the target keeps the sugar
-        // equivalent to `queue.Async(Function, ...)`.
-        let queue = self.prefix()?;
+        // `ASYNC [queue] Function(args...)`: if an identifier follows the first
+        // prefix expression, `first` is the queue operand; otherwise `first`
+        // must be the named function call `Function(args...)` on the core pool.
+        let mut first = self.prefix()?;
+        if self.symbol(Symbol::LeftParen) && !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            first = self.call(first)?;
+        }
+        if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
+            let end = first.span.end;
+            let ExpressionKind::Call { callee, arguments } =
+                std::mem::replace(&mut first.kind, ExpressionKind::Super)
+            else {
+                return Err(self.error(bn_catalog::text("frontend", "msg.async_requires_call")));
+            };
+            if !matches!(callee.kind, ExpressionKind::Name { .. }) {
+                return Err(async_target_error(callee.span));
+            }
+            return Ok(Expression {
+                id: ExprId::fresh(),
+                span: Span { start, end },
+                kind: ExpressionKind::AsyncCoreSubmit {
+                    target: callee,
+                    arguments,
+                },
+            });
+        }
+        let queue = first;
         let target = self.identifier_token()?;
         let target_name = match &target.kind {
             TokenKind::Identifier(name) => name.clone(),
@@ -326,6 +369,7 @@ impl<'a> ExpressionParser<'a> {
         };
         self.expect_symbol(Symbol::LeftParen)?;
         let mut arguments = vec![Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::Name { name: target_name },
             span: target.span,
         }];
@@ -340,6 +384,7 @@ impl<'a> ExpressionParser<'a> {
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         let member = Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: queue.span.start,
                 end: target.span.end,
@@ -350,6 +395,7 @@ impl<'a> ExpressionParser<'a> {
             },
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span { start, end },
             kind: ExpressionKind::Call {
                 callee: Box::new(member),
@@ -365,18 +411,15 @@ impl<'a> ExpressionParser<'a> {
         let timeout = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         let member = Expression {
-            // Keep a distinct span from the receiver: the IR model indexes
-            // resolved expression types by span.
-            span: Span {
-                start: ticket.span.start,
-                end: timeout.span.start,
-            },
+            id: ExprId::fresh(),
+            span: ticket.span,
             kind: ExpressionKind::Member {
                 object: Box::new(ticket),
                 name: "Wait".into(),
             },
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span { start, end },
             kind: ExpressionKind::Call {
                 callee: Box::new(member),
@@ -398,6 +441,7 @@ impl<'a> ExpressionParser<'a> {
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: callee.span.start,
                 end,
@@ -413,6 +457,7 @@ impl<'a> ExpressionParser<'a> {
         let token = self.identifier_token()?;
         let end = token.span.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: object.span.start,
                 end,
@@ -431,6 +476,7 @@ impl<'a> ExpressionParser<'a> {
         let index = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightBracket)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: object.span.start,
                 end,
@@ -450,6 +496,7 @@ impl<'a> ExpressionParser<'a> {
         let type_token = self.take();
         let end = type_token.span.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: value.span.start,
                 end,
@@ -519,7 +566,7 @@ impl<'a> ExpressionParser<'a> {
                 tokens.push(self.identifier_token()?);
             }
         }
-        // `vector-type` in `is-test` (0.6.ebnf): `x IS INT32[2]` tests the
+        // `vector-type` in `is-test` (0.7.ebnf): `x IS INT32[2]` tests the
         // vector type; it is not `(x IS INT32)[2]`.
         let mut dimensions = Vec::new();
         if !matches!(&first.kind, TokenKind::Keyword(word) if word == "POINTER") {
@@ -551,6 +598,7 @@ impl<'a> ExpressionParser<'a> {
             span,
         };
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: ExpressionKind::TypeTest {
                 type_ref: crate::ast::TypeReference {
                     alternatives: vec![atom],
@@ -591,6 +639,7 @@ impl<'a> ExpressionParser<'a> {
         let operand = Box::new(self.expression(0)?);
         let end = self.expect_symbol(Symbol::RightParen)?.end;
         Ok(Expression {
+            id: ExprId::fresh(),
             kind: wrap(operand),
             span: Span { start, end },
         })
@@ -639,6 +688,13 @@ impl<'a> ExpressionParser<'a> {
         let token = self.peek();
         if self.index < self.tokens.len() {
             self.index += 1;
+            match token.kind {
+                TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => self.depth += 1,
+                TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => {
+                    self.depth = self.depth.saturating_sub(1);
+                }
+                _ => {}
+            }
         }
         token
     }
@@ -655,4 +711,24 @@ fn syntax_error(message: impl Into<String>, span: Span) -> Diagnostic {
         span,
         structured: None,
     })
+}
+
+/// `ASYNC_TARGET`: an `ASYNC` submission whose target is not a named function.
+fn async_target_error(span: Span) -> Diagnostic {
+    use crate::diagnostic::{DiagId, DiagnosticValue, Label, LabelStyle};
+    Diagnostic::structured(
+        DiagId::ASYNC_TARGET,
+        vec![(
+            "message".into(),
+            DiagnosticValue::Text(
+                bn_catalog::text("frontend", "msg.async_requires_named_target").into(),
+            ),
+        )],
+        vec![Label {
+            span,
+            style: LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .expect("ASYNC_TARGET takes one message argument")
 }

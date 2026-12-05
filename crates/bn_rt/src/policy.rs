@@ -1,7 +1,7 @@
 //! Execution policy for HOST calls: one value type,
 //! [`Policy`], shared by the interpreter (`HostEnv` owns one) and the compiled
 //! image (one `RwLock` static installed by `bn_rt_policy_init`); one
-//! environment parser, [`Policy::narrow_from_env`]; the filesystem decision
+//! startup configuration loader, [`Policy::narrow_from_startup`]; the filesystem decision
 //! ([`FsPolicy`]) and the HOST.Exec ceilings live here and nowhere else. The
 //! C ABI at the bottom is what LLVM-emitted `Start` calls before user code.
 #![allow(unsafe_code)] // C ABI exports are the native policy boundary.
@@ -9,32 +9,30 @@
 use std::{
     ffi::{CStr, c_char},
     fs::{File, OpenOptions},
-    io,
-    path::Path,
-    sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard},
+    io::{self, Write},
+    path::{Path, PathBuf},
+    sync::{
+        PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
 pub use bn_core_fs::FsEntryPolicy;
 
-pub(crate) const POLICY_CLOCK: u64 = 1 << 0;
-pub const POLICY_CONSOLE: u64 = 1 << 1;
-pub const POLICY_FILESYSTEM: u64 = 1 << 2;
-pub(crate) const POLICY_NET: u64 = 1 << 3;
-pub const POLICY_DISPATCH: u64 = 1 << 4;
-pub(crate) const POLICY_RANDOM: u64 = 1 << 5;
-pub(crate) const POLICY_EXEC: u64 = 1 << 6;
-pub(crate) const POLICY_ENV: u64 = 1 << 7;
-pub(crate) const POLICY_ALL: u64 = POLICY_CLOCK
-    | POLICY_CONSOLE
-    | POLICY_FILESYSTEM
-    | POLICY_NET
-    | POLICY_DISPATCH
-    | POLICY_RANDOM
-    | POLICY_EXEC
-    | POLICY_ENV;
-pub(crate) const POLICY_VERSION: u32 = 1;
+use bn_capability::CapabilitySet;
+pub(crate) use bn_capability::{
+    POLICY_CLOCK, POLICY_ENV, POLICY_EXEC, POLICY_RANDOM, POLICY_VERSION,
+};
+pub use bn_capability::{POLICY_CONSOLE, POLICY_DISPATCH, POLICY_FILESYSTEM, POLICY_NET};
+use bn_core_config::{
+    ConfigDocument, ConfigErrorKind, ENV_MODE, EXEC_CAPTURE, EXEC_MODE, EXEC_TIMEOUT,
+    FILESYSTEM_MODE, FilesystemMode, HostConfig, NATIVE_ROOTS, NET_MODE, RegistryWrite,
+};
+
+#[cfg(test)]
+pub(crate) const POLICY_ALL: u64 = CapabilitySet::ALL.bits();
 pub(crate) const POLICY_OK: i32 = 0;
 pub(crate) const POLICY_INVALID: i32 = 2;
 
@@ -42,8 +40,13 @@ pub(crate) const POLICY_INVALID: i32 = 2;
 pub(crate) const EXEC_CAPTURE_DEFAULT: usize = 16 * 1024 * 1024;
 pub(crate) const EXEC_TIMEOUT_DEFAULT: Duration = Duration::from_secs(60);
 
-const FS_OUTSIDE_POLICY: &str = "filesystem path is outside execution policy";
-const FS_WRITES_DENIED: &str = "filesystem writes are denied by execution policy";
+fn fs_outside_policy() -> &'static str {
+    bn_catalog::text("file", "policy.outside_roots")
+}
+
+fn fs_writes_denied() -> &'static str {
+    bn_catalog::text("file", "policy.writes_denied")
+}
 /// Clears `O_NONBLOCK` on `file`, so reads wait for data as usual.
 #[cfg(unix)]
 fn blocking(file: &File) -> io::Result<()> {
@@ -91,7 +94,7 @@ impl Scope {
                 .filter(|root| root.covers(path))
                 .max_by_key(|root| root.path().components().count())
                 .map(Some)
-                .ok_or_else(|| denied(FS_OUTSIDE_POLICY)),
+                .ok_or_else(|| denied(fs_outside_policy())),
         }
     }
 }
@@ -195,7 +198,7 @@ impl FsPolicy {
     pub fn open(&self, path: &Path, mode: OpenMode) -> io::Result<File> {
         let write = mode != OpenMode::Read;
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -227,7 +230,7 @@ impl FsPolicy {
     /// the path is outside the write roots, or it traverses a symlink.
     pub fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.create_dir_all(path),
@@ -239,7 +242,7 @@ impl FsPolicy {
     /// when the scope is rooted, a plain open otherwise.
     fn anchor(&self, path: &Path, write: bool) -> io::Result<Anchor> {
         if write && self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         let scope = if write { &self.write } else { &self.read };
         match scope.root_for(path)? {
@@ -263,11 +266,11 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
     fn denial_reason(&self, write: bool) -> &'static str {
         let scope = if write { &self.write } else { &self.read };
         if write && self.read_only {
-            "the execution policy allows reads only"
+            bn_catalog::text("file", "policy.reads_only.cause")
         } else if scope.denies_everything() {
-            "the execution policy denies file access"
+            bn_catalog::text("file", "policy.denied.cause")
         } else {
-            "the path is outside the directories the execution policy allows"
+            bn_catalog::text("file", "policy.outside_roots.cause")
         }
     }
 
@@ -301,7 +304,7 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         if self.read_only {
-            return Err(denied(FS_WRITES_DENIED));
+            return Err(denied(fs_writes_denied()));
         }
         match self.write.root_for(path)? {
             Some(root) => root.remove_file(path),
@@ -322,35 +325,19 @@ impl bn_core_fs::FsEntryPolicy for FsPolicy {
     }
 }
 
-/// A policy input that the environment supplied with a value outside its domain.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PolicyError {
-    pub variable: &'static str,
-    pub value: String,
-    pub expected: &'static str,
-}
-
-impl std::fmt::Display for PolicyError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "invalid {} '{}' (expected {})",
-            self.variable, self.value, self.expected
-        )
-    }
-}
-
-impl std::error::Error for PolicyError {}
-
 /// The execution policy in force for one process: capability bits (tighten-only
 /// under an artifact ceiling), HOST.Exec ceilings, and the filesystem scope.
 #[derive(Clone, Debug)]
 pub struct Policy {
-    ceiling: u64,
-    effective: u64,
+    ceiling: CapabilitySet,
+    effective: CapabilitySet,
     exec_timeout: Duration,
     exec_capture_limit: usize,
     fs: FsPolicy,
+    startup_filesystem_denied: bool,
+    config_path: Option<PathBuf>,
+    registry_write_enabled: bool,
+    native_roots: Vec<PathBuf>,
 }
 
 impl Policy {
@@ -358,17 +345,21 @@ impl Policy {
     #[must_use]
     pub const fn unrestricted() -> Self {
         Self {
-            ceiling: POLICY_ALL,
-            effective: POLICY_ALL,
+            ceiling: CapabilitySet::ALL,
+            effective: CapabilitySet::ALL,
             exec_timeout: EXEC_TIMEOUT_DEFAULT,
             exec_capture_limit: EXEC_CAPTURE_DEFAULT,
             fs: FsPolicy::unrestricted(),
+            startup_filesystem_denied: false,
+            config_path: None,
+            registry_write_enabled: false,
+            native_roots: Vec::new(),
         }
     }
 
     #[must_use]
     pub const fn allows(&self, capability: u64) -> bool {
-        self.effective & capability == capability
+        self.effective.contains_mask(capability)
     }
 
     /// The HOST.Exec policy for one call.
@@ -399,14 +390,14 @@ impl Policy {
     }
 
     /// Installs or narrows the artifact ceiling; repeated calls never widen it.
-    pub(crate) const fn install_ceiling(&mut self, ceiling: u64) {
-        self.ceiling &= ceiling;
-        self.effective &= self.ceiling;
+    pub(crate) const fn install_ceiling(&mut self, ceiling: CapabilitySet) {
+        self.ceiling = self.ceiling.intersect_mask(ceiling.bits());
+        self.effective = self.effective.intersect_mask(self.ceiling.bits());
     }
 
     /// Restricts the effective capabilities; bits outside the ceiling are ignored.
     pub(crate) const fn restrict(&mut self, mask: u64) {
-        self.effective &= mask & self.ceiling;
+        self.effective = self.effective.intersect_mask(mask);
     }
 
     pub const fn deny_exec(&mut self) {
@@ -435,88 +426,74 @@ impl Policy {
         }
     }
 
-    /// Narrows this policy from the four environment inputs
-    /// (`BN_FS_POLICY`, `BN_EXEC_POLICY`, `BN_EXEC_CAPTURE_LIMIT`,
-    /// `BN_EXEC_TIMEOUT_MS`), read through `get` so callers decide where the
-    /// environment comes from and read it once. Absent or empty inputs leave
-    /// the policy unchanged; inputs can only narrow it.
+    /// Validated native library roots configured by `host.libraries.native_roots`.
+    #[must_use]
+    pub fn native_roots(&self) -> &[PathBuf] {
+        &self.native_roots
+    }
+
+    /// Reads validated startup settings and narrows the policy in one step.
     ///
     /// # Errors
     ///
-    /// Returns the first malformed input **without applying any of them**.
-    pub fn narrow_from_env(
-        &mut self,
-        get: impl Fn(&str) -> Option<String>,
-    ) -> Result<(), PolicyError> {
-        let text = |variable: &'static str| get(variable).filter(|value| !value.is_empty());
-        let integer = |variable: &'static str| -> Result<Option<u64>, PolicyError> {
-            text(variable)
-                .map(|value| {
-                    value.parse::<u64>().map_err(|_| PolicyError {
-                        variable,
-                        value,
-                        expected: "a non-negative integer",
-                    })
-                })
-                .transpose()
-        };
-        let fs = match text("BN_FS_POLICY").as_deref() {
-            None => None,
-            Some("deny") => Some(true),
-            Some("read-only") => Some(false),
-            Some(value) => {
-                return Err(PolicyError {
-                    variable: "BN_FS_POLICY",
-                    value: value.to_owned(),
-                    expected: "deny or read-only",
-                });
-            }
-        };
-        let exec_denied = match text("BN_EXEC_POLICY").as_deref() {
-            None => false,
-            Some("deny") => true,
-            Some(value) => {
-                return Err(PolicyError {
-                    variable: "BN_EXEC_POLICY",
-                    value: value.to_owned(),
-                    expected: "deny",
-                });
-            }
-        };
-        let env_denied = match text("BN_ENV_POLICY").as_deref() {
-            None => false,
-            Some("deny") => true,
-            Some(value) => {
-                return Err(PolicyError {
-                    variable: "BN_ENV_POLICY",
-                    value: value.to_owned(),
-                    expected: "deny",
-                });
-            }
-        };
-        let capture_limit = integer("BN_EXEC_CAPTURE_LIMIT")?;
-        let timeout_ms = integer("BN_EXEC_TIMEOUT_MS")?;
-        // `deny` denies every path; the capability stays bound, so each
-        // operation returns `Error(FS.POLICY_DENIED)` (0.6.md: a denied
-        // operation returns Error; deny is not unavailability).
-        match fs {
-            Some(true) => self.fs = FsPolicy::denied(),
-            Some(false) => self.fs.set_read_only(),
-            None => {}
+    /// An invalid setting leaves the existing policy unchanged.
+    pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
+        let (config, path, explicit, native_roots) = load_startup()?;
+        self.apply_config(&config);
+        self.config_path = path;
+        self.registry_write_enabled = explicit && config.registry_write == RegistryWrite::Enabled;
+        self.native_roots = native_roots;
+        Ok(())
+    }
+
+    /// Read a committed string from the selected HOST runtime configuration.
+    ///
+    /// # Errors
+    /// Returns an error for an empty key, a missing key or an unreadable registry.
+    pub fn registry_get(&self, key: &str) -> Result<String, RegistryError> {
+        read_registry(self.config_path.as_deref(), key)
+    }
+
+    /// Commit a string to the explicitly selected HOST registry.
+    ///
+    /// # Errors
+    /// Returns an error for an empty key, refused write or failed update.
+    pub fn registry_set(&self, key: &str, value: &str) -> Result<(), RegistryError> {
+        if key.is_empty() {
+            return Err(RegistryError::InvalidKey);
         }
-        if exec_denied {
+        let path = self
+            .config_path
+            .as_deref()
+            .filter(|_| self.registry_write_enabled && self.allows(POLICY_FILESYSTEM))
+            .ok_or(RegistryError::PolicyDenied)?;
+        commit_registry(&self.fs, path, key, value)
+    }
+
+    fn apply_config(&mut self, config: &HostConfig) {
+        match config.filesystem {
+            FilesystemMode::Allow => {}
+            FilesystemMode::ReadOnly => self.fs.set_read_only(),
+            FilesystemMode::Deny => {
+                self.fs = FsPolicy::denied();
+                self.startup_filesystem_denied = true;
+            }
+        }
+        if config.exec_denied {
             self.deny_exec();
         }
-        if env_denied {
+        if config.env_denied {
             self.deny_env();
         }
-        if let Some(bytes) = capture_limit {
+        if config.net_denied {
+            self.restrict(!POLICY_NET);
+        }
+        if let Some(bytes) = config.exec_capture_bytes {
             self.reduce_exec_capture_limit(usize::try_from(bytes).unwrap_or(usize::MAX));
         }
-        if let Some(ms) = timeout_ms {
-            self.reduce_exec_timeout(Duration::from_millis(ms));
+        if let Some(milliseconds) = config.exec_timeout_ms {
+            self.reduce_exec_timeout(Duration::from_millis(milliseconds));
         }
-        Ok(())
     }
 }
 
@@ -562,6 +539,14 @@ pub fn allows(capability: u64) -> bool {
     current().allows(capability)
 }
 
+/// Makes `policy` the process's effective policy: the interpreter installs
+/// the program's policy before it runs, so a library that reaches the
+/// runtime (a file by handle) is checked against it, as in a compiled
+/// program after [`bn_rt_policy_init`].
+pub fn install(policy: &Policy) {
+    *current_mut() = policy.clone();
+}
+
 /// The effective HOST.Exec policy, read once per call.
 pub(crate) fn exec_policy() -> bn_host_exec::Policy {
     current().exec()
@@ -577,6 +562,12 @@ pub fn allows_path(path: &Path, write: bool) -> bool {
     current().fs().allows_path(path, write)
 }
 
+/// Validated `host.libraries.native_roots` directories of the live policy.
+#[must_use]
+pub fn native_roots() -> Vec<PathBuf> {
+    current().native_roots.clone()
+}
+
 /// Runs `f` against the effective filesystem policy.
 pub fn with_fs<T>(f: impl FnOnce(&FsPolicy) -> T) -> T {
     f(current().fs())
@@ -586,30 +577,39 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
     current().fs().open(path, mode)
 }
 
-/// Installs or narrows the artifact ceiling and applies the environment
-/// inputs. A malformed input is reported on stderr, returns `POLICY_INVALID`
-/// and applies **nothing**; emitted `Start` then calls
+/// Installs or narrows the artifact ceiling and applies startup configuration.
+/// A malformed input is reported on stderr, returns `POLICY_INVALID`, and
+/// leaves the policy unchanged. Emitted `Start` then calls
 /// [`bn_rt_policy_check`], which stops the process.
 #[expect(
     clippy::print_stderr,
     reason = "execution policy init failure is reported on stderr before immediate process exit"
 )]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
-    if version != POLICY_VERSION || ceiling & !POLICY_ALL != 0 {
-        eprintln!(
-            "error[CONFIG_INVALID]: execution policy ceiling is not a version 1 capability mask"
+pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
+    let Some(ceiling) = CapabilitySet::from_bits(ceiling).filter(|_| version == POLICY_VERSION)
+    else {
+        let message = bn_catalog::fill(
+            "config",
+            "policy.config_invalid",
+            &[(
+                "error",
+                &bn_catalog::text("config", "policy.invalid_ceiling"),
+            )],
         );
+        eprintln!("{message}");
         return POLICY_INVALID;
-    }
-    let mut next = current().clone();
+    };
+    let mut guard = current_mut();
+    let mut next = guard.clone();
     next.install_ceiling(ceiling);
-    if let Err(error) = next.narrow_from_env(|name| std::env::var(name).ok()) {
+    if let Err(error) = next.narrow_from_startup() {
         // The text `bni` prints for the same input.
-        eprintln!("error[CONFIG_INVALID]: {error}");
+        let message = bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)]);
+        eprintln!("{message}");
         return POLICY_INVALID;
     }
-    *current_mut() = next;
+    *guard = next;
+    drop(guard);
     POLICY_OK
 }
 
@@ -629,8 +629,11 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    *current_mut().fs_mut() = FsPolicy::denied();
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut guard = current_mut();
+    guard.fs = FsPolicy {
+        read_only: guard.fs.read_only,
+        ..FsPolicy::denied()
+    };
     POLICY_OK
 }
 
@@ -642,8 +645,10 @@ pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) 
     let Ok(root) = RootedDir::new(Path::new(&path)) else {
         return POLICY_INVALID;
     };
-    current_mut().fs_mut().add_root(write != 0, root);
-    let _ = current_mut().narrow_from_env(|name| std::env::var(name).ok());
+    let mut guard = current_mut();
+    if !guard.startup_filesystem_denied {
+        guard.fs_mut().add_root(write != 0, root);
+    }
     POLICY_OK
 }
 
@@ -666,162 +671,288 @@ pub(crate) fn restrict_for_tests(mask: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "policy_tests.rs"]
+mod tests;
 
-    #[test]
-    fn policy_masks_are_versioned_and_bounded() {
-        assert_eq!(POLICY_VERSION, 1);
-        assert_ne!(POLICY_ALL & POLICY_CONSOLE, 0);
-        assert_eq!(bn_rt_policy_init(POLICY_VERSION, 1 << 63), POLICY_INVALID);
-    }
+pub use bn_core_config::ConfigError;
 
-    #[test]
-    fn policy_intersection_cannot_widen_an_existing_restriction() {
-        let mut policy = Policy::unrestricted();
-        policy.restrict(POLICY_CONSOLE);
-        policy.install_ceiling(POLICY_ALL);
-        assert_eq!(policy.ceiling, POLICY_ALL);
-        assert_eq!(policy.effective, POLICY_CONSOLE);
-        policy.restrict(POLICY_ALL);
-        assert_eq!(policy.effective, POLICY_CONSOLE);
-        policy.install_ceiling(POLICY_NET);
-        assert_eq!(policy.effective, 0);
-        assert!(!policy.allows(POLICY_CONSOLE));
-    }
+/// Errors returned by a registry operation.
+#[derive(Clone, Copy, Debug)]
+pub enum RegistryError {
+    InvalidKey,
+    NotFound,
+    Io,
+    PolicyDenied,
+}
 
-    #[test]
-    fn exec_ceilings_only_tighten() {
-        let mut policy = Policy::unrestricted();
-        policy.reduce_exec_timeout(Duration::from_secs(90));
-        policy.reduce_exec_capture_limit(EXEC_CAPTURE_DEFAULT * 2);
-        assert_eq!(policy.exec().timeout, EXEC_TIMEOUT_DEFAULT);
-        assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
-        policy.reduce_exec_timeout(Duration::from_millis(5));
-        policy.reduce_exec_capture_limit(7);
-        policy.reduce_exec_timeout(Duration::from_secs(1));
-        assert_eq!(policy.exec().timeout, Duration::from_millis(5));
-        assert_eq!(policy.exec().capture_limit, 7);
-        assert!(policy.exec().allowed);
-        policy.deny_exec();
-        assert!(!policy.exec().allowed);
-    }
-
-    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
-        move |name| {
-            pairs
-                .iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
+impl RegistryError {
+    #[must_use]
+    pub const fn code(self) -> i32 {
+        use bn_types::error_codes::config;
+        match self {
+            Self::InvalidKey => config::INVALID_KEY,
+            Self::NotFound => config::NOT_FOUND,
+            Self::Io => config::IO_ERROR,
+            Self::PolicyDenied => config::POLICY_DENIED,
         }
     }
 
-    #[test]
-    fn narrow_from_env_covers_every_input_and_applies_nothing_on_error() {
-        let mut policy = Policy::unrestricted();
-        policy.narrow_from_env(env(&[])).expect("absent inputs");
-        policy
-            .narrow_from_env(env(&[
-                ("BN_FS_POLICY", ""),
-                ("BN_EXEC_POLICY", ""),
-                ("BN_EXEC_CAPTURE_LIMIT", ""),
-                ("BN_EXEC_TIMEOUT_MS", ""),
-            ]))
-            .expect("empty inputs");
-        assert!(policy.allows(POLICY_ALL));
-        assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        let key = match self {
+            Self::InvalidKey => "registry.invalid_key",
+            Self::NotFound => "registry.not_found",
+            Self::Io => "registry.io_error",
+            Self::PolicyDenied => "registry.policy_denied",
+        };
+        bn_catalog::text("config", key)
+    }
+}
 
-        let cases: [(&str, &str, &str); 4] = [
-            ("BN_FS_POLICY", "bogus", "deny or read-only"),
-            ("BN_EXEC_POLICY", "allow", "deny"),
-            ("BN_EXEC_CAPTURE_LIMIT", "abc", "a non-negative integer"),
-            ("BN_EXEC_TIMEOUT_MS", "-1", "a non-negative integer"),
-        ];
-        for (variable, value, expected) in cases {
-            let mut policy = Policy::unrestricted();
-            let error = policy
-                .narrow_from_env(env(&[
-                    (variable, value),
-                    ("BN_EXEC_POLICY", "deny"),
-                    ("BN_EXEC_CAPTURE_LIMIT", "10"),
-                ]))
-                .unwrap_err();
-            assert_eq!(
-                error,
-                PolicyError {
-                    variable,
-                    value: value.to_owned(),
-                    expected
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_char>) -> i32 {
+    const OPERATION: &str = bn_types::HOST_CONFIG_GET;
+    let Some(out) = out else {
+        return RegistryError::Io.code();
+    };
+    *out = std::ptr::null_mut();
+    let path = current().config_path.clone();
+    let result = crate::string::slice_from_raw(key)
+        .and_then(|bytes| str::from_utf8(bytes).ok())
+        .ok_or(RegistryError::InvalidKey)
+        .and_then(|key| read_registry(path.as_deref(), key));
+    let error = match result {
+        Ok(value) => {
+            *out = crate::string::c_string_from_bytes(value.as_bytes());
+            if !out.is_null() {
+                return 0;
+            }
+            RegistryError::Io
+        }
+        Err(error) => error,
+    };
+    crate::set_error_report(error.code(), OPERATION, error.message(), "");
+    error.code()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_config_set(key: *const c_char, value: *const c_char) -> i32 {
+    let policy = current().clone();
+    let result = (|| {
+        let key = crate::string::slice_from_raw(key)
+            .and_then(|bytes| str::from_utf8(bytes).ok())
+            .ok_or(RegistryError::InvalidKey)?;
+        let value = crate::string::slice_from_raw(value)
+            .and_then(|bytes| str::from_utf8(bytes).ok())
+            .ok_or(RegistryError::Io)?;
+        policy.registry_set(key, value)
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            crate::set_error_report(error.code(), bn_types::HOST_CONFIG_SET, error.message(), "");
+            error.code()
+        }
+    }
+}
+
+// HOST configuration adapter: the environment selects the file and names
+// the legacy inputs; the file is opened, locked and replaced under the
+// filesystem policy; the document itself is `bn_core_config`'s.
+
+const CONFIG_SELECTOR: &str = "BN_HOST_CONFIG";
+const DEFAULT_CONFIG_PATH: &str = "bnconfig.toml";
+const REGISTRY_LOCK_SUFFIX: &str = ".bn-registry.lock";
+
+/// Policy inputs replaced by the configuration file, and their settings.
+const LEGACY_POLICIES: [(&str, &str); 6] = [
+    ("BN_FS_POLICY", FILESYSTEM_MODE),
+    ("BN_EXEC_POLICY", EXEC_MODE),
+    ("BN_EXEC_CAPTURE_LIMIT", EXEC_CAPTURE),
+    ("BN_EXEC_TIMEOUT_MS", EXEC_TIMEOUT),
+    ("BN_ENV_POLICY", ENV_MODE),
+    ("BN_NET_POLICY", NET_MODE),
+];
+
+/// Loads and validates the startup configuration selected by the process
+/// environment: the settings, the absolute path when a file was read, and
+/// whether `BN_HOST_CONFIG` selected it.
+///
+/// # Errors
+///
+/// A nonempty legacy input, or a selected file that is not bounded, regular
+/// UTF-8 TOML with valid settings.
+fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, Vec<PathBuf>), ConfigError> {
+    let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
+    let path = explicit
+        .as_deref()
+        .map_or_else(|| Path::new(DEFAULT_CONFIG_PATH), Path::new);
+    let invalid = |kind| ConfigError::new(path.to_owned(), kind);
+    for (input, replacement) in LEGACY_POLICIES {
+        if std::env::var_os(input).is_some_and(|value| !value.is_empty()) {
+            return Err(invalid(ConfigErrorKind::Legacy(input, replacement)));
+        }
+    }
+    // The config belongs to the host. User code cannot read it through this
+    // path, and its HOST.FileSystem policy takes effect after startup.
+    let file = match FsPolicy::unrestricted().open_regular(path) {
+        Ok(file) => file,
+        Err(error)
+            if explicit.is_none()
+                && error.kind() == io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(path).is_err_and(|metadata_error| {
+                    metadata_error.kind() == io::ErrorKind::NotFound
+                }) =>
+        {
+            return Ok((HostConfig::default(), None, false, Vec::new()));
+        }
+        Err(_) => return Err(invalid(ConfigErrorKind::Read)),
+    };
+    let config = ConfigDocument::read(file)
+        .and_then(|document| document.settings())
+        .map_err(invalid)?;
+    let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let roots = resolve_native_roots(base_dir, &config.native_roots).map_err(invalid)?;
+    Ok((config, Some(path), explicit.is_some(), roots))
+}
+
+fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        return (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn resolve_native_roots(
+    base_dir: &Path,
+    raw_roots: &[String],
+) -> Result<Vec<PathBuf>, ConfigErrorKind> {
+    let mut resolved = Vec::with_capacity(raw_roots.len());
+    for entry in raw_roots {
+        let raw_path = Path::new(entry);
+        let candidate = if raw_path.is_relative() {
+            let mut walked = base_dir.to_path_buf();
+            for component in raw_path.components() {
+                walked.push(component);
+                if matches!(component, std::path::Component::Normal(_)) {
+                    let meta = std::fs::symlink_metadata(&walked)
+                        .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+                    if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+                        return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
+                    }
                 }
-            );
-            assert_eq!(
-                error.to_string(),
-                format!("invalid {variable} '{value}' (expected {expected})")
-            );
-            // Nothing applied: the valid inputs in the same call did not land.
-            assert!(policy.allows(POLICY_EXEC));
-            assert_eq!(policy.exec().capture_limit, EXEC_CAPTURE_DEFAULT);
+            }
+            walked
+        } else {
+            raw_path.to_path_buf()
+        };
+        // Strip trailing path separators and `.` components so `symlink_metadata`
+        // inspects the root entry itself rather than following it via `/` or `/.`.
+        let normalized: PathBuf = candidate.components().collect();
+        let meta = std::fs::symlink_metadata(&normalized)
+            .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
+            return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
         }
-
-        let mut policy = Policy::unrestricted();
-        policy
-            .narrow_from_env(env(&[
-                ("BN_FS_POLICY", "read-only"),
-                ("BN_EXEC_POLICY", "deny"),
-                ("BN_EXEC_CAPTURE_LIMIT", "1024"),
-                ("BN_EXEC_TIMEOUT_MS", "200"),
-            ]))
-            .expect("valid inputs");
-        assert!(!policy.allows(POLICY_EXEC));
-        assert!(policy.allows(POLICY_FILESYSTEM));
-        assert!(!policy.fs().allows_path(Path::new("/tmp"), true));
-        assert!(policy.fs().allows_path(Path::new("/tmp"), false));
-        assert_eq!(policy.exec().capture_limit, 1024);
-        assert_eq!(policy.exec().timeout, Duration::from_millis(200));
-        // A second narrowing cannot widen.
-        policy
-            .narrow_from_env(env(&[
-                ("BN_EXEC_CAPTURE_LIMIT", "4096"),
-                ("BN_EXEC_TIMEOUT_MS", "9000"),
-            ]))
-            .expect("valid inputs");
-        assert_eq!(policy.exec().capture_limit, 1024);
-        assert_eq!(policy.exec().timeout, Duration::from_millis(200));
-
-        let mut policy = Policy::unrestricted();
-        policy
-            .narrow_from_env(env(&[("BN_FS_POLICY", "deny")]))
-            .expect("deny");
-        assert!(
-            policy.allows(POLICY_FILESYSTEM),
-            "deny keeps the capability"
-        );
-        assert!(!policy.fs().allows_capability());
-        assert!(!policy.fs().allows_path(Path::new("/"), false));
+        let canonical =
+            std::fs::canonicalize(&normalized).map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
+        resolved.push(canonical);
     }
+    Ok(resolved)
+}
 
-    #[test]
-    fn filesystem_scope_semantics() {
-        assert!(FsPolicy::unrestricted().allows_capability());
-        assert!(!FsPolicy::denied().allows_capability());
-        let mut read_only = FsPolicy::unrestricted();
-        read_only.set_read_only();
-        assert!(read_only.allows_capability());
-        assert!(read_only.allows_path(Path::new("/"), false));
-        assert!(!read_only.allows_path(Path::new("/"), true));
-        assert_eq!(
-            read_only
-                .open(Path::new("/nonexistent/x"), OpenMode::Write)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::PermissionDenied
-        );
-        assert_eq!(
-            FsPolicy::denied()
-                .open(Path::new("/nonexistent/x"), OpenMode::Read)
-                .unwrap_err()
-                .to_string(),
-            FS_OUTSIDE_POLICY
-        );
+fn read_registry(path: Option<&Path>, key: &str) -> Result<String, RegistryError> {
+    if key.is_empty() {
+        return Err(RegistryError::InvalidKey);
     }
+    let path = path.ok_or(RegistryError::NotFound)?;
+    let file = FsPolicy::unrestricted()
+        .open_regular(path)
+        .map_err(|_| RegistryError::Io)?;
+    ConfigDocument::read(file)
+        .and_then(|document| document.registry_value(key))
+        .map_err(|_| RegistryError::Io)?
+        .ok_or(RegistryError::NotFound)
+}
+
+/// Commits `key = value` to the resolved target of `path` under an exclusive
+/// lock, after re-reading the document and its write permission.
+fn commit_registry(
+    filesystem: &FsPolicy,
+    path: &Path,
+    key: &str,
+    value: &str,
+) -> Result<(), RegistryError> {
+    let write_error = |error: io::Error| match error.kind() {
+        io::ErrorKind::PermissionDenied => RegistryError::PolicyDenied,
+        _ => RegistryError::Io,
+    };
+    if !bn_core_config::registry_entry_fits(key, value) {
+        return Err(RegistryError::Io);
+    }
+    let resolved = std::fs::canonicalize(path).map_err(write_error)?;
+    let target = filesystem.anchor(&resolved, true).map_err(write_error)?;
+    let mut lock_name = resolved
+        .file_name()
+        .ok_or(RegistryError::Io)?
+        .to_os_string();
+    lock_name.push(REGISTRY_LOCK_SUFFIX);
+    let lock_entry = target.sibling(&lock_name).map_err(write_error)?;
+    let lock = match lock_entry.create_private_file() {
+        Ok(file) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => lock_entry.open_lock_file(),
+        Err(error) => Err(error),
+    }
+    .map_err(write_error)?;
+    // Keep this name and lock stable across replacements of the config inode.
+    lock.lock().map_err(write_error)?;
+
+    let input = target.open_read().map_err(write_error)?;
+    let metadata = input.metadata().map_err(write_error)?;
+    if !metadata.is_file() {
+        return Err(RegistryError::Io);
+    }
+    let document = ConfigDocument::read(input).map_err(|_| RegistryError::Io)?;
+    let settings = document.settings().map_err(|_| RegistryError::Io)?;
+    if settings.registry_write != RegistryWrite::Enabled {
+        return Err(RegistryError::PolicyDenied);
+    }
+    let updated = document
+        .with_registry_value(key, value)
+        .map_err(|_| RegistryError::Io)?;
+    replace_document(&target, updated.as_bytes(), metadata.permissions()).map_err(write_error)
+}
+
+fn replace_document(
+    target: &Anchor,
+    bytes: &[u8],
+    permissions: std::fs::Permissions,
+) -> io::Result<()> {
+    // Distinct temporary names for concurrent commits within this process.
+    static TRANSACTIONS: AtomicU64 = AtomicU64::new(0);
+    let transaction = TRANSACTIONS.fetch_add(1, Ordering::Relaxed);
+    let name = format!(".bn-registry-{}-{transaction}.tmp", std::process::id());
+    let temporary = target.sibling(std::ffi::OsStr::new(&name))?;
+    let mut output = temporary.create_private_file()?;
+    let result = (|| {
+        output.write_all(bytes)?;
+        output.set_permissions(permissions)?;
+        output.sync_all()
+    })();
+    drop(output);
+    let result = result.and_then(|()| temporary.rename_to(target));
+    if result.is_err() {
+        temporary.remove_temporary_file();
+    }
+    result
 }

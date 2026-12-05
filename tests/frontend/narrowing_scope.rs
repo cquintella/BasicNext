@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Alternatives narrow only by `IS`, as Swift optionals (0.6.md, "`IS`
+//! Alternatives narrow only by `IS`, as Swift optionals (0.7.md, "`IS`
 //! narrowing"; BDFL decision, 2026-10-26). A `LET` initializer or an
 //! assignment never narrows, and an assignment ends a narrowing, also when
 //! it happens inside a nested block. Using a binding that is not narrowed as
@@ -146,7 +146,7 @@ fn is_narrowing_survives_nested_blocks_that_do_not_assign() {
 }
 
 /// The value of an assignment reads the target before the write, so it
-/// still sees the narrowing; the narrowing ends only after the write (0.6.md,
+/// still sees the narrowing; the narrowing ends only after the write (0.7.md,
 /// "`IS` narrowing": "from that point").
 const VALUE_READS_NARROWED_TARGET: &str =
     "LET a AS INTEGER OR NULL = 5\nIF a IS INTEGER THEN\na = a + 1\nEND IF\nPRINT a\n";

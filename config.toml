@@ -1,5 +1,5 @@
 # Basic Next local tool configuration.
-# It selects tools only; it never changes language semantics (language/0.6/).
+# It selects tools only; it never changes language semantics (language/0.7/).
 
 [toolchain]
 clang = "clang"

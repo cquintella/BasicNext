@@ -51,7 +51,7 @@ pub(super) fn instruction_defines(instruction: &crate::Instruction) -> Option<cr
 
 /// Enumerates every SSA operand read by an instruction.
 #[must_use]
-pub(crate) fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId> {
+pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId> {
     match instruction {
         crate::Instruction::Copy { source, .. }
         | crate::Instruction::Unary {
@@ -78,7 +78,10 @@ pub(crate) fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::V
             arguments,
             ..
         } => {
-            let mut used = vec![*callee, *queue, *task];
+            let mut used = Vec::new();
+            used.extend(*callee);
+            used.extend(*queue);
+            used.push(*task);
             used.extend(arguments.iter().copied());
             used
         }
@@ -87,7 +90,13 @@ pub(crate) fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::V
             ticket,
             timeout,
             ..
-        } => vec![*callee, *ticket, *timeout],
+        } => {
+            let mut used = Vec::new();
+            used.extend(*callee);
+            used.push(*ticket);
+            used.push(*timeout);
+            used
+        }
         crate::Instruction::Vector { values, .. } | crate::Instruction::Print { values, .. } => {
             values.clone()
         }

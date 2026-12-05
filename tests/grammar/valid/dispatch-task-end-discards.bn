@@ -3,12 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// The end of an ASYNC task is the end of its copy's program (0.6.md,
+// The end of an ASYNC task is the end of its copy's program (0.7.md,
 // "Isolation and conformance"): no DESTRUCTOR runs for what
 // its STATIC fields or a cycle still hold, and the copy is discarded, so the
-// next task on the same worker reuses the reclaimed storage (BN_ARC_TRACE
+// next task on a fresh worker core reuses the reclaimed storage (BN_ARC_TRACE
 // shows the same object ids for both tasks).
-IMPORT BNDispatch AS Dispatch
 
 CLASS Node
     PUBLIC label AS STRING = ""
@@ -39,24 +38,21 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 
-FUNCTION Run(queue AS Dispatch.Queue) AS VOID
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Work()
+FUNCTION Run() AS VOID
+    LET ticket AS Task OR Error = ASYNC Work()
     IF ticket IS Error THEN
         PRINT "ticket error"
         RETURN
     END IF
     LET result AS INTEGER OR Error = AWAIT ticket(5000)
+    RELEASE ticket
     IF result IS INTEGER THEN
         PRINT "task", result
     END IF
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET serial AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF serial IS Error THEN
-        RETURN
-    END IF
-    Run(serial)
-    Run(serial)
+    Run()
+    Run()
     PRINT "end"
 END FUNCTION

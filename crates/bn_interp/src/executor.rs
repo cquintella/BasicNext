@@ -1,21 +1,31 @@
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
 
-mod helpers;
-pub use self::helpers::integer_from_count as integer_from_count_pub;
-pub use self::helpers::numeric_overflow;
-use self::helpers::{integer_from_count, integer_from_u64, lifecycle_dispatch, require_console};
+mod library_handle;
+use self::host_calls::require_console;
+pub use self::overflow::integer_from_count as integer_from_count_pub;
+pub use self::overflow::{conversion_overflow, numeric_overflow};
+use self::overflow::{integer_from_count, integer_from_u64};
 
 mod arc_verifier;
+mod calls;
+mod class_initialization;
 mod debug_view;
+mod dispatch;
+mod fields;
+mod function_execution;
+mod functions;
+mod host_calls;
+mod host_services;
+mod indexing;
+mod instructions;
+mod library_calls;
+mod objects;
+mod observation;
+mod overflow;
 mod ownership;
-mod part1;
-mod part10;
-mod part11;
-mod part2;
-mod part3;
-mod part5;
-mod part7;
+mod values;
+pub(crate) use function_execution::FunctionExecution;
 
 fn unary(operator: &str, operand: &Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
     match (operator, operand) {
@@ -39,7 +49,7 @@ fn binary(
     right: &Value,
     ty: &Type,
     span: Span,
-    classes: &bn_types::class_model::ClassModel,
+    module: &bn_ir::Module,
     pointer_len: Option<u64>,
 ) -> Result<Value, Diagnostic> {
     if operator == "IS" {
@@ -50,7 +60,13 @@ fn binary(
                 span,
             ));
         };
-        return Ok(Value::Boolean(is_value(left, test, classes, pointer_len)));
+        return Ok(Value::Boolean(is_value_in_module(
+            left,
+            test,
+            &module.class_model,
+            &module.library_modules,
+            pointer_len,
+        )));
     }
     if matches!(operator, "Assign" | "NotEqual") {
         let equal = equals(left, right);
@@ -74,7 +90,7 @@ fn binary(
         };
     }
     if let (Value::String(left), Value::String(right)) = (left, right) {
-        // UTF-8 byte order is Unicode scalar order (0.6.md), so the bytes
+        // UTF-8 byte order is Unicode scalar order (0.7.md), so the bytes
         // compare without decoding; only an ordering operator asks for it.
         let order = || left.as_bytes().cmp(right.as_bytes());
         return match operator {
@@ -189,33 +205,8 @@ fn division_by_zero(operator: &str, span: Span) -> Diagnostic {
 
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)] // shared executor helpers follow this inline module.
-mod diagnostic_tests {
-    use super::{default_span, division_by_zero};
-
-    #[test]
-    fn division_by_zero_preserves_operator_fact() {
-        let diagnostic = division_by_zero("Percent", default_span());
-        let spec = diagnostic
-            .structured
-            .expect("division-by-zero must use the structured catalog");
-        assert_eq!(spec.id.code(), "DIVISION_BY_ZERO");
-        assert_eq!(spec.args[0].0, "operation");
-        // The source spelling, not the IR operator name.
-        assert_eq!(spec.args[0].1.to_string(), "%");
-    }
-
-    #[test]
-    fn index_error_preserves_bound_and_context_facts() {
-        let diagnostic = super::super::index_out_of_bounds(4, 3, "vector", default_span());
-        let spec = diagnostic
-            .structured
-            .expect("index error must use the structured catalog");
-        assert_eq!(spec.id.code(), "INDEX_OUT_OF_BOUNDS");
-        assert_eq!(spec.args[0].1.to_string(), "4");
-        assert_eq!(spec.args[1].1.to_string(), "3");
-        assert_eq!(spec.args[2].1.to_string(), "vector");
-    }
-}
+#[path = "executor_diagnostic_tests.rs"]
+mod diagnostic_tests;
 
 fn shift(value: i128, count: i128, ty: &Type, left: bool, span: Span) -> Result<Value, Diagnostic> {
     let width = integer_width(integer_kind(ty).unwrap_or(IntegerType::Int32));
@@ -300,9 +291,11 @@ fn cast(value: Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
             )),
         },
         Type::Named(_) | Type::ImportedNamed { .. } => match value {
-            Value::Object { .. } | Value::Record { .. } | Value::Handle { .. } | Value::Null => {
-                Ok(value)
-            }
+            Value::Object { .. }
+            | Value::LibraryHandle { .. }
+            | Value::Record { .. }
+            | Value::Handle { .. }
+            | Value::Null => Ok(value),
             _ => Err(super::type_mismatch(
                 "named value",
                 "incompatible value",
@@ -325,7 +318,7 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
         (Value::Integer(number, _), Type::Integer(_)) => checked_integer(Some(*number), ty, span),
         (Value::Float(number, _), Type::Float(_)) => finite_float(*number, float_kind(ty), span),
         // A number stored as `INT64 OR Error` becomes that alternative's
-        // width: `IS INT64` must hold (0.6.md, IS tests a declared
+        // width: `IS INT64` must hold (0.7.md, IS tests a declared
         // alternative), as it does in compiled code. Only a single numeric
         // alternative of the value's class is unambiguous; an exact width
         // match stays as it is.
@@ -358,45 +351,14 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
         | (
             Value::Record { .. }
             | Value::Object { .. }
+            | Value::LibraryHandle { .. }
             | Value::TcpStream(_)
             | Value::TcpListener(_)
             | Value::UdpSocket(_)
-            | Value::LogFields(_)
-            | Value::LogEntry(_)
-            | Value::LogLogger(_)
-            | Value::Json(_)
-            | Value::CryptoBytes(_)
-            | Value::CryptoKey(_)
-            | Value::CryptoSecret(_)
-            | Value::CryptoSecretKey(_)
-            | Value::CompressBytes(_)
-            | Value::CompressZip(_),
+            | Value::File(_),
             Type::Named(_)
             | Type::TypeName(_)
             | Type::ImportedNamed { .. }
-            | Type::ImportedTypeName { .. },
-        )
-        | (
-            Value::DispatchQueue(_)
-            | Value::DispatchTicket(_)
-            | Value::DispatchGroup(_)
-            | Value::DispatchBarrier(_)
-            | Value::DispatchSemaphore(_)
-            | Value::DispatchMutex(_),
-            Type::Named(_) | Type::ImportedNamed { .. },
-        )
-        | (
-            Value::File(_),
-            Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::TypeName(_)
-            | Type::ImportedTypeName { .. },
-        )
-        | (
-            Value::DataFrame(_),
-            Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::TypeName(_)
             | Type::ImportedTypeName { .. },
         )
         | (
@@ -406,7 +368,9 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
             | Type::HostFileSystem
             | Type::HostNet
             | Type::HostExec
-            | Type::HostEnv,
+            | Type::HostEnv
+            | Type::HostConfig
+            | Type::HostNativeHandle,
         ) => Ok(value),
         (Value::Date(_), Type::Named(name)) if name == "DATE" => Ok(value),
         (Value::Time(_), Type::Named(name)) if name == "TIME" => Ok(value),
@@ -456,17 +420,11 @@ fn checked_integer(value: Option<i128>, ty: &Type, span: Span) -> Result<Value, 
         value.ok_or_else(|| numeric_overflow(bn_diag::trap_texts::PERFORMING_INTEGER_OP, span))?;
     // Lowering folds every operation on integer constants that keeps a
     // literal type into one `Constant`, so an operation always has a sized
-    // type here (0.6.md, "Integer constants without a destination").
+    // type here (0.7.md, "Integer constants without a destination").
     let kind = integer_kind(ty).unwrap_or(IntegerType::Int32);
     let (minimum, maximum) = integer_range(kind);
     if !(minimum..=maximum).contains(&value) {
-        return Err(numeric_overflow(
-            format!(
-                "converting {value} to {}",
-                bn_types::integer_type_name(kind)
-            ),
-            span,
-        ));
+        return Err(conversion_overflow(value, kind, span));
     }
     Ok(Value::Integer(value, kind))
 }

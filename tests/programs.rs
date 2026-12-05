@@ -24,6 +24,17 @@ fn migrated_programs_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("programs");
 }
 
+#[test]
+fn use_version_directive_warns_alike() {
+    use_version::run_use_version_directive_warns_alike();
+}
+
+#[path = "programs/abi_c_library.rs"]
+mod abi_c_library;
+#[path = "programs/abi_version.rs"]
+mod abi_version;
+#[path = "programs/binding_carried.rs"]
+mod binding_carried;
 #[path = "programs/bnmath_angles.rs"]
 mod bnmath_angles;
 #[path = "programs/cli_snapshots.rs"]
@@ -32,36 +43,40 @@ mod cli_snapshots;
 mod compiler_parity;
 #[path = "programs/compound_assignment.rs"]
 mod compound_assignment;
-#[path = "programs/compress_module.rs"]
-mod compress_module;
-#[path = "programs/compress_policy.rs"]
-mod compress_policy;
 #[path = "programs/conformance.rs"]
 mod conformance;
-#[path = "programs/crypto_handle_release.rs"]
-mod crypto_handle_release;
-#[path = "programs/crypto_limits.rs"]
-mod crypto_limits;
-#[path = "programs/crypto_tour.rs"]
-mod crypto_tour;
 #[path = "programs/destructuring.rs"]
 mod destructuring;
+#[path = "programs/diagnostic_codes.rs"]
+mod diagnostic_codes;
+#[path = "programs/entry_point.rs"]
+mod entry_point;
 #[path = "programs/exec_signal_child.rs"]
 mod exec_signal_child;
+#[path = "programs/float32_literals.rs"]
+mod float32_literals;
 #[path = "programs/fs_directories_policy.rs"]
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
 mod host_handle_release;
-#[path = "programs/https_trust_roots.rs"]
-mod https_trust_roots;
-#[path = "programs/library_handle_release.rs"]
-mod library_handle_release;
+#[path = "programs/host_registry.rs"]
+mod host_registry;
+#[path = "programs/library_call_site.rs"]
+mod library_call_site;
+#[path = "programs/library_dispatch.rs"]
+mod library_dispatch;
+#[path = "programs/library_path.rs"]
+mod library_path;
 #[path = "programs/loop_scope.rs"]
 mod loop_scope;
 #[path = "programs/math_expressions.rs"]
 mod math_expressions;
 #[path = "programs/narrowing.rs"]
 mod narrowing;
+#[path = "programs/native_handle_interface.rs"]
+mod native_handle_interface;
+#[path = "programs/nesting_limits.rs"]
+mod nesting_limits;
 #[path = "programs/parity.rs"]
 mod parity;
 #[path = "programs/parity_regressions.rs"]
@@ -70,13 +85,11 @@ mod parity_regressions;
 mod runtime_locks;
 #[path = "programs/signed_zero.rs"]
 mod signed_zero;
+#[path = "programs/source_limits.rs"]
+mod source_limits;
 #[path = "programs/spec_0_6_5_s13.rs"]
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]
 mod struct_vector_literals;
-#[path = "programs/web_egress_policy_bounds.rs"]
-mod web_egress_policy_bounds;
-#[path = "programs/web_error_fields.rs"]
-mod web_error_fields;
-#[path = "programs/web_static_policy.rs"]
-mod web_static_policy;
+#[path = "programs/use_version.rs"]
+mod use_version;

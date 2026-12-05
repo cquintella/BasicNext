@@ -7,7 +7,7 @@
 //! matrix, one program stores
 //! a value of each member through every flow (linear, parameter, return,
 //! field, widening, literal; a vector element cannot be an alternative,
-//! `vector-element-type` in 0.6.ebnf) and prints `IS` for every
+//! `vector-element-type` in 0.7.ebnf) and prints `IS` for every
 //! member. The expected text comes from the language rule (`IS` holds only
 //! for the member stored), not from either backend. Known failures are a
 //! ratchet: a listed alternative must still fail, an unlisted one must pass.
@@ -222,7 +222,7 @@ enum Flow {
     Field,
     /// Stored as `T`, then passed to a parameter of a wider alternative.
     Widen,
-    /// A numeric literal stored as `T` (0.6.md, "Numeric literals in
+    /// A numeric literal stored as `T` (0.7.md, "Numeric literals in
     /// alternative types").
     Literal,
     /// Stored as `T`, then used as the member inside `IF x IS M THEN`.

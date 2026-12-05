@@ -190,8 +190,7 @@ if (-not $repoRoot) {
     foreach ($AssetName in @(
             'bni-windows-x86_64.exe',
             'bnc-windows-x86_64.exe',
-            'bn_rt-windows-x86_64.lib',
-            'bn_stdlib-windows-x86_64.lib'
+            'bn_rt-windows-x86_64.lib'
         )) {
         $AssetPath = Join-Path $BootstrapDir $AssetName
         Receive-ReleaseAsset $Base $AssetName $AssetPath
@@ -211,7 +210,6 @@ if (-not $repoRoot) {
     Copy-Item (Join-Path $BootstrapDir 'bni-windows-x86_64.exe') (Join-Path $TargetRelease 'bni.exe')
     Copy-Item (Join-Path $BootstrapDir 'bnc-windows-x86_64.exe') (Join-Path $TargetRelease 'bnc.exe')
     Copy-Item (Join-Path $BootstrapDir 'bn_rt-windows-x86_64.lib') (Join-Path $TargetRelease 'bn_rt.lib')
-    Copy-Item (Join-Path $BootstrapDir 'bn_stdlib-windows-x86_64.lib') (Join-Path $TargetRelease 'bn_stdlib.lib')
     # The REPL ships as an asset from 0.6.10; an older tag that has the bnr
     # crate (0.6.9) builds it from the tag's source when cargo exists.
     $BnrAsset = 'bnr-windows-x86_64.exe'
@@ -252,7 +250,6 @@ $bniBin = Join-Path $repoRoot 'target\release\bni.exe'
 $bncBin = Join-Path $repoRoot 'target\release\bnc.exe'
 $bnrBin = Join-Path $repoRoot 'target\release\bnr.exe'
 $bnRtLib = Join-Path $repoRoot 'target\release\bn_rt.lib'
-$bnStdlibLib = Join-Path $repoRoot 'target\release\bn_stdlib.lib'
 foreach ($bin in @($bniBin, $bncBin)) {
     if (-not (Test-Path $bin)) { throw "missing binary '$bin' (build first, or drop -NoBuild)" }
 }
@@ -261,13 +258,6 @@ if (-not (Test-Path $bnRtLib)) {
         Write-Log "==> bn_rt.lib missing; building cargo -p bn_rt --release"
         cargo build -p bn_rt --release
         if ($LASTEXITCODE -ne 0) { throw "cargo build -p bn_rt failed" }
-    }
-}
-if ((-not (Test-Path $bnStdlibLib)) -and (Test-Path (Join-Path $repoRoot 'libraries\bn_stdlib'))) {
-    if (Get-Command cargo -ErrorAction SilentlyContinue) {
-        Write-Log "==> bn_stdlib.lib missing; building cargo -p bn_stdlib --release"
-        cargo build -p bn_stdlib --release
-        if ($LASTEXITCODE -ne 0) { throw "cargo build -p bn_stdlib failed" }
     }
 }
 if (-not (Test-Path $bnRtLib)) {
@@ -295,15 +285,14 @@ if (Test-Path $bnrBin) {
     Copy-Item $bnrBin $bnrDest -Force; Record-Installed $bnrDest
 }
 Copy-Item $bnRtLib $rtDest -Force; Record-Installed $rtDest
-$stdlibDest = Join-Path $libDir 'bn_stdlib.lib'
-if (Test-Path $bnStdlibLib) {
-    Copy-Item $bnStdlibLib $stdlibDest -Force; Record-Installed $stdlibDest
-}
 
-Get-ChildItem (Join-Path $repoRoot 'modules\bn\*.bn') | ForEach-Object {
-    $dest = Join-Path $modDir $_.Name
-    Copy-Item $_.FullName $dest -Force
-    Record-Installed $dest
+$moduleSource = Join-Path $repoRoot 'modules\bn'
+if (Test-Path -LiteralPath $moduleSource -PathType Container) {
+    Get-ChildItem -LiteralPath $moduleSource -Filter '*.bn' -File | ForEach-Object {
+        $dest = Join-Path $modDir $_.Name
+        Copy-Item $_.FullName $dest -Force
+        Record-Installed $dest
+    }
 }
 
 $diagSrc = Join-Path $repoRoot 'share\bn\diagnostics'
@@ -339,15 +328,15 @@ if (Test-Path $bnrDest) { & $bnrDest --version }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("bn-check-" + [System.Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $check = Join-Path $tmp 'check.bn'
-"IMPORT BNMath AS M`nFUNCTION Start() AS VOID`nPRINT M.ABS(-7.0)`nEND FUNCTION" | Set-Content -NoNewline -Path $check
+"FUNCTION Start() AS VOID`nPRINT 3 + 4`nEND FUNCTION" | Set-Content -NoNewline -Path $check
 Push-Location $tmp
 try {
     $out = (& (Join-Path $binDir 'bni.exe') run check.bn) 2>&1
-    if ("$out".Trim() -eq '7.0') {
-        Write-Log "    stdlib module resolution OK (BNMath.ABS(-7.0) = 7.0)"
+    if ("$out".Trim() -eq '7') {
+        Write-Log "    core execution OK (3 + 4 = 7)"
     } else {
-        Write-Warning "stdlib check did not return the expected value; output was: $out"
-        Add-Content -Path $InstallLog -Value "    warning: stdlib check output: $out"
+        Write-Warning "core execution check did not return the expected value; output was: $out"
+        Add-Content -Path $InstallLog -Value "    warning: core execution check output: $out"
     }
 } finally {
     Pop-Location

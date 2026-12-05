@@ -17,8 +17,14 @@
 pub mod artifact;
 pub mod build;
 pub mod cli;
+pub(crate) mod link_owner;
 pub mod options;
 pub(crate) mod toolchain;
 
 #[cfg(test)]
+#[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "build_tests.rs"]
+mod build_tests;

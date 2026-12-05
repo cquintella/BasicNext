@@ -35,7 +35,7 @@ while IFS= read -r file; do
   file=${file//\\/\/}
   [[ $file =~ $allowed_spawn ]] || fail "process spawn outside the shared cores: $file"
 done < <(rg -l 'process::Command|Command::new\(' "${scan_dirs[@]}" --type rust -g '!crates/*/tests/**' -g '!libraries/*/tests/**' \
-  | while IFS= read -r f; do f_norm=${f//\\/\/}; rg -q 'current_exe\(\)' "$f" && [[ $f_norm =~ ^(crates/bn_rt|libraries/bn_stdlib)/src/.*_abi\.rs$ ]] || echo "$f_norm"; done)
+  | while IFS= read -r f; do f_norm=${f//\\/\/}; rg -q 'current_exe\(\)' "$f" && [[ $f_norm =~ ^crates/bn_rt/src/.*_abi\.rs$ ]] || echo "$f_norm"; done)
 
 # (b) The Net core is not duplicated in the interpreter provider crate.
 for name in icmp reverse neighbor; do
@@ -59,7 +59,7 @@ done < <(rg -l '^\s*[^/]*"BN_(FS_POLICY|EXEC_POLICY|EXEC_CAPTURE_LIMIT|EXEC_TIME
 # (e) The filesystem decision has one implementation: no OpenOptions in the
 # interpreter core or its providers.
 fs_check_dirs=()
-for d in crates/bn_interp/src crates/bn_host_fs/src crates/bn_lib_log/src libraries/bn_lib_log/src; do
+for d in crates/bn_interp/src crates/bn_host_fs/src; do
   [[ -d $d ]] && fs_check_dirs+=("$d")
 done
 if ((${#fs_check_dirs[@]} > 0)); then

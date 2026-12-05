@@ -42,6 +42,8 @@ pub enum ExecutionOutcome {
         result_value: Option<String>,
         result_type: Option<String>,
         structured_preview: Option<String>,
+        /// One line per carried variable the turn released.
+        notices: Vec<String>,
     },
     Failure {
         stdout: String,
@@ -61,6 +63,8 @@ pub struct ReplSession {
     accumulator: SessionAccumulator,
     session: InteractiveSession,
     cancel_token: Arc<AtomicBool>,
+    /// Turns read INPUT from the terminal and write their output as it comes.
+    live: bool,
 }
 
 impl ReplSession {
@@ -79,7 +83,21 @@ impl ReplSession {
             accumulator,
             session,
             cancel_token,
+            live: false,
         })
+    }
+
+    /// Connects turns to the terminal: INPUT reads standard input and the
+    /// program's output is written to standard output as it is produced,
+    /// so the caller must not print a turn's `stdout` again.
+    pub const fn set_live(&mut self, live: bool) {
+        self.live = live;
+    }
+
+    /// Whether turns are connected to the terminal (see [`Self::set_live`]).
+    #[must_use]
+    pub const fn is_live(&self) -> bool {
+        self.live
     }
 
     #[must_use]
@@ -103,8 +121,20 @@ impl ReplSession {
     }
 
     pub fn execute(&mut self, source: &str, options: &Options) -> ExecutionOutcome {
-        let outcome =
-            InteractiveCoordinator::execute_turn(&mut self.accumulator, &mut self.session, source);
+        // An interrupt that came while no turn ran does not cancel this one.
+        self.cancel_token
+            .store(false, std::sync::atomic::Ordering::Release);
+        let outcome = if self.live {
+            InteractiveCoordinator::execute_turn_with_io(
+                &mut self.accumulator,
+                &mut self.session,
+                source,
+                io::stdin().lock(),
+                io::stdout(),
+            )
+        } else {
+            InteractiveCoordinator::execute_turn(&mut self.accumulator, &mut self.session, source)
+        };
 
         match outcome {
             TurnOutcome::CompilationFailure(diag) => {
@@ -131,10 +161,12 @@ impl ReplSession {
                     if let Some(val) = res.updated_variables.get("_") {
                         structured_preview = crate::format::format_structured_value(val, ty);
                     }
-                    if structured_preview.is_none() && ty.contains("Json") {
+                    // The type's own name (its last segment), not a substring of it.
+                    let type_name = ty.rsplit('.').next().unwrap_or(ty);
+                    if structured_preview.is_none() && type_name == "Json" {
                         structured_preview = self.preview_json();
                     }
-                    if structured_preview.is_none() && ty.contains("DataFrame") {
+                    if structured_preview.is_none() && type_name == "DataFrame" {
                         structured_preview = self.preview_dataframe();
                     }
                 }
@@ -144,13 +176,21 @@ impl ReplSession {
                     result_value: res.result_value,
                     result_type: res.result_type,
                     structured_preview,
+                    notices: res
+                        .released
+                        .iter()
+                        .map(|name| bn_catalog::fill("cli", "session.released", &[("name", name)]))
+                        .collect(),
                 }
             }
         }
     }
 
-    fn preview_json(&mut self) -> Option<String> {
-        let query_src = bn_catalog::text("cli", "bnr.query.json_stringify");
+    /// Runs a catalog preview query as a block of the session (it reads `_`)
+    /// and returns what it printed. Its own bindings are block locals: they
+    /// are forgotten, never carried.
+    fn run_preview(&mut self, key: &str) -> Option<String> {
+        let query_src = bn_catalog::text("cli", key);
         let sub = self.accumulator.compile_submission(query_src).ok()?;
         let mut var_symbol_map = HashMap::new();
         if let Some(model) = sub.prepared.root_model() {
@@ -158,36 +198,32 @@ impl ReplSession {
                 var_symbol_map.insert(sym.name.clone(), SymbolId::from_raw(sym.id.value()));
             }
         }
-        let input = io::empty();
         let mut stdout_buf = Vec::new();
         let _ = self.session.execute_submission(
             &sub.prepared.validated,
             &var_symbol_map,
-            &mut io::BufReader::new(input),
+            &mut io::BufReader::new(io::empty()),
             &mut stdout_buf,
         );
-        let raw = String::from_utf8_lossy(&stdout_buf).to_string();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each name is forgotten on its own: the order changes nothing"
+        )]
+        for name in var_symbol_map.keys() {
+            if !self.accumulator.variables().contains_key(name) {
+                self.session.forget_variable(name);
+            }
+        }
+        Some(String::from_utf8_lossy(&stdout_buf).into_owned())
+    }
+
+    fn preview_json(&mut self) -> Option<String> {
+        let raw = self.run_preview("bnr.query.json_stringify")?;
         crate::format::format_pretty_json(raw.trim())
     }
 
     fn preview_dataframe(&mut self) -> Option<String> {
-        let query_src = bn_catalog::text("cli", "bnr.query.dataframe_preview");
-        let sub = self.accumulator.compile_submission(query_src).ok()?;
-        let mut var_symbol_map = HashMap::new();
-        if let Some(model) = sub.prepared.root_model() {
-            for sym in &model.symbols {
-                var_symbol_map.insert(sym.name.clone(), SymbolId::from_raw(sym.id.value()));
-            }
-        }
-        let input = io::empty();
-        let mut stdout_buf = Vec::new();
-        let _ = self.session.execute_submission(
-            &sub.prepared.validated,
-            &var_symbol_map,
-            &mut io::BufReader::new(input),
-            &mut stdout_buf,
-        );
-        let output = String::from_utf8_lossy(&stdout_buf);
+        let output = self.run_preview("bnr.query.dataframe_preview")?;
         let mut lines = output.lines();
         let row_count: usize = lines.next()?.parse().ok()?;
         let col_count: usize = lines.next()?.parse().ok()?;
@@ -240,7 +276,8 @@ impl ReplSession {
     /// Returns list of active variables and their types.
     #[must_use]
     pub fn bindings(&self) -> Vec<BindingInfo> {
-        let _inspection = self.session.arc_inspection();
+        // The session drops a binding when its value is released (redefined,
+        // RELEASEd, or its type replaced), so every binding it lists is alive.
         self.accumulator
             .variables()
             .iter()
@@ -403,21 +440,23 @@ impl ReplSession {
     /// Queries member documentation for a symbol or module.
     #[must_use]
     pub fn doc_symbol(&self, symbol: &str, options: &Options) -> Vec<String> {
-        let mapped = if symbol.ends_with(".Fs") {
-            symbol.replace(".Fs", ".FileSystem")
-        } else if symbol == "Fs" {
-            symbol.replace("Fs", "FileSystem")
-        } else {
-            symbol.to_string()
-        };
-
-        let mut methods = bn_frontend::host_member_names(&mapped);
+        let mut methods = bn_frontend::host_member_names(symbol);
         if methods.is_empty() {
             let module_filename = format!("{symbol}.bn");
-            for root in &options.module_paths {
+            // The roots an IMPORT in this session resolves against, BN_HOME and
+            // the --module-path roots included.
+            let entry = std::env::current_dir()
+                .unwrap_or_default()
+                .join(&module_filename);
+            let roots = bn_frontend::module_graph::import_roots(
+                &entry,
+                bn_frontend::module_graph::configured_bn_home(),
+                &options.module_paths,
+            );
+            for root in &roots {
                 let path = root.path.join(&module_filename);
                 if path.is_file() {
-                    if let Ok(content) = std::fs::read_to_string(&path) {
+                    if let Ok(Some(content)) = bn_frontend::module_graph::read_source_text(&path) {
                         for line in content.lines() {
                             let trimmed = line.trim();
                             if trimmed.starts_with("EXPORT ") || trimmed.starts_with("PUBLIC ") {

@@ -14,11 +14,9 @@
 
 #![expect(clippy::panic, clippy::string_slice, reason = "DEC-55 tier 3")]
 
-mod entry_format;
-
 use std::fmt::Display;
 
-pub use entry_format::{const_name, escape};
+pub use bn_catalog_build::{const_name, escape};
 
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
@@ -31,7 +29,7 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// embedded file, so this only fails on text that did not come from it.
 #[must_use]
 pub fn parse(contents: &str) -> Vec<(&str, String)> {
-    entry_format::parse(contents).unwrap_or_else(|error| panic!("{error}"))
+    bn_catalog_build::parse(contents).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// The text of `key` in `domain`.
@@ -88,46 +86,5 @@ pub fn format(template: &str, values: &[(&str, &dyn Display)]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn fill_replaces_named_values_and_keeps_unknown_braces() {
-        assert_eq!(
-            super::format("x {name} y {other} {name}", &[("name", &7)]),
-            "x 7 y {other} 7"
-        );
-        let value = 7;
-        let filled = super::fill("net", "cidr.host_bits", &[("name", &value)]);
-        assert_eq!(filled, super::text("net", "cidr.host_bits"));
-        assert_eq!(
-            super::net::CIDR_HOST_BITS,
-            super::text("net", "cidr.host_bits")
-        );
-    }
-
-    #[test]
-    fn the_entry_table_is_sorted_and_unique() {
-        assert!(
-            super::ENTRIES
-                .windows(2)
-                .all(|pair| (pair[0].0, pair[0].1) < (pair[1].0, pair[1].1))
-        );
-    }
-
-    #[test]
-    fn every_catalog_file_is_embedded() {
-        let directory = concat!(env!("CARGO_MANIFEST_DIR"), "/../../share/bn/catalog");
-        let mut on_disk: Vec<String> = std::fs::read_dir(directory)
-            .expect("catalog directory")
-            .map(|entry| entry.expect("entry").path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
-            .filter_map(|path| {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_owned)
-            })
-            .collect();
-        on_disk.sort();
-        let embedded: Vec<&str> = super::FILES.iter().map(|(domain, _)| *domain).collect();
-        assert_eq!(embedded, on_disk);
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

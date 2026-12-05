@@ -13,20 +13,18 @@ use std::{
     fmt::Write as _,
     fs,
     io::{BufRead, BufReader, Write},
-    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Receiver},
-    },
+    sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
+mod common;
+use common::TestDirectory;
+
 const MESSAGE_TIMEOUT: Duration = Duration::from_secs(5);
-static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
 struct LspClient {
     child: Child,
@@ -237,14 +235,6 @@ fn file_uri(path: &std::path::Path) -> String {
     uri
 }
 
-/// The name contains a space so the server must decode `%20` to find imports.
-fn test_directory() -> PathBuf {
-    let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("basic next lsp-{}-{id}", std::process::id()));
-    fs::create_dir(&path).expect("create LSP test directory");
-    path
-}
-
 #[test]
 fn advertised_requests_and_full_sync_change() {
     let mut client = LspClient::spawn();
@@ -253,7 +243,8 @@ fn advertised_requests_and_full_sync_change() {
 
     // An unsaved buffer in a real directory, as an editor names it (a
     // drive-less `file:///tmp/…` is not a Windows editor URI).
-    let uri = &file_uri(&test_directory().join("basic-next-lsp.bn"));
+    let directory = TestDirectory::new("basic next lsp");
+    let uri = &file_uri(&directory.join("basic-next-lsp.bn"));
     let text = "FUNCTION Start() AS VOID\n    PRINT \"ok\"\nEND FUNCTION\n";
     client.send(&json!({
         "jsonrpc": "2.0",
@@ -318,7 +309,7 @@ fn advertised_requests_and_full_sync_change() {
 
 #[test]
 fn unsaved_import_change_republishes_dependent_diagnostics() {
-    let root = test_directory();
+    let root = TestDirectory::new("basic next lsp");
     let main_path = root.join("main.bn");
     let module_path = root.join("Module.bn");
     let main_uri = file_uri(&main_path);
@@ -350,14 +341,13 @@ fn unsaved_import_change_republishes_dependent_diagnostics() {
     assert_eq!(first["code"], "TYPE_MISMATCH");
     assert_eq!(first["range"]["start"]["line"], 1);
     client.shutdown(2);
-    fs::remove_dir_all(root).expect("remove LSP test directory");
 }
 
 /// An import that is not open in the editor is read from disk, so the server
 /// must decode the entry URI (`%20`, and `/C:` on Windows) into a real path.
 #[test]
 fn closed_import_resolves_from_disk_under_an_encoded_path() {
-    let root = test_directory();
+    let root = TestDirectory::new("basic next lsp");
     let main_path = root.join("main.bn");
     let main_uri = file_uri(&main_path);
     assert!(main_uri.contains("%20"), "{main_uri}");
@@ -379,5 +369,50 @@ fn closed_import_resolves_from_disk_under_an_encoded_path() {
     let published = client.receive_diagnostics(&main_uri, None);
     assert_eq!(published["params"]["diagnostics"], json!([]), "{published}");
     client.shutdown(2);
-    fs::remove_dir_all(root).expect("remove LSP test directory");
+}
+
+/// Hostile buffers are diagnostics, never the end of the server: an
+/// incomplete buffer answers `documentSymbol` with no symbols, and 20 000
+/// nested parentheses publish `NESTING_TOO_DEEP`; the server still answers.
+#[test]
+fn hostile_buffers_keep_the_server_up() {
+    let mut client = LspClient::spawn();
+    initialize(&mut client, 1);
+    let directory = TestDirectory::new("basic next lsp");
+    let uri = &file_uri(&directory.join("typing.bn"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "languageId": "basicnext", "version": 1, "text": "FUNCTION Start("}}
+    }));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    assert_eq!(client.receive_id(2)["result"], json!([]));
+
+    let deep = format!(
+        "FUNCTION Start() AS INTEGER\n    PRINT {}1{}\n    RETURN 0\nEND FUNCTION\n",
+        "(".repeat(20_000),
+        ")".repeat(20_000)
+    );
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/didChange",
+        "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": deep}]
+        }
+    }));
+    client.receive_diagnostics(uri, Some("NESTING_TOO_DEEP"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "textDocument/documentSymbol",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    assert!(client.receive_id(3)["result"].is_array());
+    client.shutdown(4);
 }

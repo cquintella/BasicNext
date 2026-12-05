@@ -6,7 +6,7 @@
 //! Bounds checks of BN indices under `bnc`. An index of any integer type is
 //! checked whole against the length before the `i32` the element address
 //! takes is used, so a wide index never wraps onto another element
-//! (0.6.md: an index outside `0 .. LEN - 1` is `INDEX_OUT_OF_BOUNDS`).
+//! (0.7.md: an index outside `0 .. LEN - 1` is `INDEX_OUT_OF_BOUNDS`).
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::ir::{

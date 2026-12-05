@@ -84,7 +84,7 @@ fn increment_statement_desugars_to_compound_assignment() {
     else {
         panic!("expected Start");
     };
-    // `t++` is `t += 1`, which is `t = t + 1` (0.6.md, "Compound
+    // `t++` is `t += 1`, which is `t = t + 1` (0.7.md, "Compound
     // assignment"): the statement keeps the compound operator, and its value
     // is the binary whose left operand reads the target.
     let shapes: Vec<IncrementShape<'_>> = statements
@@ -131,7 +131,7 @@ fn increment_expressions_parse_prefix_and_postfix_before_binary_operators() {
         operator,
         left,
         right,
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected `(++a) * (b--)`");
     };
@@ -169,7 +169,7 @@ fn power_is_right_associative() {
     let expression = parse_expression(&tokens).expect("parse expression");
     let ExpressionKind::Binary {
         operator, right, ..
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected binary expression");
     };
@@ -189,7 +189,7 @@ fn binary_ast_preserves_the_exact_operator() {
         operator,
         left,
         right,
-    } = expression.kind
+    } = &expression.kind
     else {
         panic!("expected inequality expression");
     };

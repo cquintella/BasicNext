@@ -49,8 +49,8 @@ import-declaration   = [ "EXPORT" ] "IMPORT" import-path "AS" identifier NEWLINE
                           HOST capability) under its alias; see 0.6.md "Modules". *)
 import-path          = host-import-path | module-import-path ;
 host-import-path     = "HOST" "." importable-host-capability-name { "." identifier } ;
-importable-host-capability-name = "Clock" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "Random" ;
-host-capability-name = "Args" | "Clock" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "NumProcs" | "Random" ;
+importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "Random" ;
+host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Net" | "NumProcs" | "Random" ;
 module-import-path   = identifier { "." identifier } ;
                        (* 0.5.2 (I1): with two or more segments the last segment
                           names an EXPORT of the preceding module when one exists;
@@ -243,11 +243,12 @@ primary              = literal | identifier | "SELF" | "SUPER" | input-expressio
                        | sizeof-expression | host-capability-expression | new-expression
                        | vector-literal | async-submit-expression | await-expression
                        | "(" expression ")" ;
-(* ASYNC keyword form: ASYNC queue Function(args…).
-   Queue operand + named function; arity/types must match parameters (KISS).
+(* ASYNC keyword form: ASYNC [ queue ] Function(args…).
+   Queue-less form submits to the core's bounded task pool and yields
+   Task OR Error; with a Dispatch.Queue operand, yields Dispatch.Ticket OR Error.
    Method form (ordinary call): queue.Async(Function, arg1, …) — see 0.6.md.
-   AWAIT ticket(timeoutMs); typed T OR Error when ticket from FUNCTION AS T OR Error. *)
-async-submit-expression = "ASYNC" expression identifier "(" [ expression-list ] ")" ;
+   AWAIT handle(timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
+async-submit-expression = "ASYNC" [ expression ] identifier "(" [ expression-list ] ")" ;
 await-expression        = "AWAIT" expression "(" expression ")" ;
 host-capability-expression = "HOST" "." host-capability-name ;
 input-expression     = "INPUT" "(" ")" ;

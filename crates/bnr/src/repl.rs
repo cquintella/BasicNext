@@ -166,7 +166,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                         print!("{stdout}");
                     }
                     if let Some(diag) = diagnostic {
-                        eprint!("{diag}");
+                        eprintln!("{diag}");
                     }
                     return tool_error();
                 }
@@ -181,6 +181,9 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     if !io::stdin().is_terminal() {
         return run_non_interactive(&mut session, options);
     }
+    session.set_live(true);
+    // Ctrl-C while a turn runs cancels that turn; the session goes on.
+    bn_os_process::cancel_on_interrupt(session.cancel_token());
 
     let target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
     println!(
@@ -288,7 +291,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                         let source_file = SourceFile::new("<session-classify>", &buffer);
                         let formatted =
                             present_diagnostic(&diagnostic, &source_file, None, options);
-                        eprint!("{formatted}");
+                        eprintln!("{formatted}");
                         rl.history_mut().record_failure(buffer.trim_end());
                         buffer.clear();
                     }
@@ -300,7 +303,11 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                 result_value,
                                 result_type,
                                 structured_preview,
+                                notices,
                             } => {
+                                for notice in &notices {
+                                    eprintln!("{notice}");
+                                }
                                 let _ = rl.add_history_entry(&submission);
                                 update_context(&repl_context, &session);
                                 if let Some(preview) = structured_preview {
@@ -310,7 +317,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                         println!("{preview}");
                                     }
                                 } else {
-                                    if !stdout.is_empty() {
+                                    if !stdout.is_empty() && !session.is_live() {
                                         print!("{stdout}");
                                     }
                                     if let (Some(val), Some(ty)) = (result_value, result_type) {
@@ -320,11 +327,11 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                             }
                             ExecutionOutcome::Failure { stdout, diagnostic } => {
                                 rl.history_mut().record_failure(&submission);
-                                if !stdout.is_empty() {
+                                if !stdout.is_empty() && !session.is_live() {
                                     print!("{stdout}");
                                 }
                                 if let Some(diag) = diagnostic {
-                                    eprint!("{diag}");
+                                    eprintln!("{diag}");
                                 }
                             }
                         }
@@ -353,6 +360,48 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     }
 
     ExitCode::SUCCESS
+}
+
+/// Prints what a piped turn printed, its preview or its diagnostic; `true`
+/// when the turn failed.
+fn report_piped_turn(outcome: ExecutionOutcome) -> bool {
+    match outcome {
+        ExecutionOutcome::Success {
+            stdout,
+            result_value,
+            result_type,
+            structured_preview,
+            notices,
+        } => {
+            for notice in &notices {
+                eprintln!("{notice}");
+            }
+            if let Some(preview) = structured_preview {
+                if let Some(ty) = result_type {
+                    println!("{preview} : {ty}");
+                } else {
+                    println!("{preview}");
+                }
+            } else {
+                if !stdout.is_empty() {
+                    print!("{stdout}");
+                }
+                if let (Some(val), Some(ty)) = (result_value, result_type) {
+                    println!("{val} : {ty}");
+                }
+            }
+            false
+        }
+        ExecutionOutcome::Failure { stdout, diagnostic } => {
+            if !stdout.is_empty() {
+                print!("{stdout}");
+            }
+            if let Some(diag) = diagnostic {
+                eprintln!("{diag}");
+            }
+            true
+        }
+    }
 }
 
 fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode {
@@ -384,49 +433,25 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
             SubmissionCompleteness::Invalid { diagnostic, .. } => {
                 let source_file = SourceFile::new("<session-classify>", &buffer);
                 let formatted = present_diagnostic(&diagnostic, &source_file, None, options);
-                eprint!("{formatted}");
+                eprintln!("{formatted}");
                 buffer.clear();
                 had_error = true;
             }
             SubmissionCompleteness::Complete { .. } => {
-                match session.execute(&buffer, options) {
-                    ExecutionOutcome::Success {
-                        stdout,
-                        result_value,
-                        result_type,
-                        structured_preview,
-                    } => {
-                        if let Some(preview) = structured_preview {
-                            if let Some(ty) = result_type {
-                                println!("{preview} : {ty}");
-                            } else {
-                                println!("{preview}");
-                            }
-                        } else {
-                            if !stdout.is_empty() {
-                                print!("{stdout}");
-                            }
-                            if let (Some(val), Some(ty)) = (result_value, result_type) {
-                                println!("{val} : {ty}");
-                            }
-                        }
-                    }
-                    ExecutionOutcome::Failure { stdout, diagnostic } => {
-                        if !stdout.is_empty() {
-                            print!("{stdout}");
-                        }
-                        if let Some(diag) = diagnostic {
-                            eprint!("{diag}");
-                        }
-                        had_error = true;
-                    }
-                }
+                had_error |= report_piped_turn(session.execute(&buffer, options));
                 buffer.clear();
             }
         }
     }
 
-    if had_error || !buffer.trim().is_empty() {
+    // A turn still incomplete at the end of the input is checked as it
+    // stands, so its syntax error is reported instead of dropped.
+    if !buffer.trim().is_empty() {
+        report_piped_turn(session.execute(&buffer, options));
+        had_error = true;
+    }
+
+    if had_error {
         tool_error()
     } else {
         ExitCode::SUCCESS
@@ -434,37 +459,5 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_repl_helper_completion() {
-        let context = Arc::new(Mutex::new(
-            "CLASS Person\n    PUBLIC name AS STRING\n    PUBLIC FUNCTION Greet() AS VOID\n    END FUNCTION\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\nFUNCTION Start() AS VOID\n    LET p AS Person = NEW Person()\nEND FUNCTION\n".to_string(),
-        ));
-        let helper = ReplHelper {
-            commands: vec![":quit".to_string(), ":reset".to_string()],
-            keywords: vec!["PRINT".to_string()],
-            context,
-            workspace_root: None,
-        };
-        let history = rustyline::history::DefaultHistory::new();
-        let rl_ctx = rustyline::Context::new(&history);
-
-        let (pos, candidates) = helper.complete(":q", 2, &rl_ctx).expect("completion");
-        assert_eq!(pos, 0);
-        assert_eq!(candidates.len(), 1);
-        assert_eq!(candidates[0].display, ":quit");
-
-        let (pos, candidates) = helper.complete("p.", 2, &rl_ctx).expect("completion");
-        assert_eq!(pos, 2);
-        let displays: Vec<_> = candidates.iter().map(|c| c.display.as_str()).collect();
-        assert!(displays.contains(&"Greet"), "{displays:?}");
-        assert!(displays.contains(&"name"), "{displays:?}");
-
-        let (pos, candidates) = helper.complete("PRI", 3, &rl_ctx).expect("completion");
-        assert_eq!(pos, 0);
-        let displays: Vec<_> = candidates.iter().map(|c| c.display.as_str()).collect();
-        assert!(displays.contains(&"PRINT"), "{displays:?}");
-    }
-}
+#[path = "repl_tests.rs"]
+mod tests;

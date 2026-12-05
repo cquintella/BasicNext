@@ -1,6 +1,6 @@
 // A vector literal with a declared destination: an element not assignable to
 // the declared element type is a TYPE_MISMATCH naming that element, even when
-// the other elements are assignable (0.6.md, "Vector literals take a declared
+// the other elements are assignable (0.7.md, "Vector literals take a declared
 // destination").
 INTERFACE Listener
     FUNCTION Notify(event AS STRING) AS VOID

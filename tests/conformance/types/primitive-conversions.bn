@@ -14,7 +14,7 @@
 //   - FLOAT to an integer truncates toward zero;
 //   - a number is TRUE as BOOLEAN when it is not zero; a STRING when it is
 //     not empty; NULL, NA and EOF are FALSE;
-//   - AS STRING is the text PRINT writes (0.6.md C3): floats as the shortest
+//   - AS STRING is the text PRINT writes (0.7.md C3): floats as the shortest
 //     decimal that reads back as the same value of their own type, always
 //     with a decimal point.
 // Spec silent (examples/conversions.bn is the reference; a normative gap):
@@ -98,7 +98,7 @@ FUNCTION Literals() AS VOID
     LET stamp AS TIMESTAMP = 1700000000
     PRINT "aliases", integer, float, stamp
     // Floating-point literals; an integer literal initializing a FLOAT
-    // binding denotes its float value (0.6.md C2).
+    // binding denotes its float value (0.7.md C2).
     LET single AS FLOAT32 = 1.5
     LET single_negative AS FLOAT32 = -0.25
     LET single_from_integer AS FLOAT32 = 16777216

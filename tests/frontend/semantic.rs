@@ -912,40 +912,7 @@ fn filesystem_open_rejects_invalid_file_mode() {
     assert_eq!(diagnostic.code, "INVALID_FILE_MODE");
 }
 
-#[test]
-fn bnsqlite_import_without_bndata_is_rejected_with_e0450() {
-    let source = SourceFile::new(
-        "sqlite_missing_bndata.bn",
-        "IMPORT BNSqlite AS Sqlite\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-    );
-    let tokens = lex(&source).expect("lex source");
-    let program = parse(&tokens).expect("parse source");
-    let diagnostic = analyze(&program).expect_err("BNSqlite without BNData must fail");
-    assert_eq!(diagnostic.code, "E0450");
-}
-
-#[test]
-fn bnsqlite_companion_fixtures_validate_semantic_rules() {
-    let missing_graph = load(Path::new(
-        "tests/modules/bnsqlite-missing-companion/main.bn",
-    ))
-    .expect("load missing companion");
-    let err = analyze_modules(&missing_graph).expect_err("must fail E0450");
-    assert_eq!(err.diagnostic.code, "E0450");
-
-    let ok_graph =
-        load(Path::new("tests/modules/bnsqlite-companion/main.bn")).expect("load valid companion");
-    let analysis = analyze_modules_with_warnings(&ok_graph).expect("valid companion");
-    assert!(
-        !analysis
-            .warnings
-            .iter()
-            .any(|w| w.diagnostic.code == "UNUSED_IMPORT" && w.diagnostic.message.contains("Data")),
-        "BNData required by BNSqlite must not be reported as UNUSED_IMPORT"
-    );
-}
-
-/// Swift's ARC model (0.6.md, "Memory model (ARC)", "`RELEASE`"): a
+/// Swift's ARC model (0.7.md, "Memory model (ARC)", "`RELEASE`"): a
 /// parameter is constant, and `RELEASE` takes a local binding or a parameter,
 /// never a field or a `STATIC`. Each fixture fails for that reason.
 #[test]
@@ -1010,7 +977,7 @@ fn host_env_with_import_is_accepted() {
 #[test]
 fn vector_literal_elements_are_checked_against_the_declared_destination() {
     // The element that is not assignable is named; an integer literal
-    // is not a FLOAT64 element (0.6.md C2 converts only a scalar binding
+    // is not a FLOAT64 element (0.7.md C2 converts only a scalar binding
     // initializer) and must fit a narrower integer element.
     let path = "tests/grammar/invalid/vector-literal-unrelated-element.bn";
     let text = fs::read_to_string(path).expect("read fixture");
@@ -1150,4 +1117,20 @@ fn imported_module_diagnostics_use_that_modules_source_and_spelling() {
             .source
             .source_id
     );
+}
+
+/// The `HOST` capabilities a library writes through (`uses` in its binding
+/// descriptor) count as used imports of a program that imports the library.
+#[test]
+fn a_library_s_capabilities_are_used_imports() {
+    let graph = load(Path::new("tests/modules/bnlog-capabilities/main.bn"))
+        .expect("load BNLog with its capabilities");
+    let analysis = analyze_modules_with_warnings(&graph).expect("valid program");
+    let unused = analysis
+        .warnings
+        .iter()
+        .filter(|warning| warning.diagnostic.code == "UNUSED_IMPORT")
+        .map(|warning| warning.diagnostic.message.clone())
+        .collect::<Vec<_>>();
+    assert!(unused.is_empty(), "{unused:?}");
 }

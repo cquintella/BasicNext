@@ -1,4 +1,4 @@
-IMPORT BNMath AS Math
+IMPORT HOST.Clock AS Clock
 
 FUNCTION Start() AS VOID
     PRINT 1

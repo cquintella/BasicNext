@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// A literal stored as FLOAT32 whose nearest FLOAT32 is an infinity (0.6.md,
+// A literal stored as FLOAT32 whose nearest FLOAT32 is an infinity (0.7.md,
 // "Floating-point literals out of range").
 FUNCTION Start() AS VOID
     LET f AS FLOAT32 = 100000000000000000000000000000000000000000000000000.0

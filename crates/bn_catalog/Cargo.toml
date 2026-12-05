@@ -2,10 +2,16 @@
 name = "bn_catalog"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next text catalog: user-visible texts and contract names, read from share/bn/catalog"
 license.workspace = true
 publish = false
+
+[dependencies]
+bn_catalog_build = { path = "../bn_catalog_build" }
+
+[build-dependencies]
+bn_catalog_build = { path = "../bn_catalog_build" }
 
 [lib]
 path = "src/lib.rs"

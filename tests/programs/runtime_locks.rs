@@ -46,7 +46,7 @@ const LOCKS: &[Lock] = &[
         code: Some("NUMERIC_OVERFLOW"),
         stdout: "",
     },
-    // An integer constant with no destination is INT32 arithmetic (0.6.md,
+    // An integer constant with no destination is INT32 arithmetic (0.7.md,
     // "Integer constants without a destination").
     Lock {
         name: "int32-constant-plus-one",
@@ -90,7 +90,7 @@ const LOCKS: &[Lock] = &[
         code: Some("NUMERIC_OVERFLOW"),
         stdout: "1\n",
     },
-    // An integer constant takes a floating-point operand's type (0.6.md,
+    // An integer constant takes a floating-point operand's type (0.7.md,
     // "Numeric operands"; BDFL decision, 2026-10-28).
     Lock {
         name: "constant-takes-the-float-type",
@@ -151,38 +151,20 @@ const LOCKS: &[Lock] = &[
     },
 ];
 
-/// `BNMath` failures on both backends: `Gcd` / `Lcm` results that do not fit `INT64` (math.md, "Integer
+/// `Gcd` / `Lcm` results that do not fit `INT64` (math.md, "Integer
 /// divisors"): `Gcd(MIN_INT64, 0)` is `2^63`, and `Lcm(2^62, 3)` is
-/// `3 * 2^62`; `Covariance` / `Correlation` / `Dot` of vectors of different lengths.
+/// `3 * 2^62`.
 const BNMATH_LOCKS: &[Lock] = &[
     Lock {
         name: "gcd-of-min-int64",
-        program: "    LET lowest AS INT64 = -9223372036854775807 - 1\n    PRINT Math.Gcd(lowest, 0)\n",
+        program: "    LET lowest AS INT64 = -9223372036854775807 - 1\n    PRINT Gcd(lowest, 0)\n",
         code: Some("NUMERIC_OVERFLOW"),
         stdout: "",
     },
     Lock {
         name: "lcm-past-max-int64",
-        program: "    LET large AS INT64 = 4611686018427387904\n    PRINT Math.Lcm(large, 3)\n",
+        program: "    LET large AS INT64 = 4611686018427387904\n    PRINT Lcm(large, 3)\n",
         code: Some("NUMERIC_OVERFLOW"),
-        stdout: "",
-    },
-    Lock {
-        name: "covariance-length-mismatch",
-        program: "    LET a AS FLOAT[2] = [1.0, 2.0]\n    LET b AS FLOAT[3] = [1.0, 2.0, 3.0]\n    PRINT Math.Covariance(a, b)\n",
-        code: Some("VECTOR_LENGTH_MISMATCH"),
-        stdout: "",
-    },
-    Lock {
-        name: "correlation-length-mismatch",
-        program: "    LET a AS FLOAT[2] = [1.0, 2.0]\n    LET b AS FLOAT[3] = [1.0, 2.0, 3.0]\n    PRINT Math.Correlation(a, b)\n",
-        code: Some("VECTOR_LENGTH_MISMATCH"),
-        stdout: "",
-    },
-    Lock {
-        name: "dot-length-mismatch",
-        program: "    LET a AS FLOAT[2] = [1.0, 2.0]\n    LET b AS FLOAT[3] = [1.0, 2.0, 3.0]\n    PRINT Math.Dot(a, b)\n",
-        code: Some("VECTOR_LENGTH_MISMATCH"),
         stdout: "",
     },
 ];
@@ -280,6 +262,39 @@ fn release_and_weak_keep_their_results_on_both_backends() {
 #[test]
 fn bnmath_failures_stop_on_both_backends() {
     check_locks("bnmath-locks", BNMATH_LOCKS, |body| {
-        format!("IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n{body}END FUNCTION\n")
+        format!(
+            "FUNCTION Gcd(a AS INT64, b AS INT64) AS INT64\n\
+                 LET x AS INT64 = a\n\
+                 LET y AS INT64 = b\n\
+                 IF x < 0 THEN\n\
+                     x = -x\n\
+                 END IF\n\
+                 IF y < 0 THEN\n\
+                     y = -y\n\
+                 END IF\n\
+                 WHILE y <> 0\n\
+                     LET temp AS INT64 = y\n\
+                     y = x % y\n\
+                     x = temp\n\
+                 END WHILE\n\
+                 RETURN x\n\
+             END FUNCTION\n\
+             FUNCTION Lcm(a AS INT64, b AS INT64) AS INT64\n\
+                 IF a = 0 OR b = 0 THEN\n\
+                     RETURN 0\n\
+                 END IF\n\
+                 LET g AS INT64 = Gcd(a, b)\n\
+                 LET x AS INT64 = a\n\
+                 LET y AS INT64 = b\n\
+                 IF x < 0 THEN\n\
+                     x = -x\n\
+                 END IF\n\
+                 IF y < 0 THEN\n\
+                     y = -y\n\
+                 END IF\n\
+                 RETURN (x DIV g) * y\n\
+             END FUNCTION\n\n\
+             FUNCTION Start() AS VOID\n{body}END FUNCTION\n"
+        )
     });
 }

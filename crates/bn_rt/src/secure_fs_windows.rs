@@ -164,7 +164,7 @@ pub(crate) struct Anchor {
     is_root: bool,
     // Held, never read: an open handle keeps its directory from being
     // renamed or replaced while the operation runs.
-    _held_parents: Vec<File>,
+    held_parents: Vec<File>,
 }
 
 impl RootedDir {
@@ -175,7 +175,7 @@ impl RootedDir {
             return Ok(Anchor {
                 path: self.canonical_path.clone(),
                 is_root: true,
-                _held_parents: Vec::new(),
+                held_parents: Vec::new(),
             });
         }
         let relative = self.relative(path)?;
@@ -197,7 +197,7 @@ impl RootedDir {
         Ok(Anchor {
             is_root: names.is_empty(),
             path: entry,
-            _held_parents: held,
+            held_parents: held,
         })
     }
 }
@@ -209,11 +209,26 @@ pub(crate) fn anchor_unrooted(path: &Path) -> io::Result<Anchor> {
     Ok(Anchor {
         is_root: absolute.file_name().is_none(),
         path: absolute,
-        _held_parents: Vec::new(),
+        held_parents: Vec::new(),
     })
 }
 
 impl Anchor {
+    pub(crate) fn sibling(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        if Path::new(name).file_name() != Some(name) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(Self {
+            is_root: false,
+            path: self.named()?.with_file_name(name),
+            held_parents: self
+                .held_parents
+                .iter()
+                .map(File::try_clone)
+                .collect::<io::Result<Vec<_>>>()?,
+        })
+    }
+
     fn named(&self) -> io::Result<&Path> {
         if self.is_root {
             Err(denied(bn_catalog::text("file", "entry.root_not_target")))
@@ -269,6 +284,26 @@ impl Anchor {
             Kind::File(OpenMode::Read)
         };
         open_component(&self.path, kind)
+    }
+
+    pub(crate) fn open_lock_file(&self) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.named()?)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn remove_temporary_file(&self) {
+        if let Ok(path) = self.named() {
+            drop(std::fs::remove_file(path));
+        }
     }
 
     pub(crate) fn remove_empty_directory(&self) -> io::Result<()> {

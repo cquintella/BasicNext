@@ -13,8 +13,28 @@ use std::collections::{HashMap, HashSet};
 
 use super::{
     Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type,
-    qualified_class_name,
+    is_host_or_builtin_owner,
 };
+
+/// `class.method` as lowered: `prefix` qualifies a module class, while a global
+/// or `HOST` owner keeps its own name.
+pub(crate) fn class_method_name(prefix: &str, class: &str, method: &str) -> String {
+    if class.starts_with('#') || is_host_or_builtin_owner(class) {
+        format!("{class}.{method}")
+    } else {
+        format!("{prefix}{class}.{method}")
+    }
+}
+
+/// `name` qualified by the module `prefix`; a `#`-prefixed name is already
+/// global and stays as written.
+pub(super) fn qualified_class_name(prefix: &str, name: &str) -> String {
+    if name.starts_with('#') {
+        name.to_string()
+    } else {
+        format!("{prefix}{name}")
+    }
+}
 
 /// The type names `program` declares: its classes, structs and interfaces.
 pub(super) fn declared_type_names(program: &Program) -> HashSet<String> {

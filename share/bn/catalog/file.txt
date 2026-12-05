@@ -9,9 +9,15 @@ family.cause = the file is in {family} use; a file keeps the family of its first
 # Messages moved out of Rust source (text-literal gate).
 msg.file_handle_count_overflowed = file handle count overflowed
 msg.file_handle_is_invalid = file handle is invalid
-msg.file_verified_by_file_for = file verified by file_for
 msg.file_handle_count_overflowed_2 = file handle count overflowed
 msg.file_handle_is_invalid_2 = file handle is invalid
+
+# Execution policy messages and causes.
+policy.outside_roots = filesystem path is outside execution policy
+policy.writes_denied = filesystem writes are denied by execution policy
+policy.reads_only.cause = the execution policy allows reads only
+policy.denied.cause = the execution policy denies file access
+policy.outside_roots.cause = the path is outside the directories the execution policy allows
 
 # Entry operations.
 entry.root_not_target = the policy root itself is not a write target

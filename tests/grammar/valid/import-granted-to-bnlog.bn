@@ -3,19 +3,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// A capability import BNLog writes through is used with no member access:
-// a file destination needs HOST.FileSystem and "CONSOLE" needs HOST.Console.
-IMPORT BNLog AS Log
+// Imports used in constructor and method positions: no UNUSED_IMPORT warning.
 IMPORT HOST.FileSystem AS FS
-IMPORT HOST.Console AS Console
+IMPORT HOST.Net AS Net
 
 FUNCTION Start() AS INTEGER
-    LET file AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "app.jsonl")
-    LET console AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "CONSOLE")
-    IF file IS Error OR console IS Error THEN
+    LET file AS FS.File = NEW FS.File()
+    LET addr AS Net.Addresses OR Error = Net.Resolve("localhost", 1000)
+    IF addr IS Error THEN
         RETURN 1
     END IF
-    file.Close(1000)
-    console.Close(1000)
+    RELEASE file
     RETURN 0
 END FUNCTION

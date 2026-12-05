@@ -16,67 +16,9 @@ use crate::ir::{
     CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, Double, Float, I1, I32, I64, Ptr},
 };
+pub(crate) use crate::layout::{general_layout as layout, pointer_member, vector_member};
 use bn_types::alternatives::member_code;
 use bn_types::literals::{NumericClass, numeric_alternative};
-
-pub(crate) fn layout() -> LlvmType {
-    LlvmType::struct_of([I32, Ptr, I64])
-}
-
-/// Whether the general layout represents every member: one tag per member,
-/// and payloads without an ownership protocol (strings and `Error` records
-/// live as long as the program). Objects and vectors are not yet in this
-/// layout.
-pub(crate) fn general_members(members: &[Type]) -> bool {
-    let mut codes = members.iter().map(member_code).collect::<Option<Vec<_>>>();
-    let distinct = codes.as_mut().is_some_and(|codes| {
-        let count = codes.len();
-        codes.sort_unstable();
-        codes.dedup();
-        codes.len() == count
-    });
-    // `STRING OR EOF` is the `INPUT` result: a `ptr` with the `@.bn_eof`
-    // sentinel, whose slot also owns the line buffer. It keeps that form.
-    let input_result =
-        members.len() == 2 && members.contains(&Type::String) && members.contains(&Type::EndOfFile);
-    distinct
-        && !input_result
-        && members.iter().all(|member| {
-            stage_one_member(member) || pointer_member(member) || vector_member(member)
-        })
-}
-
-pub(crate) fn vector_member(member: &Type) -> bool {
-    matches!(member, Type::Vector { .. }) && llvm_type(member) == Some(crate::layout::vector_ty())
-}
-
-/// A class instance member (a `ptr` to the object). Two of them in one
-/// alternative share the `OBJECT` code, so `general_members` rejects that;
-/// whether the name is a class and not a `STRUCT` needs the module, so
-/// `general_alternative_supported` checks it.
-pub(crate) fn pointer_member(member: &Type) -> bool {
-    // Only a class of this program, a plain name: a qualified or imported
-    // name (`Exec.Result`, `Json.Json`, `#3.Box`) may be a HOST or module
-    // handle that `bn_rt` returns in its own form.
-    matches!(member, Type::Named(name) if !name.contains(['.', '#']))
-        && !is_error_type(member)
-        && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
-        && llvm_type(member) == Some(LlvmType::Ptr)
-}
-
-fn stage_one_member(member: &Type) -> bool {
-    matches!(
-        member,
-        Type::Integer(_)
-            | Type::Float(_)
-            | Type::Boolean
-            | Type::String
-            | Type::Null
-            | Type::NotAvailable
-            | Type::EndOfFile
-    ) || is_error_type(member)
-        || matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
-}
 
 /// The members of `ty` when it has the general layout.
 pub(crate) fn general_alternative(ty: &Type) -> Option<&[Type]> {
@@ -111,7 +53,7 @@ pub(crate) fn tag(member: &Type) -> LlvmOperand {
 }
 
 /// The member a value of type `from` is stored as: itself, or the member a
-/// numeric literal takes (0.6.md, "Numeric literals in alternative types").
+/// numeric literal takes (0.7.md, "Numeric literals in alternative types").
 pub(crate) fn stored_member<'a>(from: &'a Type, members: &'a [Type]) -> &'a Type {
     NumericClass::of_literal(from).map_or(from, |class| {
         numeric_alternative(members, class).expect("validated literal member")
@@ -299,49 +241,7 @@ pub(crate) fn emit_default(
     );
 }
 
-/// Writes `%{name}` = a general alternative holding `unit` when `flag` is
-/// set, else `value` with payload `bits` (a runtime result such as
-/// `BNMath.MODE`, `FLOAT OR NA`).
-pub(crate) fn from_flag(
-    text: &mut crate::ir::LlvmModule,
-    name: &str,
-    flag: LlvmOperand,
-    unit: &Type,
-    value: &Type,
-    bits: LlvmOperand,
-) {
-    let reg = |suffix: &str| format!("{name}_{suffix}");
-    text.assign(
-        reg("tagvalue"),
-        LlvmInst::select(flag, I32, tag(unit), tag(value)),
-    );
-    text.assign(
-        reg("tag"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::undef(),
-            I32,
-            LlvmOperand::reg(reg("tagvalue")),
-            0,
-        ),
-    );
-    text.assign(
-        reg("ptr"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("tag")),
-            Ptr,
-            LlvmOperand::null(),
-            1,
-        ),
-    );
-    text.assign(
-        name,
-        LlvmInst::insert(layout(), LlvmOperand::reg(reg("ptr")), I64, bits, 2),
-    );
-}
-
-/// Widening (0.6.md, "Alternative types: identity and assignment", rule 3)
+/// Widening (0.7.md, "Alternative types: identity and assignment", rule 3)
 /// from an alternative with a dedicated layout a general alternative can
 /// contain. Each keeps a payload where the general layout keeps it, so only
 /// the tag is computed:
@@ -798,70 +698,3 @@ pub(crate) fn emit_is(
 }
 
 pub(crate) use general_alternative_equality::{EqualsOperands, emit_equals};
-
-/// `PRINT` of a general alternative: one branch per member, each printing
-/// the member as `PRINT` prints a value of that type.
-pub(crate) fn emit_print(
-    text: &mut crate::ir::LlvmModule,
-    value: ValueId,
-    members: &[Type],
-    state: &mut EmissionState,
-) {
-    let n = state.continuation_count;
-    state.continuation_count += 1;
-    let label = |suffix: &str| format!("genprint{n}_{suffix}");
-    text.assign(
-        label("tag"),
-        LlvmInst::extract(layout(), value_reg(value), 0),
-    );
-    text.emit(LlvmInst::br(label("test0")));
-    for (index, member) in members.iter().enumerate() {
-        state
-            .control_flow
-            .label(text, label(&format!("test{index}")));
-        let matched = label(&format!("is{index}"));
-        text.assign(
-            matched.clone(),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                I32,
-                LlvmOperand::reg(label("tag")),
-                tag(member),
-            ),
-        );
-        let next = if index + 1 == members.len() {
-            label("done")
-        } else {
-            label(&format!("test{}", index + 1))
-        };
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(matched),
-            true_dest: label(&format!("print{index}")),
-            false_dest: next,
-        });
-        state
-            .control_flow
-            .label(text, label(&format!("print{index}")));
-        // A fresh value id names the extracted member, so the existing per-type
-        // `PRINT` lowering prints it.
-        let held = state.fresh_value();
-        if *member == Type::Null {
-            lower_print_value(text, held, &Type::Null, state);
-        } else if let Some(global) = match member {
-            Type::NotAvailable => Some(".bn_na"),
-            Type::EndOfFile => Some(".bn_eof"),
-            _ => None,
-        } {
-            let address = crate::layout::string_payload_address(global);
-            text.assign(format!("v{}", held.0), address);
-            lower_print_value(text, held, &Type::String, state);
-        } else {
-            extract(text, &format!("v{}", held.0), &value_reg(value), member);
-            lower_print_value(text, held, member, state);
-        }
-        text.emit(LlvmInst::Br {
-            dest: label("done"),
-        });
-    }
-    state.control_flow.label(text, label("done"));
-}

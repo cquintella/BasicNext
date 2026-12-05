@@ -16,7 +16,7 @@ const BUILD_SOURCE: &str = "scripts/build-test-prereqs.sh";
 /// error lines name `cargo build` without being a test build.
 const RELEASE_INSTALLERS: &[&str] = &["scripts/install.sh", "scripts/install.ps1"];
 const SCANNED_DIRECTORIES: &[&str] = &["scripts", ".github/workflows", "tests"];
-const PREREQUISITE_PACKAGES: &[&str] = &["bni", "bnc", "bn_rt", "bn_stdlib", "bn_web"];
+const PREREQUISITE_PACKAGES: &[&str] = &["bni", "bnc", "bn_rt"];
 
 fn scanned_files(directory: &Path, files: &mut Vec<std::path::PathBuf>) {
     let mut entries = fs::read_dir(directory)
@@ -137,14 +137,12 @@ fn test_prerequisites_are_built_by_one_script() {
 #[test]
 fn the_one_build_gate_rejects_a_second_prerequisite_build() {
     assert!(builds_a_prerequisite(
-        "          cargo build --locked -p bn_rt -p bn_stdlib -p bn_web"
+        "          cargo build --locked -p bn_rt"
     ));
     assert!(builds_a_prerequisite(
         "    (cd \"$ROOT_DIR\" && cargo build -p bnr -p bni)"
     ));
-    assert!(!builds_a_prerequisite(
-        "  cargo build -p bn_rt -p bn_stdlib --release"
-    ));
+    assert!(!builds_a_prerequisite("  cargo build -p bn_rt --release"));
     assert!(!builds_a_prerequisite("    cargo build --locked -p bnr"));
     assert!(builds_a_prerequisite(
         "    cargo build --locked --workspace --bins"
@@ -153,7 +151,7 @@ fn the_one_build_gate_rejects_a_second_prerequisite_build() {
     assert!(builds_a_prerequisite("cargo build --package bn_rt"));
     assert!(builds_a_prerequisite("cargo build --package=bnc"));
     assert!(builds_a_prerequisite("cargo build -pbni"));
-    let continued = command_lines("cargo build --locked \\\n    -p bn_web\nnext\n");
+    let continued = command_lines("cargo build --locked \\\n    -p bn_rt\nnext\n");
     assert_eq!(continued[0].0, 1);
     assert!(builds_a_prerequisite(&continued[0].1));
     assert!(!builds_a_prerequisite(&continued[1].1));

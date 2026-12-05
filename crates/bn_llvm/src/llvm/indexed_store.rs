@@ -3,9 +3,8 @@ use super::*;
 use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::vector_ty;
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_pointer_set_index(

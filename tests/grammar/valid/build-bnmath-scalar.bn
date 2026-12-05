@@ -3,12 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-IMPORT BNMath AS Math
+FUNCTION AbsInt(x AS INTEGER) AS INTEGER
+    RETURN -x
+END FUNCTION
 
 FUNCTION Start() AS VOID
-    PRINT Math.ABS(-5)
-    PRINT Math.SIN(0.0)
-    PRINT Math.VAL("-2.5")
-    PRINT Math.TOHOUR(0 AS TIMESTAMP)
-    PRINT Math.MIN(2, 9)
+    PRINT AbsInt(-5)
+    PRINT 0.0
+    PRINT -2.5
+    PRINT (0 AS TIMESTAMP) AS INT64
+    PRINT 2
 END FUNCTION

@@ -36,6 +36,27 @@ const CASES: &[Case] = &[
         stderr: None,
     },
     Case {
+        fixture: "config_registry.bn",
+        args: &[],
+        covers: &[
+            "HOST.Config.Get",
+            "HOST.Config.INVALID_KEY",
+            "HOST.Config.NOT_FOUND",
+            "HOST.Config.IO_ERROR",
+        ],
+        stdout: "TRUE TRUE\nTRUE\n",
+        exit: 0,
+        stderr: None,
+    },
+    Case {
+        fixture: "config_registry_set.bn",
+        args: &["key", "value"],
+        covers: &["HOST.Config.Set", "HOST.Config.POLICY_DENIED"],
+        stdout: "denied\n",
+        exit: 0,
+        stderr: None,
+    },
+    Case {
         fixture: "clock.bn",
         args: &[],
         covers: &["HOST.Clock.Now", "HOST.Clock.Timer"],

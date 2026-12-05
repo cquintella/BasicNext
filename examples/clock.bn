@@ -4,12 +4,14 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 IMPORT HOST.Clock AS Clock
-IMPORT BNMath AS Math
 
 FUNCTION Start() AS VOID
     LET now AS TIMESTAMP = Clock.Now()
-    LET today AS DATE = Math.TODATE(now)
-    LET clock AS TIME = Math.TOTIME(now)
+    LET formatted AS STRING = Timestamp.Format(now)
+    LET todayText AS STRING = formatted[0] + formatted[1] + formatted[2] + formatted[3] + formatted[4] + formatted[5] + formatted[6] + formatted[7] + formatted[8] + formatted[9]
+    LET clockText AS STRING = formatted[11] + formatted[12] + formatted[13] + formatted[14] + formatted[15] + formatted[16] + formatted[17] + formatted[18] + formatted[19] + formatted[20] + formatted[21] + formatted[22]
+    LET today AS DATE = Date.Parse(todayText)
+    LET clock AS TIME = Time.Parse(clockText)
     PRINT "Data: ", today
     PRINT "Hora: ", clock
 END FUNCTION

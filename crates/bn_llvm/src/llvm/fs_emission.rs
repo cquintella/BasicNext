@@ -112,7 +112,7 @@ pub(crate) fn lower_fs_call(
                     .get(&arguments[1])
                     .expect("validated file mode"),
             );
-            text.assign(format!("fileout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("fileout{dest}"), T::I64);
             let args = vec![(T::Ptr, v(0)), (T::I32, mode), (T::Ptr, r("fileout"))];
             text.assign(
                 format!("filerc{dest}"),
@@ -131,7 +131,7 @@ pub(crate) fn lower_fs_call(
             emit_void_call_result(text, destination, call("bn_rt_file_close", vec![handle]));
         }
         "HOST.FileSystem.Exists" => {
-            text.assign(format!("fsexout{dest}"), I::alloca(T::I32));
+            text.entry_alloca(format!("fsexout{dest}"), T::I32);
             let args = vec![(T::Ptr, v(0)), (T::Ptr, r("fsexout"))];
             text.assign(
                 format!("fsexrc{dest}"),
@@ -173,7 +173,7 @@ pub(crate) fn lower_fs_call(
                 ("bn_rt_file_read_line", Some(4))
             };
             let handle = file_handle(text, "filer");
-            text.assign(format!("filerout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("filerout{dest}"), T::Ptr);
             let args = vec![handle, (T::Ptr, r("filerout"))];
             text.assign(format!("filerrc{dest}"), I::call(T::I32, symbol, args));
             text.assign(format!("filerdata{dest}"), I::load(T::Ptr, r("filerout")));
@@ -189,7 +189,7 @@ pub(crate) fn lower_fs_call(
         "FS.File.ReadBytes" => {
             let handle = file_handle(text, "fileb");
             buffer(text, "fileb");
-            text.assign(format!("filebout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("filebout{dest}"), T::I64);
             let args = vec![
                 handle,
                 (T::Ptr, r("filebptr")),
@@ -361,7 +361,7 @@ fn lower_directory_call(
             emit_void_call_result(text, destination, call(symbol, args));
         }
         DirectoryCall::IsDirectory => {
-            text.assign(format!("fsisdout{dest}"), I::alloca(T::I32));
+            text.entry_alloca(format!("fsisdout{dest}"), T::I32);
             let args = vec![(T::Ptr, v(0)), (T::Ptr, r("fsisdout"))];
             text.assign(
                 format!("fsisdrc{dest}"),
@@ -380,7 +380,7 @@ fn lower_directory_call(
             );
         }
         DirectoryCall::GetCurrentDirectory => {
-            text.assign(format!("fsgcdout{dest}"), I::alloca(T::Ptr));
+            text.entry_alloca(format!("fsgcdout{dest}"), T::Ptr);
             let args = vec![(T::Ptr, r("fsgcdout"))];
             text.assign(
                 format!("fsgcdrc{dest}"),
@@ -397,7 +397,7 @@ fn lower_directory_call(
             );
         }
         DirectoryCall::OpenNew => {
-            text.assign(format!("fsnewout{dest}"), I::alloca(T::I64));
+            text.entry_alloca(format!("fsnewout{dest}"), T::I64);
             let args = vec![(T::Ptr, v(0)), (T::Ptr, r("fsnewout"))];
             text.assign(format!("fsnewrc{dest}"), call("bn_rt_fs_open_new", args));
             text.assign(format!("fsnewhandle{dest}"), I::load(T::I64, r("fsnewout")));

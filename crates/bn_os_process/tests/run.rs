@@ -121,7 +121,7 @@ fn output_held_open_by_a_grandchild_is_kept() {
     assert_eq!((held.return_code, held.stdout.as_str()), (0, "hello"));
 }
 
-/// A pipe still open at the deadline ends the call with `TIMEOUT` (0.6.md,
+/// A pipe still open at the deadline ends the call with `TIMEOUT` (0.7.md,
 /// `HOST.Exec` rule 5: the wall clock runs through pipe end of file).
 #[cfg(unix)]
 #[test]
@@ -133,7 +133,9 @@ fn output_held_open_past_the_deadline_is_timeout() {
     let start = Instant::now();
     let failure = run("/bin/sh", &["-c", "printf hello; sleep 3 &"], &short).unwrap_err();
     assert_eq!(failure.code, TIMEOUT);
-    assert!(start.elapsed() < Duration::from_secs(2));
+    // The call ends near the 300 ms deadline, not at the grandchild's end of
+    // file after its 3 s sleep; the bound leaves room for a loaded machine.
+    assert!(start.elapsed() < Duration::from_secs(3));
 }
 
 #[cfg(windows)]

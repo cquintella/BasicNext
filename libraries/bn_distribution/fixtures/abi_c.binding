@@ -1,0 +1,4 @@
+# C conformance probe. Not a standard library.
+binding	2
+abi	0
+archive	bn_abi_c

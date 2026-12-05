@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // Stores into a place below a `STRUCT` value that no single IR instruction
-// reaches — `b[0].x`, `Keep.p.x`, `b[0].items[1]`, `SELF.p.x` (0.6.md,
+// reaches — `b[0].x`, `Keep.p.x`, `b[0].items[1]`, `SELF.p.x` (0.7.md,
 // "Values and copies"). The place is resolved once, each
 // index evaluated once; the `STRUCT` is copied into a hidden local, the store
 // applies to that local, and the local is stored back into its own place.
@@ -67,23 +67,30 @@ impl Builder<'_> {
     fn field_path_of_binding(&self, object: &Expression) -> Result<bool, Diagnostic> {
         match &object.kind {
             ExpressionKind::Name { .. } => {
-                Ok(!is_namespace_type(&type_at(self.model, object.span)?))
+                Ok(!is_namespace_type(&expression_type(self.model, object)?))
             }
             ExpressionKind::Member { object, .. } => self.field_path_of_binding(object),
             _ => Ok(false),
         }
     }
 
+    pub(super) fn resolve_place<'e>(
+        &mut self,
+        target: &'e Expression,
+    ) -> Result<Place<'e>, Diagnostic> {
+        crate::stack::guarded(|| self.resolve_place_unguarded(target))
+    }
+
     /// Resolves `target` once: a `Through` place when it stores below a
     /// `STRUCT` value that is not a field path of a binding, else the direct
     /// place.
-    pub(super) fn resolve_place<'e>(
+    fn resolve_place_unguarded<'e>(
         &mut self,
         target: &'e Expression,
     ) -> Result<Place<'e>, Diagnostic> {
         let (core, index_nodes) = peel_indices(target);
         if let ExpressionKind::Member { object, name } = &core.kind {
-            let object_type = type_at(self.model, object.span)?;
+            let object_type = expression_type(self.model, object)?;
             if let Some(owner) = record_owner(&object_type, &self.prefix)
                 && self.struct_default_name(&object_type).is_some()
                 && !self.field_path_of_binding(object)?
@@ -124,8 +131,12 @@ impl Builder<'_> {
         }
     }
 
-    /// Reads the value a resolved place holds, evaluating nothing again.
     fn read_place(&mut self, place: &Place<'_>) -> Result<ValueId, Diagnostic> {
+        crate::stack::guarded(|| self.read_place_unguarded(place))
+    }
+
+    /// Reads the value a resolved place holds, evaluating nothing again.
+    fn read_place_unguarded(&mut self, place: &Place<'_>) -> Result<ValueId, Diagnostic> {
         match place {
             Place::Direct { place, target } => self.read_direct(place, target),
             Place::Through(through) => {
@@ -148,7 +159,7 @@ impl Builder<'_> {
         let span = target.span;
         let (mut value, indices) = match place {
             AssignPlace::Binding { symbol, indices } => {
-                let ty = type_at(self.model, core.span)?;
+                let ty = expression_type(self.model, core)?;
                 (self.load(*symbol, ty, span), indices.as_slice())
             }
             AssignPlace::Field { symbol, path, .. } => {
@@ -202,7 +213,7 @@ impl Builder<'_> {
             node = object;
         }
         members.reverse();
-        let mut value = self.load(symbol, type_at(self.model, node.span)?, core.span);
+        let mut value = self.load(symbol, expression_type(self.model, node)?, core.span);
         for (name, member) in path.iter().zip(members) {
             value = self.read_member(value, name, member)?;
         }
@@ -221,7 +232,7 @@ impl Builder<'_> {
             destination,
             class: class.to_owned(),
             field: field.to_owned(),
-            ty: type_at(self.model, member.span)?,
+            ty: expression_type(self.model, member)?,
             span: member.span,
         });
         Ok(destination)
@@ -240,7 +251,7 @@ impl Builder<'_> {
             field: None,
             name: name.to_owned(),
             owner: self.resolved_member_owner(member),
-            ty: type_at(self.model, member.span)?,
+            ty: expression_type(self.model, member)?,
             span: member.span,
         });
         Ok(destination)
@@ -257,7 +268,7 @@ impl Builder<'_> {
             destination,
             object,
             index,
-            ty: type_at(self.model, node.span)?,
+            ty: expression_type(self.model, node)?,
             span: node.span,
         });
         Ok(destination)
@@ -305,7 +316,7 @@ impl Builder<'_> {
         ty: &Type,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        let parent_type = type_at(self.model, through.parent_target.span)?;
+        let parent_type = expression_type(self.model, through.parent_target)?;
         let local = self.hidden_local();
         let mut current = self.read_place(&through.parent)?;
         if self.is_arc(&parent_type) {
@@ -345,5 +356,133 @@ impl Builder<'_> {
         )?;
         let updated = self.load(local, parent_type.clone(), span);
         self.assign_place(through.parent, updated, &parent_type, span)
+    }
+
+    /// Emits the write instruction for `place`.
+    #[allow(clippy::too_many_lines)] // One arm per assignable place.
+    pub(super) fn write_place(
+        &mut self,
+        place: AssignPlace,
+        value: ValueId,
+        previous: Option<ValueId>,
+        ty: &Type,
+        span: Span,
+    ) {
+        match place {
+            AssignPlace::Binding { symbol, indices } if indices.is_empty() => {
+                self.emit(Instruction::Store {
+                    previous,
+                    symbol,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Binding { symbol, indices } => {
+                self.emit(Instruction::SetIndex {
+                    previous,
+                    symbol,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Member {
+                object,
+                name,
+                owner,
+            } => {
+                self.emit(Instruction::SetMember {
+                    previous,
+                    object,
+                    field: None,
+                    name,
+                    owner,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::MemberIndex {
+                object,
+                name,
+                owner,
+                indices,
+            } => {
+                self.emit(Instruction::SetMemberIndex {
+                    previous,
+                    object,
+                    field: None,
+                    name,
+                    owner,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Field {
+                symbol,
+                root_owner,
+                path,
+            } => {
+                self.emit(Instruction::SetField {
+                    previous,
+                    symbol,
+                    root_owner,
+                    path,
+                    fields: None,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::FieldIndex {
+                symbol,
+                root_owner,
+                path,
+                indices,
+            } => {
+                self.emit(Instruction::SetFieldIndex {
+                    previous,
+                    symbol,
+                    root_owner,
+                    path,
+                    fields: None,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::Static { class, field } => {
+                self.ensure_class(&class, span);
+                self.emit(Instruction::StoreStatic {
+                    previous,
+                    class,
+                    field,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+            AssignPlace::StaticIndex {
+                class,
+                field,
+                indices,
+            } => {
+                self.ensure_class(&class, span);
+                self.emit(Instruction::SetStaticIndex {
+                    previous,
+                    class,
+                    field,
+                    indices,
+                    value,
+                    ty: ty.clone(),
+                    span,
+                });
+            }
+        }
     }
 }

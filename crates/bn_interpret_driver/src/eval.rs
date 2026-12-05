@@ -23,7 +23,10 @@ use bn_frontend::{
 };
 use bn_source::SourceFile;
 
-use crate::{options::InterpreterOptions, run::run_loaded};
+use crate::{
+    options::InterpreterOptions,
+    run::{eval_json_error, run_loaded},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EvalMode {
@@ -154,7 +157,7 @@ fn eval_top_level_start_span(source_text: &str) -> Option<bn_source::Span> {
     })
 }
 
-pub(crate) fn eval_promotion_diagnostic(source_text: &str, span: bn_source::Span) -> Diagnostic {
+fn eval_promotion_diagnostic(source_text: &str, span: bn_source::Span) -> Diagnostic {
     let source = SourceFile::new("<eval>", source_text);
     let span = bn_source::Span {
         start: bn_source::Position {
@@ -232,25 +235,6 @@ fn eval_line_partition(line: &str, in_block_comment: &mut bool) -> (bool, bool) 
     }
     let trimmed = visible.trim_start();
     (trimmed.is_empty(), trimmed.starts_with("IMPORT "))
-}
-
-pub(crate) fn eval_json_error(
-    code: &str,
-    message: impl Into<String>,
-    phase: &str,
-    exit_code: u8,
-) -> ExitCode {
-    println!(
-        "{}",
-        serde_json::json!({
-            "schema_version": 1, "ok": false, "exit_code": exit_code,
-            "stdout": "", "stderr": "",
-            "diagnostics": [{"code": code, "severity": "error", "phase": phase,
-                "title": "Invalid eval configuration", "message": message.into(),
-                "labels": [], "causes": [], "help": serde_json::Value::Null}],
-        })
-    );
-    ExitCode::from(exit_code)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -372,8 +356,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         interpreter.jupyter_stdin = false;
         options.no_log = true;
     }
-    options.eval_promotion_warning = has_start && mode == EvalMode::Snippet;
-    options.eval_promotion_span = promotion_span;
+    let promotion = promotion_span.map(|span| eval_promotion_diagnostic(&snippet, span));
     let mut expression_wrapped = false;
     let wrapped = if mode == EvalMode::Program || has_start {
         snippet.clone()
@@ -467,5 +450,12 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         Ok(frontend) => frontend,
         Err(code) => return code,
     };
-    run_loaded(&source, &tokens, &options, &interpreter, &frontend)
+    run_loaded(
+        &source,
+        &tokens,
+        &options,
+        &interpreter,
+        &frontend,
+        promotion.as_ref(),
+    )
 }

@@ -5,7 +5,7 @@
 
 use std::{
     fs,
-    io::{BufRead, Cursor, Read, Write},
+    io::Cursor,
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -20,48 +20,198 @@ pub(crate) use bn_frontend::semantic::analyze_modules;
 pub(crate) use bn_interp::{HostEnv, execute_with_host, execute_with_host_debug};
 pub(crate) use bn_interpret_driver::environment::HostEnvDefaults;
 
-pub(crate) struct ChannelReader {
-    pub(crate) receiver: std::sync::mpsc::Receiver<Vec<u8>>,
-    pub(crate) current: Cursor<Vec<u8>>,
+/// A BN numeric argument as `FLOAT64`; 0.0 when absent or not numeric.
+fn float_argument(arguments: &[bn_value::Value], index: usize) -> f64 {
+    arguments.get(index).map_or(0.0, value_as_float)
 }
 
-impl Read for ChannelReader {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            let position = usize::try_from(self.current.position()).unwrap_or(usize::MAX);
-            if position < self.current.get_ref().len() {
-                return self.current.read(buffer);
-            }
-            self.current = Cursor::new(self.receiver.recv().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "input channel closed")
-            })?);
-        }
+/// `INTEGER` to `FLOAT64` rounds to the nearest double, as the runtime does.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "INTEGER to FLOAT64 is a rounding conversion in BN"
+)]
+fn value_as_float(value: &bn_value::Value) -> f64 {
+    match value {
+        bn_value::Value::Integer(i, _) => *i as f64,
+        bn_value::Value::Float(f, _) => *f,
+        _ => 0.0,
     }
 }
 
-impl BufRead for ChannelReader {
-    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-        loop {
-            let position = usize::try_from(self.current.position()).unwrap_or(usize::MAX);
-            if position < self.current.get_ref().len() {
-                return Ok(&self.current.get_ref()[position..]);
+/// The digits argument of `ROUND`: an integer, or a float truncated toward zero.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "FLOAT64 to INT32 saturates, the digits of ROUND are small"
+)]
+fn digits_argument(arguments: &[bn_value::Value]) -> i32 {
+    match arguments.get(1) {
+        Some(bn_value::Value::Integer(i, _)) => i32::try_from(*i).unwrap_or(0),
+        Some(bn_value::Value::Float(f, _)) => *f as i32,
+        _ => 0,
+    }
+}
+
+fn extract_floats(val: &bn_value::Value) -> Vec<f64> {
+    match val {
+        bn_value::Value::Vector(elems) => elems.iter().map(value_as_float).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The first argument as a millisecond timestamp split into day and time.
+fn civil_argument(arguments: &[bn_value::Value]) -> Option<(i32, u32)> {
+    match arguments.first() {
+        Some(bn_value::Value::Integer(ms, _)) => i64::try_from(*ms)
+            .ok()
+            .and_then(bn_core_text::civil::split)
+            .or(Some((0, 0))),
+        _ => None,
+    }
+}
+
+fn float64(value: f64) -> bn_value::Value {
+    bn_value::Value::Float(value, bn_types::FloatType::Float64)
+}
+
+struct TestMathProvider;
+
+impl TestMathProvider {
+    fn numeric(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let first = float_argument(arguments, 0);
+        let second = float_argument(arguments, 1);
+        Some(match member {
+            "SQRT" => match arguments.first() {
+                Some(bn_value::Value::Float(f, kind)) => bn_value::Value::Float(f.sqrt(), *kind),
+                _ => float64(0.0),
+            },
+            "ROUND" => {
+                let factor = 10f64.powi(digits_argument(arguments));
+                float64((first * factor).round() / factor)
             }
-            self.current = Cursor::new(self.receiver.recv().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "input channel closed")
-            })?);
-        }
+            "EXP" => float64(first.exp()),
+            "LOG2" => float64(first.log2()),
+            "ATAN2" => float64(first.atan2(second)),
+            "HYPOT" => float64(first.hypot(second)),
+            "FMA" => float64(first.mul_add(second, float_argument(arguments, 2))),
+            "VAL" => {
+                let s = match arguments.first() {
+                    Some(bn_value::Value::String(s)) => s.trim().replace(',', "."),
+                    _ => String::new(),
+                };
+                float64(s.parse::<f64>().unwrap_or(0.0))
+            }
+            _ => return None,
+        })
     }
 
-    fn consume(&mut self, amount: usize) {
-        let position = self.current.position();
-        self.current
-            .set_position(position.saturating_add(u64::try_from(amount).unwrap_or(u64::MAX)));
+    fn statistic(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let mut nums = arguments.first().map(extract_floats).unwrap_or_default();
+        Some(match member {
+            "MEAN" => {
+                let sum: f64 = nums.iter().sum();
+                match u32::try_from(nums.len()) {
+                    Ok(0) | Err(_) => float64(0.0),
+                    Ok(count) => float64(sum / f64::from(count)),
+                }
+            }
+            "MEDIAN" => {
+                nums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                let median = if nums.is_empty() {
+                    0.0
+                } else if nums.len() % 2 == 1 {
+                    nums[nums.len() / 2]
+                } else {
+                    f64::midpoint(nums[nums.len() / 2 - 1], nums[nums.len() / 2])
+                };
+                float64(median)
+            }
+            "MODE" => {
+                let mut counts = std::collections::BTreeMap::new();
+                for &n in &nums {
+                    *counts.entry(n.to_bits()).or_insert(0) += 1;
+                }
+                let mut max_count = 0;
+                let mut mode_val = None;
+                for (&bits, &count) in &counts {
+                    if count > max_count {
+                        max_count = count;
+                        mode_val = Some(f64::from_bits(bits));
+                    }
+                }
+                match mode_val {
+                    Some(m) if max_count > 1 => float64(m),
+                    _ => bn_value::Value::NotAvailable,
+                }
+            }
+            "RANGE" => {
+                let min = nums.iter().copied().fold(f64::INFINITY, f64::min);
+                let max = nums.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                float64(if nums.is_empty() { 0.0 } else { max - min })
+            }
+            _ => return None,
+        })
+    }
+
+    fn civil(member: &str, arguments: &[bn_value::Value]) -> Option<bn_value::Value> {
+        let int32 = |value: i128| bn_value::Value::Integer(value, bn_types::IntegerType::Int32);
+        Some(match member {
+            "TODATE" => {
+                bn_value::Value::Date(civil_argument(arguments).map_or(0, |(days, _)| days))
+            }
+            "TOTIME" => {
+                bn_value::Value::Time(civil_argument(arguments).map_or(0, |(_, millis)| millis))
+            }
+            "TOTIMESTAMP" => {
+                let ts = match (arguments.first(), arguments.get(1)) {
+                    (Some(bn_value::Value::Date(days)), Some(bn_value::Value::Time(millis))) => {
+                        i32::try_from(*millis)
+                            .map_or(0, |millis| bn_core_text::civil::totimestamp(*days, millis))
+                    }
+                    _ => 0,
+                };
+                bn_value::Value::Integer(i128::from(ts), bn_types::IntegerType::Int64)
+            }
+            "TOHOUR" => int32(civil_argument(arguments).map_or(0, |(_, millis)| {
+                let (hour, _, _, _) = bn_core_text::civil::civil_time(millis);
+                i128::from(hour)
+            })),
+            "TOWEEKDAY" => int32(
+                civil_argument(arguments)
+                    .map_or(0, |(days, _)| i128::from((days + 3).rem_euclid(7) + 1)),
+            ),
+            _ => return None,
+        })
+    }
+}
+
+impl bn_interp::provider::Provider for TestMathProvider {
+    fn call(
+        &mut self,
+        _core: &mut dyn bn_interp::provider::CoreContext,
+        member: &str,
+        arguments: Vec<bn_value::Value>,
+        span: bn_source::Span,
+    ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+        Self::numeric(member, &arguments)
+            .or_else(|| Self::statistic(member, &arguments))
+            .or_else(|| Self::civil(member, &arguments))
+            .ok_or_else(|| {
+                bn_interp::runtime_error(
+                    bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
+                    format!("BNMath.{member} not implemented in test harness"),
+                    span,
+                )
+            })
     }
 }
 
 /// A fixed-clock host with the providers `bn` ships.
 pub(crate) fn fixed(arguments: Vec<String>, timestamp_ms: i64, monotonic_ns: i64) -> HostEnv {
-    HostEnv::fixed(arguments, timestamp_ms, monotonic_ns).with_default_providers()
+    let mut libraries = bn_interp::provider::Providers::default();
+    libraries.register("BNMath", std::sync::Arc::new(|| Box::new(TestMathProvider)));
+    HostEnv::fixed(arguments, timestamp_ms, monotonic_ns)
+        .with_default_providers()
+        .with_libraries(libraries)
 }
 
 pub(crate) fn run(source_text: &str, input: &str) -> Result<(u8, String), bn_diag::Diagnostic> {
@@ -140,197 +290,6 @@ pub(crate) fn run_loaded_debug(
     };
     execute_with_host_debug(&module, &mut input, &mut output, host, &mut hook)?;
     Ok(())
-}
-
-pub(crate) struct InjectedDataProvider;
-pub(crate) static NEXT_PROVIDER: AtomicU64 = AtomicU64::new(0);
-
-impl bn_interpret_driver::environment::CsvProvider for InjectedDataProvider {
-    fn read_csv(
-        &self,
-        _text: &str,
-        _separator: char,
-    ) -> Result<Vec<Vec<String>>, bn_interpret_driver::environment::DataFailure> {
-        Ok(vec![vec![String::from("provided")]])
-    }
-}
-
-/// One HTTP/1.1 exchange with `Connection: close`: the status line, the
-/// `set-cookie` values and the body.
-pub(crate) fn http_exchange(port: u16, request: &str) -> (String, Vec<String>, String) {
-    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
-    client.write_all(request.as_bytes()).expect("write request");
-    let mut raw = String::new();
-    client.read_to_string(&mut raw).expect("read response");
-    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
-    let mut lines = head.lines();
-    let status = lines.next().unwrap_or_default().to_owned();
-    let cookies = lines
-        .filter_map(|line| line.split_once(": "))
-        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
-        .map(|(_, value)| value.to_owned())
-        .collect();
-    (status, cookies, body.to_owned())
-}
-
-/// A BNWeb program listening on a free loopback port, stopped by a line on
-/// its input.
-pub(crate) struct Served {
-    pub(crate) port: u16,
-    pub(crate) input: std::sync::mpsc::Sender<Vec<u8>>,
-    pub(crate) execution: std::thread::JoinHandle<Result<(u8, Vec<u8>), bn_diag::Diagnostic>>,
-}
-
-impl Served {
-    /// Runs `path` with the port, then `arguments`, as its arguments; `None` when this
-    /// host forbids binding (sandbox).
-    pub(crate) fn start(path: &str, arguments: &[&str]) -> Option<Self> {
-        let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(listener) => listener,
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
-            Err(error) => panic!("bind probe: {error}"),
-        };
-        let port = probe.local_addr().expect("probe address").port();
-        drop(probe);
-        let graph = load(path).expect("load the program");
-        let models = analyze_modules(&graph).expect("analyze the program");
-        let module = lower_graph(&graph, &models).expect("lower the program");
-        let (input, input_receiver) = std::sync::mpsc::channel();
-        let mut host_arguments = vec![path.to_owned(), port.to_string()];
-        host_arguments.extend(arguments.iter().map(|argument| (*argument).to_owned()));
-        let execution = std::thread::spawn(move || {
-            let reader = ChannelReader {
-                receiver: input_receiver,
-                current: Cursor::new(Vec::new()),
-            };
-            let mut reader = std::io::BufReader::new(reader);
-            let mut output = Vec::new();
-            execute_with_host(
-                &module,
-                &mut reader,
-                &mut output,
-                &fixed(host_arguments, 0, 0),
-            )
-            .map(|code| (code, output))
-        });
-        let ready = (0..500).any(|_| {
-            let connected = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
-            if !connected {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            connected
-        });
-        let served = Self {
-            port,
-            input,
-            execution,
-        };
-        assert!(
-            ready,
-            "the program did not listen on {port}: {:?}",
-            served.stop()
-        );
-        Some(served)
-    }
-
-    /// Stops the program and returns its exit code and output.
-    pub(crate) fn stop(self) -> (u8, String) {
-        let _ = self.input.send(b"\n".to_vec());
-        let (code, output) = self
-            .execution
-            .join()
-            .expect("program thread")
-            .expect("run the program");
-        (code, String::from_utf8_lossy(&output).into_owned())
-    }
-}
-
-/// A server whose `/slow` handler waits 300 ms; with a `queue` argument it
-/// runs its handlers on a `Dispatch.Queue`. It prints the results of
-/// `UseQueue` before and after `Start` (the second is refused).
-pub(crate) const SLOW_SERVER: &str = r#"IMPORT BNWeb AS Web
-IMPORT BNDispatch AS Dispatch
-IMPORT BNMath AS M
-IMPORT HOST.Net AS Net
-
-FUNCTION Slow(request AS Web.Request, response AS Web.Response) AS VOID
-    LET group AS Dispatch.Group OR Error = Dispatch.Group.New()
-    IF group IS Dispatch.Group THEN
-        group.Enter()
-        LET waited AS VOID OR Error = group.Wait(300)
-        IF waited IS Error THEN
-            response.Write("waited")
-        END IF
-    END IF
-END FUNCTION
-
-FUNCTION Start() AS INTEGER
-    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(8)
-    IF address IS Error OR queue IS Error THEN
-        RETURN 1
-    END IF
-    LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, M.VAL(HOST.Args[1]) AS UINT16)
-    IF endpoint IS Error THEN
-        RETURN 1
-    END IF
-    LET server AS Web.Server = NEW Web.Server()
-    LET parallel AS BOOLEAN = LEN(HOST.Args) > 2
-    IF parallel THEN
-        PRINT server.UseQueue(queue)
-    END IF
-    server.Route("GET", "/slow", Slow)
-    PRINT server.Start(endpoint)
-    IF parallel THEN
-        PRINT server.UseQueue(queue)
-    END IF
-    LET line AS STRING OR EOF = INPUT()
-    IF line IS STRING THEN
-        server.Stop(5000)
-    END IF
-    RETURN 0
-END FUNCTION
-"#;
-
-/// Sends `count` concurrent requests to `/slow`; the time they took and the
-/// program's output, or `None` when this host forbids binding.
-#[expect(
-    clippy::unwrap_in_result,
-    reason = "test helper: a failed set-up is a failed test"
-)]
-pub(crate) fn slow_requests(
-    arguments: &[&str],
-    count: usize,
-) -> Option<(std::time::Duration, String)> {
-    let path = unique_temp("bnweb-slow.bn");
-    fs::write(&path, SLOW_SERVER).expect("write the program");
-    let served = Served::start(path.to_str().expect("utf-8 path"), arguments);
-    let _ = fs::remove_file(&path);
-    let served = served?;
-    let port = served.port;
-    let started = std::time::Instant::now();
-    let clients: Vec<_> = (0..count)
-        .map(|_| {
-            std::thread::spawn(move || {
-                http_exchange(
-                    port,
-                    "GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-                )
-            })
-        })
-        .collect();
-    for client in clients {
-        let answer = client.join().expect("client thread");
-        assert!(answer.0.starts_with("HTTP/1.1 200"), "{answer:?}");
-        assert_eq!(
-            answer.2, "waited",
-            "the served program answers after waiting"
-        );
-    }
-    let elapsed = started.elapsed();
-    let (code, output) = served.stop();
-    assert_eq!(code, 0, "{output}");
-    Some((elapsed, output))
 }
 
 /// Serialize HOST.Exec acceptance tests: parallel rustc/spawn storms were

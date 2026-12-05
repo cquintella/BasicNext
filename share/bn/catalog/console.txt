@@ -1,0 +1,6 @@
+# Console texts shared by bni and the native runtime (bn_rt). One
+# `key = value` per line; code refers to the key, never to the value.
+
+# INPUT_ERROR detail: reading standard input failed.
+input.cannot_read = cannot read input: {error}
+input.error_code = INPUT_ERROR

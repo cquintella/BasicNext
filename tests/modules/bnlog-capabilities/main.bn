@@ -1,0 +1,13 @@
+// A library that writes through HOST capabilities (its descriptor's `uses`)
+// makes the program's imports of them used, though no member is named.
+IMPORT BNLog AS Log
+IMPORT HOST.Console AS Console
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION Start() AS INTEGER
+    LET made AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "CONSOLE")
+    IF made IS Error THEN
+        RETURN 1
+    END IF
+    RETURN 0
+END FUNCTION

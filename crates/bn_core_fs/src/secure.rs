@@ -61,6 +61,18 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Returns an anchor for another single component in the pinned directory.
+    ///
+    /// # Errors
+    /// Invalid component names or a failure to duplicate the directory descriptor.
+    pub fn sibling(&self, name: &std::ffi::OsStr) -> io::Result<Self> {
+        if Path::new(name).file_name() != Some(name) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let name = CString::new(name.as_bytes())?;
+        Ok(Self::named(self.directory.try_clone()?, name))
+    }
+
     /// Creates an anchor for a directory without a target name (a policy root).
     #[must_use]
     pub const fn root(directory: File) -> Self {
@@ -214,6 +226,39 @@ impl Anchor {
         }
         // SAFETY: a successful `openat` returned a new owned descriptor.
         Ok(File::from(unsafe { OwnedFd::from_raw_fd(descriptor) }))
+    }
+
+    /// Opens an existing regular lock file for read/write without following links.
+    ///
+    /// # Errors
+    /// A non-file entry, a missing entry, or the system error.
+    pub fn open_lock_file(&self) -> io::Result<File> {
+        let name = self.name()?;
+        // SAFETY: the directory descriptor is live and the name is a single
+        // NUL-terminated component. Links are refused and FIFOs cannot block.
+        let descriptor = unsafe {
+            libc::openat(
+                self.directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if descriptor < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: successful openat returned a new owned descriptor.
+        let file = File::from(unsafe { OwnedFd::from_raw_fd(descriptor) });
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(file)
+    }
+
+    /// Removes a temporary entry from the pinned directory.
+    pub fn remove_temporary_file(&self) {
+        if let Some(name) = &self.name {
+            self.unlink(name, 0);
+        }
     }
 
     /// Removes the empty directory. A symbolic link or a file is not removed.
@@ -383,16 +428,5 @@ pub const fn is_private(mode: u32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::is_private;
-
-    #[test]
-    fn only_owner_bits_are_private() {
-        for mode in [0o700, 0o600, 0o400, 0o40_700] {
-            assert!(is_private(mode), "{mode:o}");
-        }
-        for mode in [0o710, 0o701, 0o640, 0o604, 0o666, 0o2770] {
-            assert!(!is_private(mode), "{mode:o}");
-        }
-    }
-}
+#[path = "secure_tests.rs"]
+mod tests;

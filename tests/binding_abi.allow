@@ -1,0 +1,2 @@
+# Library C exports outside the C ABI convention (tests/gates/binding_table.rs).
+# The core distribution currently has no exceptions.

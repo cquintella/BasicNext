@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // HOST.Net errors that need no network: argument checks happen before any
-// socket or resolver call (language/0.6/host-net.md, "Errors"; error.md).
+// socket or resolver call (language/0.7/host-net.md, "Errors"; error.md).
 IMPORT HOST.Net AS Net
 
 FUNCTION Start() AS VOID

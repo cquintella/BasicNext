@@ -1,0 +1,61 @@
+//! Allocating objects, regions and vectors.
+
+#![allow(clippy::wildcard_imports, clippy::too_many_lines)]
+use super::*;
+
+impl Executor<'_, '_> {
+    pub fn allocate_heap_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {
+        let field_count = self
+            .module
+            .field_layouts
+            .get(class)
+            .map_or(0, |layout| layout.fields.len());
+        let handle = self.register_allocation(class, span);
+        self.objects.insert(
+            handle,
+            1,
+            Instance {
+                fields: vec![Value::Null; field_count].into_boxed_slice(),
+            },
+            span,
+        )?;
+        Ok(Value::Object {
+            handle,
+            class: shared_string(class),
+        })
+    }
+
+    pub(crate) fn allocate_region(
+        &mut self,
+        element: &Type,
+        arguments: &[ValueId],
+        values: &ValueSlots,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        let element_size = pointer_element_size(element).ok_or_else(|| {
+            super::type_mismatch(
+                "numeric pointer element",
+                "non-numeric type",
+                "pointer allocation",
+                span,
+            )
+        })?;
+        let requested = match arguments.first() {
+            Some(argument) => integer(value(values, *argument, span)?, span)?.0,
+            None => 1,
+        };
+        let count = bn_core_memory::region_length(requested, element_size).map_err(|failure| {
+            let id = bn_diag::DiagId::from_code(failure.code)
+                .unwrap_or(bn_diag::DiagId::ALLOCATION_TOO_LARGE);
+            runtime_error(id, failure.detail.to_owned(), span)
+        })?;
+        let initial = pointer_element_default(element, span)?;
+        let handle = self.register_allocation(&display_element(element), span);
+        self.memory.insert(handle, count, initial, span)?;
+        let code = bn_types::alternatives::member_code(element).unwrap_or(0);
+        Ok(Value::Pointer {
+            handle,
+            element: code,
+        })
+    }
+}

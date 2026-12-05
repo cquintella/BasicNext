@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Which declared alternative a numeric literal takes (0.6.md, "Numeric
+//! Which declared alternative a numeric literal takes (0.7.md, "Numeric
 //! literals in alternative types"). Semantic analysis accepts or rejects the
 //! store with it; the backends store the value as that alternative.
 
@@ -26,7 +26,7 @@ pub fn parse_integer(text: &str) -> Option<i128> {
 /// Integer literal `text` (optionally negative) as the text of a
 /// floating-point literal of `kind`, when its value is exactly representable
 /// in `kind`. A literal takes the floating-point type it meets only when it
-/// fits (0.6.md, "Numeric operands"; for bindings, "Integer literals for
+/// fits (0.7.md, "Numeric operands"; for bindings, "Integer literals for
 /// floating-point bindings (C2)"). `None` when it does not fit or is
 /// malformed.
 #[must_use]
@@ -101,66 +101,5 @@ pub fn numeric_alternative(alternatives: &[Type], class: NumericClass) -> Option
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn error() -> Type {
-        Type::Named("Error".into())
-    }
-
-    #[test]
-    fn default_type_wins_then_the_only_alternative_of_the_class() {
-        let float32 = Type::Float(FloatType::Float32);
-        let float64 = Type::Float(FloatType::Float64);
-        let int32 = Type::Integer(IntegerType::Int32);
-        let int64 = Type::Integer(IntegerType::Int64);
-        let alternatives = [float32.clone(), float64.clone()];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Float),
-            Some(&float64)
-        );
-        let alternatives = [int64.clone(), int32.clone()];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Integer),
-            Some(&int32)
-        );
-        let alternatives = [int64.clone(), error()];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Integer),
-            Some(&int64)
-        );
-        let alternatives = [float32.clone(), int32];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Float),
-            Some(&float32)
-        );
-    }
-
-    #[test]
-    fn ambiguous_or_missing_class_takes_no_alternative() {
-        let alternatives = [
-            Type::Integer(IntegerType::Int8),
-            Type::Integer(IntegerType::Int16),
-        ];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Integer),
-            None
-        );
-        let alternatives = [Type::String, error()];
-        assert_eq!(
-            numeric_alternative(&alternatives, NumericClass::Float),
-            None
-        );
-    }
-
-    #[test]
-    fn integer_literals_parse_in_every_radix() {
-        assert_eq!(super::parse_integer("42"), Some(42));
-        assert_eq!(super::parse_integer("0b101"), Some(5));
-        assert_eq!(super::parse_integer("0xff"), Some(255));
-        assert_eq!(super::parse_integer("0x"), None);
-        assert_eq!(super::parse_integer("12a"), None);
-        assert_eq!(super::IntegerType::Byte.width(), 8);
-        assert_eq!(super::IntegerType::UInt64.width(), 64);
-    }
-}
+#[path = "literals_tests.rs"]
+mod tests;

@@ -8,10 +8,11 @@ use bn_frontend::token::Token;
 use bn_source::SourceFile;
 
 use crate::{
-    diagnostics::emit_frontend_warnings,
+    diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::{Frontend, load_frontend},
+    native_archive::check_used_native_archives,
     options::{Emit, Options},
-    output::{colorize, module_index, tokens_text, tool_error},
+    output::{colorize, language_error, module_index, tokens_text, tool_error},
 };
 
 /// The `--emit` artifact of a prepared program (tokens, AST, typed AST or
@@ -55,8 +56,15 @@ pub fn check(source: &SourceFile, tokens: &[Token], options: &Options) -> ExitCo
         Ok(frontend) => frontend,
         Err(code) => return code,
     };
+    if let Err(diagnostic) = check_used_native_archives(&frontend, options) {
+        eprintln!(
+            "{}",
+            present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
+        );
+        return language_error();
+    }
     if emit_frontend_warnings(&frontend, source, options) {
-        return crate::output::language_error();
+        return language_error();
     }
     if options.verbosity > 1 {
         print!("{}", tokens_text(tokens));

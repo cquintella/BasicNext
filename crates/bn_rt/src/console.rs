@@ -10,7 +10,7 @@ use crate::terminal::terminal_dimensions;
 const CLS: &str = "\x1b[2J\x1b[H";
 const BEEP: &str = "\x07";
 
-/// Console provider failure, with the same codes/messages as `bn run`.
+/// Console provider failure, with the same codes/messages as `bni run`.
 #[derive(Debug)]
 pub enum ConsoleError {
     Unavailable(&'static str),
@@ -64,7 +64,7 @@ impl ConsoleError {
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
             ],
-            Self::Output(error) => vec![("message", format!("cannot write output: {error}"))],
+            Self::Output(error) => vec![("message", cannot_write_output(error))],
             Self::Overflow => vec![(
                 "operation",
                 "converting the window size to INTEGER".to_owned(),
@@ -75,6 +75,18 @@ impl ConsoleError {
             facts,
         }
     }
+}
+
+/// Format an input read error consistently across backends (`INPUT_ERROR`).
+#[must_use]
+pub fn cannot_read_input(error: &impl std::fmt::Display) -> String {
+    bn_catalog::fill("console", "input.cannot_read", &[("error", error)])
+}
+
+/// Format an output write error consistently across backends.
+#[must_use]
+pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
+    format!("cannot write output: {error}")
 }
 
 /// Write the CLS sequence (`ESC[2J ESC[H`).
@@ -159,53 +171,77 @@ fn dimensions() -> Result<(i128, i128), ConsoleError> {
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::ConsoleError;
-
-    /// Each failure names its identity's schema arguments, which the
-    /// interpreter and the native site both render (`bn_diag` schemas:
-    /// `DETAIL`, `INDEX_OUT_OF_BOUNDS`, `LEGACY_MESSAGE`, `OPERATION`).
-    #[test]
-    fn failures_carry_the_facts_of_their_identity() {
-        let failure = ConsoleError::OutOfBounds {
-            column: 0,
-            row: 1,
-            columns: 80,
-            rows: 24,
-        }
-        .failure();
-        assert_eq!(failure.code, "INDEX_OUT_OF_BOUNDS");
-        assert_eq!(
-            failure.facts,
-            vec![
-                ("index", "(0, 1)".to_owned()),
-                ("bound", "80 columns by 24 rows".to_owned()),
-                ("context", "the console window".to_owned()),
-            ]
-        );
-        let names = |error: ConsoleError| {
-            let failure = error.failure();
-            (
-                failure.code,
-                failure
-                    .facts
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            names(ConsoleError::Unavailable("PrintAt requires a TTY")),
-            ("HOST_CAPABILITY_UNAVAILABLE", vec!["detail"])
-        );
-        assert_eq!(
-            names(ConsoleError::Output(std::io::Error::other("closed"))),
-            ("OUTPUT_ERROR", vec!["message"])
-        );
-        assert_eq!(
-            names(ConsoleError::Overflow),
-            ("NUMERIC_OVERFLOW", vec!["operation"])
-        );
+/// Flushes every open output stream of the C library.
+///
+/// # Errors
+///
+/// The operating-system error of `fflush`.
+#[allow(unsafe_code)] // C ABI: flush libc stdout so PRINT and Console share order.
+pub fn libc_fflush() -> io::Result<()> {
+    // A null stream flushes all open output streams and avoids platform-specific
+    // `stdout` symbols (`__stdoutp` on Darwin, unavailable on some libc targets).
+    // SAFETY: fflush of a null stream flushes the C library's open output streams.
+    let rc = unsafe { libc::fflush(std::ptr::null_mut()) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
 }
+
+/// Writes `buf` to the standard output after flushing the C library's
+/// streams, so it lands after what `printf` already wrote.
+///
+/// # Errors
+///
+/// The operating-system error of `write`.
+#[allow(unsafe_code)] // C ABI: write(1) after flushing libc stdout used by LLVM printf.
+pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    libc_fflush()?;
+    let mut written = 0;
+    while written < buf.len() {
+        // Unix: STDOUT_FILENO + size_t count. Windows CRT: fd 1 + c_uint count.
+        #[cfg(any(unix, target_os = "wasi"))]
+        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
+        let next = unsafe {
+            libc::write(
+                libc::STDOUT_FILENO,
+                buf[written..].as_ptr().cast(),
+                buf.len() - written,
+            )
+        };
+        #[cfg(windows)]
+        // SAFETY: the slice is borrowed for this call; fflush of a null stream flushes the C library's open output streams.
+        let next = unsafe {
+            let remaining = buf.len() - written;
+            let chunk = u32::try_from(remaining).unwrap_or(u32::MAX);
+            libc::write(1, buf[written..].as_ptr().cast(), chunk)
+        };
+        #[cfg(not(any(unix, windows, target_os = "wasi")))]
+        compile_error!(concat!(
+            "libc_write_stdout",
+            " requires ",
+            "unix",
+            ", ",
+            "windows",
+            ", or ",
+            "wasi"
+        ));
+        if next <= 0 {
+            return Err(if next < 0 {
+                io::Error::last_os_error()
+            } else {
+                io::Error::other("write to stdout returned 0")
+            });
+        }
+        written += usize::try_from(next).unwrap_or(0);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "console_tests.rs"]
+mod tests;

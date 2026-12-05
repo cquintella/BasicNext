@@ -48,6 +48,9 @@ pub struct BuildOptions {
     pub cpu: CpuTarget,
     /// `--emit`: print a frontend artifact or LLVM IR instead of compiling.
     pub emit: Option<Emit>,
+    /// `--dynamic-libraries`: emit run-time shared-object loading
+    /// instead of linking static provider archives.
+    pub dynamic_libraries: bool,
 }
 
 impl Default for BuildOptions {
@@ -58,6 +61,7 @@ impl Default for BuildOptions {
             debug: false,
             cpu: CpuTarget::Generic,
             emit: None,
+            dynamic_libraries: false,
         }
     }
 }
@@ -70,6 +74,7 @@ impl OptionExtension for BuildOptions {
     ) -> Result<bool, String> {
         match argument {
             "-g" | "--debug" => self.debug = true,
+            "--dynamic-libraries" => self.dynamic_libraries = true,
             "--opt" => {
                 self.optimization = match rest.next().as_deref() {
                     Some("none") => Optimization::None,

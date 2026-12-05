@@ -12,10 +12,9 @@
 //! Unix: the child leads a new process group, and the timeout sends
 //! `SIGKILL` to the group. The kernel keeps a process-group id in use while
 //! any member lives, so while one does the id names this tree alone. Once the
-//! child is reaped and the last member is gone, a recycled pid that leads a
-//! group of its own could reuse the id before the call ends; the window is
-//! at most the call's timeout, and the risk is accepted (recorded as an open
-//! issue).
+//! child is reaped and the last member is gone, that id can be reused.
+//! Before reaping, the core removes the group from the signal registry and
+//! waits for any handler already using its id.
 //!
 //! Windows: the child is assigned to a job object, and the timeout
 //! terminates the job.
@@ -63,29 +62,53 @@ impl ContainedTree for ProcessTree {
     fn kill(&self) -> io::Result<()> {
         self.kill_tree()
     }
+
+    fn exited(&self, child: &mut Child) -> io::Result<bool> {
+        self.child_exited(child)
+    }
+
+    fn release(&self) {
+        self.release_group();
+    }
+}
+
+/// Makes the terminal's interrupt (Ctrl-C) stop the running work instead of
+/// ending the program: it sets `flag`, and on Unix also ends the live
+/// `HOST.Exec` process groups. For an interactive session (`bnr`), which
+/// checks `flag` while a turn runs; `flag` lives until the process ends.
+pub fn cancel_on_interrupt(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    #[cfg(unix)]
+    unix::cancel_on_interrupt(flag);
+    #[cfg(windows)]
+    windows::cancel_on_interrupt(flag);
 }
 
 #[cfg(unix)]
 mod unix {
     use super::{Child, KillResult};
     use std::io;
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::{Arc, Once};
 
     /// Process groups of `HOST.Exec` calls that can be live at once and still
     /// be ended by a signal to the program; a group past this many is ended by
     /// its timeout only.
     const LIVE_GROUPS_MAX: usize = 256;
     /// An empty slot of [`LIVE_GROUPS`].
-    const NO_GROUP: i32 = 0;
+    const NO_GROUP: u64 = 0;
+    /// Low bits hold the group. Each handler using it adds one high-word unit.
+    const GROUP_MASK: u64 = u32::MAX as u64;
+    const HANDLER_PIN: u64 = 1 << u32::BITS;
+    /// A [`ProcessTree`] that holds no slot of [`LIVE_GROUPS`].
+    const NO_SLOT: usize = usize::MAX;
     /// The signals that end a program and must end its Exec children: the
     /// terminal's interrupt and hang-up, and a termination request.
     const ENDING_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
     /// The live groups, in slots a signal handler can read: atomics only, no
     /// lock and no allocation.
-    static LIVE_GROUPS: [AtomicI32; LIVE_GROUPS_MAX] =
-        [const { AtomicI32::new(NO_GROUP) }; LIVE_GROUPS_MAX];
+    static LIVE_GROUPS: [AtomicU64; LIVE_GROUPS_MAX] =
+        [const { AtomicU64::new(NO_GROUP) }; LIVE_GROUPS_MAX];
     static INSTALL: Once = Once::new();
 
     /// The child leads its own group, so the terminal's Ctrl-C reaches the
@@ -94,21 +117,125 @@ mod unix {
     /// raised again. It calls only async-signal-safe functions.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_reraise(signal: libc::c_int) {
-        for slot in &LIVE_GROUPS {
-            let group = slot.load(Ordering::Acquire);
-            if group != NO_GROUP {
-                // SAFETY: `kill` is on the POSIX list of async-signal-safe
-                // functions and touches no memory; a negative pid names the
-                // group (`killpg` is not on that list).
-                unsafe { libc::kill(-group, libc::SIGKILL) };
-            }
-        }
+        kill_live_groups();
         // SAFETY: `signal` and `raise` are async-signal-safe; the signal is
         // blocked while this handler runs, so it is delivered with its
         // default action as soon as the handler returns.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
         // SAFETY: as above.
         unsafe { libc::raise(signal) };
+    }
+
+    /// Whether `group` is named to the signal handlers (tests).
+    #[cfg(test)]
+    pub(crate) fn is_registered(group: libc::pid_t) -> bool {
+        LIVE_GROUPS.iter().any(|slot| {
+            slot.load(Ordering::Acquire) & GROUP_MASK == u64::from(group.cast_unsigned())
+        })
+    }
+
+    pub(super) fn pin_group(slot: &AtomicU64) -> Option<libc::pid_t> {
+        let state = slot
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                if state & GROUP_MASK == NO_GROUP {
+                    return None;
+                }
+                state.checked_add(HANDLER_PIN)
+            })
+            .ok()?;
+        libc::pid_t::try_from(state & GROUP_MASK).ok()
+    }
+
+    pub(super) fn unpin_group(slot: &AtomicU64) {
+        slot.fetch_sub(HANDLER_PIN, Ordering::Release);
+    }
+
+    pub(super) fn retire_group(slot: &AtomicU64) {
+        // Stop new handlers first. The slot cannot be reused until
+        // every handler that pinned the old group finishes its kill.
+        slot.fetch_and(!GROUP_MASK, Ordering::AcqRel);
+        loop {
+            let state = slot.load(Ordering::Acquire);
+            if state == NO_GROUP || state & GROUP_MASK != NO_GROUP {
+                return;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    /// Ends every live group. Async-signal-safe: atomics and `kill` only.
+    #[allow(unsafe_code)]
+    fn kill_live_groups() {
+        for slot in &LIVE_GROUPS {
+            if let Some(group) = pin_group(slot) {
+                // SAFETY: `kill` is on the POSIX list of async-signal-safe
+                // functions and touches no memory; a negative pid names the
+                // group (`killpg` is not on that list).
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+                unpin_group(slot);
+            }
+        }
+    }
+
+    /// The pid `waitid` reported, 0 when no child changed state.
+    #[cfg(target_vendor = "apple")]
+    const fn signalled_pid(info: &libc::siginfo_t) -> libc::pid_t {
+        info.si_pid
+    }
+
+    /// The pid `waitid` reported, 0 when no child changed state.
+    #[cfg(not(target_vendor = "apple"))]
+    #[allow(unsafe_code)]
+    fn signalled_pid(info: &libc::siginfo_t) -> libc::pid_t {
+        // SAFETY: `waitid` filled `info` for a child-state change, or left
+        // it zeroed, so the pid member of the union is the one to read.
+        unsafe { info.si_pid() }
+    }
+
+    /// The flag the terminal's interrupt sets once [`cancel_on_interrupt`]
+    /// ran: a leaked `Arc`, so it lives until the process ends.
+    static INTERRUPT_FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(std::ptr::null_mut());
+
+    /// Ctrl-C in an interactive session: ends the live groups and asks the
+    /// running work to stop, and the program goes on. Async-signal-safe.
+    #[allow(unsafe_code)]
+    extern "C" fn end_groups_then_cancel(_signal: libc::c_int) {
+        kill_live_groups();
+        let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+        if !flag.is_null() {
+            // SAFETY: `flag` came from `Arc::into_raw` and is never released,
+            // so it points to a live `AtomicBool`; a store is lock-free.
+            unsafe { &*flag }.store(true, Ordering::Release);
+        }
+    }
+
+    /// See [`super::cancel_on_interrupt`].
+    #[allow(unsafe_code)]
+    pub(crate) fn cancel_on_interrupt(flag: Arc<AtomicBool>) {
+        // A second call replaces the flag; the first one stays leaked, as the
+        // handler may be reading it right now.
+        INTERRUPT_FLAG.store(Arc::into_raw(flag).cast_mut(), Ordering::Release);
+        // The Exec handler must not take SIGINT over later: it installs only
+        // where the disposition is still the default.
+        INSTALL.call_once(install_handler);
+        // An interrupt the process was started to ignore (`nohup`, a
+        // background job) stays ignored.
+        // SAFETY: an all-zero `sigaction` is a valid value for the kernel to
+        // overwrite.
+        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: a null new action only reads the current one into
+        // `current`, a live local.
+        let read = unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &raw mut current) };
+        if read == 0 && current.sa_sigaction == libc::SIG_IGN {
+            return;
+        }
+        // SAFETY: an all-zero `sigaction` is a valid value to fill in.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = (end_groups_then_cancel as *const ()).expose_provenance();
+        action.sa_flags = libc::SA_RESTART;
+        // SAFETY: `action` is a live, fully initialised local; the handler
+        // is a plain `extern "C"` function that lives forever.
+        unsafe { libc::sigaction(libc::SIGINT, &raw const action, std::ptr::null_mut()) };
     }
 
     /// Installs the handler for each ending signal whose disposition is still
@@ -137,17 +264,17 @@ mod unix {
         }
     }
 
-    /// The process group a child leads, registered while the call lives.
+    /// The process group a child leads, registered until the core releases
+    /// it, which it does before it reaps the child.
     pub(crate) struct ProcessTree {
         group: libc::pid_t,
-        slot: Option<usize>,
+        /// The index in [`LIVE_GROUPS`], or [`NO_SLOT`] once released.
+        slot: AtomicUsize,
     }
 
     impl Drop for ProcessTree {
         fn drop(&mut self) {
-            if let Some(slot) = self.slot {
-                LIVE_GROUPS[slot].store(NO_GROUP, Ordering::Release);
-            }
+            self.release_group();
         }
     }
 
@@ -162,11 +289,66 @@ mod unix {
             let group = libc::pid_t::try_from(child.id())
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             INSTALL.call_once(install_handler);
-            let slot = LIVE_GROUPS.iter().position(|slot| {
-                slot.compare_exchange(NO_GROUP, group, Ordering::AcqRel, Ordering::Acquire)
+            let slot = LIVE_GROUPS
+                .iter()
+                .position(|slot| {
+                    slot.compare_exchange(
+                        NO_GROUP,
+                        u64::from(group.cast_unsigned()),
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
                     .is_ok()
-            });
-            Ok(Self { group, slot })
+                })
+                .unwrap_or(NO_SLOT);
+            Ok(Self {
+                group,
+                slot: AtomicUsize::new(slot),
+            })
+        }
+
+        /// Takes the group out of [`LIVE_GROUPS`]; a second call does nothing.
+        /// The slot is taken from `self` first, and cleared only while it
+        /// still holds this group.
+        pub(crate) fn release_group(&self) {
+            let slot = self.slot.swap(NO_SLOT, Ordering::AcqRel);
+            if let Some(entry) = LIVE_GROUPS.get(slot) {
+                retire_group(entry);
+            }
+        }
+
+        /// Whether the group leader ended, leaving it unreaped: a zombie
+        /// leader keeps its pid, and so the group id, from reuse.
+        ///
+        /// # Errors
+        ///
+        /// The operating-system error of `waitid`.
+        #[allow(unsafe_code)]
+        pub(crate) fn child_exited(&self, _child: &Child) -> io::Result<bool> {
+            let id = libc::id_t::try_from(self.group)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            // SAFETY: an all-zero `siginfo_t` is a valid value; with WNOHANG
+            // its pid stays 0 when the child has not ended.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is a live local the kernel fills in; WNOWAIT
+            // leaves the child waitable, so `Child::wait` still reaps it.
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    id,
+                    &raw mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                return if error.kind() == io::ErrorKind::Interrupted {
+                    Ok(false)
+                } else {
+                    Err(error)
+                };
+            }
+            Ok(signalled_pid(&info) != 0)
         }
 
         /// Sends `SIGKILL` to every member of the group.
@@ -178,8 +360,9 @@ mod unix {
         #[allow(unsafe_code)]
         pub(crate) fn kill_tree(&self) -> KillResult {
             // SAFETY: `killpg` takes two integers and touches no memory of
-            // ours. `group` is the id of a group this call created, which
-            // the kernel does not reuse while a member lives.
+            // ours. `group` is the id of a group this call created; its
+            // leader is reaped only after the tree is released, so the id is
+            // not reused while the tree can still be asked to end it.
             let result = unsafe { libc::killpg(self.group, libc::SIGKILL) };
             if result == 0 {
                 return Ok(());
@@ -201,6 +384,40 @@ mod windows {
     use std::io;
     use std::os::windows::io::AsRawHandle;
     use std::ptr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+    use windows_sys::Win32::Foundation::{FALSE, TRUE};
+    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+
+    /// The flag Ctrl-C sets once [`cancel_on_interrupt`] ran: a leaked `Arc`,
+    /// so it lives until the process ends.
+    static INTERRUPT_FLAG: AtomicPtr<AtomicBool> = AtomicPtr::new(ptr::null_mut());
+
+    /// Ctrl-C in an interactive session asks the running work to stop and
+    /// keeps the program; other console events keep their default handling.
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn on_console_event(event: u32) -> windows_sys::core::BOOL {
+        if event != CTRL_C_EVENT {
+            return FALSE;
+        }
+        let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+        if flag.is_null() {
+            return FALSE;
+        }
+        // SAFETY: `flag` came from `Arc::into_raw` and is never released, so
+        // it points to a live `AtomicBool`.
+        unsafe { &*flag }.store(true, Ordering::Release);
+        TRUE
+    }
+
+    /// See [`super::cancel_on_interrupt`].
+    #[allow(unsafe_code)]
+    pub(crate) fn cancel_on_interrupt(flag: Arc<AtomicBool>) {
+        INTERRUPT_FLAG.store(Arc::into_raw(flag).cast_mut(), Ordering::Release);
+        // SAFETY: the handler is a plain function that lives forever; adding
+        // it only appends to the process's console handler list.
+        unsafe { SetConsoleCtrlHandler(Some(on_console_event), TRUE) };
+    }
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -251,6 +468,21 @@ mod windows {
             unsafe { resume_process(child.id()) }?;
             Ok(tree)
         }
+
+        /// Whether the child ended. A job, not a group id, contains the tree,
+        /// so reaping the child here reaches no other program.
+        ///
+        /// # Errors
+        ///
+        /// The operating-system error.
+        #[allow(clippy::unused_self, reason = "the same call as the Unix tree")]
+        pub(crate) fn child_exited(&self, child: &mut Child) -> io::Result<bool> {
+            child.try_wait().map(|status| status.is_some())
+        }
+
+        /// Nothing is registered for a signal handler on Windows.
+        #[allow(clippy::unused_self, reason = "the same call as the Unix tree")]
+        pub(crate) const fn release_group(&self) {}
 
         /// Terminates every process of the job.
         ///
@@ -326,3 +558,7 @@ mod windows {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "unix_tests.rs"]
+mod unix_tests;

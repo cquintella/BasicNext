@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // The body of a REPEAT is a block: a binding declared inside is not
-// visible after END REPEAT (0.6.md, "Scopes and bindings"): NAME_NOT_FOUND.
+// visible after END REPEAT (0.7.md, "Scopes and bindings"): NAME_NOT_FOUND.
 FUNCTION Start() AS VOID
     LET count AS INTEGER = 0
     REPEAT

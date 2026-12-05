@@ -1,0 +1,64 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// BNWeb server members on both backends: ACL.Allow, Server.UseSessions,
+// Server.StartTLS and Server.StartTLSWithOptions. HOST.Args[1] and [2] are
+// the certificate and key PEM files.
+IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION ReadPem(path AS STRING) AS STRING
+    LET file AS FS.File OR Error = FS.Open(path, FS.READ)
+    IF file IS Error THEN
+        RETURN ""
+    END IF
+    LET text AS STRING OR Error = file.ReadAll()
+    file.Close()
+    IF text IS Error THEN
+        RETURN ""
+    END IF
+    RETURN text
+END FUNCTION
+
+FUNCTION Start() AS INTEGER
+    LET acl AS Web.ACL = NEW Web.ACL()
+    LET network AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
+    LET inside AS Net.Address OR Error = Net.Address.Parse("10.1.2.3")
+    IF network IS Error OR inside IS Error THEN
+        RETURN 2
+    END IF
+    LET allowed AS VOID OR Error = acl.Allow(network)
+    PRINT "allow", allowed IS Error, acl.Check(inside)
+
+    LET server AS Web.Server = NEW Web.Server()
+    PRINT "sessions", server.UseSessions(0, 1000) IS Error, server.UseSessions(4, 60000) IS Error
+
+    LET config AS Web.TLSConfig OR Error = Web.TLSConfig.FromPEM(ReadPem(HOST.Args[1]), ReadPem(HOST.Args[2]))
+    IF config IS Error THEN
+        RETURN 3
+    END IF
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF address IS Error THEN
+        RETURN 4
+    END IF
+    LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, 0)
+    IF endpoint IS Error THEN
+        RETURN 5
+    END IF
+    LET started AS VOID OR Error = server.StartTLS(endpoint, config)
+    PRINT "tls", started IS Error
+    server.Stop(1000)
+
+    LET options AS Web.ServerOptions OR Error = Web.ServerOptions.New(64, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    IF options IS Error THEN
+        RETURN 6
+    END IF
+    LET second AS Web.Server = NEW Web.Server()
+    LET withOptions AS VOID OR Error = second.StartTLSWithOptions(endpoint, config, options)
+    PRINT "tls-options", withOptions IS Error
+    second.Stop(1000)
+    RETURN 0
+END FUNCTION

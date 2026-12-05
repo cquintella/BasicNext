@@ -16,17 +16,8 @@ name = "bnr"
 path = "src/main.rs"
 
 [features]
-default = ["lib-math", "lib-json", "lib-log", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite", "lib-ffi"]
-lib-math = ["bn_interpret_driver/lib-math"]
-lib-json = ["bn_interpret_driver/lib-json"]
-lib-log = ["bn_interpret_driver/lib-log"]
-lib-data = ["bn_interpret_driver/lib-data"]
-lib-dispatch = ["bn_interpret_driver/lib-dispatch"]
-lib-web = ["bn_interpret_driver/lib-web"]
-lib-crypto = ["bn_interpret_driver/lib-crypto"]
-lib-compress = ["bn_interpret_driver/lib-compress"]
-lib-sqlite = ["bn_interpret_driver/lib-sqlite"]
-lib-ffi = ["bn_interpret_driver/lib-ffi"]
+default = ["native-libraries"]
+native-libraries = ["bn_interpret_driver/native-libraries"]
 
 [lints]
 workspace = true
@@ -40,6 +31,7 @@ bn_interp = { path = "../bn_interp" }
 bn_interpret_driver = { path = "../bn_interpret_driver" }
 bn_ir = { path = "../bn_ir" }
 bn_lsp = { path = "../bn_lsp" }
+bn_os_process = { path = "../bn_os_process" }
 bn_source = { path = "../bn_source" }
 bn_value = { path = "../bn_value" }
 rustyline = { version = "15.0", default-features = false, features = ["with-file-history", "with-dirs"] }

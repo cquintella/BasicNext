@@ -102,16 +102,23 @@ pub fn selected(cells: Vec<Cell>, filter_variable: &str) -> Vec<Cell> {
         .collect()
 }
 
-/// Runs every cell on both backends, on every core, and fails with one line
+/// Runs every cell on both backends, serially by default, and fails with one line
 /// per cell that breaks the ratchet: an unlisted failure, a listed cell that
 /// now passes, or a listed cell that fails for another reason.
+// Opt-in parallelism is bounded by available CPUs and independent of libtest threads.
 pub fn run_matrix(
     cells: &[Cell],
     directory: &TestDir,
     interpreter_failures: KnownFailures,
     compiler_failures: KnownFailures,
 ) {
-    let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
+    let requested = std::env::var("BN_TEST_MATRIX_JOBS").map_or(1, |value| {
+        value
+            .parse::<usize>()
+            .expect("BN_TEST_MATRIX_JOBS must be a positive integer")
+    });
+    assert!(requested > 0, "BN_TEST_MATRIX_JOBS must be positive");
+    let workers = requested.min(std::thread::available_parallelism().map_or(1, NonZero::get));
     let next = AtomicUsize::new(0);
     let mut results = std::thread::scope(|scope| {
         let handles = (0..workers)

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Fixed vectors of two or more dimensions in compiled programs (0.6.md,
+//! Fixed vectors of two or more dimensions in compiled programs (0.7.md,
 //! value semantics): links the rows of a binding's own
 //! storage and copies the elements of another vector of the same shape into
 //! it, so no binding shares a row with another.
@@ -153,104 +153,5 @@ pub extern "C" fn bn_rt_vector_nest(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Row, bn_rt_vector_nest};
-
-    const DIMENSIONS: [u32; 2] = [2, 3];
-    const EMPTY: Row = Row {
-        elements: std::ptr::null_mut(),
-        length: 0,
-    };
-
-    /// Links `rows` and `leaves` as a 2×3 vector of `i64`, copying `source`.
-    fn nest(rows: &mut [Row; 2], leaves: &mut [i64; 6], source: *const Row) {
-        bn_rt_vector_nest(
-            rows.as_mut_ptr().cast(),
-            leaves.as_mut_ptr().cast(),
-            source,
-            DIMENSIONS.as_ptr(),
-            2,
-            8,
-        );
-    }
-
-    #[test]
-    fn rows_point_into_their_own_storage() {
-        let (mut rows, mut leaves) = ([EMPTY; 2], [1, 2, 3, 4, 5, 6]);
-        nest(&mut rows, &mut leaves, std::ptr::null());
-        assert_eq!(rows[0].length, 3);
-        assert_eq!(rows[1].elements.cast_const(), leaves[3..].as_ptr().cast());
-        assert_eq!(leaves, [1, 2, 3, 4, 5, 6]);
-    }
-
-    #[test]
-    fn a_copy_takes_the_elements_not_the_rows() {
-        let (mut source_rows, mut source_leaves) = ([EMPTY; 2], [1, 2, 3, 4, 5, 6]);
-        nest(&mut source_rows, &mut source_leaves, std::ptr::null());
-        let (mut rows, mut leaves) = ([EMPTY; 2], [0; 6]);
-        nest(&mut rows, &mut leaves, source_rows.as_ptr().cast());
-        assert_eq!(leaves, [1, 2, 3, 4, 5, 6]);
-        assert_eq!(rows[0].elements.cast_const(), leaves.as_ptr().cast());
-        assert_ne!(rows[0].elements, source_rows[0].elements);
-    }
-
-    #[test]
-    fn copying_a_vector_onto_itself_keeps_it() {
-        let (mut rows, mut leaves) = ([EMPTY; 2], [1, 2, 3, 4, 5, 6]);
-        nest(&mut rows, &mut leaves, std::ptr::null());
-        let own = rows.as_ptr().cast();
-        nest(&mut rows, &mut leaves, own);
-        assert_eq!(leaves, [1, 2, 3, 4, 5, 6]);
-    }
-
-    #[test]
-    fn three_dimensions_link_every_level() {
-        let dimensions = [2_u32, 2, 2];
-        let mut rows = [EMPTY; 6];
-        let mut leaves = [0_i32; 8];
-        bn_rt_vector_nest(
-            rows.as_mut_ptr().cast(),
-            leaves.as_mut_ptr().cast(),
-            std::ptr::null(),
-            dimensions.as_ptr(),
-            3,
-            4,
-        );
-        assert_eq!(rows[1].elements.cast_const(), rows[4..].as_ptr().cast());
-        assert_eq!(rows[5].elements.cast_const(), leaves[6..].as_ptr().cast());
-    }
-
-    #[test]
-    fn null_pointers_and_overflowing_dimensions_are_rejected_safely() {
-        let mut rows = [EMPTY; 2];
-        let mut leaves = [1_i64, 2, 3, 4, 5, 6];
-        bn_rt_vector_nest(
-            std::ptr::null_mut(),
-            leaves.as_mut_ptr().cast(),
-            std::ptr::null(),
-            DIMENSIONS.as_ptr(),
-            2,
-            8,
-        );
-        bn_rt_vector_nest(
-            rows.as_mut_ptr().cast(),
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            DIMENSIONS.as_ptr(),
-            2,
-            8,
-        );
-        assert!(rows[0].elements.is_null());
-
-        let huge_dims = [u32::MAX, u32::MAX];
-        bn_rt_vector_nest(
-            rows.as_mut_ptr().cast(),
-            leaves.as_mut_ptr().cast(),
-            std::ptr::null(),
-            huge_dims.as_ptr(),
-            2,
-            usize::MAX as u64,
-        );
-        assert!(rows[0].elements.is_null());
-    }
-}
+#[path = "vector_abi_tests.rs"]
+mod tests;

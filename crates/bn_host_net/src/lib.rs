@@ -70,9 +70,90 @@ fn record<'a>(
     Ok(record)
 }
 
+fn record_field(
+    value: &Value,
+    expected: &str,
+    slot: usize,
+    field: &str,
+    operation: &str,
+    span: Span,
+) -> Result<Value, Diagnostic> {
+    record(value, expected, operation, span)?
+        .get(slot)
+        .cloned()
+        .ok_or_else(|| type_mismatch(field, "missing field", operation, span))
+}
+
 /// The BN `Error` of a failed `HOST.Net` operation: the core's report.
 fn net_error(err: &bn_rt::net::error::NetError) -> Value {
     Value::error_report(err.code(), err.operation(), err.message(), err.cause())
+}
+
+fn net_result<T>(
+    result: Result<T, bn_rt::net::error::NetError>,
+    map: impl FnOnce(T) -> Value,
+) -> Value {
+    result.map_or_else(|error| net_error(&error), map)
+}
+
+fn authorized(
+    core: &dyn CoreContext,
+    operation: &'static str,
+    action_key: &str,
+) -> Result<(), bn_rt::net::error::NetError> {
+    authorized_text(core, operation, bn_catalog::text("net", action_key))
+}
+
+fn authorized_text(
+    core: &dyn CoreContext,
+    operation: &'static str,
+    action: &str,
+) -> Result<(), bn_rt::net::error::NetError> {
+    if core.host().policy().allows(bn_rt::policy::POLICY_NET) {
+        Ok(())
+    } else {
+        Err(bn_rt::net::error::NetError::new(
+            operation,
+            action,
+            bn_rt::net::error::Failure::PolicyDenied,
+        ))
+    }
+}
+
+fn udp_id(arguments: &[Value], context: &str, span: Span) -> Result<u64, Diagnostic> {
+    match arguments.first() {
+        Some(Value::UdpSocket(id)) => Ok(*id),
+        _ => Err(type_mismatch(
+            "UDPSocket",
+            "non-UDPSocket value",
+            context,
+            span,
+        )),
+    }
+}
+
+fn tcp_id(arguments: &[Value], context: &str, span: Span) -> Result<u64, Diagnostic> {
+    match arguments.first() {
+        Some(Value::TcpStream(id)) => Ok(*id),
+        _ => Err(type_mismatch(
+            "TCPStream",
+            "non-TCPStream value",
+            context,
+            span,
+        )),
+    }
+}
+
+fn listener_id(arguments: &[Value], context: &str, span: Span) -> Result<u64, Diagnostic> {
+    match arguments.first() {
+        Some(Value::TcpListener(id)) => Ok(*id),
+        _ => Err(type_mismatch(
+            "TCPListener",
+            "non-TCPListener value",
+            context,
+            span,
+        )),
+    }
 }
 
 #[derive(Debug)]
@@ -106,9 +187,6 @@ impl Provider for NetProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        // Every fallible HOST.Net operation returns `T OR Error` built by
-        // the shared core (`bn_rt::net`); no network failure bypasses BN
-        // control flow (host-net.md). Buffer misuse stays a diagnostic.
         self.host_net_call(core, &format!("HOST.Net.{member}"), &arguments, span)
     }
 }
@@ -139,36 +217,24 @@ impl NetProvider {
             "HOST.Net.UDPBind" => {
                 require_arity(name, arguments, 1, span)?;
                 let endpoint = net_endpoint(&arguments[0], span)?;
-                if self.tcp_streams.len()
-                    + self.udp_sockets.len()
-                    + self.tcp_listeners.values().map(Vec::len).sum::<usize>()
-                    >= bn_limits::web_limits().socket_handles_max
-                {
-                    return Ok(net_error(&bn_rt::net::quota_exceeded(
-                        "HOST.Net.UDPBind",
-                        format!("bind {endpoint}"),
-                    )));
-                }
-                match bn_rt::net::udp_bind(endpoint) {
-                    Ok(socket) => {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.udp.bind"),
+                        "action.udp_bind",
+                    )
+                    .and_then(|()| bn_rt::net::udp_bind(endpoint)),
+                    |socket| {
                         let id = self.next_udp_socket;
                         self.next_udp_socket += 1;
                         self.udp_sockets.insert(id, socket);
-                        Ok(Value::UdpSocket(id))
-                    }
-                    Err(error) => Ok(net_error(&error)),
-                }
+                        Value::UdpSocket(id)
+                    },
+                ))
             }
-            "HOST.Net.UDPSocket.SendTo" => {
+            bn_rt::net::OP_UDP_SOCKET_SEND_TO => {
                 require_arity(name, arguments, 4, span)?;
-                let Value::UdpSocket(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "UDPSocket",
-                        "non-UDPSocket value",
-                        "HOST.Net.UDPSocket.SendTo",
-                        span,
-                    ));
-                };
+                let id = udp_id(arguments, bn_rt::net::OP_UDP_SOCKET_SEND_TO, span)?;
                 let endpoint = net_endpoint(&arguments[1], span)?;
                 let Value::Pointer { handle, .. } = arguments[2] else {
                     return Err(type_mismatch(
@@ -186,7 +252,11 @@ impl NetProvider {
                     .ok()
                     .filter(|value| *value <= capacity)
                     .ok_or_else(|| {
-                        runtime_error(bn_diag::DiagId::LIMIT, "datagram exceeds the buffer", span)
+                        runtime_error(
+                            bn_diag::DiagId::LIMIT,
+                            bn_rt::net::ERR_DATAGRAM_EXCEEDS_BUFFER,
+                            span,
+                        )
                     })?;
                 let bytes = (0..count)
                     .map(|index| {
@@ -201,28 +271,38 @@ impl NetProvider {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                match bn_rt::net::udp_send_to(self.udp_sockets.get(&id), endpoint, &bytes) {
-                    Ok(sent) => Ok(Value::Integer(
-                        i128::try_from(sent).unwrap_or(i128::MAX),
-                        IntegerType::Int32,
-                    )),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_rt::net::OP_UDP_SOCKET_SEND_TO,
+                        "action.udp_send_to",
+                    )
+                    .and_then(|()| {
+                        bn_rt::net::udp_send_to(self.udp_sockets.get(&id), endpoint, &bytes)
+                    }),
+                    |sent| {
+                        Value::Integer(
+                            i128::try_from(sent).unwrap_or(i128::MAX),
+                            IntegerType::Int32,
+                        )
+                    },
+                ))
             }
-            "HOST.Net.UDPSocket.Receive" => {
+            bn_rt::net::OP_UDP_SOCKET_RECEIVE => {
                 require_arity(name, arguments, 3, span)?;
-                let Value::UdpSocket(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "UDPSocket",
-                        "non-UDPSocket value",
-                        "HOST.Net.UDPSocket.Receive",
-                        span,
-                    ));
-                };
+                let id = udp_id(arguments, bn_rt::net::OP_UDP_SOCKET_RECEIVE, span)?;
                 let (maximum, _) = integer(&arguments[1], span)?;
                 let (timeout, _) = integer(&arguments[2], span)?;
-                match bn_rt::net::udp_receive(self.udp_sockets.get(&id), maximum, timeout) {
-                    Ok(packet) => Ok(Value::Record {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_rt::net::OP_UDP_SOCKET_RECEIVE,
+                        "action.udp_receive",
+                    )
+                    .and_then(|()| {
+                        bn_rt::net::udp_receive(self.udp_sockets.get(&id), maximum, timeout)
+                    }),
+                    |packet| Value::Record {
                         record: RecordValue::new(
                             "HOST.Net.UDPPacket",
                             vec![
@@ -239,72 +319,55 @@ impl NetProvider {
                                 Value::Boolean(packet.truncated()),
                             ],
                         ),
-                    }),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                    },
+                ))
             }
-            "HOST.Net.UDPPacket.Source" => {
+            bn_rt::net::OP_UDP_PACKET_SOURCE => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.UDPPacket",
-                    "HOST.Net.UDPPacket.Source",
+                    UDP_PACKET_SOURCE,
+                    "UDPPacket.source field",
+                    bn_rt::net::OP_UDP_PACKET_SOURCE,
                     span,
-                )?
-                .get(UDP_PACKET_SOURCE)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "UDPPacket.source field",
-                        "missing field",
-                        "HOST.Net.UDPPacket.Source",
-                        span,
-                    )
-                })
+                )
             }
-            "HOST.Net.UDPPacket.Size" => {
+            bn_rt::net::OP_UDP_PACKET_SIZE => {
                 require_arity(name, arguments, 1, span)?;
                 let packet = record(
                     &arguments[0],
                     "HOST.Net.UDPPacket",
-                    "HOST.Net.UDPPacket.Size",
+                    bn_rt::net::OP_UDP_PACKET_SIZE,
                     span,
                 )?;
                 let Some(Value::Vector(bytes)) = packet.get(UDP_PACKET_BYTES) else {
                     return Err(type_mismatch(
                         "UDPPacket.bytes vector",
                         "missing or invalid field",
-                        "HOST.Net.UDPPacket.Size",
+                        bn_rt::net::OP_UDP_PACKET_SIZE,
                         span,
                     ));
                 };
                 integer_from_i128_count(bytes.len() as i128, span)
             }
-            "HOST.Net.UDPPacket.WasTruncated" => {
+            bn_rt::net::OP_UDP_PACKET_WAS_TRUNCATED => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.UDPPacket",
-                    "HOST.Net.UDPPacket.WasTruncated",
+                    UDP_PACKET_TRUNCATED,
+                    "UDPPacket.truncated field",
+                    bn_rt::net::OP_UDP_PACKET_WAS_TRUNCATED,
                     span,
-                )?
-                .get(UDP_PACKET_TRUNCATED)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "UDPPacket.truncated field",
-                        "missing field",
-                        "HOST.Net.UDPPacket.WasTruncated",
-                        span,
-                    )
-                })
+                )
             }
-            "HOST.Net.UDPPacket.CopyTo" => {
+            bn_rt::net::OP_UDP_PACKET_COPY_TO => {
                 require_arity(name, arguments, 3, span)?;
                 let packet = record(
                     &arguments[0],
                     "HOST.Net.UDPPacket",
-                    "HOST.Net.UDPPacket.CopyTo",
+                    bn_rt::net::OP_UDP_PACKET_COPY_TO,
                     span,
                 )?;
                 let Value::Pointer { handle, .. } = arguments[1] else {
@@ -320,7 +383,7 @@ impl NetProvider {
                     return Err(type_mismatch(
                         "UDPPacket.bytes vector",
                         "missing or invalid field",
-                        "HOST.Net.UDPPacket.CopyTo",
+                        bn_rt::net::OP_UDP_PACKET_COPY_TO,
                         span,
                     ));
                 };
@@ -340,49 +403,38 @@ impl NetProvider {
                     IntegerType::Int32,
                 ))
             }
-            "HOST.Net.UDPSocket.Close" => {
+            bn_rt::net::OP_UDP_SOCKET_CLOSE => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::UdpSocket(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "UDPSocket",
-                        "non-UDPSocket value",
-                        "HOST.Net.UDPSocket.Close",
-                        span,
-                    ));
-                };
+                let id = udp_id(arguments, bn_rt::net::OP_UDP_SOCKET_CLOSE, span)?;
                 self.udp_sockets.remove(&id);
                 Ok(Value::Null)
             }
-            "HOST.Net.UDPSocket.LocalEndpoint" => {
+            bn_rt::net::OP_UDP_SOCKET_LOCAL_ENDPOINT => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::UdpSocket(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "UDPSocket",
-                        "non-UDPSocket value",
-                        "HOST.Net.UDPSocket.LocalEndpoint",
-                        span,
-                    ));
-                };
-                match bn_rt::net::udp_local_endpoint(self.udp_sockets.get(&id)) {
-                    Ok(endpoint) => Ok(endpoint_value(endpoint)),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                let id = udp_id(arguments, bn_rt::net::OP_UDP_SOCKET_LOCAL_ENDPOINT, span)?;
+                Ok(net_result(
+                    bn_rt::net::udp_local_endpoint(self.udp_sockets.get(&id)),
+                    endpoint_value,
+                ))
             }
-            "HOST.Net.Addresses.Count" => {
+            bn_rt::net::OP_ADDRESSES_COUNT => {
                 require_arity(name, arguments, 1, span)?;
                 let values = net_addresses(&arguments[0], span)?;
-                integer_from_i128_count(values.len() as i128, span)
+                let ok = authorized(core, bn_rt::net::OP_ADDRESSES_COUNT, "action.addresses_get")
+                    .is_ok();
+                integer_from_i128_count(if ok { values.len() as i128 } else { -2 }, span)
             }
-            "HOST.Net.Addresses.Get" => {
+            bn_rt::net::OP_ADDRESSES_GET => {
                 require_arity(name, arguments, 2, span)?;
                 let values = net_addresses(&arguments[0], span)?;
                 let (index, _) = integer(&arguments[1], span)?;
                 // `Address OR Error`: an index outside the result is an `Error`,
                 // as natively, never a trap.
-                Ok(match bn_rt::net::address_index(values.len(), index) {
-                    Ok(position) => values[position].clone(),
-                    Err(error) => net_error(&error),
-                })
+                Ok(net_result(
+                    authorized(core, bn_rt::net::OP_ADDRESSES_GET, "action.addresses_get")
+                        .and_then(|()| bn_rt::net::address_index(values.len(), index)),
+                    |position| values[position].clone(),
+                ))
             }
 
             _ => Err(runtime_error(
@@ -395,45 +447,41 @@ impl NetProvider {
 
     fn host_net_address_call(
         &mut self,
-        _core: &mut dyn CoreContext,
+        core: &mut dyn CoreContext,
         name: &str,
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
         match name {
-            "HOST.Net.Address.Parse" => {
+            bn_rt::net::OP_ADDRESS_PARSE => {
                 require_arity(name, arguments, 1, span)?;
                 let Value::String(text) = &arguments[0] else {
                     return Err(type_mismatch(
                         "STRING",
                         "non-STRING value",
-                        "HOST.Net.Address.Parse",
+                        bn_rt::net::OP_ADDRESS_PARSE,
                         span,
                     ));
                 };
-                match bn_rt::net::parse_address(text) {
-                    Ok(address) => Ok(Value::Record {
-                        record: RecordValue::new(
-                            "HOST.Net.Address",
-                            vec![Value::String(shared_string(address.to_string()))],
-                        ),
-                    }),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(core, bn_rt::net::OP_ADDRESS_PARSE, "action.address_parse")
+                        .and_then(|()| bn_rt::net::parse_address(text)),
+                    |address| address_value(address.as_std()),
+                ))
             }
-            "HOST.Net.Address.ToString" => {
+            bn_rt::net::OP_ADDRESS_TO_STRING => {
                 require_arity(name, arguments, 1, span)?;
                 let address = record(
                     &arguments[0],
                     "HOST.Net.Address",
-                    "HOST.Net.Address.ToString",
+                    bn_rt::net::OP_ADDRESS_TO_STRING,
                     span,
                 )?;
                 let Some(Value::String(value)) = address.get(ADDRESS_VALUE) else {
                     return Err(type_mismatch(
                         "Address.value STRING",
                         "missing or invalid field",
-                        "HOST.Net.Address.ToString",
+                        bn_rt::net::OP_ADDRESS_TO_STRING,
                         span,
                     ));
                 };
@@ -458,12 +506,12 @@ impl NetProvider {
                 };
                 Ok(Value::Boolean(value))
             }
-            "HOST.Net.Endpoint.Create" => {
+            bn_rt::net::OP_ENDPOINT_CREATE => {
                 require_arity(name, arguments, 2, span)?;
                 record(
                     &arguments[0],
                     "HOST.Net.Address",
-                    "HOST.Net.Endpoint.Create",
+                    bn_rt::net::OP_ENDPOINT_CREATE,
                     span,
                 )?;
                 let (port, _) = integer(&arguments[1], span)?;
@@ -484,56 +532,43 @@ impl NetProvider {
                     ),
                 })
             }
-            "HOST.Net.Endpoint.Address" => {
+            bn_rt::net::OP_ENDPOINT_ADDRESS => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.Endpoint",
-                    "HOST.Net.Endpoint.Address",
+                    ENDPOINT_ADDRESS,
+                    "Endpoint.address field",
+                    bn_rt::net::OP_ENDPOINT_ADDRESS,
                     span,
-                )?
-                .get(ENDPOINT_ADDRESS)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "Endpoint.address field",
-                        "missing field",
-                        "HOST.Net.Endpoint.Address",
-                        span,
-                    )
-                })
+                )
             }
-            "HOST.Net.Endpoint.Port" => {
+            bn_rt::net::OP_ENDPOINT_PORT => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.Endpoint",
-                    "HOST.Net.Endpoint.Port",
+                    ENDPOINT_PORT,
+                    "Endpoint.port field",
+                    bn_rt::net::OP_ENDPOINT_PORT,
                     span,
-                )?
-                .get(ENDPOINT_PORT)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "Endpoint.port field",
-                        "missing field",
-                        "HOST.Net.Endpoint.Port",
-                        span,
-                    )
-                })
+                )
             }
-            "HOST.Net.CIDR.Parse" => {
+            bn_rt::net::OP_CIDR_PARSE => {
                 require_arity(name, arguments, 1, span)?;
                 let Value::String(text) = &arguments[0] else {
                     return Err(type_mismatch(
                         "STRING",
                         "non-STRING value",
-                        "HOST.Net.CIDR.Parse",
+                        bn_rt::net::OP_CIDR_PARSE,
                         span,
                     ));
                 };
-                match bn_rt::net::parse_cidr(text) {
-                    Ok(cidr) => Ok(Value::Record {
+                let action = bn_catalog::fill("net", "cidr.parse.action", &[("text", &text)]);
+                Ok(net_result(
+                    authorized_text(core, bn_rt::net::OP_CIDR_PARSE, &action)
+                        .and_then(|()| bn_rt::net::parse_cidr(text)),
+                    |cidr| Value::Record {
                         record: RecordValue::new(
                             "HOST.Net.CIDR",
                             vec![
@@ -544,23 +579,22 @@ impl NetProvider {
                                 ),
                             ],
                         ),
-                    }),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                    },
+                ))
             }
-            "HOST.Net.CIDR.Contains" => {
+            bn_rt::net::OP_CIDR_CONTAINS => {
                 require_arity(name, arguments, 2, span)?;
                 let cidr = record(
                     &arguments[0],
                     "HOST.Net.CIDR",
-                    "HOST.Net.CIDR.Contains",
+                    bn_rt::net::OP_CIDR_CONTAINS,
                     span,
                 )?;
                 let Some(Value::String(network)) = cidr.get(CIDR_NETWORK) else {
                     return Err(type_mismatch(
                         "CIDR.network STRING",
                         "missing or invalid field",
-                        "HOST.Net.CIDR.Contains",
+                        bn_rt::net::OP_CIDR_CONTAINS,
                         span,
                     ));
                 };
@@ -568,21 +602,21 @@ impl NetProvider {
                     return Err(type_mismatch(
                         "CIDR.prefix INTEGER",
                         "missing or invalid field",
-                        "HOST.Net.CIDR.Contains",
+                        bn_rt::net::OP_CIDR_CONTAINS,
                         span,
                     ));
                 };
                 let address_record = record(
                     &arguments[1],
                     "HOST.Net.Address",
-                    "HOST.Net.CIDR.Contains",
+                    bn_rt::net::OP_CIDR_CONTAINS,
                     span,
                 )?;
                 let Some(Value::String(address)) = address_record.get(ADDRESS_VALUE) else {
                     return Err(type_mismatch(
                         "Address.value STRING",
                         "missing or invalid field",
-                        "HOST.Net.CIDR.Contains",
+                        bn_rt::net::OP_CIDR_CONTAINS,
                         span,
                     ));
                 };
@@ -599,7 +633,7 @@ impl NetProvider {
                 })?;
                 Ok(Value::Boolean(cidr.contains(address)))
             }
-            "HOST.Net.CIDR.Network" | "HOST.Net.CIDR.PrefixLength" => {
+            bn_rt::net::OP_CIDR_NETWORK | bn_rt::net::OP_CIDR_PREFIX_LENGTH => {
                 require_arity(name, arguments, 1, span)?;
                 let cidr = record(
                     &arguments[0],
@@ -612,7 +646,7 @@ impl NetProvider {
                         return Err(type_mismatch(
                             "CIDR.network STRING",
                             "missing or invalid field",
-                            "HOST.Net.CIDR.Network",
+                            bn_rt::net::OP_CIDR_NETWORK,
                             span,
                         ));
                     };
@@ -627,7 +661,7 @@ impl NetProvider {
                         type_mismatch(
                             "CIDR.prefix INTEGER",
                             "missing or invalid field",
-                            "HOST.Net.CIDR.PrefixLength",
+                            bn_rt::net::OP_CIDR_PREFIX_LENGTH,
                             span,
                         )
                     })
@@ -637,65 +671,60 @@ impl NetProvider {
                 require_arity(name, arguments, 2, span)?;
                 let address = net_address(&arguments[0], span)?;
                 let (timeout, _) = integer(&arguments[1], span)?;
-                match bn_rt::net::ping_address(address, timeout) {
-                    Ok(reply) => Ok(ping_reply_value(reply)),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(core, bn_catalog::text("net", "member.ping"), "action.ping")
+                        .and_then(|()| bn_rt::net::ping_address(address, timeout)),
+                    ping_reply_value,
+                ))
             }
             "HOST.Net.Neighbor" => {
                 require_arity(name, arguments, 1, span)?;
                 let address = net_address(&arguments[0], span)?;
-                match bn_rt::net::neighbor_of(address) {
-                    Ok(neighbor) => Ok(address_value(neighbor.as_std())),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.neighbor"),
+                        "action.neighbor",
+                    )
+                    .and_then(|()| bn_rt::net::neighbor_of(address)),
+                    |neighbor| address_value(neighbor.as_std()),
+                ))
             }
             "HOST.Net.Reverse" => {
                 require_arity(name, arguments, 2, span)?;
                 let address = net_address(&arguments[0], span)?;
                 let (timeout, _) = integer(&arguments[1], span)?;
-                match bn_rt::net::reverse_lookup(address, timeout) {
-                    Ok(name) => Ok(Value::String(shared_string(name))),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.reverse"),
+                        "action.reverse",
+                    )
+                    .and_then(|()| bn_rt::net::reverse_lookup(address, timeout)),
+                    |name| Value::String(shared_string(name)),
+                ))
             }
-            "HOST.Net.PingReply.Address" => {
+            bn_rt::net::OP_PING_REPLY_ADDRESS => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.PingReply",
-                    "HOST.Net.PingReply.Address",
+                    PING_REPLY_ADDRESS,
+                    "PingReply.address field",
+                    bn_rt::net::OP_PING_REPLY_ADDRESS,
                     span,
-                )?
-                .get(PING_REPLY_ADDRESS)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "PingReply.address field",
-                        "missing field",
-                        "HOST.Net.PingReply.Address",
-                        span,
-                    )
-                })
+                )
             }
-            "HOST.Net.PingReply.RoundTripMicroseconds" => {
+            bn_rt::net::OP_PING_REPLY_RTT_US => {
                 require_arity(name, arguments, 1, span)?;
-                record(
+                record_field(
                     &arguments[0],
                     "HOST.Net.PingReply",
-                    "HOST.Net.PingReply.RoundTripMicroseconds",
+                    PING_REPLY_ROUND_TRIP_MICROSECONDS,
+                    "PingReply.roundTripMicroseconds field",
+                    bn_rt::net::OP_PING_REPLY_RTT_US,
                     span,
-                )?
-                .get(PING_REPLY_ROUND_TRIP_MICROSECONDS)
-                .cloned()
-                .ok_or_else(|| {
-                    type_mismatch(
-                        "PingReply.roundTripMicroseconds field",
-                        "missing field",
-                        "HOST.Net.PingReply.RoundTripMicroseconds",
-                        span,
-                    )
-                })
+                )
             }
 
             _ => Err(runtime_error(
@@ -729,26 +758,20 @@ impl NetProvider {
                     .iter()
                     .map(|endpoint| net_endpoint(endpoint, span))
                     .collect::<Result<Vec<_>, _>>()?;
-                if self.tcp_streams.len()
-                    + self.udp_sockets.len()
-                    + self.tcp_listeners.values().map(Vec::len).sum::<usize>()
-                    + endpoints.len()
-                    > bn_limits::web_limits().socket_handles_max
-                {
-                    return Ok(net_error(&bn_rt::net::quota_exceeded(
-                        "HOST.Net.TCPListen",
-                        "listen",
-                    )));
-                }
-                match bn_rt::net::tcp_listen(&endpoints, backlog) {
-                    Ok(listeners) => {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.tcp.listen"),
+                        "action.tcp_listen",
+                    )
+                    .and_then(|()| bn_rt::net::tcp_listen(&endpoints, backlog)),
+                    |listeners| {
                         let id = self.next_tcp_listener;
                         self.next_tcp_listener += 1;
                         self.tcp_listeners.insert(id, listeners);
-                        Ok(Value::TcpListener(id))
-                    }
-                    Err(error) => Ok(net_error(&error)),
-                }
+                        Value::TcpListener(id)
+                    },
+                ))
             }
             "HOST.Net.Resolve" => {
                 require_arity(name, arguments, 2, span)?;
@@ -761,77 +784,60 @@ impl NetProvider {
                     ));
                 };
                 let (timeout, _) = integer(&arguments[1], span)?;
-                match bn_rt::net::resolve_host(
-                    host,
-                    timeout,
-                    bn_limits::web_limits().resolved_addresses_max,
-                ) {
-                    Ok(addresses) => Ok(Value::Record {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.resolve"),
+                        "action.resolve",
+                    )
+                    .and_then(|()| {
+                        bn_rt::net::resolve_host(
+                            host,
+                            timeout,
+                            bn_limits::net_limits().resolved_addresses_max,
+                        )
+                    }),
+                    |addresses| Value::Record {
                         record: RecordValue::new(
                             "HOST.Net.Addresses",
                             vec![Value::vector(
                                 addresses
                                     .into_iter()
-                                    .map(|address| Value::Record {
-                                        record: RecordValue::new(
-                                            "HOST.Net.Address",
-                                            vec![Value::String(shared_string(address.to_string()))],
-                                        ),
-                                    })
+                                    .map(|address| address_value(address.as_std()))
                                     .collect(),
                             )],
                         ),
-                    }),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                    },
+                ))
             }
             "HOST.Net.TCPConnect" => {
                 require_arity(name, arguments, 2, span)?;
                 let endpoint = net_endpoint(&arguments[0], span)?;
                 let (timeout, _) = integer(&arguments[1], span)?;
-                if self.tcp_streams.len()
-                    + self.udp_sockets.len()
-                    + self.tcp_listeners.values().map(Vec::len).sum::<usize>()
-                    >= bn_limits::web_limits().socket_handles_max
-                {
-                    return Ok(net_error(&bn_rt::net::quota_exceeded(
-                        "HOST.Net.TCPConnect",
-                        format!("connect to {endpoint}"),
-                    )));
-                }
-                match bn_rt::net::tcp_connect(endpoint, timeout) {
-                    Ok(stream) => {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_catalog::text("net", "member.tcp.connect"),
+                        "action.tcp_connect",
+                    )
+                    .and_then(|()| bn_rt::net::tcp_connect(endpoint, timeout)),
+                    |stream| {
                         let id = self.next_tcp_stream;
                         self.next_tcp_stream += 1;
                         self.tcp_streams.insert(id, stream);
-                        Ok(Value::TcpStream(id))
-                    }
-                    Err(error) => Ok(net_error(&error)),
-                }
+                        Value::TcpStream(id)
+                    },
+                ))
             }
-            "HOST.Net.TCPStream.Close" => {
+            bn_rt::net::OP_TCP_STREAM_CLOSE => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream.Close",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream.Close", span)?;
                 self.tcp_streams.remove(&id);
                 Ok(Value::Null)
             }
-            "HOST.Net.TCPStream.Read" => {
+            bn_rt::net::OP_TCP_STREAM_READ => {
                 require_arity(name, arguments, 3, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream.Read",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream.Read", span)?;
                 let Value::Pointer { handle, .. } = arguments[1] else {
                     return Err(type_mismatch(
                         "BYTE buffer pointer",
@@ -848,6 +854,11 @@ impl NetProvider {
                     .ok_or_else(|| {
                         runtime_error(bn_diag::DiagId::LIMIT, "read exceeds the buffer", span)
                     })?;
+                if let Err(error) =
+                    authorized(core, bn_rt::net::OP_TCP_STREAM_READ, "action.tcp_read")
+                {
+                    return Ok(net_error(&error));
+                }
                 let mut bytes = vec![0; maximum];
                 let count = match bn_rt::net::tcp_read(self.tcp_streams.get_mut(&id), &mut bytes) {
                     Ok(0) => return Ok(Value::EndOfFile),
@@ -863,16 +874,9 @@ impl NetProvider {
                     IntegerType::Int32,
                 ))
             }
-            "HOST.Net.TCPStream.Write" => {
+            bn_rt::net::OP_TCP_STREAM_WRITE => {
                 require_arity(name, arguments, 3, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream.Write receiver",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream.Write receiver", span)?;
                 let Value::Pointer { handle, .. } = arguments[1] else {
                     return Err(type_mismatch(
                         "BYTE buffer pointer",
@@ -887,7 +891,11 @@ impl NetProvider {
                     .ok()
                     .filter(|value| *value <= capacity)
                     .ok_or_else(|| {
-                        runtime_error(bn_diag::DiagId::LIMIT, "write exceeds the buffer", span)
+                        runtime_error(
+                            bn_diag::DiagId::LIMIT,
+                            bn_rt::net::ERR_WRITE_EXCEEDS_BUFFER,
+                            span,
+                        )
                     })?;
                 let bytes = (0..count)
                     .map(|index| {
@@ -898,127 +906,85 @@ impl NetProvider {
                         })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                match bn_rt::net::tcp_write(self.tcp_streams.get_mut(&id), &bytes) {
-                    Ok(written) => Ok(Value::Integer(
-                        i128::try_from(written).unwrap_or(i128::MAX),
-                        IntegerType::Int32,
-                    )),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    authorized(core, bn_rt::net::OP_TCP_STREAM_WRITE, "action.tcp_write").and_then(
+                        |()| bn_rt::net::tcp_write(self.tcp_streams.get_mut(&id), &bytes),
+                    ),
+                    |written| {
+                        Value::Integer(
+                            i128::try_from(written).unwrap_or(i128::MAX),
+                            IntegerType::Int32,
+                        )
+                    },
+                ))
             }
-            "HOST.Net.TCPStream.LocalEndpoint" | "HOST.Net.TCPStream.RemoteEndpoint" => {
+            bn_rt::net::OP_TCP_STREAM_LOCAL_ENDPOINT
+            | bn_rt::net::OP_TCP_STREAM_REMOTE_ENDPOINT => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream endpoint",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream endpoint", span)?;
                 let remote = name.ends_with("RemoteEndpoint");
-                match bn_rt::net::tcp_endpoint(self.tcp_streams.get(&id), remote) {
-                    Ok(endpoint) => Ok(endpoint_value(endpoint)),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    bn_rt::net::tcp_endpoint(self.tcp_streams.get(&id), remote),
+                    endpoint_value,
+                ))
             }
-            "HOST.Net.TCPStream.SetTimeouts" => {
+            bn_rt::net::OP_TCP_STREAM_SET_TIMEOUTS => {
                 require_arity(name, arguments, 3, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream.SetTimeouts",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream.SetTimeouts", span)?;
                 let (read_ms, _) = integer(&arguments[1], span)?;
                 let (write_ms, _) = integer(&arguments[2], span)?;
-                match bn_rt::net::tcp_set_timeouts(self.tcp_streams.get(&id), read_ms, write_ms) {
-                    Ok(()) => Ok(Value::Null),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    bn_rt::net::tcp_set_timeouts(self.tcp_streams.get(&id), read_ms, write_ms),
+                    |()| Value::Null,
+                ))
             }
-            "HOST.Net.TCPListener.LocalEndpoint" => {
+            bn_rt::net::OP_TCP_LISTENER_LOCAL_ENDPOINT => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::TcpListener(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPListener",
-                        "non-TCPListener value",
-                        "TCPListener.LocalEndpoint",
-                        span,
-                    ));
-                };
-                match bn_rt::net::listener_endpoint(self.tcp_listeners.get(&id).map(Vec::as_slice))
-                {
-                    Ok(endpoint) => Ok(endpoint_value(endpoint)),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                let id = listener_id(arguments, "TCPListener.LocalEndpoint", span)?;
+                Ok(net_result(
+                    bn_rt::net::listener_endpoint(self.tcp_listeners.get(&id).map(Vec::as_slice)),
+                    endpoint_value,
+                ))
             }
-            "HOST.Net.TCPStream.ShutdownRead" | "HOST.Net.TCPStream.ShutdownWrite" => {
+            bn_rt::net::OP_TCP_STREAM_SHUTDOWN_READ | bn_rt::net::OP_TCP_STREAM_SHUTDOWN_WRITE => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::TcpStream(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPStream",
-                        "non-TCPStream value",
-                        "TCPStream.Shutdown",
-                        span,
-                    ));
-                };
+                let id = tcp_id(arguments, "TCPStream.Shutdown", span)?;
                 let reading = name.ends_with("ShutdownRead");
-                match bn_rt::net::tcp_shutdown(self.tcp_streams.get(&id), reading) {
-                    Ok(()) => Ok(Value::Null),
-                    Err(error) => Ok(net_error(&error)),
-                }
+                Ok(net_result(
+                    bn_rt::net::tcp_shutdown(self.tcp_streams.get(&id), reading),
+                    |()| Value::Null,
+                ))
             }
-            "HOST.Net.TCPListener.Accept" => {
+            bn_rt::net::OP_TCP_LISTENER_ACCEPT => {
                 require_arity(name, arguments, 2, span)?;
-                let Value::TcpListener(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPListener",
-                        "non-TCPListener value",
-                        "TCPListener.Accept",
-                        span,
-                    ));
-                };
+                let id = listener_id(arguments, "TCPListener.Accept", span)?;
                 let (timeout, _) = integer(&arguments[1], span)?;
-                if self.tcp_streams.len()
-                    + self.udp_sockets.len()
-                    + self.tcp_listeners.values().map(Vec::len).sum::<usize>()
-                    >= bn_limits::web_limits().socket_handles_max
-                {
-                    return Ok(net_error(&bn_rt::net::quota_exceeded(
-                        "HOST.Net.TCPListener.Accept",
-                        "accept a connection",
-                    )));
-                }
-                match bn_rt::net::tcp_accept(
-                    self.tcp_listeners.get(&id).map(Vec::as_slice),
-                    timeout,
-                ) {
-                    Ok(stream) => {
+                Ok(net_result(
+                    authorized(
+                        core,
+                        bn_rt::net::OP_TCP_LISTENER_ACCEPT,
+                        "action.tcp_accept",
+                    )
+                    .and_then(|()| {
+                        bn_rt::net::tcp_accept(
+                            self.tcp_listeners.get(&id).map(Vec::as_slice),
+                            timeout,
+                        )
+                    }),
+                    |stream| {
                         let stream_id = self.next_tcp_stream;
                         self.next_tcp_stream += 1;
                         self.tcp_streams.insert(stream_id, stream);
-                        Ok(Value::TcpStream(stream_id))
-                    }
-                    Err(error) => Ok(net_error(&error)),
-                }
+                        Value::TcpStream(stream_id)
+                    },
+                ))
             }
-            "HOST.Net.TCPListener.Close" => {
+            bn_rt::net::OP_TCP_LISTENER_CLOSE => {
                 require_arity(name, arguments, 1, span)?;
-                let Value::TcpListener(id) = arguments[0] else {
-                    return Err(type_mismatch(
-                        "TCPListener",
-                        "non-TCPListener value",
-                        "TCPListener.Close",
-                        span,
-                    ));
-                };
+                let id = listener_id(arguments, "TCPListener.Close", span)?;
                 self.tcp_listeners.remove(&id);
                 Ok(Value::Null)
             }
-
             _ => Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
                 format!("host function '{name}' is not available"),
@@ -1027,3 +993,6 @@ impl NetProvider {
         }
     }
 }
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

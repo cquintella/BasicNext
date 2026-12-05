@@ -3,7 +3,31 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::source::Span;
+
+/// The identity of one expression node: the key semantic analysis records
+/// its type under and lowering reads it back with. A span is not an
+/// identity: a desugared node (the read of a compound assignment) shares its
+/// source text with another node. Ids come from one process-wide counter, so
+/// the nodes of separate parses analysed together (imported modules, session
+/// turns, cached ASTs) never share one; a `u64` never wraps in practice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct ExprId(u64);
+
+impl ExprId {
+    /// The id of a node moved out of the tree while it is dropped; it is
+    /// never analysed or looked up.
+    const DETACHED: Self = Self(0);
+
+    /// A new id, distinct from every id handed out before in this process.
+    #[must_use]
+    pub fn fresh() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 #[derive(Debug)]
 pub struct Program {
@@ -31,6 +55,7 @@ pub enum Item {
     Declaration {
         exported: bool,
         asynchronous: bool,
+        bodyless: bool,
         kind: DeclarationKind,
         name: String,
         base_class: Option<TypeReference>,
@@ -89,6 +114,10 @@ pub enum Statement {
         initialized: bool,
         initializer: Option<Expression>,
         additional_initializers: Vec<Expression>,
+        /// An interactive session supplies the value of this binding, already
+        /// initialized, from an earlier turn (ide-tooling.md, "Interactive
+        /// sessions"): it has no initializer and lowers to no store.
+        supplied: bool,
         span: Span,
     },
     /// `LET [name AS type, ...] = source` (0.6.5). Lowering turns it into
@@ -237,6 +266,19 @@ pub enum DeclarationKind {
 pub struct Expression {
     pub kind: ExpressionKind,
     pub span: Span,
+    pub id: ExprId,
+}
+
+impl Expression {
+    /// A new node with a fresh [`ExprId`].
+    #[must_use]
+    pub fn new(kind: ExpressionKind, span: Span) -> Self {
+        Self {
+            kind,
+            span,
+            id: ExprId::fresh(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -279,6 +321,10 @@ pub enum ExpressionKind {
     },
     Call {
         callee: Box<Expression>,
+        arguments: Vec<Expression>,
+    },
+    AsyncCoreSubmit {
+        target: Box<Expression>,
         arguments: Vec<Expression>,
     },
     Member {
@@ -331,13 +377,12 @@ pub fn compound_binary_operator(operator: &str) -> Option<&'static str> {
 }
 
 impl Statement {
-    /// `target op= value` is `target = target op value` (0.6.md, "Compound
+    /// `target op= value` is `target = target op value` (0.7.md, "Compound
     /// assignment"), so analysis applies the one rule of `=`. The statement
     /// keeps the compound `operator` because lowering still evaluates the
     /// place once and first. The left operand of the binary reads the place;
-    /// its span is the empty span just after the target, so the type the
-    /// analyzer gives that read (possibly narrowed) never overwrites the
-    /// target's.
+    /// it is its own node (its own [`ExprId`]), so the type the analyzer gives
+    /// that read (possibly narrowed) never overwrites the target's.
     #[must_use]
     pub fn assignment(target: Expression, operator: String, value: Expression, span: Span) -> Self {
         let Some(binary_operator) = compound_binary_operator(&operator) else {
@@ -348,14 +393,9 @@ impl Statement {
                 span,
             };
         };
-        let read = Expression {
-            span: Span {
-                start: target.span.end,
-                end: target.span.end,
-            },
-            kind: target.kind.clone(),
-        };
+        let read = Expression::new(target.kind.clone(), target.span);
         let binary = Expression {
+            id: ExprId::fresh(),
             span: Span {
                 start: target.span.start,
                 end: value.span.end,
@@ -373,4 +413,81 @@ impl Statement {
             span,
         }
     }
+}
+
+/// A chain of binary or unary operators is as deep as it is long: the
+/// derived drop would recurse once per term and overflow the stack on a long
+/// chain. This drop moves the operands of each operator node out onto a
+/// heap list first, so every node is dropped with no operator child left.
+/// Other nodes nest only as deep as the parser's nesting limit allows.
+impl Drop for Expression {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        take_operands(&mut self.kind, &mut pending);
+        while let Some(mut expression) = pending.pop() {
+            take_operands(&mut expression.kind, &mut pending);
+        }
+    }
+}
+
+fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
+    match kind {
+        ExpressionKind::Input { prompt: Some(expr) } => pending.push(take_operand(expr)),
+        ExpressionKind::Length { operand }
+        | ExpressionKind::SizeOf { operand }
+        | ExpressionKind::Unary { operand, .. } => pending.push(take_operand(operand)),
+        ExpressionKind::Member { object, .. } => pending.push(take_operand(object)),
+        ExpressionKind::Increment { target, .. } => pending.push(take_operand(target)),
+        ExpressionKind::Binary { left, right, .. } => {
+            pending.push(take_operand(left));
+            pending.push(take_operand(right));
+        }
+        ExpressionKind::Index { object, index } => {
+            pending.push(take_operand(object));
+            pending.push(take_operand(index));
+        }
+        ExpressionKind::Call { callee, arguments } => {
+            pending.push(take_operand(callee));
+            pending.append(arguments);
+        }
+        ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+            pending.push(take_operand(target));
+            pending.append(arguments);
+        }
+        ExpressionKind::Vector { values } => pending.append(values),
+        ExpressionKind::New { arguments, .. } => pending.append(arguments),
+        ExpressionKind::Cast { value, type_ref } => {
+            pending.push(take_operand(value));
+            take_type_ref_expressions(type_ref, pending);
+        }
+        ExpressionKind::TypeTest { type_ref } => take_type_ref_expressions(type_ref, pending),
+        ExpressionKind::Literal(_)
+        | ExpressionKind::Name { .. }
+        | ExpressionKind::Super
+        | ExpressionKind::Input { prompt: None }
+        | ExpressionKind::HostCapability { .. } => {}
+    }
+}
+
+fn take_type_ref_expressions(type_ref: &mut TypeReference, pending: &mut Vec<Expression>) {
+    for atom in &mut type_ref.alternatives {
+        for dim in &mut atom.dimensions {
+            if let VectorDimension::Expression(expr) = dim {
+                pending.push(take_operand(expr));
+            }
+        }
+    }
+}
+
+/// Moves the operand out, leaving a leaf (`SUPER`, no children) in its place.
+fn take_operand(slot: &mut Expression) -> Expression {
+    let span = slot.span;
+    std::mem::replace(
+        slot,
+        Expression {
+            kind: ExpressionKind::Super,
+            span,
+            id: ExprId::DETACHED,
+        },
+    )
 }

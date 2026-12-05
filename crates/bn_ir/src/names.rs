@@ -35,13 +35,22 @@ pub enum EmittedNameKind {
 /// Suffixes (after the last `.`) that name a synthesised function. Backends
 /// may match these and nothing else.
 pub(crate) const SYNTHESISED_SUFFIXES: &[(&str, EmittedNameKind)] = &[
-    ("CONSTRUCTOR", EmittedNameKind::Constructor),
+    (CONSTRUCTOR_SUFFIX, EmittedNameKind::Constructor),
     ("DESTRUCTOR", EmittedNameKind::Destructor),
     ("$fields", EmittedNameKind::FieldInit),
     ("$init", EmittedNameKind::Init),
     ("$default", EmittedNameKind::Default),
     ("$release", EmittedNameKind::ReleaseFields),
 ];
+
+/// Suffix of a class constructor (`<Class>.CONSTRUCTOR`).
+pub const CONSTRUCTOR_SUFFIX: &str = "CONSTRUCTOR";
+
+/// The emitted name of `class`'s constructor (`<Class>.CONSTRUCTOR`).
+#[must_use]
+pub fn constructor_name(class: &str) -> String {
+    format!("{class}.{CONSTRUCTOR_SUFFIX}")
+}
 
 /// Name of the entry function.
 pub const ENTRY: &str = "Start";
@@ -54,7 +63,7 @@ pub const SESSION_ENTRY: &str = "__session_entry";
 pub const SUPER_PREFIX: &str = "@super:";
 
 /// Prefix of an imported module namespace (`#<ModuleId>.<Name>`).
-pub(crate) const MODULE_PREFIX: char = '#';
+pub const MODULE_PREFIX: char = '#';
 
 /// Intrinsic callees: names a `Call` may target that have **no** `Function`
 /// body in the module. Every backend must implement each one natively; the
@@ -65,11 +74,11 @@ pub const INTRINSICS: &[&str] = &[FOR_CONDITION, FOR_FITS, STOPPING, STOP_CODE];
 pub const FOR_CONDITION: &str = "$for_condition";
 
 /// `$for_fits(current, step)`: `current + step` stays inside `current`'s type.
-/// A counted `FOR` ends instead of overflowing (0.6.md, control flow, C3).
+/// A counted `FOR` ends instead of overflowing (0.7.md, control flow, C3).
 pub const FOR_FITS: &str = "$for_fits";
 
 /// `$stopping()` (`BOOLEAN`): a `STOP` ran in the call just made, so this
-/// function releases its locals and stops too (0.6.md, "`STOP`").
+/// function releases its locals and stops too (0.7.md, "`STOP`").
 pub const STOPPING: &str = "$stopping";
 
 /// `$stop_code()` (`INTEGER`): the code of that `STOP`.
@@ -134,12 +143,6 @@ fn is_identifier(text: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The `BNLog` class whose values are counted handles: a copy retains one,
-/// the end of a binding releases one, and the last release destroys it,
-/// closing its destination. Lowering and the ownership
-/// check apply the same rule; other library types are not counted yet.
-pub const BNLOG_COUNTED_CLASS: &str = "Logger";
-
 /// The type name of `HOST.Exec.Result` (catalog `modules`).
 #[must_use]
 pub fn exec_result() -> &'static str {
@@ -161,104 +164,6 @@ pub fn is_counted_host_handle(name: &str) -> bool {
     .any(|key| bn_catalog::text("modules", key) == name)
 }
 
-/// A `BNCrypto` handle whose binding holds one count in the runtime table.
-/// The last release wipes `Bytes`, `Secret`, `SecretKey` and `PrivateKey`.
-#[must_use]
-pub fn is_bncrypto_counted_handle(name: &str) -> bool {
-    matches!(
-        name,
-        "Bytes"
-            | "Key"
-            | "Secret"
-            | "SecretKey"
-            | "PublicKey"
-            | "PrivateKey"
-            | "Hasher"
-            | "MacStream"
-    )
-}
-
-/// `BNCrypto.KeyPair`: a record of two counted keys. Releasing the record
-/// releases each key's count and frees the record.
-#[must_use]
-pub fn is_bncrypto_counted_record(name: &str) -> bool {
-    name == "KeyPair"
-}
-
-/// The `BNJson` class whose binding holds one count in the document table.
-pub const BNJSON_COUNTED_CLASS: &str = "Json";
-
-/// The `BNData` class whose binding holds one count in the frame table.
-pub const BNDATA_COUNTED_CLASS: &str = "DataFrame";
-
-/// The `BNSqlite` class whose binding holds one count in the connection table.
-pub const BNSQLITE_COUNTED_CLASS: &str = "Connection";
-
-/// A `BNCompress` handle whose binding holds one count in the runtime table.
-#[must_use]
-pub fn is_bncompress_counted_handle(name: &str) -> bool {
-    matches!(name, "Bytes" | "ZipArchive")
-}
-
 #[cfg(test)]
-mod tests {
-    use super::{EmittedNameKind, classify};
-
-    #[test]
-    fn documented_shapes_classify() {
-        assert_eq!(classify("Start"), Some(EmittedNameKind::Entry));
-        assert_eq!(
-            classify("Counter.CONSTRUCTOR"),
-            Some(EmittedNameKind::Constructor)
-        );
-        assert_eq!(
-            classify("Counter.DESTRUCTOR"),
-            Some(EmittedNameKind::Destructor)
-        );
-        assert_eq!(
-            classify("Counter.$fields"),
-            Some(EmittedNameKind::FieldInit)
-        );
-        assert_eq!(classify("Counter.$init"), Some(EmittedNameKind::Init));
-        assert_eq!(classify("Point.$default"), Some(EmittedNameKind::Default));
-        assert_eq!(classify("Counter.Inc"), Some(EmittedNameKind::User));
-        assert_eq!(classify("Helper"), Some(EmittedNameKind::User));
-        assert_eq!(classify("#3.Greeting.Value"), Some(EmittedNameKind::User));
-        assert_eq!(classify("#3.Box.$default"), Some(EmittedNameKind::Default));
-        assert_eq!(classify("@super:Animal.Speak"), Some(EmittedNameKind::User));
-        assert_eq!(
-            classify("@super:Animal.DESTRUCTOR"),
-            Some(EmittedNameKind::Destructor)
-        );
-    }
-
-    #[test]
-    fn intrinsics_are_callees_not_functions() {
-        assert!(super::is_intrinsic("$for_condition"));
-        assert!(!super::is_intrinsic("$for_step"));
-        assert_eq!(
-            classify("$for_condition"),
-            None,
-            "intrinsics never appear as functions"
-        );
-    }
-
-    #[test]
-    fn undocumented_shapes_are_rejected() {
-        for bogus in [
-            "",
-            ".",
-            "Counter.",
-            ".Inc",
-            "Counter.$bogus",
-            "Counter.$fields.extra",
-            "#x.Name",
-            "#.Name",
-            "3Name",
-            "Counter.Inc.Twice",
-            "$bogus_intrinsic",
-        ] {
-            assert_eq!(classify(bogus), None, "{bogus:?} must not classify");
-        }
-    }
-}
+#[path = "names_tests.rs"]
+mod tests;

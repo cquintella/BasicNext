@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // An element of a vector literal whose element type is a STRUCT may itself be
-// a STRUCT literal (0.6.md, "STRUCT literals"): one and two dimensions, and
+// a STRUCT literal (0.7.md, "STRUCT literals"): one and two dimensions, and
 // inside a STRUCT field.
 STRUCT Point
     X AS INTEGER = 0

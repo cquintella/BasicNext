@@ -3,10 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The codes the native math ABI passes for a numeric vector: the element
-//! type and the descriptive statistic (`value-memory-abi.md`, `BNMath`
-//! vector reductions). `bnc` writes them and the runtime reads them, so both sides
-//! use this one table. A code is a position here and is never reused.
+//! The element-type codes the native reduction ABI passes for a numeric
+//! vector (`value-memory-abi.md`). `bnc` writes them and the runtime reads
+//! them, so both sides use this one table. A code is a position here and is
+//! never reused.
 
 use crate::{FloatType, IntegerType, Type};
 
@@ -28,24 +28,6 @@ const ELEMENTS: [NumericElement; 10] = [
     NumericElement::Integer(IntegerType::UInt64),
     NumericElement::Float(FloatType::Float32),
     NumericElement::Float(FloatType::Float64),
-];
-
-/// The `BNMath` statistics, by the member name; a code is a position.
-const STATISTICS: [&str; 14] = [
-    "MEAN",
-    "MEDIAN",
-    "QUARTILE1",
-    "QUARTILE3",
-    "RANGE",
-    "STDEV",
-    "VARIANCE",
-    "MODE",
-    "PVariance",
-    "PStdev",
-    "Skewness",
-    "Kurtosis",
-    "PSkewness",
-    "PKurtosis",
 ];
 
 #[expect(
@@ -93,21 +75,4 @@ impl NumericElement {
             .ok()
             .and_then(|position| ELEMENTS.get(position).copied())
     }
-}
-
-/// The ABI code of the `BNMath` statistic named `name` (`"MEAN"`, …).
-#[must_use]
-pub fn statistic_code(name: &str) -> Option<i32> {
-    STATISTICS
-        .iter()
-        .position(|statistic| *statistic == name)
-        .map(position_code)
-}
-
-/// The `BNMath` statistic name an ABI code denotes.
-#[must_use]
-pub fn statistic_name(code: i32) -> Option<&'static str> {
-    usize::try_from(code)
-        .ok()
-        .and_then(|position| STATISTICS.get(position).copied())
 }

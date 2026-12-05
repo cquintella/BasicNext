@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The 0.6.12 `HOST.FileSystem` operations of `bn_rt::file` (language/0.6/
+//! The 0.6.12 `HOST.FileSystem` operations of `bn_rt::file` (language/0.7/
 //! host.md, "Directories, private files, copy and move"): every row of its
 //! failure-code table and every field of the `Error`, the
 //! same for both backends. Paths are absolute: the working directory is

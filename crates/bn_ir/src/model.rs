@@ -121,16 +121,12 @@ pub struct Module {
     /// Fully qualified names of the declared `INTERFACE`s. A value of an
     /// interface type holds an object, so ownership applies to it.
     pub interfaces: BTreeSet<String>,
-    pub bndata_providers: HashSet<ModuleId>,
-    pub bnmath_providers: HashSet<ModuleId>,
-    pub bnlog_providers: HashSet<ModuleId>,
-    pub bnjson_providers: HashSet<ModuleId>,
-    pub bnweb_providers: HashSet<ModuleId>,
-    pub bndispatch_providers: HashSet<ModuleId>,
-    pub bncrypto_providers: HashSet<ModuleId>,
-    pub bncompress_providers: HashSet<ModuleId>,
-    pub bnsqlite_providers: HashSet<ModuleId>,
-    pub bnffi_providers: HashSet<ModuleId>,
+    /// Each library module served only through its binding descriptor, with
+    /// the name its provider is registered under (the module's name).
+    pub library_modules: HashMap<ModuleId, String>,
+    /// The binding descriptor of each library module that ships one
+    /// (`<Module>.binding` beside its `.bn`), read by the frontend.
+    pub library_bindings: HashMap<ModuleId, std::sync::Arc<crate::binding::BindingTable>>,
     pub filesystem_import: Option<Span>,
     pub clock_import: Option<Span>,
     pub random_import: Option<Span>,
@@ -138,11 +134,6 @@ pub struct Module {
     pub network_import: Option<Span>,
     pub exec_import: Option<Span>,
     pub env_import: Option<Span>,
-    pub bnlog_import: Option<Span>,
-    pub bnweb_import: Option<Span>,
-    pub bncompress_import: Option<Span>,
-    pub bnsqlite_import: Option<Span>,
-    pub bnffi_import: Option<Span>,
 }
 
 /// Role of a function in the module. The name of a
@@ -304,8 +295,8 @@ pub enum Instruction {
     },
     DispatchSubmit {
         destination: ValueId,
-        callee: ValueId,
-        queue: ValueId,
+        callee: Option<ValueId>,
+        queue: Option<ValueId>,
         task: ValueId,
         arguments: Vec<ValueId>,
         ty: Type,
@@ -313,7 +304,7 @@ pub enum Instruction {
     },
     DispatchAwait {
         destination: ValueId,
-        callee: ValueId,
+        callee: Option<ValueId>,
         ticket: ValueId,
         timeout: ValueId,
         ty: Type,
@@ -633,29 +624,30 @@ impl Module {
             .find(|function| function.kind == kind && function.owner.as_deref() == Some(owner))
     }
 
-    /// The standard library (`"BNMath"`, `"BNData"`, …) that module `id`
-    /// provides, if any. The interpreter routes `#<id>.<member>` callees to the
-    /// library provider registered under this name.
+    /// The standard library that module `id` provides, if any. The interpreter
+    /// routes `#<id>.<member>` callees to the library provider registered under this name.
     #[must_use]
-    pub fn standard_library_of(&self, id: ModuleId) -> Option<&'static str> {
-        [
-            (&self.bnmath_providers, "BNMath"),
-            (&self.bndata_providers, "BNData"),
-            (&self.bnlog_providers, "BNLog"),
-            (&self.bnjson_providers, "BNJson"),
-            (&self.bnweb_providers, "BNWeb"),
-            (&self.bndispatch_providers, "BNDispatch"),
-            (&self.bncrypto_providers, "BNCrypto"),
-            (
-                &self.bncompress_providers,
-                bn_catalog::text("modules", "module.compress"),
-            ),
-            (&self.bnsqlite_providers, "BNSqlite"),
-            (&self.bnffi_providers, "BNFfi"),
-        ]
-        .into_iter()
-        .find(|(providers, _)| providers.contains(&id))
-        .map(|(_, name)| name)
+    pub fn standard_library_of(&self, id: ModuleId) -> Option<&str> {
+        self.library_modules.get(&id).map(String::as_str)
+    }
+
+    /// Whether the program imports a library, so a FUNCTION value may name a
+    /// member that library writes in BN.
+    #[must_use]
+    pub fn has_library_body(&self) -> bool {
+        !self.library_modules.is_empty()
+    }
+
+    /// Whether `function` is a member a standard library writes in BN (a
+    /// `body` member): its name carries the library module's `#<id>.` prefix.
+    #[must_use]
+    pub fn is_library_body(&self, function: &Function) -> bool {
+        function
+            .name
+            .strip_prefix('#')
+            .and_then(|rest| rest.split_once('.'))
+            .and_then(|(id, _)| id.parse::<u32>().ok())
+            .is_some_and(|id| self.library_modules.contains_key(&ModuleId(id)))
     }
 
     /// Kind of the function named `name`, if it exists in this module.
@@ -665,5 +657,23 @@ impl Module {
             .iter()
             .find(|function| function.name == name)
             .map(|function| function.kind)
+    }
+
+    /// Declared parameter types of `name`, from the function type a constant
+    /// reference to it carries in the IR.
+    #[must_use]
+    pub fn declared_parameters(&self, name: &str) -> Option<&[Type]> {
+        self.functions
+            .iter()
+            .flat_map(|function| &function.blocks)
+            .flat_map(|block| &block.instructions)
+            .find_map(|instruction| match instruction {
+                Instruction::Constant {
+                    value: Constant::Function(callee),
+                    ty: Type::Function { parameters, .. },
+                    ..
+                } if callee == name => Some(parameters.as_slice()),
+                _ => None,
+            })
     }
 }

@@ -5,7 +5,7 @@
 
 // Run with BN_FS_POLICY=read-only in a directory holding `bytes.bin` (bytes
 // 0x61 0xFF). Every HOST.FileSystem code a program can provoke portably, on
-// both backends (language/0.6/host.md, "File system errors"; error.md).
+// both backends (language/0.7/host.md, "File system errors"; error.md).
 IMPORT HOST.FileSystem AS FS
 
 FUNCTION Report(label AS STRING, error AS Error) AS VOID

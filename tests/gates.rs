@@ -14,12 +14,16 @@
 mod migration_target;
 mod support;
 
+#[path = "gates/binding_table.rs"]
+mod binding_table;
 #[path = "gates/bni_performance.rs"]
 mod bni_performance;
+#[path = "gates/callee_names.rs"]
+mod callee_names;
 #[path = "gates/catalog_keys.rs"]
 mod catalog_keys;
-#[path = "gates/crypto_surface.rs"]
-mod crypto_surface;
+#[path = "gates/core_library_names.rs"]
+mod core_library_names;
 #[path = "gates/dependency_gate.rs"]
 mod dependency_gate;
 #[path = "gates/migration_ledger.rs"]
@@ -36,6 +40,8 @@ mod shared_cores;
 mod shared_logic;
 #[path = "gates/source_size.rs"]
 mod source_size;
+#[path = "gates/spec_decisions.rs"]
+mod spec_decisions;
 #[path = "gates/suppressions.rs"]
 mod suppressions;
 #[path = "gates/test_prereqs.rs"]
@@ -44,3 +50,12 @@ mod test_prereqs;
 mod test_support;
 #[path = "gates/text_literals.rs"]
 mod text_literals;
+#[path = "gates/unsafe_locations.rs"]
+mod unsafe_locations;
+
+#[path = "gates/abi_sdk.rs"]
+mod abi_sdk;
+#[path = "gates/distribution.rs"]
+mod distribution;
+#[path = "gates/test_layout.rs"]
+mod test_layout;

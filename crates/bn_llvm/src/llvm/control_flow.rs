@@ -24,6 +24,10 @@ impl EmittedControlFlow {
         self.current_label = label;
     }
 
+    pub(super) fn current_label(&self) -> &str {
+        &self.current_label
+    }
+
     pub(super) fn finish_block(&mut self, block: BlockId) {
         self.exits.insert(block.0, self.current_label.clone());
     }

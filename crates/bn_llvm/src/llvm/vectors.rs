@@ -11,6 +11,7 @@
     clippy::too_many_arguments
 )]
 use super::*;
+use super::{arc_ops::library_ownership, native_call};
 use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
@@ -22,9 +23,8 @@ pub(crate) use nested_vectors::nest;
 mod is_emission;
 pub(crate) use is_emission::emit_is;
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 pub(crate) fn free(text: &mut crate::ir::LlvmModule, pointer: O) {
     text.emit(I::call(T::Void, "free", vec![(T::Ptr, pointer)]));
@@ -135,6 +135,7 @@ pub(crate) fn emit_vector_length(
 
 pub(crate) fn emit_allocate(
     text: &mut crate::ir::LlvmModule,
+    site: &mut crate::native_args::CallSite<'_>,
     module: &Module,
     destination: ValueId,
     arguments: &[ValueId],
@@ -148,7 +149,7 @@ pub(crate) fn emit_allocate(
         // `NEW FS.File()` is a file that was never opened (host.md): a runtime
         // handle whose methods, Close aside, return `Error(FS.CLOSED)`.
         let union = handle_result_ty();
-        text.assign(format!("fsnewout{dest}"), I::alloca(T::I64));
+        text.entry_alloca(format!("fsnewout{dest}"), T::I64);
         text.emit(I::store(T::I64, O::int(0), r("fsnewout")));
         let call = I::call(T::I32, "bn_rt_file_new", vec![(T::Ptr, r("fsnewout"))]);
         text.assign(format!("fsnewrc{dest}"), call);
@@ -161,74 +162,12 @@ pub(crate) fn emit_allocate(
         text.assign(format!("v{dest}"), handle);
         return;
     }
-    if is_bndata_dataframe_type(module, ty) {
-        text.assign(format!("dfout{dest}"), I::alloca(T::I64));
-        let args = vec![
-            (T::Ptr, O::null()),
-            (T::I32, O::int(0)),
-            (T::Ptr, r("dfout")),
-        ];
-        let call = I::call(T::I32, "bn_rt_dataframe_create", args);
-        text.assign(format!("dfrc{dest}"), call);
-        text.assign(format!("dfhandle{dest}"), I::load(T::I64, r("dfout")));
-        let pointer = I::cast(CastOp::IntToPtr, T::I64, r("dfhandle"), T::Ptr);
-        text.assign(format!("v{dest}"), pointer);
-        return;
-    }
-    if is_bnweb_resource_type(module, ty) {
-        let Type::ImportedNamed { name, .. } = ty else {
-            unreachable!()
-        };
-        let (symbol, args) = match name.as_str() {
-            "Response" => ("bn_web_response_create", vec![]),
-            "Request" => ("bn_web_request_create", vec![]),
-            "Server" => ("bn_web_server_create", vec![]),
-            "CookieJar" => ("bn_web_cookie_jar_create", vec![]),
-            "SessionStore" => ("bn_web_session_store_create", vec![]),
-            "Scraper" => {
-                let html_arg = if let Some(arg) = arguments.first() {
-                    (T::Ptr, O::reg(format!("v{}", arg.0)))
-                } else {
-                    (T::Ptr, O::null())
-                };
-                ("bn_web_scraper_create", vec![html_arg])
-            }
-            "ACL" => ("bn_web_acl_create", vec![]),
-            "Client" => ("bn_web_client_create", vec![(T::I64, O::int(0))]),
-            _ => unreachable!(
-                "{}",
-                bn_catalog::text("llvm", "msg.unhandled_bnweb_resource_allocation")
-            ),
-        };
-        let call = I::call(T::I64, symbol, args);
-        text.assign(format!("webh{dest}"), call);
-        let pointer = I::cast(
-            CastOp::IntToPtr,
-            T::I64,
-            O::reg(format!("webh{dest}")),
-            T::Ptr,
-        );
-        text.assign(format!("v{dest}"), pointer);
-        return;
-    }
-    if is_bnffi_type(module, ty) {
-        let Type::ImportedNamed { name, .. } = ty else {
-            unreachable!()
-        };
-        let type_code = bnffi_type_code(name).expect("validated BNFfi class");
-        let call = I::call(
-            T::I64,
-            "bn_rt_ffi_new_record",
-            vec![(T::I32, O::int(i64::from(type_code)))],
-        );
-        text.assign(format!("ffih{dest}"), call);
-        let pointer = I::cast(
-            CastOp::IntToPtr,
-            T::I64,
-            O::reg(format!("ffih{dest}")),
-            T::Ptr,
-        );
-        text.assign(format!("v{dest}"), pointer);
+    if let Some((module_id, name)) = library_ownership::module_and_name(ty)
+        && let Some(table) = module.library_bindings.get(&module_id)
+        && let Some(bn_ir::binding::MemberBinding::Native(binding)) =
+            table.member(&bn_ir::names::constructor_name(name))
+    {
+        native_call::lower_native_call(text, site, destination, binding, arguments, analysis);
         return;
     }
     if let Type::Pointer { element, .. } = ty {
@@ -240,22 +179,36 @@ pub(crate) fn emit_allocate(
             T::I64 | T::Double | T::Ptr => 8,
             _ => 4,
         };
-        let len_op = if let Some(len_value) = arguments.first().copied() {
+        let count = if let Some(len_value) = arguments.first().copied() {
             let len_ty = analysis
                 .values
                 .get(&len_value)
                 .expect("validated allocate length type");
-            coerce_to_type(
-                text,
-                analysis.module,
-                len_value,
-                len_ty,
-                &Type::Integer(IntegerType::Int32),
-            )
+            let width = llvm_type(len_ty).expect("validated allocate length type");
+            if width == T::I128 {
+                v(len_value)
+            } else {
+                let widen = if crate::type_names::is_unsigned(len_ty) {
+                    CastOp::ZExt
+                } else {
+                    CastOp::SExt
+                };
+                text.assign(
+                    format!("alloccount{dest}"),
+                    I::cast(widen, width, v(len_value), T::I128),
+                );
+                r("alloccount")
+            }
         } else {
-            O::int(1)
+            O::int128(1)
         };
-        let length = len_op;
+        emit_region_size_checks(text, site, dest, &count, elem_bytes);
+        // The checks leave a count that fits `INTEGER`, the region's length.
+        text.assign(
+            format!("alloclen32{dest}"),
+            I::cast(CastOp::Trunc, T::I128, count, T::I32),
+        );
+        let length = r("alloclen32");
         let wide = I::cast(CastOp::ZExt, T::I32, length.clone(), T::I64);
         text.assign(format!("alloclen{dest}"), wide);
         let bytes = I::binary(BinaryOp::Mul, T::I64, r("alloclen"), O::uint(elem_bytes));
@@ -267,6 +220,17 @@ pub(crate) fn emit_allocate(
         text.assign(format!("allocall{dest}"), all);
         let args = vec![(T::I64, O::int(1)), (T::I64, r("allocall"))];
         text.assign(format!("allocbase{dest}"), I::call(T::Ptr, "calloc", args));
+        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r("allocbase"), O::null());
+        text.assign(format!("allocnull{dest}"), failed);
+        traps::emit_trap(
+            text,
+            site.block_id,
+            site.state,
+            &r("allocnull"),
+            format!("allocreserved{dest}"),
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            vec![("detail", memory_fact("allocation.not_reserved"))],
+        );
         let elements = I::gep(T::I8, r("allocbase"), vec![(T::I64, header)]);
         text.assign(format!("allocptr{dest}"), elements);
         emit_fat(
@@ -281,6 +245,53 @@ pub(crate) fn emit_allocate(
     let bytes = object_bytes.max(u64::from(OBJECT_HEADER_BYTES) + 4);
     let args = vec![(T::I64, O::int(1)), (T::I64, O::uint(bytes))];
     text.assign(format!("v{dest}"), I::call(T::Ptr, "calloc", args));
+}
+
+/// A catalog text of the `memory` domain as a trap fact.
+fn memory_fact(key: &str) -> Fact {
+    Fact::Text(bn_catalog::text("memory", key).into())
+}
+
+/// The size rule of `NEW T[n]` (`bn_core_memory::region_length`, shared with `bni`)
+/// before the allocation: the runtime records the failure and the site
+/// reports it. `count` is an `i128`.
+fn emit_region_size_checks(
+    text: &mut crate::ir::LlvmModule,
+    site: &mut crate::native_args::CallSite<'_>,
+    dest: u32,
+    count: &O,
+    elem_bytes: u64,
+) {
+    let low = format!("alloccountlo{dest}");
+    text.assign(&low, I::cast(CastOp::Trunc, T::I128, count.clone(), T::I64));
+    let upper = format!("alloccounthi128_{dest}");
+    let shift = I::binary(BinaryOp::LShr, T::I128, count.clone(), O::int128(64));
+    text.assign(&upper, shift);
+    let high = format!("alloccounthi{dest}");
+    text.assign(
+        &high,
+        I::cast(CastOp::Trunc, T::I128, O::reg(&upper), T::I64),
+    );
+    let call =
+        crate::runtime_abi::REGION_LENGTH.call([O::reg(&low), O::reg(&high), O::uint(elem_bytes)]);
+    let status = format!("allocrule{dest}");
+    text.assign(&status, call);
+    let failed = format!("allocrulefailed{dest}");
+    text.assign(
+        &failed,
+        I::icmp(ICmpCond::Ne, T::I32, O::reg(&status), O::int(0)),
+    );
+    traps::emit_failure_trap(
+        text,
+        site.block_id,
+        site.state,
+        &O::reg(&failed),
+        format!("allocruleok{dest}"),
+        &[
+            bn_diag::DiagId::ALLOCATION_SIZE_INVALID,
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+        ],
+    );
 }
 
 pub(crate) fn emit_store_object_class(
@@ -454,9 +465,9 @@ pub(crate) fn emit_member(
     let offset = vec![(T::I32, O::uint(u64::from(field_offset)))];
     text.assign(format!("mbrptr{dest}"), I::gep(T::I8, v(object), offset));
     if weak {
-        // A weak field stores the core id (see `arc_ops::weak_read`).
+        // A weak field stores the core id (see `weak_ref::weak_read`).
         text.assign(format!("weakfield{dest}"), I::load(T::Ptr, member));
-        arc_ops::weak_read(
+        crate::weak_ref::weak_read(
             text,
             &format!("v{dest}"),
             &O::reg(format!("weakfield{dest}")),
@@ -471,45 +482,11 @@ pub(crate) fn emit_member(
     }
 }
 
-pub(crate) fn emit_delete(
-    text: &mut crate::ir::LlvmModule,
-    module: &Module,
-    value: ValueId,
-    ty: &Type,
-) {
+/// Frees the heap buffer of a vector field taken during class field release.
+pub(crate) fn emit_free_vector_buffer(text: &mut crate::ir::LlvmModule, value: ValueId) {
     let n = value.0;
-    if llvm_type(ty) == Some(crate::layout::vector_ty()) {
-        text.assign(format!("delptr{n}"), I::extract(vector_ty(), v(value), 0));
-        free(text, O::reg(format!("delptr{n}")));
-        return;
-    }
-    let owner = match ty {
-        Type::Named(name) | Type::ImportedNamed { name, .. } if llvm_type(ty) == Some(T::Ptr) => {
-            Some(name.as_str())
-        }
-        _ => None,
-    };
-    for (index, offset) in owner
-        .map(|owner| vector_field_offsets(module, owner))
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-    {
-        let r = |name: &str| O::reg(format!("delfield{name}{n}_{index}"));
-        let at = vec![(T::I32, O::uint(u64::from(offset)))];
-        text.assign(
-            format!("delfieldptr{n}_{index}"),
-            I::gep(T::I8, v(value), at),
-        );
-        text.assign(
-            format!("delfield{n}_{index}"),
-            I::load(vector_ty(), r("ptr")),
-        );
-        let data = I::extract(vector_ty(), r(""), 0);
-        text.assign(format!("delfielddata{n}_{index}"), data);
-        free(text, r("data"));
-    }
-    free(text, v(value));
+    text.assign(format!("delptr{n}"), I::extract(vector_ty(), v(value), 0));
+    free(text, O::reg(format!("delptr{n}")));
 }
 
 pub(crate) fn emit_vector_index(
@@ -566,6 +543,11 @@ pub(crate) fn extract_optional_float(
         format!("v{}", destination.0),
         I::extract(optional, v(value), 1),
     );
+}
+
+/// Whether `ty` is a dynamically sized vector (`u64::MAX` dimension).
+pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
+    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&u64::MAX))
 }
 
 /// The storage of a fixed vector and its outermost count: `[count x element]`
@@ -670,7 +652,7 @@ pub(crate) fn emit_copy_elements(
     text.emit(I::call(T::Void, crate::runtime_abi::memmove().name, args));
 }
 
-/// The elements a vector slot owns: a fixed vector is a value (`0.6.md`,
+/// The elements a vector slot owns: a fixed vector is a value (`0.7.md`,
 /// "value / copy semantics"), so a slot never points at another binding's
 /// elements. `vprev` keeps a replaced content alive for its release when
 /// the elements hold references.
@@ -686,7 +668,7 @@ pub(crate) fn emit_vector_storage(
     };
     let array = array.clone();
     let storage = O::reg(format!("vstore{slot}"));
-    text.assign(format!("vstore{slot}"), I::alloca(array.clone()));
+    text.entry_alloca(format!("vstore{slot}"), array.clone());
     text.emit(I::store(
         array.clone(),
         O::zero_initializer(),
@@ -706,7 +688,7 @@ pub(crate) fn emit_vector_storage(
             Box::new(T::I8),
         );
         let struct_data = format!("vstructdata{slot}");
-        text.assign(struct_data.clone(), I::alloca(array_bytes.clone()));
+        text.entry_alloca(struct_data.clone(), array_bytes.clone());
         text.emit(I::store(
             array_bytes,
             O::zero_initializer(),
@@ -741,7 +723,7 @@ pub(crate) fn emit_vector_storage(
     let fat = O::reg(format!("vinitlen{slot}"));
     text.emit(I::store(vector_ty(), fat, O::reg(format!("s{slot}"))));
     if references {
-        text.assign(format!("vprev{slot}"), I::alloca(array));
+        text.entry_alloca(format!("vprev{slot}"), array);
     }
 }
 

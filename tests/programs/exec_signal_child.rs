@@ -66,7 +66,18 @@ fn wait_for(mut condition: impl FnMut() -> bool, limit: Duration) -> bool {
 }
 
 fn check(mut command: Command, delivery: Delivery, pid_file: &Path, label: &str) {
-    // The program leads its own group, as a shell job does.
+    // The program leads its own group and starts with the default
+    // disposition of the ending signals, as a job of an interactive shell
+    // does; a battery run as a background job would pass SIGINT ignored.
+    #[allow(unsafe_code, reason = "reset signal dispositions in the child")]
+    // SAFETY: between fork and exec the hook only calls `signal`, which is
+    // async-signal-safe, and touches no memory of the parent.
+    unsafe {
+        command.pre_exec(|| {
+            reset_ending_signals();
+            Ok(())
+        });
+    }
     let mut program = command
         .arg(pid_file)
         .process_group(0)
@@ -151,5 +162,15 @@ fn a_signal_that_ends_a_compiled_program_ends_its_exec_child() {
             &directory.join("child.pid"),
             "bnc",
         );
+    }
+}
+
+/// Gives the ending signals their default disposition (run in the child,
+/// between fork and exec).
+#[allow(unsafe_code, reason = "reset signal dispositions in the child")]
+fn reset_ending_signals() {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: `signal` is async-signal-safe and touches no memory of ours.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
     }
 }

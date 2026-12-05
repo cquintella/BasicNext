@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Destructuring `LET` and positional `STRUCT` literals (0.6.md).
+//! Destructuring `LET` and positional `STRUCT` literals (0.7.md).
 
 use super::support;
 
@@ -53,6 +53,8 @@ fn interpret(source: &str) -> Result<(u8, String), Diagnostic> {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&path, source).expect("write source");
+    // The source goes away on every way out, a diagnostic included.
+    let _source = RemoveOnDrop(path.clone());
     let graph = load(&path).map_err(|error| *error.diagnostic)?;
     let models =
         bn_frontend::semantic::analyze_modules(&graph).map_err(|error| *error.diagnostic)?;
@@ -61,7 +63,6 @@ fn interpret(source: &str) -> Result<(u8, String), Diagnostic> {
     let mut input = Cursor::new(Vec::<u8>::new());
     let mut output = Vec::new();
     let code = execute_with_host(&module, &mut input, &mut output, &host)?;
-    let _ = fs::remove_file(&path);
     Ok((code, String::from_utf8(output).expect("UTF-8 output")))
 }
 
@@ -298,4 +299,13 @@ fn invalid_destructuring_is_rejected_on_both_backends() {
         &program("LET point AS INTEGER[3] = [1, 2, 3]\nLET [a, b] = point\n"),
         "TYPE_MISMATCH",
     );
+}
+
+/// Removes its file when dropped.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        drop(fs::remove_file(&self.0));
+    }
 }

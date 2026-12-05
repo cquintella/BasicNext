@@ -9,6 +9,11 @@
 pub mod alternatives;
 pub mod class_model;
 pub mod error_codes;
+
+pub const HOST_CONFIG: &str = "HOST.Config";
+pub const HOST_CONFIG_GET: &str = "HOST.Config.Get";
+pub const HOST_CONFIG_SET: &str = "HOST.Config.Set";
+pub const HOST_NATIVE_HANDLE: &str = "HOST.NativeHandle";
 pub mod literals;
 pub mod numeric_abi;
 pub mod pointers;
@@ -45,6 +50,8 @@ pub enum Type {
     HostNet,
     HostExec,
     HostEnv,
+    HostConfig,
+    HostNativeHandle,
     HostArgs,
     Named(String),
     TypeName(String),
@@ -141,6 +148,15 @@ pub fn operator_spelling(operator: &str) -> &str {
     }
 }
 
+/// The canonical BN name of a floating-point type (`TYPEOF`).
+#[must_use]
+pub const fn float_type_name(kind: FloatType) -> &'static str {
+    match kind {
+        FloatType::Float32 => "FLOAT32",
+        FloatType::Float64 => "FLOAT64",
+    }
+}
+
 /// The BN spelling of an integer type (`INT32`), for diagnostics on both
 /// backends.
 #[must_use]
@@ -208,16 +224,33 @@ pub enum PointerLength {
 }
 
 #[cfg(test)]
-mod spelling_tests {
-    use super::{IntegerType, integer_type_name, operator_spelling};
+#[path = "lib_spelling_tests.rs"]
+mod spelling_tests;
 
-    #[test]
-    fn diagnostics_spell_operators_and_types_as_source_does() {
-        assert_eq!(operator_spelling("Percent"), "%");
-        assert_eq!(operator_spelling("DIV"), "DIV");
-        assert_eq!(operator_spelling("Star"), "*");
-        assert_eq!(operator_spelling("Assign"), "=");
-        assert_eq!(integer_type_name(IntegerType::Int32), "INT32");
-        assert_eq!(integer_type_name(IntegerType::UInt64), "UINT64");
-    }
+/// The canonical numeric type words a typed library member ends with
+/// (`ABS_INT64`): one word per numeric type, no alias (`INTEGER`, `FLOAT`).
+const TYPED_MEMBER_WORDS: [&str; 10] = [
+    "BYTE", "INT8", "INT16", "INT32", "INT64", "UINT16", "UINT32", "UINT64", "FLOAT32", "FLOAT64",
+];
+
+/// The separator between a typed member's public name and its type word.
+const TYPED_MEMBER_SEPARATOR: char = '_';
+
+/// The last word of a typed member that takes one numeric vector
+/// (`MIN_INT64_VECTOR`).
+const TYPED_VECTOR_SUFFIX: &str = "_VECTOR";
+
+/// The public member a typed library member serves (`ABS_INT64` → `ABS`):
+/// a typed member is `<Public>_<TYPE>`, `TYPE` a canonical numeric type
+/// word, or `<Public>_<TYPE>_VECTOR` for its one-vector form. `None` for any
+/// other name.
+#[must_use]
+pub fn typed_member_public_name(name: &str) -> Option<&str> {
+    let name = name.strip_suffix(TYPED_VECTOR_SUFFIX).unwrap_or(name);
+    let (public, word) = name.rsplit_once(TYPED_MEMBER_SEPARATOR)?;
+    (!public.is_empty() && TYPED_MEMBER_WORDS.contains(&word)).then_some(public)
 }
+
+#[cfg(test)]
+#[path = "lib_typed_member_tests.rs"]
+mod typed_member_tests;

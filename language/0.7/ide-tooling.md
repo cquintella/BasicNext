@@ -1,0 +1,133 @@
+# Basic Next 0.3 IDE Tooling
+
+## Status
+
+Accepted 0.3 delivery scope. This document defines the boundary for native
+Language Server Protocol (LSP) and Debug Adapter Protocol (DAP) tooling. The
+wire API, dependency set, and capability matrix require the WBS Phase 0
+decision gate before implementation.
+
+## Scope
+
+The Rust reference frontend provides native, local LSP 3.18 and DAP services.
+Both protocols use their published standard JSON message framing over stdio.
+The existing VS Code extension remains a client; it must use these services
+when available rather than duplicate parsing or semantic analysis.
+
+Mandatory LSP features are:
+
+- `initialize`, `initialized`, `shutdown`, and `exit` lifecycle handling;
+- `textDocument/didOpen`, `textDocument/didChange`, and
+  `textDocument/didClose` with full-document replacement in 0.3;
+- diagnostics from incomplete source without requiring a file save;
+- go to definition and find references for resolved symbols;
+- context-aware completion using the parser and semantic model.
+
+Mandatory DAP features are:
+
+- `initialize`, `launch`, `configurationDone`, `disconnect`, and `terminate`;
+- launch and breakpoints on executable source spans;
+- continue, pause, step over, step into, and step out;
+- stack frames and inspection of in-scope locals while execution is paused.
+
+Both services run locally over standard input/output. They must preserve BN
+source spans and use the lexer, parser/AST, semantic analysis, and interpreter
+pipeline; neither service owns a second frontend or interpreter.
+
+The reference runtime exposes a read-only `runtime::DebugHook` callback through
+`execute_with_host_debug` and a terminate/continue control callback through
+`execute_with_host_debug_control`. The DAP service runs the validated module in
+a dedicated execution thread and maps `continue`, `pause`, and step requests to
+that callback. It reports instruction source spans and read-only symbol/value
+snapshots without evaluating user expressions; DAP `scopes` and `variables`
+expose those snapshots.
+
+A scalar value in `variables` is the text `PRINT` writes for it, followed by
+` AS ` and its canonical type name (`TYPEOF`): `3 AS INT32`, `2.5 AS FLOAT64`,
+`TRUE AS BOOLEAN`; a `STRING` is shown between double quotes (`"b" AS STRING`).
+`NULL`, `NA` and `EOF` are shown as themselves. An object keeps its class,
+id and strong count.
+
+## Boundaries
+
+- LSP and DAP are tools, not BN syntax, keywords, `HOST` capabilities, or
+  standard modules.
+- The language server analyzes source supplied by the client; it must not
+  execute it.
+- The debug adapter controls the native interpreter only. Compiler and
+  Jupyter debugging are unavailable until each has executable provider
+  evidence.
+- Requests and produced data are bounded. A malformed request yields a
+  protocol error and must not terminate the service.
+- Unknown optional methods or events receive the protocol-defined
+  unsupported response; they do not expand the 0.3 surface.
+- LSP positions use UTF-16 code units as negotiated by LSP 3.18. Internal BN
+  byte spans are converted only at the protocol boundary.
+- Definition lookup may load an explicitly imported sibling module from a
+  `file://` URI when it is not open in the client. The module name is restricted
+  to identifier characters and the file is capped at 8 MiB; network and
+  workspace discovery are not performed by the native service.
+- Network transports, collaborative editing, remote debugging, language
+  plugins, and a formatter are outside 0.3.
+
+## Interactive sessions
+
+`bnr` and `bni eval --session` run a program one turn at a time. A turn is
+an `IMPORT`, a constant, a declaration (`FUNCTION`, `CLASS`, `STRUCT`,
+`INTERFACE`), statements, or one standalone expression. A session is a tool,
+not BN syntax: each turn is checked by the same frontend as a program.
+
+- **Carried bindings** (BDFL decision, 2026-11-27). A top-level `LET` of a
+  turn stays in scope for the later turns, with its type and its value. The
+  session supplies it to the next turn already initialized, outside the
+  program text, so a type that a `LET` must initialize (an alternative such
+  as `T OR Error`, a `CLASS`, an `INTERFACE`, a `POINTER`, a `FUNCTION` value)
+  carries over like any other. A binding local to a block or a loop of a turn
+  does not carry over.
+- **Redefinition** (BDFL decision, 2026-11-27). A turn may define again a
+  name an earlier turn defined: a variable, a constant or a declaration. The
+  newest definition replaces the earlier one for the turns that follow, and a
+  value bound to a replaced variable is released. Within one turn a repeated
+  name is `DUPLICATE_NAME`, as in a program.
+  A carried variable whose type names a declaration that a later turn
+  replaces (a `STRUCT` defined again while a variable holds a value of it)
+  is released and leaves the session, with a notice that names it (BDFL
+  decision, 2026-11-27).
+  A turn that defines a `CLASS` again is refused with
+  `SESSION_REDEFINITION_IN_USE` while a carried value reaches an object of
+  that class or of a class that extends it, directly or through another: a
+  variable or a `STATIC` field that holds the object itself, through an
+  `INTERFACE`, in a field, in a vector element, in an alternative or in the
+  allocation a `POINTER` points to. The diagnostic names the class and the variable or field; the
+  session stays as it was, and the class can be defined again once no
+  carried value reaches one of its objects (the variable defined again or
+  released). An object keeps the methods and fields of the class that made
+  it (BDFL decision, 2026-11-27).
+- **Standalone expressions.** An expression turn is checked as an expression:
+  a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
+  `TYPE_MISMATCH`, ...), never a syntax error from another reading of the
+  turn.
+
+## Consistency requirements
+
+The services must report the same source spans and diagnostics as `bni check`
+for complete, unchanged source. A breakpoint maps to an executable statement
+span; non-executable locations are rejected explicitly. Paused-variable
+inspection must not evaluate arbitrary BN expressions or invoke user code.
+
+The implementation may use approved LSP types and framing crates. DAP 0.3
+uses the shared JSON/framing layer and implements only the mandatory messages
+above; it does not depend on an alpha DAP framework. No dependency is added
+before the WBS decision record states its version, features, license, and
+security review.
+
+The wire contracts are the published
+[Language Server Protocol 3.18 specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/)
+and [Debug Adapter Protocol specification](https://microsoft.github.io/debug-adapter-protocol/specification).
+
+## Verification
+
+Conformance tests use local stdio clients. They cover malformed framing,
+incremental document replacement, diagnostics, navigation, completion,
+breakpoint mapping, stepping, scope visibility, termination, and source-span
+parity with `bni check`. VS Code integration tests exercise the same services.

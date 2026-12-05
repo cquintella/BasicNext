@@ -1,0 +1,4 @@
+# Entry-point (`Start`) texts shared by bni and the native runtime (bn_rt).
+# One `key = value` per line; code refers to the key, never to the value.
+
+start.error_code = START_ERROR

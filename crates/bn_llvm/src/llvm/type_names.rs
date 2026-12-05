@@ -1,0 +1,356 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Language types the backend recognizes by name. A leaf: it depends on
+//! nothing else of the backend.
+
+use bn_ir::Module;
+use bn_types::{IntegerType, Type};
+
+/// Whether `ty` is the language's `Error`, local or imported.
+pub(crate) fn is_error_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "Error")
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Error")
+}
+
+pub(crate) fn string_na_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 3
+        && alternatives.iter().any(|ty| matches!(ty, Type::String))
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::NotAvailable))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn scalar_na_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 3
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::Integer(_) | Type::Float(_) | Type::Boolean))
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::NotAvailable))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn error_or_na(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(is_error_type)
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::NotAvailable))
+}
+
+pub(crate) fn float_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(|ty| matches!(ty, Type::Float(_)))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn integer_eof_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 3
+        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
+        && alternatives.iter().any(|ty| matches!(ty, Type::EndOfFile))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn is_net_address_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Address" || name == "Address")
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Address")
+}
+
+pub(crate) fn is_net_ping_reply_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply" || name == "PingReply")
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == "PingReply")
+}
+
+pub(crate) fn is_net_addresses_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses" || name == "Addresses")
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Addresses")
+}
+
+pub(crate) fn is_net_endpoint_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint" || name == "Endpoint")
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Endpoint")
+}
+
+pub(crate) fn is_net_handle_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if matches!(name.as_str(), "HOST.Net.TCPStream" | "HOST.Net.TCPListener" | "HOST.Net.UDPSocket" | "HOST.Net.UDPPacket"))
+        || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
+}
+
+pub(crate) fn net_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(is_error_type)
+        && alternatives.iter().any(|ty| {
+            is_net_address_type(ty)
+                || is_net_cidr_type(ty)
+                || is_net_ping_reply_type(ty)
+                || is_net_addresses_type(ty)
+                || is_net_endpoint_type(ty)
+                || is_net_handle_type(ty)
+                || matches!(ty, Type::String)
+        })
+}
+
+pub(crate) fn void_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::Named(name) if name == "VOID"))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn integer_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(|ty| matches!(ty, Type::Integer(_)))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn boolean_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(|ty| matches!(ty, Type::Boolean))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn integer_union_payload(ty: &Type) -> Option<&Type> {
+    let Type::Alternative(alternatives) = ty else {
+        return None;
+    };
+    if !(integer_or_error(alternatives) || integer_eof_or_error(alternatives)) {
+        return None;
+    }
+    alternatives
+        .iter()
+        .find(|alternative| matches!(alternative, Type::Integer(_)))
+}
+
+pub(crate) fn float_union_payload(ty: &Type) -> Option<&Type> {
+    let Type::Alternative(alternatives) = ty else {
+        return None;
+    };
+    if !float_or_error(alternatives) {
+        return None;
+    }
+    alternatives
+        .iter()
+        .find(|alternative| matches!(alternative, Type::Float(_)))
+}
+
+pub(crate) fn string_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.iter().any(|ty| matches!(ty, Type::String))
+        && alternatives.iter().any(is_error_type)
+}
+
+pub(crate) fn dispatch_handle_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
+    )
+}
+
+/// True for `HOST.Net.CIDR`, under its full or its imported name.
+pub(crate) fn is_net_cidr_type(ty: &Type) -> bool {
+    let full = bn_catalog::text("net", "type.cidr");
+    let short = full.rsplit('.').next().unwrap_or(full);
+    matches!(ty, Type::Named(name) if name == full || name == short)
+        || matches!(ty, Type::ImportedNamed { name, .. } if name == short)
+}
+
+/// Whether `ty` is `VOID`.
+pub(crate) fn is_void_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) if name == "VOID")
+}
+
+/// The alternatives with dedicated layouts in `llvm_type`.
+pub(crate) fn imported_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
+        && alternatives.iter().any(|ty| {
+            matches!(
+                ty,
+                Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
+            )
+        })
+}
+
+/// Whether `IS test` names `value_ty`, the non-`Error` side of `T OR Error`.
+pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
+    match value_ty {
+        Type::Named(name) => name == test,
+        // Lowering emits the simple name for a standard module (`Logger`)
+        // and `#<module>.<Name>` otherwise (`control_flow.rs`). An alias
+        // (`Log.Logger`) or another qualifier (`Foo.Logger`) is not either.
+        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
+            bn_types::import_test_matches(*module, name, test)
+        }
+        Type::Null => test == "NULL",
+        Type::NotAvailable => test == "NA",
+        Type::EndOfFile => test == "EOF",
+        // `ELEMENT[n]...`, the name lowering gives a vector test.
+        Type::Vector {
+            element,
+            dimensions,
+        } => test.split_once('[').is_some_and(|(name, rest)| {
+            let tested = rest
+                .trim_end_matches(']')
+                .split("][")
+                .map(str::parse::<u64>)
+                .collect::<Result<Vec<_>, _>>();
+            tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
+        }),
+        _ => bn_types::scalar_test_type(test).as_ref() == Some(value_ty),
+    }
+}
+
+/// `FS.File.ReadLine`: the string, the `@.bn_eof` sentinel, or an `Error`.
+pub(crate) fn string_eof_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 3
+        && alternatives.iter().any(|ty| matches!(ty, Type::String))
+        && alternatives.iter().any(|ty| matches!(ty, Type::EndOfFile))
+        && alternatives.iter().any(is_error_type)
+}
+
+/// The pointer a `{ i1, ptr, i64 }` alternative stores for a value that is
+/// neither the payload nor an `Error`: `NA` or `EOF`.
+#[derive(Clone, Copy)]
+pub(crate) enum Sentinel {
+    NotAvailable,
+    EndOfFile,
+}
+
+impl Sentinel {
+    pub(crate) fn of(alternatives: &[Type]) -> Option<Self> {
+        if string_na_or_error(alternatives)
+            || scalar_na_or_error(alternatives)
+            || error_or_na(alternatives)
+        {
+            Some(Self::NotAvailable)
+        } else if string_eof_or_error(alternatives) || integer_eof_or_error(alternatives) {
+            Some(Self::EndOfFile)
+        } else {
+            None
+        }
+    }
+}
+
+pub(crate) fn is_unsigned(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Integer(
+            IntegerType::Byte | IntegerType::UInt16 | IntegerType::UInt32 | IntegerType::UInt64
+        )
+    )
+}
+
+pub(crate) const HOST_PREFIX: &str = "HOST.";
+
+fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool {
+    module
+        .library_bindings
+        .get(&id)
+        .is_some_and(|table| table.handle(name).is_some())
+}
+
+/// Qualified class name (`#<module>.<Name>`) when `ty` is a `HOST.NativeHandle`
+/// library handle (or `Handle OR NULL` sentinel) represented as a 16-byte
+/// `[cls_ptr, core_id]` box on the native target. Returns `None` for status
+/// unions (`Handle OR Error`, which keep `i64` in field 2), `Task`, and built-in
+/// `HOST.*` handles.
+pub(crate) fn boxed_library_handle_class(module: &Module, ty: &Type) -> Option<String> {
+    match ty {
+        Type::ImportedNamed {
+            module: mod_id,
+            name,
+        }
+        | Type::ImportedTypeName {
+            module: mod_id,
+            name,
+        } => is_provider_handle(module, (*mod_id).into(), name)
+            .then(|| format!("#{}.{name}", mod_id.0)),
+        Type::Named(name) | Type::TypeName(name) => {
+            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
+                && let Ok(id) = id_str.parse::<u32>()
+                && is_provider_handle(module, bn_ir::ModuleId(id), base)
+            {
+                return Some(name.clone());
+            }
+            let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+            tables.sort_by_key(|(id, _)| id.0);
+            tables
+                .into_iter()
+                .find_map(|(id, table)| table.handle(name).map(|_| format!("#{}.{name}", id.0)))
+        }
+        Type::Alternative(members) if members.len() == 2 && members.contains(&Type::Null) => {
+            members
+                .iter()
+                .filter(|member| !matches!(member, Type::Null))
+                .find_map(|member| boxed_library_handle_class(module, member))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `ty` is an `INTERFACE` (or `INTERFACE OR NULL`) declared in `module`.
+pub(crate) fn is_interface_type(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => module.interfaces.contains(name),
+        Type::ImportedNamed { module: id, name } => {
+            module.interfaces.contains(&format!("#{}.{name}", id.0))
+        }
+        Type::Alternative(members) if members.len() == 2 && members.contains(&Type::Null) => {
+            members
+                .iter()
+                .any(|member| is_interface_type(module, member))
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) | Type::TypeName(name) => {
+            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
+                && let Ok(id) = id_str.parse::<u32>()
+            {
+                return is_provider_handle(module, bn_ir::ModuleId(id), base);
+            }
+            if module
+                .library_bindings
+                .values()
+                .any(|table| table.handle(name).is_some())
+            {
+                return true;
+            }
+            if name == "FS.File" || name == "Task" {
+                return true;
+            }
+            if let Some(rest) = name.strip_prefix(HOST_PREFIX) {
+                return matches!(
+                    rest,
+                    "Net.TCPStream"
+                        | "Net.TCPListener"
+                        | "Net.UDPSocket"
+                        | "Net.UDPPacket"
+                        | "Exec.Result"
+                );
+            }
+            false
+        }
+        Type::ImportedNamed {
+            module: mod_id,
+            name,
+        }
+        | Type::ImportedTypeName {
+            module: mod_id,
+            name,
+        } => is_provider_handle(module, (*mod_id).into(), name),
+        Type::Alternative(members) => members.iter().any(|m| is_integer_handle_type(module, m)),
+        _ => false,
+    }
+}

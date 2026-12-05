@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Unary `-` and `NOT` are looser than `**` and tighter than `*`
-//! (`0.6.ebnf` `unary-expression`, 0.6.md "Operators"; BDFL decision,
+//! (`0.7.ebnf` `unary-expression`, 0.7.md "Operators"; BDFL decision,
 //! 2026-10-26: arithmetic follows mathematics, `-2 ** 2` is `-4`).
 
 use bn_frontend::ast::{Expression, ExpressionKind, Literal};

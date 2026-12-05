@@ -227,19 +227,6 @@ if ((_bootstrap)); then
       else
         log "    note: no libbn_rt-$os-$arch.a asset in $tag (will try cargo -p bn_rt if available)"
       fi
-      # Native `bnc` needs libbn_stdlib.a in the install prefix (arch-specific).
-      if curl -fsSL -o "$src/target/release/libbn_stdlib.a" "$base/libbn_stdlib-$os-$arch.a"; then
-        expected=$(awk -v n="libbn_stdlib-$os-$arch.a" '$2 == n { print $1 }' "$work/SHA256SUMS")
-        actual=$(sum "$src/target/release/libbn_stdlib.a")
-        if [[ -n "$expected" && "$expected" == "$actual" ]]; then
-          log "    libbn_stdlib.a checksum OK"
-        else
-          log "    warning: libbn_stdlib.a SHA256 mismatch or missing from SHA256SUMS; will try cargo -p bn_stdlib"
-          rm -f "$src/target/release/libbn_stdlib.a"
-        fi
-      else
-        log "    note: no libbn_stdlib-$os-$arch.a asset in $tag (will try cargo -p bn_stdlib if available)"
-      fi
       # The REPL ships as an asset from 0.6.10; for an older tag that has the
       # bnr crate (0.6.9) it is built from the tag's source when cargo exists.
       if curl -fsL -o "$src/target/release/bnr" "$base/bnr-$os-$arch" 2>/dev/null; then
@@ -286,14 +273,13 @@ if ((BUILD)); then
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo (Rust 1.97+) is required to build; use --no-build to install prebuilt binaries" >&2; exit 1; }
   log "==> Building release binaries (cargo build --release --workspace --bins)"
   cargo build --release --workspace --bins
-  log "==> Building native runtime (cargo build -p bn_rt -p bn_stdlib --release)"
-  cargo build -p bn_rt -p bn_stdlib --release
+  log "==> Building native runtime (cargo build -p bn_rt --release)"
+  cargo build -p bn_rt --release
 fi
 
 bni_bin="$repo_root/target/release/bni"
 bnc_bin="$repo_root/target/release/bnc"
 bn_rt_lib="$repo_root/target/release/libbn_rt.a"
-bn_stdlib_lib="$repo_root/target/release/libbn_stdlib.a"
 # 0.6 layout: bni + bnc. 0.5 layout (older tags without crates/bni): bn + bnc.
 if [[ -d "$repo_root/crates/bni" || -x "$bni_bin" ]]; then
   layout=0.6; interpreter="bni"; binaries="bni bnc"
@@ -307,12 +293,6 @@ if [[ ! -f "$bn_rt_lib" ]]; then
   if command -v cargo >/dev/null 2>&1; then
     log "==> libbn_rt.a missing; building cargo -p bn_rt --release"
     cargo build -p bn_rt --release
-  fi
-fi
-if [[ ! -f "$bn_stdlib_lib" && -d "$repo_root/libraries/bn_stdlib" ]]; then
-  if command -v cargo >/dev/null 2>&1; then
-    log "==> libbn_stdlib.a missing; building cargo -p bn_stdlib --release"
-    cargo build -p bn_stdlib --release
   fi
 fi
 [[ -f "$bn_rt_lib" ]] || {
@@ -357,16 +337,15 @@ fi
 # $PREFIX/lib/libbn_rt.a when bnc lives in $PREFIX/bin (bn_compile_driver::toolchain).
 $SUDO install -m 0644 "$bn_rt_lib" "$libdir/libbn_rt.a"
 record "$libdir/libbn_rt.a"
-if [[ -f "$bn_stdlib_lib" ]]; then
-  $SUDO install -m 0644 "$bn_stdlib_lib" "$libdir/libbn_stdlib.a"
-  record "$libdir/libbn_stdlib.a"
-fi
 
-# Standard library modules (arch-independent .bn source).
+# Source modules, when the selected release ships them.
+module_count=0
 for mod in "$repo_root/modules/bn/"*.bn; do
+  [[ -f "$mod" ]] || continue
   base=$(basename "$mod")
   $SUDO install -m 0644 "$mod" "$moddir/$base"
   record "$moddir/$base"
+  module_count=$((module_count + 1))
 done
 
 # Diagnostics catalog (optional at runtime — an identical copy is embedded).
@@ -396,7 +375,7 @@ done
 log "==> Installed:"
 log "    $(for name in $binaries; do printf '%s ' "$bindir/$name"; done)($layout layout)"
 log "    $libdir/libbn_rt.a"
-log "    $moddir/ ($(ls "$repo_root/modules/bn/"*.bn | wc -l | tr -d ' ') modules)"
+log "    $moddir/ ($module_count modules)"
 log "    $diagdir/, $mandir/"
 
 # Verify against the installed copy (not the build tree).
@@ -407,11 +386,11 @@ if [[ -x "$bindir/bnr" ]]; then
   "$bindir/bnr" --version | tee -a "$INSTALL_LOG"
 fi
 tmp=$(mktemp -d)
-printf 'IMPORT BNMath AS M\nFUNCTION Start() AS VOID\nPRINT M.ABS(-7.0)\nEND FUNCTION\n' > "$tmp/check.bn"
-if out=$(cd "$tmp" && "$bindir/$interpreter" run check.bn 2>&1) && [[ "$out" == "7.0" ]]; then
-  log "    stdlib module resolution OK (BNMath.ABS(-7.0) = 7.0)"
+printf 'FUNCTION Start() AS VOID\nPRINT 3 + 4\nEND FUNCTION\n' > "$tmp/check.bn"
+if out=$(cd "$tmp" && "$bindir/$interpreter" run check.bn 2>&1) && [[ "$out" == "7" ]]; then
+  log "    core execution OK (3 + 4 = 7)"
 else
-  log "    warning: stdlib check did not return the expected value; output was: $out"
+  log "    warning: core execution check did not return the expected value; output was: $out"
 fi
 rm -rf "$tmp"
 

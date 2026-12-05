@@ -145,6 +145,37 @@ the approved Rust callback bridge at its verified boundary.
 Transport-to-BN callback projection waits for the `BNDispatch` integration. Start, dispatch, overload, graceful
 stop, cleanup, and idempotent close have explicit time and queue bounds.
 
+### Server options (0.6.15)
+
+Decided (BDFL decision, 2026-11-12): `Web.ServerOptions` carries the
+eighteen limits a server runs with (connections, backlog, pending work,
+workers, header, target and body sizes, the read, keep-alive, total and
+drain times, the rate limit and the proxy trust). `Server.Start` and
+`Server.StartTLS` use the defaults of the build.
+
+* `NEW Web.ServerOptions(...)` stores the values it is given and cannot
+  fail: a constructor declares no `OR Error`, so it does not check them.
+* `Web.ServerOptions.New(...)` checks the values and returns an `Error`
+  with `Code = Web.INVALID_ARGUMENT` when one is zero, negative or above
+  the bound of the build.
+* `Server.StartWithOptions` and `Server.StartTLSWithOptions` check the
+  options they receive the same way before they bind, and return the same
+  `Error` without starting.
+
+A program with options outside the bounds therefore goes on, with an
+`Error` value it can test; it is not stopped.
+
+```basic
+IMPORT BNWeb AS Web
+
+FUNCTION Start() AS VOID
+    LET options AS Web.ServerOptions OR Error = Web.ServerOptions.New(0, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    IF options IS Error THEN
+        PRINT options.Code = Web.INVALID_ARGUMENT
+    END IF
+END FUNCTION
+```
+
 ### Parallel handlers and server sessions (0.6.5)
 
 Decided (BDFL decision, 2026-10-10): a server runs its handlers in
@@ -227,8 +258,8 @@ EgressPolicy OR Error` narrows where `Client.RequestWithPolicy` may connect.
 items each: the schemes `http` and `https`, IPv4 or IPv6 CIDR blocks, and
 ports `1..65535`. A request is allowed only when its scheme, its port and
 one resolved address are in the lists; an empty `cidrs` or `ports` list
-allows nothing. Loopback and private-network addresses stay refused
-whatever the CIDRs. `maxRedirects` is `0..10`; 0 follows no redirect.
+allows nothing (BDFL decision, 2026-11-06). A client without an explicit
+policy connects to any resolved destination. `maxRedirects` is `0..10`; 0 follows no redirect.
 `totalDeadlineMs` is `1..600000` and bounds the whole request with its
 redirects. A setting outside these bounds, an empty or unsupported scheme
 list, port 0, an unparsable CIDR, or a list of more than 64 items returns
@@ -289,6 +320,59 @@ filters, response commit, HTTP/1.1/2 parity, TLS, limits, timeouts, SSRF,
 sessions, ACL, logging, static non-execution, stop, and cleanup without a public
 Internet dependency.
 
+### Client transfer, verbs, and reply data
+
+High-level HTTP transfers return `ClientReply OR Error` (BDFL decision, 2026-10-28).
+The client separates textual representations from binary payloads: text is UTF-8 `STRING`,
+while binary bodies are `BNCrypto.Bytes`.
+
+`ClientReply` methods:
+- `ClientReply.Status() AS INTEGER`: the HTTP response status code (100..599).
+- `ClientReply.HttpVersion() AS STRING`: protocol version (`"HTTP/1.1"`, `"HTTP/2"`, or `"HTTP/3"`).
+- `ClientReply.BodySize() AS INTEGER`: raw wire body size in bytes before decompression.
+- `ClientReply.TotalMs() AS INTEGER`: total exchange duration in milliseconds.
+- `ClientReply.ConnectMs() AS INTEGER`: time spent establishing the transport connection.
+- `ClientReply.Header(name AS STRING) AS STRING OR Error`: first value of response header, or `Web.NOT_FOUND`.
+- `ClientReply.HeaderCount() AS INTEGER`: total count of response header entries.
+- `ClientReply.HeaderName(index AS INTEGER) AS STRING OR Error`: name of header at index.
+- `ClientReply.HeaderValue(index AS INTEGER) AS STRING OR Error`: value of header at index.
+- `ClientReply.BodyText(maximum AS INTEGER) AS STRING OR Error`: decodes body as strict UTF-8 string up to `maximum` bytes; returns `Web.INVALID_ARGUMENT` if invalid UTF-8 or `Web.LIMIT` if oversized.
+- `ClientReply.BodyBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error`: returns binary payload as `Crypto.Bytes` up to `maximum` bytes.
+- `ClientReply.BodyDecodedText(maximum AS INTEGER) AS STRING OR Error`: decompresses gzip/deflate body and decodes as UTF-8 up to `maximum` bytes.
+- `ClientReply.BodyDecodedBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error`: decompresses gzip/deflate body and returns as `Crypto.Bytes` up to `maximum` bytes.
+- `ClientReply.PeerAddress() AS Net.Address OR Error`: remote socket address.
+
+Request structures:
+- `Headers.New() AS Headers OR Error`, `.Add(name, value)`, `.Set(name, value)`, `.Count()`, `.Get(name)`: collection of request headers.
+- `Query.New() AS Query OR Error`, `.Add(name, value)`, `.Encode()`: query string builder with percent-encoding (`%20` for space).
+- `Fields.New() AS Fields OR Error`, `.Add(name, value)`, `.Encode()`: form field encoder (`application/x-www-form-urlencoded`, `+` for space).
+- `Form.New() AS Form OR Error`, `.AddField(name, value)`, `.AddFile(name, path, contentType)`: multipart form builder.
+
+Configuration:
+- `TLSClientConfig.SystemTrust() AS TLSClientConfig OR Error`: verifies against operating system roots.
+- `TLSClientConfig.Unverified() AS TLSClientConfig OR Error`: disables TLS certificate verification.
+- `TLSClientConfig.WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: pins peer SPKI SHA-256 (32 bytes).
+- `TLSClientConfig.AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: adds alternative pin.
+- `TLSClientConfig.OnlyTls12() AS TLSClientConfig OR Error`: restricts TLS floor and ceiling to TLS 1.2.
+- `Proxy.Http(url AS STRING) AS Proxy OR Error`: HTTP proxy.
+- `Proxy.HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error`: authenticated HTTP proxy.
+- `Proxy.Https(url AS STRING) AS Proxy OR Error`: HTTPS proxy.
+- `Proxy.Socks5(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with local name resolution.
+- `Proxy.Socks5Hostname(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with remote name resolution.
+- `RetryPolicy.None() AS RetryPolicy`: default no retry.
+- `RetryPolicy.OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error`: retries transport failures (`TIMEOUT`, `HTTP_FAILED`) for idempotent requests up to 8 attempts.
+- Address families: `Web.ADDRESS_ANY` (0), `Web.ADDRESS_IPV4` (1), `Web.ADDRESS_IPV6` (2).
+
+Client transfer methods:
+- `Client.NewUnverified(logger AS Log.Logger) AS Client OR Error`
+- `Client.UsePolicy(policy AS EgressPolicy) AS VOID OR Error`
+- `Client.UseProxy(proxy AS Proxy) AS VOID OR Error`
+- `Client.UseCookies(jar AS CookieJar) AS VOID OR Error`
+- `Client.UseTLS(config AS TLSClientConfig) AS VOID OR Error`
+- `Client.UseRetry(retry AS RetryPolicy) AS VOID OR Error`
+- `Client.UseAddresses(family AS INTEGER) AS VOID OR Error`
+- HTTP verbs: `Get`, `GetDecoded`, `GetQuery`, `Head`, `Delete`, `Options`, `Post`, `PostBytes`, `PostFields`, `PostForm`, `PostJson`, `Put`, `PutBytes`, `PutFile`, `Patch`, `PatchBytes`, `RequestMethod`, `Download`, `DownloadReplace`, `DownloadResume`, `DownloadDecoded`, and their `*WithHeaders` variants taking `headers AS Headers` before `maximum`.
+
 ## Errors
 
 Every function and method in `BNWeb` that returns `T OR Error` yields an
@@ -306,3 +390,6 @@ Every function and method in `BNWeb` that returns `T OR Error` yields an
 | `Web.EGRESS_DENIED` | 7 | The egress policy denies the destination or the redirect |
 | `Web.HTTP_FAILED` | 8 | An outbound request failed (connection, TLS, protocol); `Cause` carries the Net or TLS reason |
 | `Web.UNAVAILABLE` | 9 | The provider (TLS, session store, scraper, …) is not in this build |
+| `Web.HTTP_STATUS` | 10 | An exchange or download failed because the server returned an unexpected HTTP status code outside 200..299 on a `--fail` style transfer |
+| `Web.ALREADY_EXISTS` | 11 | A download target file exists and overwrite was not requested |
+| `Web.UNSUPPORTED_ENCODING` | 12 | A response body Content-Encoding is not supported (only gzip and deflate are decoded) |

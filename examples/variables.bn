@@ -1,26 +1,24 @@
-IMPORT BNMath AS Math
-
 FUNCTION Start() AS VOID
-    LET b_min AS BYTE = Math.Limits.MIN_BYTE
-    LET b_max AS BYTE = Math.Limits.MAX_BYTE
-    LET i8_min AS INT8 = Math.Limits.MIN_INT8
-    LET i8_max AS INT8 = Math.Limits.MAX_INT8
-    LET i16_min AS INT16 = Math.Limits.MIN_INT16
-    LET i16_max AS INT16 = Math.Limits.MAX_INT16
-    LET u16_min AS UINT16 = Math.Limits.MIN_UINT16
-    LET u16_max AS UINT16 = Math.Limits.MAX_UINT16
-    LET i32_min AS INT32 = Math.Limits.MIN_INT32
-    LET i32_max AS INT32 = Math.Limits.MAX_INT32
-    LET u32_min AS UINT32 = Math.Limits.MIN_UINT32
-    LET u32_max AS UINT32 = Math.Limits.MAX_UINT32
-    LET i64_min AS INT64 = Math.Limits.MIN_INT64
-    LET i64_max AS INT64 = Math.Limits.MAX_INT64
-    LET u64_min AS UINT64 = Math.Limits.MIN_UINT64
-    LET u64_max AS UINT64 = Math.Limits.MAX_UINT64
-    LET f32_min AS FLOAT32 = Math.Limits.MIN_FLOAT32
-    LET f32_max AS FLOAT32 = Math.Limits.MAX_FLOAT32
-    LET f64_min AS FLOAT64 = Math.Limits.MIN_FLOAT64
-    LET f64_max AS FLOAT64 = Math.Limits.MAX_FLOAT64
+    LET b_min AS BYTE = 0
+    LET b_max AS BYTE = 255
+    LET i8_min AS INT8 = -128
+    LET i8_max AS INT8 = 127
+    LET i16_min AS INT16 = -32768
+    LET i16_max AS INT16 = 32767
+    LET u16_min AS UINT16 = 0
+    LET u16_max AS UINT16 = 65535
+    LET i32_min AS INT32 = -2147483648
+    LET i32_max AS INT32 = 2147483647
+    LET u32_min AS UINT32 = 0
+    LET u32_max AS UINT32 = 4294967295
+    LET i64_min AS INT64 = -9223372036854775807
+    LET i64_max AS INT64 = 9223372036854775807
+    LET u64_min AS UINT64 = 0
+    LET u64_max AS UINT64 = 0xFFFFFFFFFFFFFFFF
+    LET f32_min AS FLOAT32 = -128.5
+    LET f32_max AS FLOAT32 = 128.5
+    LET f64_min AS FLOAT64 = -1024.25
+    LET f64_max AS FLOAT64 = 1024.25
     LET flag_f AS BOOLEAN = FALSE
     LET flag_t AS BOOLEAN = TRUE
     LET text_val AS STRING = "BasicNext"

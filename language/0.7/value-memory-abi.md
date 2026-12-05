@@ -1,0 +1,810 @@
+# Value, memory, and ABI contract (to-be)
+
+> Canonical: `language/0.7/value-memory-abi.md`\
+> Status: **0.6.5 object contract specified; implementation evidence remains per-wave.** The rows below are the normative ownership/lifetime invariants for ARC objects; they do not claim that M2 or M4 is complete.
+
+## Why this exists
+
+Extracting **`bn_value`** fixes *Rust* coupling (e.g. dataframe ↔ runtime), but it does **not** by itself establish **equivalence** between objects in the interpreter and objects in a native image linked with **`bn_rt`**.
+
+Today the architecture largely treats `bn_rt` as “Keep” with an interface that looks like a bag of extern calls ([target-architecture.md](target-architecture.md) contracts table). That is necessary but insufficient: without an explicit **value / memory / ABI** contract, interpret and compile can drift on identity, lifetime, dispatch, layout, and error taxonomy while still “sharing IR.”
+
+## Hierarchy (same as conformance)
+
+1. **Language specification** defines observable behaviour (including `Error`, traps, ARC lifetime, static init, and numeric rules).
+2. **Executable reference** (`bn_runtime` + interpreter `Value`/`bn_value`) implements that behaviour for tests.
+3. **Compiled path** (`bn_llvm` + **`bn_rt`** + layout) must match the specification on the [support-matrix.md](support-matrix.md) subset — see [conformance.md](conformance.md).
+
+Internal representations **may differ** between interpret and native (tagged heap vs structs/pointers). **Observable** identity, aliasing, lifetime, dispatch, and ABI results must not.
+
+## Sharing `bn_rt` with the interpreter
+
+There is already useful sharing of **`bn_rt`** helpers from the interpreter (e.g. clock and console). That pattern should be **expanded when it clarifies a single HOST/ABI truth**, without forcing identical in-memory layouts:
+
+| Prefer shared `bn_rt` (or thin wrappers) when… | Prefer distinct internals when… |
+| --- | --- |
+| Behaviour is a HOST/native boundary (time, console I/O, math that must match linked binaries) | Representation is an interpreter optimization (tagged `Value`, GC/arena details) |
+| Conformance tests would otherwise fork two copies of the same syscall story | Layout is only meaningful after LLVM emission |
+
+Sharing helpers ≠ claiming that interpreter `Value` bits equal native object bits.
+
+**Stdlib native modules** (BNData/DataFrame, …): direction locked in
+[native-stdlib-binding.md](native-stdlib-binding.md) — move Executor special-cases
+into `bn_rt` (or one-way modules exporting C ABI), catalog each symbol here
+(AQ-16), and stop shipping empty `.bn` stubs for claimed APIs.
+
+---
+
+## Release-slice ABI rows (0.6.5)
+
+The following rows are the concrete ABI slice currently exercised by compiled
+programs. Fields marked “borrowed” are valid only for the duration stated by
+the call; a callee must not retain them. A returned handle is opaque and is
+closed by its owning `*_close` operation.
+
+| Boundary | Representation | Ownership / lifetime | Failure class | Evidence |
+| --- | --- | --- | --- | --- |
+| BN integer `BYTE`/`INT8`/`INT16`/`INT32`/`INT64` and unsigned widths | LLVM `i8`/`i16`/`i32`/`i64`; signedness is an operation rule, not a different bit layout | Value copied; no pointer ownership | Checked language overflow/trap path, never LLVM poison | `src/llvm.rs`; `tests/codegen_tests.rs` numeric fixtures |
+| BN `FLOAT32` / `FLOAT64` | LLVM `float` / `double` | Value copied | BN floating semantics; no `nsw`/`nuw` flags | `src/llvm.rs`; `tests/codegen_tests.rs` |
+| BN `STRING` passed to `bn_rt` | LLVM `ptr` to a payload. A 16-byte header precedes it: atomic count, then byte length. A trailing NUL follows the payload. The length is authoritative | The buffer count is the value copy. `bn_rt_str_retain` / `bn_rt_str_release` adjust it. A count of `u64::MAX` is immortal. The callee borrows the payload for the call | A count past `i64::MAX`, or a release of zero, traps with a catalog sentence. A boundary that forbids U+0000 returns `Error` | `crates/bn_rt/src/string.rs`; `crates/bn_llvm/src/llvm/layout.rs` |
+| `INPUT()` result stored in a local variable | Heap STRING from `bn_rt_input_line`, or the payload of the static `@.bn_eof` sentinel | The assignment releases the previous STRING. End of input does not free a buffer; the sentinel is immortal | A null return from the runtime selects the EOF payload; when `bn_rt_input_failed` reports a failed read instead, the program stops at the `INPUT` with `INPUT_ERROR`, as on `bni` | `crates/bn_llvm/src/llvm/input_runtime.rs`; `crates/bn_rt/src/string.rs` |
+| `BNValue` dispatch argument/result | `#[repr(C)] { kind: u32, flags: u32, payload: union }`; byte payload is `(const u8*, u32)` | Task copies the value; pointer payload is borrowed for task duration; result storage is caller-owned | `BNDispatchStatus`, distinct from language `Error` | `crates/bn_rt/src/dispatch_abi.rs` layout tests |
+| `BNDispatchError` | `#[repr(C)] { code: u32, message: char*, message_length: u32 }` | Runtime owns allocated message until freed (runtime exports `bn_rt_dispatch_error_free`; emitted AWAIT call-site free pending); null is accepted | Dispatch/tool failure, not a BN `Error` value | `crates/bn_rt/src/dispatch_abi.rs` |
+| Opaque network/dispatch handles | LLVM/C `i64` handle | Owning close operation invalidates the handle; use-after-close returns status/diagnostic | Runtime handle failure, never undefined behaviour | `src/llvm/runtime.rs`; `tests/runtime.rs` handle fixtures |
+| BNData structural frame handles | `BNDataFrameHandle = u64`; borrowed `BNDataFrameColumnView` inputs are copied into the runtime registry | `create` copies names/values; `append_*`/`select` return new owning handles; `bn_rt_dataframe_close` invalidates exactly one handle; input views are never retained | `BNDataFrameStatus`: invalid argument, invalid handle, or contract error; no undefined behavior for rejected bounds/layout | `crates/bn_rt/src/dataframe_abi.rs` ABI test; empty-frame lifecycle lowered in `crates/bn_llvm/src/llvm/vectors.rs` |
+| BNMath scalar and reduction ops | Scalar: `i64`/`double` values passed and returned by value; Vector reduction: borrowed buffer `ptr` + element count `i32` | Callee borrows array slice for duration of reduction call; does not retain or free buffer | Return status/NaN on empty or domain errors | `crates/bn_rt/src/stats.rs`; `crates/bn_llvm/src/llvm/math.rs` |
+| Temporal and string helpers (`bn_rt_print_*`, `bn_rt_str_*`) | Dates/times passed as scalar `i32`/`i64`; strings passed as LLVM `ptr` to the payload (16-byte header with atomic count and length precedes it) | Callee borrows pointer for duration of query/print; does not free or mutate | Status or fallback representation | `crates/bn_llvm/src/llvm/functions.rs`; `crates/bn_rt/src/lib.rs` |
+| `INTEGER OR NULL` | LLVM `{ i1, i32 }`: field 0 is `true` exactly for `NULL`; field 1 holds the integer payload and is zero when null | Passed and returned by value; no owned storage | `PRINT` emits `NULL` for a set tag and the signed integer otherwise | `examples/linear_collections.bn`; `tests/cli.rs` |
+
+### Alternative values (0.6)
+
+An alternative value holds exactly one of its declared members; `IS`
+answers from what it holds, on both backends. Order of members does not
+matter and widening keeps the value (0.7.md, "Alternative types: identity
+and assignment"). Native layouts:
+
+| Alternative | LLVM layout | Which member it holds | Status |
+| --- | --- | --- | --- |
+| `INTEGER OR NULL` | `{ i1, i32 }` | field 0 `true` for `NULL` | implemented |
+| `FLOAT OR NA` | `{ i1, double }` | field 0 `true` for `NA` | implemented |
+| `T OR Error` and the `HOST.Net` / `FS.File` results | `{ i1, ptr, i64 }`, `{ i1, ptr }`, `{ i1, ptr, i32 }` | field 0 `true` for `Error` (field 1: error record) | implemented |
+| `Class OR NULL` | `ptr` | `null` for `NULL` | implemented |
+| `STRING OR NULL` | `{ i32 tag, ptr, i64 }` | `null` pointer for `NULL`; a STRING payload otherwise | implemented |
+| `STRING OR EOF` | `ptr` | payload of the static `EOF` sentinel (`@.bn_eof`, offset 16) or a STRING payload | implemented |
+| every other alternative | `{ i32, ptr, i64 }` | field 0: `bn_types::alternatives::member_code` of the member held | implemented |
+
+In the general layout, a pointer payload (`STRING` buffer, object, `Error` record,
+vector data) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
+by their signedness, `FLOAT64` bit-cast, `FLOAT32` extended to `double`,
+`BOOLEAN` as 0 or 1, a vector or string length. `NULL`, `NA` and `EOF` have no payload.
+Member codes depend only on the member, so moving a value between general
+layouts never rewrites its tag; a conversion happens only between a kept
+layout and the general one. Two class members share the object code; `IS`
+compares the class name the object carries, as virtual dispatch does.
+
+### ARC object ownership rows
+
+| Boundary | Representation | Ownership / lifetime invariant | Invalid operation | Evidence required |
+| --- | --- | --- | --- | --- |
+| Strong class binding | Interpreter `Value::Object { handle, class }`; native opaque object handle | Assignment, parameter passing, and return retain one strong reference. Scope exit and reassignment release exactly that binding. The object is destroyed only when the strong count reaches zero. | Use after the binding has been released is a language diagnostic; no force-dispose. | F1–F3, F10 on interpret and native support rows where implemented |
+| Weak class binding | `AS WEAK ClassName [OR NULL]`; native weak handle or nullable object pointer | Creating a weak binding never increments the strong count. When the last strong reference is released, reads produce `NULL`; weak storage is cleared without running the destructor twice. | Dereferencing a dead weak value is `NULL`, not undefined memory. | F4 |
+| Explicit `RELEASE` | Binding identity, never an element removal operation | `RELEASE x` releases one strong binding (or ends a primary/aggregate binding). It never invalidates aliases that still hold a strong reference. `RELEASE a[i]` is invalid for fixed vectors. | Releasing an already released binding reports `DOUBLE_RELEASE`; using it reports `USE_AFTER_RELEASE`. | F5–F10 |
+| Struct/vector aggregate | Inline aggregate containing nested values | Releasing the aggregate releases nested strong fields/elements in language order. The aggregate storage remains structurally valid until its binding ends; fixed-vector indices are never punched into holes. | Element release as removal is rejected. | F7–F9 |
+| Destructor boundary | Private interpreter callback / native destructor entry | Destructor runs exactly once at strong count zero, before storage is reclaimed. Reentrant release observes a destroying state and cannot run the destructor again. | Reentrant or repeated destruction reports a stable double-release diagnostic. | F2, F3, F10, M4 matrix |
+| ABI object handle | Opaque `u64`/pointer plus runtime type metadata; layout is target-owned | ABI calls borrow object pointers for the duration of the call unless the symbol explicitly says retain/transfer. Returned handles are owned by the caller and must be closed/released exactly once. | Stale or wrong-generation handles return a runtime status/diagnostic, never UB. | `bn_rt` layout tests and support-matrix fixtures |
+
+Object fields use the target ABI size and natural alignment of their LLVM
+representation. In particular, the vector/pointer fat value `{ ptr, i32 }`
+occupies 16 bytes at 8-byte alignment on the supported native ABI; a following
+field cannot overlap its pointer, length, or padding. Class allocation follows
+the validated `Module.field_layouts` base-first field sequence and rounds the
+complete instance size to its maximum field alignment. `FieldSlot` is a
+language-IR positional address, not an ABI byte offset: LLVM derives byte
+offsets from the slot's declared type and target alignment, while the
+interpreter uses the same validated slot to address its private positional
+record storage. `FieldId` and its interned spelling are IR/diagnostic metadata;
+they never cross a native ABI boundary or appear in an interpreter record.
+
+### Complete `bn_rt` Symbol Ownership for LLVM-Emitted Symbols
+
+The table below catalogs ownership and lifetime for all symbols declared in `BN_RT_DECLS` and `BN_RT_MATH_DECLS`:
+
+| Symbol Group | Symbols | Parameter Ownership | Return / Out-Parameter Ownership | Invalidation / Lifetime |
+| --- | --- | --- | --- | --- |
+| **Execution Policy** | `bn_rt_policy_init(version, ceiling)`, `bn_rt_policy_check(status)` (emitted `Start` stops the process on a non-zero init status), `bn_rt_policy_filesystem_sandboxed()`, `bn_rt_policy_filesystem_root(write, path)` | `version`, `ceiling`, and `write` scalars copied; `path` is a NUL-terminated borrowed UTF-8 pointer for the call | Return code `i32` (0 = OK) | Process-wide policy can only narrow. Sandboxing clears prior roots; each accepted root is pinned by the runtime and remains owned until process exit. |
+| **DataFrame Lifecycle & Transforms** | `bn_rt_dataframe_create`, `bn_rt_dataframe_close`, `bn_rt_dataframe_row_count`, `bn_rt_dataframe_column_count`, `bn_rt_dataframe_add_*`, `bn_rt_dataframe_append_*`, `bn_rt_dataframe_convert_*`, `bn_rt_dataframe_count_na`, `bn_rt_dataframe_drop_na`, `bn_rt_dataframe_fill_na`, `bn_rt_dataframe_copy_*`, `bn_rt_dataframe_get_*`, `bn_rt_dataframe_join`, `bn_rt_dataframe_read_csv`, `bn_rt_dataframe_write_csv`, `bn_rt_dataframe_reduce`, `bn_rt_dataframe_retain`, `bn_rt_dataframe_select`, `bn_rt_dataframe_set_*`, `bn_rt_dataframe_slice`, `bn_rt_dataframe_transpose`, `bn_rt_dataframe_zscore`, `bn_rt_dataframe_column_name_owned` | Column names, string views, CSV paths borrowed `ptr` for duration of call; handle `u64` copied | Out pointer receives owned `u64` handle or count/value scalar; status `i32` (0 = OK) | `bn_rt_dataframe_close` destroys frame in registry; subsequent calls on closed handle fail with invalid handle status |
+| **Console & Clock** | `bn_rt_clock_now`, `bn_rt_clock_timer`, `bn_rt_console_cls`, `bn_rt_console_beep`, `bn_rt_console_print_at`, `bn_rt_console_num_cols`, `bn_rt_console_num_rows` | Scalars copied; string `ptr` in `print_at` borrowed | Timestamp `i64` or status `i32` | No retained state; ephemeral duration of call |
+| **Network Endpoints & Handles** | `bn_rt_net_address_parse`, `bn_rt_net_address_is_*`, `bn_rt_net_cidr_parse`, `bn_rt_net_cidr_contains`, `bn_rt_net_tcp_set_timeouts`, `bn_rt_net_tcp_shutdown_*`, `bn_rt_net_ping`, `bn_rt_net_reverse`, `bn_rt_net_neighbor`, `bn_rt_net_resolve`, `bn_rt_net_addresses_*`, `bn_rt_net_handle_close` | String `ptr` borrowed; out pointers caller-allocated | Out pointer populated; handles returned by value | Address lists are counted handles: `bn_rt_net_addresses_retain` adds a holder per binding, `bn_rt_net_addresses_free` removes one and the last frees the list; socket handles closed by `bn_rt_net_handle_close` |
+| **TCP / UDP Streams** | `bn_rt_net_tcp_accept`, `bn_rt_net_tcp_connect`, `bn_rt_net_tcp_listen_with_backlog`, `bn_rt_net_tcp_listener_local_endpoint`, `bn_rt_net_tcp_read`, `bn_rt_net_tcp_stream_*_endpoint`, `bn_rt_net_tcp_write`, `bn_rt_net_udp_bind`, `bn_rt_net_udp_local_endpoint`, `bn_rt_net_udp_packet_*`, `bn_rt_net_udp_receive_handle`, `bn_rt_net_udp_send_to` | For write/send: buffer `ptr` borrowed read-only; for `tcp_read` and `udp_packet_copy_to`: buffer `ptr` is caller-allocated storage populated by callee; handles copied | Out pointer receives bytes transferred or new stream handle | Streams/listeners invalidated by `bn_rt_net_handle_close`; UDP packet views invalidated by next receive on same handle |
+| **Dispatch & Concurrency** | `bn_rt_dispatch_queue_*`, `bn_rt_dispatch_submit`, `bn_rt_dispatch_await`, `bn_rt_dispatch_cancel`, `bn_rt_dispatch_ticket_*`, `bn_rt_dispatch_group_*`, `bn_rt_dispatch_barrier_*`, `bn_rt_dispatch_semaphore_*`, `bn_rt_dispatch_mutex_*` | Function pointer and context `ptr` borrowed; queue/ticket handles copied | Ticket handle or completion status returned | Tickets closed by `bn_rt_dispatch_ticket_close`; synchronization primitives closed by matching `*_close`. Note: `bn_rt_dispatch_error_free` is exported by `bn_rt` for freeing error structs, pending emitted call generation |
+| **BNMath Scalars & Temporal** | `bn_rt_math_iabs`, `bn_rt_math_isign`, `bn_rt_math_imin`, `bn_rt_math_imax`, `bn_rt_math_fabs`, `bn_rt_math_fsign`, `bn_rt_math_floor`, `bn_rt_math_ceil`, `bn_rt_math_trunc`, `bn_rt_math_exp`, `bn_rt_math_log*`, `bn_rt_math_sin`, `bn_rt_math_cos`, `bn_rt_math_tan`, `bn_rt_math_asin`, `bn_rt_math_acos`, `bn_rt_math_atan*`, `bn_rt_math_sqrt`, `bn_rt_math_degree_to_rad`, `bn_rt_math_rad_to_degree`, `bn_rt_math_pow`, `bn_rt_math_hypot`, `bn_rt_math_gcd`, `bn_rt_math_fmin`, `bn_rt_math_fmax`, `bn_rt_math_round`, `bn_rt_math_fma`, `bn_rt_math_todate`, `bn_rt_math_totime`, `bn_rt_math_totimestamp`, `bn_rt_math_tohour`, `bn_rt_math_toweekday`, `bn_rt_math_val`, `bn_rt_math_vector_statistic`, `bn_rt_math_vector_quantile`, `bn_rt_math_vector_covariance`, `bn_rt_math_vector_correlation`, `bn_rt_math_vector_mode`, `bn_rt_math_vector_min_integer`, `bn_rt_math_vector_max_integer`, `bn_rt_math_vector_min_float`, `bn_rt_math_vector_max_float`, `bn_rt_math_student_t`, `bn_rt_math_student_t_pvalue`, `bn_rt_math_student_t_quantile`, `bn_rt_math_vector_sum`, `bn_rt_math_vector_product`, `bn_rt_math_vector_dot`, `bn_rt_temporal_date_parse`, `bn_rt_temporal_time_parse`, `bn_rt_temporal_timestamp_parse`, `bn_rt_temporal_timestamp_format`, `bn_rt_temporal_timezone_offset`, `bn_rt_temporal_timezone_is_dst`, `bn_rt_temporal_timestamp_at_zone`, `bn_rt_temporal_timestamp_from_local` | Scalars copied by value | Return value computed and returned by value | Pure mathematical and temporal functions; no heap or persistent lifetime |
+| **BNMath Vector Reductions** | `bn_rt_math_vmin_*`, `bn_rt_math_vmax_*`, `bn_rt_math_mean_*`, `bn_rt_math_median_*`, `bn_rt_math_quartile1_*`, `bn_rt_math_quartile3_*`, `bn_rt_math_range_*`, `bn_rt_math_stdev_*`, `bn_rt_math_variance_*`, `bn_rt_math_mode_*` | Array `ptr` borrowed for call; length `i32` copied | Scalar reduction value returned; mode writes into caller-owned buffer | Read-only slice access; callee neither mutates nor frees the buffer |
+| **String Operations** | `bn_rt_str_len`, `bn_rt_str_index_utf8`, `bn_rt_str_char_utf8`, `bn_rt_str_from_packed`, `bn_rt_str_asc`, `bn_rt_str_cmp`, `bn_rt_str_eq`, `bn_rt_str_concat`, `bn_rt_str_concat_owned`, `bn_rt_str_to_lower`, `bn_rt_str_to_upper`, `bn_rt_print_str`, `bn_rt_print_date`, `bn_rt_print_time`, `bn_rt_print_float`, `bn_rt_print_float32` | `ptr` borrowed for call duration | Scalar result; an indexed character is a fresh STRING built from the packed scalar (`bn_rt_str_from_packed`) | Operations on immutable string buffers. `PRINT` of a STRING uses the header length. `bn_rt_str_cmp` returns `-1`, `0` or `1` in UTF-8 byte order, which is Unicode scalar order; `bn_rt_str_concat_owned` consumes a uniquely owned left operand whose binding/temporary ends at the concatenation |
+| **Scalar Text (`AS STRING`)** | `bn_rt_text_int(i64)`, `bn_rt_text_uint(i64)`, `bn_rt_text_float(double)`, `bn_rt_text_float32(double)` | Scalars copied; narrower integers sign- or zero-extended to 64 bits; `FLOAT32` widened to `double` | Owned STRING `ptr` (16-byte header with count 1 and length, payload, trailing NUL), same allocation as `bn_rt_str_to_upper` | Text is `bn_types::text`, shared with the interpreter and `PRINT`; `BOOLEAN` selects the `TRUE`/`FALSE` constants without a call |
+| **BNCrypto Operations** | `bn_rt_crypto_bytes_*`, `bn_rt_crypto_key_*`, `bn_rt_crypto_random_bytes`, `bn_rt_crypto_generate_nonce`, `bn_rt_crypto_generate_key`, `bn_rt_crypto_import_key`, `bn_rt_crypto_slice`, `bn_rt_crypto_sha256`, `bn_rt_crypto_sha512`, `bn_rt_crypto_hmac`, `bn_rt_crypto_hmac_verify`, `bn_rt_crypto_argon2id`, `bn_rt_crypto_seal`, `bn_rt_crypto_open`, `bn_rt_crypto_sign`, `bn_rt_crypto_verify`, `bn_rt_crypto_public_key`, `bn_rt_crypto_dsa_*`, `bn_rt_crypto_kem_*`, `bn_rt_crypto_to_pem`, `bn_rt_crypto_from_pem`, `bn_rt_crypto_crc32*`, `bn_rt_crypto_adler32`, `bn_rt_crypto_xxhash64`, `bn_rt_crypto_verify_file_checksum` | Buffer `ptr` borrowed with length for call duration; key/byte handles `u64` copied | Status `i32` (0 = OK); out-pointer receives newly allocated `u64` byte/key handle or string | Byte buffers and keys allocated in crypto handle registries; caller owns handle and must release via `bn_rt_crypto_bytes_release` / `bn_rt_crypto_key_release` |
+| **BNCompress Operations** | `bn_rt_compress_deflate`, `bn_rt_compress_inflate`, `bn_rt_compress_gzip`, `bn_rt_compress_gunzip`, `bn_rt_compress_deflate_text`, `bn_rt_compress_inflate_text`, `bn_rt_compress_gzip_text`, `bn_rt_compress_gunzip_text`, `bn_rt_compress_bytes_*`, `bn_rt_zip_*` | Buffer `ptr` borrowed; handles `u64` copied | Status `i32` (0 = OK); out-pointer receives newly allocated `u64` byte/zip handle or string | Byte buffers and ZipArchive handles allocated in compress registries; caller owns handle and must release via `bn_rt_compress_bytes_release` / `bn_rt_zip_release` |
+| **BNJson Document & DOM Operations** | `bn_rt_json_object`, `bn_rt_json_array`, `bn_rt_json_parse`, `bn_rt_json_stringify`, `bn_rt_json_release`, `bn_rt_json_retain`, `bn_rt_json_clone`, `bn_rt_json_get_*`, `bn_rt_json_set_*`, `bn_rt_json_append_*`, `bn_rt_json_has`, `bn_rt_json_kind`, `bn_rt_json_length` | Key and JSON text `ptr` borrowed with length; scalars copied; child handles passed to `set_json` / `append_json` are moved (ownership transferred) | Status `i32`; out-pointer receives new handle `u64` or scalar; `stringify` returns owned STRING `ptr` (16-byte header with count 1 and length) | Handlers registered in runtime registry; `bn_rt_json_release`, `bn_rt_json_retain` recursively destroys entire DOM tree and invalidates handle |
+| **BNLog Logging Operations** | `bn_rt_log_logger_new`, `bn_rt_log_logger_retain`, `bn_rt_log_logger_close`, `bn_rt_log_logger_delete`, `bn_rt_log_logger_write`, `bn_rt_log_logger_access`, `bn_rt_log_logger_flush`, `bn_rt_log_logger_set_level`, `bn_rt_log_logger_set_defaults`, `bn_rt_log_logger_set_access_defaults`, `bn_rt_log_client_access` | Logger target/name/message `ptr` borrowed for call duration; level and config scalars copied; handle `u64` copied. `bn_rt_log_client_access` borrows method, URL and `name\nvalue\n` header text for the call | Status `i32`; `logger_new` writes owned handle `u64` to out-pointer. `bn_rt_log_client_access` writes one access record and does not take the logger | Loggers managed via reference counting; `delete` removes logger from registry and releases underlying resources |
+| **HOST.Exec Process Execution** | `bn_rt_exec_run`, `bn_rt_exec_result_retain`, `bn_rt_exec_result_close`, `bn_rt_exec_result_return_code`, `bn_rt_exec_result_stdout`, `bn_rt_exec_result_stderr` | Command, args, and stdin string buffers borrowed for call duration; handle `u64` copied | Status `i32`; out-pointer receives a result handle `u64` with one holder; `stdout`/`stderr` lend the STRING `ptr` the result owns (a binding that keeps it retains it) | A counted handle: `retain` adds a holder for each binding, `close` removes one and the last frees the result and its STRINGs; a released id is `USE_AFTER_RELEASE`, never another result |
+| **HOST Environment & Platform Query** | `bn_rt_env_get`, `bn_rt_env_has`, `bn_rt_host_num_procs`, `bn_rt_random_seed`, `bn_rt_random_next` | Environment key `ptr` borrowed for call; seed scalar `i64` copied | `env_get` writes owned STRING `ptr` (16-byte header with count 1 and length) or null sentinel; others return scalar `i32`/`i64` by value | Ephemeral queries; no retained state or persistent handles |
+| **HOST Configuration Registry** | `bn_rt_config_get(key, out)` | Borrowed BN STRING key and caller-owned output slot | Writes an owned BN STRING to the output slot on success, or null on error; returns status `i32` | Reads the selected registry without transferring any file handle |
+| **HOST Configuration Registry Update** | `bn_rt_config_set(key, value)` | Borrowed BN STRING key and value | Status `i32` | Commits one authorized registry update without transferring any handle |
+| **File System** | `bn_rt_file_new` (`NEW FS.File()`, a never-opened file), `bn_rt_file_open`, `bn_rt_file_close`, `bn_rt_file_retain`, `bn_rt_file_release`, `bn_rt_file_read_all`, `bn_rt_file_read_line`, `bn_rt_file_write`, `bn_rt_file_write_line`, `bn_rt_file_read_bytes`, `bn_rt_file_write_bytes`, `bn_rt_fs_exists`, `bn_rt_fs_delete_file`, `bn_rt_fs_get_current_directory`, `bn_rt_fs_set_current_directory`, `bn_rt_fs_create_directory`, `bn_rt_fs_remove_directory`, `bn_rt_fs_is_directory`, `bn_rt_fs_open_new` (0.6.12: a handle of a new owner-only file), `bn_rt_fs_copy`, `bn_rt_fs_move` | Path/text `ptr` borrowed for the call; byte buffers borrowed with an explicit length; handles `u64` copied | Status `u32` (0 OK, 1 invalid, 2 error, 3 capability denied, 4 `EOF`); out pointers receive the handle, an owned string, a byte count, or a flag | Semantics are `bn_rt::file`, shared with the interpreter. `Close` keeps the handle as a closed file. The handle starts at one strong reference; `bn_rt_file_retain` adds one and `bn_rt_file_release` drops one, closing the file when the last reference goes. Note: `bn_rt_file_string_free` is exported by `bn_rt` for libc free of read strings, pending emitted call generation |
+| **Runtime diagnostics** | `bn_rt_trap_report`, `bn_rt_trap_report_failure` | Text `ptr` to a constant `bnc` rendered at compile time (`@.bn_trap_*` / `@.bn_trapset_*`), borrowed; runtime facts as two `i128`, each passed as `i64` low and high halves (`i128` has no portable C ABI) | None; they print to stderr and the emitted code then leaves through its trap exit | The program embeds no catalog: slots in the text take the runtime facts, or the named facts a runtime function recorded (`RuntimeFailure`) |
+| **Stack depth** (0.7.md, "Recursion depth") | `bn_rt_stack_check(frame)` | `frame` is the caller's frame address (`llvm.frameaddress`), borrowed | `1` when a BN call from `frame` would exhaust the running thread's stack, else `0`; the emitted code then reports `STACK_OVERFLOW` and leaves through its trap exit | The bounds come from the operating system, once per thread |
+| **Nested fixed vectors** | `bn_rt_vector_nest(rows, leaves, source, dimensions, rank, element_bytes)` | `rows`, `leaves`: the row and element areas of the target's storage block (`{ [rows x { ptr, i32 }], [elements x T], [rank x i32] }`); `source`: the outermost rows of a vector of the same shape, or null; `dimensions`: `rank` (≥ 2) `i32`s inside the block | None; it links every row of the target to its own storage, then copies the elements of `source` (nothing when `source` is null or the target itself) | A copy never shares a row: each binding, argument, return buffer and `STATIC` owns its block |
+| **`Error` records** | `bn_rt_error_take(failed, operation)`, `bn_rt_error_wrap(failed, value, operation)`, `bn_rt_error_field(error, field)`, `bn_rt_error_code`, `bn_rt_error_print`, `bn_rt_error_set_report`, `bn_rt_start_error(code, error)` | Status/flag copied; `operation` and `value` borrowed; the three texts of `set_report` are plain NUL-terminated strings a library built, borrowed for the call, never STRING payloads | A native `Error` is `{ i1 true, ptr, i64 code }` whose pointer is a refcounted runtime record (`Message`, `Operation`, `Cause`): `take` builds it from the failing call's recorded message and cause, `wrap` builds one from a plain message or retains and returns an existing record, and `field` reads 0 `Message`, 1 `Operation`, 2 `Cause`, treating a non-record pointer as a plain message; `start_error` records the `START_ERROR` failure of an `Error` that `Start` returned, which the `Start` site reports (`bn_rt_trap_report_failure`) before the process ends with status 1, as on `bni` | Records share the refcount lifecycle (`bn_rt_str_retain` / `bn_rt_str_release`) and are freed when their last reference drops; `bn_rt` tracks live record addresses so a field read never misreads a plain string |
+| **Region size rule** | `bn_rt_region_length(low, high, element_bytes)` | The element count of `NEW T[n]` as an `i128` split into its low (`u64`) and high (`i64`) halves, and the element size in bytes, copied | `0` when the region may be allocated; `1` after recording `ALLOCATION_SIZE_INVALID` or `ALLOCATION_TOO_LARGE`, which the `NEW` site reports (`bn_rt_trap_report_failure`) | The same rule `bni` applies (`bn_rt::region_length`); no allocation is made here |
+| **ARC core** (emitted by `bnc`) | `bn_rt_arc_register(class, object, line, column)`, `bn_rt_arc_retain(id, line, column)`, `bn_rt_arc_release(id, line, column)`, `bn_rt_arc_finish_destroy(id)`, `bn_rt_arc_address(id)`, `bn_rt_arc_account_static(id)`, `bn_rt_arc_box_library(id, class)` | `class` is a borrowed NUL-terminated class-name constant; `object` is the object's address, kept as an opaque number; `line` and `column` (`u32`) are the source position of the operation, written only by `BN_ARC_TRACE`; an object id is one `u64` (slot index in the high 32 bits, generation in the low 32), copied | `register` returns the new id with one strong reference; `retain` returns `0`, `release` `1` when it dropped the last reference (the object is being destroyed: run its destruction, then `finish_destroy`) or `0`; while it is being destroyed, `retain` and `release` do nothing; `finish_destroy` returns `0`; these return `-1` after recording an `INVALID_IR` failure for a dead id; `address` returns the registered address while the object is alive (or the header box pointer for a boxed library handle), else null; `account_static` records an object id as intentionally rooted in a `STATIC` binding at normal `Start` exit so exit-time leak checks do not misreport it; `box_library` returns the unique 16-byte `[class_ptr, core_id]` header box for a live library handle (allocating it on first use, freed when the slot ends), else null | One core per process (`bn_rt::arc::ArcCore`, the same type `bni` uses per interpreter). The core never reads or writes object memory. A weak binding stores only the id (8 bytes, as a pointer) and reads the object through `address`, so it reads `NULL` from the start of the destruction on; a slot reused by a later object gets a new generation, so an old id never reaches an object again. Note: `bn_rt_arc_dump` and `bn_rt_arc_info` are runtime diagnostic helpers, not emitted by `bnc` compiler passes |
+| **BNSqlite Database Operations** | `bn_rt_sqlite_open`, `bn_rt_sqlite_open_read_only`, `bn_rt_sqlite_open_existing`, `bn_rt_sqlite_close`, `bn_rt_sqlite_retain`, `bn_rt_sqlite_exec`, `bn_rt_sqlite_query`, `bn_rt_sqlite_begin`, `bn_rt_sqlite_commit`, `bn_rt_sqlite_rollback`, `bn_rt_sqlite_changes`, `bn_rt_sqlite_last_insert_rowid` | Path/SQL `ptr` borrowed NUL-terminated UTF-8; connection handle `u64` copied | Status code `i32` (0 = OK); out pointer receives `u64` connection handle or `u64` DataFrame handle; `changes`/`last_insert_rowid` return `i64` | `bn_rt_sqlite_close`, `bn_rt_sqlite_retain` closes SQLite connection and releases file locks; operations on closed handles fail with `Sqlite.CLOSED`; query returns registered `BNDataFrameHandle` owned by caller |
+| **BNFfi Foreign Function Interface** | `bn_rt_ffi_new_record`, `bn_rt_ffi_release`, `bn_rt_ffi_set_*`, `bn_rt_ffi_get_*`, `bn_rt_ffi_args_new`, `bn_rt_ffi_args_add`, `bn_rt_ffi_args_count`, `bn_rt_ffi_call`, `bn_rt_ffi_handle_result_value`, `bn_rt_ffi_handle_read_string`, `bn_rt_ffi_array_read_from`, `bn_rt_ffi_array_write_to` | Record handles `u64`, values scalar or string/array `ptr` | Status code `i32` (0 = OK) or scalar result; out pointers populated for strings | Zero leaks: records freed on `bn_rt_ffi_release`; dynamic calls executed via `libffi` without holding runtime locks |
+
+The layout assertions cover the release slice on every supported target by
+checking field offsets and alignment rather than baking a host pointer width
+into the language contract. Interpreter `Value` remains a private tagged
+representation; it is not ABI-visible.
+
+## Not a closed ABI manual
+
+The rows above close the 0.6.5 slice. Execution policy bit coverage for compiled targets is currently
+enforced across active `bn_rt` entry points for `POLICY_CLOCK`, `POLICY_CONSOLE`,
+`POLICY_FILESYSTEM`, `POLICY_NET`, `POLICY_DISPATCH`, and `POLICY_RANDOM`.
+Native filesystem HOST calls receive the artifact ceiling and rooted policy through
+the policy ABI and re-check it at the `bn_rt` call boundary. Unlisted
+BNData/DataFrame native symbols, full network ownership tables, and the final
+extracted-crate ABI remain open; do not treat this document as a complete ABI
+manual.
+
+## Required contract areas (normative checklist)
+
+The toolchain **must** document and test the following. Gaps here are architecture defects, not “implementation detail.”
+
+### 1. Identity, copy, and aliasing
+
+For objects, vectors, strings, and other language values:
+
+- When two names / handles refer to the **same** object (aliasing) vs a **copy**.
+- What assignment, parameter passing, and return do (share vs copy) per `language/0.7/0.7.md`.
+- How vectors/strings behave under index update, concatenation, and slice-like operations the language defines.
+- Equality vs identity where the language distinguishes them.
+
+Interpret and compile must agree on these observables for the support subset.
+
+### 2. Construction, destruction, `RELEASE`, and handle validity
+
+- How values are **constructed** (defaults, constructors, static fields).
+- How **`RELEASE`** (and scope/reassignment) affects binding and handle validity.
+- When using a handle after delete / move is a **language trap** vs undefined/internal failure.
+- Interaction with HOST resources (files, sockets) if a handle wraps them — deny/use-after-close rules.
+
+### 3. Method dispatch, interfaces, and static initialization
+
+- How method / interface dispatch selects the implementation (vtable, dictionary, IR-level call targets).
+- Obligations of `IMPLEMENTS` / interface conformance at runtime for both backends.
+- **Static initialization** order, cycles (`STATIC_INITIALIZATION_CYCLE` and related), and when init runs relative to `Start` / module load — same story for interpret and linked binaries.
+
+### 4. Layout, alignment, and representation at native boundaries
+
+For the compile path (and any FFI/`bn_rt` surface):
+
+- Documented **layout and alignment** of BN values that cross into native code (structs, vectors headers, string representation, fat pointers, etc.).
+- Which IR types map to which C/LLVM types in `bn_rt`.
+- What is **ABI-visible** vs private to the interpreter heap.
+
+Interpret need not use the same layout *internally*, but any value that is defined to be ABI-visible must round-trip / observe consistently when both paths exercise the same HOST/ABI helper.
+
+### 5. Ownership of ABI arguments and results
+
+For every `bn_rt` / extern entry used by lowering:
+
+- Who **owns** pointer arguments (borrow vs transfer).
+- Who frees results; aliasing with callee-stored pointers.
+- Thread-/reentrancy constraints where relevant.
+- No silent double-free or leak that the language model would forbid.
+
+The “known extern call set” in the LLVM ↔ `bn_rt` row is the **index**; each entry needs these ownership rules, not only a symbol name.
+
+### 6. `Error` vs language trap vs internal runtime failure
+
+Three distinct classes (names may map to diagnostic codes / exit paths):
+
+| Class | Meaning | Typical handling |
+| --- | --- | --- |
+| **`Error` (language)** | First-class / documented error value or `OR Error` result | Program-visible; may be returned/propagated per language rules |
+| **Language trap** | Violation of a language dynamic rule (e.g. invalid handle use, banned operation) | Abort or documented trap semantics — **not** silently turned into `poison` or UB |
+| **Internal runtime / toolchain failure** | Bug or invariant break inside interpreter, `bn_rt`, or linker glue | Toolchain diagnostic / abort; must not be confused with a normal `Error` value |
+
+Compile must not map language traps to LLVM undefined behaviour without an explicit, tested lowering that preserves the language meaning.
+
+---
+
+## Numeric lowering obligations (interpret ↔ LLVM)
+
+Numeric behaviour is part of the language contract (`language/0.7/0.7.md`, "Arithmetic expressions and numeric conversions"). Lowering to LLVM must state, for each op:
+
+- Whether overflow/underflow is a **language error/trap**, wrapping, saturating, or unspecified — **as the BN spec says**.
+- How that maps to LLVM instructions and flags.
+
+### Example (non-negotiable warning): `add nsw` ≠ BN overflow error
+
+LLVM’s `add` with the **`nsw`** (no signed wrap) flag means: if signed overflow occurs, the result is **poison** — not a structured BN `Error`, and not a defined trap by itself. See the official LangRef:
+
+- [LLVM Language Reference — `add` instruction](https://llvm.org/docs/LangRef.html#add-instruction)
+
+Therefore:
+
+- Emitting `add nsw` (or `nuw`) **does not** automatically implement “BN integer overflow → language error.”
+- If BN requires a checked overflow, lowering must emit an **explicit** check / intrinsic / `bn_rt` helper whose failure path matches the language (`Error` or trap), and conformance tests must cover it on **both** backends.
+- If BN defines wrapping, lowering must use ops that match wrapping — not `nsw` “and hope.”
+
+Poison, `undef`, and similar LLVM concepts are **toolchain hazards**; they are not synonyms for BN `Error`.
+
+---
+
+## Relation to crates
+
+| Crate | Role under this contract |
+| --- | --- |
+| **`bn_value`** | Interpreter-facing value/handle payloads; extract breaks Rust cycles — **not** a substitute for ABI equivalence docs |
+| **`bn_runtime`** | Executable reference heap/dispatch; may call shared `bn_rt` helpers |
+| **`bn_rt`** | Native helpers / ABI surface for linked images; documented ownership + layout |
+| **`bn_llvm`** | Must lower IR respecting this contract and the numeric obligations above |
+| **`bn_ir`** | IR ops that imply value semantics must be interpretable under this contract |
+
+## Conformance expectation
+
+Per [conformance.md](conformance.md): fixtures for identity/aliasing, `DELETE`/handles, dispatch/static init, ABI round-trips, and numeric overflow must run on **interpret** and on **compile** (support-matrix filtered), plus cross-backend comparison where both apply.
+
+Policy denials (unauthorized HOST op) are **not** language `Error` values unless the language defines them that way; they are execution-policy failures — see [host-traits.md](host-traits.md).
+
+## See also
+
+- [conformance.md](conformance.md)
+- [support-matrix.md](support-matrix.md)
+- [ir-contract.md](ir-contract.md)
+- [host-traits.md](host-traits.md)
+- [target-architecture.md](target-architecture.md) (contracts table)
+- [LLVM LangRef — `add`](https://llvm.org/docs/LangRef.html#add-instruction)
+
+## Json document handles (0.6.1c)
+
+| Group | Symbols (representative) | Ownership | Fail-closed |
+| --- | --- | --- | --- |
+| Lifecycle | `bn_rt_json_object`, `bn_rt_json_array`, `bn_rt_json_parse`, `bn_rt_json_stringify`, `bn_rt_json_release`, `bn_rt_json_retain`, `bn_rt_json_clone` | handle `i64`/`u64` in the single `bn_rt` table; `release` invalidates exactly one handle | invalid handle / bounds → status / null sentinel per entry point |
+| Object DOM | `bn_rt_json_set_*`, `bn_rt_json_get_*`, `bn_rt_json_has`, `bn_rt_json_kind`, `bn_rt_json_length`, `bn_rt_json_set_json`, `bn_rt_json_get_json` | `set_json` **moves** child; `get_json` allocates a fresh handle | missing key / wrong kind / depth → error status |
+| Array DOM | `bn_rt_json_append_*`, `bn_rt_json_*_at` | `append_json` / `set_json_at` **move** | OOB / wrong kind / depth → error status |
+
+Full llvm-declared list is in the index below (every `bn_rt_json_*` declared in `crates/bn_llvm/src/llvm/runtime.rs`).
+
+## LLVM-declared runtime symbol index (0.6.5)
+
+The exact declaration index below complements the ownership groups above.
+`tests/codegen/compiler_capabilities.rs` verifies each symbol against the built core runtime archive (`libbn_rt.a` on Unix or `bn_rt.lib` on Windows), rather than treating source text as proof
+of an exported ABI. This index does not expand the advertised language subset.
+
+```text llvm-emitted-bn-rt-symbols
+bn_rt_dataframe_add_boolean
+bn_rt_dataframe_add_float
+bn_rt_dataframe_add_string
+bn_rt_dataframe_append_columns
+bn_rt_dataframe_append_rows
+bn_rt_dataframe_convert_float
+bn_rt_dataframe_count_na
+bn_rt_dataframe_drop_na
+bn_rt_dataframe_fill_na
+bn_rt_dataframe_convert_integer
+bn_rt_dataframe_copy_float
+bn_rt_dataframe_copy_integer
+bn_rt_dataframe_get_boolean
+bn_rt_dataframe_get_float
+bn_rt_dataframe_get_integer
+bn_rt_dataframe_get_string
+bn_rt_dataframe_join
+bn_rt_dataframe_read_csv
+bn_rt_dataframe_reduce
+bn_rt_dataframe_retain
+bn_rt_dataframe_select
+bn_rt_dataframe_set_label
+bn_rt_dataframe_slice
+bn_rt_dataframe_transpose
+bn_rt_dataframe_write_csv
+bn_rt_dataframe_zscore
+bn_rt_env_get
+bn_rt_env_has
+bn_rt_config_get
+bn_rt_config_set
+bn_rt_exec_result_close
+bn_rt_exec_result_retain
+bn_rt_exec_result_return_code
+bn_rt_exec_result_stderr
+bn_rt_exec_result_stdout
+bn_rt_exec_run
+bn_rt_ffi_args_add
+bn_rt_ffi_args_count
+bn_rt_ffi_args_new
+bn_rt_ffi_array_read_from
+bn_rt_ffi_array_write_to
+bn_rt_ffi_call
+bn_rt_ffi_get_bool
+bn_rt_ffi_get_double
+bn_rt_ffi_get_float
+bn_rt_ffi_get_int16
+bn_rt_ffi_get_int32
+bn_rt_ffi_get_int64
+bn_rt_ffi_get_int8
+bn_rt_ffi_get_uint16
+bn_rt_ffi_get_uint32
+bn_rt_ffi_get_uint64
+bn_rt_ffi_get_uint8
+bn_rt_ffi_handle_read_string
+bn_rt_ffi_handle_result_value
+bn_rt_ffi_new_record
+bn_rt_ffi_release
+bn_rt_ffi_set_array
+bn_rt_ffi_set_bool
+bn_rt_ffi_set_double
+bn_rt_ffi_set_float
+bn_rt_ffi_set_int16
+bn_rt_ffi_set_int32
+bn_rt_ffi_set_int64
+bn_rt_ffi_set_int8
+bn_rt_ffi_set_string
+bn_rt_ffi_set_uint16
+bn_rt_ffi_set_uint32
+bn_rt_ffi_set_uint64
+bn_rt_ffi_set_uint8
+bn_rt_file_close
+bn_rt_file_release
+bn_rt_file_retain
+bn_rt_file_read_all
+bn_rt_file_read_line
+bn_rt_file_write
+bn_rt_file_write_line
+bn_rt_file_read_bytes
+bn_rt_file_write_bytes
+bn_rt_fs_exists
+bn_rt_fs_delete_file
+bn_rt_fs_get_current_directory
+bn_rt_fs_set_current_directory
+bn_rt_fs_create_directory
+bn_rt_fs_remove_directory
+bn_rt_fs_is_directory
+bn_rt_fs_open_new
+bn_rt_fs_copy
+bn_rt_fs_move
+bn_rt_file_open
+bn_rt_file_new
+bn_rt_trap_report
+bn_rt_trap_report_failure
+bn_rt_stack_check
+bn_rt_vector_nest
+bn_rt_arc_account_static
+bn_rt_arc_address
+bn_rt_arc_box_library
+bn_rt_arc_finish_destroy
+bn_rt_arc_register
+bn_rt_arc_release
+bn_rt_arc_retain
+bn_rt_error_code
+bn_rt_error_print
+bn_rt_error_set_report
+bn_rt_start_error
+bn_rt_region_length
+bn_rt_print_date
+bn_rt_print_float
+bn_rt_print_float32
+bn_rt_print_str
+bn_rt_print_time
+bn_rt_str_cmp
+bn_rt_str_concat
+bn_rt_str_concat_owned
+bn_rt_str_eq
+bn_rt_str_len
+bn_rt_library_call_site
+bn_rt_log_client_access
+bn_rt_log_logger_access
+bn_rt_log_logger_close
+bn_rt_log_logger_delete
+bn_rt_log_logger_flush
+bn_rt_log_logger_new
+bn_rt_log_logger_retain
+bn_rt_log_logger_set_access_defaults
+bn_rt_log_logger_set_defaults
+bn_rt_log_logger_set_level
+bn_rt_log_logger_write
+bn_rt_clock_now
+bn_rt_clock_timer
+bn_rt_console_beep
+bn_rt_console_cls
+bn_rt_console_num_cols
+bn_rt_console_num_rows
+bn_rt_console_print_at
+bn_rt_host_num_procs
+bn_rt_input_line
+bn_rt_input_failed
+bn_rt_cstr_copy
+bn_rt_dataframe_close
+bn_rt_dataframe_column_count
+bn_rt_dataframe_create
+bn_rt_dataframe_row_count
+bn_rt_dispatch_await
+bn_rt_dispatch_barrier_close
+bn_rt_dispatch_barrier_create
+bn_rt_dispatch_barrier_wait
+bn_rt_dispatch_cancel
+bn_rt_dispatch_group_close
+bn_rt_dispatch_group_create
+bn_rt_dispatch_group_enter
+bn_rt_dispatch_group_leave
+bn_rt_dispatch_group_wait
+bn_rt_dispatch_mutex_close
+bn_rt_dispatch_mutex_create
+bn_rt_dispatch_mutex_lock
+bn_rt_dispatch_mutex_unlock
+bn_rt_dispatch_queue_close
+bn_rt_dispatch_queue_create
+bn_rt_dispatch_queue_create_auto
+bn_rt_dispatch_queue_join
+bn_rt_dispatch_semaphore_acquire
+bn_rt_dispatch_semaphore_close
+bn_rt_dispatch_semaphore_create
+bn_rt_dispatch_semaphore_release
+bn_rt_dispatch_submit
+bn_rt_dispatch_ticket_cancel
+bn_rt_dispatch_ticket_close
+bn_rt_dispatch_ticket_error
+bn_rt_dispatch_ticket_id
+bn_rt_dispatch_ticket_is_done
+bn_rt_dispatch_ticket_status
+bn_rt_math_acos
+bn_rt_math_asin
+bn_rt_math_atan
+bn_rt_math_atan2
+bn_rt_math_ceil
+bn_rt_math_cos
+bn_rt_math_degree_to_rad
+bn_rt_math_exp
+bn_rt_math_fabs
+bn_rt_math_floor
+bn_rt_math_fma
+bn_rt_math_fmax
+bn_rt_math_fmin
+bn_rt_math_fsign
+bn_rt_math_hypot
+bn_rt_math_gcd
+bn_rt_math_iabs
+bn_rt_math_imax
+bn_rt_math_imin
+bn_rt_math_isign
+bn_rt_math_log
+bn_rt_math_log10
+bn_rt_math_log2
+bn_rt_math_mean_f64
+bn_rt_math_mean_i32
+bn_rt_math_median_f64
+bn_rt_math_median_i32
+bn_rt_math_mode_f64
+bn_rt_math_mode_i32
+bn_rt_math_pow
+bn_rt_math_quartile1_f64
+bn_rt_math_quartile1_i32
+bn_rt_math_quartile3_f64
+bn_rt_math_quartile3_i32
+bn_rt_math_rad_to_degree
+bn_rt_math_range_f64
+bn_rt_math_range_i32
+bn_rt_math_round
+bn_rt_math_sin
+bn_rt_math_sqrt
+bn_rt_math_student_t
+bn_rt_math_student_t_pvalue
+bn_rt_math_student_t_quantile
+bn_rt_math_stdev_f64
+bn_rt_math_stdev_i32
+bn_rt_math_tan
+bn_rt_math_todate
+bn_rt_math_tohour
+bn_rt_math_totime
+bn_rt_math_totimestamp
+bn_rt_math_toweekday
+bn_rt_math_trunc
+bn_rt_math_val
+bn_rt_math_variance_f64
+bn_rt_math_variance_i32
+bn_rt_math_vector_max_float
+bn_rt_math_vector_max_integer
+bn_rt_math_vector_min_float
+bn_rt_math_vector_min_integer
+bn_rt_math_vector_mode
+bn_rt_math_vector_statistic
+bn_rt_math_vector_quantile
+bn_rt_math_vector_covariance
+bn_rt_math_vector_correlation
+bn_rt_math_vector_dot
+bn_rt_math_vector_product
+bn_rt_math_vector_sum
+bn_rt_math_vmax_f64
+bn_rt_math_vmax_i32
+bn_rt_math_vmin_f64
+bn_rt_math_vmin_i32
+bn_rt_dataframe_add_integer_start
+bn_rt_dataframe_column_name_owned
+bn_rt_dataframe_set_integer_cell
+bn_rt_net_address_parse
+bn_rt_net_address_is_ipv4
+bn_rt_net_address_is_ipv6
+bn_rt_net_address_is_loopback
+bn_rt_net_address_is_private
+bn_rt_net_address_is_link_local
+bn_rt_net_address_is_multicast
+bn_rt_net_cidr_parse
+bn_rt_net_cidr_contains
+bn_rt_net_addresses_count
+bn_rt_net_addresses_free
+bn_rt_net_addresses_get
+bn_rt_net_addresses_retain
+bn_rt_net_handle_close
+bn_rt_net_neighbor
+bn_rt_net_ping
+bn_rt_net_resolve
+bn_rt_net_reverse
+bn_rt_net_tcp_accept
+bn_rt_net_tcp_connect
+bn_rt_net_tcp_listen_with_backlog
+bn_rt_net_tcp_listener_local_endpoint
+bn_rt_net_tcp_read
+bn_rt_net_tcp_set_timeouts
+bn_rt_net_tcp_shutdown_read
+bn_rt_net_tcp_shutdown_write
+bn_rt_net_tcp_stream_local_endpoint
+bn_rt_net_tcp_stream_remote_endpoint
+bn_rt_net_tcp_write
+bn_rt_net_udp_bind
+bn_rt_net_udp_local_endpoint
+bn_rt_net_udp_packet_copy_to
+bn_rt_net_udp_packet_size
+bn_rt_net_udp_packet_source
+bn_rt_net_udp_packet_truncated
+bn_rt_net_udp_receive_handle
+bn_rt_net_udp_send_to
+bn_rt_policy_check
+bn_rt_policy_init
+bn_rt_policy_filesystem_root
+bn_rt_policy_filesystem_sandboxed
+bn_rt_random_next
+bn_rt_random_seed
+bn_rt_str_asc
+bn_rt_str_char_utf8
+bn_rt_str_from_char
+bn_rt_str_from_packed
+bn_rt_str_index_utf8
+bn_rt_str_release
+bn_rt_str_retain
+bn_rt_str_to_lower
+bn_rt_str_to_upper
+bn_rt_text_float
+bn_rt_text_float32
+bn_rt_text_int
+bn_rt_text_uint
+bn_rt_json_append_boolean
+bn_rt_json_append_float
+bn_rt_json_append_integer
+bn_rt_json_append_json
+bn_rt_json_append_null
+bn_rt_json_append_string
+bn_rt_json_array
+bn_rt_json_clone
+bn_rt_json_get_boolean
+bn_rt_json_get_boolean_at
+bn_rt_json_get_float
+bn_rt_json_get_float_at
+bn_rt_json_get_integer
+bn_rt_json_get_integer_at
+bn_rt_json_get_json
+bn_rt_json_get_json_at
+bn_rt_json_get_string
+bn_rt_json_get_string_at
+bn_rt_json_has
+bn_rt_json_kind
+bn_rt_json_length
+bn_rt_json_object
+bn_rt_json_parse
+bn_rt_json_release
+bn_rt_json_retain
+bn_rt_json_set_boolean
+bn_rt_json_set_boolean_at
+bn_rt_json_set_float
+bn_rt_json_set_float_at
+bn_rt_json_set_integer
+bn_rt_json_set_integer_at
+bn_rt_json_set_json
+bn_rt_json_set_json_at
+bn_rt_json_set_null
+bn_rt_json_set_null_at
+bn_rt_json_set_string
+bn_rt_json_set_string_at
+bn_rt_json_stringify
+bn_rt_crypto_adler32
+bn_rt_crypto_argon2id
+bn_rt_crypto_bytes_concat
+bn_rt_crypto_bytes_constant_time_equals
+bn_rt_crypto_bytes_from_base64
+bn_rt_crypto_bytes_from_base64url
+bn_rt_crypto_bytes_from_hex
+bn_rt_crypto_bytes_from_text
+bn_rt_crypto_bytes_length
+bn_rt_crypto_bytes_release
+bn_rt_crypto_bytes_retain
+bn_rt_crypto_bytes_to_base64
+bn_rt_crypto_bytes_to_base64url
+bn_rt_crypto_bytes_to_hex
+bn_rt_crypto_bytes_to_text
+bn_rt_crypto_bytes_zeroize
+bn_rt_crypto_crc32
+bn_rt_crypto_crc32c
+bn_rt_crypto_decrypt_file
+bn_rt_crypto_decrypt_file_with_password
+bn_rt_crypto_decrypt_status
+bn_rt_crypto_decrypt_text_status
+bn_rt_crypto_decrypt_with
+bn_rt_crypto_derive_key
+bn_rt_crypto_derive_subkey
+bn_rt_crypto_dsa_keypair
+bn_rt_crypto_dsa_sign
+bn_rt_crypto_dsa_verify
+bn_rt_crypto_encrypt_file
+bn_rt_crypto_encrypt_file_with_password
+bn_rt_crypto_encrypt_status
+bn_rt_crypto_encrypt_text_status
+bn_rt_crypto_encrypt_with
+bn_rt_crypto_from_pem
+bn_rt_crypto_generate_key
+bn_rt_crypto_generate_nonce
+bn_rt_crypto_hash_file
+bn_rt_crypto_hash_handle
+bn_rt_crypto_hash_password
+bn_rt_crypto_hash_password_with
+bn_rt_crypto_hash_text
+bn_rt_crypto_hash_with
+bn_rt_crypto_hasher_finish
+bn_rt_crypto_hasher_new
+bn_rt_crypto_hasher_new_with
+bn_rt_crypto_hasher_release
+bn_rt_crypto_hasher_update_handle
+bn_rt_crypto_hkdf
+bn_rt_crypto_hmac
+bn_rt_crypto_hmac_verify
+bn_rt_crypto_import_key
+bn_rt_crypto_kem_decapsulate
+bn_rt_crypto_kem_encapsulate
+bn_rt_crypto_kem_keypair
+bn_rt_crypto_key_algorithm
+bn_rt_crypto_key_length
+bn_rt_crypto_key_release
+bn_rt_crypto_key_retain
+bn_rt_crypto_key_zeroize
+bn_rt_crypto_keypair_generate
+bn_rt_crypto_keypair_generate_with
+bn_rt_crypto_load_private_key
+bn_rt_crypto_load_public_key
+bn_rt_crypto_mac_stream_finish
+bn_rt_crypto_mac_stream_new
+bn_rt_crypto_mac_stream_new_with
+bn_rt_crypto_mac_stream_release
+bn_rt_crypto_mac_stream_update_handle
+bn_rt_crypto_mac_stream_verify
+bn_rt_crypto_mac_verify_handle
+bn_rt_crypto_mac_with
+bn_rt_crypto_needs_rehash
+bn_rt_crypto_open
+bn_rt_crypto_private_export_pem
+bn_rt_crypto_private_export_pem_plain
+bn_rt_crypto_private_key_algorithm
+bn_rt_crypto_private_key_id
+bn_rt_crypto_private_key_public_key
+bn_rt_crypto_private_key_release
+bn_rt_crypto_private_key_retain
+bn_rt_crypto_private_key_zeroize
+bn_rt_crypto_private_sign
+bn_rt_crypto_public_export_pem
+bn_rt_crypto_public_fingerprint
+bn_rt_crypto_public_key
+bn_rt_crypto_public_key_algorithm
+bn_rt_crypto_public_key_id
+bn_rt_crypto_public_key_release
+bn_rt_crypto_public_key_retain
+bn_rt_crypto_public_verify
+bn_rt_crypto_random_bytes
+bn_rt_crypto_random_int
+bn_rt_crypto_random_password
+bn_rt_crypto_random_token
+bn_rt_crypto_random_uuid_v4
+bn_rt_crypto_seal
+bn_rt_crypto_secret_constant_time_equals
+bn_rt_crypto_secret_from_text
+bn_rt_crypto_secret_key_algorithm
+bn_rt_crypto_secret_key_bits
+bn_rt_crypto_secret_key_export
+bn_rt_crypto_secret_key_from_bytes
+bn_rt_crypto_secret_key_generate
+bn_rt_crypto_secret_key_id
+bn_rt_crypto_secret_key_length
+bn_rt_crypto_secret_key_purpose
+bn_rt_crypto_secret_key_release
+bn_rt_crypto_secret_key_retain
+bn_rt_crypto_secret_key_unwrap
+bn_rt_crypto_secret_key_wrap
+bn_rt_crypto_secret_key_zeroize
+bn_rt_crypto_secret_length
+bn_rt_crypto_secret_release
+bn_rt_crypto_secret_retain
+bn_rt_crypto_secret_to_bytes
+bn_rt_crypto_secret_zeroize
+bn_rt_crypto_sha256
+bn_rt_crypto_sha512
+bn_rt_crypto_sign
+bn_rt_crypto_sign_file
+bn_rt_crypto_slice
+bn_rt_crypto_to_pem
+bn_rt_crypto_uuid_v7
+bn_rt_crypto_verify
+bn_rt_crypto_verify_file
+bn_rt_crypto_verify_file_checksum
+bn_rt_crypto_verify_password
+bn_rt_crypto_xxhash64
+bn_rt_error_field
+bn_rt_error_take
+bn_rt_error_wrap
+bn_rt_sqlite_begin
+bn_rt_sqlite_changes
+bn_rt_sqlite_close
+bn_rt_sqlite_retain
+bn_rt_sqlite_commit
+bn_rt_sqlite_exec
+bn_rt_sqlite_last_insert_rowid
+bn_rt_sqlite_open
+bn_rt_sqlite_open_existing
+bn_rt_sqlite_open_read_only
+bn_rt_sqlite_query
+bn_rt_sqlite_rollback
+bn_rt_task_stopped
+bn_rt_temporal_date_parse
+bn_rt_temporal_time_parse
+bn_rt_temporal_timestamp_format
+bn_rt_temporal_timestamp_parse
+bn_rt_temporal_timezone_offset
+bn_rt_temporal_timezone_is_dst
+bn_rt_temporal_timestamp_at_zone
+bn_rt_temporal_timestamp_from_local
+bn_rt_compress_bytes_from_hex
+bn_rt_compress_bytes_from_text
+bn_rt_compress_bytes_length
+bn_rt_compress_bytes_release
+bn_rt_compress_bytes_retain
+bn_rt_compress_bytes_to_hex
+bn_rt_compress_bytes_to_text
+bn_rt_compress_deflate
+bn_rt_compress_deflate_text
+bn_rt_compress_gunzip
+bn_rt_compress_gunzip_text
+bn_rt_compress_gzip
+bn_rt_compress_gzip_text
+bn_rt_compress_inflate
+bn_rt_compress_inflate_text
+bn_rt_zip_add_bytes
+bn_rt_zip_add_file
+bn_rt_zip_add_stored_bytes
+bn_rt_zip_add_stored_text
+bn_rt_zip_add_text
+bn_rt_zip_close
+bn_rt_zip_create
+bn_rt_zip_entry_count
+bn_rt_zip_entry_name
+bn_rt_zip_extract_all
+bn_rt_zip_extract_bytes
+bn_rt_zip_extract_file
+bn_rt_zip_extract_text
+bn_rt_zip_open
+bn_rt_zip_release
+bn_rt_zip_retain
+```

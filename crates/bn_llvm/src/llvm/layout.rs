@@ -3,7 +3,8 @@
 
 use bn_ir::FieldRef;
 
-use crate::ir::LlvmType;
+use crate::ir::{InstSink as _, LlvmType};
+use bn_types::alternatives::member_code;
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
@@ -197,7 +198,7 @@ fn align_to(offset: u32, alignment: u32) -> u32 {
     }
 }
 
-fn llvm_storage_layout(module: &Module, ty: &Type) -> Option<(u32, u32)> {
+pub(crate) fn llvm_storage_layout(module: &Module, ty: &Type) -> Option<(u32, u32)> {
     let mut visited = std::collections::HashSet::new();
     llvm_storage_layout_inner(module, ty, &mut visited)
 }
@@ -416,8 +417,8 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         Type::Named(name) if name == "DATE" || name == "TIME" => Some(LlvmType::I32),
         Type::NotAvailable => Some(optional_float_ty()),
         Type::Alternative(members) => AlternativeLayout::of(members).map(AlternativeLayout::llvm),
-        Type::Named(name) if name == "Error" => Some(handle_result_ty()),
-        ty if crate::runtime_net::is_net_cidr_type(ty) => Some(handle_result_ty()),
+        Type::Named(name) if name == "Error" || name == "Task" => Some(handle_result_ty()),
+        ty if crate::type_names::is_net_cidr_type(ty) => Some(handle_result_ty()),
         Type::Named(name) if name == "HOST.Net.Address" || name == "HOST.Net.PingReply" => {
             Some(handle_result_ty())
         }
@@ -472,7 +473,7 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         Type::Named(name)
             if !matches!(
                 name.as_str(),
-                "VOID" | "POINTER" | "DATE" | "TIME" | "Error"
+                "VOID" | "POINTER" | "DATE" | "TIME" | "Error" | "Task"
             ) =>
         {
             Some(LlvmType::Ptr)
@@ -481,158 +482,156 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
+pub(crate) fn is_native_vector(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vector { element, dimensions }
+            if !dimensions.is_empty()
+                && (dimensions.iter().all(|dimension| *dimension != u64::MAX) || dimensions.len() == 1)
+                && llvm_type(element).is_some()
+    )
+}
 
-    use bn_ir::{FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot};
-    use bn_source::{Position, Revision, SourceId, Span};
+pub(crate) fn is_native_pointer(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Pointer { element, .. }
+            if llvm_type(element).is_some()
+                || matches!(element.as_ref(), Type::Vector { dimensions, .. } if dimensions.len() == 1)
+    ) || matches!(ty, Type::Named(name) if name == "POINTER")
+}
 
-    use super::{Type, class_layout_fields, llvm_type};
-    use crate::ir::LlvmType;
-    use bn_types::{FloatType, IntegerType};
+/// `POINTER TO T OR NULL`: the region fat pointer, null when the alternative
+/// holds `NULL`. Indexing it is a region index; a definite `Type::Null`
+/// value is not this type.
+pub(crate) fn is_region_alternative(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Alternative(members)
+            if AlternativeLayout::of(members) == Some(AlternativeLayout::Region)
+    )
+}
 
-    fn span() -> Span {
-        let position = Position {
-            source_id: SourceId(1),
-            revision: Revision(1),
-            offset: 0,
-            line: 1,
-            column: 1,
-        };
-        Span {
-            start: position,
-            end: position,
-        }
-    }
+// The general layout of an alternative: which members it represents. It is
+// part of the type mapping (`llvm_type` of an alternative asks it, and it asks
+// `llvm_type` of the members), so it lives with that mapping.
 
-    #[test]
-    fn class_layout_uses_validated_metadata_without_initializer_instructions() {
-        let module = bn_ir::Module {
-            field_names: vec!["first".into(), "second".into()],
-            field_layouts: BTreeMap::from([(
-                "Point".into(),
-                FieldLayout {
-                    owner: "Point".into(),
-                    fields: vec![
-                        FieldLayoutEntry {
-                            id: FieldId::from_raw(0),
-                            slot: FieldSlot::from_raw(0),
-                            ty: Type::Integer(bn_types::IntegerType::Int32),
-                            declaring_owner: "Point".into(),
-                            weak: false,
-                            span: span(),
-                        },
-                        FieldLayoutEntry {
-                            id: FieldId::from_raw(1),
-                            slot: FieldSlot::from_raw(1),
-                            ty: Type::Boolean,
-                            declaring_owner: "Point".into(),
-                            weak: false,
-                            span: span(),
-                        },
-                    ],
-                    span: span(),
-                },
-            )]),
-            ..bn_ir::Module::default()
-        };
+pub(crate) fn general_layout() -> LlvmType {
+    LlvmType::struct_of([LlvmType::I32, LlvmType::Ptr, LlvmType::I64])
+}
 
-        let fields = class_layout_fields(&module, "Point");
-        assert_eq!(fields.len(), 2);
-        assert_eq!(fields[0].reference.slot.value(), 0);
-        assert_eq!(fields[0].ty, Type::Integer(bn_types::IntegerType::Int32));
-        assert_eq!(fields[1].reference.slot.value(), 1);
-        assert_eq!(fields[1].ty, Type::Boolean);
-    }
+/// Whether the general layout represents every member: one tag per member,
+/// and payloads without an ownership protocol (strings and `Error` records
+/// live as long as the program). Objects and vectors are not yet in this
+/// layout.
+pub(crate) fn general_members(members: &[Type]) -> bool {
+    let mut codes = members.iter().map(member_code).collect::<Option<Vec<_>>>();
+    let distinct = codes.as_mut().is_some_and(|codes| {
+        let count = codes.len();
+        codes.sort_unstable();
+        codes.dedup();
+        codes.len() == count
+    });
+    // `STRING OR EOF` is the `INPUT` result: a `ptr` with the `@.bn_eof`
+    // sentinel, whose slot also owns the line buffer. It keeps that form.
+    let input_result =
+        members.len() == 2 && members.contains(&Type::String) && members.contains(&Type::EndOfFile);
+    distinct
+        && !input_result
+        && members.iter().all(|member| {
+            stage_one_member(member) || pointer_member(member) || vector_member(member)
+        })
+}
 
-    #[test]
-    fn qualified_layout_lookup_never_falls_back_to_a_last_segment() {
-        let layout = |owner: &str, id: u32, ty: Type| FieldLayout {
-            owner: owner.into(),
-            fields: vec![FieldLayoutEntry {
-                id: FieldId::from_raw(id),
-                slot: FieldSlot::from_raw(0),
-                ty,
-                declaring_owner: owner.into(),
-                weak: false,
-                span: span(),
-            }],
-            span: span(),
-        };
-        let module = bn_ir::Module {
-            field_names: vec!["left".into(), "right".into()],
-            field_layouts: BTreeMap::from([
-                (
-                    "#0.Point".into(),
-                    layout("#0.Point", 0, Type::Integer(bn_types::IntegerType::Int32)),
-                ),
-                ("#1.Point".into(), layout("#1.Point", 1, Type::Boolean)),
-            ]),
-            ..bn_ir::Module::default()
-        };
+pub(crate) fn vector_member(member: &Type) -> bool {
+    matches!(member, Type::Vector { .. }) && llvm_type(member) == Some(vector_ty())
+}
 
-        assert!(class_layout_fields(&module, "Point").is_empty());
-        assert_eq!(
-            class_layout_fields(&module, "#0.Point")[0]
-                .reference
-                .id
-                .value(),
-            0
-        );
-        assert_eq!(
-            class_layout_fields(&module, "#1.Point")[0]
-                .reference
-                .id
-                .value(),
-            1
-        );
-        assert!(
-            super::field_byte_offset(
-                &module,
-                &FieldRef {
-                    owner: "#0.Point".into(),
-                    id: FieldId::from_raw(1),
-                    slot: FieldSlot::from_raw(0),
-                }
-            )
-            .is_none()
-        );
-    }
+/// A class or interface instance member (a `ptr` to an object or boxed
+/// `HOST.NativeHandle`). Two of them in one alternative share the `OBJECT`
+/// code, so `general_members` rejects that; whether an imported name is a
+/// class/interface and not a `STRUCT` is checked by target validation.
+pub(crate) fn pointer_member(member: &Type) -> bool {
+    (is_local_class_pointer(member) || matches!(member, Type::ImportedNamed { .. }))
+        && !is_error_type(member)
+        && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
+        && llvm_type(member) == Some(LlvmType::Ptr)
+}
 
-    #[test]
-    fn llvm_type_uses_contract_integer_widths() {
-        assert_eq!(
-            llvm_type(&Type::Integer(IntegerType::Int32)),
-            Some(LlvmType::I32)
-        );
-        assert_eq!(
-            llvm_type(&Type::Integer(IntegerType::Byte)),
-            Some(LlvmType::I8)
-        );
-        assert_eq!(
-            llvm_type(&Type::Integer(IntegerType::UInt64)),
-            Some(LlvmType::I64)
-        );
-    }
+fn is_local_class_pointer(member: &Type) -> bool {
+    matches!(member, Type::Named(name) if !name.contains(['.', '#']) && !is_known_handle_name(name))
+}
 
-    #[test]
-    fn llvm_type_uses_contract_float_widths() {
-        assert_eq!(
-            llvm_type(&Type::Float(FloatType::Float32)),
-            Some(LlvmType::Float)
-        );
-        assert_eq!(
-            llvm_type(&Type::Float(FloatType::Float64)),
-            Some(LlvmType::Double)
-        );
-    }
+fn is_known_handle_name(name: &str) -> bool {
+    bn_ir::names::is_counted_host_handle(name) || name == "Task"
+}
 
-    #[test]
-    fn string_payload_skips_the_header() {
-        assert_eq!(
-            super::string_payload(".bn_eof").to_string(),
-            "getelementptr inbounds (i8, ptr @.bn_eof, i64 16)"
-        );
+fn stage_one_member(member: &Type) -> bool {
+    matches!(
+        member,
+        Type::Integer(_)
+            | Type::Float(_)
+            | Type::Boolean
+            | Type::String
+            | Type::Null
+            | Type::NotAvailable
+            | Type::EndOfFile
+    ) || is_error_type(member)
+        || matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
+}
+
+/// A HOST or module handle `OR Error`, the form `bn_rt` returns. A program
+/// class (`Box OR Error`) is not one: it has the general layout.
+pub(crate) fn opaque_or_error(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives
+            .iter()
+            .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
+        && alternatives.iter().any(|ty| {
+            !is_error_type(ty)
+                && !is_local_class_pointer(ty)
+                && matches!(
+                    ty,
+                    Type::Named(_) | Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
+                )
+        })
+}
+
+pub(crate) fn function_return_llvm(ty: &Type) -> Option<LlvmType> {
+    if is_void_type(ty) {
+        Some(LlvmType::Void)
+    } else {
+        llvm_type(ty)
     }
 }
+
+/// The `i32` a runtime call takes for an integer value: truncated from
+/// `i64`, extended from a narrower type by its signedness.
+pub(crate) fn extend_to_i32(
+    text: &mut crate::ir::LlvmModule,
+    value: ValueId,
+    ty: &Type,
+) -> crate::ir::LlvmOperand {
+    let llvm_ty = llvm_type(ty).unwrap_or(LlvmType::I32);
+    match llvm_ty {
+        LlvmType::I32 => crate::names::value_reg(value),
+        llvm_ty => {
+            let op = match llvm_ty {
+                LlvmType::I64 => crate::ir::CastOp::Trunc,
+                _ if crate::type_names::is_unsigned(ty) => crate::ir::CastOp::ZExt,
+                _ => crate::ir::CastOp::SExt,
+            };
+            let from = llvm_ty;
+            let temp = format!("bnrti32{}", value.0);
+            text.assign(
+                temp.clone(),
+                crate::ir::LlvmInst::cast(op, from, crate::names::value_reg(value), LlvmType::I32),
+            );
+            crate::ir::LlvmOperand::reg(&temp)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "layout_tests.rs"]
+mod tests;

@@ -1,0 +1,13 @@
+# Pointer-region allocation texts (`NEW T[n]`) shared by bni and bnc. One
+# `key = value` per line; code refers to the key, never to the value.
+
+# ALLOCATION_SIZE_INVALID detail: the element count is negative.
+allocation.negative = numeric NEW length cannot be negative
+# ALLOCATION_TOO_LARGE details.
+allocation.host_limit = allocation exceeds the host limit
+allocation.not_reserved = allocation payload cannot be reserved
+allocation.length_not_integer = the region length does not fit INTEGER, the type of its LEN
+
+# Registry codes of the region size rule (bn_rt::region_length).
+allocation.invalid_code = ALLOCATION_SIZE_INVALID
+allocation.too_large_code = ALLOCATION_TOO_LARGE

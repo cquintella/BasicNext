@@ -2,3 +2,16 @@
 # One `key = value` per line; `{name}` is filled by the code.
 
 escape.unsupported = unsupported config escape: \\{escape}
+host_config.invalid = invalid HOST configuration {path}: {reason}
+host_config.read = could not read a regular file
+host_config.size = file exceeds the configuration size limit
+host_config.syntax = expected a UTF-8 TOML document
+host_config.field = invalid value for {key}
+host_config.legacy = {input} moved to {replacement} in bnconfig.toml
+registry.invalid_key = registry key is empty
+registry.not_found = registry key was not found
+registry.io_error = could not access the HOST registry
+registry.policy_denied = the HOST policy denies writing to this registry
+registry.invalid_argument_type = non-STRING value
+policy.invalid_ceiling = execution policy ceiling is not a version 1 capability mask
+policy.config_invalid = error[CONFIG_INVALID]: {error}

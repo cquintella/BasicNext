@@ -23,7 +23,7 @@ pub fn quota_exceeded(operation: &'static str, action: impl Into<String>) -> Net
         action,
         Failure::Limit(format!(
             "the process already holds {} sockets, the quota",
-            bn_limits::web_limits().socket_handles_max
+            bn_limits::net_limits().socket_handles_max
         )),
     )
 }
@@ -59,12 +59,16 @@ pub fn tcp_connect(endpoint: Endpoint, timeout_ms: i128) -> Result<TcpStream, Ne
     let action = format!("connect to {endpoint}");
     let timeout = checked_timeout(OPERATION, &action, timeout_ms)?;
     TcpStream::connect(endpoint, timeout).map_err(|error| {
-        let failure = if error.kind() == std::io::ErrorKind::TimedOut {
-            Failure::Timeout(u64::try_from(timeout_ms).unwrap_or(0))
+        if super::socket::is_quota_error(&error) {
+            quota_exceeded(OPERATION, action)
         } else {
-            Failure::Io(error)
-        };
-        NetError::new(OPERATION, action, failure)
+            let failure = if error.kind() == std::io::ErrorKind::TimedOut {
+                Failure::Timeout(u64::try_from(timeout_ms).unwrap_or(0))
+            } else {
+                Failure::Io(error)
+            };
+            NetError::new(OPERATION, action, failure)
+        }
     })
 }
 
@@ -94,11 +98,12 @@ pub fn tcp_listen(endpoints: &[Endpoint], backlog: i128) -> Result<Vec<TcpListen
         .iter()
         .map(|endpoint| {
             TcpListener::bind_with_backlog(*endpoint, backlog).map_err(|error| {
-                NetError::new(
-                    OPERATION,
-                    format!("listen on {endpoint}"),
-                    Failure::Io(error),
-                )
+                let action = format!("listen on {endpoint}");
+                if super::socket::is_quota_error(&error) {
+                    quota_exceeded(OPERATION, action)
+                } else {
+                    NetError::new(OPERATION, action, Failure::Io(error))
+                }
             })
         })
         .collect()
@@ -119,9 +124,13 @@ pub fn tcp_accept(
     let listeners = listeners.ok_or_else(|| closed(OPERATION, action))?;
     let timeout = checked_timeout(OPERATION, action, timeout_ms)?;
     for listener in listeners {
-        let accepted = listener
-            .accept_timeout(timeout)
-            .map_err(|error| NetError::new(OPERATION, action, Failure::Io(error)))?;
+        let accepted = listener.accept_timeout(timeout).map_err(|error| {
+            if super::socket::is_quota_error(&error) {
+                quota_exceeded(OPERATION, action)
+            } else {
+                NetError::new(OPERATION, action, Failure::Io(error))
+            }
+        })?;
         if let Some(stream) = accepted {
             // An accepted stream waits as long as the accept did.
             let _ = stream.set_timeouts(Some(timeout), Some(timeout));
@@ -263,28 +272,5 @@ pub fn tcp_endpoint(stream: Option<&TcpStream>, remote: bool) -> Result<Endpoint
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{tcp_connect, tcp_listen, tcp_read};
-    use crate::{Address, Endpoint};
-    use bn_types::error_codes::net;
-
-    #[test]
-    fn tcp_errors_carry_portable_codes() {
-        let loopback = Address::parse("127.0.0.1").unwrap();
-        let listeners = tcp_listen(&[Endpoint::new(loopback, 0)], 8).unwrap();
-        let taken = listeners[0].local_endpoint().unwrap();
-        let error = tcp_listen(&[taken], 8).unwrap_err();
-        assert_eq!(error.code(), net::ADDRESS_IN_USE);
-        assert_eq!(error.message(), format!("cannot listen on {taken}"));
-        let error = tcp_listen(&[taken], 0).unwrap_err();
-        assert_eq!(error.cause(), "the backlog must be within 1..128; got 0");
-        drop(listeners);
-        // Windows reports a loopback refusal only after ~2 s of SYN retries.
-        let error = tcp_connect(taken, 10_000).unwrap_err();
-        assert_eq!(error.code(), net::CONNECTION_REFUSED);
-        assert_eq!(error.operation(), "HOST.Net.TCPConnect");
-        let error = tcp_read(None, &mut [0; 4]).unwrap_err();
-        assert_eq!(error.code(), net::CLOSED);
-        assert_eq!(error.cause(), "it was closed by Close");
-    }
-}
+#[path = "tcp_tests.rs"]
+mod tests;

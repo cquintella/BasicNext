@@ -1,4 +1,4 @@
-# HOST.Net contract texts (language/0.6/host-net.md). One `key = value` per
+# HOST.Net contract texts (language/0.7/host-net.md). One `key = value` per
 # line; code refers to the key, never to the value. Every key here is used,
 # and every key the code uses is here (bn_core_net `catalog` tests).
 # Texts written before this file are literals still; they move here with
@@ -24,6 +24,7 @@ resolve.worker_lost.cause = the name lookup stopped without an answer
 resolve.workers_unavailable.cause = the name lookup threads could not start
 addresses.empty.cause = the result holds no address; got {index}
 addresses.index.cause = the index must be within 0..{last}; got {index}
+socket.limit.cause = the process already holds {max} sockets, the quota
 
 # Members `bnc` lowers through `bn_rt` (host-net.md, "Addressing and
 # resolution", "TCP"); the LLVM backend matches a call by these names.
@@ -33,13 +34,61 @@ member.address.is_loopback = HOST.Net.Address.IsLoopback
 member.address.is_private = HOST.Net.Address.IsPrivate
 member.address.is_link_local = HOST.Net.Address.IsLinkLocal
 member.address.is_multicast = HOST.Net.Address.IsMulticast
+member.address.parse = HOST.Net.Address.Parse
+member.address.to_string = HOST.Net.Address.ToString
+member.addresses.count = HOST.Net.Addresses.Count
+member.addresses.get = HOST.Net.Addresses.Get
 member.cidr.parse = HOST.Net.CIDR.Parse
 member.cidr.contains = HOST.Net.CIDR.Contains
 member.cidr.network = HOST.Net.CIDR.Network
 member.cidr.prefix_length = HOST.Net.CIDR.PrefixLength
+member.endpoint.address = HOST.Net.Endpoint.Address
+member.endpoint.create = HOST.Net.Endpoint.Create
+member.endpoint.port = HOST.Net.Endpoint.Port
+member.ping = HOST.Net.Ping
+member.neighbor = HOST.Net.Neighbor
+member.reverse = HOST.Net.Reverse
+member.resolve = HOST.Net.Resolve
+member.tcp.connect = HOST.Net.TCPConnect
+member.tcp.listen = HOST.Net.TCPListen
+member.udp.bind = HOST.Net.UDPBind
+member.ping_reply.address = HOST.Net.PingReply.Address
+member.ping_reply.round_trip_microseconds = HOST.Net.PingReply.RoundTripMicroseconds
+member.tcp.listener_accept = HOST.Net.TCPListener.Accept
+member.tcp.listener_close = HOST.Net.TCPListener.Close
+member.tcp.listener_local_endpoint = HOST.Net.TCPListener.LocalEndpoint
 member.tcp.set_timeouts = HOST.Net.TCPStream.SetTimeouts
 member.tcp.shutdown_read = HOST.Net.TCPStream.ShutdownRead
 member.tcp.shutdown_write = HOST.Net.TCPStream.ShutdownWrite
+member.tcp.stream_close = HOST.Net.TCPStream.Close
+member.tcp.stream_local_endpoint = HOST.Net.TCPStream.LocalEndpoint
+member.tcp.stream_read = HOST.Net.TCPStream.Read
+member.tcp.stream_remote_endpoint = HOST.Net.TCPStream.RemoteEndpoint
+member.tcp.stream_write = HOST.Net.TCPStream.Write
+member.udp.packet_copy_to = HOST.Net.UDPPacket.CopyTo
+member.udp.packet_size = HOST.Net.UDPPacket.Size
+member.udp.packet_source = HOST.Net.UDPPacket.Source
+member.udp.packet_was_truncated = HOST.Net.UDPPacket.WasTruncated
+member.udp.socket_close = HOST.Net.UDPSocket.Close
+member.udp.socket_local_endpoint = HOST.Net.UDPSocket.LocalEndpoint
+member.udp.socket_receive = HOST.Net.UDPSocket.Receive
+member.udp.socket_send_to = HOST.Net.UDPSocket.SendTo
+buffer.datagram_exceeds = datagram exceeds the buffer
+buffer.write_exceeds = write exceeds the buffer
 # The `HOST.Net.CIDR` type name (a value of it is its network address text
 # and prefix length).
 type.cidr = HOST.Net.CIDR
+action.udp_bind = bind
+action.udp_send_to = send a datagram
+action.udp_receive = receive a datagram
+action.addresses_get = get an address
+action.address_parse = parse an IP address
+action.ping = ping an address
+action.neighbor = look up a neighbor
+action.reverse = find the name of an address
+action.tcp_listen = listen
+action.resolve = resolve a host
+action.tcp_connect = connect
+action.tcp_read = read from the TCP stream
+action.tcp_write = write to the TCP stream
+action.tcp_accept = accept a connection

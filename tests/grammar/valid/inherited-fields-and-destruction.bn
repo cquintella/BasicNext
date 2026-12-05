@@ -5,7 +5,7 @@
 
 // A derived object initializes each field once (base fields, then derived
 // fields), and on destruction runs its destructors, then releases its fields
-// in reverse declaration order, derived before base (0.6.md, "Zero strong ->
+// in reverse declaration order, derived before base (0.7.md, "Zero strong ->
 // destructor").
 
 CLASS Box

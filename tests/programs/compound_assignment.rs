@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Writes to a place evaluate it once and first, then the value (0.6.md,
+//! Writes to a place evaluate it once and first, then the value (0.7.md,
 //! "Evaluation order"); `a op= b` is `a = a op b` ("Compound assignment").
 //! The same on both backends.
 

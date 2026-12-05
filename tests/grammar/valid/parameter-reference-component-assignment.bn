@@ -5,7 +5,7 @@
 
 // Writing through a parameter that refers to the heap (an object, a pointer
 // region, an object inside a vector) changes the referenced value, not the
-// constant parameter (0.6.md, "Parameter immutability and place mutation").
+// constant parameter (0.7.md, "Parameter immutability and place mutation").
 CLASS Box
     PUBLIC value AS INTEGER = 0
 

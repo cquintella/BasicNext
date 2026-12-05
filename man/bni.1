@@ -1,5 +1,5 @@
 .\" groff man page for the Basic Next interpreter executable (0.6 line).
-.TH BNI 1 "November 8, 2026" "bni 0.6.14" "Basic Next"
+.TH BNI 1 "November 30, 2026" "bni 0.7.0" "Basic Next"
 .SH NAME
 bni \- Basic Next checker, interpreter, and editor protocols
 .SH SYNOPSIS
@@ -286,25 +286,56 @@ Colon-separated (semicolon-separated on Windows) list of directory candidates us
 .B BNFfi
 to resolve dynamic libraries. Evaluated after explicit
 .B --ffi-path
-options.
+options. Never read for native provider shared objects: setting a nonempty
+.B BN_LIBRARY_PATH
+causes native provider loading to stop before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
 .TP
-.BR BN_ENV_POLICY ", " BN_EXEC_POLICY ", " BN_FS_POLICY
-Execution policy overrides for host capabilities. When set to
-.BR deny ,
-the corresponding capability denies operations at runtime with
-.B POLICY_DENIED
-(or capability unavailable). Malformed values cause
+.B BN_HOST_CONFIG
+Path to the HOST runtime configuration.
+When empty or unset, the interpreter reads
+.I bnconfig.toml
+from the working directory if present. The configuration can narrow HOST
+capabilities and list additional allowed native provider roots under
+.B [host.libraries]
+via
+.B native_roots
+(searched after the installation's native home under
+.IR <root>/<os>-<arch>/ ).
+Invalid configuration, invalid
+.B host.libraries.native_roots
+entries (non-array, empty string, missing directory, or symbolic link), and
+nonempty legacy policy variables cause
 .B CONFIG_INVALID
-at startup.
+(exit status 2) at startup before
+.BR Start .
+Unauthorized, missing, symlinked, or mismatched native provider shared objects
+stop startup before
+.B Start
+with
+.B LIBRARY_LOAD_REFUSED
+(exit status 2).
+Programs can read the selected file's string registry through
+.BR HOST.Config.Get .
+.B HOST.Config.Set
+requires a nonempty
+.BR BN_HOST_CONFIG ,
+.B write = true
+under
+.BR [host.registry] ,
+and write permission under the effective HOST filesystem policy.
 .SH FILES
 .TP
-.I language/0.6/0.6.ebnf
-Accepted grammar for the 0.6 line.
+.I language/0.7/0.7.ebnf
+Accepted grammar for the 0.7 line.
 .TP
-.I language/0.6/0.6.md
-Consolidated 0.6 language specification.
+.I language/0.7/0.7.md
+Consolidated 0.7 language specification.
 .TP
-.I language/0.6/keywords.md
+.I language/0.7/keywords.md
 Keyword and reserved-form contract.
 .SH LIMITATIONS
 Time-zone values do not apply TZDB zone rules.
@@ -330,9 +361,9 @@ the Basic Next website (https://basicnext.org),
 the Basic Next repository (https://github.com/cquintella/basicnext/),
 the tutorial book (https://github.com/cquintella/basicnext-book),
 the release notes (https://github.com/cquintella/basicnext/releases),
-.IR language/0.6/0.6.md ,
-.IR language/0.6/bnsqlite.md ,
-.IR language/0.6/host.md ,
-.IR language/0.6/math.md
+.IR language/0.7/0.7.md ,
+.IR language/0.7/bnsqlite.md ,
+.IR language/0.7/host.md ,
+.IR language/0.7/math.md
 .SH AUTHOR
 Carlos Quintella, Basic Next BDFL.

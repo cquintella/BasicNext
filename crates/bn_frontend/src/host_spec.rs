@@ -99,6 +99,8 @@ pub(crate) enum Capability {
     Net,
     Exec,
     Env,
+    Config,
+    NativeHandle,
     NumProcs,
 }
 
@@ -107,13 +109,15 @@ impl Capability {
     pub(crate) const fn owner(self) -> &'static str {
         match self {
             Self::Args => "HOST.Args",
-            Self::Console => "HOST.Console",
-            Self::Clock => "HOST.Clock",
-            Self::Random => "HOST.Random",
-            Self::FileSystem => "HOST.FileSystem",
-            Self::Net => "HOST.Net",
-            Self::Exec => "HOST.Exec",
-            Self::Env => "HOST.Env",
+            Self::Console => bn_capability::Capability::Console.name(),
+            Self::Clock => bn_capability::Capability::Clock.name(),
+            Self::Random => bn_capability::Capability::Random.name(),
+            Self::FileSystem => bn_capability::Capability::FileSystem.name(),
+            Self::Net => bn_capability::Capability::Net.name(),
+            Self::Exec => bn_capability::Capability::Exec.name(),
+            Self::Env => bn_capability::Capability::Env.name(),
+            Self::Config => bn_types::HOST_CONFIG,
+            Self::NativeHandle => bn_types::HOST_NATIVE_HANDLE,
             Self::NumProcs => "HOST.NumProcs",
         }
     }
@@ -130,6 +134,8 @@ pub(crate) fn capability(name: &str) -> Option<Capability> {
         "Net" => Some(Capability::Net),
         "Exec" => Some(Capability::Exec),
         "Env" => Some(Capability::Env),
+        "Config" => Some(Capability::Config),
+        "NativeHandle" => Some(Capability::NativeHandle),
         "NumProcs" => Some(Capability::NumProcs),
         _ => None,
     }
@@ -169,7 +175,7 @@ pub fn host_member_names(owner: &str) -> Vec<String> {
 }
 
 /// The portable `Error` codes of each capability, as `INTEGER` members
-/// (`FS.NOT_FOUND`, `Net.TIMEOUT`; language/0.6/host.md and host-net.md),
+/// (`FS.NOT_FOUND`, `Net.TIMEOUT`; language/0.7/host.md and host-net.md),
 /// from the one table in `bn_types::error_codes`.
 fn declare_error_codes(catalog: &mut Catalog) {
     for (owner, codes) in [
@@ -177,6 +183,10 @@ fn declare_error_codes(catalog: &mut Catalog) {
         ("HOST.Net", &bn_types::error_codes::net::ALL[..]),
         ("HOST.Exec", &bn_types::error_codes::exec::ALL[..]),
         ("HOST.Env", &bn_types::error_codes::env::ALL[..]),
+        (
+            bn_types::HOST_CONFIG,
+            &bn_types::error_codes::config::ALL[..],
+        ),
     ] {
         let members = catalog
             .members
@@ -218,54 +228,11 @@ pub(crate) fn catalog() -> Catalog {
     members4::declare_17(&mut catalog);
     members5::declare_exec(&mut catalog);
     members6::declare_env(&mut catalog);
+    members6::declare_config(&mut catalog);
     declare_error_codes(&mut catalog);
     catalog
 }
 
 #[cfg(test)]
-mod tests {
-    use super::capability;
-
-    #[test]
-    fn catalog_contains_every_public_host_capability() {
-        for name in [
-            "Args",
-            "Console",
-            "Clock",
-            "Random",
-            "FileSystem",
-            "Net",
-            "Exec",
-            "Env",
-            "NumProcs",
-        ] {
-            assert!(capability(name).is_some(), "missing HOST capability {name}");
-        }
-    }
-
-    #[test]
-    fn withdrawn_and_unknown_capabilities_are_not_catalogued() {
-        assert_eq!(capability("Main"), None);
-        assert_eq!(capability("Network"), None);
-    }
-
-    #[test]
-    fn member_catalog_loads_the_host_and_filesystem_namespaces() {
-        let catalog = super::catalog();
-        for owner in [
-            "HOST.Clock",
-            "HOST.Random",
-            "HOST.FileSystem",
-            "HOST.Console",
-            "HOST.Net",
-            "HOST.Exec",
-            "FS.File",
-        ] {
-            assert!(catalog.members.contains_key(owner), "missing {owner}");
-        }
-        assert_eq!(catalog.members["HOST.Clock"].len(), 2);
-        assert_eq!(catalog.members["HOST.Random"].len(), 2);
-        assert_eq!(catalog.members["HOST.Console"].len(), 5);
-        assert!(catalog.members["HOST.Exec"].contains_key("Run"));
-    }
-}
+#[path = "host_spec_tests.rs"]
+mod tests;

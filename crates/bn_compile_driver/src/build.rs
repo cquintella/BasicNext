@@ -8,14 +8,15 @@ use std::{
 };
 
 use bn_cli::{
-    diagnostics::emit_frontend_warnings,
+    diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::load_frontend,
+    native_archive::check_used_native_archives,
     options::Options,
     output::{language_error, tool_error},
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
 };
 use bn_llvm::{
-    CompiledPolicy, DebugInfo, Target as LlvmTarget, lower_validated_module_with_diagnostics,
+    CompiledPolicy, DebugInfo, Target as LlvmTarget, lower_validated_module_with_link_metadata,
     validate_for,
 };
 use bn_source::SourceFile;
@@ -132,6 +133,15 @@ fn build_inner(
             return code;
         }
     };
+    if !build_options.dynamic_libraries
+        && let Err(diagnostic) = check_used_native_archives(&frontend, options)
+    {
+        eprintln!(
+            "{}",
+            present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
+        );
+        return language_error();
+    }
     process_log.event(
         LogLevel::Info,
         "frontend",
@@ -155,7 +165,7 @@ fn build_inner(
             build_options.optimization,
             options.log_level,
             options.no_log,
-            std::env::var_os("BN_HOME").is_some(),
+            std::env::var_os("BN_HOME").is_some_and(|value| !value.is_empty()),
         ),
     );
     let resolved = frontend
@@ -242,6 +252,7 @@ fn build_inner(
             .iter()
             .map(|path| path.display().to_string())
             .collect(),
+        dynamic_libraries: build_options.dynamic_libraries,
     };
     // `-g`: every loaded source by the id its spans carry, as an absolute
     // path so debuggers find it from any working directory.
@@ -267,7 +278,7 @@ fn build_inner(
     });
     // Runtime traps print what `bni` prints: the same renderer, catalog,
     // and source; the text is rendered here, not in the program.
-    let result = match lower_validated_module_with_diagnostics(
+    let result = match lower_validated_module_with_link_metadata(
         module,
         &policy,
         &|diagnostic| {
@@ -280,12 +291,12 @@ fn build_inner(
         },
         debug.as_ref(),
     ) {
-        Ok(llvm) => {
+        Ok((llvm, link_metadata)) => {
             process_log.event(LogLevel::Info, "llvm_emit", "success", "LLVM emitted");
             if options.emit != Some(bn_cli::options::Emit::Llvm) {
                 process_log.event(LogLevel::Info, "link", "start", "write artifact");
             }
-            emit_build_output(llvm, options, build_options, process_log)
+            emit_build_output(llvm, &link_metadata, options, build_options, process_log)
         }
         Err(message) => {
             process_log.event(

@@ -3,6 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::collections::HashMap;
+
+use bn_ir::ModuleId;
 use bn_types::{Type, class_model::ClassModel};
 
 use super::Value;
@@ -28,7 +31,6 @@ pub fn equals(left: &Value, right: &Value) -> bool {
         | (Value::HostConsole, Value::HostConsole) => true,
         (Value::Handle { type_name: left }, Value::Handle { type_name: right }) => left == right,
         (Value::File(left), Value::File(right)) => left == right,
-        (Value::DataFrame(left), Value::DataFrame(right)) => left == right,
         (
             Value::Error {
                 code: left_code,
@@ -42,6 +44,19 @@ pub fn equals(left: &Value, right: &Value) -> bool {
             },
         ) => left_code == right_code && left_message == right_message,
         (Value::Object { handle: left, .. }, Value::Object { handle: right, .. }) => left == right,
+        // The same handle of the same library class: identity, as an object.
+        (
+            Value::LibraryHandle {
+                provider: left_provider,
+                kind: left_kind,
+                id: left,
+            },
+            Value::LibraryHandle {
+                provider: right_provider,
+                kind: right_kind,
+                id: right,
+            },
+        ) => left == right && left_kind == right_kind && left_provider == right_provider,
         (Value::Pointer { handle: left, .. }, Value::Pointer { handle: right, .. }) => {
             left == right
         }
@@ -69,12 +84,28 @@ pub fn equals(left: &Value, right: &Value) -> bool {
 
 /// `value IS test`. An object holds a class or interface alternative when its
 /// class is that type or reaches it through `classes` (a subclass, or a
-/// class implementing the interface: `0.6.md`, "IS" on declared
+/// class implementing the interface: `0.7.md`, "IS" on declared
 /// alternatives).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "unit-tested entry point without module map")
+)]
 pub(super) fn is_value(
     value: &Value,
     test: &str,
     classes: &ClassModel,
+    pointer_len: Option<u64>,
+) -> bool {
+    is_value_in_module(value, test, classes, &HashMap::new(), pointer_len)
+}
+
+/// `value IS test`, also resolving library module prefixes so a `LibraryHandle`
+/// or library BN class matches interfaces declared in its module.
+pub(super) fn is_value_in_module(
+    value: &Value,
+    test: &str,
+    classes: &ClassModel,
+    library_modules: &HashMap<ModuleId, String>,
     pointer_len: Option<u64>,
 ) -> bool {
     if let Some(ty) = bn_types::scalar_test_type(test) {
@@ -115,69 +146,63 @@ pub(super) fn is_value(
             let close = open + test[open..].find(']').expect("closing bracket");
             let element = format!("{}{}", &test[..open], &test[close + 1..]);
             matches!(value, Value::Vector(items)
-                if test[open + 1..close].parse::<usize>() == Ok(items.len())
-                    && items.iter().all(|item| is_value(item, &element, classes, None)))
+            if test[open + 1..close].parse::<usize>() == Ok(items.len())
+                && items.iter().all(|item| {
+                    is_value_in_module(item, &element, classes, library_modules, None)
+                }))
         }
-        _ => is_opaque_or_object_value(value, test, classes),
+        _ => is_opaque_or_object_value(value, test, classes, library_modules),
     }
 }
 
-fn is_opaque_or_object_value(value: &Value, test: &str, classes: &ClassModel) -> bool {
+fn is_opaque_or_object_value(
+    value: &Value,
+    test: &str,
+    classes: &ClassModel,
+    library_modules: &HashMap<ModuleId, String>,
+) -> bool {
     match value {
         Value::File(_) => is_host_file_type(test),
-        Value::DataFrame(_) => {
-            test == "DataFrame" || (test.ends_with(".DataFrame") && !test.starts_with('#'))
-        }
-        Value::LogFields(_) => test == "BNLog.Fields" || test == "Fields",
-        Value::LogEntry(_) => test == "BNLog.Entry" || test == "Entry",
-        Value::LogLogger(_) => test == "BNLog.Logger" || test == "Logger",
-        Value::Json(_) => test == "BNJson.Json" || test == "Json",
-        Value::CryptoBytes(_) => {
-            test == bn_catalog::text("modules", "type.crypto_bytes")
-                || test == "Bytes"
-                || test == bn_catalog::text("modules", "type.compress_bytes")
-        }
-        Value::CryptoKey(_) => {
-            test == bn_catalog::text("modules", "type.crypto_key")
-                || test == "Key"
-                || test.ends_with(".Key")
-                || test == "PublicKey"
-                || test.ends_with(".PublicKey")
-                || test == "PrivateKey"
-                || test.ends_with(".PrivateKey")
-        }
-        Value::CryptoSecret(_) => {
-            test == bn_catalog::text("modules", "type.crypto_secret")
-                || test == "Secret"
-                || test.ends_with(".Secret")
-        }
-        Value::CryptoSecretKey(_) => {
-            test == bn_catalog::text("modules", "type.crypto_secret_key")
-                || test == "SecretKey"
-                || test.ends_with(".SecretKey")
-        }
-        Value::CompressBytes(_) => {
-            test == bn_catalog::text("modules", "type.compress_bytes")
-                || test == "Bytes"
-                || test == bn_catalog::text("modules", "type.crypto_bytes")
-        }
-        Value::CompressZip(_) => {
-            test == bn_catalog::text("modules", "type.compress_zip_archive") || test == "ZipArchive"
-        }
-        Value::DispatchQueue(_) => test == "BNDispatch.Queue" || test == "Queue",
-        Value::DispatchTicket(_) => test == "BNDispatch.Ticket" || test == "Ticket",
-        Value::DispatchGroup(_) => test == "BNDispatch.Group" || test == "Group",
-        Value::DispatchBarrier(_) => test == "BNDispatch.Barrier" || test == "Barrier",
-        Value::DispatchSemaphore(_) => test == "BNDispatch.Semaphore" || test == "Semaphore",
-        Value::DispatchMutex(_) => test == "BNDispatch.Mutex" || test == "Mutex",
         // HOST type tests arrive under their canonical names (lowering).
         Value::TcpStream(_) => test == "HOST.Net.TCPStream",
         Value::TcpListener(_) => test == "HOST.Net.TCPListener",
         Value::UdpSocket(_) => test == "HOST.Net.UDPSocket",
+        // As an object of its class: the qualified or short class name, or any
+        // interface the class implements in `classes`.
+        Value::LibraryHandle { provider, kind, .. } => {
+            if test == kind.as_ref()
+                || test
+                    .strip_prefix(provider.as_ref())
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    == Some(kind.as_ref())
+                || test.rsplit('.').next() == Some(kind.as_ref())
+            {
+                return true;
+            }
+            library_modules
+                .iter()
+                .find_map(|(id, name)| (name == provider.as_ref()).then_some(*id))
+                .is_some_and(|module_id| {
+                    let qualified = format!("#{}.{kind}", module_id.0);
+                    classes.is_upcast(&qualified, test)
+                        || (!test.contains('.')
+                            && classes.is_upcast(&qualified, &format!("#{}.{test}", module_id.0)))
+                })
+        }
         Value::Object { class, .. } => {
-            class.as_ref() == test
+            if class.as_ref() == test
                 || class.rsplit('.').next() == Some(test)
                 || classes.is_upcast(class, test)
+            {
+                return true;
+            }
+            if !test.contains('.')
+                && let Some((prefix, _)) = class.split_once('.')
+                && prefix.starts_with(bn_ir::names::MODULE_PREFIX)
+            {
+                return classes.is_upcast(class, &format!("{prefix}.{test}"));
+            }
+            false
         }
         Value::Record { record } => {
             record.type_name().as_ref() == test
@@ -201,7 +226,7 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
         | (Value::NotAvailable, Type::NotAvailable)
         | (Value::EndOfFile, Type::EndOfFile)
         | (
-            Value::Object { .. },
+            Value::Object { .. } | Value::LibraryHandle { .. },
             Type::Named(_)
             | Type::TypeName(_)
             | Type::ImportedNamed { .. }
@@ -216,13 +241,6 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
         (Value::TcpListener(_), Type::Named(name)) => name == "HOST.Net.TCPListener",
         (Value::UdpSocket(_), Type::Named(name)) => name == "HOST.Net.UDPSocket",
         (Value::File(_), Type::Named(name) | Type::TypeName(name)) => is_host_file_type(name),
-        (
-            Value::DataFrame(_),
-            Type::Named(name)
-            | Type::TypeName(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "DataFrame" || name.ends_with(".DataFrame"),
         (Value::Null, Type::Named(name)) => name == "VOID",
         (
             Value::Record { record },
@@ -237,138 +255,18 @@ pub(super) fn value_matches_type(value: &Value, ty: &Type) -> bool {
                 || (name.starts_with("Net.")
                     && record.type_name().as_ref() == format!("HOST.{name}"))
         }
-        (
-            Value::LogFields(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Fields" || name == "Fields" || name.ends_with(".Fields"),
-        (
-            Value::LogEntry(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Entry" || name == "Entry" || name.ends_with(".Entry"),
-        (
-            Value::LogLogger(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNLog.Logger" || name == "Logger" || name.ends_with(".Logger"),
-        (
-            Value::Json(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNJson.Json" || name == "Json" || name.ends_with(".Json"),
-        (
-            Value::CryptoBytes(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_bytes")
-                || name == "Bytes"
-                || name.ends_with(".Bytes")
-                || name == bn_catalog::text("modules", "type.compress_bytes")
-        }
-        (
-            Value::CryptoKey(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_key")
-                || name == "Key"
-                || name.ends_with(".Key")
-                || name == "PublicKey"
-                || name.ends_with(".PublicKey")
-                || name == "PrivateKey"
-                || name.ends_with(".PrivateKey")
-        }
-        (
-            Value::CryptoSecret(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_secret")
-                || name == "Secret"
-                || name.ends_with(".Secret")
-        }
-        (
-            Value::CryptoSecretKey(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.crypto_secret_key")
-                || name == "SecretKey"
-                || name.ends_with(".SecretKey")
-        }
-        (
-            Value::CompressBytes(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.compress_bytes")
-                || name == "Bytes"
-                || name.ends_with(".Bytes")
-                || name == bn_catalog::text("modules", "type.crypto_bytes")
-        }
-        (
-            Value::CompressZip(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => {
-            name == bn_catalog::text("modules", "type.compress_zip_archive")
-                || name == "ZipArchive"
-                || name.ends_with(".ZipArchive")
-        }
-        (
-            Value::DispatchQueue(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Queue" || name == "Queue" || name.ends_with(".Queue"),
-        (
-            Value::DispatchTicket(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Ticket" || name == "Ticket" || name.ends_with(".Ticket"),
-        (
-            Value::DispatchGroup(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Group" || name == "Group" || name.ends_with(".Group"),
-        (
-            Value::DispatchBarrier(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Barrier" || name == "Barrier" || name.ends_with(".Barrier"),
-        (
-            Value::DispatchSemaphore(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Semaphore" || name == "Semaphore" || name.ends_with(".Semaphore"),
-        (
-            Value::DispatchMutex(_),
-            Type::Named(name)
-            | Type::ImportedNamed { name, .. }
-            | Type::ImportedTypeName { name, .. },
-        ) => name == "BNDispatch.Mutex" || name == "Mutex" || name.ends_with(".Mutex"),
         _ => false,
     }
 }
 
 pub(super) fn is_host_file_type(name: &str) -> bool {
     name == "FS.File" || (name.ends_with(".File") && !name.starts_with('#'))
+}
+
+/// `File.<method>` for a `<alias>.File.<method>` callee on a `Value::File`.
+pub(super) fn host_file_member(name: &str) -> Option<String> {
+    let (_, method) = name.rsplit_once('.')?;
+    is_host_file_method(name).then(|| format!("File.{method}"))
 }
 
 pub(super) fn is_host_file_method(name: &str) -> bool {
@@ -386,3 +284,7 @@ pub(super) fn is_host_file_method(name: &str) -> bool {
             )
     })
 }
+
+#[cfg(test)]
+#[path = "compare_tests.rs"]
+mod tests;

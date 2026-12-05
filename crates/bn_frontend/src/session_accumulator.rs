@@ -2,10 +2,15 @@
 // Accumulates module declarations and variables across REPL / interactive turns
 // while compiling each submission into validated BN IR before execution (W1–W5).
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use bn_diag::Diagnostic;
 use bn_source::SourceFile;
+
+use super::session_locator::{TurnLocator, indented};
 
 use crate::{
     ast::Expression,
@@ -34,7 +39,12 @@ pub struct PreparedSubmission {
     pub kind: SubmissionKind,
     pub prepared: Prepared,
     pub result_expression: Option<Expression>,
+    /// Maps a run-time diagnostic of `prepared` back to the turn.
+    pub locator: Option<TurnLocator>,
 }
+
+/// The in-memory file a session program is synthesized as.
+const SESSION_FILE: &str = "session.bn";
 
 /// State of variable and symbol bindings across turns in an interactive session.
 #[derive(Debug, Default)]
@@ -47,6 +57,24 @@ pub struct SessionAccumulator {
     variables: BTreeMap<String, String>,
     history: Vec<String>,
     turn: usize,
+    /// The names the turn being compiled defines: their earlier definitions
+    /// are left out of the synthesized program, so the newest one wins
+    /// (ide-tooling.md, "Interactive sessions").
+    redefined: BTreeSet<String>,
+    /// The carried variables that are constants: a later turn cannot assign them.
+    constant_variables: BTreeSet<String>,
+    /// Whether the last compiled `CONST` turn was compiled as a local constant
+    /// of the turn (its value reads the session) instead of a module constant.
+    local_constant: bool,
+    /// How the last compiled turn reads inside `Start`, for `export_program`:
+    /// its statements, or an expression turn as the `PRINT` that shows it.
+    last_entry_body: Option<String>,
+    /// The `Start` body of every committed turn, in order.
+    entry_lines: Vec<String>,
+    /// The turn being compiled, as typed: diagnostics are reported in it.
+    turn_text: String,
+    /// The locator of the last program analyzed or prepared without error.
+    last_locator: Option<TurnLocator>,
 }
 
 impl SessionAccumulator {
@@ -103,6 +131,9 @@ impl SessionAccumulator {
         self.constants.clear();
         self.declarations.clear();
         self.variables.clear();
+        self.constant_variables.clear();
+        self.entry_lines.clear();
+        self.last_entry_body = None;
         self.history.clear();
         self.turn = 0;
         self.frontend_session = FrontendSession::default();
@@ -118,7 +149,7 @@ impl SessionAccumulator {
                     self.imports.push(trimmed.to_string());
                 }
             }
-            TopLevelKind::Constant => {
+            TopLevelKind::Constant if !self.local_constant => {
                 if let Some(ref name) = decl_name {
                     self.constants
                         .retain(|c| extract_decl_name(c).as_ref() != Some(name));
@@ -137,13 +168,27 @@ impl SessionAccumulator {
         for (name, ty) in new_variables {
             self.variables.insert(name, ty);
         }
+        if let Some(body) = self.last_entry_body.take() {
+            self.entry_lines.push(body);
+        }
         self.history.push(source.to_string());
         self.turn += 1;
+    }
+
+    /// Records whether the carried variable `name` is a constant, so later
+    /// turns cannot assign it.
+    pub fn set_variable_constant(&mut self, name: &str, constant: bool) {
+        if constant {
+            self.constant_variables.insert(name.to_owned());
+        } else {
+            self.constant_variables.remove(name);
+        }
     }
 
     /// Removes a variable from the accumulated session symbols.
     pub fn remove_variable(&mut self, name: &str) {
         self.variables.remove(name);
+        self.constant_variables.remove(name);
     }
 
     /// Compiles a submission into a fully validated `Prepared` artifact, classifying its submission kind.
@@ -151,13 +196,26 @@ impl SessionAccumulator {
     /// # Errors
     ///
     /// Returns a diagnostic if the submission fails parsing, semantic analysis, or IR validation.
-    #[allow(clippy::too_many_lines)]
     pub fn compile_submission(
         &mut self,
         submission_source: &str,
     ) -> Result<PreparedSubmission, Diagnostic> {
+        let prepared = self.compile_turn(submission_source)?;
+        let trimmed = submission_source.trim();
+        self.last_entry_body = match prepared.kind {
+            SubmissionKind::Statement => Some(indented(submission_source)),
+            SubmissionKind::Expression => Some(format!("    PRINT ({trimmed})\n")),
+            _ => None,
+        };
+        Ok(prepared)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn compile_turn(&mut self, submission_source: &str) -> Result<PreparedSubmission, Diagnostic> {
         let trimmed = submission_source.trim();
         let (top_kind, _) = classify_top_level_source(submission_source);
+        self.redefined = defined_names(submission_source);
+        submission_source.clone_into(&mut self.turn_text);
 
         if top_kind == TopLevelKind::Empty {
             let synthetic = self.synthesize_program("");
@@ -169,11 +227,35 @@ impl SessionAccumulator {
             return self.prepare_synthetic(synthetic, SubmissionKind::Import, None);
         }
 
-        if top_kind == TopLevelKind::Constant || top_kind == TopLevelKind::Declaration {
+        self.local_constant = false;
+        if top_kind == TopLevelKind::Declaration {
             let synthetic = self.synthesize_program_with_decl(trimmed, "");
             return self.prepare_synthetic(synthetic, SubmissionKind::Declaration, None);
         }
+        if top_kind == TopLevelKind::Constant {
+            let synthetic = self.synthesize_program_with_decl(trimmed, "");
+            let module_constant =
+                self.prepare_synthetic(synthetic, SubmissionKind::Declaration, None);
+            if module_constant.is_ok() {
+                return module_constant;
+            }
+            // A constant whose value reads the session is a local constant of
+            // the turn, as in a function body.
+            let body = format!("    {trimmed}\n");
+            let synthetic = self.synthesize_program(&body);
+            return match self.prepare_synthetic(synthetic, SubmissionKind::Statement, None) {
+                Ok(prepared) => {
+                    self.local_constant = true;
+                    Ok(prepared)
+                }
+                Err(_) => module_constant,
+            };
+        }
 
+        // The semantic diagnostic of a turn read as an expression: reported
+        // when the turn is not a valid statement either (ide-tooling.md,
+        // "Interactive sessions"), instead of a syntax error from that reading.
+        let mut probe_error = None;
         // Standalone expression check
         let source_file = SourceFile::new("repl_expr.bn", submission_source);
         if let Ok(tokens) = lex(&source_file) {
@@ -196,71 +278,85 @@ impl SessionAccumulator {
                 let probe_body = format!("    PRINT ({trimmed})\n");
                 let synthetic_probe = self.synthesize_program(&probe_body);
                 let expr_offset = synthetic_probe.rfind(trimmed).unwrap_or(0);
-                if let Ok(prepared_probe) =
-                    self.prepare_synthetic(synthetic_probe, SubmissionKind::Expression, None)
-                {
-                    let ty_str = prepared_probe.prepared.root_model().and_then(|m| {
-                        m.expressions
-                            .iter()
-                            .filter(|e| e.span.start.offset >= expr_offset)
-                            .max_by_key(|e| e.span.end.offset.saturating_sub(e.span.start.offset))
-                            .map(|e| crate::semantic::display(&e.ty))
-                    });
+                // The probe is analyzed only, to learn the expression's type; the
+                // program that runs is lowered once.
+                match self.analyze_synthetic(synthetic_probe) {
+                    Err(diagnostic) => probe_error = Some(diagnostic),
+                    Ok(analyzed_probe) => {
+                        let probe_locator = self.last_locator.clone();
+                        let ty_str = analyzed_probe.root_model().and_then(|m| {
+                            m.expressions
+                                .iter()
+                                .filter(|e| e.span.start.offset >= expr_offset)
+                                .max_by_key(|e| {
+                                    e.span.end.offset.saturating_sub(e.span.start.offset)
+                                })
+                                .map(|e| {
+                                    crate::semantic::source_type_text(&e.ty, &analyzed_probe.graph)
+                                })
+                        });
 
-                    if let Some(ty) = ty_str {
-                        if ty == "VOID" {
-                            let mut start_body = String::new();
-                            for line in submission_source.lines() {
-                                start_body.push_str("    ");
-                                start_body.push_str(line);
-                                start_body.push('\n');
+                        if let Some(ty) = ty_str {
+                            if ty == "VOID" {
+                                let mut start_body = String::new();
+                                for line in submission_source.lines() {
+                                    start_body.push_str("    ");
+                                    start_body.push_str(line);
+                                    start_body.push('\n');
+                                }
+                                let synthetic = self.synthesize_program(&start_body);
+                                return self.prepare_synthetic(
+                                    synthetic,
+                                    SubmissionKind::Statement,
+                                    None,
+                                );
                             }
-                            let synthetic = self.synthesize_program(&start_body);
-                            return self.prepare_synthetic(
-                                synthetic,
-                                SubmissionKind::Statement,
+                            let mut final_body = String::new();
+                            if uses_underscore
+                                && self.variables.get("_").map(String::as_str) == Some(&ty)
+                            {
+                                final_body.push_str("    _ = (");
+                                final_body.push_str(trimmed);
+                                final_body.push_str(")\n");
+                            } else if !uses_underscore {
+                                push_variable_decl(&mut final_body, "_", &ty);
+                                final_body.pop();
+                                final_body.push_str(" = (");
+                                final_body.push_str(trimmed);
+                                final_body.push_str(")\n");
+                            } else {
+                                final_body.push_str("    PRINT (");
+                                final_body.push_str(trimmed);
+                                final_body.push_str(")\n");
+                            }
+
+                            let synthetic_final = if uses_underscore {
+                                self.synthesize_program(&final_body)
+                            } else {
+                                self.synthesize_program_excluding(Some("_"), "", &final_body)
+                            };
+
+                            if let Ok(mut prepared_final) = self.prepare_synthetic(
+                                synthetic_final,
+                                SubmissionKind::Expression,
                                 None,
-                            );
+                            ) {
+                                prepared_final.result_expression = Some(expr);
+                                return Ok(prepared_final);
+                            }
                         }
-                        let mut final_body = String::new();
-                        if uses_underscore
-                            && self.variables.get("_").map(String::as_str) == Some(&ty)
-                        {
-                            final_body.push_str("    _ = (");
-                            final_body.push_str(trimmed);
-                            final_body.push_str(")\n");
-                        } else if !uses_underscore {
-                            push_variable_decl(&mut final_body, "_", &ty);
-                            final_body.pop();
-                            final_body.push_str(" = (");
-                            final_body.push_str(trimmed);
-                            final_body.push_str(")\n");
-                        } else {
-                            final_body.push_str("    PRINT (");
-                            final_body.push_str(trimmed);
-                            final_body.push_str(")\n");
-                        }
-
-                        let synthetic_final = if uses_underscore {
-                            self.synthesize_program(&final_body)
-                        } else {
-                            self.synthesize_program_excluding(Some("_"), "", &final_body)
-                        };
-
-                        if let Ok(mut prepared_final) = self.prepare_synthetic(
-                            synthetic_final,
-                            SubmissionKind::Expression,
-                            None,
+                        if let Ok(prepared) = crate::prepare::lower_analyzed(
+                            analyzed_probe,
+                            &mut self.frontend_session,
                         ) {
-                            prepared_final.result_expression = Some(expr);
-                            return Ok(prepared_final);
+                            return Ok(PreparedSubmission {
+                                kind: SubmissionKind::Expression,
+                                prepared,
+                                result_expression: Some(expr),
+                                locator: probe_locator,
+                            });
                         }
                     }
-                    return Ok(PreparedSubmission {
-                        kind: SubmissionKind::Expression,
-                        prepared: prepared_probe.prepared,
-                        result_expression: Some(expr),
-                    });
                 }
             }
         }
@@ -273,7 +369,13 @@ impl SessionAccumulator {
             start_body.push('\n');
         }
         let synthetic = self.synthesize_program(&start_body);
-        self.prepare_synthetic(synthetic, SubmissionKind::Statement, None)
+        match (
+            self.prepare_synthetic(synthetic, SubmissionKind::Statement, None),
+            probe_error,
+        ) {
+            (Err(_), Some(diagnostic)) => Err(diagnostic),
+            (result, _) => result,
+        }
     }
 
     fn synthesize_program(&self, start_statements: &str) -> String {
@@ -295,11 +397,11 @@ impl SessionAccumulator {
             buffer.push_str(import);
             buffer.push('\n');
         }
-        for constant in &self.constants {
+        for constant in self.constants.iter().filter(|c| !self.is_redefined(c)) {
             buffer.push_str(constant);
             buffer.push('\n');
         }
-        for decl in &self.declarations {
+        for decl in self.declarations.iter().filter(|d| !self.is_redefined(d)) {
             buffer.push_str(decl);
             buffer.push('\n');
         }
@@ -309,7 +411,7 @@ impl SessionAccumulator {
         }
         push_start_header(&mut buffer);
         for (name, ty) in &self.variables {
-            if Some(name.as_str()) != excluded {
+            if Some(name.as_str()) != excluded && !self.redefined.contains(name) {
                 push_variable_decl(&mut buffer, name, ty);
             }
         }
@@ -318,13 +420,92 @@ impl SessionAccumulator {
         buffer
     }
 
+    /// The names the last compiled turn defines again: a host drops their
+    /// earlier values before it runs the turn.
+    #[must_use]
+    pub const fn redefined(&self) -> &BTreeSet<String> {
+        &self.redefined
+    }
+
+    /// The `CLASS` declarations of earlier turns that the last compiled turn
+    /// defines again, each with the classes whose objects are objects of it:
+    /// itself and every class that extends it, directly or through another.
+    /// The session refuses the turn while a carried value reaches an object
+    /// of one of them (ide-tooling.md, "Interactive sessions").
+    #[must_use]
+    pub fn replaced_classes(&self) -> Vec<(String, Vec<String>)> {
+        let classes: Vec<(String, Option<String>)> = self
+            .declarations
+            .iter()
+            .filter_map(|declaration| declared_class(declaration))
+            .collect();
+        classes
+            .iter()
+            .filter(|(name, _)| self.redefined.contains(name))
+            .map(|(name, _)| {
+                let mut family = vec![name.clone()];
+                let mut next = 0;
+                while let Some(ancestor) = family.get(next).cloned() {
+                    next += 1;
+                    for (class, base) in &classes {
+                        if base.as_deref() == Some(ancestor.as_str()) && !family.contains(class) {
+                            family.push(class.clone());
+                        }
+                    }
+                }
+                (name.clone(), family)
+            })
+            .collect()
+    }
+
+    /// Whether a stored constant or declaration names something the current
+    /// turn defines again.
+    fn is_redefined(&self, source: &str) -> bool {
+        extract_decl_name(source).is_some_and(|name| self.redefined.contains(&name))
+    }
+
+    /// The carried variables the synthesized program declares, for the
+    /// frontend to treat as supplied bindings.
+    fn carried_names(&self) -> BTreeSet<String> {
+        self.variables
+            .keys()
+            .filter(|name| !self.redefined.contains(*name))
+            .cloned()
+            .collect()
+    }
+
+    /// Loads and analyzes a synthesized session program without lowering it.
+    fn analyze_synthetic(
+        &mut self,
+        synthetic_source: String,
+    ) -> Result<crate::prepare::Analyzed, Diagnostic> {
+        self.frontend_session
+            .set_carried(self.carried_names(), self.constant_variables.clone());
+        let entry_path = PathBuf::from(SESSION_FILE);
+        let mut overlays = BTreeMap::new();
+        overlays.insert(entry_path.clone(), synthetic_source);
+        let analyzed = crate::prepare::analyze_entry(
+            &entry_path,
+            &mut self.frontend_session,
+            &overlays,
+            &self.module_roots,
+        );
+        let locator = self.locator_of(&overlays[&entry_path]);
+        let analyzed =
+            analyzed.map_err(|error| located(error.into_diagnostic(), locator.as_ref()))?;
+        self.last_locator = locator;
+        Ok(analyzed)
+    }
+
     fn prepare_synthetic(
         &mut self,
         synthetic_source: String,
         kind: SubmissionKind,
         result_expression: Option<Expression>,
     ) -> Result<PreparedSubmission, Diagnostic> {
-        let entry_path = PathBuf::from("session.bn");
+        self.frontend_session
+            .set_carried(self.carried_names(), self.constant_variables.clone());
+        let entry_path = PathBuf::from(SESSION_FILE);
         let mut overlays = BTreeMap::new();
         overlays.insert(entry_path.clone(), synthetic_source);
 
@@ -333,14 +514,25 @@ impl SessionAccumulator {
             &mut self.frontend_session,
             &overlays,
             &self.module_roots,
-        )
-        .map_err(crate::prepare::PrepareError::into_diagnostic)?;
+        );
+        let locator = self.locator_of(&overlays[&entry_path]);
+        let prepared =
+            prepared.map_err(|error| located(error.into_diagnostic(), locator.as_ref()))?;
+        self.last_locator.clone_from(&locator);
 
         Ok(PreparedSubmission {
             kind,
             prepared,
             result_expression,
+            locator,
         })
+    }
+
+    /// The locator of `synthetic` once the frontend session holds it: the
+    /// source its spans name.
+    fn locator_of(&self, synthetic: &str) -> Option<TurnLocator> {
+        let source = self.frontend_session.source_with_text(synthetic)?;
+        TurnLocator::new(synthetic, &self.turn_text, source)
     }
 
     /// Reconstructs a full Basic Next source file representing the accumulated session.
@@ -366,22 +558,11 @@ impl SessionAccumulator {
         let has_user_start = self
             .declarations
             .iter()
-            .any(|d| extract_decl_name(d).as_deref() == Some("START"));
+            .any(|d| extract_decl_name(d).as_deref() == Some(bn_ir::names::ENTRY));
         if !has_user_start {
             push_export_start_header(&mut buffer);
-            for turn_code in &self.history {
-                let (kind, _) = classify_top_level_source(turn_code);
-                if matches!(
-                    kind,
-                    TopLevelKind::Import | TopLevelKind::Constant | TopLevelKind::Declaration
-                ) {
-                    continue;
-                }
-                for line in turn_code.lines() {
-                    buffer.push_str("    ");
-                    buffer.push_str(line);
-                    buffer.push('\n');
-                }
+            for body in &self.entry_lines {
+                buffer.push_str(body);
             }
             push_end_function(&mut buffer);
         }
@@ -420,7 +601,7 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
         TokenKind::Keyword(w) if w == "IMPORT" => (TopLevelKind::Import, None),
         TokenKind::Keyword(w) if w == "CONST" => {
             let name = meaningful.get(idx + 1).and_then(|t| match &t.kind {
-                TokenKind::Identifier(name) => Some(name.to_ascii_uppercase()),
+                TokenKind::Identifier(name) => Some(name.clone()),
                 _ => None,
             });
             (TopLevelKind::Constant, name)
@@ -430,7 +611,7 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
                 && matches!(&next_tok.kind, TokenKind::Keyword(fn_kw) if fn_kw == "FUNCTION")
             {
                 let name = meaningful.get(idx + 2).and_then(|t| match &t.kind {
-                    TokenKind::Identifier(name) => Some(name.to_ascii_uppercase()),
+                    TokenKind::Identifier(name) => Some(name.clone()),
                     _ => None,
                 });
                 (TopLevelKind::Declaration, name)
@@ -445,7 +626,7 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
             ) =>
         {
             let name = meaningful.get(idx + 1).and_then(|t| match &t.kind {
-                TokenKind::Identifier(name) => Some(name.to_ascii_uppercase()),
+                TokenKind::Identifier(name) => Some(name.clone()),
                 _ => None,
             });
             (TopLevelKind::Declaration, name)
@@ -518,6 +699,72 @@ fn push_variable_decl(buffer: &mut String, name: &str, ty: &str) {
     buffer.push('\n');
 }
 
+/// The names a turn defines at its top level: a `CONST` or a declaration
+/// (`FUNCTION`, `CLASS`, `STRUCT`, `INTERFACE`), or the names each `LET`
+/// outside the turn's blocks binds. A turn that does not lex defines nothing.
+fn defined_names(source: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    if let Some(name) = extract_decl_name(source.trim()) {
+        names.insert(name);
+        return names;
+    }
+    let Ok(tokens) = lex(&SourceFile::new(SESSION_FILE, source)) else {
+        return names;
+    };
+    let keyword = |index: usize, word: &str| {
+        tokens
+            .get(index)
+            .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if k == word))
+    };
+    let mut depth = 0_usize;
+    let mut line_start = true;
+    for (index, token) in tokens.iter().enumerate() {
+        if matches!(token.kind, TokenKind::Newline) {
+            line_start = true;
+            continue;
+        }
+        if !line_start {
+            continue;
+        }
+        line_start = false;
+        if keyword(index, "END") {
+            depth = depth.saturating_sub(1);
+        } else if keyword(index, "WHILE") || keyword(index, "FOR") || keyword(index, "REPEAT") {
+            depth += 1;
+        } else if keyword(index, "IF") {
+            // A block IF ends its line with THEN; a single-line IF does not.
+            let rest = tokens[index..]
+                .iter()
+                .take_while(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof));
+            if rest
+                .last()
+                .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if k == "THEN"))
+            {
+                depth += 1;
+            }
+        } else if keyword(index, "LET") && depth == 0 {
+            for token in &tokens[index + 1..] {
+                match &token.kind {
+                    TokenKind::Identifier(name) => {
+                        names.insert(name.clone());
+                    }
+                    TokenKind::Symbol(Symbol::Comma) => {}
+                    _ => break,
+                }
+            }
+        }
+    }
+    names
+}
+
+/// `diagnostic` with its spans in the turn, when `locator` knows the program.
+fn located(mut diagnostic: Diagnostic, locator: Option<&TurnLocator>) -> Diagnostic {
+    if let Some(locator) = locator {
+        locator.locate(&mut diagnostic);
+    }
+    diagnostic
+}
+
 fn extract_decl_name(source: &str) -> Option<String> {
     let (kind, name) = classify_top_level_source(source);
     if matches!(kind, TopLevelKind::Declaration | TopLevelKind::Constant) {
@@ -526,3 +773,31 @@ fn extract_decl_name(source: &str) -> Option<String> {
         None
     }
 }
+
+/// The name a `CLASS` declaration declares and the class it extends, `None`
+/// for any other source.
+fn declared_class(source: &str) -> Option<(String, Option<String>)> {
+    let tokens = lex(&SourceFile::new("class_probe.bn", source)).ok()?;
+    let mut words = tokens
+        .iter()
+        .filter(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
+        .skip_while(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "EXPORT"));
+    match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
+        (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(name))) if word == "CLASS" => {
+            let base = match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
+                (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(base)))
+                    if word == "EXTENDS" =>
+                {
+                    Some(base.clone())
+                }
+                _ => None,
+            };
+            Some((name.clone(), base))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[path = "session_accumulator_tests.rs"]
+mod tests;

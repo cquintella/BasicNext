@@ -2,7 +2,7 @@
 name = "bn_host_fs"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next HOST.FileSystem provider (files under the host filesystem policy)"
 license.workspace = true
 publish = false
@@ -22,3 +22,7 @@ bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
 bn_value = { path = "../bn_value" }
 bn_rt = { path = "../bn_rt", default-features = false }
+
+[dev-dependencies]
+bn_ir = { path = "../bn_ir" }
+bn_runtime = { path = "../bn_runtime" }

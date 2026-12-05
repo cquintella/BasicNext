@@ -75,7 +75,7 @@ fn alternatives_widen_but_never_narrow_without_a_test() {
     let error = Type::Named("Error".into());
     let found = Type::Alternative(vec![Type::Null, Type::Integer(Int32)]);
     let result = Type::Alternative(vec![Type::Integer(Int32), Type::Null, error]);
-    // Widening, in any member order (0.6.md rule 3).
+    // Widening, in any member order (0.7.md rule 3).
     assert!(super::upcast::assignment_types_compatible(&found, &result));
     assert!(super::call_types_compatible(&found, &result));
     // Narrowing needs an IS test, so the IR never stores it (rule 4).

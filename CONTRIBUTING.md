@@ -2,7 +2,7 @@
 
 Before implementing a language change, describe it in an issue of this repository
 that states the motivation, examples, and grammar or semantic impact.
-An accepted change is written into the specification under `language/0.6/`.
+An accepted change is written into the specification under `language/0.7/`.
 
 For changes to 0.1:
 

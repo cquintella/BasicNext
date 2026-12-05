@@ -1,12 +1,29 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
+/// The type semantic analysis recorded for `expression`, by its node id.
+pub(crate) fn expression_type(
+    model: &SemanticModel,
+    expression: &Expression,
+) -> Result<Type, Diagnostic> {
+    model
+        .expression(expression.id)
+        .map(|resolved| resolved.ty.clone())
+        .ok_or_else(|| missing_type(expression.span))
+}
+
+/// The type of the declaration at `span`: a binding's symbol, or a
+/// function's resolved return type reference.
 pub(crate) fn type_at(model: &SemanticModel, span: Span) -> Result<Type, Diagnostic> {
     model
-        .expression(span)
-        .map(|expression| expression.ty.clone())
+        .return_type(span)
+        .cloned()
         .or_else(|| model.symbol_at(span).map(|symbol| symbol.ty.clone()))
-        .ok_or_else(|| ir_error("type information is missing for IR lowering", span))
+        .ok_or_else(|| missing_type(span))
+}
+
+fn missing_type(span: Span) -> Diagnostic {
+    ir_error("type information is missing for IR lowering", span)
 }
 
 pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constant, Diagnostic> {
@@ -14,6 +31,7 @@ pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constan
         "Args" => Ok(Constant::HostArgs),
         "Console" => Ok(Constant::HostConsole),
         "Clock" => Ok(Constant::Type("HOST.Clock".into())),
+        "Config" => Ok(Constant::Type(bn_types::HOST_CONFIG.into())),
         "NumProcs" => Ok(Constant::Function("HOST.NumProcs".into())),
         _ => Err(ir_error(format!("HOST.{name} cannot be lowered"), span)),
     }
@@ -33,7 +51,7 @@ pub(crate) fn constant(literal: &Literal) -> Constant {
 }
 
 /// The IR constant of `literal` as analysis typed it: an integer literal that
-/// took a floating-point operand's type (0.6.md, "Numeric operands") is that
+/// took a floating-point operand's type (0.7.md, "Numeric operands") is that
 /// floating-point value.
 pub(crate) fn typed_literal_constant(literal: &Literal, ty: &Type) -> Constant {
     if let (Literal::Integer(text), Type::Float(kind)) = (literal, ty)
@@ -46,7 +64,7 @@ pub(crate) fn typed_literal_constant(literal: &Literal, ty: &Type) -> Constant {
 
 /// The one constant of an operation on integer constants that analysis
 /// checked against its destination (its type is still the literal), or
-/// gave a floating-point operand's type (0.6.md, "Integer constants without
+/// gave a floating-point operand's type (0.7.md, "Integer constants without
 /// a destination", "Numeric operands"). An operation settled to `INT32`
 /// is not folded: it runs, and its overflow stops the program.
 pub(crate) fn folded_constant(expression: &Expression, ty: &Type) -> Option<Constant> {
@@ -170,6 +188,8 @@ pub(crate) fn is_namespace_type(ty: &Type) -> bool {
             | Type::HostNet
             | Type::HostExec
             | Type::HostEnv
+            | Type::HostConfig
+            | Type::HostNativeHandle
             | Type::Module(_)
     )
 }
@@ -203,21 +223,21 @@ pub(crate) fn math_constant(name: &str) -> Option<Constant> {
     Some(value)
 }
 
-/// True for what owns the `BNMath` range constants: the module itself
-/// (`Math.MAX_FLOAT`) or its `Limits` class (`Math.Limits.MAX_FLOAT`), which
-/// math.md says is one storage location, so both fold to the same constant.
-pub(crate) fn is_bnmath_constant_owner(model: &SemanticModel, owner: &Type) -> bool {
+/// True for what owns the folded range constants: a standard library module
+/// itself (`M.MAX_FLOAT`) or its `Limits` class (`M.Limits.MAX_FLOAT`), which
+/// collapse to the same constant without storage.
+pub(crate) fn is_limits_constant_owner(model: &SemanticModel, owner: &Type) -> bool {
     match owner {
-        Type::Module(module) => model.bnmath_modules.contains(module),
+        Type::Module(module) => model.standard_modules.contains(module),
         Type::ImportedTypeName { module, name } => {
-            name == BNMATH_LIMITS_CLASS && model.bnmath_modules.contains(module)
+            name == LIMITS_CLASS && model.standard_modules.contains(module)
         }
         _ => false,
     }
 }
 
-/// The `BNMath` class that repeats the range constants as `STATIC` fields.
-const BNMATH_LIMITS_CLASS: &str = "Limits";
+/// The library class that repeats the range constants as `STATIC` fields.
+pub(crate) const LIMITS_CLASS: &str = "Limits";
 
 pub(crate) fn filesystem_import_span(program: &Program) -> Option<Span> {
     program.items.iter().find_map(|item| match item {
@@ -296,13 +316,6 @@ pub(crate) fn env_import_span(program: &Program) -> Option<Span> {
     })
 }
 
-pub(crate) fn standard_import_span(program: &Program, name: &str) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. } if path.len() == 1 && path[0] == name => Some(*span),
-        _ => None,
-    })
-}
-
 /// The value of an `INTEGER` member of a HOST capability: an open mode or a
 /// portable error code from one table in `bn_types::error_codes`.
 pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Constant> {
@@ -336,6 +349,12 @@ pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Cons
                 .find(|(code, _)| *code == name)?
                 .1
         }
+        Type::HostConfig => {
+            bn_types::error_codes::config::ALL
+                .iter()
+                .find(|(code, _)| *code == name)?
+                .1
+        }
         _ => return None,
     };
     Some(Constant::Integer(value.to_string()))
@@ -359,6 +378,7 @@ pub(crate) fn namespace_function(object_type: &Type, name: &str, prefix: &str) -
         Type::HostNet => Some(format!("HOST.Net.{name}")),
         Type::HostExec => Some(format!("HOST.Exec.{name}")),
         Type::HostEnv => Some(format!("HOST.Env.{name}")),
+        Type::HostConfig => Some(format!("HOST.Config.{name}")),
         _ => None,
     }
 }
@@ -444,11 +464,11 @@ pub(crate) fn is_numeric_type_name(name: &str) -> bool {
 
 pub(crate) fn destructor_name(
     model: &SemanticModel,
-    span: Span,
-    methods: &HashSet<String>,
+    value: &Expression,
+    methods: &MethodIndex,
     prefix: &str,
 ) -> Option<String> {
-    let ty = type_at(model, span).ok()?;
+    let ty = expression_type(model, value).ok()?;
     let name = match ty {
         Type::Named(name) => format!("{prefix}{name}.DESTRUCTOR"),
         Type::ImportedNamed { module, name } => format!("#{}.{name}.DESTRUCTOR", module.0),
@@ -472,74 +492,5 @@ pub(crate) fn display_type(ty: &Type) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use bn_source::{Position, Revision, SourceId, Span};
-
-    use super::type_test_name;
-    use crate::ast::TypeAtom;
-
-    fn span() -> Span {
-        let position = Position {
-            source_id: SourceId(1),
-            revision: Revision(1),
-            offset: 0,
-            line: 1,
-            column: 1,
-        };
-        Span {
-            start: position,
-            end: position,
-        }
-    }
-
-    fn atom(name: &str, parts: &[&str]) -> TypeAtom {
-        TypeAtom {
-            name: name.into(),
-            parts: parts.iter().map(|part| (*part).to_string()).collect(),
-            dimensions: Vec::new(),
-            span: span(),
-        }
-    }
-
-    #[test]
-    fn qualified_pointer_test_keeps_pointer_to_spaced() {
-        assert_eq!(
-            type_test_name(&atom("POINTER", &["TO", "Log", "Dot", "Logger"])),
-            "POINTER TO Log.Logger"
-        );
-    }
-
-    #[test]
-    fn bracket_pointer_test_stays_spaced() {
-        assert_eq!(
-            type_test_name(&atom(
-                "POINTER",
-                &["TO", "INTEGER", "LeftBracket", "3", "RightBracket"]
-            )),
-            "POINTER TO INTEGER LeftBracket 3 RightBracket"
-        );
-    }
-
-    #[test]
-    fn qualified_type_test_stays_dotted() {
-        assert_eq!(
-            type_test_name(&atom("Log", &["Dot", "Logger"])),
-            "Log.Logger"
-        );
-    }
-
-    #[test]
-    fn imported_pointer_identity_replaces_only_the_element() {
-        assert_eq!(
-            super::pointer_test_with_identity("POINTER TO Log.Logger", "Logger"),
-            "POINTER TO Logger"
-        );
-        assert_eq!(
-            super::pointer_test_with_identity(
-                "POINTER TO Log.Logger LeftBracket 3 RightBracket",
-                "#2.Logger"
-            ),
-            "POINTER TO #2.Logger LeftBracket 3 RightBracket"
-        );
-    }
-}
+#[path = "helpers_tests.rs"]
+mod tests;

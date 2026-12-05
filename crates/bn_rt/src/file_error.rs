@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A failed `HOST.FileSystem` operation and the BN `Error` it becomes
-//! (language/0.6/error.md; codes in host.md, "File system errors"): the
+//! (language/0.7/error.md; codes in host.md, "File system errors"): the
 //! portable code, the canonical operation, a message naming the file, and
 //! the cause. Both backends build their `Error` from this one type.
 
@@ -70,17 +70,17 @@ impl FsOperation {
     }
 
     /// What a file method could not do, before its object.
-    const fn action(self) -> &'static str {
+    const fn action(self) -> Option<&'static str> {
         match self {
-            Self::Close => "flush",
-            Self::ReadLine => "read a line from",
-            Self::ReadAll => "read",
-            Self::Write | Self::WriteLine => "write to",
-            Self::ReadBytes => "read bytes from",
-            Self::WriteBytes => "write bytes to",
-            Self::Open => "open",
-            Self::Exists => "check",
-            Self::DeleteFile => "delete",
+            Self::Close => Some("flush"),
+            Self::ReadLine => Some("read a line from"),
+            Self::ReadAll => Some("read"),
+            Self::Write | Self::WriteLine => Some("write to"),
+            Self::ReadBytes => Some("read bytes from"),
+            Self::WriteBytes => Some("write bytes to"),
+            Self::Open => Some("open"),
+            Self::Exists => Some("check"),
+            Self::DeleteFile => Some("delete"),
             Self::GetCurrentDirectory
             | Self::SetCurrentDirectory
             | Self::CreateDirectory
@@ -88,7 +88,7 @@ impl FsOperation {
             | Self::IsDirectory
             | Self::OpenNew
             | Self::Copy
-            | Self::Move => panic!("the 0.6.12 operations take their message from the catalog"),
+            | Self::Move => None,
         }
     }
 }
@@ -270,7 +270,9 @@ impl FileError {
         if let Some(message) = self.entry_message() {
             return message;
         }
-        let action = self.operation.action();
+        let Some(action) = self.operation.action() else {
+            return String::new();
+        };
         match (&self.subject, &self.failure) {
             (Subject::Path(path, _), Failure::UnknownMode(mode)) => bn_catalog::fill(
                 "file",
@@ -289,8 +291,13 @@ impl FileError {
                 format!("cannot {action} \"{path}\"")
             }
             (Subject::File(None), _) => format!("cannot {action} a file"),
-            (Subject::Pair(..) | Subject::Process, _) => {
-                panic!("only the 0.6.12 operations name two paths or none")
+            (Subject::Pair(source, destination), _) => bn_catalog::fill(
+                "file",
+                "entry.copy.message",
+                &[("source", source), ("destination", destination)],
+            ),
+            (Subject::Process, _) => {
+                bn_catalog::text("file", "entry.get_current_directory.message").to_owned()
             }
         }
     }

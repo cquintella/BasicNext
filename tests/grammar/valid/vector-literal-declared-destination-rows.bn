@@ -1,5 +1,5 @@
 // Each row of a two-dimensional vector literal with a declared destination
-// takes the declared element type (0.6.md, "Vector literals take a declared
+// takes the declared element type (0.7.md, "Vector literals take a declared
 // destination"). bnc released an object in a vector of more than one
 // dimension twice until 2026-10-11; the parity suite checks it.
 INTERFACE Listener

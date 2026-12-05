@@ -423,12 +423,14 @@
       "stdout": "5\n0.0\n-2.5\n0\n2\n",
       "id": "cap.build-bnmath-scalar",
       "target": "llvm-native",
-      "op": "host.bnmath.scalar",
+      "op": "numeric.scalar",
       "ir_instructions": [
         "Call",
         "Cast",
         "Constant",
-        "Print"
+        "Load",
+        "Print",
+        "Unary"
       ],
       "type_constraints": [
         "INTEGER",
@@ -436,14 +438,14 @@
         "TIMESTAMP"
       ],
       "conditions": [
-        "BNMath import",
-        "shared bn_rt math symbols"
+        "scalar negation and timestamp cast",
+        "multi-line scalar prints"
       ],
       "tests": [
         "tests/grammar/valid/build-bnmath-scalar.bn"
       ],
       "reject_diag": null,
-      "provider": "bn_rt",
+      "provider": "language",
       "evidence": "fixture-exact"
     },
     {
@@ -544,10 +546,12 @@
       "stdout": "2.5 2.0 5.0\n",
       "id": "cap.build-bnmath-float-vector",
       "target": "llvm-native",
-      "op": "host.bnmath.vector-reduction",
+      "op": "vector.float.reduction",
       "ir_instructions": [
+        "Binary",
         "Call",
         "Constant",
+        "Index",
         "Load",
         "Print",
         "Store",
@@ -558,51 +562,14 @@
         "FLOAT64 ABI"
       ],
       "conditions": [
-        "BNMath import",
-        "MEAN/MEDIAN/MAX",
-        "shared bn_rt f64 symbols"
+        "fixed float vector parameter",
+        "arithmetic mean reduction"
       ],
       "tests": [
         "tests/grammar/valid/build-bnmath-float-vector.bn"
       ],
       "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "tests/grammar/valid/bndata-import.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "stdout": "0 0\n",
-      "id": "cap.bndata-empty-frame-lifecycle",
-      "target": "llvm-native",
-      "op": "host.bndata.empty-frame-lifecycle",
-      "ir_instructions": [
-        "Allocate",
-        "Call",
-        "Constant",
-        "EndBinding",
-        "EnsureClass",
-        "Load",
-        "Print",
-        "Release",
-        "Store",
-        "Take"
-      ],
-      "type_constraints": [
-        "BNData.DataFrame"
-      ],
-      "conditions": [
-        "BNData import",
-        "empty frame",
-        "shared bn_rt handle ABI",
-        "constructor/count/delete lifecycle"
-      ],
-      "tests": [
-        "tests/grammar/valid/bndata-import.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
+      "provider": "language",
       "evidence": "fixture-exact"
     },
     {
@@ -792,7 +759,7 @@
       "reject_diag": null,
       "provider": "language",
       "evidence": "fixture-exact",
-      "stdout": "0 255\n-128 127\n-32768 32767\n0 65535\n-2147483648 2147483647\n0 4294967295\n9223372036854775807\n0 18446744073709551615\n1.25 3.141592653589793\nFALSE TRUE\nBasicNext\n[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98]\n65 65 65.0 TRUE\n1 1\n1 1\n1 2\n1 2\n1 4\n1 4\n1 8\n1 8\n1 4\n1 8\n1\n9 9\n50 200\n"
+      "stdout": "BYTE, MIN:  0  MAX:  255\nINT8, MIN:  -128  MAX:  127\nINT16, MIN:  -32768  MAX:  32767\nUINT16, MIN:  0  MAX:  65535\nINT32, MIN:  -2147483648  MAX:  2147483647\nUINT32, MIN:  0  MAX:  4294967295\nINT64, MIN:  -9223372036854775807  MAX:  9223372036854775807\nUINT64, MIN:  0  MAX:  18446744073709551615\nFLOAT32, MIN:  -128.5  MAX:  128.5\nFLOAT64, MIN:  -1024.25  MAX:  1024.25\nBOOLEAN:  FALSE TRUE\nSTRING:  BasicNext\n[0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98]\nCAST:  65 65 65.0 TRUE\nBYTE - LEN:  1  SIZEOF:  1\nINT8 - LEN:  1  SIZEOF:  1\nINT16 - LEN:  1  SIZEOF:  2\nUINT16 - LEN:  1  SIZEOF:  2\nINT32 - LEN:  1  SIZEOF:  4\nUINT32 - LEN:  1  SIZEOF:  4\nINT64 - LEN:  1  SIZEOF:  8\nUINT64 - LEN:  1  SIZEOF:  8\nFLOAT32 - LEN:  1  SIZEOF:  4\nFLOAT64 - LEN:  1  SIZEOF:  8\nBOOLEAN - SIZEOF:  1\nSTRING - LEN:  9  SIZEOF:  9\nARRAY v50 - LEN:  50  SIZEOF:  200\n"
     },
     {
       "path": "examples/control-flow.bn",
@@ -866,7 +833,7 @@
       ],
       "conditions": [
         "comprehensive primitive and vector typing",
-        "BNMath operations"
+        "arithmetic, bitwise, and logical operators"
       ],
       "tests": [
         "examples/type_test.bn"
@@ -1264,6 +1231,7 @@
         "Allocate",
         "Binary",
         "Call",
+        "Cast",
         "Constant",
         "Copy",
         "Default",
@@ -1318,18 +1286,22 @@
       "target": "llvm-native",
       "op": "host.clock.temporal",
       "ir_instructions": [
+        "Binary",
         "Call",
         "Constant",
+        "Index",
         "Load",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "TIMESTAMP"
       ],
       "conditions": [
-        "BNMath temporal conversion",
-        "TODATE/TOTIME via bn_rt"
+        "Timestamp.Format and civil Date/Time parse",
+        "UTC clock formatting via bn_rt"
       ],
       "tests": [
         "examples/clock.bn"
@@ -1389,7 +1361,9 @@
         "EnsureClass",
         "Load",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "HOST.Net",
@@ -1438,7 +1412,6 @@
         "SetIndex",
         "SetMember",
         "Store",
-        "StoreStatic",
         "Take",
         "Unary",
         "Vector"
@@ -1503,13 +1476,14 @@
       "run_stdout_contains": "=== bnmath_tour complete ===",
       "id": "cap.bnmath_tour",
       "target": "llvm-native",
-      "op": "library.bnmath.tour",
+      "op": "numeric.tour",
       "ir_instructions": [
         "Binary",
         "Call",
         "Cast",
         "Constant",
         "Copy",
+        "Index",
         "Load",
         "Phi",
         "Print",
@@ -1522,52 +1496,11 @@
         "INTEGER"
       ],
       "conditions": [
-        "comprehensive BNMath functions",
+        "comprehensive numeric and temporal tour",
         "shared bn_rt C ABI"
       ],
       "tests": [
         "examples/bnmath_tour.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "examples/bndata_tour.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "id": "cap.bndata_tour",
-      "target": "llvm-native",
-      "op": "library.bndata.tour",
-      "ir_instructions": [
-        "Allocate",
-        "Binary",
-        "Call",
-        "Constant",
-        "Copy",
-        "EndBinding",
-        "EnsureClass",
-        "Index",
-        "Load",
-        "Member",
-        "Phi",
-        "Print",
-        "Release",
-        "Retain",
-        "Store",
-        "Take",
-        "Unary",
-        "Vector"
-      ],
-      "type_constraints": [
-        "BNData.DataFrame"
-      ],
-      "conditions": [
-        "bn_rt DataFrame ABI linked",
-        "native compile and execution verified"
-      ],
-      "tests": [
-        "examples/bndata_tour.bn"
       ],
       "reject_diag": null,
       "provider": "bn_rt",
@@ -1582,15 +1515,15 @@
       "op": "dispatch.parallel_pi",
       "ir_instructions": [
         "Binary",
-        "Call",
         "Cast",
         "Constant",
         "DispatchAwait",
         "DispatchSubmit",
-        "EnsureClass",
         "Load",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "INTEGER",
@@ -1618,14 +1551,14 @@
       "op": "dispatch.parallel_work",
       "ir_instructions": [
         "Binary",
-        "Call",
         "Constant",
         "DispatchAwait",
         "DispatchSubmit",
-        "EnsureClass",
         "Load",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "INTEGER"
@@ -1658,13 +1591,14 @@
         "Default",
         "DispatchAwait",
         "DispatchSubmit",
-        "EnsureClass",
         "Index",
         "Load",
         "Phi",
         "Print",
+        "Release",
         "SetIndex",
-        "Store"
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "INTEGER"
@@ -1691,16 +1625,16 @@
       "op": "dispatch.game_tournament",
       "ir_instructions": [
         "Binary",
-        "Call",
         "Constant",
         "Copy",
         "DispatchAwait",
         "DispatchSubmit",
-        "EnsureClass",
         "Load",
         "Phi",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "INTEGER"
@@ -1727,16 +1661,16 @@
       "op": "dispatch.reliability_simulation",
       "ir_instructions": [
         "Binary",
-        "Call",
         "Constant",
         "Copy",
         "DispatchAwait",
         "DispatchSubmit",
-        "EnsureClass",
         "Load",
         "Phi",
         "Print",
-        "Store"
+        "Release",
+        "Store",
+        "Take"
       ],
       "type_constraints": [
         "INTEGER"
@@ -1751,123 +1685,6 @@
       ],
       "reject_diag": null,
       "observation": "unordered-prefix-lines",
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "tests/grammar/valid/bnjson-parse-stringify.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "stdout": "{\"ok\":true}\n",
-      "id": "cap.bnjson-parse-stringify",
-      "target": "llvm-native",
-      "op": "bnjson.parse-stringify-lifecycle",
-      "ir_instructions": [
-        "Binary",
-        "Call",
-        "Constant",
-        "EndBinding",
-        "EnsureClass",
-        "Load",
-        "Print",
-        "Release",
-        "Store",
-        "Take"
-      ],
-      "type_constraints": [
-        "BNJson.Json"
-      ],
-      "conditions": [
-        "BNJson import",
-        "Parse then Stringify",
-        "shared bn_rt document table",
-        "llvm-supported after 0.6.1c"
-      ],
-      "tests": [
-        "tests/grammar/valid/bnjson-parse-stringify.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "tests/grammar/valid/bnjson-dom-object.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "stdout": "pardal\n{\"name\":\"pardal\"}\n",
-      "id": "cap.bnjson-dom-lifecycle",
-      "target": "llvm-native",
-      "op": "bnjson.dom-object-lifecycle",
-      "ir_instructions": [
-        "Binary",
-        "Call",
-        "Constant",
-        "EndBinding",
-        "EnsureClass",
-        "Load",
-        "Print",
-        "Release",
-        "Store",
-        "Take"
-      ],
-      "type_constraints": [
-        "BNJson.Json"
-      ],
-      "conditions": [
-        "BNJson import",
-        "Object SetString GetString Stringify",
-        "shared bn_rt document table",
-        "llvm-supported after 0.6.1c"
-      ],
-      "tests": [
-        "tests/grammar/valid/bnjson-dom-object.bn",
-        "tests/modules/bnjson-dom-slice/main.bn"
-      ],
-      "reject_diag": null,
-      "provider": "bn_rt",
-      "evidence": "fixture-exact"
-    },
-    {
-      "path": "tests/modules/bnjson-companion/main.bn",
-      "support": "llvm-supported",
-      "exit_code": 0,
-      "stdout": "{\"name\":\"eagle\",\"wings\":2}\neagle\n2\ndecode-error TRUE\n",
-      "id": "cap.bnjson-companion",
-      "target": "llvm-native",
-      "op": "bnjson.companion-encode-decode",
-      "ir_instructions": [
-        "Allocate",
-        "Binary",
-        "Call",
-        "Constant",
-        "EndBinding",
-        "EnsureClass",
-        "Load",
-        "Member",
-        "Print",
-        "Release",
-        "Retain",
-        "SetField",
-        "SetMember",
-        "Store",
-        "Take",
-        "TakeMember"
-      ],
-      "type_constraints": [
-        "BNJson.Json",
-        "Bird.Bird"
-      ],
-      "conditions": [
-        "companion BirdJson Encode/Decode",
-        "domain Bird has no IMPORT BNJson",
-        "shared bn_rt document table",
-        "llvm-supported after 0.6.1c"
-      ],
-      "tests": [
-        "tests/modules/bnjson-companion/main.bn",
-        "examples/serialization/main.bn"
-      ],
-      "reject_diag": null,
       "provider": "bn_rt",
       "evidence": "fixture-exact"
     }

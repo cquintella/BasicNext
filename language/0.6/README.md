@@ -1,5 +1,8 @@
 # Basic Next 0.6 language tree
 
+**Frozen (BDFL decision, 2026-11-30):** the 0.7 line continues in [`../0.7/`](../0.7/README.md); edit that tree.
+
+
 **Authority for the 0.6.x line**, in order. Opened 2026-09-21. Toolchain surface: `bni` (interpreter) and `bnc` (native compiler) replacing `bn`. S1' introduces `++` / `--` as prefix and postfix expressions (§ [0.6.0 language additions](0.6.md#060-language-additions)).
 
 ## Core language authority

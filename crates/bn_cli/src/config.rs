@@ -124,7 +124,27 @@ pub(crate) fn configured_settings(path: Option<&Path>) -> Result<ConfiguredSetti
     })
 }
 
+/// The `config.toml` key listing import search directories (BDFL decision, 2026-11-30).
+const MODULE_PATH_KEY: &str = "module_path";
+/// The spelling `module_path` replaced; it is refused with the new name.
+const LEGACY_MODULE_PATH_KEY: &str = "module-path";
+
 fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, String> {
+    let Some(value) = collect_module_path_value(text)? else {
+        return Ok(Vec::new());
+    };
+    let value = value.trim();
+    if !(value.starts_with('[') && value.ends_with(']')) {
+        return Err(bn_catalog::fill(
+            "cli",
+            "config.module_path.array",
+            &[("key", &MODULE_PATH_KEY)],
+        ));
+    }
+    split_module_path_array(&value[1..value.len() - 1], config_path)
+}
+
+fn collect_module_path_value(text: &str) -> Result<Option<String>, String> {
     let mut value = None;
     let mut seen = false;
     let mut section = String::new();
@@ -136,65 +156,88 @@ fn parse_module_paths(text: &str, config_path: &Path) -> Result<Vec<PathBuf>, St
             section = trimmed.trim_matches(['[', ']']).trim().to_string();
             continue;
         }
-        if !collecting && trimmed.starts_with("module-path") {
+        if !collecting && trimmed.starts_with(LEGACY_MODULE_PATH_KEY) {
+            return Err(bn_catalog::fill(
+                "cli",
+                "config.module_path.legacy",
+                &[
+                    ("legacy", &LEGACY_MODULE_PATH_KEY),
+                    ("key", &MODULE_PATH_KEY),
+                ],
+            ));
+        }
+        if !collecting && trimmed.starts_with(MODULE_PATH_KEY) {
             if !section.is_empty() {
-                return Err("module-path must be declared at the top level".into());
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.top_level",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             }
             let Some((key, rhs)) = trimmed.split_once('=') else {
-                return Err("module-path expects an array of paths".into());
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.array",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             };
-            if key.trim() != "module-path" || seen {
-                return Err("module-path must be declared once at the top level".into());
+            if key.trim() != MODULE_PATH_KEY || seen {
+                return Err(bn_catalog::fill(
+                    "cli",
+                    "config.module_path.once",
+                    &[("key", &MODULE_PATH_KEY)],
+                ));
             }
             seen = true;
             collecting = true;
             value = Some(rhs.trim().to_string());
         } else if collecting {
-            value.as_mut().expect("value initialized").push('\n');
-            value.as_mut().expect("value initialized").push_str(&line);
+            let buffer = value.as_mut().expect("value initialized");
+            buffer.push('\n');
+            buffer.push_str(&line);
         } else {
             continue;
         }
-        let current = value.as_deref().unwrap_or_default();
-        let mut quote = false;
-        let mut escaped = false;
-        let mut depth = 0_i32;
-        for ch in current.chars() {
-            if escaped {
-                escaped = false;
-                continue;
-            }
-            if ch == '\\' && quote {
-                escaped = true;
-                continue;
-            }
-            if ch == '"' {
-                quote = !quote;
-            }
-            if !quote {
-                if ch == '[' {
-                    depth += 1;
-                } else if ch == ']' {
-                    depth -= 1;
-                }
-            }
-        }
-        if collecting && depth == 0 {
+        if collecting && bracket_depth(value.as_deref().unwrap_or_default()) == 0 {
             collecting = false;
         }
     }
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    let value = value.trim();
-    if !(value.starts_with('[') && value.ends_with(']')) {
-        return Err("module-path expects an array of paths".into());
+    Ok(value)
+}
+
+fn bracket_depth(text: &str) -> i32 {
+    let mut quote = false;
+    let mut escaped = false;
+    let mut depth = 0_i32;
+    for ch in text.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && quote {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quote = !quote;
+        }
+        if !quote {
+            if ch == '[' {
+                depth += 1;
+            } else if ch == ']' {
+                depth -= 1;
+            }
+        }
     }
+    depth
+}
+
+fn split_module_path_array(inner: &str, config_path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     let mut item = String::new();
     let mut quoted = false;
     let mut escaped = false;
-    for ch in value[1..value.len() - 1].chars() {
+    for ch in inner.chars() {
         if escaped {
             item.push(match ch {
                 'n' => '\n',
@@ -252,7 +295,11 @@ fn strip_toml_comment(line: &str) -> String {
 fn parse_module_path_item(item: &str, config_path: &Path) -> Result<PathBuf, String> {
     let item = item.trim();
     let Some(path) = item.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
-        return Err("module-path entries must be quoted strings".into());
+        return Err(bn_catalog::fill(
+            "cli",
+            "config.module_path.quoted",
+            &[("key", &MODULE_PATH_KEY)],
+        ));
     };
     let path = PathBuf::from(path);
     Ok(if path.is_absolute() {
@@ -266,103 +313,5 @@ fn parse_module_path_item(item: &str, config_path: &Path) -> Result<PathBuf, Str
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{config_path_from_context, configured_settings, parse_module_paths};
-    use bn_diag::{DiagId, Level};
-
-    #[test]
-    fn module_path_parser_accepts_toml_quotes_comments_and_multiline_arrays() {
-        let config = std::path::Path::new("/tmp/project/config.toml");
-        let paths = parse_module_paths(
-            "module-path = [\n  \"mods#one\", # comment\n  \"mods,two\",\n  \"escaped\\\"name\"\n]\n",
-            config,
-        )
-        .expect("valid module-path array");
-        assert_eq!(paths[0], config.parent().unwrap().join("mods#one"));
-        assert_eq!(paths[1], config.parent().unwrap().join("mods,two"));
-        assert_eq!(paths[2], config.parent().unwrap().join("escaped\"name"));
-        let with_section = parse_module_paths(
-            "module-path = [\"vendor\\\"name\"]\n[logging]\nlevel = \"debug\"\n",
-            config,
-        )
-        .expect("escaped quote before another section");
-        assert_eq!(
-            with_section[0],
-            config.parent().unwrap().join("vendor\"name")
-        );
-    }
-
-    #[test]
-    fn module_path_parser_rejects_duplicates_sections_and_non_strings() {
-        let config = std::path::Path::new("/tmp/project/config.toml");
-        assert!(parse_module_paths("module-path=[]\nmodule-path=[]", config).is_err());
-        assert!(parse_module_paths("[logging]\nmodule-path=[]", config).is_err());
-        assert!(parse_module_paths("module-path=[true]", config).is_err());
-    }
-
-    #[test]
-    fn explicit_config_loads_warning_and_logging_settings() {
-        let path = std::env::temp_dir().join(format!(
-            "bn-config-{}-{}.toml",
-            std::process::id(),
-            "warning-policy"
-        ));
-        std::fs::write(
-            &path,
-            "[warnings]\ndefault = \"error\"\n[logging]\nlevel = \"debug\"\nfile = \"build.log\"\nenabled = true\n[diagnostics]\ndir = \"messages/en-US\"\n",
-        )
-        .expect("write config fixture");
-        let configured = configured_settings(Some(&path)).expect("config");
-        assert_eq!(
-            configured.warning_policy.level(DiagId::UNUSED_IMPORT),
-            Level::Error
-        );
-        assert_eq!(format!("{:?}", configured.log_level), "Debug");
-        assert_eq!(configured.log_file.as_deref(), Some("build.log"));
-        assert!(!configured.no_log);
-        assert_eq!(
-            configured.diagnostics_dir,
-            Some(path.parent().expect("parent").join("messages/en-US"))
-        );
-        std::fs::remove_file(path).expect("remove config fixture");
-    }
-
-    #[test]
-    fn config_discovery_has_explicit_cli_working_directory_and_executable_precedence() {
-        let directory = std::env::temp_dir().join(format!(
-            "bn-config-{}-{}-discovery",
-            std::process::id(),
-            "warning-policy"
-        ));
-        let working_directory = directory.join("working");
-        let executable_directory = directory.join("executable");
-        std::fs::create_dir_all(&working_directory).expect("working config directory");
-        std::fs::create_dir_all(&executable_directory).expect("executable config directory");
-        let working_config = working_directory.join("config.toml");
-        let executable = executable_directory.join("bn");
-        let executable_config = executable_directory.join("config.toml");
-        let explicit_config = directory.join("explicit.toml");
-        for path in [&working_config, &executable_config, &explicit_config] {
-            std::fs::write(path, "[logging]\nenabled = true\n").expect("write config fixture");
-        }
-
-        assert_eq!(
-            config_path_from_context(&[], Some(&working_directory), Some(&executable)),
-            Ok(Some(working_config.clone()))
-        );
-        assert_eq!(
-            config_path_from_context(&[], Some(&directory), Some(&executable)),
-            Ok(Some(executable_config))
-        );
-        assert_eq!(
-            config_path_from_context(
-                &["--config".into(), explicit_config.display().to_string()],
-                Some(&working_directory),
-                Some(&executable)
-            ),
-            Ok(Some(explicit_config.clone()))
-        );
-
-        std::fs::remove_dir_all(directory).expect("remove config discovery directory");
-    }
-}
+#[path = "config_tests.rs"]
+mod tests;

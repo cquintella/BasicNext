@@ -34,6 +34,7 @@ pub(crate) fn emit_runtime_binary(
     left_ty: &Type,
     right_ty: &Type,
     ty: &Type,
+    consume_left_string: bool,
     state: &mut EmissionState,
 ) {
     let left_llvm = llvm_type(left_ty).expect("validated binary LLVM type");
@@ -172,7 +173,7 @@ pub(crate) fn emit_runtime_binary(
             emit_float_power(text, destination, left, right, left_ty, right_ty, ty);
         }
         ("Plus", LlvmType::Ptr) => {
-            emit_string_concat(text, destination, left, right);
+            emit_string_concat(text, destination, left, right, consume_left_string);
         }
         ("AND" | "OR" | "XOR", LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64)
             if left_llvm.is_integer() && right_llvm.is_integer() =>
@@ -211,6 +212,10 @@ pub(crate) fn emit_runtime_binary(
         ("Equal" | "Assign" | "NotEqual", LlvmType::Ptr)
             if is_class_type(module, left_ty)
                 || is_class_type(module, right_ty)
+                || crate::type_names::is_interface_type(module, left_ty)
+                || crate::type_names::is_interface_type(module, right_ty)
+                || crate::type_names::boxed_library_handle_class(module, left_ty).is_some()
+                || crate::type_names::boxed_library_handle_class(module, right_ty).is_some()
                 || *left_ty == Type::Null
                 || *right_ty == Type::Null
                 || matches!(left_ty, Type::Pointer { .. })

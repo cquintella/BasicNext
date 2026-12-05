@@ -41,7 +41,7 @@ pub fn float(value: f64, ty: FloatType) -> String {
     text
 }
 
-/// `PRINT` of an `Error` (language/0.6/error.md):
+/// `PRINT` of an `Error` (language/0.7/error.md):
 /// `Error <Code> in <Operation>: <Message> (cause: <Cause>)`. An empty
 /// `Operation` or `Cause`, from a producer not yet migrated, is left out.
 #[must_use]
@@ -86,53 +86,5 @@ pub fn is_timezone_id(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{boolean, error, float, integer, is_timezone_id};
-
-    #[test]
-    fn timezone_ids_follow_the_canonical_form() {
-        for valid in [
-            "UTC",
-            "America/Sao_Paulo",
-            "Etc/GMT+3",
-            "America/Argentina/Buenos_Aires",
-        ] {
-            assert!(is_timezone_id(valid), "{valid}");
-        }
-        for invalid in [
-            "",
-            "Utc",
-            "Europe",
-            "Europe/",
-            "/Paris",
-            "Europe/9x",
-            "Europe/Pa ris",
-        ] {
-            assert!(!is_timezone_id(invalid), "{invalid}");
-        }
-    }
-    use crate::FloatType::{Float32, Float64};
-
-    #[test]
-    fn scalar_text_matches_the_print_contract() {
-        assert_eq!(integer(-42), "-42");
-        assert_eq!(float(2.0, Float64), "2.0");
-        assert_eq!(float(0.1 + 0.2, Float64), "0.30000000000000004");
-        assert_eq!(float(-2.5, Float64), "-2.5");
-        assert_eq!(float(f64::NAN, Float64), "NAN");
-        assert_eq!(float(f64::NEG_INFINITY, Float64), "-INF");
-        assert_eq!(float(f64::from(0.1_f32), Float32), "0.1");
-        assert_eq!(float(f64::from(16_777_216_f32), Float32), "16777216.0");
-        assert_eq!(boolean(true), "TRUE");
-        assert_eq!(
-            error(
-                2,
-                "HOST.FileSystem.Open",
-                "cannot open \"a\" for READ",
-                "not found"
-            ),
-            "Error 2 in HOST.FileSystem.Open: cannot open \"a\" for READ (cause: not found)"
-        );
-        assert_eq!(error(1, "", "failed", ""), "Error 1: failed");
-    }
-}
+#[path = "text_tests.rs"]
+mod tests;

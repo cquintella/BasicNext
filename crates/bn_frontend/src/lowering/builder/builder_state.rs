@@ -32,22 +32,6 @@ impl Builder<'_> {
         id
     }
 
-    pub(crate) fn emit(&mut self, instruction: Instruction) {
-        self.note_result(&instruction);
-        let stop_check = match &instruction {
-            Instruction::Call { callee, span, .. } if self.may_run_program_code(*callee) => {
-                Some(*span)
-            }
-            _ => None,
-        };
-        self.blocks[self.current.0 as usize]
-            .instructions
-            .push(instruction);
-        if let Some(span) = stop_check {
-            self.stop_check(span);
-        }
-    }
-
     pub(crate) fn patch_await_type(&mut self, value: ValueId, ty: Type) {
         if let Some(Instruction::DispatchAwait {
             destination,
@@ -61,36 +45,8 @@ impl Builder<'_> {
         }
     }
 
-    pub(crate) fn terminate(&mut self, terminator: Terminator) {
-        if !self.terminated() {
-            // Temporaries of the statement that ends the block die here; a
-            // returned value goes to the caller.
-            let keep = match &terminator {
-                Terminator::Return { value } => *value,
-                _ => None,
-            };
-            // A loop holds its vector across the jumps inside it. Leaving the
-            // function releases that vector here; the loop's own exit does not
-            // run on this path.
-            if matches!(
-                terminator,
-                Terminator::Return { .. } | Terminator::Stop { .. }
-            ) {
-                self.release_held(keep);
-            }
-            self.release_temporaries(keep);
-        }
-        self.blocks[self.current.0 as usize].terminator = Some(terminator);
-    }
-
     pub(crate) fn terminated(&self) -> bool {
         self.blocks[self.current.0 as usize].terminator.is_some()
-    }
-
-    pub(crate) fn jump_if_open(&mut self, target: BlockId) {
-        if !self.terminated() {
-            self.terminate(Terminator::Jump { target });
-        }
     }
 
     pub(crate) fn take_symbol_names(
@@ -139,7 +95,7 @@ impl Builder<'_> {
                     id: BlockId(u32::try_from(index).expect("IR block count fits u32")),
                     instructions: block.instructions,
                     terminator: block.terminator.ok_or_else(|| {
-                        ir_error("generated basic block has no terminator", default_span())
+                        ir_error("generated basic block has no terminator", Span::unknown())
                     })?,
                 })
             })

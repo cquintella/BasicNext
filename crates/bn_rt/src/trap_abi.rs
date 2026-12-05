@@ -8,9 +8,22 @@
 //! only fills the facts known when the trap fires and prints the text. No
 //! catalog text lives here.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set when a runtime trap terminates the process: live locals and handles at
+/// a trap exit are expected and must not raise a second `INVALID_IR` report.
+static TRAPPED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_trapped() {
+    TRAPPED.store(true, Ordering::Release);
+}
+
+pub(crate) fn has_trapped() -> bool {
+    TRAPPED.load(Ordering::Acquire)
+}
 
 /// A failure inside a runtime function: its registry code and named facts
 /// (the identity's schema arguments). `bni` builds its diagnostic from the
@@ -37,12 +50,21 @@ const NAMED_END: char = '\u{2}';
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
 
+/// Prints `failure` directly to stderr without reading or writing thread-local
+/// storage, safe to invoke from `atexit` or TLS teardown handlers.
+pub(crate) fn write_failure(failure: &RuntimeFailure) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{}", failure_text("", failure));
+    let _ = stderr.flush();
+}
+
 /// Prints the recorded failure with the calling site's diagnostic for its
 /// code (`set`: the texts `bnc` rendered for each identity the call can
 /// raise, with named slots), or `error[CODE]: facts` when the set has none.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
+    mark_trapped();
     let Some(failure) = LAST_FAILURE.with(|last| last.borrow_mut().take()) else {
         return;
     };
@@ -120,6 +142,60 @@ fn fill(text: &str, facts: [i128; 2]) -> String {
     filled
 }
 
+/// Marks, in a trap a library member written in BN raises, where the
+/// location block of the program's call goes (error.md; BDFL decision,
+/// 2026-11-26).
+const CALL_SITE: char = '\u{3}';
+/// Starts a note line of such a trap: it takes the call site's indent.
+const NOTE_INDENT: char = '\u{4}';
+/// Stands, in a call site's location block, for the label after its carets.
+const SITE_LABEL: char = '\u{5}';
+/// Ends, in a library trap, the label that follows [`CALL_SITE`]: the trap's
+/// own label, which fills [`SITE_LABEL`].
+const LABEL_END: char = '\u{6}';
+/// Separates a call site's location block from its note indent.
+const SITE_FIELD: char = '\u{1f}';
+
+thread_local! {
+    /// The location of this thread's call into a library member written in
+    /// BN, `block\u{1f}indent`, set by emitted code around the call. Each
+    /// thread has its own: an `ASYNC` task's call never moves the place a
+    /// trap on another thread is reported at.
+    static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Sets the calling thread's call site, the one a trap inside a library body
+/// on that thread is reported at; returns the previous one, which the caller
+/// restores after the call.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char {
+    LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
+}
+
+/// `text` with a library trap's marks replaced by the current call site.
+#[allow(unsafe_code)] // Reads the call site's NUL-terminated constant.
+fn at_call_site(text: &str) -> String {
+    if !text.contains(CALL_SITE) {
+        return text.to_owned();
+    }
+    let site = LIBRARY_CALL_SITE.with(Cell::get);
+    let site = if site.is_null() {
+        String::new()
+    } else {
+        // SAFETY: emitted code passes a NUL-terminated constant that lives
+        // as long as the program.
+        unsafe { CStr::from_ptr(site) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let (block, indent) = site.split_once(SITE_FIELD).unwrap_or((site.as_str(), "  "));
+    let (head, rest) = text.split_once(CALL_SITE).unwrap_or((text, ""));
+    let (label, notes) = rest.split_once(LABEL_END).unwrap_or(("", rest));
+    let block = block.replace(SITE_LABEL, label);
+    format!("{head}{block}{notes}").replace(NOTE_INDENT, indent)
+}
+
 /// Prints the diagnostic of a trap site to standard error. The emitted code
 /// then leaves through its trap exit (status 1), as `bni` does. Each runtime
 /// fact arrives as two 64-bit halves: an `i128` argument has no common C ABI
@@ -147,6 +223,7 @@ const fn join(low: u64, high: i64) -> i128 {
 /// [`bn_rt_trap_report`] for `bn_rt`'s own callers.
 #[allow(unsafe_code)] // Reads the site's NUL-terminated constant.
 pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
+    mark_trapped();
     if text.is_null() {
         return;
     }
@@ -154,9 +231,9 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     // What the program printed comes first, as under `bni`: the report
     // follows it and the stop loses nothing.
-    let _ = crate::libc_fflush();
+    let _ = crate::console::libc_fflush();
     let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{}", fill(&text, [first, second]));
+    let _ = writeln!(stderr, "{}", at_call_site(&fill(&text, [first, second])));
 }
 
 #[expect(
@@ -165,6 +242,7 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     reason = "a runtime trap ends the program and prints diagnostic to stderr: the language's defined outcome of this failure"
 )]
 pub fn fail(code: &str, message: &str) -> ! {
+    mark_trapped();
     eprintln!("error[{code}]: {message}");
     std::process::exit(1);
 }
@@ -185,52 +263,25 @@ pub fn fail_at(trap: *const c_char, code: &str, message: &str) -> ! {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{RuntimeFailure, failure_text, fill};
+#[path = "trap_abi_tests.rs"]
+mod tests;
 
-    fn unavailable() -> RuntimeFailure {
-        RuntimeFailure {
-            code: "HOST_CAPABILITY_UNAVAILABLE",
-            facts: vec![("detail", "PrintAt requires a TTY".into())],
+/// [`bn_core_memory::region_length`] for native code: `count` is the `i128`
+/// split into its low and high halves. Returns 0 when the region may be
+/// allocated, else 1 after recording the failure for the calling site
+/// ([`bn_rt_trap_report_failure`]).
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_region_length(low: u64, high: i64, element_bytes: u64) -> i32 {
+    let count = (i128::from(high) << 64) | i128::from(low);
+    match bn_core_memory::region_length(count, element_bytes) {
+        Ok(_) => 0,
+        Err(failure) => {
+            record_failure(RuntimeFailure {
+                code: failure.code,
+                facts: vec![("detail", failure.detail.to_owned())],
+            });
+            1
         }
-    }
-
-    #[test]
-    fn the_entry_for_the_recorded_code_is_printed() {
-        let set = "OUTPUT_ERROR\u{1e}output: \u{1}message\u{2}\u{1d}HOST_CAPABILITY_UNAVAILABLE\u{1e}unavailable: \u{1}detail\u{2}";
-        assert_eq!(
-            failure_text(set, &unavailable()),
-            "unavailable: PrintAt requires a TTY"
-        );
-    }
-
-    #[test]
-    fn a_code_outside_the_set_falls_back_to_the_code_and_facts() {
-        let expected = "error[HOST_CAPABILITY_UNAVAILABLE]: PrintAt requires a TTY";
-        assert_eq!(
-            failure_text("OUTPUT_ERROR\u{1e}output", &unavailable()),
-            expected
-        );
-        assert_eq!(failure_text("", &unavailable()), expected);
-    }
-
-    #[test]
-    fn named_slots_take_the_recorded_facts() {
-        assert_eq!(
-            super::fill_named(
-                "Index \u{1}index\u{2} is outside \u{1}context\u{2}.",
-                &[("index", "(0, 1)".into()), ("context", "the window".into())]
-            ),
-            "Index (0, 1) is outside the window."
-        );
-    }
-
-    #[test]
-    fn slots_take_the_runtime_facts() {
-        assert_eq!(
-            fill("Index \u{1}0 is outside vector (bound: \u{1}1).", [5, 3]),
-            "Index 5 is outside vector (bound: 3)."
-        );
-        assert_eq!(fill("no slots", [0, 0]), "no slots");
     }
 }

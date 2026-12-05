@@ -1,5 +1,3 @@
-IMPORT BNDispatch AS Dispatch
-
 ASYNC FUNCTION FloatWork() AS FLOAT OR Error
     RETURN 2.5
 END FUNCTION
@@ -17,12 +15,7 @@ ASYNC FUNCTION VoidWork() AS VOID OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
-    IF queue IS Error THEN
-        RETURN queue
-    END IF
-
-    LET floatTicket AS Dispatch.Ticket OR Error = ASYNC queue FloatWork()
+    LET floatTicket AS Task OR Error = ASYNC FloatWork()
     IF floatTicket IS Error THEN
         RETURN floatTicket
     END IF
@@ -31,9 +24,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN floatResult
     END IF
     PRINT "FLOAT", floatResult
-    floatTicket.Close()
+    RELEASE floatTicket
 
-    LET stringTicket AS Dispatch.Ticket OR Error = ASYNC queue StringWork()
+    LET stringTicket AS Task OR Error = ASYNC StringWork()
     IF stringTicket IS Error THEN
         RETURN stringTicket
     END IF
@@ -42,9 +35,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN stringResult
     END IF
     PRINT "STRING", stringResult
-    stringTicket.Close()
+    RELEASE stringTicket
 
-    LET booleanTicket AS Dispatch.Ticket OR Error = ASYNC queue BooleanWork()
+    LET booleanTicket AS Task OR Error = ASYNC BooleanWork()
     IF booleanTicket IS Error THEN
         RETURN booleanTicket
     END IF
@@ -53,9 +46,9 @@ FUNCTION Start() AS VOID OR Error
         RETURN booleanResult
     END IF
     PRINT "BOOLEAN", booleanResult
-    booleanTicket.Close()
+    RELEASE booleanTicket
 
-    LET voidTicket AS Dispatch.Ticket OR Error = ASYNC queue VoidWork()
+    LET voidTicket AS Task OR Error = ASYNC VoidWork()
     IF voidTicket IS Error THEN
         RETURN voidTicket
     END IF
@@ -64,7 +57,5 @@ FUNCTION Start() AS VOID OR Error
         RETURN voidResult
     END IF
     PRINT "VOID"
-    voidTicket.Close()
-
-    RETURN queue.Close(1000)
+    RELEASE voidTicket
 END FUNCTION

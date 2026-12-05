@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // The counted `FOR` continuation test. A step of 0 stops with
-// `INVALID_FOR_STEP` (0.6.md, "Control flow"). Otherwise the loop continues
+// `INVALID_FOR_STEP` (0.7.md, "Control flow"). Otherwise the loop continues
 // while `current <= end` for a positive step and `current >= end` for a
 // negative one.
 #![allow(clippy::wildcard_imports)]

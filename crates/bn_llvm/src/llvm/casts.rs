@@ -12,9 +12,8 @@ use crate::ir::{
     LlvmType as T,
 };
 
-fn v(id: ValueId) -> O {
-    O::reg(format!("v{}", id.0))
-}
+/// The register of a value (`%v<id>`).
+use crate::names::value_reg as v;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_cast(
@@ -515,7 +514,7 @@ fn emit_float_to_integer(
     emit_i128_fit_trunc(text, block_id, dest, target, target_ty, state);
 }
 
-fn emit_i128_fit_trunc(
+pub(crate) fn emit_i128_fit_trunc(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
     dest: u32,

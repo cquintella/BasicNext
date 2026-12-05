@@ -4,7 +4,9 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use crate::{
-    ast::{DeclarationKind, Expression, ExpressionKind, Item, Literal, Program, TypeReference},
+    ast::{
+        DeclarationKind, ExprId, Expression, ExpressionKind, Item, Literal, Program, TypeReference,
+    },
     diagnostic::Diagnostic,
     source::Span,
     token::{Symbol, Token, TokenKind},
@@ -20,6 +22,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         tokens,
         index: 0,
         source_name: None,
+        depth: 0,
     }
     .program()
 }
@@ -37,6 +40,7 @@ pub fn parse_named(
         tokens,
         index: 0,
         source_name: Some(source_name.into()),
+        depth: 0,
     }
     .program()
 }
@@ -47,6 +51,15 @@ pub fn parse_named(
 ///
 /// Returns a diagnostic when the expression does not follow BN precedence rules.
 pub fn parse_expression(tokens: &[Token]) -> Result<Expression, Diagnostic> {
+    parse_expression_at(tokens, 0)
+}
+
+/// Parses one expression inside `depth` open blocks: the blocks count toward
+/// the nesting limit together with the expression's own parentheses.
+pub(crate) fn parse_expression_at(
+    tokens: &[Token],
+    depth: usize,
+) -> Result<Expression, Diagnostic> {
     if tokens.is_empty() {
         // Callers with a position use `Parser::expression_in`; this backstop only
         // guarantees the public entry point never panics on an empty slice.
@@ -66,7 +79,11 @@ pub fn parse_expression(tokens: &[Token]) -> Result<Expression, Diagnostic> {
             },
         ));
     }
-    let mut parser = ExpressionParser { tokens, index: 0 };
+    let mut parser = ExpressionParser {
+        tokens,
+        index: 0,
+        depth,
+    };
     let expression = parser.expression(0)?;
     if !parser.at_end() && !matches!(parser.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
         return Err(parser.error("unexpected token after expression"));
@@ -107,7 +124,7 @@ fn integer_literal_value(text: &str) -> Option<i128> {
     Some(if negative { -magnitude } else { magnitude })
 }
 
-/// `constant-literal` in `0.6.ebnf` (0.6.2 C1): a minus sign applied to one
+/// `constant-literal` in `0.7.ebnf` (0.6.2 C1): a minus sign applied to one
 /// integer or floating-point literal is itself a literal, so `-1` folds into
 /// `Literal::Integer("-1")`. Negative integers are written in decimal
 /// (`-0xFF` → `"-255"`) because every downstream integer parser strips a
@@ -132,6 +149,7 @@ fn negative_literal(initializer: Expression) -> Expression {
         _ => return initializer,
     };
     Expression {
+        id: ExprId::fresh(),
         kind: ExpressionKind::Literal(literal),
         span: initializer.span,
     }
@@ -162,6 +180,7 @@ fn float_literal_initializer(type_ref: &TypeReference, initializer: Expression) 
         return initializer;
     };
     Expression {
+        id: ExprId::fresh(),
         kind: ExpressionKind::Literal(Literal::Float(float_text)),
         span: initializer.span,
     }
@@ -205,6 +224,8 @@ struct Parser<'a> {
     tokens: &'a [Token],
     index: usize,
     source_name: Option<String>,
+    /// Blocks open around the current statement (`bn_limits::source`).
+    depth: usize,
 }
 
 enum BlockTerm {
@@ -213,14 +234,18 @@ enum BlockTerm {
     Until(Expression),
 }
 
-#[path = "parser/phase1.rs"]
-mod phase1;
-#[path = "parser/phase2.rs"]
-mod phase2;
-#[path = "parser/phase3.rs"]
-mod phase3;
-#[path = "parser/phase4.rs"]
-mod phase4;
+#[path = "parser/blocks.rs"]
+mod blocks;
+#[path = "parser/cursor.rs"]
+mod cursor;
+#[path = "parser/declarations.rs"]
+mod declarations;
+#[path = "parser/signatures.rs"]
+mod signatures;
+#[path = "parser/statements.rs"]
+mod statements;
+#[path = "parser/type_references.rs"]
+mod type_references;
 
 impl DeclarationKind {
     fn end_word(self) -> &'static str {
@@ -231,4 +256,28 @@ impl DeclarationKind {
             Self::Interface => "INTERFACE",
         }
     }
+}
+
+/// `NESTING_TOO_DEEP` at `span`: the source opens more nesting levels than
+/// `bn_limits::source::NESTING_DEPTH`.
+pub(crate) fn nesting_too_deep(span: Span) -> Diagnostic {
+    let id = crate::diagnostic::DiagId::NESTING_TOO_DEEP;
+    Diagnostic::structured(
+        id,
+        vec![(
+            "limit".into(),
+            bn_limits::source::NESTING_DEPTH.to_string().into(),
+        )],
+        vec![crate::diagnostic::Label {
+            span,
+            style: crate::diagnostic::LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .unwrap_or_else(|reason| Diagnostic {
+        code: id.code(),
+        message: reason.into(),
+        span,
+        structured: None,
+    })
 }

@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `examples/math_expressions.bn` checks operator precedence and well-known
-//! formulas against hand-derived and IEEE 754 values (0.6.md, "Operators").
+//! formulas against hand-derived and IEEE 754 values (0.7.md, "Operators").
 //! Every check passes, and both backends print the same text.
 
 use super::support::{TestDir, bnc, bni, run, workspace_root};

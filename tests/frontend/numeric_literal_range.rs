@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Numeric literals out of range (0.6.md, "Integer constants without a
+//! Numeric literals out of range (0.7.md, "Integer constants without a
 //! destination", "Floating-point literals out of range"): a `TYPE_MISMATCH`
 //! that names the value and the range.
 

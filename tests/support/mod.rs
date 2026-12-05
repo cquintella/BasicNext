@@ -1,4 +1,7 @@
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "shared test support helpers are selectively used by integration targets"
+)]
 
 use std::{
     env, fs,
@@ -48,7 +51,7 @@ impl TestDir {
 
 impl Drop for TestDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        drop(fs::remove_dir_all(&self.path));
     }
 }
 
@@ -64,7 +67,7 @@ pub struct ProcessOutput {
 impl ProcessOutput {
     pub fn accept_expected_status(&mut self) {
         if let Some(path) = self.failure_artifact.take() {
-            let _ = fs::remove_file(path);
+            drop(fs::remove_file(path));
         }
     }
 }
@@ -155,8 +158,8 @@ fn retain_failure(
     stdout: &[u8],
     stderr: &[u8],
 ) -> io::Result<PathBuf> {
-    let directory =
-        env::var_os("BN_FAILURE_ARTIFACT_DIR").map_or_else(env::temp_dir, PathBuf::from);
+    let directory = env::var_os("BN_FAILURE_ARTIFACT_DIR")
+        .map_or_else(|| workspace_root().join("target/bn-diff"), PathBuf::from);
     fs::create_dir_all(&directory)?;
     let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
     let path = directory.join(format!("bn-diff-{}-{id}.json", std::process::id()));
@@ -170,6 +173,16 @@ fn retain_failure(
     });
     fs::write(&path, serde_json::to_vec_pretty(&report)?)?;
     Ok(path)
+}
+
+/// Removes a product `bnc` built and its companion `<product>.bnbuild.log`:
+/// the build writes the log beside the product, so a test that removes only
+/// the product leaves the log in `$TMPDIR`.
+pub fn remove_product(product: &Path) {
+    drop(fs::remove_file(product));
+    let mut log = product.as_os_str().to_os_string();
+    log.push(".bnbuild.log");
+    drop(fs::remove_file(PathBuf::from(log)));
 }
 
 pub fn workspace_root() -> PathBuf {
@@ -191,13 +204,15 @@ pub fn bni() -> Command {
 }
 
 pub fn bnc() -> Command {
-    Command::new(executable_path("bnc"))
+    let mut command = Command::new(executable_path("bnc"));
+    command.env("BN_RT_LIB", runtime_archive("bn_rt"));
+    command
 }
 
 pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf {
     let artifact = directory.join(format!("program{}", env::consts::EXE_SUFFIX));
     let output = run(
-        bnc().args([
+        bnc().current_dir(directory.path()).args([
             source.as_ref().as_os_str(),
             "-o".as_ref(),
             artifact.as_os_str(),
@@ -213,6 +228,76 @@ pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf 
         String::from_utf8_lossy(&output.stderr)
     );
     artifact
+}
+
+/// Runs `source` (either a `.bn` path relative to `workspace_root()` or inline
+/// BN source text) on both `bni` and `bnc`, checks identical `stdout`/`stderr`
+/// (and that both exit 0 with zero live ARC/library handles at exit), and
+/// optionally checks `stdout` against `expected`.
+pub fn dual_parity(source: &str, expected: Option<&str>) {
+    let dir = TestDir::new("dual-parity").expect("create parity dir");
+    let source_path = {
+        let candidate = workspace_root().join(source);
+        if candidate.is_file() {
+            candidate
+        } else {
+            let inline_path = dir.join("main.bn");
+            fs::write(&inline_path, source).expect("write inline parity source");
+            inline_path
+        }
+    };
+    let interpreted = run(
+        bni().args(["run".as_ref(), source_path.as_os_str()]),
+        None,
+        Duration::from_secs(30),
+    )
+    .expect("run bni");
+    assert!(
+        interpreted.status.success(),
+        "bni failed for {source} (status {:?}):\n{}",
+        interpreted.status.code(),
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    let artifact = compile_native(&source_path, &dir);
+    let compiled = run(&mut Command::new(&artifact), None, Duration::from_secs(30))
+        .expect("run compiled artifact");
+    assert!(
+        compiled.status.success(),
+        "bnc failed for {source} (status {:?}):\n{}",
+        compiled.status.code(),
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert_eq!(
+        compiled.stdout, interpreted.stdout,
+        "stdout mismatch for {source}"
+    );
+    assert_eq!(
+        compiled.stderr, interpreted.stderr,
+        "stderr mismatch for {source}"
+    );
+    let interp_err = String::from_utf8_lossy(&interpreted.stderr);
+    let comp_err = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        !interp_err.contains("INVALID_IR") && !comp_err.contains("INVALID_IR"),
+        "live handle / ARC invariant failure at exit for {source}"
+    );
+    if let Some(expected_stdout) = expected {
+        assert_eq!(
+            String::from_utf8_lossy(&interpreted.stdout),
+            expected_stdout,
+            "unexpected stdout for {source}"
+        );
+    }
+}
+
+#[macro_export]
+macro_rules! assert_dual_parity {
+    ($source:expr, $expected:expr $(,)?) => {
+        $crate::support::dual_parity($source, Some($expected))
+    };
+    ($source:expr $(,)?) => {
+        $crate::support::dual_parity($source, None)
+    };
 }
 
 /// Runs git in `directory` with a fixed identity and no signing, so tests

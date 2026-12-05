@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A loop owns its variable and its body is a block (0.6.md, "Scopes and
+//! A loop owns its variable and its body is a block (0.7.md, "Scopes and
 //! bindings"): neither is visible after the loop, and a name is a duplicate
 //! only of a name in the same block or an enclosing one, never of a
 //! sibling block's name (BDFL decision, 2026-10-26).

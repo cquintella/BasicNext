@@ -57,8 +57,8 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 
 ### bn_rt
 * **Propósito**: Biblioteca estática de tempo de execução nativo (`libbn_rt.a` em Unix e `bn_rt.lib` em Windows) com interface C ABI.
-* **Componentes principais**: Estruturas de suporte a `DataFrame`, drivers nativos para SQLite 3, subsistema de sockets de rede assíncronos (`mio`), inicialização e confinamento de sandbox (`bn_rt_policy_init`), gerenciamento de sinais e alocação de memória segura.
-* **Papel no pipeline**: Vinculado estaticamente pelo backend LLVM aos binários compilados nativos para fornecer acesso aos recursos de sistema e bibliotecas padrão.
+* **Componentes principais**: Primitivas compartilhadas do núcleo (`HOST.FileSystem`, `HOST.Net`, `HOST.Exec`, `HOST.Env`), suporte a tarefas assíncronas (`Task`), strings e contagem de referências (`ARC`), inicialização e confinamento de sandbox (`bn_rt_policy_init`), gerenciamento de sinais e alocação de memória segura.
+* **Papel no pipeline**: Vinculado estaticamente pelo backend LLVM aos binários compilados nativos para fornecer acesso aos recursos do núcleo e do sistema.
 
 ### bn_llvm
 * **Propósito**: Backend de geração de código otimizado utilizando LLVM (`inkwell`).
@@ -67,7 +67,7 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 
 ---
 
-## 3. Provedores de HOST e Bibliotecas Padrão
+## 3. Provedores de HOST e Infraestrutura de Bibliotecas
 
 ### bn_host_exec
 * **Propósito**: Suporte a execução de processos filhos externos (`HOST.Exec`).
@@ -81,41 +81,13 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 * **Propósito**: Suporte a conectividade de rede e endereçamento IP (`HOST.Net`).
 * **Componentes principais**: Clientes e servidores TCP (`TCPStream`, `TCPListener`), sockets UDP (`UDPSocket`), resolução de DNS, cálculo de sub-redes CIDR e predicados de classificação de endereços IPv4/IPv6.
 
-### bn_lib_crypto
-* **Propósito**: Módulo de segurança e criptografia (`BNCrypto`).
-* **Componentes principais**: Funções hash criptográficas (SHA-256, SHA-512, SHA3-256), HMAC, derivação de chaves HKDF, cifras autenticadas AEAD (ChaCha20-Poly1305, AES-256-GCM) e assinaturas pós-quânticas (ML-DSA / Dilithium).
-
-### bn_lib_data
-* **Propósito**: Manipulação e análise estruturada de dados (`BNData`).
-* **Componentes principais**: Implementação em memória de `DataFrame`, vetores colunares fortemente tipados, transformações de projeção/filtragem e parser/gerador de arquivos CSV.
-
-### bn_lib_dispatch
-* **Propósito**: Orquestração de concorrência e tarefas paralelas (`BNDispatch`).
-* **Componentes principais**: Pools de threads trabalhadoras, filas de despacho de funções, retorno assíncrono controlado por bilhetes (`Ticket`) e primitivas de sincronização com controle de timeout.
-
-### bn_lib_json
-* **Propósito**: Manipulação, análise sintática e serialização de documentos JSON (`BNJson`).
-* **Componentes principais**: DOM estruturado para objetos e arrays, serialização determinística, parser com suporte a UTF-8 e mapeamento para tipos de domínio (companion pattern).
-
-### bn_lib_log
-* **Propósito**: Subsistema de logging estruturado de alto desempenho (`BNLog`).
-* **Componentes principais**: Canais de saída independentes (console e arquivo), controle de severidade (`TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR`), formatação textual estruturada ou em envelopes JSON.
-
-### bn_lib_math
-* **Propósito**: Funções matemáticas e constantes numéricas (`BNMath`).
-* **Componentes principais**: Operações escalares e trigonométricas avançadas, álgebra de vetores de ponto flutuante, manipulação de matrizes e geradores de números pseudoaleatórios.
-
-### bn_lib_sqlite
-* **Propósito**: Integração nativa com banco de dados embutido SQLite 3 (`BNSqlite`).
-* **Componentes principais**: Abertura de bancos de dados em arquivo e em memória (`:memory:`), execução de comandos DDL/DML, controle explícito de transações (`Begin`, `Commit`, `Rollback`), consultas parametrizadas e conversão de resultados para `DataFrame`.
-
-### bn_lib_web
-* **Propósito**: Utilitários para comunicação Web e HTTP (`BNWeb`).
-* **Componentes principais**: Cliente HTTP para requisições GET/POST, manipulação de cabeçalhos e decodificação/codificação de URLs (atualmente suportado no interpretador).
+### bn_host_env
+* **Propósito**: Leitura controlada de variáveis de ambiente do processo (`HOST.Env`).
+* **Componentes principais**: Núcleo compartilhado entre interpretador e runtime nativo para consulta de ambiente sob política.
 
 ### bn_limits
 * **Propósito**: Definição centralizada de limites de recursos e tetos de segurança.
-* **Componentes principais**: Limites de profundidade de recursão, capacidades máximas de vetores/matrizes, limites de tamanho de payloads de captura e tamanhos de buffers em memória para evitar esgotamento de recursos.
+* **Componentes principais**: Limites de profundidade de recursão, capacidades máximas de fonte, rede, despacho e buffers em memória para evitar esgotamento de recursos.
 
 ---
 
@@ -153,6 +125,6 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 
 ## Regras Arquiteturais Obrigatórias
 
-* **Especificação Precede a Implementação**: Todos os crates seguem rigorosamente as especificações ativas em `language/0.6/`.
+* **Especificação Precede a Implementação**: Todos os crates seguem rigorosamente as especificações ativas em `language/0.7/`.
 * **IR Canônica Única**: Tanto o interpretador (`bn_runtime`/`bn_interp`) quanto o compilador nativo (`bn_llvm`) operam sobre a mesma representação validada produzida por `bn_ir::validate`.
 * **Grafo de Dependências Acíclico**: Não são permitidas dependências circulares entre crates. A hierarquia estrita é verificada continuamente pelo script `scripts/check-forbidden-deps.sh`.

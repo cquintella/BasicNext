@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // A field of a STRUCT parameter is part of the constant parameter
-// (0.6.md, "Parameter immutability and place mutation").
+// (0.7.md, "Parameter immutability and place mutation").
 STRUCT Point
     X AS INTEGER = 0
 END STRUCT

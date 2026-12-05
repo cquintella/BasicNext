@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The 0.6.12 `HOST.FileSystem` members type-check from the same table as
-//! the older ones (language/0.6/host.md, "Directories, private files, copy
+//! the older ones (language/0.7/host.md, "Directories, private files, copy
 //! and move"): the lifecycle fixture passes, and a
 //! wrong arity, argument or result type is a `TYPE_MISMATCH`.
 

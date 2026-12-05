@@ -1,0 +1,25 @@
+# BNLog binding descriptor: how each member of BNLog.bn is served by the
+# native library. One record per line, fields separated by one tab.
+# A toolchain artifact read by bni and bnc; not part of the language.
+binding	2
+abi	0
+archive	bn_log
+uses	Console
+uses	FileSystem
+
+destroy	Logger	bn_rt_log_logger_destroy
+
+symbol	Logger.New	bn_rt_log_logger_new
+symbol	Logger.Error	bn_rt_log_logger_error
+symbol	Logger.Warn	bn_rt_log_logger_warn
+symbol	Logger.Info	bn_rt_log_logger_info
+symbol	Logger.Http	bn_rt_log_logger_http
+symbol	Logger.Verbose	bn_rt_log_logger_verbose
+symbol	Logger.Debug	bn_rt_log_logger_debug
+symbol	Logger.Silly	bn_rt_log_logger_silly
+symbol	Logger.Access	bn_rt_log_logger_access
+symbol	Logger.SetLevel	bn_rt_log_logger_set_level
+symbol	Logger.SetDefaults	bn_rt_log_logger_set_defaults
+symbol	Logger.SetAccessDefaults	bn_rt_log_logger_set_access_defaults
+symbol	Logger.Flush	bn_rt_log_logger_flush
+symbol	Logger.Close	bn_rt_log_logger_close

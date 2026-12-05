@@ -13,9 +13,6 @@
 use super::*;
 use crate::ir::InstSink as _;
 use crate::ir::LlvmType;
-#[path = "library_types.rs"]
-mod library_types;
-pub(crate) use library_types::*;
 #[path = "input_runtime.rs"]
 mod input_runtime;
 
@@ -90,91 +87,6 @@ pub(crate) fn region_element_label(element: &Type) -> String {
     }
 }
 
-const HOST_PREFIX: &str = "HOST.";
-
-fn is_provider_handle(module: &Module, id: bn_ir::ModuleId, name: &str) -> bool {
-    if module.bncrypto_providers.contains(&id) {
-        matches!(
-            name,
-            "Bytes"
-                | "Key"
-                | "SecretKey"
-                | "PublicKey"
-                | "PrivateKey"
-                | "Secret"
-                | "Hasher"
-                | "MacStream"
-        )
-    } else if module.bnsqlite_providers.contains(&id) {
-        name == "Connection"
-    } else if module.bndata_providers.contains(&id) {
-        name == "DataFrame"
-    } else if module.bncompress_providers.contains(&id) {
-        matches!(name, "Bytes" | "ZipArchive")
-    } else if module.bnjson_providers.contains(&id) {
-        name == "Json"
-    } else if module.bnlog_providers.contains(&id) {
-        name == "Logger"
-    } else if module.bndispatch_providers.contains(&id) {
-        matches!(
-            name,
-            "Queue" | "Ticket" | "Group" | "Barrier" | "Semaphore" | "Mutex"
-        )
-    } else if module.bnweb_providers.contains(&id) {
-        matches!(
-            name,
-            "SessionStore"
-                | "CookieJar"
-                | "Scraper"
-                | "ACL"
-                | "Client"
-                | "Server"
-                | "EgressPolicy"
-                | "TLSConfig"
-                | "Response"
-                | "Request"
-        )
-    } else {
-        false
-    }
-}
-
-pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
-    match ty {
-        Type::Named(name) | Type::TypeName(name) => {
-            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
-                && let Ok(id) = id_str.parse::<u32>()
-            {
-                return is_provider_handle(module, bn_ir::ModuleId(id), base);
-            }
-            if name == "FS.File" {
-                return true;
-            }
-            if let Some(rest) = name.strip_prefix(HOST_PREFIX) {
-                return matches!(
-                    rest,
-                    "Net.TCPStream"
-                        | "Net.TCPListener"
-                        | "Net.UDPSocket"
-                        | "Net.UDPPacket"
-                        | "Exec.Result"
-                );
-            }
-            false
-        }
-        Type::ImportedNamed {
-            module: mod_id,
-            name,
-        }
-        | Type::ImportedTypeName {
-            module: mod_id,
-            name,
-        } => is_provider_handle(module, (*mod_id).into(), name),
-        Type::Alternative(members) => members.iter().any(|m| is_integer_handle_type(module, m)),
-        _ => false,
-    }
-}
-
 pub(crate) fn coerce_to_type(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -200,15 +112,31 @@ pub(crate) fn coerce_to_type(
                 ),
             );
             let ptag = format!("unhdlptr{}_{}", value.0, text.fresh_tag());
-            text.assign(
-                ptag.clone(),
-                crate::ir::LlvmInst::cast(
-                    crate::ir::CastOp::IntToPtr,
-                    LlvmType::I64,
+            let boxed_class =
+                crate::type_names::boxed_library_handle_class(module, to).or_else(|| match from {
+                    Type::Alternative(members) => members.iter().find_map(|member| {
+                        crate::type_names::boxed_library_handle_class(module, member)
+                    }),
+                    _ => crate::type_names::boxed_library_handle_class(module, from),
+                });
+            if let Some(class_name) = boxed_class {
+                crate::arc_ops::library_ownership::emit_box_library_handle(
+                    text,
+                    &class_name,
                     crate::ir::LlvmOperand::reg(tag),
-                    LlvmType::Ptr,
-                ),
-            );
+                    ptag.clone(),
+                );
+            } else {
+                text.assign(
+                    ptag.clone(),
+                    crate::ir::LlvmInst::cast(
+                        crate::ir::CastOp::IntToPtr,
+                        LlvmType::I64,
+                        crate::ir::LlvmOperand::reg(tag),
+                        LlvmType::Ptr,
+                    ),
+                );
+            }
             return crate::ir::LlvmOperand::reg(&ptag);
         }
         let tag = format!("unptrpayload{}_{}", value.0, text.fresh_tag());
@@ -439,15 +367,6 @@ pub(crate) fn integer_range(kind: IntegerType) -> (i128, i128) {
     }
 }
 
-pub(crate) fn is_unsigned(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::Integer(
-            IntegerType::Byte | IntegerType::UInt16 | IntegerType::UInt32 | IntegerType::UInt64
-        )
-    )
-}
-
 pub(crate) fn extend_to_i64(
     text: &mut crate::ir::LlvmModule,
     value: ValueId,
@@ -542,18 +461,6 @@ pub(crate) fn coerce_return_operand(
 }
 
 #[allow(clippy::cast_possible_truncation)]
-pub(crate) fn sanitize_symbol(name: &str) -> String {
-    name.chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '_' {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 pub(crate) fn static_global_name(class: &str, field: &str) -> String {
     format!(
         "@bn_st_{}_{}",
@@ -598,6 +505,13 @@ pub(crate) fn float_constant(value: f64, ty: &Type) -> crate::ir::LlvmOperand {
 
 pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     if let Some(provider) = provider_name(module, name) {
+        if let Some((_, member)) = name.strip_prefix('#').and_then(|r| r.split_once('.')) {
+            return bn_catalog::fill(
+                "llvm",
+                "call.provider_member.unsupported",
+                &[("provider", &provider), ("member", &member)],
+            );
+        }
         return format!("{provider} calls");
     }
     if name.starts_with(HOST_PREFIX) {
@@ -606,56 +520,14 @@ pub(crate) fn unsupported_call_detail(module: &Module, name: &str) -> String {
     bn_catalog::fill("llvm", "call.user_function.unsupported", &[("name", &name)])
 }
 
-pub(crate) fn provider_name(module: &Module, name: &str) -> Option<&'static str> {
+pub(crate) fn provider_name<'a>(module: &'a Module, name: &str) -> Option<&'a str> {
     let module_id = name
         .strip_prefix('#')
         .and_then(|rest| rest.split('.').next())
         .and_then(|digits| digits.parse::<u32>().ok())?;
-    if module
-        .bnweb_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNWeb")
-    } else if module
-        .bndispatch_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNDispatch")
-    } else if module
-        .bnmath_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNMath")
-    } else if module
-        .bncrypto_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some("BNCrypto")
-    } else if module
-        .bncompress_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.compress"))
-    } else if module
-        .bnjson_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("modules", "module.json"))
-    } else if module
-        .bnsqlite_providers
-        .iter()
-        .any(|provider| provider.0 == module_id)
-    {
-        Some(bn_catalog::text("llvm", "msg.bnsqlite"))
-    } else {
-        None
-    }
+    module
+        .standard_library_of(bn_ir::ModuleId(module_id))
+        .or(Some("library"))
 }
 
 pub(crate) fn unsupported_instruction(
@@ -663,11 +535,11 @@ pub(crate) fn unsupported_instruction(
     function: &Function,
     instruction: &Instruction,
     detail: &str,
-) -> String {
+) -> LoweringError {
     let span = instruction.span();
     let source_name = module.source_name.as_deref().unwrap_or("<unknown source>");
-    let code = if detail.starts_with("unsupported HOST") {
-        "TARGET_UNSUPPORTED_HOST"
+    let id = if detail.starts_with("unsupported HOST") {
+        bn_diag::DiagId::TARGET_UNSUPPORTED_HOST
     } else if matches!(
         instruction,
         Instruction::Vector { .. }
@@ -676,14 +548,22 @@ pub(crate) fn unsupported_instruction(
             | Instruction::Index { .. }
             | Instruction::SetIndex { .. }
     ) {
-        "TARGET_UNSUPPORTED_TYPE"
+        bn_diag::DiagId::TARGET_UNSUPPORTED_TYPE
     } else {
-        "TARGET_UNSUPPORTED_OP"
+        bn_diag::DiagId::TARGET_UNSUPPORTED_OP
     };
-    format!(
-        "{code}: {source_name}:{}:{}: {detail} in FUNCTION {}",
-        span.start.line, span.start.column, function.name
-    )
+    let detail = bn_catalog::fill(
+        "llvm",
+        "instruction.unsupported",
+        &[
+            ("source", &source_name),
+            ("line", &span.start.line),
+            ("column", &span.start.column),
+            ("detail", &detail),
+            ("function", &function.name),
+        ],
+    );
+    LoweringError::at(id, detail, span)
 }
 
 pub(crate) fn parse_integer(value: &str) -> Option<i128> {
@@ -783,18 +663,5 @@ pub(crate) fn unsupported_instruction_detail(instruction: &Instruction) -> Strin
 }
 
 #[cfg(test)]
-mod tests {
-    use super::integer_constant;
-    use crate::ir::LlvmType;
-
-    #[test]
-    fn integer_constants_keep_the_signed_bit_pattern_without_a_cast_wrap() {
-        assert_eq!(integer_constant(255, &LlvmType::I8).to_string(), "-1");
-        assert_eq!(integer_constant(-129, &LlvmType::I8).to_string(), "127");
-        assert_eq!(integer_constant(65_536, &LlvmType::I16).to_string(), "0");
-        assert_eq!(
-            integer_constant(-9_223_372_036_854_775_809, &LlvmType::I64).to_string(),
-            "9223372036854775807"
-        );
-    }
-}
+#[path = "helpers_tests.rs"]
+mod tests;

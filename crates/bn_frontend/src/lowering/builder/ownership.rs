@@ -39,49 +39,40 @@ impl Builder<'_> {
             // A counted HOST handle (`FS.File`, an Exec result, an address
             // list) is not an object: the last strong reference closes or frees
             // it (host.md). The count is a runtime table, not `bn_rt_arc_retain`.
-            Type::Named(name) if bn_ir::names::is_counted_host_handle(name) => true,
+            Type::Named(name)
+                if name == "Task"
+                    || name == "Error"
+                    || bn_ir::names::is_counted_host_handle(name) =>
+            {
+                true
+            }
+            Type::ImportedNamed { name, .. } if name == "Error" => true,
+            // A class its library's binding descriptor counts (`handle`): a
+            // copy retains it and the end of its last binding releases it.
+            // `qualify_local_type` leaves a library return of an imported
+            // library class as `Type::Named("<Alias>.<Class>")`, so also
+            // check the unqualified class name against counted library handles.
+            Type::Named(name)
+                if name.split_once('.').is_some_and(|(_, class)| {
+                    self.model
+                        .counted_library_classes
+                        .iter()
+                        .any(|(_, counted)| counted == class)
+                }) =>
+            {
+                true
+            }
             Type::Named(name) => declared(name),
-            // A `BNLog.Logger` is a counted handle: a copy retains it and the
-            // end of its last binding destroys it, which closes its
-            // destination.
             Type::ImportedNamed { module, name }
-                if self.model.bnlog_modules.contains(module)
-                    && name == bn_ir::names::BNLOG_COUNTED_CLASS =>
+                if self
+                    .model
+                    .counted_library_classes
+                    .contains(&(*module, name.clone())) =>
             {
                 true
             }
-            // A counted `BNCrypto` handle, and the `KeyPair` record of two
-            // keys: a copy retains one count and the end of the last binding
-            // releases one (bncrypto.md, "Zeroized on drop or `RELEASE`").
-            Type::ImportedNamed { module, name }
-                if self.model.bncrypto_modules.contains(module)
-                    && (bn_ir::names::is_bncrypto_counted_handle(name)
-                        || bn_ir::names::is_bncrypto_counted_record(name)) =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnjson_modules.contains(module)
-                    && name == bn_ir::names::BNJSON_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bndata_modules.contains(module)
-                    && name == bn_ir::names::BNDATA_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bnsqlite_modules.contains(module)
-                    && name == bn_ir::names::BNSQLITE_COUNTED_CLASS =>
-            {
-                true
-            }
-            Type::ImportedNamed { module, name }
-                if self.model.bncompress_modules.contains(module)
-                    && bn_ir::names::is_bncompress_counted_handle(name) =>
-            {
+
+            Type::ImportedNamed { module, name } if declared(&format!("#{}.{name}", module.0)) => {
                 true
             }
             // Any other type of a natively implemented library is a handle
@@ -104,7 +95,7 @@ impl Builder<'_> {
             return false;
         };
         self.model
-            .expression(target.span)
+            .expression(target.id)
             .and_then(|resolved| resolved.member_target.as_ref())
             .and_then(|member| member.owner.as_deref())
             .is_some_and(|owner| {
@@ -119,7 +110,7 @@ impl Builder<'_> {
     /// program, a super call, or a callee only known at run time (a
     /// `FUNCTION` value). An intrinsic, a language global, a library or a
     /// HOST member runs none (a library callback is the end of the release,
-    /// 0.6.md, "`STOP`").
+    /// 0.7.md, "`STOP`").
     pub(crate) fn may_run_program_code(&self, callee: ValueId) -> bool {
         match self.function_names.get(&callee) {
             Some(name) => {
@@ -132,7 +123,7 @@ impl Builder<'_> {
         }
     }
 
-    /// After a call that may have stopped (0.6.md, "`STOP`"): when it did,
+    /// After a call that may have stopped (0.7.md, "`STOP`"): when it did,
     /// release this function's temporaries and open scopes, and stop with
     /// the same code, so every running function releases its locals,
     /// innermost first. The values stay owned on the path that goes on.
@@ -156,7 +147,7 @@ impl Builder<'_> {
             else_block: next,
         });
         self.current = landing;
-        for (value, span) in self.owned.clone() {
+        for (value, span) in self.owned.clone().into_iter().rev() {
             self.emit(Instruction::Release {
                 value,
                 destructor: None,
@@ -164,6 +155,15 @@ impl Builder<'_> {
             });
         }
         self.release_scopes(0);
+        // Release vectors held across open FOR EACH loops on the stopping path
+        // without draining `self.held` (the continuing path still iterates them).
+        for (value, span) in self.held.clone().into_iter().rev() {
+            self.emit(Instruction::Release {
+                value,
+                destructor: None,
+                span,
+            });
+        }
         let code = self.value();
         let callee = self.function_constant(bn_ir::names::STOP_CODE, span);
         self.emit(Instruction::Call {
@@ -202,6 +202,8 @@ impl Builder<'_> {
             instruction,
             Instruction::Allocate { .. }
                 | Instruction::Call { .. }
+                | Instruction::DispatchSubmit { .. }
+                | Instruction::DispatchAwait { .. }
                 | Instruction::Vector { .. }
                 | Instruction::Default { .. }
                 | Instruction::Input { .. }
@@ -282,6 +284,11 @@ impl Builder<'_> {
     }
 
     /// Records an ARC local of the innermost scope.
+    /// Marks the function as a session entry (see `session_owned_scope`).
+    pub(crate) const fn own_outer_scope_by_session(&mut self) {
+        self.session_owned_scope = true;
+    }
+
     pub(crate) fn declare_owner(&mut self, symbol: SymbolId, ty: Type, span: Span) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.push((symbol, ty, span));
@@ -293,6 +300,11 @@ impl Builder<'_> {
     /// open: an early exit (`RETURN`, `EXIT`, `CONTINUE`) leaves them for the
     /// other paths.
     pub(crate) fn release_scopes(&mut self, depth: usize) {
+        let depth = if self.session_owned_scope {
+            depth.max(1).min(self.scopes.len())
+        } else {
+            depth
+        };
         let locals = self.scopes[depth..]
             .iter()
             .rev()
@@ -314,15 +326,58 @@ impl Builder<'_> {
         }
     }
 
-    /// Lowers a block body in its own scope: its ARC locals are released
-    /// when the block falls through.
-    pub(crate) fn scoped_statements(&mut self, statements: &[Statement]) -> Result<(), Diagnostic> {
-        self.scopes.push(Vec::new());
-        let lowered = self.statements(statements);
-        if lowered.is_ok() && !self.terminated() {
-            self.release_scopes(self.scopes.len() - 1);
+    pub(crate) fn emit(&mut self, instruction: Instruction) {
+        self.note_result(&instruction);
+        let stop_check = match &instruction {
+            Instruction::Call { callee, span, .. } if self.may_run_program_code(*callee) => {
+                Some(*span)
+            }
+            _ => None,
+        };
+        self.blocks[self.current.0 as usize]
+            .instructions
+            .push(instruction);
+        if let Some(span) = stop_check {
+            self.stop_check(span);
         }
-        self.scopes.pop();
-        lowered
+    }
+
+    pub(crate) fn terminate(&mut self, terminator: Terminator) {
+        if !self.terminated() {
+            // Temporaries of the statement that ends the block die here; a
+            // returned value goes to the caller.
+            let keep = match &terminator {
+                Terminator::Return { value } => *value,
+                _ => None,
+            };
+            // A loop holds its vector across the jumps inside it. Leaving the
+            // function releases that vector here; the loop's own exit does not
+            // run on this path.
+            if matches!(
+                terminator,
+                Terminator::Return { .. } | Terminator::Stop { .. }
+            ) {
+                self.release_held(keep);
+            }
+            self.release_temporaries(keep);
+        }
+        self.blocks[self.current.0 as usize].terminator = Some(terminator);
+    }
+
+    pub(crate) fn jump_if_open(&mut self, target: BlockId) {
+        if !self.terminated() {
+            self.terminate(Terminator::Jump { target });
+        }
+    }
+
+    pub(crate) fn function_constant(&mut self, name: &str, span: Span) -> ValueId {
+        let destination = self.value();
+        self.emit(Instruction::Constant {
+            destination,
+            value: Constant::Function(name.into()),
+            ty: Type::Unknown,
+            span,
+        });
+        destination
     }
 }

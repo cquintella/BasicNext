@@ -24,6 +24,7 @@ mod config;
 pub mod diagnostics;
 pub mod frontend;
 pub mod help;
+pub mod native_archive;
 pub mod options;
 pub mod output;
 pub mod process_log;

@@ -7,18 +7,16 @@
 // written with literals. Each line prints the expected value and the
 // computed one.
 //
-// Precedence, loosest to tightest (0.6.md, "Operators"): OR, XOR, AND, IS,
+// Precedence, loosest to tightest (0.7.md, "Operators"): OR, XOR, AND, IS,
 // = <>, < <= > >=, SHL SHR, + -, * / DIV %, unary NOT and -, ** (right
 // associative), then suffixes. Every case in the first part is chosen so
 // that a wrong precedence or associativity gives a different result.
 //
 // Expected values: exact ones are derived by hand in the comments; the
 // inexact FLOAT ones are the IEEE 754 binary64 results, printed as the
-// shortest decimal that reads back (0.6.md, "PRINT").
+// shortest decimal that reads back (0.7.md, "PRINT").
 //
 // Run from repo root: bni run examples/math_expressions.bn
-
-IMPORT BNMath AS Math
 
 FUNCTION CheckInteger(label AS STRING, expected AS INTEGER, got AS INTEGER) AS VOID
     IF expected = got THEN
@@ -111,10 +109,10 @@ FUNCTION Formulas() AS VOID
     // Mersenne prime M13 = 2 ** 13 - 1.
     CheckInteger("Mersenne M13", 8191, 2 ** 13 - 1)
     // Pythagoras: the hypotenuse of a 3-4-5 triangle.
-    CheckFloat("hypotenuse of 3 and 4", 5.0, Math.SQRT(3.0 * 3.0 + 4.0 * 4.0))
+    CheckFloat("hypotenuse of 3 and 4", 5.0, (3.0 * 3.0 + 4.0 * 4.0) ** 0.5)
     // Quadratic formula for x ** 2 - 5x + 6 = 0 (a = 1, b = -5, c = 6).
-    CheckFloat("x ** 2 - 5x + 6, root +", 3.0, (5.0 + Math.SQRT(25.0 - 4.0 * 1.0 * 6.0)) / (2.0 * 1.0))
-    CheckFloat("x ** 2 - 5x + 6, root -", 2.0, (5.0 - Math.SQRT(25.0 - 4.0 * 1.0 * 6.0)) / (2.0 * 1.0))
+    CheckFloat("x ** 2 - 5x + 6, root +", 3.0, (5.0 + (25.0 - 4.0 * 1.0 * 6.0) ** 0.5) / (2.0 * 1.0))
+    CheckFloat("x ** 2 - 5x + 6, root -", 2.0, (5.0 - (25.0 - 4.0 * 1.0 * 6.0) ** 0.5) / (2.0 * 1.0))
     // Celsius to Fahrenheit: C * 9 / 5 + 32.
     CheckFloat("100 C in F", 212.0, 100.0 * 9.0 / 5.0 + 32.0)
     CheckFloat("-40 C in F", -40.0, -40.0 * 9.0 / 5.0 + 32.0)
@@ -122,8 +120,8 @@ FUNCTION Formulas() AS VOID
     // Circle area pi r ** 2 for r = 2 with pi = 3.14159.
     CheckFloat("circle area, r = 2", 12.56636, 3.14159 * 2.0 ** 2)
     // Golden ratio (1 + sqrt 5) / 2 and sqrt 2.
-    CheckFloat("golden ratio", 1.618033988749895, (1.0 + Math.SQRT(5.0)) / 2.0)
-    CheckFloat("square root of 2", 1.4142135623730951, Math.SQRT(2.0))
+    CheckFloat("golden ratio", 1.618033988749895, (1.0 + 5.0 ** 0.5) / 2.0)
+    CheckFloat("square root of 2", 1.4142135623730951, 2.0 ** 0.5)
     // Free fall g t ** 2 / 2 for t = 2 s.
     CheckFloat("free fall, 2 s", 19.62, 9.81 * 2.0 ** 2 / 2.0)
     // Body mass index m / h ** 2: 70 kg, 1.75 m.

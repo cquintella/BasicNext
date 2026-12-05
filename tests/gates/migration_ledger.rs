@@ -5,7 +5,8 @@ use std::{collections::BTreeSet, fs, path::Path};
 use sha2::{Digest, Sha256};
 
 const LEDGER: &str = "tests/migration-ledger.csv";
-const S0_BASELINE_SHA256: &str = "77e8c470fd5c6b23fa5d01dedfcb9dae3149ed587bfa718b1b96f7cebbc17255";
+// Retained core baseline after removal of extracted-library identities.
+const S0_BASELINE_SHA256: &str = "b41ce32db890373f6cf122c8e61054cc0c0c95289b99fd2b44b3dda4a73043a9";
 
 fn fixture_paths(directory: &Path, paths: &mut BTreeSet<String>, root: &Path) {
     for entry in fs::read_dir(directory).expect("grammar fixture directory") {
@@ -169,7 +170,7 @@ fn crate_tests_match_the_ledger() {
         let fields = line.split("\",\"").collect::<Vec<_>>();
         assert!(fields.len() >= 7, "malformed ledger row: {line}");
         let harness = fields[2];
-        if harness != "crate" {
+        if harness != "crate" || fields[4] == "external-crate" || fields[4] == "external-test" {
             continue;
         }
         let new_id = fields[5];

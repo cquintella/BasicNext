@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{
     Diagnostic, FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot, Instruction, Module,
-    PendingLayout, Span, Type, default_span, ir_error, qualified_class_name,
+    PendingLayout, Span, Type, ir_error, qualified_class_name,
 };
 
 pub(super) fn record_owner(ty: &Type, prefix: &str) -> Option<String> {
@@ -221,7 +221,7 @@ pub(super) fn lower_field_layout(
     }
     let declaration = pending
         .get(owner)
-        .ok_or_else(|| ir_error("missing record layout declaration", default_span()))?;
+        .ok_or_else(|| ir_error("missing record layout declaration", Span::unknown()))?;
     if !visiting.insert(owner.into()) {
         return Err(ir_error(
             "record layout inheritance is cyclic",

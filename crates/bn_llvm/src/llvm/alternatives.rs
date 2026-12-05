@@ -13,28 +13,7 @@ use crate::ir::{
 };
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 
-/// The pointer a `{ i1, ptr, i64 }` alternative stores for a value that is
-/// neither the payload nor an `Error`: `NA` or `EOF`.
-#[derive(Clone, Copy)]
-pub(crate) enum Sentinel {
-    NotAvailable,
-    EndOfFile,
-}
-
 impl Sentinel {
-    pub(crate) fn of(alternatives: &[Type]) -> Option<Self> {
-        if string_na_or_error(alternatives)
-            || scalar_na_or_error(alternatives)
-            || error_or_na(alternatives)
-        {
-            Some(Self::NotAvailable)
-        } else if string_eof_or_error(alternatives) || integer_eof_or_error(alternatives) {
-            Some(Self::EndOfFile)
-        } else {
-            None
-        }
-    }
-
     /// The STRING payload of this sentinel.
     pub(crate) fn pointer(self) -> O {
         match self {
@@ -42,14 +21,6 @@ impl Sentinel {
             Self::EndOfFile => crate::layout::string_payload(".bn_eof"),
         }
     }
-}
-
-/// `FS.File.ReadLine`: the string, the `@.bn_eof` sentinel, or an `Error`.
-pub(crate) fn string_eof_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 3
-        && alternatives.iter().any(|ty| matches!(ty, Type::String))
-        && alternatives.iter().any(|ty| matches!(ty, Type::EndOfFile))
-        && alternatives.iter().any(is_error_type)
 }
 
 /// The type a `Load` of `stored` yields when the IR asks for `ty`: a slot
@@ -102,35 +73,6 @@ fn narrows_to_error(stored: &Type, loaded: &Type) -> bool {
             )
         })
         && matches!(stored, Type::Alternative(alternatives) if alternatives.iter().any(is_error_type))
-}
-
-/// Whether `IS test` names `value_ty`, the non-`Error` side of `T OR Error`.
-pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
-    match value_ty {
-        Type::Named(name) => name == test,
-        // Lowering emits the simple name for a standard module (`Logger`)
-        // and `#<module>.<Name>` otherwise (`control_flow.rs`). An alias
-        // (`Log.Logger`) or another qualifier (`Foo.Logger`) is not either.
-        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
-            bn_types::import_test_matches(*module, name, test)
-        }
-        Type::Null => test == "NULL",
-        Type::NotAvailable => test == "NA",
-        Type::EndOfFile => test == "EOF",
-        // `ELEMENT[n]...`, the name lowering gives a vector test.
-        Type::Vector {
-            element,
-            dimensions,
-        } => test.split_once('[').is_some_and(|(name, rest)| {
-            let tested = rest
-                .trim_end_matches(']')
-                .split("][")
-                .map(str::parse::<u64>)
-                .collect::<Result<Vec<_>, _>>();
-            tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
-        }),
-        _ => bn_types::scalar_test_type(test).as_ref() == Some(value_ty),
-    }
 }
 
 /// Loads a value narrowed by `IS` (see [`narrows`]) from a
@@ -223,7 +165,9 @@ pub(crate) fn emit_narrowed_load(
         format!("narrowload{dest}"),
         I::load(union.clone(), O::reg(format!("s{slot}"))),
     );
-    if llvm_type(loaded) == Some(T::Ptr) && !helpers::is_integer_handle_type(module, loaded) {
+    if llvm_type(loaded) == Some(T::Ptr)
+        && !crate::type_names::is_integer_handle_type(module, loaded)
+    {
         text.assign(format!("v{dest}"), I::extract(union, reg("narrowload"), 1));
         return;
     }
@@ -233,10 +177,19 @@ pub(crate) fn emit_narrowed_load(
     );
     let payload = reg("narrowpayload");
     if llvm_type(loaded) == Some(T::Ptr) {
-        text.assign(
-            format!("v{dest}"),
-            I::cast(CastOp::IntToPtr, T::I64, payload, T::Ptr),
-        );
+        if let Some(class_name) = crate::type_names::boxed_library_handle_class(module, loaded) {
+            crate::arc_ops::library_ownership::emit_box_library_handle(
+                text,
+                &class_name,
+                payload,
+                format!("v{dest}"),
+            );
+        } else {
+            text.assign(
+                format!("v{dest}"),
+                I::cast(CastOp::IntToPtr, T::I64, payload, T::Ptr),
+            );
+        }
         return;
     }
     let conversion = match (loaded, llvm_type(loaded)) {
@@ -338,37 +291,6 @@ pub(crate) fn emit_sentinel_is(
         );
     }
     true
-}
-
-/// The alternatives with dedicated layouts in `llvm_type`.
-pub(crate) fn imported_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
-        && alternatives.iter().any(|ty| {
-            matches!(
-                ty,
-                Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
-            )
-        })
-}
-
-/// A HOST or module handle `OR Error`, the form `bn_rt` returns. A program
-/// class (`Box OR Error`) is not one: it has the general layout.
-pub(crate) fn opaque_or_error(alternatives: &[Type]) -> bool {
-    alternatives.len() == 2
-        && alternatives
-            .iter()
-            .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
-        && alternatives.iter().any(|ty| {
-            !is_error_type(ty)
-                && !general_alternative::pointer_member(ty)
-                && matches!(
-                    ty,
-                    Type::Named(_) | Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
-                )
-        })
 }
 
 /// Converts `value`, of type `from`, into the alternative `to`: the one
@@ -643,10 +565,20 @@ fn wrap_success(
     let bits = O::reg(format!("wrapbits{v}"));
     let (pointer, payload) = match from_llvm {
         T::Ptr => {
-            if helpers::is_integer_handle_type(module, from) {
+            if crate::type_names::boxed_library_handle_class(module, from).is_some() {
+                let htag = format!("handlecast{v}_{}", text.fresh_tag());
+                crate::arc_ops::library_ownership::emit_unbox_library_handle(text, own, &htag);
+                (O::null(), O::reg(&htag))
+            } else if crate::type_names::is_integer_handle_type(module, from) {
                 let htag = format!("handlecast{v}_{}", text.fresh_tag());
                 text.assign(htag.clone(), I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64));
                 (O::null(), O::reg(&htag))
+            } else if let Some(owner) = struct_owner(module, from) {
+                let tag = format!("wrapstruct{v}_{}", text.fresh_tag());
+                let copy = arc_ops::library_ownership::emit_boxed_struct_copy(
+                    text, module, &owner, &own, &tag,
+                );
+                (copy, O::int(0))
             } else {
                 (own, O::int(0))
             }

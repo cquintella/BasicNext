@@ -122,18 +122,22 @@ pub(crate) fn emit_void_call_result(
     emit_void_result(text, destination, &O::reg(status));
 }
 
-/// Declares the `bn_rt` error-record functions (`error_abi`) the module
-/// calls; a module without `Error` values declares none.
+/// Declares the `bn_rt` error-record functions (`error_abi`) and the region
+/// size rule (`region_abi`) the module calls; a module that calls none
+/// declares none.
 pub(crate) fn declare_error_abi(text: &mut crate::ir::LlvmModule) {
     use crate::runtime_abi::{
-        ERROR_CODE, ERROR_FIELD, ERROR_PRINT, ERROR_SET_REPORT, ERROR_TAKE, ERROR_WRAP,
+        ERROR_CODE, ERROR_FIELD, ERROR_PRINT, ERROR_SET_REPORT, ERROR_START, ERROR_TAKE,
+        ERROR_WRAP, REGION_LENGTH,
     };
-    let group: [&dyn crate::ir::Declaration; 6] = [
+    let group: [&dyn crate::ir::Declaration; 8] = [
         &ERROR_TAKE,
         &ERROR_WRAP,
         &ERROR_FIELD,
         &ERROR_CODE,
         &ERROR_PRINT,
+        &ERROR_START,
+        &REGION_LENGTH,
         &ERROR_SET_REPORT,
     ];
     let globals = text.referenced_globals();

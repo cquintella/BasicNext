@@ -76,6 +76,20 @@ pub trait ContainedTree {
     ///
     /// The operating-system error.
     fn kill(&self) -> io::Result<()>;
+
+    /// Whether the child ended, without reaping it. Until the core reaps
+    /// it, an ended Unix child keeps its process-group id from reuse, so
+    /// [`ContainedTree::kill`] and the signal handlers cannot reach another
+    /// program's group.
+    ///
+    /// # Errors
+    ///
+    /// The operating-system error.
+    fn exited(&self, child: &mut Child) -> io::Result<bool>;
+
+    /// Stops naming the tree to the signal handlers. The core calls it
+    /// before it reaps the child, and dropping the tree calls it too.
+    fn release(&self);
 }
 
 /// The operating system's side of a call (process groups, job objects,
@@ -90,6 +104,12 @@ pub trait ProcessControl {
     ///
     /// The operating-system error when the child cannot be contained.
     fn contain(&self, child: &Child) -> io::Result<Box<dyn ContainedTree>>;
+
+    /// Whether Windows spawns the child suspended (`CREATE_SUSPENDED`) so
+    /// [`Self::contain`] can assign it to a job object before resuming it.
+    fn starts_suspended(&self) -> bool {
+        true
+    }
 }
 
 /// The execution policy in force for one call. The interpreter reads it from
@@ -202,7 +222,7 @@ fn read_pipe<R: Read>(mut pipe: R, capture_limit: usize) -> StreamCapture {
 }
 
 /// Waits for one stream's capture until `deadline`. The wall clock runs
-/// through pipe end of file (0.6.md, `HOST.Exec` rule 5): a process the child
+/// through pipe end of file (0.7.md, `HOST.Exec` rule 5): a process the child
 /// started may keep the pipe open after the child exits, and its output is
 /// never dropped — the call ends with `TIMEOUT` instead.
 fn collect(
@@ -272,7 +292,7 @@ fn check(program: &str, args: &[&str], policy: &Policy) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Contains a child past its timeout: kill, then reap. A kill that fails
+/// Ends a child and reaps it. A kill that fails
 /// returns `TERMINATION_FAILED` at once; waiting on a child that is still
 /// running would block past the timeout. `kill` is a parameter so a test can
 /// make it fail.
@@ -280,18 +300,18 @@ fn terminate(child: &mut Child, kill: fn(&mut Child) -> io::Result<()>) -> Resul
     kill(child).map_err(|error| {
         Failure::new(
             TERMINATION_FAILED,
-            format!("failed to kill the child process after the timeout: {error}"),
+            bn_catalog::fill("exec", "run.child_kill_failed", &[("cause", &error)]),
         )
     })?;
     child.wait().map(drop).map_err(|error| {
         Failure::new(
             TERMINATION_FAILED,
-            format!("failed to reap the child process after the timeout: {error}"),
+            bn_catalog::fill("exec", "run.child_reap_failed", &[("cause", &error)]),
         )
     })
 }
 
-/// Ends the whole tree past the timeout, reaps the child, and waits a short,
+/// Ends the whole tree, reaps the child, and waits a short,
 /// fixed time for the capture threads: with the tree gone every pipe end is
 /// closed, so they finish at once.
 fn end_tree(
@@ -302,18 +322,19 @@ fn end_tree(
     // The child is killed and reaped even when the tree could not be ended,
     // so a failure never leaves it running unreaped.
     let tree_ended = tree.kill();
-    terminate(child, Child::kill)?;
+    tree.release();
+    let child_ended = terminate(child, Child::kill);
+    let deadline = Instant::now() + READER_GRACE;
+    for reader in readers {
+        let _ = reader.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    }
+    child_ended?;
     tree_ended.map_err(|error| {
         Failure::new(
             TERMINATION_FAILED,
             bn_catalog::fill("exec", "run.tree_kill_failed", &[("cause", &error)]),
         )
-    })?;
-    let deadline = Instant::now() + READER_GRACE;
-    for reader in readers {
-        let _ = reader.recv_timeout(deadline.saturating_duration_since(Instant::now()));
-    }
-    Ok(())
+    })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -337,10 +358,12 @@ fn run_checked(
     // Starts suspended on Windows so the child cannot start any process
     // before it is assigned to its job object.
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        0x0000_0004, // CREATE_SUSPENDED
-    );
+    if control.starts_suspended() {
+        std::os::windows::process::CommandExt::creation_flags(
+            &mut command,
+            0x0000_0004, // CREATE_SUSPENDED
+        );
+    }
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -395,10 +418,11 @@ fn run_checked(
     }
 
     let deadline = Instant::now() + policy.timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
+    // The child is reaped only after the tree stopped naming its group.
+    loop {
+        match tree.exited(&mut child) {
+            Ok(true) => break,
+            Ok(false) if Instant::now() >= deadline => {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
                 return Err(Failure::new(
                     TIMEOUT,
@@ -408,10 +432,20 @@ fn run_checked(
                     ),
                 ));
             }
-            Ok(None) => thread::sleep(Duration::from_millis(2)),
-            Err(error) => return Err(Failure::new(WAIT_FAILED, error.to_string())),
+            Ok(false) => thread::sleep(Duration::from_millis(2)),
+            Err(error) => {
+                let cause = match end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx]) {
+                    Ok(()) => error.to_string(),
+                    Err(cleanup) => bn_catalog::fill(
+                        "exec",
+                        "run.wait_cleanup_failed",
+                        &[("wait", &error), ("cleanup", &cleanup.cause())],
+                    ),
+                };
+                return Err(Failure::new(WAIT_FAILED, cause));
+            }
         }
-    };
+    }
 
     let collected = collect(&out_rx, deadline, policy)
         .and_then(|stdout| collect(&err_rx, deadline, policy).map(|stderr| (stdout, stderr)));
@@ -419,13 +453,20 @@ fn run_checked(
         Ok(streams) => streams,
         Err(failure) => {
             // A process the child started still holds a pipe: it is in the
-            // tree, and the timeout ends it too.
+            // tree, and the timeout ends it too (and reaps the child).
             if failure.code == TIMEOUT {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
+            } else {
+                tree.release();
+                let _ = child.wait();
             }
             return Err(failure);
         }
     };
+    tree.release();
+    let status = child
+        .wait()
+        .map_err(|error| Failure::new(WAIT_FAILED, error.to_string()))?;
 
     // D-H1-02: count bytes before UTF-8 validation; overflow is a stable Error, not truncation.
     if stdout.overflow || stderr.overflow {
@@ -463,47 +504,5 @@ fn run_checked(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A kill that fails during containment is `TERMINATION_FAILED`, returned
-    /// at once: the child is still running, so waiting on it would block.
-    #[test]
-    fn failed_kill_during_containment_is_termination_failed() {
-        fn refuse(_: &mut Child) -> io::Result<()> {
-            Err(io::Error::other("injected kill failure"))
-        }
-        #[cfg(unix)]
-        let mut command = Command::new("/bin/sh");
-        #[cfg(unix)]
-        command.args(["-c", "sleep 30"]);
-        #[cfg(windows)]
-        let mut command = Command::new("cmd");
-        #[cfg(windows)]
-        command.args(["/C", "ping -n 31 127.0.0.1 >NUL"]);
-        let mut child = command.spawn().expect("spawn a long-running child");
-        let start = Instant::now();
-        let failure = terminate(&mut child, refuse).unwrap_err();
-        assert_eq!(failure.code, TERMINATION_FAILED);
-        assert!(failure.cause.contains("injected kill failure"));
-        assert!(start.elapsed() < Duration::from_secs(5));
-        child.kill().expect("clean up the child");
-        child.wait().expect("reap the child");
-    }
-
-    #[test]
-    fn containment_kills_and_reaps_a_running_child() {
-        #[cfg(unix)]
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "sleep 30"])
-            .spawn()
-            .expect("spawn");
-        #[cfg(windows)]
-        let mut child = Command::new("cmd")
-            .args(["/C", "ping -n 31 127.0.0.1 >NUL"])
-            .spawn()
-            .expect("spawn");
-        assert!(terminate(&mut child, Child::kill).is_ok());
-        assert!(child.try_wait().expect("status").is_some());
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

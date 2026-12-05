@@ -17,8 +17,8 @@ IMPORT BNData AS Data
 
 `BNSqlite` query operations produce instances of `Data.DataFrame`.
 
-* Any Basic Next program that imports `BNSqlite` **must** also import `BNData` in its module imports.
-* If a program imports `BNSqlite` without importing `BNData`, the semantic analyzer rejects the program with diagnostic `E0450` (`BNSqlite requires BNData`).
+* `BNSqlite` imports `BNData` internally, so programs that only open connections or execute non-row operations (`Open`, `Exec`, `Begin`, `Commit`, `Rollback`, `Changes`, `LastInsertRowId`, `Close`) need not import `BNData` (BDFL decision, 2026-11-23; the former `E0450` import-time check is withdrawn).
+* A program that consumes the result of `Connection.Query` must import `BNData` to name `Data.DataFrame`; binding a `Query` result to any other type without `BNData` is rejected by ordinary type checking (`TYPE_MISMATCH`, or `UNKNOWN_TYPE` if `Data.DataFrame` is written without importing `BNData`).
 
 The host environment does not embed an SQL database engine. All database capability is mediated through `BNSqlite`.
 
@@ -32,7 +32,7 @@ HOST.FileSystem ──► BNSqlite
 
 Database files accessed via `BNSqlite` are subject to the same security constraints and sandboxing rules as `HOST.FileSystem`:
 
-* **Execution Policy:** If `BN_FS_POLICY` is configured as `read-only` or `deny`, or if sandbox roots are configured:
+* **Execution Policy:** If `host.filesystem.mode` is configured as `read-only` or `deny`, or if sandbox roots are configured:
   * Opening a database for write access in an unauthorized location is rejected with `Sqlite.POLICY_DENIED`.
   * In `read-only` policy mode, mutative SQL statements (`CREATE`, `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`) are rejected with `Sqlite.POLICY_DENIED`.
 * **Path Validation:** Paths are validated against directory traversal and symlink escape vulnerabilities.
@@ -84,7 +84,7 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | --- | ---: | --- |
 | `Sqlite.FILE_NOT_FOUND` | 1 | The specified database file does not exist when using `OpenExisting` or `OpenReadOnly`. |
 | `Sqlite.ACCESS_DENIED` | 2 | Operating system file permission denied on the database file or parent directory. |
-| `Sqlite.POLICY_DENIED` | 3 | Execution policy (`BN_FS_POLICY`) denies access to the path or prohibits write operations. |
+| `Sqlite.POLICY_DENIED` | 3 | Execution policy (`host.filesystem.mode`) denies access to the path or prohibits write operations. |
 | `Sqlite.CORRUPT` | 4 | The file is not a valid SQLite database or contains damaged/corrupted pages. |
 | `Sqlite.BUSY` | 5 | Database table or file locked by another process and busy timeout expired. |
 | `Sqlite.LOCKED` | 6 | Deadlock or conflict within the current connection or transaction. |

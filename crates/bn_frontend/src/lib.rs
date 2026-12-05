@@ -13,21 +13,25 @@ pub use bn_source as source;
 pub use bn_types as types;
 
 pub mod ast;
+pub mod editor_cache;
 pub mod frontend_session;
 mod host_spec;
 pub use host_spec::{host_member_names, host_operation_names};
 pub mod keyword_registry;
 pub mod lexer;
+mod module_binding;
 pub mod module_graph;
 pub mod parser;
 pub mod prepare;
 pub mod semantic;
 pub mod session;
+mod stack;
 pub use session::{
     ClassifiedToken, ClassifiedTokenKind, PreparedSubmission, SessionAccumulator,
     SubmissionCompleteness, SubmissionKind, classify_submission,
 };
 pub mod token;
+pub(crate) mod use_version;
 
 #[path = "lowering.rs"]
 pub mod lowering;

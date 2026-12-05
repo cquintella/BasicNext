@@ -5,8 +5,8 @@
 
 //! Structured terminal data rendering for Basic Next REPL (`bnr`).
 //!
-//! Provides tabular formatting for `BNData.DataFrame`, pretty-printed JSON
-//! serialization for `BNJson`, field inspection for `STRUCT`/`CLASS` instances,
+//! Provides tabular formatting for data frames, pretty-printed JSON
+//! serialization, field inspection for `STRUCT`/`CLASS` instances,
 //! and indexed previews for large vectors.
 
 use std::fmt::Write as _;

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `a op= b` is `a = a op b` (0.6.md, "Compound assignment"): it is typed
+//! `a op= b` is `a = a op b` (0.7.md, "Compound assignment"): it is typed
 //! exactly as the binary `a op b` stored into `a`, whatever `b` is.
 
 use bn_frontend::lexer::lex;

@@ -394,8 +394,8 @@ fn dispatch_submit_requires_a_queue_and_function_task() {
             },
             Instruction::DispatchSubmit {
                 destination: bn_ir::ValueId(2),
-                callee: bn_ir::ValueId(0),
-                queue: bn_ir::ValueId(0),
+                callee: Some(bn_ir::ValueId(0)),
+                queue: Some(bn_ir::ValueId(0)),
                 task: bn_ir::ValueId(1),
                 arguments: Vec::new(),
                 ty: bn_types::Type::Unknown,
@@ -427,7 +427,7 @@ fn dispatch_await_requires_a_ticket_and_integer_timeout() {
             },
             Instruction::DispatchAwait {
                 destination: bn_ir::ValueId(2),
-                callee: bn_ir::ValueId(0),
+                callee: Some(bn_ir::ValueId(0)),
                 ticket: bn_ir::ValueId(0),
                 timeout: bn_ir::ValueId(1),
                 ty: bn_types::Type::Unknown,
@@ -1191,7 +1191,7 @@ fn validator_accepts_all_path_definitions_and_loop_reuse() {
     validate_module(module).expect("all incoming paths define the reused value");
 }
 
-/// The internal default of an alternative (0.6.md, "Alternative types:
+/// The internal default of an alternative (0.7.md, "Alternative types:
 /// identity and assignment", rule 5): the default of the first member, or
 /// that member itself when it is `NULL`, `NA`, or `EOF`. Source programs
 /// always write `=`, so the IR here is built by hand.
@@ -1264,4 +1264,55 @@ fn alternative_default_is_the_first_members_default_on_both_backends() {
             "bnc default of {members:?}:\n{llvm}"
         );
     }
+}
+
+/// `TARGET_UNSUPPORTED_HOST` is an internal invariant on the native target:
+/// `bnc` lowers every HOST member the specification declares, so only a HOST
+/// call the frontend already refuses reaches it. The guard is proved here,
+/// in the phase that emits it, on valid language IR naming such a call.
+#[test]
+fn a_host_call_without_lowering_is_target_unsupported_host() {
+    let mut call_span = span();
+    call_span.start.line = 3;
+    call_span.start.column = 5;
+    call_span.end = call_span.start;
+    let void = bn_types::Type::Named("VOID".into());
+    let module = function_with_blocks(vec![BasicBlock {
+        id: BlockId(0),
+        instructions: vec![
+            Instruction::Constant {
+                destination: bn_ir::ValueId(0),
+                value: Constant::Function("HOST.Console.Unlowered".into()),
+                ty: bn_types::Type::Function {
+                    parameters: Vec::new(),
+                    return_type: Box::new(void.clone()),
+                },
+                span: span(),
+            },
+            Instruction::Call {
+                destination: bn_ir::ValueId(1),
+                callee: bn_ir::ValueId(0),
+                arguments: Vec::new(),
+                ty: void,
+                span: call_span,
+            },
+        ],
+        terminator: Terminator::Return { value: None },
+    }]);
+    let validated = validate_module(module).expect("a call is valid language IR");
+    let error = validate_for(&validated, Target::Native).expect_err("no LLVM lowering");
+    assert_eq!(error.code, "TARGET_UNSUPPORTED_HOST");
+    assert_eq!(
+        (error.span.start.line, error.span.start.column),
+        (3, 5),
+        "the call's position, not Start's"
+    );
+    let spec = error.structured.as_ref().expect("structured diagnostic");
+    assert_eq!(spec.id, bn_diag::DiagId::TARGET_UNSUPPORTED_HOST);
+    assert_eq!(spec.id.fluent_id(), "target-unsupported-host");
+    let rendered = bn_diag::Catalog::selected(None)
+        .expect("load default catalog")
+        .render(spec)
+        .expect("catalog renders diagnostic spec");
+    assert_eq!(rendered.code, "TARGET_UNSUPPORTED_HOST");
 }

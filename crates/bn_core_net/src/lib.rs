@@ -6,7 +6,7 @@
 //! `HOST.Net` core shared by the interpreter (`bn_host_net`) and compiled
 //! binaries (`bn_rt` `net_abi`): address/endpoint types, bounded
 //! resolve/reverse, ICMP ping, trusted-path ARP/NDP neighbor lookup, sockets.
-//! Moved out of `bn_rt` so the `BNWeb` core can use it.
+//! Moved out of `bn_rt` so external networking libraries can share it.
 
 #![allow(
     clippy::panic,
@@ -30,12 +30,24 @@ mod socket;
 mod tcp;
 mod udp;
 
-pub use socket::{TcpListener, TcpStream, UdpPacket, UdpSocket};
+pub use socket::{
+    QuotaExceeded, SocketPermit, TcpListener, TcpStream, UdpPacket, UdpSocket, is_quota_error,
+    local_socket_count, release_local_socket, set_quota_hooks, try_acquire_local_socket,
+};
 pub use tcp::{
     listener_endpoint, quota_exceeded, tcp_accept, tcp_connect, tcp_endpoint, tcp_listen, tcp_read,
     tcp_set_timeouts, tcp_shutdown, tcp_write,
 };
 pub use udp::{datagram_max, udp_bind, udp_local_endpoint, udp_receive, udp_send_to};
+
+static SOCKET_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[doc(hidden)]
+pub fn socket_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    SOCKET_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 use std::{net::IpAddr, str::FromStr};
 
@@ -46,6 +58,42 @@ pub use lookup::{address_index, neighbor_of, ping_address, resolve_host, reverse
 pub use lookup_pool::{LOOKUP_WORKERS, LOOKUPS_IN_FLIGHT_MAX, LookupPool, Refusal};
 pub use neighbor::{NeighborError, neighbor};
 pub use reverse::{ReverseError, reverse_timeout};
+
+pub const OP_ADDRESS_PARSE: &str = bn_catalog::net::MEMBER_ADDRESS_PARSE;
+pub const OP_ADDRESS_TO_STRING: &str = bn_catalog::net::MEMBER_ADDRESS_TO_STRING;
+pub const OP_ADDRESSES_COUNT: &str = bn_catalog::net::MEMBER_ADDRESSES_COUNT;
+pub const OP_ADDRESSES_GET: &str = bn_catalog::net::MEMBER_ADDRESSES_GET;
+pub const OP_CIDR_CONTAINS: &str = bn_catalog::net::MEMBER_CIDR_CONTAINS;
+pub const OP_CIDR_NETWORK: &str = bn_catalog::net::MEMBER_CIDR_NETWORK;
+pub const OP_CIDR_PARSE: &str = bn_catalog::net::MEMBER_CIDR_PARSE;
+pub const OP_CIDR_PREFIX_LENGTH: &str = bn_catalog::net::MEMBER_CIDR_PREFIX_LENGTH;
+pub const OP_ENDPOINT_ADDRESS: &str = bn_catalog::net::MEMBER_ENDPOINT_ADDRESS;
+pub const OP_ENDPOINT_CREATE: &str = bn_catalog::net::MEMBER_ENDPOINT_CREATE;
+pub const OP_ENDPOINT_PORT: &str = bn_catalog::net::MEMBER_ENDPOINT_PORT;
+pub const OP_PING_REPLY_ADDRESS: &str = bn_catalog::net::MEMBER_PING_REPLY_ADDRESS;
+pub const OP_PING_REPLY_RTT_US: &str = bn_catalog::net::MEMBER_PING_REPLY_ROUND_TRIP_MICROSECONDS;
+pub const OP_TCP_LISTENER_ACCEPT: &str = bn_catalog::net::MEMBER_TCP_LISTENER_ACCEPT;
+pub const OP_TCP_LISTENER_CLOSE: &str = bn_catalog::net::MEMBER_TCP_LISTENER_CLOSE;
+pub const OP_TCP_LISTENER_LOCAL_ENDPOINT: &str =
+    bn_catalog::net::MEMBER_TCP_LISTENER_LOCAL_ENDPOINT;
+pub const OP_TCP_STREAM_CLOSE: &str = bn_catalog::net::MEMBER_TCP_STREAM_CLOSE;
+pub const OP_TCP_STREAM_LOCAL_ENDPOINT: &str = bn_catalog::net::MEMBER_TCP_STREAM_LOCAL_ENDPOINT;
+pub const OP_TCP_STREAM_READ: &str = bn_catalog::net::MEMBER_TCP_STREAM_READ;
+pub const OP_TCP_STREAM_REMOTE_ENDPOINT: &str = bn_catalog::net::MEMBER_TCP_STREAM_REMOTE_ENDPOINT;
+pub const OP_TCP_STREAM_SET_TIMEOUTS: &str = bn_catalog::net::MEMBER_TCP_SET_TIMEOUTS;
+pub const OP_TCP_STREAM_SHUTDOWN_READ: &str = bn_catalog::net::MEMBER_TCP_SHUTDOWN_READ;
+pub const OP_TCP_STREAM_SHUTDOWN_WRITE: &str = bn_catalog::net::MEMBER_TCP_SHUTDOWN_WRITE;
+pub const OP_TCP_STREAM_WRITE: &str = bn_catalog::net::MEMBER_TCP_STREAM_WRITE;
+pub const OP_UDP_PACKET_COPY_TO: &str = bn_catalog::net::MEMBER_UDP_PACKET_COPY_TO;
+pub const OP_UDP_PACKET_SIZE: &str = bn_catalog::net::MEMBER_UDP_PACKET_SIZE;
+pub const OP_UDP_PACKET_SOURCE: &str = bn_catalog::net::MEMBER_UDP_PACKET_SOURCE;
+pub const OP_UDP_PACKET_WAS_TRUNCATED: &str = bn_catalog::net::MEMBER_UDP_PACKET_WAS_TRUNCATED;
+pub const OP_UDP_SOCKET_CLOSE: &str = bn_catalog::net::MEMBER_UDP_SOCKET_CLOSE;
+pub const OP_UDP_SOCKET_LOCAL_ENDPOINT: &str = bn_catalog::net::MEMBER_UDP_SOCKET_LOCAL_ENDPOINT;
+pub const OP_UDP_SOCKET_RECEIVE: &str = bn_catalog::net::MEMBER_UDP_SOCKET_RECEIVE;
+pub const OP_UDP_SOCKET_SEND_TO: &str = bn_catalog::net::MEMBER_UDP_SOCKET_SEND_TO;
+pub const ERR_DATAGRAM_EXCEEDS_BUFFER: &str = bn_catalog::net::BUFFER_DATAGRAM_EXCEEDS;
+pub const ERR_WRITE_EXCEEDS_BUFFER: &str = bn_catalog::net::BUFFER_WRITE_EXCEEDS;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Endpoint {
@@ -124,7 +172,7 @@ impl FromStr for Address {
 }
 
 /// Resolves a host name to unique addresses, in resolver order. The port is
-/// part of the `BNWeb` resolver contract and does not change the addresses.
+/// kept for resolver callers and does not change the addresses.
 ///
 /// # Errors
 ///
@@ -265,24 +313,5 @@ impl AddressesHandle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{AddressesHandle, LookupPool, resolve_timeout_in};
-    use std::time::Duration;
-
-    #[test]
-    fn resolve_handle_honors_zero_bound_without_network_access() {
-        let handle = AddressesHandle::resolve("invalid.invalid", 80, 0)
-            .expect("zero bound must not resolve");
-        assert!(handle.is_empty());
-        assert_eq!(handle.len(), 0);
-        assert_eq!(handle.get(0), None);
-    }
-
-    #[test]
-    fn a_full_pool_is_a_quota_error_not_a_thread() {
-        let pool = LookupPool::new(1, 0).expect("start the pool");
-        let error = resolve_timeout_in(&pool, "localhost", 0, 1, Duration::from_millis(1))
-            .expect_err("no place in the pool");
-        assert_eq!(error.kind(), std::io::ErrorKind::QuotaExceeded);
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

@@ -1,0 +1,390 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The C ABI a Basic Next library links against.
+//!
+//! A library receives a [`bn_ctx`] for the call and nothing else. The host
+//! owns the context and the [`bn_report`] it points at. Text recorded with
+//! [`bn_report_set`] is copied; the library's pointers are not kept.
+
+pub mod callback;
+mod layout;
+mod machine;
+mod report;
+mod text;
+pub mod thunk;
+
+pub use layout::{
+    ABI_LAYOUT_METRICS, AbiLayoutMetric, BN_LAYOUT_MISMATCH, MAX_LAYOUT_METRICS,
+    first_layout_mismatch,
+};
+pub use machine::machine_host;
+
+pub use report::{
+    bn_abi_verify_layout, bn_report_clear, bn_report_set, has_machine_regions, report_failure,
+    report_stop,
+};
+pub use text::{
+    HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_non_empty_text,
+    bounded_text, string_slice, transfer_slice, transfer_slice_mut,
+};
+
+use std::ffi::c_void;
+use std::io;
+use std::os::raw::c_char;
+
+/// Host callback refusal codes returned directly across `bn_host_v1` function
+/// pointers so `staticlib` and interpreted boundaries preserve `io::ErrorKind`
+/// without cross-archive thread-local state.
+pub const HOST_ERR_NOT_FOUND: i32 = -1;
+pub const HOST_ERR_PERMISSION_DENIED: i32 = -2;
+pub const HOST_ERR_INVALID_INPUT: i32 = -3;
+pub const HOST_ERR_ALREADY_EXISTS: i32 = -4;
+pub const HOST_ERR_IS_A_DIRECTORY: i32 = -5;
+pub const HOST_ERR_BROKEN_PIPE: i32 = -6;
+pub const HOST_ERR_TIMED_OUT: i32 = -7;
+pub const HOST_ERR_INTERRUPTED: i32 = -8;
+pub const HOST_ERR_WRITE_ZERO: i32 = -9;
+pub const HOST_ERR_OTHER: i32 = -10;
+
+/// Maps an [`io::Error`] from a host callback to a portable non-`BN_OK` status.
+#[must_use]
+pub fn host_status_from_io_error(error: &io::Error) -> i32 {
+    match error.kind() {
+        io::ErrorKind::NotFound => HOST_ERR_NOT_FOUND,
+        io::ErrorKind::PermissionDenied => HOST_ERR_PERMISSION_DENIED,
+        io::ErrorKind::InvalidInput => HOST_ERR_INVALID_INPUT,
+        io::ErrorKind::AlreadyExists => HOST_ERR_ALREADY_EXISTS,
+        io::ErrorKind::IsADirectory => HOST_ERR_IS_A_DIRECTORY,
+        io::ErrorKind::BrokenPipe => HOST_ERR_BROKEN_PIPE,
+        io::ErrorKind::TimedOut => HOST_ERR_TIMED_OUT,
+        io::ErrorKind::Interrupted => HOST_ERR_INTERRUPTED,
+        io::ErrorKind::WriteZero => HOST_ERR_WRITE_ZERO,
+        _ => HOST_ERR_OTHER,
+    }
+}
+
+/// Reconstructs an [`io::Error`] from a non-`BN_OK` host callback status.
+#[must_use]
+pub fn io_error_from_host_status(status: i32, fallback: io::ErrorKind) -> io::Error {
+    let kind = match status {
+        HOST_ERR_NOT_FOUND => io::ErrorKind::NotFound,
+        HOST_ERR_PERMISSION_DENIED => io::ErrorKind::PermissionDenied,
+        HOST_ERR_INVALID_INPUT => io::ErrorKind::InvalidInput,
+        HOST_ERR_ALREADY_EXISTS => io::ErrorKind::AlreadyExists,
+        HOST_ERR_IS_A_DIRECTORY => io::ErrorKind::IsADirectory,
+        HOST_ERR_BROKEN_PIPE => io::ErrorKind::BrokenPipe,
+        HOST_ERR_TIMED_OUT => io::ErrorKind::TimedOut,
+        HOST_ERR_INTERRUPTED => io::ErrorKind::Interrupted,
+        HOST_ERR_WRITE_ZERO => io::ErrorKind::WriteZero,
+        _ => fallback,
+    };
+    io::Error::from(kind)
+}
+
+/// Open mode constants for [`BnFileOpen`].
+pub const BN_FILE_OPEN_READ: i32 = 0;
+pub const BN_FILE_OPEN_WRITE: i32 = 1;
+pub const BN_FILE_OPEN_APPEND: i32 = 2;
+
+/// The ABI version this crate serves. Version 0 may still change.
+pub const ABI_VERSION: u32 = 0;
+
+/// `bn_report_set` wrote the report.
+pub const BN_OK: i32 = 0;
+
+/// The context or its report pointer was null.
+pub const BN_NULL_ARGUMENT: i32 = 1;
+
+/// A text argument had no terminator inside [`MAX_REPORT_TEXT_BYTES`].
+pub const BN_TEXT_UNTERMINATED: i32 = 2;
+
+/// The status a member with the `stop` result convention returns to stop the
+/// program; the call's report names the run-time diagnostic in `message`.
+pub const BN_STOP: i32 = 3;
+
+/// The longest report text `bn_report_set` will copy, excluding the terminator.
+pub const MAX_REPORT_TEXT_BYTES: usize = 4096;
+
+/// Public C runtime and ABI symbols a static provider may import at the C boundary.
+pub const SDK_PUBLIC_CORE_IMPORTS: &[&str] = &[
+    "bn_abi_verify_layout",
+    "bn_report_set",
+    "bn_rt_cstr_copy",
+    "bn_rt_file_read_all",
+    "bn_rt_str_len",
+    "bn_rt_str_live_count",
+    "bn_rt_str_release",
+    "bn_rt_str_to_upper",
+];
+
+/// `size` fields are `u32`. These records are a few words.
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "bn_ctx and bn_host_v1 are a few words, far below u32::MAX"
+)]
+const fn record_size<T>() -> u32 {
+    std::mem::size_of::<T>() as u32
+}
+
+/// Failure recorded for one call. The host owns the three strings.
+#[allow(non_camel_case_types, reason = "the C ABI spells this bn_report")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct bn_report {
+    pub code: i32,
+    pub operation: *mut c_char,
+    pub message: *mut c_char,
+    pub cause: *mut c_char,
+}
+
+/// Interface identity exported by a native provider as `bn_<lib>_library_info`.
+#[allow(non_camel_case_types, reason = "the C ABI spells this bn_library_info")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct bn_library_info {
+    pub abi_version: u32,
+    pub interface_hash: [u8; 32],
+}
+
+/// Answers whether the program declared `capability`.
+pub type BnAllows = extern "C" fn(*mut c_void, *const c_char) -> i32;
+
+/// Writes `length` bytes to the program's console.
+pub type BnConsoleWrite = extern "C" fn(*mut c_void, *const u8, i64) -> i32;
+
+/// Flushes the program's console.
+pub type BnConsoleFlush = extern "C" fn(*mut c_void) -> i32;
+
+/// Opens `path` for append and writes the file handle.
+pub type BnFileOpenAppend = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
+
+/// Writes `length` bytes to `file`.
+pub type BnFileWrite = extern "C" fn(*mut c_void, u64, *const u8, i64) -> i32;
+
+/// Closes `file`.
+pub type BnFileClose = extern "C" fn(*mut c_void, u64) -> i32;
+
+/// Milliseconds since the Unix epoch.
+pub type BnTimestampMs = extern "C" fn(*mut c_void) -> i64;
+
+/// Calls a Basic Next function. The slot is part of version 0; this bucket
+/// does not implement it.
+pub type BnInvoke = extern "C" fn(*mut c_void, u64, *const u64, i64) -> i32;
+
+/// Destructor for a library object registered in the core ARC.
+pub type BnLibraryDestructor = extern "C" fn(*mut c_void);
+
+/// Registers a library payload of `class` with its `destructor` in the ARC core.
+pub type BnArcRegister =
+    extern "C" fn(*mut c_void, *const c_char, *mut c_void, Option<BnLibraryDestructor>) -> u64;
+
+/// Resolves a library handle of `class` to its payload pointer, or null.
+pub type BnArcResolve = extern "C" fn(*mut c_void, u64, *const c_char) -> *mut c_void;
+
+/// Retains a handle in the ARC core (`0` on success, `-1` on error).
+pub type BnArcRetain = extern "C" fn(*mut c_void, u64) -> i32;
+
+/// Releases a handle in the ARC core (`0` on success, `-1` on error).
+pub type BnArcRelease = extern "C" fn(*mut c_void, u64) -> i32;
+
+/// Borrows the exact UTF-8 byte view of a BN `STRING` argument, including empty
+/// strings and embedded U+0000 bytes, without mutating its header or refcount.
+///
+/// Consumer: native providers reading a borrowed `STRING` parameter.
+/// Ownership/lifetime: `*out_bytes` borrows the argument's payload for the call.
+/// Failure: returns [`HOST_ERR_INVALID_INPUT`] (clearing non-null outputs to
+/// null/0) when any out-pointer or `text` is null, lacks a valid STRING header,
+/// or is not valid UTF-8.
+pub type BnStringBytes = extern "C" fn(*mut c_void, *const c_char, *mut *const u8, *mut u64) -> i32;
+
+/// Allocates a host-owned BN `STRING` copying `length` UTF-8 bytes (embedded
+/// U+0000 allowed, up to [`HOST_STRING_MAX_BYTES`]) and writes it to `*out`.
+///
+/// Consumer: native providers returning `STRING`, `STRING OR Error`, or
+/// `STRING OR NA OR Error` results.
+/// Ownership/lifetime: transfers one host-owned reference (count 1) to `*out`.
+/// Returning it across the call transfers ownership to the host; on any error
+/// path before return, the provider must release it via [`BnStringRelease`] and
+/// leave `*out` null. Source bytes are copied during the call.
+/// Failure: returns [`HOST_ERR_INVALID_INPUT`] (with `*out = null` and no
+/// allocation) when `out` is null, `length` is negative or exceeds
+/// [`HOST_STRING_MAX_BYTES`], `bytes` is null for `length > 0`, or `bytes` is
+/// not valid UTF-8; returns [`HOST_ERR_OTHER`] on allocation failure.
+pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_char) -> i32;
+
+/// Releases one host-owned reference to a `STRING` returned by [`BnStringNew`].
+///
+/// Consumer: native providers cleaning up a `STRING` on an error path before
+/// returning failure.
+/// Ownership/lifetime: consumes one strong reference; null is a no-op returning
+/// [`BN_OK`]. The pointer must not be used after its last reference drops.
+pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
+
+/// Opens `path` in `mode` ([`BN_FILE_OPEN_READ`], [`BN_FILE_OPEN_WRITE`], or
+/// [`BN_FILE_OPEN_APPEND`]) under the live host filesystem policy and writes
+/// the host-owned handle into `*out_file`.
+///
+/// Consumer: native providers performing policy-governed file I/O.
+/// Ownership/lifetime: the host owns the underlying OS descriptor and hands out
+/// a non-zero handle; the provider closes it via `file_close`.
+/// Failure: sets `*out_file = 0` before validation/policy checks (no open
+/// handle on refusal). Returns [`HOST_ERR_INVALID_INPUT`] on null/empty/invalid
+/// path, null `out_file`, or unknown mode; [`HOST_ERR_PERMISSION_DENIED`] when
+/// denied or read-only refuses write/append; or the mapped `HOST_ERR_*` code.
+pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+
+/// Reads up to `length` bytes (bounded by [`HOST_TRANSFER_MAX_BYTES`]) from an
+/// open host file handle into `buffer`, writing the byte count read (`0` on
+/// EOF) into `*out_read`.
+///
+/// Consumer: native providers reading from a handle opened with [`BnFileOpen`].
+/// Ownership/lifetime: borrows `buffer` for the call and does not transfer
+/// handle ownership.
+/// Failure: sets `*out_read = 0` first; returns [`HOST_ERR_INVALID_INPUT`] on
+/// null `out_read` or invalid `(buffer, length)`, [`HOST_ERR_BROKEN_PIPE`] for
+/// an unknown/closed handle, or the mapped `HOST_ERR_*` code on I/O failure.
+pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
+
+/// Host services for one ABI version. Later versions only append fields.
+#[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct bn_host_v1 {
+    pub abi_version: u32,
+    pub size: u32,
+    pub allows: BnAllows,
+    pub console_write: BnConsoleWrite,
+    pub console_flush: BnConsoleFlush,
+    pub file_open_append: BnFileOpenAppend,
+    pub file_write: BnFileWrite,
+    pub file_close: BnFileClose,
+    pub timestamp_ms: BnTimestampMs,
+    pub invoke: BnInvoke,
+    pub arc_register: BnArcRegister,
+    pub arc_resolve: BnArcResolve,
+    pub arc_retain: BnArcRetain,
+    pub arc_release: BnArcRelease,
+    pub string_bytes: BnStringBytes,
+    pub string_new: BnStringNew,
+    pub string_release: BnStringRelease,
+    pub file_open: BnFileOpen,
+    pub file_read: BnFileRead,
+}
+
+/// Validates that a host table at `host_abi_version` with readable byte size
+/// `host_size` serves [`ABI_VERSION`] and contains a slot ending at `slot_end`.
+#[must_use]
+pub const fn host_table_has_slot(host_abi_version: u32, host_size: u32, slot_end: usize) -> bool {
+    host_abi_version == ABI_VERSION && (host_size as usize) >= slot_end
+}
+
+/// Borrowed for one library call. A library does not keep any pointer into it.
+#[allow(non_camel_case_types, reason = "the C ABI spells this bn_ctx")]
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct bn_ctx {
+    pub abi_version: u32,
+    pub size: u32,
+    pub host: *const bn_host_v1,
+    pub host_context: *mut c_void,
+    pub copy: *mut c_void,
+    pub report: *mut bn_report,
+}
+
+impl bn_report {
+    /// An empty report. The host passes its address in [`bn_ctx::report`].
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            code: BN_OK,
+            operation: std::ptr::null_mut(),
+            message: std::ptr::null_mut(),
+            cause: std::ptr::null_mut(),
+        }
+    }
+}
+
+impl bn_host_v1 {
+    /// A table at version 0. `size` is the size of this struct.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "bn_host_v1 is the flat C table; each slot is one argument"
+    )]
+    #[must_use]
+    pub const fn new(
+        allows: BnAllows,
+        console_write: BnConsoleWrite,
+        console_flush: BnConsoleFlush,
+        file_open_append: BnFileOpenAppend,
+        file_write: BnFileWrite,
+        file_close: BnFileClose,
+        timestamp_ms: BnTimestampMs,
+        invoke: BnInvoke,
+        arc_register: BnArcRegister,
+        arc_resolve: BnArcResolve,
+        arc_retain: BnArcRetain,
+        arc_release: BnArcRelease,
+        string_bytes: BnStringBytes,
+        string_new: BnStringNew,
+        string_release: BnStringRelease,
+        file_open: BnFileOpen,
+        file_read: BnFileRead,
+    ) -> Self {
+        Self {
+            abi_version: ABI_VERSION,
+            size: record_size::<Self>(),
+            allows,
+            console_write,
+            console_flush,
+            file_open_append,
+            file_write,
+            file_close,
+            timestamp_ms,
+            invoke,
+            arc_register,
+            arc_resolve,
+            arc_retain,
+            arc_release,
+            string_bytes,
+            string_new,
+            string_release,
+            file_open,
+            file_read,
+        }
+    }
+}
+
+impl bn_ctx {
+    /// A context at version 0. `copy` is null until a host has a module copy.
+    #[must_use]
+    pub const fn new(
+        host: *const bn_host_v1,
+        host_context: *mut c_void,
+        report: *mut bn_report,
+    ) -> Self {
+        Self {
+            abi_version: ABI_VERSION,
+            size: record_size::<Self>(),
+            host,
+            host_context,
+            copy: std::ptr::null_mut(),
+            report,
+        }
+    }
+}
+
+/// Reconstructs a library payload pointer from its registered 64-bit address.
+#[must_use]
+pub fn payload_ptr(address: u64) -> *mut c_void {
+    std::ptr::with_exposed_provenance_mut(usize::try_from(address).unwrap_or(0))
+}
+
+/// Invokes `destructor`, if present, on the library payload registered at `address`.
+pub fn run_library_destructor(destructor: Option<BnLibraryDestructor>, address: u64) {
+    if let Some(destroy) = destructor {
+        destroy(payload_ptr(address));
+    }
+}

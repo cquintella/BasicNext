@@ -77,7 +77,9 @@ fn references() -> (BTreeSet<(String, String)>, BTreeSet<String>) {
                 }
             }
         }
-        if path.starts_with("crates/bn_core_log") || path.starts_with("libraries/bn_core_log") {
+        // A library crate reads its own catalog by key only: `catalog::text(key)`
+        // inside it, `<crate>::catalog::text(key)` from another crate.
+        if path.starts_with("libraries/bn_core_log") || source.contains("bn_core_log::catalog::") {
             for call in ["catalog::text(", "catalog::fill(", "catalog::words("] {
                 for (index, _) in source.match_indices(call) {
                     if source[..index].ends_with("bn_") {
@@ -102,10 +104,27 @@ fn references() -> (BTreeSet<(String, String)>, BTreeSet<String>) {
     (calls, literals)
 }
 
+/// The catalog folders: the core's and each library crate's own `catalog/`.
+fn catalog_folders() -> Vec<std::path::PathBuf> {
+    let mut folders = vec![std::path::PathBuf::from("share/bn/catalog")];
+    if let Ok(libraries) = fs::read_dir("libraries") {
+        folders.extend(
+            libraries
+                .flatten()
+                .map(|entry| entry.path().join("catalog"))
+                .filter(|folder| folder.is_dir()),
+        );
+    }
+    folders
+}
+
 fn catalog() -> BTreeSet<(String, String)> {
     let mut entries = BTreeSet::new();
-    for entry in fs::read_dir("share/bn/catalog").expect("catalog directory") {
-        let path = entry.expect("entry").path();
+    let files = catalog_folders()
+        .into_iter()
+        .flat_map(|folder| fs::read_dir(folder).expect("catalog directory"))
+        .map(|entry| entry.expect("entry").path());
+    for path in files {
         let domain = path
             .file_stem()
             .and_then(|stem| stem.to_str())

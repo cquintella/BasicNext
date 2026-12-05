@@ -1,0 +1,37 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// BNWeb server options: NEW stores any values and cannot fail; New and
+// StartWithOptions check them and return Web.INVALID_ARGUMENT for a value
+// outside the bounds, and the program goes on.
+IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+
+FUNCTION Start() AS INTEGER
+    LET stored AS Web.ServerOptions = NEW Web.ServerOptions(0, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    PRINT "stored"
+    LET checked AS Web.ServerOptions OR Error = Web.ServerOptions.New(0, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    IF checked IS Error THEN
+        PRINT "new", checked.Code = Web.INVALID_ARGUMENT
+    END IF
+    LET valid AS Web.ServerOptions OR Error = Web.ServerOptions.New(64, 128, 64, 4, 8192, 64, 2048, 1048576, 5000, 5000, 5000, 5000, 60000, 1000, 10, 10, 1024, FALSE)
+    PRINT "valid", valid IS Error
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF address IS Error THEN
+        RETURN 2
+    END IF
+    LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, 0)
+    IF endpoint IS Error THEN
+        RETURN 3
+    END IF
+    LET server AS Web.Server = NEW Web.Server()
+    LET started AS VOID OR Error = server.StartWithOptions(endpoint, stored)
+    IF started IS Error THEN
+        PRINT "start", started.Code = Web.INVALID_ARGUMENT
+    ELSE
+        server.Stop(1000)
+    END IF
+    RETURN 0
+END FUNCTION

@@ -28,13 +28,30 @@ use bn_frontend::{
 use serde_json::{Value, json};
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Bytes reserved for the DAP response envelope around `stackFrames`.
+const STACK_RESPONSE_ENVELOPE_RESERVE_BYTES: usize = 4096;
+/// Serialized byte ceiling for the `stackFrames` array inside one `stackTrace`
+/// response so `write_message` never exceeds [`MAX_MESSAGE_BYTES`].
+const MAX_STACK_RESPONSE_BYTES: usize = MAX_MESSAGE_BYTES - STACK_RESPONSE_ENVELOPE_RESERVE_BYTES;
+/// The most frames one `stackTrace` response carries (further bounded by
+/// [`MAX_STACK_RESPONSE_BYTES`] when frame names or paths are long).
+const MAX_STACK_FRAMES: usize = 200;
+
+/// Bytes of one transport header line, its `\r\n` included (DEC-71).
+const MAX_HEADER_LINE_BYTES: usize = 1024;
+
+/// Bytes of a launch program or a breakpoint source the adapter reads.
+const MAX_SOURCE_BYTES: usize = bn_limits::source::SOURCE_BYTES;
 
 #[derive(Clone, Debug)]
 struct DebugFrame {
     function: String,
     depth: usize,
     line: u64,
-    view: bn_interp::DebugView,
+    source: bn_source::SourceId,
+    /// The bindings, captured only when the program stops: a running program
+    /// does not copy them at every statement.
+    view: Option<bn_interp::DebugView>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -43,11 +60,18 @@ struct SessionState {
     paused: bool,
     pause_requested: bool,
     step: Option<StepMode>,
+    /// Where a `next` was requested: it steps over that line, so the line
+    /// does not stop it again when a call on it returns.
+    step_origin: Option<(bn_source::SourceId, u64)>,
     terminate: bool,
     started: bool,
     stop_on_entry: bool,
     frame: Option<DebugFrame>,
+    callers: Vec<DebugFrame>,
+    sources: BTreeMap<bn_source::SourceId, std::path::PathBuf>,
     events: Vec<Value>,
+    /// Set when the session ends: the event thread drains the queue and stops.
+    events_closed: bool,
 }
 
 pub use bn_runtime_instrumentation::StepMode;
@@ -84,12 +108,20 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     let event_output = Arc::clone(&output);
     let event_session = Arc::clone(&session);
     let event_sequence = Arc::clone(&sequence);
-    thread::spawn(move || {
+    let pump = thread::spawn(move || {
         loop {
-            thread::sleep(std::time::Duration::from_millis(5));
             let events = {
-                let (lock, _) = &*event_session;
+                let (lock, condvar) = &*event_session;
                 let Ok(mut state) = lock.lock() else { break };
+                while state.events.is_empty() && !state.events_closed {
+                    state = match condvar.wait(state) {
+                        Ok(state) => state,
+                        Err(_) => return,
+                    };
+                }
+                if state.events.is_empty() {
+                    break;
+                }
                 std::mem::take(&mut state.events)
             };
             if let Ok(mut output) = event_output.lock() {
@@ -109,6 +141,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             }
         }
     });
+    let pump = EventPump {
+        session: Arc::clone(&session),
+        handle: Some(pump),
+    };
     let mut execution = None;
     while let Some(message) = read_message(&mut input)? {
         let request_seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
@@ -124,7 +160,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 None,
             ),
             "launch" => match validate_launch(&message) {
-                Ok(()) if !launched && !terminated => {
+                Ok(prepared) if !launched && !terminated => {
                     launched = true;
                     let stop_on_entry = message
                         .get("arguments")
@@ -139,25 +175,15 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     if let Ok(mut state_guard) = state.0.lock() {
                         state_guard.stop_on_entry = stop_on_entry;
                     }
-                    let breakpoints_for_thread = Arc::clone(&breakpoints);
-                    let event_state = Arc::clone(&state);
-                    execution = Some(thread::spawn(move || {
-                        let result = execute_program(&program, &state, &breakpoints_for_thread);
-                        let (lock, _) = &*event_state;
-                        if let Ok(mut state) = lock.lock() {
-                            state.events.push(json!({
-                                "type": "event",
-                                "event": "exited",
-                                "body": {"exitCode": result.unwrap_or(1)},
-                            }));
-                            state
-                                .events
-                                .push(json!({"type": "event", "event": "terminated", "body": {}}));
+                    match start_program(prepared, program, state, Arc::clone(&breakpoints)) {
+                        Ok(handle) => {
+                            execution = Some(handle);
+                            (true, json!({}), None)
                         }
-                    }));
-                    (true, json!({}), None)
+                        Err(error) => (false, json!({}), Some(error.to_string())),
+                    }
                 }
-                Ok(()) => (
+                Ok(_) => (
                     false,
                     json!({}),
                     Some("launch is not valid in the current state".into()),
@@ -196,8 +222,8 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "threads" => (true, json!({"threads": [{"id": 1, "name": "Start"}]}), None),
-            "stackTrace" => (true, stack_response(&session), None),
-            "scopes" => (
+            "stackTrace" => (true, stack_response(&session, &message), None),
+            "scopes" if requested_top_frame(&message) => (
                 true,
                 json!({"scopes": [
                     {"name": "Locals", "variablesReference": LOCALS, "expensive": false},
@@ -205,6 +231,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 ]}),
                 None,
             ),
+            "scopes" => (true, json!({"scopes": []}), None),
             "variables" => (true, variables_response(&session, &message), None),
             "evaluate" => (true, evaluate_response(&session, &message), None),
             "disconnect" | "terminate" => {
@@ -246,10 +273,31 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     if let Some(handle) = execution {
         let _ = handle.join();
     }
+    drop(pump);
     Ok(())
 }
 
-fn validate_launch(message: &Value) -> Result<(), String> {
+/// Ends the event thread when the session ends, on every exit path: it
+/// closes the queue, wakes the thread, which writes what is left, and joins it.
+struct EventPump {
+    session: SharedSession,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl Drop for EventPump {
+    fn drop(&mut self) {
+        let (lock, condvar) = &*self.session;
+        if let Ok(mut state) = lock.lock() {
+            state.events_closed = true;
+        }
+        condvar.notify_all();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn validate_launch(message: &Value) -> Result<Prepared, String> {
     let program = message
         .get("arguments")
         .and_then(|arguments| arguments.get("program"))
@@ -266,7 +314,7 @@ fn validate_launch(message: &Value) -> Result<(), String> {
     if !metadata.is_file() {
         return Err("launch program is not a regular file".into());
     }
-    if metadata.len() > 8 * 1024 * 1024 {
+    if metadata.len() > u64::try_from(MAX_SOURCE_BYTES).unwrap_or(u64::MAX) {
         return Err("launch program exceeds 8 MiB".into());
     }
     let prepared = prepare_program(program).map_err(|error| match error {
@@ -295,7 +343,7 @@ fn validate_launch(message: &Value) -> Result<(), String> {
     if prepared.graph.modules.len() > 256 {
         return Err("launch module graph exceeds 256 modules".into());
     }
-    Ok(())
+    Ok(prepared)
 }
 
 /// The DAP has no options: the entry file alone names the program.
@@ -304,15 +352,147 @@ fn prepare_program(path: &str) -> Result<Prepared, PrepareError> {
     prepare(path, &mut session, &BTreeMap::new(), &[])
 }
 
+#[cfg(test)]
 fn execute_program(
     path: &str,
     session: &SharedSession,
     breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
+    execute_prepared(&prepared, path, session, breakpoints)
+}
+
+/// The breakpoint keys of each source of the program: the canonical path the
+/// loader resolved (the key [`breakpoint_response`] files under) and, for the
+/// entry module, the path `launch` named.
+fn breakpoint_keys(prepared: &Prepared, entry: &str) -> HashMap<bn_source::SourceId, Vec<String>> {
+    prepared
+        .graph
+        .modules
+        .iter()
+        .map(|module| {
+            let mut keys = vec![module.path.to_string_lossy().into_owned()];
+            if module.id == prepared.graph.root && keys[0] != entry {
+                keys.push(entry.to_owned());
+            }
+            (module.source.source_id, keys)
+        })
+        .collect()
+}
+
+/// A `setBreakpoints` path as breakpoints are filed: canonical, as the loader
+/// names the module, when the file exists.
+fn breakpoint_key(path: &str) -> String {
+    std::fs::canonicalize(path).map_or_else(
+        |_| path.to_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    )
+}
+
+/// Moves `frame` to the statement the hook reports and tells whether that is
+/// a new line, depth or function. The frame is updated in place: the name is
+/// copied only when the function changes, the bindings only when the program
+/// stops.
+fn advance_frame(
+    state: &mut SessionState,
+    function: &str,
+    depth: usize,
+    span: bn_source::Span,
+) -> bool {
+    let line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
+    let source = span.start.source_id;
+    if state
+        .frame
+        .as_ref()
+        .is_some_and(|frame| frame.depth < depth)
+        && let Some(mut caller) = state.frame.take()
+    {
+        caller.view = None;
+        state.callers.push(caller);
+    }
+    while state
+        .callers
+        .last()
+        .is_some_and(|caller| caller.depth >= depth)
+    {
+        state.callers.pop();
+    }
+    let frame = &mut state.frame;
+    if let Some(current) = frame.as_mut() {
+        let same_function = current.function == function;
+        let changed = line != current.line
+            || depth != current.depth
+            || source != current.source
+            || !same_function;
+        if !same_function {
+            function.clone_into(&mut current.function);
+        }
+        current.depth = depth;
+        current.line = line;
+        current.source = source;
+        current.view = None;
+        return changed;
+    }
+    *frame = Some(DebugFrame {
+        function: function.to_owned(),
+        depth,
+        line,
+        source,
+        view: None,
+    });
+    true
+}
+
+/// Starts the program `launch` prepared on a BN program thread, as `bni run`
+/// uses (same stack and budget, so the debugger reaches the same depth);
+/// when it ends, queues the `exited` and `terminated` events.
+fn start_program(
+    prepared: Prepared,
+    program: String,
+    session: SharedSession,
+    breakpoints: Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+) -> io::Result<thread::JoinHandle<()>> {
+    bn_interp::spawn_program_thread("bni-dap", move || {
+        let result = execute_prepared(&prepared, &program, &session, &breakpoints);
+        let (lock, condvar) = &*session;
+        if let Ok(mut state) = lock.lock() {
+            state.events.push(json!({
+                "type": "event",
+                "event": "exited",
+                "body": {"exitCode": result.unwrap_or(1)},
+            }));
+            state
+                .events
+                .push(json!({"type": "event", "event": "terminated", "body": {}}));
+        }
+        condvar.notify_all();
+    })
+}
+
+/// Runs a program `launch` already prepared, under the debug hook: it stops
+/// at breakpoints of any of its sources, at steps and on pause requests.
+fn execute_prepared(
+    prepared: &Prepared,
+    path: &str,
+    session: &SharedSession,
+    breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+) -> Result<u8, String> {
     let module = &prepared.validated;
+    let keys = breakpoint_keys(prepared, path);
+    if let Ok(mut state) = session.0.lock() {
+        state.sources = prepared
+            .graph
+            .modules
+            .iter()
+            .map(|module| (module.source.source_id, module.path.clone()))
+            .collect();
+        state.callers.clear();
+        state.frame = None;
+    }
     let mut input = io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
+    // The adapter does not forward program output; it is discarded, never
+    // buffered (DEC-71).
+    let mut output = io::sink();
     let session_for_hook = Arc::clone(session);
     let mut control = move |function: &str,
                             depth: usize,
@@ -322,32 +502,27 @@ fn execute_program(
         let Ok(mut state) = lock.lock() else {
             return bn_interp::DebugDecision::Terminate;
         };
-        let prev_line = state.frame.as_ref().map_or(0, |f| f.line);
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
-        let prev_func = state
-            .frame
-            .as_ref()
-            .map(|f| f.function.clone())
-            .unwrap_or_default();
-
         let cur_line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
-        let line_changed = cur_line != prev_line || depth != prev_depth || function != prev_func;
-
-        state.frame = Some(DebugFrame {
-            function: function.to_owned(),
-            depth,
-            line: cur_line,
-            view: view.clone(),
-        });
+        let line_changed = advance_frame(&mut state, function, depth, span);
         let at_breakpoint = line_changed
-            && breakpoints
-                .lock()
-                .ok()
-                .and_then(|registry| registry.get(path).cloned())
-                .is_some_and(|lines| lines.contains(&cur_line));
+            && keys.get(&span.start.source_id).is_some_and(|keys| {
+                breakpoints.lock().is_ok_and(|registry| {
+                    keys.iter().any(|key| {
+                        registry
+                            .get(key)
+                            .is_some_and(|lines| lines.contains(&cur_line))
+                    })
+                })
+            });
         let pause_requested = state.pause_requested;
         let step_pause = match state.step {
-            Some(StepMode::Next(target)) => (depth < target) || (depth <= target && line_changed),
+            Some(StepMode::Next(target)) => {
+                depth < target
+                    || (depth == target
+                        && line_changed
+                        && state.step_origin != Some((span.start.source_id, cur_line)))
+            }
             Some(StepMode::In) => line_changed || depth > prev_depth,
             Some(StepMode::Out(target)) => depth <= target && (depth < prev_depth || line_changed),
             None => false,
@@ -358,6 +533,9 @@ fn execute_program(
             state.step = None;
             state.pause_requested = false;
             state.paused = true;
+            if let Some(frame) = state.frame.as_mut() {
+                frame.view = Some(view.clone());
+            }
             let reason = if at_breakpoint {
                 "breakpoint"
             } else if pause_requested {
@@ -404,6 +582,7 @@ fn resume_session(session: &SharedSession, step: Option<StepMode>) {
     let (lock, condvar) = &**session;
     if let Ok(mut state) = lock.lock() {
         state.step = step;
+        state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
         state.paused = false;
         state
             .events
@@ -437,22 +616,73 @@ fn terminate_session(session: &SharedSession) {
     }
 }
 
-fn stack_response(session: &SharedSession) -> Value {
-    let (lock, _) = &**session;
-    let frame = lock.lock().ok().and_then(|state| state.frame.clone());
-    let frames = frame
-        .into_iter()
-        .map(|frame| {
-            json!({
-                "id": 1,
-                "name": frame.function,
-                "line": frame.line,
-                "column": 1,
-                "source": {"name": "Basic Next"}
-            })
-        })
-        .collect::<Vec<_>>();
-    json!({"stackFrames": frames, "totalFrames": frames.len()})
+/// The `stackTrace` page the request names: `startFrame` and `levels` as the
+/// DAP defines them, never more than [`MAX_STACK_FRAMES`] frames, so the
+/// response fits one message however deep the program is; `totalFrames`
+/// counts the whole stack so the editor can ask for the next page.
+fn stack_response(session: &SharedSession, request: &Value) -> Value {
+    let arguments = request.get("arguments");
+    let start = arguments
+        .and_then(|arguments| arguments.get("startFrame"))
+        .and_then(Value::as_u64)
+        .and_then(|start| usize::try_from(start).ok())
+        .unwrap_or(0);
+    let levels = arguments
+        .and_then(|arguments| arguments.get("levels"))
+        .and_then(Value::as_u64)
+        .and_then(|levels| usize::try_from(levels).ok())
+        .filter(|levels| *levels > 0)
+        .map_or(MAX_STACK_FRAMES, |levels| levels.min(MAX_STACK_FRAMES));
+    let Some(state) = session.0.lock().ok().filter(|state| state.paused) else {
+        return json!({"stackFrames": [], "totalFrames": 0});
+    };
+    let total = usize::from(state.frame.is_some()) + state.callers.len();
+    let mut frames = Vec::new();
+    let mut used_bytes = 0_usize;
+    for (frame, id) in state
+        .frame
+        .iter()
+        .chain(state.callers.iter().rev())
+        .zip(1_u64..)
+        .skip(start)
+        .take(levels)
+    {
+        let mut name = frame.function.clone();
+        let mut value = json!({"id": id, "line": frame.line, "column": 1});
+        if let Some(path) = state.sources.get(&frame.source) {
+            if let Some((prefix, member)) = frame.function.split_once('.')
+                && prefix
+                    .strip_prefix('#')
+                    .is_some_and(|index| index.parse::<u32>().is_ok())
+                && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
+            {
+                name = format!("{module}.{member}");
+            }
+            let mut source = json!({"name": path.file_name().map(|name| name.to_string_lossy())});
+            // A path that is not UTF-8 cannot be sent as a JSON string the
+            // editor could open; the frame keeps its name and line.
+            if let Some(text) = path.to_str() {
+                source["path"] = json!(text);
+            }
+            value["source"] = source;
+        }
+        value["name"] = json!(name);
+        let frame_bytes = serde_json::to_vec(&value).map_or(0, |buf| buf.len()) + 1;
+        if !frames.is_empty() && used_bytes.saturating_add(frame_bytes) > MAX_STACK_RESPONSE_BYTES {
+            break;
+        }
+        used_bytes = used_bytes.saturating_add(frame_bytes);
+        frames.push(value);
+    }
+    json!({"stackFrames": frames, "totalFrames": total})
+}
+
+fn requested_top_frame(request: &Value) -> bool {
+    request
+        .get("arguments")
+        .and_then(|arguments| arguments.get("frameId"))
+        .and_then(Value::as_u64)
+        .is_none_or(|id| id == 1)
 }
 
 /// `variablesReference` of the `Locals` scope.
@@ -467,8 +697,7 @@ fn frame_view(session: &SharedSession) -> bn_interp::DebugView {
     let (lock, _) = &**session;
     lock.lock()
         .ok()
-        .and_then(|state| state.frame.clone())
-        .map(|frame| frame.view)
+        .and_then(|state| state.frame.as_ref().and_then(|frame| frame.view.clone()))
         .unwrap_or_default()
 }
 
@@ -579,15 +808,16 @@ fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<
                 .collect::<BTreeSet<_>>()
         })
         .unwrap_or_default();
-    let executable = std::fs::read_to_string(&source)
+    let executable = bn_frontend::module_graph::read_source_text(std::path::Path::new(&source))
         .ok()
+        .flatten()
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
     let accepted = requested
         .iter()
         .copied()
         .filter(|line| executable.as_ref().is_none_or(|lines| lines.contains(line)))
         .collect::<BTreeSet<_>>();
-    registry.insert(source, accepted.clone());
+    registry.insert(breakpoint_key(&source), accepted.clone());
     json!({"breakpoints": requested.into_iter().map(|line| {
         let verified = executable.as_ref().is_some_and(|lines| lines.contains(&line));
         let message = if verified {
@@ -602,7 +832,7 @@ fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<
 }
 
 fn executable_lines_from_source(source: &str, name: String) -> Result<BTreeSet<u64>, String> {
-    if source.len() > 8 * 1024 * 1024 {
+    if source.len() > MAX_SOURCE_BYTES {
         return Err("source exceeds 8 MiB".into());
     }
     let tokens = bn_frontend::lexer::lex(&bn_source::SourceFile::new(name.clone(), source))
@@ -668,12 +898,20 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {
     let mut length = None;
     loop {
         let mut line = String::new();
-        if input
+        // A header line is read at most one byte past its ceiling (DEC-71).
+        let cap = u64::try_from(MAX_HEADER_LINE_BYTES).unwrap_or(u64::MAX);
+        let read = io::Read::take(&mut *input, cap.saturating_add(1))
             .read_line(&mut line)
-            .map_err(|error| error.to_string())?
-            == 0
-        {
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
             return Ok(None);
+        }
+        if read > MAX_HEADER_LINE_BYTES {
+            return Err(bn_catalog::fill(
+                "protocol",
+                "transport.header_too_long",
+                &[("protocol", &"DAP"), ("limit", &MAX_HEADER_LINE_BYTES)],
+            ));
         }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
@@ -715,5 +953,5 @@ fn write_message(output: &mut impl Write, value: &Value) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "dap/tests.rs"]
+#[path = "lib_tests.rs"]
 mod tests;

@@ -141,7 +141,7 @@ network exception bypasses BN control flow.
 | `Net.LIMIT` | 10 | A bounded resource is exhausted |
 | `Net.CLOSED` | 11 | An operation on a closed stream, listener, or socket |
 | `Net.IO_FAILED` | 12 | Any other network failure |
-| `Net.POLICY_DENIED` | 13 | The execution policy denies the operation (when the host execution policy ceiling masks `POLICY_NET`) |
+| `Net.POLICY_DENIED` | 13 | The host execution policy or `host.net.mode = "deny"` denies the operation |
 
 **Name lookups.** `Resolve` and `Reverse` run on a fixed set of 4 lookup
 threads shared by the process, with at most 32 lookups queued or running. A

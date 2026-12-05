@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // INTEGER[17] is past the unroll limit (memcmp). STRING[17] uses the counted
-// loop. INTEGER[3] stays unrolled. Equality is element-wise (0.6.md).
+// loop. INTEGER[3] stays unrolled. Equality is element-wise (0.7.md).
 
 FUNCTION Start() AS VOID
     LET left AS INTEGER[17] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]

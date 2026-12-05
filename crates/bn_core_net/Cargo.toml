@@ -2,7 +2,7 @@
 name = "bn_core_net"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next HOST.Net core: addresses, CIDR, resolution, ICMP Echo, TCP and UDP"
 license.workspace = true
 publish = false

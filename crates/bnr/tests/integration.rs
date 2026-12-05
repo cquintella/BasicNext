@@ -50,7 +50,7 @@ fn bnr_version_and_help_flags() {
     let output = bnr_cmd().arg("--version").output().expect("bnr --version");
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.starts_with("bnr 0.6."));
+    assert!(stdout.starts_with("bnr 0.7."));
 
     let output = bnr_cmd().arg("--help").output().expect("bnr --help");
     assert_eq!(output.status.code(), Some(0));
@@ -417,6 +417,7 @@ fn run_fixture(path: &std::path::Path) {
                             result_value,
                             result_type,
                             structured_preview,
+                            ..
                         } => {
                             if let Some(preview) = structured_preview {
                                 if let Some(ty) = result_type {
@@ -562,4 +563,29 @@ fn bnr_history_retains_last_error_and_subsequent_successes() {
             .entry,
         "LET a = 10"
     );
+}
+
+/// A failed turn is reported at its own line and column, shows the turn's
+/// source line, and ends its report with a newline (ide-tooling.md: the same
+/// spans as `bni check`).
+#[test]
+fn a_failed_turn_is_reported_in_the_turn_and_ends_its_line() {
+    let (_, stdout, stderr) = run_piped_session("PRINT 1\nPRINT zz\nPRINT 2\n");
+    assert_eq!(stdout, "1\n2\n");
+    assert!(stderr.contains("<session>:1:7"), "{stderr}");
+    assert!(stderr.contains("1 | PRINT zz"), "{stderr}");
+    assert!(stderr.ends_with('\n'), "{stderr:?}");
+}
+
+/// A turn still incomplete at the end of the input is checked as it stands:
+/// its syntax error is reported, as `bni check` reports it for a program,
+/// never dropped in silence.
+#[test]
+fn an_incomplete_turn_at_end_of_input_reports_its_syntax_error() {
+    let (status, stdout, stderr) =
+        run_piped_session("PRINT 1\nFOR i AS INTEGER = 1 TO 2\n    PRINT i\nNEXT i\n");
+    assert_eq!(stdout, "1\n");
+    assert_ne!(status, 0);
+    assert!(stderr.contains("error["), "{stderr}");
+    assert!(stderr.ends_with('\n'), "{stderr:?}");
 }

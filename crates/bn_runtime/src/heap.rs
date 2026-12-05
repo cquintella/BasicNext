@@ -143,7 +143,11 @@ fn stale(span: Span) -> Diagnostic {
     )
 }
 
-fn allocation_payload<T: Clone>(
+/// Allocates and fills the backing slots for a region or vector dimension.
+///
+/// # Errors
+/// Returns `ALLOCATION_TOO_LARGE` at `span` if the slots cannot be reserved.
+pub fn allocation_payload<T: Clone>(
     length: usize,
     initial: T,
     span: Span,
@@ -152,7 +156,7 @@ fn allocation_payload<T: Clone>(
     payload.try_reserve_exact(length).map_err(|_| {
         heap_error(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-            "allocation payload cannot be reserved",
+            bn_catalog::text("memory", "allocation.not_reserved"),
             span,
         )
     })?;

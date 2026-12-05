@@ -42,14 +42,17 @@ fn bnc() -> Command {
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_bnc")));
     let mut command = Command::new(path);
     command.current_dir(WORKSPACE);
+    command.env(
+        "BN_RT_LIB",
+        prerequisites::archive(std::path::Path::new(WORKSPACE), "bn_rt"),
+    );
     command
 }
 
 /// Compiles the deterministic exec helper, substitutes its path into `body`
 /// (placeholder `{HELPER}`), builds the BN program natively, runs it under
-/// `env`, and returns the child stdout. Real `rustc` + real `bn build` + real
-/// child process: the native HOST.Exec seam is exercised without mocks (4.3).
-fn native_exec_program(label: &str, body: &str, env: &[(&str, &str)]) -> String {
+/// optional HOST.Exec policy, and returns the program's stdout.
+fn native_exec_program(label: &str, body: &str, policy: Option<&str>) -> String {
     let base = std::env::temp_dir().join(format!("basicnext-nexec-{label}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("create native exec dir");
@@ -77,8 +80,10 @@ fn native_exec_program(label: &str, body: &str, env: &[(&str, &str)]) -> String 
         String::from_utf8_lossy(&build.stderr)
     );
     let mut command = Command::new(&binary);
-    for (key, value) in env {
-        command.env(key, value);
+    if let Some(policy) = policy {
+        let config = base.join("exec.toml");
+        fs::write(&config, format!("[host.exec]\n{policy}\n")).expect("write exec policy");
+        command.env("BN_HOST_CONFIG", &config);
     }
     let run = command.output().expect("run native exec program");
     assert_eq!(
@@ -91,64 +96,6 @@ fn native_exec_program(label: &str, body: &str, env: &[(&str, &str)]) -> String 
     let stdout = String::from_utf8(run.stdout).expect("UTF-8 program stdout");
     let _ = fs::remove_dir_all(&base);
     stdout
-}
-
-/// A path as a BN string literal: BN strings escape only `\"` and `\\`, so a
-/// Windows path doubles its backslashes.
-fn bn_literal(path: &std::path::Path) -> String {
-    path.display().to_string().replace('\\', "\\\\")
-}
-
-/// `Checksum.VerifyFileChecksum` reads through the execution policy: a file
-/// outside the read root is FALSE even when its checksum matches.
-#[test]
-fn compiled_verify_file_checksum_obeys_the_read_root() {
-    let base = std::env::temp_dir().join(format!("bn-sandbox-checksum-{}", std::process::id()));
-    let read_root = base.join("read");
-    let outside_root = base.join("outside");
-    fs::create_dir_all(&read_root).expect("create read root");
-    fs::create_dir_all(&outside_root).expect("create outside root");
-    // CRC-32 of "abc" is 0x352441c2.
-    let inside = read_root.join("inside.txt");
-    let outside = outside_root.join("outside.txt");
-    fs::write(&inside, "abc").expect("write inside input");
-    fs::write(&outside, "abc").expect("write outside input");
-    let fixture = base.join("checksum.bn");
-    fs::write(
-        &fixture,
-        format!(
-            "IMPORT BNCrypto AS Crypto\n\nFUNCTION Start() AS VOID\n    PRINT Crypto.Checksum.VerifyFileChecksum(\"{}\", \"crc32:352441c2\")\n    PRINT Crypto.Checksum.VerifyFileChecksum(\"{}\", \"crc32:352441c2\")\n    LET digest AS Crypto.Bytes OR Error = Crypto.HashFile(\"{}\")\n    IF digest IS Error THEN\n        PRINT \"hashfile-denied\"\n    END IF\nEND FUNCTION\n",
-            bn_literal(&inside),
-            bn_literal(&outside),
-            bn_literal(&outside)
-        ),
-    )
-    .expect("write checksum fixture");
-    let artifact = base.join("checksum");
-    let built = bnc()
-        .args([
-            "--sandbox",
-            "--read-root",
-            read_root.to_str().expect("read root path"),
-            fixture.to_str().expect("fixture path"),
-            "-o",
-            artifact.to_str().expect("artifact path"),
-        ])
-        .output()
-        .expect("build checksum fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run checksum artifact");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "TRUE\nFALSE\nhashfile-denied\n"
-    );
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -167,8 +114,7 @@ fn compiled_sandbox_enforces_read_write_roots_and_symlink_escape() {
     let fixture = base.join("sandbox.bn");
     fs::write(
         &fixture,
-        "IMPORT BNData AS Data\n\
-IMPORT HOST.FileSystem AS FS\n\
+        "IMPORT HOST.FileSystem AS FS\n\
 FUNCTION Start() AS VOID\n\
     LET mode AS STRING = HOST.Args[1]\n\
     LET path AS STRING = HOST.Args[2]\n\
@@ -186,12 +132,12 @@ FUNCTION Start() AS VOID\n\
         IF file IS Error THEN\n\
             PRINT \"open-error\", file.Cause\n\
         ELSE\n\
-            LET frame AS Data.DataFrame = NEW Data.DataFrame()\n\
-            LET names AS STRING[1] = [\"sandbox\"]\n\
-            frame.AddStringColumn(\"value\", names)\n\
-            LET result AS VOID OR Error = Data.WriteCSV(file, frame, TRUE, \",\")\n\
-            PRINT \"write-ok\"\n\
-            RELEASE frame\n\
+            LET written AS VOID OR Error = file.Write(\"sandbox\")\n\
+            IF written IS Error THEN\n\
+                PRINT \"open-error\", written.Cause\n\
+            ELSE\n\
+                PRINT \"write-ok\"\n\
+            END IF\n\
             file.Close()\n\
             RELEASE file\n\
         END IF\n\
@@ -372,9 +318,12 @@ fn failed_build_writes_partial_process_log_with_failure_stage() {
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("failed build log directory");
     let log_path = directory.join("failed.log");
+    let entry_path = directory.join("entry.bn");
+    fs::write(&entry_path, "FUNCTION Helper() AS VOID\nEND FUNCTION\n")
+        .expect("write entry source");
     let output = bnc()
         .args([
-            "tests/host/web_errors.bn",
+            entry_path.to_str().expect("UTF-8 entry path"),
             "--log-level",
             "error",
             "--log-file",
@@ -439,6 +388,9 @@ fn config_file_controls_process_log_level_and_destination() {
     let config_path = directory.join("config.toml");
     let output_path = directory.join("hello");
     let log_path = directory.join("configured.log");
+    let entry_path = directory.join("entry.bn");
+    fs::write(&entry_path, "FUNCTION Helper() AS VOID\nEND FUNCTION\n")
+        .expect("write entry source");
     fs::write(
         &config_path,
         format!(
@@ -449,7 +401,7 @@ fn config_file_controls_process_log_level_and_destination() {
     .expect("write logging config");
     let output = bnc()
         .args([
-            "tests/host/web_errors.bn",
+            entry_path.to_str().expect("UTF-8 entry path"),
             "--config",
             config_path.to_str().expect("UTF-8 config path"),
             "-o",
@@ -459,7 +411,7 @@ fn config_file_controls_process_log_level_and_destination() {
         .expect("build with configured process log");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("TARGET_UNSUPPORTED_OP"));
+    assert!(stderr.contains("TARGET_UNSUPPORTED_ENTRYPOINT"));
     let log = fs::read_to_string(&log_path).expect("configured process log");
     assert!(log.contains("level=error phase=pipeline event=end"));
     assert!(log.contains("phase=validate_for") && log.contains("event=fail"));
@@ -587,7 +539,7 @@ fn build_emits_multiple_integer_prints() {
     assert!(llvm.contains("add i64 0, 3"));
 }
 
-// A constant with no destination is INT32 (0.6.md, "Integer constants without
+// A constant with no destination is INT32 (0.7.md, "Integer constants without
 // a destination").
 #[test]
 fn build_constant_folds_integer_expression() {
@@ -1040,13 +992,16 @@ fn native_host_exec_policy_denial_happens_before_spawn() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let config = output_path.with_extension("toml");
+    fs::write(&config, "[host.exec]\nmode = \"deny\"\n").expect("write exec policy");
     let run = std::process::Command::new(&output_path)
-        .env("BN_EXEC_POLICY", "deny")
+        .env("BN_HOST_CONFIG", &config)
         .output()
         .expect("run native HOST.Exec policy fixture");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "denied 11\n");
     let _ = fs::remove_file(output_path);
+    let _ = fs::remove_file(config);
 }
 
 #[test]
@@ -1115,7 +1070,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e06", body, &[]),
+        native_exec_program("e06", body, None),
         "0=hello world\n1=\n2=café\n3=; rm -rf /\n4=\"quoted\"\n5=$HOME\n\n"
     );
 }
@@ -1133,7 +1088,7 @@ PRINT "eof", r.Stdout, r.ReturnCode
 END IF
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e08", body, &[]), "eof  0\n");
+    assert_eq!(native_exec_program("e08", body, None), "eof  0\n");
 }
 
 /// E10 (native) — concurrent stdout/stderr beyond pipe capacity drain without
@@ -1151,7 +1106,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e10a", concurrent, &[]),
+        native_exec_program("e10a", concurrent, None),
         "ok 262144 262144 0\n"
     );
 
@@ -1166,7 +1121,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e10b", limited, &[("BN_EXEC_CAPTURE_LIMIT", "1024")]),
+        native_exec_program("e10b", limited, Some("capture_limit_bytes = 1024")),
         "limit 8\n"
     );
 }
@@ -1185,7 +1140,7 @@ PRINT "sig", r.ReturnCode
 END IF
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e11", body, &[]), "sig -15\n");
+    assert_eq!(native_exec_program("e11", body, None), "sig -15\n");
 }
 
 /// E12 (native) — cwd inheritance, environment inheritance and spaces in the
@@ -1295,7 +1250,7 @@ END FOR
 PRINT "done", last
 END FUNCTION
 "#;
-    assert_eq!(native_exec_program("e13", body, &[]), "done 0\n");
+    assert_eq!(native_exec_program("e13", body, None), "done 0\n");
 }
 
 /// E14 (native) — a reduced policy timeout returns TIMEOUT=9 and the child is
@@ -1313,7 +1268,7 @@ END IF
 END FUNCTION
 "#;
     assert_eq!(
-        native_exec_program("e14", body, &[("BN_EXEC_TIMEOUT_MS", "200")]),
+        native_exec_program("e14", body, Some("timeout_ms = 200")),
         "timeout 9\n"
     );
 }
@@ -1355,935 +1310,6 @@ fn native_host_net_neighbor_loopback_is_a_typed_result() {
         String::from_utf8_lossy(&run.stderr)
     );
     let _ = fs::remove_dir_all(&base);
-}
-
-/// The compiled path produces the same `BNCrypto` digests as the interpreter:
-/// both backends route to the single `bn_rt::crypto` implementation, so any
-/// drift between them fails here. Mirrors `bncrypto_digests_match_fips_vectors`
-/// in the `bni` suite; the expectations are sourced FIPS 180-4 vectors and must
-/// not be edited to match output.
-#[test]
-fn compiled_bncrypto_digests_match_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-crypto-parity-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("crypto parity directory");
-    let artifact = directory.join("digests");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-digests/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNCrypto digest fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled digest fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
-         ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
-         cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
-         47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e\n\
-         ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
-         2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f\n"
-    );
-}
-
-/// `BNCrypto.Bytes` handles survive compilation: the buffer is created, measured,
-/// rendered and released through `bn_rt`, and the native binary prints exactly
-/// what the interpreter prints (see `bncrypto_bytes_portable_subset_interprets`).
-#[test]
-fn compiled_bncrypto_bytes_match_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-crypto-bytes-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("crypto bytes directory");
-    let artifact = directory.join("bytes");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-bytes-portable/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the portable BNCrypto bytes fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled bytes fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "3\n616263\n");
-}
-
-/// The whole `BNCrypto.Bytes` surface compiles, including `FromHex` and method
-/// calls on a value narrowed out of `Bytes OR Error`. The native binary must
-/// print exactly what the interpreter prints.
-#[test]
-fn compiled_bncrypto_bytes_full_surface_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-crypto-full-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("crypto full directory");
-    let artifact = directory.join("full");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-bytes/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the full BNCrypto bytes fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled full bytes fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "3\n616263\n3\n000fff\nodd-length-rejected\n"
-    );
-}
-
-/// AEAD survives compilation: a native binary seals and opens with both ciphers
-/// and rejects a changed AAD, printing exactly what the interpreter prints.
-#[test]
-fn compiled_bncrypto_aead_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-crypto-aead-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("crypto aead directory");
-    let artifact = directory.join("aead");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-aead/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNCrypto AEAD fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled AEAD fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "f8cb8441c9b57bd8fd62663940f843f4e3cf1f\n616263\n25a94560bf99e02777736ea20551c7a02d3f86\n616263\ntamper-rejected\n"
-    );
-}
-
-/// HMAC-SHA-256 and Argon2id survive compilation, including the mixed
-/// handle-and-integer argument list Argon2id needs. The native binary prints
-/// exactly what the interpreter prints.
-#[test]
-fn compiled_bncrypto_mac_and_kdf_match_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-crypto-mac-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("crypto mac directory");
-    let artifact = directory.join("mac");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-mac-kdf/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNCrypto MAC/KDF fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled MAC/KDF fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "a60c859a6827c5ea576a48d8d368672fbfe4667c6a927428284a0cb3859cc1d6\nTRUE\nFALSE\n32\nargon-params-rejected\n"
-    );
-}
-
-/// Ed25519 and ECDSA P-256 survive compilation and print what the
-/// interpreter prints.
-#[test]
-fn compiled_bncrypto_signatures_match_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_signatures_match_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-signatures/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "23bc54912c1e6e92c4a86825c867e27ffdc555bffbd4244f17a26abfffee965d\ndb2b1ee48bbbb9af4a2e038310db3cd4e36e081b5537c348adfc95447fa8de2a7a971a889fd4c8d562a3a474db1e89f4f082cc3bc19f019951206f0b99aa8103\nTRUE\nFALSE\n65\nTRUE\nFALSE\n"
-    );
-}
-
-/// ML-KEM-768 and ML-DSA-65 survive compilation, including the concatenated
-/// pair returns that `Slice` splits.
-#[test]
-fn compiled_bncrypto_post_quantum_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_post_quantum_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-pqc/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "1248\nkem-agree\n1984\n3309\nTRUE\nFALSE\n"
-    );
-}
-
-/// CSPRNG additions survive compilation and match the interpreter output byte for byte.
-#[test]
-fn compiled_bncrypto_csprng_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_csprng_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-csprng/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "random-int-range-ok\nrandom-int-error-caught\nrandom-token-len-ok\nrandom-token-error-caught\nrandom-uuid-v4-ok\nuuid-v7-monotonic-ok\nrandom-pwd-default-ok\nrandom-pwd-error-caught\n"
-    );
-}
-
-/// Memory zeroization survives compilation and matches interpreter output byte for byte.
-#[test]
-fn compiled_bncrypto_zeroize_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_zeroize_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-zeroize/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "b1-init-len-ok\nb1-zeroized-len-ok\nb1-zeroized-hex-ok\nb2-zeroized-len-ok\nb2-zeroized-hex-ok\n"
-    );
-}
-
-/// Secret type and constant-time operations compile: print output is masked as
-/// `***`, constant-time equality compares accurately, and native binary matches interpreter.
-#[test]
-fn compiled_bncrypto_secret_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_secret_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-secret/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "s1-len-ok\ns1-eq-s2-ok\ns1-neq-s3-ok\nb1-eq-b2-ok\nb1-neq-b3-ok\nmod-b1-eq-b2-ok\nmod-b1-neq-b3-ok\n***\ns1-zeroized-neq-s2-ok\ns1-zeroized-hex-ok\n"
-    );
-}
-
-/// `SecretKey` opaque type and key wrapping compile: 256-bit generation, masked print,
-/// secret bytes export and import, RFC 3394 key wrap and unwrap, and zeroization.
-#[test]
-fn compiled_bncrypto_secretkey_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_secretkey_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-secretkey/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "key-bits-256-ok\nkey-length-32-ok\nkey-purpose-ok\nkey-alg-ok\nkey-id-len-ok\n***\nkey-export-len-ok\nimported-key-id-match-ok\nwrapped-len-40-ok\nunwrap-key-id-match-ok\nzeroized-bits-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_envelope_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_envelope_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-envelope/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "sealed-len-82-ok\nmagic-bnc1-ok\nunsealed-matches-plain-ok\ndecrypt-text-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_file_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_file_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-file/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "encrypt-file-ok\ndecrypt-file-ok\ncleanup-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_raw_modes_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_raw_modes_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-raw-modes/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "forbidden-mode-import-rejected\nforbidden-mode-generate-rejected\nraw-aes-gcm-seal-ok\nraw-aes-gcm-open-ok\nbad-nonce-rejected\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_hash_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_hash_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-hash/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "hash-sha256-len-32-ok\nhash-text-matches-hex-ok\nhash-sha3-256-ok\nhash-blake2b-ok\nhash-blake3-ok\nlegacy-md5-rejected\nhasher-stream-sha256-ok\nhash-file-matches-hash-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_mac_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_mac_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-mac/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "mac-verify-ok\nmac-corrupt-rejected\nmac-stream-matches-oneshot-ok\nmac-stream-verify-ok\nmac-with-matches-default-ok\nmac-stream-new-with-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_pwd_kdf_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_pwd_kdf_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-pwd-kdf/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "pwd-verify-ok\npwd-wrong-rejected\nhkdf-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_encoding_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_encoding_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-encoding/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "Hello Encoding World!\nbase64-roundtrip-ok\nbase64url-roundtrip-ok\nconcat-ok\npem-roundtrip-ok\ncrc32-ok\ncrc32c-ok\nadler32-ok\nxxhash64-ok\n"
-    );
-}
-
-#[test]
-fn compiled_bncrypto_policy_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_policy_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-policy/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), BNCRYPTO_POLICY_OUTPUT);
-    let _ = fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn compiled_bncrypto_release_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_release_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-release/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "hasher-released\nmac-stream-released\n30\npublic-key-released\nprivate-key-released\nalternatives-released\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn compiled_bncrypto_keypair_alone_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_keypair_alone_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-keypair-minimal/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&run.stdout), "30\n");
-    let _ = fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn compiled_bncrypto_asymmetric_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_asymmetric_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-asymmetric/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "asym-keypair-ok\nkey-ids-match\nderived-public-matches\ned25519-for-ok\nx25519-for-ok\np256-for-ok\ninvalid-alg-rejected\ninvalid-alg-code-ok\nnon-keypair-alg-rejected\nwith-default-ok\nsign-verify-ok\nverify-rejects\npem-roundtrip\nwrong-password\nplain-roundtrip\nplain-password-rejected\npublic-from-private-rejected\npublic-pem-ok\np256-sign-ok\nx25519-sign-rejected\nx25519-verify-false\npublic-after-zeroize-ok\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-#[test]
-fn compiled_bncrypto_fingerprint_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_fingerprint_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-fingerprint/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "sha256-ok\nsha512-ok\nlegacy-rejected\nkeyed-rejected\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-/// `BNJson` survives compilation: the DOM slice links against the `bn_rt`
-/// document table and the native binary prints what the interpreter prints.
-/// Before 0.6.1 the backend had no `BNJson` support at all.
-#[test]
-fn compiled_bnjson_dom_slice_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-json-slice-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("json slice directory");
-    let artifact = directory.join("slice");
-    let built = bnc()
-        .args(["tests/modules/bnjson-dom-slice/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNJson DOM slice");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled DOM slice");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "pardal\nmissing-key-rejected\n{\"name\":\"pardal\"}\n"
-    );
-}
-
-/// The scalar and inspection surface compiles and matches the interpreter,
-/// including the fail-closed reads.
-#[test]
-fn compiled_bnjson_dom_scalars_match_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-json-scalars-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("json scalars directory");
-    let artifact = directory.join("scalars");
-    let built = bnc()
-        .args(["tests/modules/bnjson-dom-scalars/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNJson scalar fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled scalar fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "object\nTRUE\nFALSE\n4\n3\nTRUE\n3.5\nwrong-kind-rejected\nfloat-wrong-kind-rejected\nTRUE\n"
-    );
-}
-
-/// Array Append* / Get*At / Set*At compile and match the interpreter.
-#[test]
-fn compiled_bnjson_dom_array_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-json-array-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("json array directory");
-    let artifact = directory.join("array");
-    let built = bnc()
-        .args(["tests/modules/bnjson-dom-array/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNJson array fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled array fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "array\n5\nalpha\n7\nTRUE\n1.25\n9\noob-rejected\noob-set-rejected\narray-wrong-kind-rejected\n"
-    );
-}
-
-/// Nested `SetJson` / `GetJson` / Clone compile and match the interpreter.
-#[test]
-fn compiled_bnjson_dom_nested_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-json-nested-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("json nested directory");
-    let artifact = directory.join("nested");
-    let built = bnc()
-        .args(["tests/modules/bnjson-dom-nested/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNJson nested fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled nested fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "pardal\nparent-intact\npardal\nmissing-nested-rejected\nv\n"
-    );
-}
-
-/// Companion Encode/Decode compiles and matches the interpreter (A8 / A4).
-#[test]
-fn compiled_bnjson_companion_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!("bn-json-companion-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("json companion directory");
-    let artifact = directory.join("companion");
-    let built = bnc()
-        .args(["tests/modules/bnjson-companion/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the BNJson companion fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled companion fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "{\"name\":\"eagle\",\"wings\":2}\neagle\n2\ndecode-error TRUE\n"
-    );
 }
 
 /// The companion log is `<product>.bnbuild.log`, appended to
@@ -2337,184 +1363,4 @@ fn companion_log_never_replaces_or_hides_the_product() {
     assert!(String::from_utf8_lossy(&refused.stderr).starts_with("error[CONFIG_INVALID]"));
     assert!(!same.exists());
     fs::remove_dir_all(directory).expect("remove companion test directory");
-}
-
-/// What `tests/modules/bncrypto-policy` prints on both backends: 4 is
-/// `UNSUPPORTED_ALGORITHM`, 5 is `LEGACY_DISABLED`.
-const BNCRYPTO_POLICY_OUTPUT: &str = "hash-blake3 ok\nhash-blake3-fips 4\nhash-sha3-fips ok\nhasher-blake2b-fips 4\nhash-md5-allow-legacy 5\nhash-blake3-next-call ok\nmac-blake3-fips 4\nmac-stream-blake3-fips 4\nmac-hmac384-fips ok\nkeypair-x25519 ok\nkeypair-x25519-fips 4\nkeypair-ed25519-fips ok\n";
-
-/// `EncryptWith` and `DecryptWith`: the AAD is bound, the `KEYID` names the key, an unsupported algorithm and a wrong key are Errors.
-#[test]
-fn compiled_bncrypto_aead_options_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_aead_options_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-aead-options/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "order 17\naad-bound\nwrong-key-is-error\ndefaults-open-with-decrypt\nalg-refused\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-/// A `BNCrypto` handle widened into `T OR Error` keeps its value; a program class named `SecretKey` stays an object.
-#[test]
-fn compiled_bncrypto_widened_handles_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_widened_handles_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-widened-handles/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "64\nsealed\npublic-kept\nuser\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-/// `HashPasswordWith`, `NeedsRehash`, `DeriveKey` and `DeriveSubkey`: cost floor, fail-safe rehash, deterministic derived keys, refusals as Errors.
-#[test]
-fn compiled_bncrypto_kdf_options_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_kdf_options_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-kdf-options/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "cost-recorded\nverifies\nfloor-is-reached\nstronger-target-needs-rehash\nmalformed-needs-rehash\nbelow-floor-refused\nderive-key-deterministic\n256\nDERIVED\nARGON2ID\nsubkey-labelled\nHKDF\nempty-context-refused\nzeroized-master-refused\nshort-salt-refused\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-/// `EncryptFileWithPassword` and `DecryptFileWithPassword`: round trip, `WRONG_PASSWORD` without partial output, and no opening by key.
-#[test]
-fn compiled_bncrypto_password_file_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_password_file_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-password-file/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .current_dir(&directory)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "encrypted\nopened-with-password\nwrong-password\nno-partial-output\nnot-a-key-file\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
-}
-
-/// A zeroized key: `INVALID_ARGUMENT` with its operation for every `T OR Error` call, FALSE for `VerifyMac`, the key checked before the options.
-#[test]
-fn compiled_bncrypto_zeroized_key_matches_the_interpreter() {
-    let directory = std::env::temp_dir().join(format!(
-        "bn-compiled_bncrypto_zeroized_key_matches_the_interpreter-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&directory);
-    fs::create_dir_all(&directory).expect("fixture directory");
-    let artifact = directory.join("artifact");
-    let built = bnc()
-        .args(["tests/modules/bncrypto-zeroized-key/main.bn", "-o"])
-        .arg(&artifact)
-        .output()
-        .expect("compile the fixture");
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let run = Command::new(&artifact)
-        .output()
-        .expect("run the compiled fixture");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "Mac invalid-argument BNCrypto.Key\nMacWith invalid-argument BNCrypto.Key\nMacStream.New invalid-argument BNCrypto.Key\nHkdf invalid-argument BNCrypto.Key\nVerifyMac false\nEncryptWith invalid-argument BNCrypto.Key\n"
-    );
-    let _ = fs::remove_dir_all(&directory);
 }

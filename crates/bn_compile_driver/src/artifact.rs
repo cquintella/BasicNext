@@ -20,26 +20,8 @@ use bn_cli::{
 
 use crate::{
     options::BuildOptions,
-    toolchain::{
-        configured_bn_rt_lib, configured_bn_stdlib_lib, configured_bn_web_lib, configured_clang,
-    },
+    toolchain::{configured_bn_rt_lib, configured_clang, configured_library_archive},
 };
-
-fn uses_bn_stdlib(llvm: &str) -> bool {
-    [
-        "@bn_rt_crypto_",
-        "@bn_rt_sqlite_",
-        "@bn_rt_ffi_",
-        "@bn_rt_json_",
-        "@bn_rt_dataframe_",
-        "@bn_rt_dispatch_",
-        "@bn_rt_log_",
-        "@bn_rt_math_",
-        "@bn_web_",
-    ]
-    .iter()
-    .any(|prefix| llvm.contains(prefix))
-}
 
 /// Flags for every native executable. On Windows the emitted IR carries no
 /// target triple (clang would warn), links against the dynamic CRT that
@@ -51,6 +33,7 @@ pub(crate) fn native_program_link_args_for_os(target_os: &str) -> &'static [&'st
             "-Wno-override-module",
             "-fms-runtime-lib=dll",
             "-llegacy_stdio_definitions",
+            "-Wl,/FORCE:MULTIPLE",
         ]
     } else {
         &[]
@@ -63,7 +46,7 @@ pub(crate) fn native_program_link_args() -> &'static [&'static str] {
 
 /// Link-time removal of runtime code the program never reaches (a program
 /// links only what it uses, so the runtime archive can
-/// hold `BNWeb` without growing other programs). The MSVC linker already
+/// hold unused helpers without growing other programs). The MSVC linker already
 /// applies `/OPT:REF` by default.
 pub(crate) fn dead_code_link_args_for_os(target_os: &str) -> &'static [&'static str] {
     if target_os == "macos" {
@@ -83,7 +66,7 @@ pub(crate) fn dead_code_link_args() -> &'static [&'static str] {
 /// `rustc --print native-static-libs` for each target.
 pub(crate) fn native_runtime_link_args_for_os(target_os: &str) -> &'static [&'static str] {
     if target_os == "linux" {
-        &["-lm"]
+        &["-lm", "-ldl"]
     } else if target_os == "windows" {
         &[
             "-lbcrypt",
@@ -101,6 +84,51 @@ pub(crate) fn native_runtime_link_args_for_os(target_os: &str) -> &'static [&'st
 
 pub(crate) fn native_runtime_link_args() -> &'static [&'static str] {
     native_runtime_link_args_for_os(std::env::consts::OS)
+}
+
+/// Linker flags from `.binding` `link` directives for `target_os`.
+pub(crate) fn link_requirement_args_for_os(
+    links: &[bn_llvm::LinkRequirement],
+    target_os: &str,
+) -> Vec<String> {
+    use bn_llvm::{LinkKind, Platform};
+
+    let current = match target_os {
+        "macos" => Some(Platform::MacOs),
+        "linux" => Some(Platform::Linux),
+        "windows" => Some(Platform::Windows),
+        _ => None,
+    };
+    let Some(current) = current else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut args = Vec::new();
+    for requirement in links {
+        if requirement.platform != current {
+            continue;
+        }
+        if !seen.insert((
+            matches!(requirement.kind, LinkKind::Framework),
+            requirement.name.as_str(),
+        )) {
+            continue;
+        }
+        match requirement.kind {
+            LinkKind::Framework => {
+                args.push("-framework".into());
+                args.push(requirement.name.clone());
+            }
+            LinkKind::Library => {
+                args.push(format!("-l{}", requirement.name));
+            }
+        }
+    }
+    args
+}
+
+pub(crate) fn link_requirement_args(links: &[bn_llvm::LinkRequirement]) -> Vec<String> {
+    link_requirement_args_for_os(links, std::env::consts::OS)
 }
 
 /// Writes `bytes` to a file that must not exist yet (`create_new`: no
@@ -196,6 +224,7 @@ pub(crate) fn product_path(options: &Options) -> Option<std::path::PathBuf> {
 #[allow(clippy::too_many_lines)] // External tool command construction stays auditable here.
 pub(crate) fn emit_build_output(
     llvm: String,
+    link_metadata: &bn_llvm::NativeLinkMetadata,
     options: &Options,
     build_options: BuildOptions,
     process_log: &mut ProcessLog,
@@ -259,46 +288,60 @@ pub(crate) fn emit_build_output(
         command_args.extend(native_program_link_args().iter().map(ToString::to_string));
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
+        let prefer_release = build_options.optimization != crate::options::Optimization::None;
         let mut static_libs = Vec::new();
-        if llvm.contains("@bn_web_") {
-            let bn_web = match configured_bn_web_lib() {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(bn_web.display().to_string());
+        let mut provider_archives = Vec::new();
+        for archive in &link_metadata.archives {
+            let path =
+                match configured_library_archive(archive, &options.library_paths, prefer_release) {
+                    Ok(path) => path,
+                    Err(message) => {
+                        eprintln!(
+                            "{}",
+                            tool_diagnostic(
+                                DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                                message,
+                                &options.diagnostic_catalog,
+                            )
+                        );
+                        return tool_error();
+                    }
+                };
+            static_libs.push(path.display().to_string());
+            provider_archives.push((archive.clone(), path));
         }
-        if llvm.contains("@bn_rt_") || uses_bn_stdlib(&llvm) {
-            let runtime_archive = if uses_bn_stdlib(&llvm) {
-                configured_bn_stdlib_lib()
-            } else {
-                configured_bn_rt_lib()
-            };
-            let bn_rt = match runtime_archive {
-                Ok(path) => path,
-                Err(message) => {
-                    eprintln!(
-                        "{}",
-                        tool_diagnostic(
-                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                            message,
-                            &options.diagnostic_catalog,
-                        )
-                    );
-                    return tool_error();
-                }
-            };
-            static_libs.push(bn_rt.display().to_string());
+        let bn_rt = match configured_bn_rt_lib(prefer_release) {
+            Ok(path) => path,
+            Err(message) => {
+                eprintln!(
+                    "{}",
+                    tool_diagnostic(
+                        DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                        message,
+                        &options.diagnostic_catalog,
+                    )
+                );
+                return tool_error();
+            }
+        };
+        match crate::link_owner::verify_runtime_ownership(&bn_rt, &provider_archives) {
+            Ok(provenance) => {
+                process_log.event(LogLevel::Info, "link", "runtime-owner", provenance);
+            }
+            Err(message) => {
+                process_log.event(LogLevel::Error, "link", "runtime-owner", &message);
+                eprintln!(
+                    "{}",
+                    tool_diagnostic(
+                        DiagId::BUILD_EMISSION_FAILED,
+                        message,
+                        &options.diagnostic_catalog,
+                    )
+                );
+                return tool_error();
+            }
         }
+        static_libs.push(bn_rt.display().to_string());
 
         if !static_libs.is_empty() {
             #[cfg(target_os = "linux")]
@@ -320,32 +363,8 @@ pub(crate) fn emit_build_output(
             if debug_flag.is_none() {
                 command_args.extend(dead_code_link_args().iter().map(ToString::to_string));
             }
-            #[cfg(target_os = "linux")]
-            if llvm.contains("@bn_rt_ffi_") {
-                command_args.push("-ldl".to_string());
-            }
         }
-        if llvm.contains("@bn_web_") {
-            #[cfg(target_os = "macos")]
-            {
-                command_args.extend([
-                    "-framework".into(),
-                    "Security".into(),
-                    "-framework".into(),
-                    "CoreFoundation".into(),
-                    "-framework".into(),
-                    "SystemConfiguration".into(),
-                ]);
-            }
-            #[cfg(target_os = "linux")]
-            {
-                command_args.extend(["-lpthread".into(), "-ldl".into()]);
-            }
-            #[cfg(windows)]
-            {
-                command_args.extend(["-lsecur32".into(), "-lcrypt32".into()]);
-            }
-        }
+        command_args.extend(link_requirement_args(&link_metadata.links));
         command_args.extend(["-o".into(), output.into()]);
         process_log.event(
             LogLevel::Debug,

@@ -5,10 +5,16 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+impl ExpressionLowering for Builder<'_> {
+    fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        crate::stack::guarded(|| self.expression_unguarded(expression))
+    }
+}
+
 impl Builder<'_> {
     #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
-    pub(crate) fn expression(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
-        let ty = type_at(self.model, expression.span)?;
+    fn expression_unguarded(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        let ty = expression_type(self.model, expression)?;
         if let ExpressionKind::New {
             type_name,
             arguments,
@@ -51,7 +57,7 @@ impl Builder<'_> {
             ExpressionKind::Name { name } => {
                 let symbol_id = self
                     .model
-                    .expression(expression.span)
+                    .expression(expression.id)
                     .and_then(|e| e.symbol_id);
                 let is_constant = symbol_id
                     .is_some_and(|id| self.model.symbols.iter().any(|s| s.id == id && s.constant));
@@ -169,6 +175,20 @@ impl Builder<'_> {
                         ty,
                         span: expression.span,
                     }
+                } else if ty == Type::HostConfig {
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Type(bn_types::HOST_CONFIG.into()),
+                        ty,
+                        span: expression.span,
+                    }
+                } else if ty == Type::HostNativeHandle {
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Type(bn_types::HOST_NATIVE_HANDLE.into()),
+                        ty,
+                        span: expression.span,
+                    }
                 } else if matches!(ty, Type::TypeName(_) | Type::Module(_)) {
                     Instruction::Constant {
                         destination,
@@ -208,7 +228,7 @@ impl Builder<'_> {
                 {
                     Type::HostArgs
                 } else {
-                    type_at(self.model, operand.span)?
+                    expression_type(self.model, operand)?
                 };
                 let value = if operand_type == Type::HostArgs {
                     let value = self.value();
@@ -238,7 +258,7 @@ impl Builder<'_> {
                 }
             }
             ExpressionKind::SizeOf { operand } => {
-                let operand_type = type_at(self.model, operand.span)?;
+                let operand_type = expression_type(self.model, operand)?;
                 let value = self.expression(operand)?;
                 if let Some(size) = self.model.size_of(&operand_type) {
                     Instruction::Constant {
@@ -291,11 +311,27 @@ impl Builder<'_> {
                     span: expression.span,
                 }
             }
+            ExpressionKind::AsyncCoreSubmit { target, arguments } => {
+                let task = self.expression(target)?;
+                let mut args = Vec::with_capacity(arguments.len());
+                for argument in arguments {
+                    args.push(self.expression(argument)?);
+                }
+                Instruction::DispatchSubmit {
+                    destination,
+                    callee: None,
+                    queue: None,
+                    task,
+                    arguments: args,
+                    ty,
+                    span: expression.span,
+                }
+            }
             ExpressionKind::Call { callee, arguments } => {
                 if matches!(callee.kind, ExpressionKind::Super) {
                     let owner = self
                         .model
-                        .expression(expression.span)
+                        .expression(expression.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .ok_or_else(|| {
@@ -319,11 +355,11 @@ impl Builder<'_> {
                         span: expression.span,
                     }
                 } else {
-                    // Only a BNDispatch `Queue.Async` / `Ticket.Wait` is a dispatch
+                    // Only a standard library `Queue.Async` / `Ticket.Wait` is a dispatch
                     // submission or `AWAIT`; any other `Async` or `Wait` is a call.
                     let dispatch_member = |member: &str, class: &str| match &callee.kind {
                         ExpressionKind::Member { object, name } if name == member => {
-                            type_at(self.model, object.span).is_ok_and(|ty| {
+                            expression_type(self.model, object).is_ok_and(|ty| {
                                 crate::semantic::is_dispatch_class(
                                     &ty,
                                     &self.model.standard_modules,
@@ -335,13 +371,40 @@ impl Builder<'_> {
                     };
                     let is_async = dispatch_member("Async", "Queue");
                     let is_await = dispatch_member("Wait", "Ticket");
-                    if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
+                    let core_await_target = match &callee.kind {
+                        ExpressionKind::Member { object, name }
+                            if name == "Wait"
+                                && expression_type(self.model, object)
+                                    .is_ok_and(|ty| crate::semantic::is_core_task_type(&ty)) =>
+                        {
+                            Some(object.as_ref())
+                        }
+                        _ => None,
+                    };
+                    if let Some(target_expr) = core_await_target {
+                        let [timeout_expr] = arguments.as_slice() else {
+                            return Err(ir_error(
+                                bn_catalog::text("frontend", "msg.await_invalid_operands"),
+                                expression.span,
+                            ));
+                        };
+                        let ticket = self.expression(target_expr)?;
+                        let timeout = self.expression(timeout_expr)?;
+                        Instruction::DispatchAwait {
+                            destination,
+                            callee: None,
+                            ticket,
+                            timeout,
+                            ty,
+                            span: expression.span,
+                        }
+                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
                     {
                         let [argument] = arguments.as_slice() else {
                             return Err(ir_error("TYPEOF has invalid operands", expression.span));
                         };
                         let _ = self.expression(argument)?;
-                        let argument_type = type_at(self.model, argument.span)?;
+                        let argument_type = expression_type(self.model, argument)?;
                         Instruction::Constant {
                             destination,
                             value: Constant::String(crate::semantic::typeof_name(&argument_type)),
@@ -359,8 +422,8 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchSubmit {
                                 destination,
-                                callee,
-                                queue: *queue,
+                                callee: Some(callee),
+                                queue: Some(*queue),
                                 task: *task,
                                 arguments: rest.to_vec(),
                                 ty,
@@ -375,7 +438,7 @@ impl Builder<'_> {
                             };
                             Instruction::DispatchAwait {
                                 destination,
-                                callee,
+                                callee: Some(callee),
                                 ticket: *ticket,
                                 timeout: *timeout,
                                 ty,
@@ -439,8 +502,8 @@ impl Builder<'_> {
                 }
             }
             ExpressionKind::Member { object, name } => {
-                let object_type = type_at(self.model, object.span)?;
-                if is_bnmath_constant_owner(self.model, &object_type)
+                let object_type = expression_type(self.model, object)?;
+                if is_limits_constant_owner(self.model, &object_type)
                     && let Some(value) = math_constant(name)
                 {
                     let _ = self.expression(object)?;
@@ -481,7 +544,7 @@ impl Builder<'_> {
                 } else {
                     let owner = self
                         .model
-                        .expression(expression.span)
+                        .expression(expression.id)
                         .and_then(|resolved| resolved.member_target.as_ref())
                         .and_then(|target| target.owner.clone())
                         .unwrap_or_default();
@@ -577,9 +640,9 @@ impl Builder<'_> {
         prefix: bool,
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
-        // The place is evaluated once: read and written through it (0.6.md,
+        // The place is evaluated once: read and written through it (0.7.md,
         // "Evaluation order").
-        let ty = type_at(self.model, target.span)?;
+        let ty = expression_type(self.model, target)?;
         let place = self.resolve_place(target)?;
         let old = self.read_place_as(&place, target)?;
         let one = self.value();
@@ -604,5 +667,129 @@ impl Builder<'_> {
         });
         self.assign_place(place, new, &ty, span)?;
         Ok(if prefix { new } else { old })
+    }
+
+    pub(super) fn short_circuit(
+        &mut self,
+        destination: ValueId,
+        operator: &str,
+        left: &Expression,
+        right: &Expression,
+        span: Span,
+    ) -> Result<ValueId, Diagnostic> {
+        let left = self.expression(left)?;
+        let right_block = self.block();
+        let short_block = self.block();
+        let join = self.block();
+        let (then_block, else_block, short_value) = if operator == "AND" {
+            (right_block, short_block, false)
+        } else {
+            (short_block, right_block, true)
+        };
+        self.terminate(Terminator::Branch {
+            condition: left,
+            then_block,
+            else_block,
+        });
+        self.current = short_block;
+        let short_result = self.value();
+        self.emit(Instruction::Constant {
+            destination: short_result,
+            value: Constant::Boolean(short_value),
+            ty: Type::Boolean,
+            span,
+        });
+        self.terminate(Terminator::Jump { target: join });
+        self.current = right_block;
+        let right = self.expression(right)?;
+        let right_result = self.value();
+        self.emit(Instruction::Copy {
+            destination: right_result,
+            source: right,
+            ty: Type::Boolean,
+            span,
+        });
+        let right_end = self.current;
+        self.terminate(Terminator::Jump { target: join });
+        self.current = join;
+        self.emit(Instruction::Phi {
+            destination,
+            incoming: vec![(short_block, short_result), (right_end, right_result)],
+            ty: Type::Boolean,
+            span,
+        });
+        Ok(destination)
+    }
+
+    pub(super) fn type_test(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        let value = match &expression.kind {
+            ExpressionKind::TypeTest { type_ref } => {
+                let written = type_ref
+                    .alternatives
+                    .first()
+                    .map(type_test_name)
+                    .ok_or_else(|| ir_error("invalid IS type test", expression.span))?;
+                // HOST types are tested under the canonical name semantic
+                // analysis resolved (`HOST.Net.Address` for `N.Address`,
+                // `FS.File` for `Disk.File`).
+                match self.model.expression(expression.id) {
+                    Some(resolved)
+                        if resolved.type_name.starts_with("HOST.")
+                            || resolved.type_name == "FS.File" =>
+                    {
+                        resolved.type_name.clone()
+                    }
+                    // An imported type is tested by identity, whatever the import
+                    // alias: a library handle (`Log.Logger`, a provider module) by
+                    // its own name, a BN class (`Str.Tokenizer`) by
+                    // `#<module>.<Name>`, the identity its objects and the class
+                    // model carry.
+                    Some(resolved) if let Type::ImportedNamed { module, name } = &resolved.ty => {
+                        if self.model.standard_modules.contains(module) {
+                            name.clone()
+                        } else {
+                            format!("#{}.{name}", module.0)
+                        }
+                    }
+                    // `POINTER TO Log.Logger` is a pointer whose element is
+                    // the imported type. The test keeps `POINTER TO` and uses
+                    // that element's emitted name, not the import alias.
+                    Some(resolved)
+                        if let Type::Pointer { element, .. } = &resolved.ty
+                            && let Type::ImportedNamed { module, name } = element.as_ref() =>
+                    {
+                        let identity = if self.model.standard_modules.contains(module) {
+                            name.clone()
+                        } else {
+                            format!("#{}.{name}", module.0)
+                        };
+                        pointer_test_with_identity(&written, &identity)
+                    }
+                    _ => written,
+                }
+            }
+            ExpressionKind::Name { name } | ExpressionKind::Literal(Literal::TypeName(name)) => {
+                name.clone()
+            }
+            ExpressionKind::Literal(Literal::Null) => "NULL".into(),
+            ExpressionKind::Literal(Literal::NotAvailable) => "NA".into(),
+            ExpressionKind::Literal(Literal::EndOfFile) => "EOF".into(),
+            ExpressionKind::Literal(Literal::Special(value)) => value.clone(),
+            ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
+                let ExpressionKind::Literal(Literal::Special(value)) = &operand.kind else {
+                    return Err(ir_error("invalid IS test", expression.span));
+                };
+                format!("-{value}")
+            }
+            _ => return Err(ir_error("invalid IS test", expression.span)),
+        };
+        let destination = self.value();
+        self.emit(Instruction::Constant {
+            destination,
+            value: Constant::Type(value.clone()),
+            ty: Type::TypeName(value.clone()),
+            span: expression.span,
+        });
+        Ok(destination)
     }
 }

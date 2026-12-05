@@ -1,6 +1,5 @@
 // Deterministic parallel reliability simulation for four production lines.
 // Each task simulates 120 days with a periodic outage schedule.
-IMPORT BNDispatch AS Dispatch
 
 ASYNC FUNCTION LineA() AS VOID
     LET day AS INTEGER = 0
@@ -51,24 +50,17 @@ ASYNC FUNCTION LineD() AS VOID
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(4)
-    IF queue IS Error THEN
-        PRINT "queue error"
-        RETURN
-    END IF
-    LET a AS Dispatch.Ticket OR Error = ASYNC queue LineA()
-    LET b AS Dispatch.Ticket OR Error = ASYNC queue LineB()
-    LET c AS Dispatch.Ticket OR Error = ASYNC queue LineC()
-    LET d AS Dispatch.Ticket OR Error = ASYNC queue LineD()
+    LET a AS Task OR Error = ASYNC LineA()
+    LET b AS Task OR Error = ASYNC LineB()
+    LET c AS Task OR Error = ASYNC LineC()
+    LET d AS Task OR Error = ASYNC LineD()
     IF a IS Error OR b IS Error OR c IS Error OR d IS Error THEN
         PRINT "submission error"
-        queue.Close(1000)
         RETURN
     END IF
     AWAIT a(1000)
     AWAIT b(1000)
     AWAIT c(1000)
     AWAIT d(1000)
-    queue.Close(1000)
     PRINT "reliability simulation complete"
 END FUNCTION

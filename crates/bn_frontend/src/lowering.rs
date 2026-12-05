@@ -12,13 +12,16 @@ use crate::{
         compound_binary_operator,
     },
     diagnostic::Diagnostic,
-    module_graph::{ModuleGraph, ModuleId as FrontendModuleId, StandardModule},
+    module_graph::{ModuleGraph, ModuleId as FrontendModuleId},
     semantic::{SemanticModel, SymbolId as FrontendSymbolId, static_len},
     source::Span,
 };
 
 pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
+#[path = "lowering/method_index.rs"]
+mod method_index;
+use method_index::MethodIndex;
 #[path = "lowering/builder.rs"]
 mod builder;
 #[path = "lowering/field_layouts.rs"]
@@ -30,7 +33,9 @@ pub use bn_ir::{
     FieldSlot, Function, FunctionKind, Instruction, Module, ModuleId, SymbolId, Terminator,
     ValidatedModule, ValueId, validate, validate_module,
 };
+use builder::ExpressionLowering;
 use field_layouts::{lower_field_layout, record_owner, resolve_member_fields};
+use qualify::{class_method_name, qualified_class_name};
 
 pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
     SymbolId::from_raw(value.value())
@@ -38,14 +43,6 @@ pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
 
 fn ir_module_id(value: FrontendModuleId) -> ModuleId {
     ModuleId(value.0)
-}
-
-fn qualified_class_name(prefix: &str, name: &str) -> String {
-    if name.starts_with('#') {
-        name.to_string()
-    } else {
-        format!("{prefix}{name}")
-    }
 }
 
 /// The fully qualified names of the interfaces `program` declares.
@@ -167,13 +164,17 @@ fn collect_semantic_record_layouts(
     prefix: &str,
     layouts: &mut HashMap<String, PendingLayout>,
 ) {
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each owner fills its own layout entry: the order changes nothing"
+    )]
     for (owner, members) in &model.record_members {
         let owner = qualified_class_name(prefix, owner);
         layouts
             .entry(owner.clone())
             .or_insert_with(|| PendingLayout {
                 owner,
-                span: default_span(),
+                span: Span::unknown(),
                 fields: members
                     .iter()
                     .map(|member| PendingField {
@@ -265,7 +266,7 @@ enum AssignPlace {
 
 struct Builder<'a> {
     model: &'a SemanticModel,
-    methods: HashSet<String>,
+    methods: &'a MethodIndex,
     prefix: String,
     module_id: FrontendModuleId,
     blocks: Vec<OpenBlock>,
@@ -277,6 +278,10 @@ struct Builder<'a> {
     // Ownership (proposal `arc-shared-core-0.6.5`), decided here only.
     /// The ARC locals of each open block, in declaration order.
     scopes: Vec<Vec<(SymbolId, Type, Span)>>,
+    /// The function is an interactive session's entry: its outer scope belongs
+    /// to the session, which keeps those locals for later turns, so the turn
+    /// never releases it (ide-tooling.md, "Interactive sessions").
+    session_owned_scope: bool,
     /// Owned values nothing has consumed yet, with the span that made them.
     owned: Vec<(ValueId, Span)>,
     /// Owned values a loop still uses after the jump that would release a
@@ -309,7 +314,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         model,
         FrontendModuleId(0),
         "",
-        &collect_methods(program, ""),
+        &MethodIndex::new(collect_methods(program, "")),
     )?;
     let class_model = lowered_class_model(model, "");
     let mut pending_layouts = HashMap::new();
@@ -324,16 +329,8 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         field_layouts,
         class_model,
         interfaces: lowered_interfaces(program, ""),
-        bndata_providers: HashSet::new(),
-        bnmath_providers: HashSet::new(),
-        bnlog_providers: HashSet::new(),
-        bnjson_providers: HashSet::new(),
-        bnweb_providers: HashSet::new(),
-        bndispatch_providers: HashSet::new(),
-        bncrypto_providers: HashSet::new(),
-        bncompress_providers: HashSet::new(),
-        bnsqlite_providers: HashSet::new(),
-        bnffi_providers: HashSet::new(),
+        library_modules: HashMap::new(),
+        library_bindings: HashMap::new(),
         filesystem_import: filesystem_import_span(program),
         clock_import: clock_import_span(program),
         random_import: random_import_span(program),
@@ -341,14 +338,6 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         network_import: network_import_span(program),
         exec_import: exec_import_span(program),
         env_import: env_import_span(program),
-        bnlog_import: standard_import_span(program, "BNLog"),
-        bnweb_import: standard_import_span(program, "BNWeb"),
-        bncompress_import: standard_import_span(
-            program,
-            bn_catalog::text("modules", "module.compress"),
-        ),
-        bnsqlite_import: standard_import_span(program, "BNSqlite"),
-        bnffi_import: standard_import_span(program, "BNFfi"),
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -384,6 +373,59 @@ pub fn lower(program: &Program, model: &SemanticModel) -> Result<Module, Diagnos
     lower_validated(program, model).map(ValidatedModule::into_module)
 }
 
+#[derive(Debug, Default)]
+pub(crate) struct EditorLoweringCache {
+    methods: Option<MethodIndex>,
+    functions: HashMap<u64, Vec<Function>>,
+    pub(crate) misses: usize,
+}
+
+impl EditorLoweringCache {
+    pub(crate) fn clear(&mut self) {
+        self.functions.clear();
+    }
+
+    fn configure(&mut self, methods: &MethodIndex, revisions: &[u64]) {
+        if self.methods.as_ref() != Some(methods) {
+            self.functions.clear();
+            self.methods = Some(methods.clone());
+        }
+        let live: HashSet<_> = revisions.iter().copied().collect();
+        self.functions.retain(|revision, _| live.contains(revision));
+    }
+}
+
+pub(crate) fn lower_editor_graph(
+    graph: &ModuleGraph,
+    models: &[SemanticModel],
+    revisions: &[u64],
+    cache: &mut EditorLoweringCache,
+) -> Result<ValidatedModule, Diagnostic> {
+    validate_module(lower_graph_unvalidated(
+        graph,
+        models,
+        Some((revisions, cache)),
+    )?)
+}
+
+fn editor_functions(
+    cache: &mut Option<(&[u64], &mut EditorLoweringCache)>,
+    index: usize,
+    lower: impl FnOnce() -> Result<Vec<Function>, Diagnostic>,
+) -> Result<Vec<Function>, Diagnostic> {
+    let Some((revisions, cache)) = cache else {
+        return lower();
+    };
+    let key = revisions[index];
+    if let Some(functions) = cache.functions.get(&key) {
+        return Ok(functions.clone());
+    }
+    let functions = lower()?;
+    cache.functions.insert(key, functions.clone());
+    cache.misses += 1;
+    Ok(functions)
+}
+
 /// Lowers every module in an acyclic graph into one IR module.
 ///
 /// Imported functions are named `#id.name` so two modules may export `Soma`.
@@ -395,11 +437,15 @@ pub fn lower(program: &Program, model: &SemanticModel) -> Result<Module, Diagnos
 fn lower_graph_unvalidated(
     graph: &ModuleGraph,
     models: &[SemanticModel],
+    mut cache: Option<(&[u64], &mut EditorLoweringCache)>,
 ) -> Result<Module, Diagnostic> {
-    let mut method_names = HashSet::new();
+    let mut methods = MethodIndex::default();
     for loaded in &graph.modules {
         let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
-        method_names.extend(collect_methods(&loaded.program, &prefix));
+        methods.extend(collect_methods(&loaded.program, &prefix));
+    }
+    if let Some((revisions, cache)) = cache.as_mut() {
+        cache.configure(&methods, revisions);
     }
     let mut functions = Vec::new();
     let mut class_model = ClassModel::new();
@@ -407,10 +453,10 @@ fn lower_graph_unvalidated(
     let mut pending_layouts = HashMap::new();
     for loaded in &graph.modules {
         let index = usize::try_from(loaded.id.0)
-            .map_err(|_| ir_error("module index does not fit", default_span()))?;
+            .map_err(|_| ir_error("module index does not fit", Span::unknown()))?;
         let model = models
             .get(index)
-            .ok_or_else(|| ir_error("missing semantic model for module", default_span()))?;
+            .ok_or_else(|| ir_error("missing semantic model for module", Span::unknown()))?;
         let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
         // Standard modules contribute their class declarations (names only)
         // so a user class may implement a standard interface; their bodies
@@ -424,7 +470,10 @@ fn lower_graph_unvalidated(
                 class_model.add_interface(&sub, iface);
             }
         }
-        if let Some(standard) = loaded.standard_module {
+        // Every module's interfaces, a library's included: a call through
+        // one dispatches on the receiver's runtime class.
+        interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
+        if let Some(binding) = loaded.binding.as_ref() {
             // Its STRUCTs are values programs build (`Log.Event`); its classes
             // are native resources with no fields.
             collect_layouts(
@@ -436,23 +485,33 @@ fn lower_graph_unvalidated(
             );
             let declared = qualify::declared_type_names(&loaded.program);
             qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
-            // BNMath's STATIC fields are its range constants, folded where they
-            // are read (`is_bnmath_constant_owner`): they have no storage.
-            if standard == StandardModule::BNMath {
-                continue;
-            }
-            let mut data = lower_standard_module_data(
-                &loaded.program,
-                model,
-                loaded.id,
-                &prefix,
-                &method_names,
-            )?;
-            qualify::qualify_functions(&mut data, &prefix, &declared);
-            functions.extend(data);
+            // Standard modules exporting `Limits` fold their range constants
+            // where they are read (`is_limits_constant_owner`): no storage.
+            let skip_static = loaded.program.items.iter().any(|item| {
+                matches!(
+                    item,
+                    Item::Declaration {
+                        kind: DeclarationKind::Class,
+                        name,
+                        ..
+                    } if name == helpers::LIMITS_CLASS
+                )
+            });
+            functions.extend(editor_functions(&mut cache, index, || {
+                let mut data = lower_standard_module_data(
+                    &loaded.program,
+                    model,
+                    loaded.id,
+                    &prefix,
+                    &methods,
+                    binding,
+                    skip_static,
+                )?;
+                qualify::qualify_functions(&mut data, &prefix, &declared);
+                Ok(data)
+            })?);
             continue;
         }
-        interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
         let declared = qualify::declared_type_names(&loaded.program);
         collect_layouts(
             &loaded.program,
@@ -463,9 +522,11 @@ fn lower_graph_unvalidated(
         );
         collect_semantic_record_layouts(model, &prefix, &mut pending_layouts);
         qualify::qualify_layouts(&mut pending_layouts, &prefix, &declared);
-        let mut lowered = lower_program(&loaded.program, model, loaded.id, &prefix, &method_names)?;
-        qualify::qualify_functions(&mut lowered, &prefix, &declared);
-        functions.extend(lowered);
+        functions.extend(editor_functions(&mut cache, index, || {
+            let mut lowered = lower_program(&loaded.program, model, loaded.id, &prefix, &methods)?;
+            qualify::qualify_functions(&mut lowered, &prefix, &declared);
+            Ok(lowered)
+        })?);
     }
     let root = graph.modules.iter().find(|module| module.id == graph.root);
     let source_name = root.and_then(|module| module.program.source_name.clone());
@@ -497,28 +558,6 @@ fn lower_graph_unvalidated(
         .modules
         .iter()
         .find_map(|module| env_import_span(&module.program));
-    let bnlog_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNLog"));
-    let bnweb_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNWeb"));
-    let bncompress_import = graph.modules.iter().find_map(|module| {
-        standard_import_span(
-            &module.program,
-            bn_catalog::text("modules", "module.compress"),
-        )
-    });
-    let bnsqlite_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNSqlite"));
-    let bnffi_import = graph
-        .modules
-        .iter()
-        .find_map(|module| standard_import_span(&module.program, "BNFfi"));
     let (field_names, field_layouts) =
         lowered_field_metadata(&pending_layouts, &class_model.bases)?;
     let mut module = Module {
@@ -528,84 +567,21 @@ fn lower_graph_unvalidated(
         field_layouts,
         class_model,
         interfaces,
-        bndata_providers: graph
+        library_modules: graph
             .modules
             .iter()
+            .filter(|loaded| loaded.binding.is_some())
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNData))
-                    .then_some(ir_module_id(loaded.id))
+                let name = loaded.path.file_stem()?.to_str()?;
+                Some((ir_module_id(loaded.id), name.to_owned()))
             })
             .collect(),
-        bnmath_providers: graph
+        library_bindings: graph
             .modules
             .iter()
             .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNMath))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnlog_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNLog))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnjson_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNJson))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnweb_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNWeb))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bndispatch_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNDispatch))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bncrypto_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNCrypto))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bncompress_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNCompress))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnsqlite_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNSqlite))
-                    .then_some(ir_module_id(loaded.id))
-            })
-            .collect(),
-        bnffi_providers: graph
-            .modules
-            .iter()
-            .filter_map(|loaded| {
-                (loaded.standard_module == Some(StandardModule::BNFfi))
-                    .then_some(ir_module_id(loaded.id))
+                let table = loaded.binding.as_ref()?;
+                Some((ir_module_id(loaded.id), std::sync::Arc::clone(table)))
             })
             .collect(),
         filesystem_import,
@@ -615,11 +591,6 @@ fn lower_graph_unvalidated(
         network_import,
         exec_import,
         env_import,
-        bnlog_import,
-        bnweb_import,
-        bncompress_import,
-        bnsqlite_import,
-        bnffi_import,
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -635,7 +606,7 @@ pub fn lower_graph_validated(
     graph: &ModuleGraph,
     models: &[SemanticModel],
 ) -> Result<ValidatedModule, Diagnostic> {
-    validate_module(lower_graph_unvalidated(graph, models)?)
+    validate_module(lower_graph_unvalidated(graph, models, None)?)
 }
 
 /// Lowers a complete graph, retaining the historical module-returning API.
@@ -652,36 +623,16 @@ pub fn lower_graph(graph: &ModuleGraph, models: &[SemanticModel]) -> Result<Modu
 
 #[path = "lowering/lowering.rs"]
 mod program_lowering;
-use program_lowering::{
-    class_method_name, collect_methods, lower_program, lower_standard_module_data, module_prefix,
-};
+use program_lowering::{collect_methods, lower_program, lower_standard_module_data, module_prefix};
 
 #[path = "lowering/helpers.rs"]
 mod helpers;
 use helpers::{
     capability_constant, class_ir_name, clock_import_span, console_import_span, destructor_name,
-    display_type, env_import_span, exec_import_span, filesystem_import_span, folded_constant,
-    host_capability_constant, ir_error, is_bnmath_constant_owner, is_host_or_builtin_owner,
-    is_namespace_type, is_numeric_type_name, is_user_class_name, math_constant, module_constant,
-    named_or_void, namespace_function, network_import_span, pointer_test_with_identity,
-    random_import_span, standard_import_span, static_class_name, type_at, type_test_name,
+    display_type, env_import_span, exec_import_span, expression_type, filesystem_import_span,
+    folded_constant, host_capability_constant, ir_error, is_host_or_builtin_owner,
+    is_limits_constant_owner, is_namespace_type, is_numeric_type_name, is_user_class_name,
+    math_constant, module_constant, named_or_void, namespace_function, network_import_span,
+    pointer_test_with_identity, random_import_span, static_class_name, type_at, type_test_name,
     typed_literal_constant, user_class_name,
 };
-fn default_span() -> Span {
-    Span {
-        start: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        end: crate::source::Position {
-            source_id: crate::source::Position::UNKNOWN_SOURCE,
-            revision: crate::source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    }
-}

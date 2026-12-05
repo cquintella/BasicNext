@@ -61,12 +61,6 @@ fn site(state: &EmissionState) -> (i64, i64) {
 }
 
 /// A fresh register name `{prefix}{n}`.
-fn fresh(state: &mut EmissionState, prefix: &str) -> String {
-    let n = state.continuation_count;
-    state.continuation_count += 1;
-    format!("{prefix}{n}")
-}
-
 /// The header base of a region fat pointer (null stays null).
 pub(crate) fn region_base(
     text: &mut crate::ir::LlvmModule,
@@ -140,14 +134,7 @@ pub(crate) fn emit_ownership(
             ],
         ));
     };
-    if crate::log_emission::holds_counted_logger(module, ty) {
-        let symbol = match op {
-            Ownership::Retain => crate::log_emission::bnlog_retain_symbol(),
-            Ownership::Release => bnlog_release_symbol(),
-        };
-        let tag = fresh(state, "logown");
-        crate::log_emission::emit_logger_ownership(text, ty, operand, &tag, symbol);
-    } else if library_ownership::emit_if_counted(text, module, op, ty, operand, state) {
+    if library_ownership::emit_if_counted(text, module, op, ty, operand, state, emit_ownership) {
         // A counted library handle is an i64 in a pointer slot, not an object.
     } else if is_fs_file(ty) {
         // Before the object path: a file aggregate is not an ARC pointer.
@@ -156,10 +143,8 @@ pub(crate) fn emit_ownership(
         emit_host_handle_count(text, op, handle, ty, operand, state);
     } else if is_object_type(module, ty) || nullable_object(module, ty) {
         call(text, operand);
-    } else if general_alternative(ty).is_some() && object_class(module, ty).is_some() {
-        let name = fresh(state, "heldobj");
-        let object = held_object(text, ty, operand, &name);
-        call(text, &object);
+    } else if let Some(members) = general_alternative(ty) {
+        emit_general_alternative_ownership(text, module, op, members, operand, state);
     } else if is_region_type(ty) || is_nullable_region(ty) {
         // `POINTER TO T OR NULL` is the same `{ ptr, i32 }` fat pointer. The
         // count lives in the header 16 bytes before the data, as for `POINTER TO T`.
@@ -221,18 +206,21 @@ pub(crate) fn emit_ownership(
         );
         // An emptied slot (`Take` after `RELEASE`) holds no elements.
         let done = skip_if_null(text, &LlvmOperand::reg(format!("{tag}_data")), state);
-        for index in 0..count {
-            let element_reg = format!("{tag}_{index}");
+        // One loop over the elements, whatever their number: unrolling grew
+        // the code with the vector's length on every retain and release.
+        let data = LlvmOperand::reg(format!("{tag}_data"));
+        let count_len = usize::try_from(count).expect("vector length fits usize");
+        let walk = format!("{tag}_walk");
+        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+            let element_reg = format!("{walk}_element");
             text.assign(
                 format!("{element_reg}_ptr"),
                 LlvmInst::GetElementPtr {
-                    inbounds: false,
+                    // The index stays below the vector's length.
+                    inbounds: true,
                     elem_ty: llvm(element),
-                    ptr: LlvmOperand::reg(format!("{tag}_data")),
-                    indices: vec![(
-                        I64,
-                        LlvmOperand::int(i64::try_from(index).expect("vector index fits i64")),
-                    )],
+                    ptr: data.clone(),
+                    indices: vec![(I64, at.clone())],
                 },
             );
             text.assign(
@@ -250,16 +238,137 @@ pub(crate) fn emit_ownership(
                 &LlvmOperand::reg(&element_reg),
                 state,
             );
-        }
+        });
         join(text, done, state);
     } else if *ty == Type::String {
         emit_string_buffer(text, op, operand);
-    } else if contains_string(module, ty)
-        && !is_object_type(module, ty)
-        && object_class(module, ty).is_none()
-    {
+    } else if contains_string(module, ty) && !is_object_type(module, ty) {
         emit_alternative_string(text, op, ty, operand, state);
+    } else if contains_error(ty) {
+        emit_status_error_record(text, op, ty, operand, state);
     }
+}
+
+/// Applies `op` to the active reference-holding member of a general
+/// alternative (`{ i32 tag, ptr, i64 }`): class/interface objects, `STRING`
+/// buffers, and fixed vectors whose elements hold references.
+fn emit_general_alternative_ownership(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    op: Ownership,
+    members: &[Type],
+    operand: &crate::ir::LlvmOperand,
+    state: &mut EmissionState,
+) {
+    let managed = members
+        .iter()
+        .filter(|member| holds_references(module, member))
+        .collect::<Vec<_>>();
+    if managed.is_empty() {
+        return;
+    }
+    let layout = crate::general_alternative::layout();
+    let tag = fresh(state, "genown");
+    let done = format!("{tag}_done");
+    text.assign(
+        format!("{tag}_tag"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 0),
+    );
+    text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 1),
+    );
+    let tag_op = LlvmOperand::reg(format!("{tag}_tag"));
+    let ptr_op = LlvmOperand::reg(format!("{tag}_ptr"));
+
+    for (index, member) in managed.iter().enumerate() {
+        let Some(code) = bn_types::alternatives::member_code(member) else {
+            continue;
+        };
+        let step = format!("{tag}_m{index}");
+        let next = if index + 1 == managed.len() {
+            done.clone()
+        } else {
+            format!("{tag}_chk{}", index + 1)
+        };
+        text.assign(
+            format!("{step}_match"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                I32,
+                tag_op.clone(),
+                LlvmOperand::int(i64::from(code)),
+            ),
+        );
+        text.emit(LlvmInst::CondBr {
+            cond: LlvmOperand::reg(format!("{step}_match")),
+            true_dest: step.clone(),
+            false_dest: next.clone(),
+        });
+        state.control_flow.label(text, step.clone());
+        if is_object_type(module, member)
+            || crate::type_names::boxed_library_handle_class(module, member).is_some()
+        {
+            let glue = match op {
+                Ownership::Retain => arc_runtime::RETAIN,
+                Ownership::Release => arc_runtime::RELEASE,
+            };
+            let (line, column) = site(state);
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                glue,
+                vec![
+                    (Ptr, ptr_op.clone()),
+                    (I32, LlvmOperand::int(line)),
+                    (I32, LlvmOperand::int(column)),
+                ],
+            ));
+        } else if **member == Type::String || is_error_type(member) {
+            emit_string_buffer(text, op, &ptr_op);
+        } else if matches!(member, Type::Vector { .. }) {
+            let vec_ty = crate::layout::vector_ty();
+            text.assign(
+                format!("{step}_len64"),
+                LlvmInst::extract(layout.clone(), operand.clone(), 2),
+            );
+            text.assign(
+                format!("{step}_len"),
+                LlvmInst::cast(
+                    CastOp::Trunc,
+                    I64,
+                    LlvmOperand::reg(format!("{step}_len64")),
+                    I32,
+                ),
+            );
+            text.assign(
+                format!("{step}_v0"),
+                LlvmInst::insert(vec_ty.clone(), LlvmOperand::undef(), Ptr, ptr_op.clone(), 0),
+            );
+            text.assign(
+                format!("{step}_vec"),
+                LlvmInst::insert(
+                    vec_ty,
+                    LlvmOperand::reg(format!("{step}_v0")),
+                    I32,
+                    LlvmOperand::reg(format!("{step}_len")),
+                    1,
+                ),
+            );
+            emit_ownership(
+                text,
+                module,
+                op,
+                member,
+                &LlvmOperand::reg(format!("{step}_vec")),
+                state,
+            );
+        }
+        text.emit(LlvmInst::Br { dest: done.clone() });
+        if next != done {
+            state.control_flow.label(text, next);
+        }
+    }
+    state.control_flow.label(text, done);
 }
 
 /// `FS.File`, or an alternative that has `FS.File` as a member (`FS.File OR Error`).
@@ -271,9 +380,8 @@ fn is_fs_file(ty: &Type) -> bool {
     }
 }
 
-/// One strong reference on the file handle in field 2. An error alternative
-/// (field 0) holds no file. The call is `bn_rt_file_retain` / `bn_rt_file_release`,
-/// never `bn_rt_arc_retain`.
+/// One strong reference on the file handle in field 2, or on the error record
+/// in field 1 when field 0 is true.
 fn emit_file_count(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
@@ -297,13 +405,22 @@ fn emit_file_count(
         LlvmInst::extract(layout.clone(), operand.clone(), 0),
     );
     text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 1),
+    );
+    text.assign(
         format!("{tag}_handle"),
         LlvmInst::extract(layout, operand.clone(), 2),
     );
     text.emit(LlvmInst::CondBr {
         cond: LlvmOperand::reg(format!("{tag}_err")),
-        true_dest: format!("{tag}_done"),
+        true_dest: format!("{tag}_errrec"),
         false_dest: format!("{tag}_walk"),
+    });
+    state.control_flow.label(text, format!("{tag}_errrec"));
+    emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
+    text.emit(LlvmInst::Br {
+        dest: format!("{tag}_done"),
     });
     state.control_flow.label(text, format!("{tag}_walk"));
     text.emit(LlvmInst::call(
@@ -362,10 +479,19 @@ fn emit_host_handle_count(
             format!("{tag}_err"),
             LlvmInst::extract(layout.clone(), operand.clone(), 0),
         );
+        text.assign(
+            format!("{tag}_errptr"),
+            LlvmInst::extract(layout.clone(), operand.clone(), 1),
+        );
         text.emit(LlvmInst::CondBr {
             cond: LlvmOperand::reg(format!("{tag}_err")),
-            true_dest: format!("{tag}_done"),
+            true_dest: format!("{tag}_errrec"),
             false_dest: format!("{tag}_walk"),
+        });
+        state.control_flow.label(text, format!("{tag}_errrec"));
+        emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_errptr")));
+        text.emit(LlvmInst::Br {
+            dest: format!("{tag}_done"),
         });
         state.control_flow.label(text, format!("{tag}_walk"));
     }
@@ -402,8 +528,10 @@ fn emit_host_handle_count(
     }
 }
 
-/// `bn_rt_str_retain` / `bn_rt_str_release` on one STRING payload.
-fn emit_string_buffer(
+/// `bn_rt_str_retain` / `bn_rt_str_release` on one STRING or `TaggedErrorRecord`
+/// payload. Declares the runtime symbol on demand so modules without STRING
+/// operations can still refcount `Error` records.
+pub(crate) fn emit_string_buffer(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
     operand: &crate::ir::LlvmOperand,
@@ -412,11 +540,19 @@ fn emit_string_buffer(
         Ownership::Retain => "bn_rt_str_retain",
         Ownership::Release => "bn_rt_str_release",
     };
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: symbol.to_string(),
+        ret: I32,
+        params: vec![Ptr],
+        variadic: false,
+    });
     text.emit(LlvmInst::call(I32, symbol, vec![(Ptr, operand.clone())]));
 }
 
-/// A status or general alternative that holds a STRING. An error record is
-/// not a STRING. A general alternative releases field 1 only for the string tag.
+/// A status or sentinel alternative that holds a STRING. In `{ i1, ptr, i64 }`
+/// (`STRING OR Error`, `STRING OR NA OR Error`, `STRING OR EOF OR Error`),
+/// field 1 is always either a STRING payload (or immortal sentinel) or a
+/// refcounted `TaggedErrorRecord`, both managed by `bn_rt_str_retain/release`.
 fn emit_alternative_string(
     text: &mut crate::ir::LlvmModule,
     op: Ownership,
@@ -434,59 +570,64 @@ fn emit_alternative_string(
     if layout == crate::layout::handle_result_ty() {
         let tag = fresh(state, "strow");
         text.assign(
-            format!("{tag}_err"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 0),
-        );
-        text.assign(
             format!("{tag}_ptr"),
             LlvmInst::extract(layout, operand.clone(), 1),
         );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}_err")),
-            true_dest: format!("{tag}_done"),
-            false_dest: format!("{tag}_walk"),
-        });
-        state.control_flow.label(text, format!("{tag}_walk"));
         emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_done"));
+    }
+}
+
+/// Retains or releases the `TaggedErrorRecord` carried in field 1 of a bare
+/// `Error` or any non-reference `T OR Error` status aggregate (`{ i1, ptr, i64 }`,
+/// `{ i1, ptr }`, or `{ i1, ptr, i32 }`) whenever field 0 (the error bit) is set.
+fn emit_status_error_record(
+    text: &mut crate::ir::LlvmModule,
+    op: Ownership,
+    ty: &Type,
+    operand: &crate::ir::LlvmOperand,
+    state: &mut EmissionState,
+) {
+    let Some(layout) = llvm_type(ty) else {
+        return;
+    };
+    if !crate::layout::is_one_of(
+        &layout,
+        &[
+            crate::layout::handle_result_ty(),
+            crate::layout::status_pointer_ty(),
+            crate::layout::status_endpoint_ty(),
+        ],
+    ) {
         return;
     }
-    if layout == crate::general_alternative::layout() {
-        let Some(code) = bn_types::alternatives::member_code(&Type::String) else {
-            return;
-        };
-        let tag = fresh(state, "genstr");
-        text.assign(
-            format!("{tag}_tag"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 0),
-        );
-        text.assign(
-            format!("{tag}_ptr"),
-            LlvmInst::extract(layout, operand.clone(), 1),
-        );
-        text.assign(
-            format!("{tag}_isstr"),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                I32,
-                LlvmOperand::reg(format!("{tag}_tag")),
-                LlvmOperand::int(i64::from(code)),
-            ),
-        );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}_isstr")),
-            true_dest: format!("{tag}_walk"),
-            false_dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_walk"));
-        emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_done"));
+    let tag = fresh(state, "errown");
+    text.assign(
+        format!("{tag}_err"),
+        LlvmInst::extract(layout.clone(), operand.clone(), 0),
+    );
+    text.assign(
+        format!("{tag}_ptr"),
+        LlvmInst::extract(layout, operand.clone(), 1),
+    );
+    text.emit(LlvmInst::CondBr {
+        cond: LlvmOperand::reg(format!("{tag}_err")),
+        true_dest: format!("{tag}_walk"),
+        false_dest: format!("{tag}_done"),
+    });
+    state.control_flow.label(text, format!("{tag}_walk"));
+    emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
+    text.emit(LlvmInst::Br {
+        dest: format!("{tag}_done"),
+    });
+    state.control_flow.label(text, format!("{tag}_done"));
+}
+
+/// Whether `ty` is `Error` or an alternative containing `Error`.
+fn contains_error(ty: &Type) -> bool {
+    match ty {
+        _ if is_error_type(ty) => true,
+        Type::Alternative(members) => members.iter().any(contains_error),
+        _ => false,
     }
 }
 
@@ -521,9 +662,12 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 /// (the shapes `emit_ownership` handles).
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
-        || crate::log_emission::holds_counted_logger(module, ty)
         || nullable_object(module, ty)
-        || general_alternative(ty).is_some() && object_class(module, ty).is_some()
+        || general_alternative(ty).is_some_and(|members| {
+            members
+                .iter()
+                .any(|member| holds_references(module, member))
+        })
         || is_region_type(ty)
         || is_nullable_region(ty)
         || struct_owner(module, ty).is_some_and(|owner| {
@@ -533,6 +677,7 @@ pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
         })
         || matches!(ty, Type::Vector { element, .. } if holds_references(module, element))
         || *ty == Type::String
+        || contains_error(ty)
         || is_fs_file(ty)
         || host_handle(ty).is_some()
         || matches!(ty, Type::Alternative(_) if contains_string(module, ty))
@@ -540,7 +685,7 @@ pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
 }
 
 #[path = "library_ownership.rs"]
-mod library_ownership;
+pub(crate) mod library_ownership;
 
 /// Whether `ty` contains a STRING buffer the native code counts.
 pub(crate) fn contains_string(module: &Module, ty: &Type) -> bool {
@@ -589,23 +734,6 @@ pub(crate) fn weak_store_operand(
         ),
     );
     LlvmOperand::reg(&tag)
-}
-
-/// The object a weak binding or field reads from what it stores: the
-/// object while it lives, else null.
-pub(crate) fn weak_read(text: &mut crate::ir::LlvmModule, dest: &str, stored: &LlvmOperand) {
-    text.assign(
-        format!("{dest}_weakid"),
-        LlvmInst::cast(CastOp::PtrToInt, Ptr, stored.clone(), I64),
-    );
-    text.assign(
-        dest,
-        LlvmInst::call(
-            Ptr,
-            arc_runtime::WEAK_READ,
-            vec![(I64, LlvmOperand::reg(format!("{dest}_weakid")))],
-        ),
-    );
 }
 
 /// Registers the allocation at `base` (an object of the class named by the
@@ -754,7 +882,7 @@ pub(crate) fn lower_ownership_instruction(
                 LlvmOperand::reg(&field_ptr),
             ));
         }
-        // 0.6.md, "`STOP`": the check after a call that may stop, and the
+        // 0.7.md, "`STOP`": the check after a call that may stop, and the
         // code to stop with (see `arc_runtime::STOPPING_GLOBAL`).
         Instruction::Call {
             destination,

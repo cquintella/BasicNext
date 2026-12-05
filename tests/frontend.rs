@@ -10,6 +10,9 @@
     reason = "integration tests and test helpers"
 )]
 
+#[path = "support/mod.rs"]
+mod support;
+
 #[path = "support/migration_target.rs"]
 mod migration_target;
 
@@ -20,6 +23,8 @@ fn migrated_frontend_tests_match_the_ledger() {
 
 #[path = "frontend/compound_assignment.rs"]
 mod compound_assignment;
+#[path = "frontend/diagnostic_codes.rs"]
+mod diagnostic_codes;
 #[path = "frontend/host_fs_directories.rs"]
 mod host_fs_directories;
 #[path = "frontend/inexact_integer_literal.rs"]
@@ -36,6 +41,8 @@ mod loop_scope;
 mod module_graph;
 #[path = "frontend/narrowing_scope.rs"]
 mod narrowing_scope;
+#[path = "frontend/native_member_fixtures.rs"]
+mod native_member_fixtures;
 #[path = "frontend/numeric_literal_range.rs"]
 mod numeric_literal_range;
 #[path = "frontend/parser.rs"]

@@ -6,6 +6,7 @@
 
 # Interpreter options (bn_interpret_driver).
 option.format.expects = --format expects text or json
+option.library_path.expects = --library-path expects a directory
 option.format.eval_only = --format is available only with bni eval
 option.session.requires_json = --session requires --format json
 option.session.conflicting_source = bni eval --session cannot be combined with SOURCE or --stdin
@@ -27,15 +28,13 @@ option.emit.expects = --emit expects tokens, ast, typed-ast, ir, or llvm
 # Messages moved out of Rust source (text-literal gate).
 msg.target_expects_native = --target expects native
 msg.trace_failed = warning[TRACE_FAILED]: failed to create trace file {path}: {error}
-msg.bn_stdlib_lib = BN_STDLIB_LIB
-msg.bn_web_lib = BN_WEB_LIB
+msg.bn_home = BN_HOME
+msg.native_archive_invalid = Invalid native archive name: {archive}
+msg.native_archive_override_invalid = {setting} is not a file: {path}
+msg.native_archive_missing = Native archive {archive} not found; install it under BN_HOME/share/bn/lib or set {setting}; searched: {searched}
+msg.runtime_archive_missing = {file} not found; install it under $PREFIX/lib (scripts/install.sh), build the bn_rt crate (cargo build -p bn_rt) or set BN_RT_LIB; searched: {searched}
 msg.cargo_target_dir = CARGO_TARGET_DIR
-msg.libbn_stdlib_a_not_found_build_the_bn = libbn_stdlib.a not found; build the bn_stdlib library (cargo build -p bn_stdlib) or set BN_STDLIB_LIB
-msg.libbn_web_a_not_found_build_the_bn = libbn_web.a not found; build the bn_web library (cargo build -p bn_web) or set BN_WEB_LIB
-
-msg.bn_stdlib_lib_not_a_file = BN_STDLIB_LIB is not a file: {path}
-msg.bn_web_lib_not_a_file = BN_WEB_LIB is not a file: {path}
-help.bnc = {version}\nusage: bnc [compile-options] <entry.bn>\n\nCompiles the program to a native executable.\n\ncompile options:\n  -o, --output <file>        write the artifact to <file> (defaults to entry name)\n  --target native            select the target (default native)\n  --opt none|1|2|3|s         optimization level (default 2)\n  -g, --debug                emit debug information (DWARF; PDB on Windows)\n  --cpu native|generic       target host CPU instructions (default generic)\n  --emit llvm                print LLVM IR instead of compiling\n  --emit ir                  print the validated BN IR instead of compiling\n                             (tokens, ast and typed-ast are also accepted)\n{common_options}\nSee also: man bnc\nMore information: {book_url}\n
+help.bnc = {version}\nusage: bnc [compile-options] <entry.bn>\n\nCompiles the program to a native executable.\n\ncompile options:\n  -o, --output <file>        write the artifact to <file> (defaults to entry name)\n  --target native            select the target (default native)\n  --opt none|1|2|3|s         optimization level (default 2)\n  -g, --debug                emit debug information (DWARF; PDB on Windows)\n  --cpu native|generic       target host CPU instructions (default generic)\n  --emit llvm                print LLVM IR instead of compiling\n  --emit ir                  print the validated BN IR instead of compiling\n                             (tokens, ast and typed-ast are also accepted)\n  --dynamic-libraries        load native providers as shared objects at startup\n{common_options}\nSee also: man bnc\nMore information: {book_url}\n
 
 # REPL options and messages (bnr).
 help.bnr = {version}\nusage: bnr [options] [-- program-args]\n\nInteractive Read-Eval-Print Loop (REPL) for Basic Next.\n\noptions:\n  --no-filesystem            deny HOST.FileSystem imports\n  --ffi-path <dir>           add an ordered dynamic library search directory\n{common_options}\nSee also: man bnr\nMore information: {book_url}\n
@@ -70,9 +69,17 @@ msg.bnr_cfg_header = Control Flow Graph:
 msg.bnr_symbol_not_found = No documentation found for '{symbol}'
 msg.bnr_dataframe_dims = [{rows} rows × {cols} columns]
 msg.bnr_vector_more =   ... ({total} items)
-msg.bnr_autocomplete_modules = HOST,HOST.Net,HOST.Fs,BNCrypto,BNData,BNDispatch,BNJson,BNLog,BNMath,BNSqlite
+msg.bnr_autocomplete_modules = HOST,HOST.Net,HOST.FileSystem,BNCrypto,BNData,BNDispatch,BNJson,BNLog,BNMath,BNSqlite
 err.bnr_thread_start = error: cannot start the REPL thread: {error}
-bnr.query.json_stringify = FUNCTION Start() AS VOID\nLET txt AS STRING OR Error = BNJson.Json.Stringify(_)\nIF txt IS STRING THEN\nPRINT txt\nEND IF\nEND FUNCTION\n
-bnr.query.dataframe_preview = FUNCTION Start() AS VOID\nPRINT _.RowCount()\nPRINT _.ColumnCount()\nLET c AS INTEGER = 0\nWHILE c < _.ColumnCount()\nLET colName AS STRING OR Error = _.ColumnName(c)\nIF colName IS STRING THEN\nPRINT colName\nIF _.RowCount() > 0 THEN\nIF _.GetInteger(0, colName) IS INTEGER THEN\nPRINT "INTEGER"\nELSE IF _.GetFloat(0, colName) IS FLOAT THEN\nPRINT "FLOAT"\nELSE IF _.GetBoolean(0, colName) IS BOOLEAN THEN\nPRINT "BOOLEAN"\nELSE\nPRINT "STRING"\nEND IF\nELSE\nPRINT "ANY"\nEND IF\nEND IF\nc = c + 1\nEND WHILE\nLET r AS INTEGER = 0\nWHILE r < _.RowCount() AND r < 5\nLET cc AS INTEGER = 0\nWHILE cc < _.ColumnCount()\nLET colName AS STRING OR Error = _.ColumnName(cc)\nIF colName IS STRING THEN\nLET cell AS STRING OR NA OR Error = _.GetString(r, colName)\nIF cell IS STRING THEN\nPRINT cell\nELSE\nPRINT "NA"\nEND IF\nEND IF\ncc = cc + 1\nEND WHILE\nr = r + 1\nEND WHILE\nEND FUNCTION\n
+bnr.query.json_stringify = IF TRUE THEN\nLET txt AS STRING OR Error = BNJson.Json.Stringify(_)\nIF txt IS STRING THEN\nPRINT txt\nEND IF\nEND IF\n
+bnr.query.dataframe_preview = IF TRUE THEN\nPRINT _.RowCount()\nPRINT _.ColumnCount()\nLET c AS INTEGER = 0\nWHILE c < _.ColumnCount()\nLET colName AS STRING OR Error = _.ColumnName(c)\nIF colName IS STRING THEN\nPRINT colName\nIF _.RowCount() > 0 THEN\nIF _.GetInteger(0, colName) IS INTEGER THEN\nPRINT "INTEGER"\nELSE IF _.GetFloat(0, colName) IS FLOAT THEN\nPRINT "FLOAT"\nELSE IF _.GetBoolean(0, colName) IS BOOLEAN THEN\nPRINT "BOOLEAN"\nELSE\nPRINT "STRING"\nEND IF\nELSE\nPRINT "ANY"\nEND IF\nEND IF\nc = c + 1\nEND WHILE\nLET r AS INTEGER = 0\nWHILE r < _.RowCount() AND r < 5\nLET cc AS INTEGER = 0\nWHILE cc < _.ColumnCount()\nLET colName AS STRING OR Error = _.ColumnName(cc)\nIF colName IS STRING THEN\nLET cell AS STRING OR NA OR Error = _.GetString(r, colName)\nIF cell IS STRING THEN\nPRINT cell\nELSE\nPRINT "NA"\nEND IF\nEND IF\ncc = cc + 1\nEND WHILE\nr = r + 1\nEND WHILE\nEND IF\n
 
 
+
+# Interactive sessions (ide-tooling.md, "Interactive sessions").
+session.released = {name} was released: its type was defined again
+config.module_path.legacy = config.toml: {legacy} is no longer read; rename the key to {key}
+config.module_path.top_level = {key} must be declared at the top level
+config.module_path.once = {key} must be declared once at the top level
+config.module_path.array = {key} expects an array of paths
+config.module_path.quoted = {key} entries must be quoted strings

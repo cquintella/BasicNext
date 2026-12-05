@@ -5,7 +5,7 @@
 
 // A numeric literal stored in an alternative type takes its default type
 // when that is an alternative, else the only alternative of its class
-// (0.6.md, "Numeric literals in alternative types").
+// (0.7.md, "Numeric literals in alternative types").
 FUNCTION Start() AS VOID
     LET a AS FLOAT32 OR FLOAT64 = 1.5
     PRINT a IS FLOAT64, a IS FLOAT32

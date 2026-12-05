@@ -4,8 +4,9 @@
 //! a socket opened later in the same slot and answers `Net.CLOSED`, as in
 //! `bni`.
 
-use crate::handle_table_abi::GenerationTable;
+use crate::handle_table_abi::{GenerationTable, SLOT_CAPACITY, TAG_MASK_U32};
 use crate::net::{TcpListener, TcpStream, UdpPacket, UdpSocket};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(super) enum Handle {
@@ -15,13 +16,22 @@ pub(super) enum Handle {
     UdpPacket(UdpPacket),
 }
 
-/// The sockets of the module copy that runs on this thread (`bn_core_copy`):
+static NEXT_COPY_TAG: AtomicU32 = AtomicU32::new(1);
+
+/// The sockets of the module copy that runs on this thread (`bn_copy_abi`):
 /// a task's close when the task ends.
-#[derive(Default)]
 struct Sockets(Mutex<GenerationTable<Handle>>);
 
+impl Default for Sockets {
+    fn default() -> Self {
+        let raw = NEXT_COPY_TAG.fetch_add(1, Ordering::Relaxed);
+        let tag = (raw % (TAG_MASK_U32 - 1)) + 1;
+        Self(Mutex::new(GenerationTable::new_tagged(tag)))
+    }
+}
+
 fn table() -> Arc<Sockets> {
-    bn_core_copy::table::<Sockets>()
+    bn_copy_abi::table::<Sockets>()
 }
 
 pub(super) fn insert(handle: Handle) -> Result<i64, &'static str> {
@@ -30,9 +40,10 @@ pub(super) fn insert(handle: Handle) -> Result<i64, &'static str> {
         .0
         .lock()
         .map_err(|_| "network handle table poisoned")?;
-    // The quota the interpreter applies too (`bn_limits`).
+    // Process-wide socket quota is tracked in bn_core_net. The table handles
+    // task-local slot indexing and generations, holding any handle up to capacity.
     table
-        .insert(handle, bn_limits::web_limits().socket_handles_max)
+        .insert(handle, SLOT_CAPACITY)
         .ok_or("socket handle quota exceeded")
 }
 
@@ -71,30 +82,5 @@ pub(crate) fn with_mut<T>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Handle, insert, remove, with};
-    use crate::net::{Address, Endpoint, UdpSocket};
-
-    fn loopback_socket() -> UdpSocket {
-        UdpSocket::bind(Endpoint::new(
-            Address::parse("127.0.0.1").expect("loopback"),
-            0,
-        ))
-        .expect("bind loopback")
-    }
-
-    #[test]
-    fn a_closed_handle_never_reaches_the_socket_that_reuses_its_slot() {
-        let _lock = crate::network_test_lock();
-        let first = insert(Handle::UdpSocket(loopback_socket())).expect("insert handle");
-        assert!(with(first, |_| ()).expect("lookup").is_some());
-        assert!(remove(first).expect("close").is_some());
-        let second = insert(Handle::UdpSocket(loopback_socket())).expect("insert again");
-        assert_ne!(first, second, "a reused slot gets a new generation");
-        assert!(with(first, |_| ()).expect("lookup stale").is_none());
-        assert!(with(second, |_| ()).expect("lookup live").is_some());
-        assert!(remove(first).expect("stale close").is_none());
-        assert!(with(second, |_| ()).expect("still live").is_some());
-        let _ = remove(second);
-    }
-}
+#[path = "handles_tests.rs"]
+mod tests;

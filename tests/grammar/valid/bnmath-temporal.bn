@@ -3,11 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-IMPORT BNMath AS Math
-
 FUNCTION Start() AS VOID
-    LET timestamp AS TIMESTAMP = 0
-    LET date AS DATE = Math.TODATE(timestamp)
-    LET time AS TIME = Math.TOTIME(timestamp)
-    LET roundTrip AS TIMESTAMP = Math.TOTIMESTAMP(date, time)
+    LET timestamp AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000Z")
+    LET date AS DATE = Date.Parse("1970-01-01")
+    LET time AS TIME = Time.Parse("00:00:00.000")
+    LET roundTrip AS STRING = Timestamp.Format(timestamp)
+    PRINT date, time, roundTrip
 END FUNCTION
