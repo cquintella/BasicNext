@@ -11,7 +11,7 @@ are implemented across both backends (`bni` and `bnc`).
 | --- | --- |
 | `Date.Parse(text AS STRING)` | `DATE` from ISO 8601 `YYYY-MM-DD`; invalid text raises `INVALID_DATE`. |
 | `Time.Parse(text AS STRING)` | `TIME` from ISO 8601 `HH:MM:SS.mmm`; invalid text raises `INVALID_TIME`. |
-| `TimeZone.Parse(text AS STRING)` | `TIMEZONE` from a canonical IANA TZDB identifier; invalid text raises `INVALID_TIMEZONE`. |
+| `TimeZone.Parse(text AS STRING)` | `TIMEZONE` from text in the shape of a canonical IANA identifier; text of another shape raises `INVALID_TIMEZONE`. |
 | `Timestamp.Parse(text AS STRING)` | `TIMESTAMP` from RFC 3339; invalid text raises `PARSE_ERROR`. |
 | `Timestamp.Format(value AS TIMESTAMP)` | Canonical RFC 3339 `STRING`; an unrepresentable value raises `FORMAT_OUT_OF_RANGE`. |
 
@@ -43,6 +43,11 @@ IANA TZDB release. It is not silently performed by any UTC conversion.
 | `Timestamp.FromLocal(date AS DATE, time AS TIME, tz AS TIMEZONE)` | `TIMESTAMP` (milliseconds since Unix epoch in UTC) corresponding to local civil date and time in `tz`. |
 
 `TimeZone` stores a canonical IANA identifier. `TimeZone.Parse` accepts canonical
-IANA identifiers (`UTC`, `Area/Location`, `Etc/GMT*`). `Timestamp.AtZone` formats
+IANA identifiers (`UTC`, `Area/Location`, `Etc/GMT*`). `Parse` checks the
+shape only; it does not look the name up in the TZDB. An identifier of the right
+shape that the TZDB does not know (`Not/AZone`) is a `TIMEZONE` until an
+operation needs its rules: `TimeZone.Offset`, `TimeZone.IsDST`,
+`Timestamp.AtZone` and `Timestamp.FromLocal` raise `INVALID_TIMEZONE` then (BDFL
+decision, 2026-12-05). `Timestamp.AtZone` formats
 local civil components and timezone offset. `Timestamp.FromLocal` converts local
 civil date and time in a timezone back into UTC `TIMESTAMP`.

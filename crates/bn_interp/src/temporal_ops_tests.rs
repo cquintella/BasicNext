@@ -158,3 +158,24 @@ fn a_wrong_argument_count_or_type_is_refused_for_every_function() {
         );
     }
 }
+
+#[test]
+fn a_well_shaped_unknown_zone_parses_and_every_operation_that_needs_its_rules_refuses_it() {
+    let unknown =
+        call("TimeZone.Parse", &[text("Not/AZone")]).expect("Parse checks the shape only");
+    let when = timestamp(1_719_835_200_000);
+    let date = call("Date.Parse", &[text("2024-07-01")]).unwrap();
+    let time = call("Time.Parse", &[text("08:00:00.000")]).unwrap();
+    for (name, arguments) in [
+        ("TimeZone.Offset", vec![unknown.clone(), when.clone()]),
+        ("TimeZone.IsDST", vec![unknown.clone(), when.clone()]),
+        ("Timestamp.AtZone", vec![when, unknown.clone()]),
+        ("Timestamp.FromLocal", vec![date, time, unknown]),
+    ] {
+        assert_eq!(
+            call(name, &arguments).err(),
+            Some("INVALID_TIMEZONE".to_string()),
+            "{name}"
+        );
+    }
+}

@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_interp::lib/bn_interp::temporal_ops::tests::a_well_shaped_unknown_zone_parses_and_every_operation_that_needs_its_rules_refuses_it",
     "bn_interp::lib/bn_interp::program_tests::host::the_debug_hook_reports_each_instruction_with_its_function",
     "bn_interp::lib/bn_interp::program_tests::host::the_debug_control_sees_each_binding_typed_and_can_end_the_program",
     "bn_interp::lib/bn_interp::program_tests::host::an_unvalidated_module_is_validated_before_it_runs",
