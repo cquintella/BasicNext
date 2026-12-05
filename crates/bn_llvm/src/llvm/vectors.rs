@@ -289,7 +289,6 @@ fn emit_region_size_checks(
         format!("allocruleok{dest}"),
         &[
             bn_diag::DiagId::ALLOCATION_SIZE_INVALID,
-            bn_diag::DiagId::ALLOCATION_SIZE_OVERFLOW,
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
         ],
     );

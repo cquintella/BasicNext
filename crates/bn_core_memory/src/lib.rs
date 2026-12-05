@@ -36,9 +36,8 @@ const _: [(); 64] = [(); usize::BITS as usize];
 /// each, or the failure that stops `NEW`, by the first rule `count` breaks: a
 /// negative count is `ALLOCATION_SIZE_INVALID`; a count past `INTEGER` is
 /// `ALLOCATION_TOO_LARGE` whatever its byte size, as the region's `LEN` is an
-/// `INTEGER` (`0.7.md`, "Pointer region length"); a byte size past `u64` is
-/// `ALLOCATION_SIZE_OVERFLOW`; a byte size past `isize::MAX` is
-/// `ALLOCATION_TOO_LARGE`.
+/// `INTEGER` (`0.7.md`, "Pointer region length"); a byte size past `isize::MAX`,
+/// or past `u64`, is `ALLOCATION_TOO_LARGE`.
 ///
 /// # Errors
 /// The `RegionFailure` of the first rule `count` breaks.
@@ -56,12 +55,11 @@ pub fn region_length(count: i128, element_bytes: u64) -> Result<usize, RegionFai
         ));
     };
     let length = integer.unsigned_abs();
-    let bytes = u64::from(length)
+    let limit = isize::MAX.unsigned_abs() as u64;
+    let fits = u64::from(length)
         .checked_mul(element_bytes)
-        .ok_or_else(|| {
-            RegionFailure::new("allocation.overflow_code", "allocation.byte_overflow")
-        })?;
-    if bytes > isize::MAX.unsigned_abs() as u64 {
+        .is_some_and(|bytes| bytes <= limit);
+    if !fits {
         return Err(RegionFailure::new(
             "allocation.too_large_code",
             "allocation.host_limit",

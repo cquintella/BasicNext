@@ -205,8 +205,6 @@ crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_INVALID
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_INVALID
-crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_OVERFLOW
-crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_OVERFLOW
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_TOO_LARGE
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_TOO_LARGE
 crates/bn_diag/src/lib.rs	identifier	ASYNC_RETURN_TYPE

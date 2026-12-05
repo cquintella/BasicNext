@@ -45,7 +45,7 @@
     "bn_core_memory::lib/bn_core_memory::tests::a_negative_count_is_invalid",
     "bn_core_memory::lib/bn_core_memory::tests::a_count_above_the_largest_integer_is_too_large",
     "bn_core_memory::lib/bn_core_memory::tests::a_byte_size_past_the_host_limit_is_too_large",
-    "bn_core_memory::lib/bn_core_memory::tests::a_byte_size_past_the_address_range_overflows",
+    "bn_core_memory::lib/bn_core_memory::tests::a_byte_size_past_u64_is_too_large",
     "bn_core_memory::lib/bn_core_memory::tests::a_count_above_integer_is_too_large_even_when_its_byte_size_overflows",
     "bn_core_memory::lib/bn_core_memory::tests::a_count_past_the_address_range_is_too_large",
     "bn::test/programs::host_registry::host_config_registry_set_checks_the_resolved_symlink_target",

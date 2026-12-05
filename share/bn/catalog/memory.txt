@@ -3,8 +3,6 @@
 
 # ALLOCATION_SIZE_INVALID detail: the element count is negative.
 allocation.negative = numeric NEW length cannot be negative
-# ALLOCATION_SIZE_OVERFLOW detail: the byte size of the region does not fit.
-allocation.byte_overflow = allocation byte size overflowed
 # ALLOCATION_TOO_LARGE details.
 allocation.host_limit = allocation exceeds the host limit
 allocation.not_reserved = allocation payload cannot be reserved
@@ -12,5 +10,4 @@ allocation.length_not_integer = the region length does not fit INTEGER, the type
 
 # Registry codes of the region size rule (bn_rt::region_length).
 allocation.invalid_code = ALLOCATION_SIZE_INVALID
-allocation.overflow_code = ALLOCATION_SIZE_OVERFLOW
 allocation.too_large_code = ALLOCATION_TOO_LARGE

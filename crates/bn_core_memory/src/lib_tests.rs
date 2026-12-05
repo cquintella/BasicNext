@@ -42,9 +42,9 @@ fn a_byte_size_past_the_host_limit_is_too_large() {
 }
 
 #[test]
-fn a_byte_size_past_the_address_range_overflows() {
-    let expected = failure("allocation.overflow_code", "allocation.byte_overflow");
-    assert_eq!(expected.code, "ALLOCATION_SIZE_OVERFLOW");
+fn a_byte_size_past_u64_is_too_large() {
+    let expected = failure("allocation.too_large_code", "allocation.host_limit");
+    assert_eq!(expected.code, "ALLOCATION_TOO_LARGE");
     // 4 * 2^62 = 2^64, one past u64::MAX.
     assert_eq!(region_length(4, 1 << 62), Err(expected));
 }
