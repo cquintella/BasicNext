@@ -21,3 +21,6 @@ bn_diag = { path = "../bn_diag" }
 bn_ir = { path = "../bn_ir" }
 bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
+
+[dev-dependencies]
+bn_frontend = { path = "../bn_frontend" }

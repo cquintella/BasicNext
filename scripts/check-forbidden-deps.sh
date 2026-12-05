@@ -85,7 +85,11 @@ check_matches() {
       printf 'forbidden dependency (%s): %s\n' "$rule" "$record" >&2
       found=1
     fi
+  # Unit-test files (`*_tests.rs`, `tests.rs`) compile only under cfg(test):
+  # they may name bn_frontend through a dev-dependency, which shipped code
+  # cannot reach because Cargo does not link it into the library.
   done < <(rg -n --with-filename --no-heading --glob '*.rs' \
+    --glob '!*_tests.rs' --glob '!tests.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \
     -e '(^|[^[:alnum:]_])(semantic|ast|module_graph|frontend_session|lowering|keyword_registry)::' \
     -e '(^|[^[:alnum:]_])super::(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \

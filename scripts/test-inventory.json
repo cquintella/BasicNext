@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::an_alternative_is_a_tagged_triple_whose_tag_names_the_member",
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::an_interface_call_selects_each_implementer_by_class",
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::a_virtual_call_selects_each_override_by_class_and_falls_back_to_the_base",
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::struct_fields_are_stored_at_their_layout_offsets",
     "bn_runtime::test/heap::payload_reservation_failure_preserves_the_source_span",
     "bn::test/programs::compiler_parity::host_config_registry_get_alone_loads_the_startup_configuration_on_both_backends",
     "bn_dap::lib/bn_dap::tests::a_deep_stack_is_paged_within_the_message_bound",

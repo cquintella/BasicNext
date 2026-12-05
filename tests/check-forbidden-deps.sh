@@ -61,6 +61,18 @@ RS
 done
 echo "frontend-module spelling and re-lowering negatives passed"
 
+# A backend crate's unit-test files (`*_tests.rs`, `tests.rs`) compile only
+# under cfg(test) and may reach bn_frontend through a dev-dependency to build
+# real programs; shipped files still cannot.
+rm -f "$fixture/src/runtime/illegal.rs"
+printf 'use bn_frontend::module_graph::load_with_overlays;\n' > "$fixture/src/runtime/emitted_ir_tests.rs"
+if ! "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+  echo "checker refused a backend unit-test file that builds programs through bn_frontend" >&2
+  exit 1
+fi
+rm -f "$fixture/src/runtime/emitted_ir_tests.rs"
+echo "backend unit-test files may use the frontend"
+
 mkdir -p "$fixture/crates/bn_interp/src"
 for probe in 'use crate::libraries::web::execute_callback;' 'let s = crate::web::ServerState::new();' 'use tokio::net::TcpListener;' 'use crate::hosts::net::NetProvider;'; do
   cat > "$fixture/crates/bn_interp/src/illegal.rs" <<RS

@@ -717,3 +717,7 @@ use layout::{
     field_byte_offset, field_type, is_struct_type, llvm_storage_layout, struct_copy_supported,
     struct_owner,
 };
+
+#[cfg(test)]
+#[path = "llvm/emitted_ir_tests.rs"]
+mod emitted_ir_tests;

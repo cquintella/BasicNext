@@ -326,6 +326,7 @@ dependencies = [
  "bn_catalog",
  "bn_core_text",
  "bn_diag",
+ "bn_frontend",
  "bn_ir",
  "bn_source",
  "bn_types",
