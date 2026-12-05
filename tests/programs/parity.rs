@@ -29,7 +29,7 @@ use rustix::{
 #[cfg(unix)]
 use wait_timeout::ChildExt;
 
-use crate::support::{TestDir, bnc, bni};
+use crate::support::{TestDir, bnc, bni, remove_product};
 
 /// The process log's text with its field escapes undone (`\\` is `\`, `\s`
 /// is a space) and every path separator written `/`: values may hold
@@ -80,7 +80,7 @@ fn native_matches_interpreter(path: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -97,7 +97,7 @@ fn native_matches_interpreter(path: &str) {
     let interpreted = bni().args(["run", path]).output().expect("run interpreter");
     assert_eq!(compiled.status.code(), interpreted.status.code(), "{path}");
     assert_eq!(compiled.stdout, interpreted.stdout, "{path}");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 }
 
 fn native_and_interpreter_print(path: &str, expected: &str) {
@@ -106,7 +106,7 @@ fn native_and_interpreter_print(path: &str, expected: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -121,7 +121,7 @@ fn native_and_interpreter_print(path: &str, expected: &str) {
         .output()
         .expect("run compiled artifact");
     let interpreted = bni().args(["run", path]).output().expect("run interpreter");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 
     assert_eq!(
         interpreted.status.code(),
@@ -153,7 +153,7 @@ fn native_matches_interpreter_with_input(path: &str, input: &str) {
         std::process::id(),
         path.replace(['/', '.'], "_")
     ));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("temporary path")])
         .output()
@@ -198,7 +198,7 @@ fn native_matches_interpreter_with_input(path: &str, input: &str) {
 
     assert_eq!(compiled.status.code(), interpreted.status.code(), "{path}");
     assert_eq!(compiled.stdout, interpreted.stdout, "{path}");
-    let _ = fs::remove_file(output_path);
+    remove_product(&output_path);
 }
 
 #[test]
@@ -1147,7 +1147,7 @@ fn build_executes_dispatch_examples_with_equivalent_results() {
             std::process::id(),
             path.replace(['/', '.'], "_")
         ));
-        let _ = fs::remove_file(&artifact);
+        remove_product(&artifact);
         let built = bnc()
             .args([path, "-o", artifact.to_str().expect("UTF-8 path")])
             .output()
@@ -1179,7 +1179,7 @@ fn build_executes_dispatch_examples_with_equivalent_results() {
         interpreted_prefix.sort_unstable();
         compiled_prefix.sort_unstable();
         assert_eq!(interpreted_prefix, compiled_prefix, "{path}");
-        let _ = fs::remove_file(&artifact);
+        remove_product(&artifact);
     }
 }
 
@@ -1244,7 +1244,7 @@ fn compiled_console_tty_errors_match_interpreter() {
 
     let output_path =
         std::env::temp_dir().join(format!("basicnext-console-tty-{}", std::process::id()));
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     let built = bnc()
         .args([path, "-o", output_path.to_str().expect("path")])
         .output()
@@ -1258,7 +1258,7 @@ fn compiled_console_tty_errors_match_interpreter() {
     let compiled = Command::new(&output_path)
         .output()
         .expect("run compiled console-size");
-    let _ = fs::remove_file(&output_path);
+    remove_product(&output_path);
     assert_eq!(compiled.status.code(), Some(1));
     let compiled_err = String::from_utf8_lossy(&compiled.stderr);
     assert!(

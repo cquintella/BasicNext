@@ -73,7 +73,7 @@ fn debug_control_can_terminate_before_user_instruction() {
 #[test]
 fn debug_view_inside_a_hot_loop_shows_the_iteration_values() {
     const LOOP_BODY_LINE: usize = 4;
-    const PAUSED_ITERATION: &str = "Integer(500, Int32)";
+    const PAUSED_ITERATION: &str = "500 AS INT32";
     let path = unique_temp("debug-hot-loop.bn");
     fs::write(
         &path,
@@ -119,7 +119,7 @@ fn debug_view_inside_a_hot_loop_shows_the_iteration_values() {
     assert_eq!(
         paused,
         Some(vec![
-            "Integer(124750, Int32)".to_string(),
+            "124750 AS INT32".to_string(),
             PAUSED_ITERATION.to_string()
         ])
     );

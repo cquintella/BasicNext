@@ -175,6 +175,16 @@ fn retain_failure(
     Ok(path)
 }
 
+/// Removes a product `bnc` built and its companion `<product>.bnbuild.log`:
+/// the build writes the log beside the product, so a test that removes only
+/// the product leaves the log in `$TMPDIR`.
+pub fn remove_product(product: &Path) {
+    drop(fs::remove_file(product));
+    let mut log = product.as_os_str().to_os_string();
+    log.push(".bnbuild.log");
+    drop(fs::remove_file(PathBuf::from(log)));
+}
+
 pub fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
