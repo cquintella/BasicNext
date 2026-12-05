@@ -546,11 +546,25 @@ fn handle_export(accumulator: &SessionAccumulator) -> JsonValue {
     })
 }
 
+/// Serves the session protocol on the process's standard input and output.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub(crate) fn run_session_server(
     options: &Options,
     interpreter: &crate::options::InterpreterOptions,
+) -> ExitCode {
+    serve(options, interpreter, io::stdin().lock(), &mut io::stdout())
+}
+
+/// Serves the session protocol: one JSON request per line of `input`, one
+/// JSON response per line of `output`, flushed before the next request is
+/// read (the client waits for each answer). Ends at end of input, at a
+/// `quit` request, or with a tool error when `output` can no longer be
+/// written (the client is gone).
+pub(crate) fn serve(
+    options: &Options,
+    interpreter: &crate::options::InterpreterOptions,
+    input: impl BufRead,
+    output: &mut impl Write,
 ) -> ExitCode {
     let host = match crate::environment::host_env(options, interpreter, Vec::new()) {
         Ok(host) => host,
@@ -567,7 +581,7 @@ pub(crate) fn run_session_server(
                     "message": message,
                 }],
             });
-            println!("{error_json}");
+            let _ = respond(output, &error_json);
             return tool_error();
         }
     };
@@ -576,92 +590,86 @@ pub(crate) fn run_session_server(
     let mut accumulator = SessionAccumulator::new();
     accumulator.set_module_roots(options.module_paths.clone());
 
-    let stdin = io::stdin();
-    for line in stdin.lock().lines() {
+    for line in input.lines() {
         let Ok(line) = line else { break };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
 
-        let Ok(req) = serde_json::from_str::<JsonValue>(trimmed) else {
-            let err_msg = bn_catalog::text("cli", "msg.session_invalid_json");
-            let config_invalid = bn_diag::DiagId::CONFIG_INVALID.code();
-            println!(
-                "{}",
-                json!({
-                    "ok": false,
-                    "diagnostics": [{
-                        "code": config_invalid,
-                        "severity": "error",
-                        "phase": "protocol",
-                        "message": err_msg,
-                    }]
-                })
-            );
-            let _ = io::stdout().flush();
-            continue;
+        let resp = match serde_json::from_str::<JsonValue>(trimmed) {
+            Err(_) => protocol_error("msg.session_invalid_json"),
+            Ok(req) => match req["action"].as_str() {
+                None => protocol_error("msg.session_action_missing"),
+                Some("quit") => {
+                    return if respond(output, &json!({"ok": true})).is_ok() {
+                        ExitCode::SUCCESS
+                    } else {
+                        tool_error()
+                    };
+                }
+                Some(action) => dispatch(
+                    action,
+                    &req,
+                    options,
+                    interpreter,
+                    &mut accumulator,
+                    &mut session,
+                ),
+            },
         };
-
-        let Some(action) = req["action"].as_str() else {
-            let err_msg = bn_catalog::text("cli", "msg.session_action_missing");
-            let config_invalid = bn_diag::DiagId::CONFIG_INVALID.code();
-            println!(
-                "{}",
-                json!({
-                    "ok": false,
-                    "diagnostics": [{
-                        "code": config_invalid,
-                        "severity": "error",
-                        "phase": "protocol",
-                        "message": err_msg,
-                    }]
-                })
-            );
-            let _ = io::stdout().flush();
-            continue;
-        };
-
-        if action == "quit" {
-            println!("{}", json!({"ok": true}));
-            let _ = io::stdout().flush();
-            break;
+        if respond(output, &resp).is_err() {
+            return tool_error();
         }
-
-        let resp = match action {
-            "classify" => handle_classify(&req, options),
-            "submit" => handle_submit(&req, options, &mut accumulator, &mut session),
-            "type" => handle_type(&req, options, &mut accumulator),
-            "bindings" => handle_bindings(&accumulator, &session),
-            "policy" => handle_policy(options, interpreter),
-            "reset" => handle_reset(&mut accumulator, &mut session),
-            "ir" => handle_ir(&req, &mut accumulator),
-            "cfg" => handle_cfg(&req, &mut accumulator),
-            "arc" => handle_arc(&session),
-            "bench" => handle_bench(&req, options, &mut accumulator, &mut session),
-            "complete" => handle_complete(&req, options, &accumulator),
-            "doc" => handle_doc(&req, options),
-            "export" => handle_export(&accumulator),
-            _ => {
-                let err_msg = bn_catalog::text("cli", "msg.session_unknown_action");
-                let config_invalid = bn_diag::DiagId::CONFIG_INVALID.code();
-                json!({
-                    "ok": false,
-                    "diagnostics": [{
-                        "code": config_invalid,
-                        "severity": "error",
-                        "phase": "protocol",
-                        "message": err_msg,
-                    }]
-                })
-            }
-        };
-
-        println!("{resp}");
-        let _ = io::stdout().flush();
     }
 
     ExitCode::SUCCESS
+}
+
+/// The response to one request whose `action` is not `quit`.
+fn dispatch(
+    action: &str,
+    req: &JsonValue,
+    options: &Options,
+    interpreter: &crate::options::InterpreterOptions,
+    accumulator: &mut SessionAccumulator,
+    session: &mut InteractiveSession,
+) -> JsonValue {
+    match action {
+        "classify" => handle_classify(req, options),
+        "submit" => handle_submit(req, options, accumulator, session),
+        "type" => handle_type(req, options, accumulator),
+        "bindings" => handle_bindings(accumulator, session),
+        "policy" => handle_policy(options, interpreter),
+        "reset" => handle_reset(accumulator, session),
+        "ir" => handle_ir(req, accumulator),
+        "cfg" => handle_cfg(req, accumulator),
+        "arc" => handle_arc(session),
+        "bench" => handle_bench(req, options, accumulator, session),
+        "complete" => handle_complete(req, options, accumulator),
+        "doc" => handle_doc(req, options),
+        "export" => handle_export(accumulator),
+        _ => protocol_error("msg.session_unknown_action"),
+    }
+}
+
+/// A protocol-phase `CONFIG_INVALID` response with the catalog text `key`.
+fn protocol_error(key: &str) -> JsonValue {
+    json!({
+        "ok": false,
+        "diagnostics": [{
+            "code": bn_diag::DiagId::CONFIG_INVALID.code(),
+            "severity": "error",
+            "phase": "protocol",
+            "message": bn_catalog::text("cli", key),
+        }]
+    })
+}
+
+/// Writes `response` as one line and flushes it to the client.
+fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
+    writeln!(output, "{response}")?;
+    output.flush()
 }
 
 /// One line per carried variable a turn released (ide-tooling.md,
@@ -677,3 +685,7 @@ fn released_notices(released: &[String]) -> String {
         text
     })
 }
+
+#[cfg(test)]
+#[path = "session_server_tests.rs"]
+mod tests;
