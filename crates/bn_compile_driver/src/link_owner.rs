@@ -69,3 +69,7 @@ fn require_symbol<'a>(
         .map(String::as_str)
         .ok_or_else(|| format!("{rt_file}:{symbol}"))
 }
+
+#[cfg(test)]
+#[path = "link_owner_tests.rs"]
+mod tests;

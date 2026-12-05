@@ -24,3 +24,7 @@ pub(crate) mod toolchain;
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "build_tests.rs"]
+mod build_tests;
