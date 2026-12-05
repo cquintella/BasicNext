@@ -33,3 +33,11 @@ pub(crate) mod session_server;
 pub const BNI_VERSION: &str = concat!("bni ", env!("CARGO_PKG_VERSION"));
 /// Interactive interpreter version line for binaries assembled against this driver.
 pub const BNR_VERSION: &str = concat!("bnr ", env!("CARGO_PKG_VERSION"));
+
+#[cfg(test)]
+#[path = "cli_tests.rs"]
+mod cli_tests;
+
+#[cfg(test)]
+#[path = "test_support.rs"]
+mod test_support;
