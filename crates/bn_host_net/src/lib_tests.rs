@@ -1,5 +1,4 @@
 use std::io::Write;
-use std::sync::{Arc, Mutex};
 
 use bn_diag::DiagId;
 use bn_interp::HostEnv;
@@ -119,8 +118,8 @@ impl CoreContext for TestCore {
 
     fn library_insert(&mut self, _library: &'static str, _provider: Box<dyn Provider>) {}
 
-    fn register_async_output(&mut self) -> Arc<Mutex<Vec<u8>>> {
-        Arc::new(Mutex::new(Vec::new()))
+    fn register_async_output(&mut self) -> bn_interp::task_output::TaskOutput {
+        bn_interp::task_output::TaskOutput::default()
     }
 }
 
