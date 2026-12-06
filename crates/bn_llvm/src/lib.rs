@@ -458,26 +458,26 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
             _ => {}
         }
     }
-    if module.clock_import.is_some() {
-        ceiling = ceiling.with(Capability::Clock);
-    }
-    if module.random_import.is_some() {
-        ceiling = ceiling.with(Capability::Random);
-    }
-    if module.exec_import.is_some() {
-        ceiling = ceiling.with(Capability::Exec);
-    }
-    if module.env_import.is_some() {
-        ceiling = ceiling.with(Capability::Env);
-    }
-    if module.console_import.is_some() {
-        ceiling = ceiling.with(Capability::Console);
-    }
-    if module.filesystem_import.is_some() {
-        ceiling = ceiling.with(Capability::FileSystem);
-    }
-    if module.network_import.is_some() {
-        ceiling = ceiling.with(Capability::Net);
+    // The capabilities the program uses, with or without `IMPORT`; a
+    // standard library's console and file destinations still follow
+    // `IMPORT HOST.Console` and `IMPORT HOST.FileSystem`, as its contract
+    // states, so those imports count too.
+    let uses = &module.host_uses;
+    for (used, capability) in [
+        (uses.clock, Capability::Clock),
+        (uses.random, Capability::Random),
+        (uses.exec, Capability::Exec),
+        (uses.env, Capability::Env),
+        (uses.console.or(module.console_import), Capability::Console),
+        (
+            uses.filesystem.or(module.filesystem_import),
+            Capability::FileSystem,
+        ),
+        (uses.net, Capability::Net),
+    ] {
+        if used.is_some() {
+            ceiling = ceiling.with(capability);
+        }
     }
     if !module.library_modules.is_empty() {
         ceiling = ceiling.with(Capability::LibraryDispatch);

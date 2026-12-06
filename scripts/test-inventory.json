@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::host_without_import::a_session_turn_counts_as_the_body_of_start",
+    "bn::test/programs::host_without_import::args_and_env_reads_outside_start_are_refused",
+    "bn::test/programs::host_without_import::a_native_handle_base_needs_no_import",
+    "bn::test/programs::host_without_import::availability_follows_use_not_import",
+    "bn::test/programs::host_without_import::a_policy_denies_a_capability_used_without_an_import",
+    "bn::test/programs::host_without_import::an_aliased_import_runs_the_same",
+    "bn::test/programs::host_without_import::a_capability_runs_without_an_import_on_both_backends",
     "bn_interp::lib/bn_interp::temporal_ops::tests::a_well_shaped_unknown_zone_parses_and_every_operation_that_needs_its_rules_refuses_it",
     "bn_interp::lib/bn_interp::program_tests::host::the_debug_hook_reports_each_instruction_with_its_function",
     "bn_interp::lib/bn_interp::program_tests::host::the_debug_control_sees_each_binding_typed_and_can_end_the_program",

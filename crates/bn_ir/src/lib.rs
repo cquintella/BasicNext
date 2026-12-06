@@ -27,7 +27,7 @@ mod validate;
 
 pub use model::{
     BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot,
-    Function, FunctionKind, Instruction, Module, ModuleId, SymbolId, Terminator, ValueId,
+    Function, FunctionKind, HostUses, Instruction, Module, ModuleId, SymbolId, Terminator, ValueId,
 };
 pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
 

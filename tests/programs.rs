@@ -61,6 +61,8 @@ mod fs_directories_policy;
 mod host_handle_release;
 #[path = "programs/host_registry.rs"]
 mod host_registry;
+#[path = "programs/host_without_import.rs"]
+mod host_without_import;
 #[path = "programs/library_call_site.rs"]
 mod library_call_site;
 #[path = "programs/library_dispatch.rs"]

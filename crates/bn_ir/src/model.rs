@@ -127,13 +127,28 @@ pub struct Module {
     /// The binding descriptor of each library module that ships one
     /// (`<Module>.binding` beside its `.bn`), read by the frontend.
     pub library_bindings: HashMap<ModuleId, std::sync::Arc<crate::binding::BindingTable>>,
+    /// The first use of each host capability the program names, with or
+    /// without `IMPORT`: what the host must provide, its policy governs and
+    /// `bnc` links (0.7.md, "Host capabilities").
+    pub host_uses: HostUses,
+    /// `IMPORT HOST.FileSystem` and `IMPORT HOST.Console`: a standard
+    /// library's console and file destinations still follow the import, as
+    /// its contract states, not the use.
     pub filesystem_import: Option<Span>,
-    pub clock_import: Option<Span>,
-    pub random_import: Option<Span>,
     pub console_import: Option<Span>,
-    pub network_import: Option<Span>,
-    pub exec_import: Option<Span>,
-    pub env_import: Option<Span>,
+}
+
+/// The span of the first use of each host capability a program reaches;
+/// `None` for one it never names.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HostUses {
+    pub clock: Option<Span>,
+    pub random: Option<Span>,
+    pub console: Option<Span>,
+    pub filesystem: Option<Span>,
+    pub net: Option<Span>,
+    pub exec: Option<Span>,
+    pub env: Option<Span>,
 }
 
 /// Role of a function in the module. The name of a

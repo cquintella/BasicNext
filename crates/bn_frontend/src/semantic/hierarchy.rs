@@ -46,6 +46,8 @@ impl Analyzer {
         base_class: &TypeReference,
     ) -> Result<bool, Diagnostic> {
         let base_name = qualified_type_name(&base_class.alternatives[0]);
+        // `HOST.NativeHandle` needs no import; an alias of it, when
+        // present, counts as used (0.7.md, "Host capabilities").
         if base_name == bn_types::HOST_NATIVE_HANDLE {
             if let Some((alias, _)) = self
                 .host_aliases
@@ -53,14 +55,9 @@ impl Analyzer {
                 .find(|(_, path)| path.as_str() == bn_types::HOST_NATIVE_HANDLE)
             {
                 self.type_alias_uses.borrow_mut().insert(alias.clone());
-                self.native_handle_classes.insert(class_name.to_owned());
-                return Ok(true);
             }
-            return Err(name_not_found(
-                bn_types::HOST_NATIVE_HANDLE,
-                bn_catalog::text("frontend", "msg.native_handle_import_context"),
-                base_class.span,
-            ));
+            self.native_handle_classes.insert(class_name.to_owned());
+            return Ok(true);
         }
         if self
             .host_aliases
@@ -583,14 +580,20 @@ impl Analyzer {
                     Span::unknown(),
                 )?;
             }
-            self.block(
+            let entry = self.executable_module
+                && *kind == DeclarationKind::Function
+                && (name == bn_ir::names::ENTRY || name == bn_ir::names::SESSION_ENTRY);
+            let previous_start = std::mem::replace(&mut self.in_start, entry);
+            let checked = self.block(
                 statements,
                 &mut locals,
                 &mut Vec::new(),
                 *kind,
                 name,
                 return_type.as_ref(),
-            )?;
+            );
+            self.in_start = previous_start;
+            checked?;
             self.current_class = previous_class;
             if *kind == DeclarationKind::Function
                 && !*bodyless

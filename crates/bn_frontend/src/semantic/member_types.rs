@@ -20,6 +20,11 @@ impl Analyzer {
                 span,
             ));
         }
+        // `Get` and `Has` read the environment: only in `Start`. The error
+        // codes are values, valid anywhere.
+        if object == &Type::HostEnv && matches!(name, "Get" | "Has") {
+            self.require_start(span)?;
+        }
         if let Type::Module(module) = object {
             return self
                 .module_exports

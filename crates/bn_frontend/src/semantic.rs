@@ -393,6 +393,10 @@ struct Analyzer {
     return_types: HashMap<Span, Type>,
     layouts: HashMap<String, u64>,
     executable_module: bool,
+    /// Whether the statements being checked are the body of `Start` (or a
+    /// session turn, which stands for it): the only place `HOST.Args` and
+    /// the `HOST.Env` reads are valid (0.7.md, "Host capabilities").
+    in_start: bool,
     allow_variable_vectors: bool,
     collect_warnings: bool,
     warnings: Vec<Diagnostic>,

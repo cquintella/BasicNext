@@ -484,9 +484,10 @@ fn indices_of_every_integer_width_match_on_both_backends() {
     }
 }
 
-/// `HOST.Args` read from functions outside `Start` works on both backends
-/// (native builds failed with undefined value `%argc` / `%argv`
-/// in any function other than `Start`).
+/// Values of `HOST.Args`, read in `Start` and passed on, reach functions
+/// outside it on both backends (native builds once failed with undefined
+/// `%argc` / `%argv` when another function read `HOST.Args`; 0.7.1 allows
+/// the read only in `Start`).
 #[test]
 fn host_args_outside_start_match_on_both_backends() {
     let path = valid_fixture("host-args-outside-start.bn");

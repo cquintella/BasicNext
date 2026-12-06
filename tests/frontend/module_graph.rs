@@ -242,7 +242,7 @@ fn host_args_is_restricted_to_the_executable_module() {
     let graph =
         load(Path::new("tests/modules/host-args-scope/main.bn")).expect("load host args graph");
     let error = analyze_modules(&graph).expect_err("imported HOST.Args must fail");
-    assert_eq!(error.diagnostic.code, "HOST_ARGS_SCOPE");
+    assert_eq!(error.diagnostic.code, "HOST_START_SCOPE");
     assert_ne!(error.module, graph.root);
 }
 

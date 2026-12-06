@@ -205,7 +205,7 @@ impl HostEnv {
         self.policy.allows(bn_rt::POLICY_FILESYSTEM)
     }
 
-    /// Creates an environment that denies filesystem capability imports.
+    /// Creates an environment that denies the filesystem capability.
     #[must_use]
     pub fn without_filesystem(mut self) -> Self {
         self.policy.deny_filesystem();
@@ -877,7 +877,7 @@ fn execute_with_host_inner(
     // kernel) fails before Start; a policy that denies every path still
     // binds the capability and each operation returns an Error.
     if !host.provides_filesystem()
-        && let Some(span) = module.filesystem_import
+        && let Some(span) = module.host_uses.filesystem
     {
         return Err(runtime_error(
             bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,

@@ -13,12 +13,8 @@ fn make_test_module() -> Module {
         library_modules: HashMap::new(),
         library_bindings: HashMap::new(),
         filesystem_import: None,
-        clock_import: None,
-        random_import: None,
+        host_uses: crate::HostUses::default(),
         console_import: None,
-        network_import: None,
-        exec_import: None,
-        env_import: None,
     }
 }
 

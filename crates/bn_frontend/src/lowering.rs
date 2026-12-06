@@ -331,13 +331,9 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         interfaces: lowered_interfaces(program, ""),
         library_modules: HashMap::new(),
         library_bindings: HashMap::new(),
+        host_uses: host_uses(model),
         filesystem_import: filesystem_import_span(program),
-        clock_import: clock_import_span(program),
-        random_import: random_import_span(program),
         console_import: console_import_span(program),
-        network_import: network_import_span(program),
-        exec_import: exec_import_span(program),
-        env_import: env_import_span(program),
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -534,30 +530,14 @@ fn lower_graph_unvalidated(
         .modules
         .iter()
         .find_map(|module| filesystem_import_span(&module.program));
-    let clock_import = graph
-        .modules
+    let host_uses = models
         .iter()
-        .find_map(|module| clock_import_span(&module.program));
-    let random_import = graph
-        .modules
-        .iter()
-        .find_map(|module| random_import_span(&module.program));
+        .map(host_uses)
+        .fold(bn_ir::HostUses::default(), merged_uses);
     let console_import = graph
         .modules
         .iter()
         .find_map(|module| console_import_span(&module.program));
-    let network_import = graph
-        .modules
-        .iter()
-        .find_map(|module| network_import_span(&module.program));
-    let exec_import = graph
-        .modules
-        .iter()
-        .find_map(|module| exec_import_span(&module.program));
-    let env_import = graph
-        .modules
-        .iter()
-        .find_map(|module| env_import_span(&module.program));
     let (field_names, field_layouts) =
         lowered_field_metadata(&pending_layouts, &class_model.bases)?;
     let mut module = Module {
@@ -584,13 +564,9 @@ fn lower_graph_unvalidated(
                 Some((ir_module_id(loaded.id), std::sync::Arc::clone(table)))
             })
             .collect(),
+        host_uses,
         filesystem_import,
-        clock_import,
-        random_import,
         console_import,
-        network_import,
-        exec_import,
-        env_import,
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
@@ -628,11 +604,10 @@ use program_lowering::{collect_methods, lower_program, lower_standard_module_dat
 #[path = "lowering/helpers.rs"]
 mod helpers;
 use helpers::{
-    capability_constant, class_ir_name, clock_import_span, console_import_span, destructor_name,
-    display_type, env_import_span, exec_import_span, expression_type, filesystem_import_span,
-    folded_constant, host_capability_constant, ir_error, is_host_or_builtin_owner,
-    is_limits_constant_owner, is_namespace_type, is_numeric_type_name, is_user_class_name,
-    math_constant, module_constant, named_or_void, namespace_function, network_import_span,
-    pointer_test_with_identity, random_import_span, static_class_name, type_at, type_test_name,
-    typed_literal_constant, user_class_name,
+    capability_constant, class_ir_name, console_import_span, destructor_name, display_type,
+    expression_type, filesystem_import_span, folded_constant, host_capability_constant, host_uses,
+    ir_error, is_host_or_builtin_owner, is_limits_constant_owner, is_namespace_type,
+    is_numeric_type_name, is_user_class_name, math_constant, merged_uses, module_constant,
+    named_or_void, namespace_function, pointer_test_with_identity, static_class_name, type_at,
+    type_test_name, typed_literal_constant, user_class_name,
 };

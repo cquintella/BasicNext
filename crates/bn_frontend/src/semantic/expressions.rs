@@ -98,48 +98,21 @@ impl Analyzer {
                 Ok(Type::Alternative(vec![Type::String, Type::EndOfFile]))
             }
             ExpressionKind::HostCapability { name } if name == "Args" => {
-                if self.executable_module {
-                    Err(error(
-                        DiagId::INVALID_HOST_ARGS_USE,
-                        "HOST.Args is valid only in LEN(HOST.Args) or HOST.Args[index]",
-                        expression.span,
-                    ))
-                } else {
-                    Err(error(
-                        DiagId::HOST_ARGS_SCOPE,
-                        "HOST.Args is valid only in the executable module",
-                        expression.span,
-                    ))
-                }
-            }
-            // Only Console, Args and NumProcs are used without an IMPORT
-            // (0.7.md, "Which capabilities need IMPORT").
-            ExpressionKind::HostCapability { name }
-                if !matches!(name.as_str(), "Console" | "Args" | "NumProcs")
-                    && !self
-                        .host_aliases
-                        .values()
-                        .any(|path| *path == format!("HOST.{name}")) =>
-            {
-                Err(name_not_found(
-                    format!("HOST.{name}"),
-                    format!("the imports of this module (add IMPORT HOST.{name} AS {name})"),
+                self.require_start(expression.span)?;
+                Err(error(
+                    DiagId::INVALID_HOST_ARGS_USE,
+                    "HOST.Args is valid only in LEN(HOST.Args) or HOST.Args[index]",
                     expression.span,
                 ))
             }
+            // Every capability is reached with or without an IMPORT
+            // (0.7.md, "Host capabilities").
             ExpressionKind::HostCapability { name } => host_capability_type(name, expression.span),
             ExpressionKind::Length { operand } => {
                 if matches!(operand.kind, ExpressionKind::HostCapability { ref name } if name == "Args")
                 {
-                    if self.executable_module {
-                        Ok(Type::Integer(IntegerType::Int32))
-                    } else {
-                        Err(error(
-                            DiagId::HOST_ARGS_SCOPE,
-                            "HOST.Args is valid only in the executable module",
-                            operand.span,
-                        ))
-                    }
+                    self.require_start(operand.span)?;
+                    Ok(Type::Integer(IntegerType::Int32))
                 } else {
                     let ty = self.expression(operand, locals)?;
                     length_type(&ty, operand.span)
@@ -470,15 +443,8 @@ impl Analyzer {
             ExpressionKind::Index { object, index } => {
                 let object_type = if matches!(object.kind, ExpressionKind::HostCapability { ref name } if name == "Args")
                 {
-                    if self.executable_module {
-                        Type::HostArgs
-                    } else {
-                        return Err(error(
-                            DiagId::HOST_ARGS_SCOPE,
-                            "HOST.Args is valid only in the executable module",
-                            object.span,
-                        ));
-                    }
+                    self.require_start(object.span)?;
+                    Type::HostArgs
                 } else {
                     self.expression(object, locals)?
                 };

@@ -179,7 +179,7 @@ impl InteractiveSession {
     ) -> Result<ExecutionResult, Diagnostic> {
         let module = validated.as_module();
         if !self.host.provides_filesystem()
-            && let Some(span) = module.filesystem_import
+            && let Some(span) = module.host_uses.filesystem
         {
             return Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,

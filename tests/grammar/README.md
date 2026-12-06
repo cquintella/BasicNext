@@ -59,7 +59,7 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `valid/env-import.bn` | Accept and run | `HOST.Env` import and `Env.Has` usage. |
 | `invalid/as-string-from-alternative.bn` | Reject (semantic) | `AS STRING` needs a narrowed value, not `INTEGER OR Error`. `STRING AS STRING` is the identity. |
 | `invalid/host-clock-without-import.bn` | Reject (semantic) | `HOST.Clock` without `IMPORT HOST.Clock` is `NAME_NOT_FOUND`; only `Console`, `Args`, `NumProcs` need no `IMPORT`. |
-| `invalid/env-without-import.bn` | Reject (semantic) | `HOST.Env` without `IMPORT HOST.Env` is `NAME_NOT_FOUND`. |
+| `invalid/env-without-import.bn` | Reject (semantic) | `HOST.Env` read outside the body of `Start` is `HOST_START_SCOPE` (0.7.1; no `IMPORT` is needed). |
 | `invalid/class-vector-without-initializer.bn` | Reject (semantic) | A vector of a class has no default (`LET v AS Box[2]` needs `=`). |
 | `invalid/len-on-boolean.bn` | Reject (semantic) | `LEN` does not accept `BOOLEAN`. |
 | `invalid/len-on-single-pointer.bn` | Reject (semantic) | `LEN` accepts pointer regions, not a single-value pointer. |

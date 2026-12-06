@@ -101,16 +101,17 @@ fn filesystem_rejects_directory_open_and_missing_delete() {
 }
 
 #[test]
-fn filesystem_import_without_use_still_requires_the_capability() {
+fn filesystem_import_without_use_does_not_require_the_capability() {
+    // 0.7.1: availability follows use; an import nothing names is no use.
     let source =
         "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nPRINT \"ran\"\nEND FUNCTION\n";
-    let error = run_with_host(
+    let (_, output) = run_with_host(
         source,
         "",
         &fixed(vec!["runtime.bn".into()], 0, 0).without_filesystem(),
     )
-    .expect_err("import-only FileSystem must fail before Start");
-    assert_eq!(error.code, "HOST_CAPABILITY_UNAVAILABLE");
+    .expect("an unused import needs no filesystem");
+    assert_eq!(output, "ran\n");
 }
 
 #[test]

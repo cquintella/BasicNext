@@ -35,6 +35,22 @@ pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagn
     }
 }
 
+impl Analyzer {
+    /// `HOST_START_SCOPE` unless the statements being checked are the body
+    /// of `Start` (0.7.md, "Host capabilities").
+    pub(crate) fn require_start(&self, span: Span) -> Result<(), Diagnostic> {
+        if self.in_start {
+            Ok(())
+        } else {
+            Err(error(
+                crate::diagnostic::DiagId::HOST_START_SCOPE,
+                bn_catalog::text("frontend", "msg.host_start_scope"),
+                span,
+            ))
+        }
+    }
+}
+
 pub(crate) fn member_target(object: &Type, name: &str) -> Option<MemberTarget> {
     crate::stack::guarded(|| member_target_unguarded(object, name))
 }

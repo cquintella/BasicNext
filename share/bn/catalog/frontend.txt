@@ -76,6 +76,7 @@ msg.session_unterminated_block_comment = unterminated block comment
 msg.session_unterminated_string_literal = unterminated string literal
 msg.session_cancelled = execution cancelled by user
 msg.host_filesystem_not_provided = HOST.FileSystem is not provided by this host
+msg.host_start_scope = HOST.Args and the HOST.Env reads are valid only in the body of FUNCTION Start
 msg.session_start_not_found = executable module requires FUNCTION Start
 msg.module_limit = module graph exceeds {limit} modules
 msg.input_prompt_must_be_string = INPUT prompt must be STRING
@@ -119,7 +120,6 @@ msg.native_handle_no_fields = native handle class '{class}' cannot declare insta
 msg.native_handle_no_static_var = native handle class '{class}' cannot declare STATIC variable '{field}'
 msg.native_handle_no_destructor = native handle class '{class}' cannot declare a BN DESTRUCTOR
 msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle class '{base}'
-msg.native_handle_import_context = the imports of this module (add IMPORT HOST.NativeHandle AS NativeHandle)
 
 # Language version directive (//use_version=X.Y.Z, 0.7.0).
 msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {toolchain})

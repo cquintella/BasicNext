@@ -30,7 +30,10 @@ pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constan
     match name {
         "Args" => Ok(Constant::HostArgs),
         "Console" => Ok(Constant::HostConsole),
-        "Clock" => Ok(Constant::Type("HOST.Clock".into())),
+        "Clock" | "Random" | "FileSystem" | "Net" | "Exec" | "Env" => {
+            Ok(Constant::Type(format!("HOST.{name}")))
+        }
+        "NativeHandle" => Ok(Constant::Type(bn_types::HOST_NATIVE_HANDLE.into())),
         "Config" => Ok(Constant::Type(bn_types::HOST_CONFIG.into())),
         "NumProcs" => Ok(Constant::Function("HOST.NumProcs".into())),
         _ => Err(ir_error(format!("HOST.{name} cannot be lowered"), span)),
@@ -250,65 +253,44 @@ pub(crate) fn filesystem_import_span(program: &Program) -> Option<Span> {
     })
 }
 
+/// The first use of each host capability `model` resolved, through
+/// `HOST.` or an alias, with or without `IMPORT` (0.7.md, "Host
+/// capabilities"); an import nothing names is not a use.
+pub(crate) fn host_uses(model: &SemanticModel) -> bn_ir::HostUses {
+    let mut uses = bn_ir::HostUses::default();
+    for expression in &model.expressions {
+        let slot = match expression.ty {
+            Type::HostClock => &mut uses.clock,
+            Type::HostRandom => &mut uses.random,
+            Type::HostConsole => &mut uses.console,
+            Type::HostFileSystem => &mut uses.filesystem,
+            Type::HostNet => &mut uses.net,
+            Type::HostExec => &mut uses.exec,
+            Type::HostEnv => &mut uses.env,
+            _ => continue,
+        };
+        slot.get_or_insert(expression.span);
+    }
+    uses
+}
+
+/// `first` with the uses `other` adds where `first` has none.
+pub(crate) fn merged_uses(first: bn_ir::HostUses, other: bn_ir::HostUses) -> bn_ir::HostUses {
+    bn_ir::HostUses {
+        clock: first.clock.or(other.clock),
+        random: first.random.or(other.random),
+        console: first.console.or(other.console),
+        filesystem: first.filesystem.or(other.filesystem),
+        net: first.net.or(other.net),
+        exec: first.exec.or(other.exec),
+        env: first.env.or(other.env),
+    }
+}
+
 pub(crate) fn console_import_span(program: &Program) -> Option<Span> {
     program.items.iter().find_map(|item| match item {
         Item::Import { path, span, .. }
             if path.len() == 2 && path[0] == "HOST" && path[1] == "Console" =>
-        {
-            Some(*span)
-        }
-        _ => None,
-    })
-}
-
-pub(crate) fn clock_import_span(program: &Program) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. }
-            if path.len() == 2 && path[0] == "HOST" && path[1] == "Clock" =>
-        {
-            Some(*span)
-        }
-        _ => None,
-    })
-}
-
-pub(crate) fn random_import_span(program: &Program) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. }
-            if path.len() == 2 && path[0] == "HOST" && path[1] == "Random" =>
-        {
-            Some(*span)
-        }
-        _ => None,
-    })
-}
-
-pub(crate) fn network_import_span(program: &Program) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. }
-            if path.as_slice() == ["HOST".to_string(), "Net".to_string()] =>
-        {
-            Some(*span)
-        }
-        _ => None,
-    })
-}
-
-pub(crate) fn exec_import_span(program: &Program) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. }
-            if path.len() == 2 && path[0] == "HOST" && path[1] == "Exec" =>
-        {
-            Some(*span)
-        }
-        _ => None,
-    })
-}
-
-pub(crate) fn env_import_span(program: &Program) -> Option<Span> {
-    program.items.iter().find_map(|item| match item {
-        Item::Import { path, span, .. }
-            if path.len() == 2 && path[0] == "HOST" && path[1] == "Env" =>
         {
             Some(*span)
         }

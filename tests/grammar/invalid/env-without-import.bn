@@ -3,7 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Naming HOST.Env without an IMPORT must fail with NAME_NOT_FOUND.
+// HOST.Env needs no IMPORT (0.7.1), but its reads are valid only in the
+// body of Start: reading it in another function is HOST_START_SCOPE.
+FUNCTION Path() AS STRING OR Error
+    RETURN HOST.Env.Get("PATH")
+END FUNCTION
+
 FUNCTION Start() AS VOID
-    LET val AS STRING OR Error = HOST.Env.Get("PATH")
+    LET val AS STRING OR Error = Path()
 END FUNCTION

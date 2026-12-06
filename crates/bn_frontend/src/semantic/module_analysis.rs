@@ -99,6 +99,7 @@ pub(crate) fn analyze_with_modules_mode(
         return_types: HashMap::new(),
         layouts: HashMap::new(),
         executable_module,
+        in_start: false,
         allow_variable_vectors,
         collect_warnings,
         warnings: Vec::new(),

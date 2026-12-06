@@ -953,16 +953,17 @@ fn constant_parameters_and_release_targets_follow_the_swift_model() {
 
 #[test]
 fn host_env_without_import_is_rejected() {
+    // 0.7.1: no IMPORT is needed, but a read outside Start is refused.
     let path = "tests/grammar/invalid/env-without-import.bn";
     let text = fs::read_to_string(path).expect("read fixture");
     let source = SourceFile::new(path, &text);
     let tokens = lex(&source).expect("lex fixture");
     let program = parse(&tokens).expect("parse fixture");
     let error = analyze(&program).expect_err(path);
-    assert_eq!(error.code, "NAME_NOT_FOUND");
+    assert_eq!(error.code, "HOST_START_SCOPE");
     let start = error.span.start.offset;
     let end = error.span.end.offset;
-    assert_eq!(&text[start..end], "HOST.Env");
+    assert_eq!(&text[start..end], "HOST.Env.Get");
 }
 
 #[test]

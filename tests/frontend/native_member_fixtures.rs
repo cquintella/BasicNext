@@ -275,7 +275,7 @@ END FUNCTION
 }
 
 #[test]
-fn missing_import_host_native_handle_is_rejected() {
+fn host_native_handle_without_import_is_accepted() {
     let source = "\
 EXPORT CLASS Counter EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION Value() AS INT64
@@ -283,10 +283,8 @@ END CLASS
 FUNCTION Start() AS VOID
 END FUNCTION
 ";
-    let (code, message) = analyze_single(source).expect_err("missing IMPORT HOST.NativeHandle");
-    assert_eq!(code, NAME_NOT_FOUND, "unexpected code: {code}: {message}");
-    assert!(
-        message.contains("HOST.NativeHandle") && message.contains("IMPORT HOST.NativeHandle"),
-        "expected missing import guidance, got: {message}"
-    );
+    // 0.7.1: `HOST.NativeHandle` needs no import (0.7.md, "Host capabilities").
+    if let Err((code, message)) = analyze_single(source) {
+        panic!("EXTENDS HOST.NativeHandle without an import: {code}: {message}");
+    }
 }

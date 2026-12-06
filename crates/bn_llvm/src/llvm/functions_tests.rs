@@ -49,7 +49,10 @@ fn policy_bits_are_the_runtime_bits() {
     let cases = [
         (
             Module {
-                clock_import: span,
+                host_uses: bn_ir::HostUses {
+                    clock: span,
+                    ..bn_ir::HostUses::default()
+                },
                 ..Module::default()
             },
             bn_capability::POLICY_CLOCK,
@@ -73,7 +76,10 @@ fn policy_bits_are_the_runtime_bits() {
         ),
         (
             Module {
-                network_import: span,
+                host_uses: bn_ir::HostUses {
+                    net: span,
+                    ..bn_ir::HostUses::default()
+                },
                 ..Module::default()
             },
             bn_capability::POLICY_NET,
@@ -89,7 +95,10 @@ fn policy_bits_are_the_runtime_bits() {
         ),
         (
             Module {
-                random_import: span,
+                host_uses: bn_ir::HostUses {
+                    random: span,
+                    ..bn_ir::HostUses::default()
+                },
                 ..Module::default()
             },
             bn_capability::POLICY_RANDOM,
@@ -97,7 +106,10 @@ fn policy_bits_are_the_runtime_bits() {
         ),
         (
             Module {
-                exec_import: span,
+                host_uses: bn_ir::HostUses {
+                    exec: span,
+                    ..bn_ir::HostUses::default()
+                },
                 ..Module::default()
             },
             bn_capability::POLICY_EXEC,
@@ -105,7 +117,10 @@ fn policy_bits_are_the_runtime_bits() {
         ),
         (
             Module {
-                env_import: span,
+                host_uses: bn_ir::HostUses {
+                    env: span,
+                    ..bn_ir::HostUses::default()
+                },
                 ..Module::default()
             },
             bn_capability::POLICY_ENV,
