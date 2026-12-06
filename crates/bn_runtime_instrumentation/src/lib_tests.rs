@@ -50,10 +50,14 @@ fn exit(function: &str, depth: usize, line: usize) -> Event {
     }
 }
 
+/// One event as a consumer saw it: its type, then the context's function,
+/// depth and line.
+type Seen = (String, Option<String>, usize, Option<usize>);
+
 /// What a consumer saw: each event's type and the context at that moment.
 #[derive(Debug, Default)]
 struct Recorder {
-    seen: Arc<Mutex<Vec<(String, Option<String>, usize, Option<usize>)>>>,
+    seen: Arc<Mutex<Vec<Seen>>>,
 }
 
 impl EventConsumer for Recorder {
@@ -164,7 +168,10 @@ fn each_event_reports_its_span_depth_and_json() {
         );
         assert_eq!(
             event.depth(),
-            expected["depth"].as_u64().map(|d| d as usize).unwrap_or(0)
+            expected["depth"]
+                .as_u64()
+                .and_then(|depth| usize::try_from(depth).ok())
+                .unwrap_or_default()
         );
     }
 }

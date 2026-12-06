@@ -245,14 +245,7 @@ pub fn run_loaded(
                     "runtime",
                     Some(&frontend.graph),
                 ));
-                (
-                    false,
-                    if diagnostic.code == "EXECUTION_POLICY_DENIED" {
-                        2
-                    } else {
-                        1
-                    },
-                )
+                (false, bn_cli::output::runtime_error_status(diagnostic.code))
             }
         };
         let envelope = serde_json::json!({
@@ -297,7 +290,7 @@ pub fn run_loaded(
                     "{}",
                     present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
                 );
-                ExitCode::from(bn_cli::output::runtime_error_status(&diagnostic.code))
+                ExitCode::from(bn_cli::output::runtime_error_status(diagnostic.code))
             }
         };
         if let (Some(format), Some(stats)) = (interpreter.profile, &profiler_stats) {

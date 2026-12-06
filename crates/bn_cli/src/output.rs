@@ -35,7 +35,7 @@ pub fn tool_error() -> ExitCode {
 /// execution policy is the tool's failure, any other error the program's.
 #[must_use]
 pub fn runtime_error_status(code: &str) -> u8 {
-    if code == "EXECUTION_POLICY_DENIED" {
+    if code == bn_diag::DiagId::EXECUTION_POLICY_DENIED.code() {
         TOOL_ERROR_STATUS
     } else {
         LANGUAGE_ERROR_STATUS

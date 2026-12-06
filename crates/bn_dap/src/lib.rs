@@ -476,7 +476,7 @@ fn start_program(
                             "output": stopping_diagnostic(&diagnostic, &prepared),
                         },
                     }));
-                    bn_cli::output::runtime_error_status(&diagnostic.code)
+                    bn_cli::output::runtime_error_status(diagnostic.code)
                 }
             };
             state.events.push(json!({

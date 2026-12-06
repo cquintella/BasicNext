@@ -1330,8 +1330,6 @@ crates/bn_interpret_driver/src/hosts/exec.rs	prose	non-vector value
 crates/bn_interpret_driver/src/hosts/random.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/options.rs	prose	--ffi-path expects a directory
 crates/bn_interpret_driver/src/run.rs	identifier	CONFIG_INVALID
-crates/bn_interpret_driver/src/run.rs	identifier	EXECUTION_POLICY_DENIED
-crates/bn_interpret_driver/src/run.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_interpret_driver/src/run.rs	prose	Invalid eval configuration
 crates/bn_interpret_driver/src/run.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_interpret_driver/src/run.rs	prose	executing IR entry point Start
