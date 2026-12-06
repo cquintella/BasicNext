@@ -1,6 +1,6 @@
 error: unknown or repeated option '--unknown-opt'
 bni {VERSION}
-usage: bni <eval|check|lex|run|lsp|dap> [options] <file.bn> [-- program-args]
+usage: bni <eval|check|lex|run|lsp|dap|dap-console> [options] <file.bn> [-- program-args]
 
 commands:
   eval    evaluate one source fragment (SOURCE or --stdin)
@@ -9,6 +9,8 @@ commands:
   run     execute FUNCTION Start through typed BN IR
   lsp     serve Language Server Protocol over stdio
   dap     serve Debug Adapter Protocol over stdio
+  dap-console <channel>
+          the program terminal of a debug session (started by the editor)
 
 options:
   --mode snippet|program     select eval fragment mode (eval only)
