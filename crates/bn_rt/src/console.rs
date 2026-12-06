@@ -3,7 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::cell::RefCell;
+use std::ffi::{CStr, c_char};
 use std::io::{self, IsTerminal, Write};
+use std::sync::{Mutex, PoisonError};
 
 use crate::terminal::terminal_dimensions;
 
@@ -200,6 +203,10 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
     if buf.is_empty() {
         return Ok(());
     }
+    // A task's output goes to its caller (0.7.md, "Isolation and conformance").
+    if to_task(false, buf) {
+        return Ok(());
+    }
     libc_fflush()?;
     let mut written = 0;
     while written < buf.len() {
@@ -242,54 +249,183 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// The descriptor of standard output.
-const STANDARD_OUTPUT: libc::c_int = 1;
-/// The descriptor of standard error.
-const STANDARD_ERROR: libc::c_int = 2;
+/// The stream code of an `EPRINT` line (`bn_rt_print_begin`); `0` is `PRINT`.
+const LINE_TO_STANDARD_ERROR: i32 = 1;
 
-/// Starts an `EPRINT` line of a compiled program: flushes what `PRINT`
-/// wrote, then points standard output at standard error, so the line is
-/// written by the same code as a `PRINT` line. Returns the saved standard
-/// output for [`bn_rt_eprint_end`], or `-1` when it cannot be saved; the
-/// caller then writes nothing (a failed write is not reported, as for
-/// `PRINT` in a compiled program). The caller holds the print lock.
-#[allow(unsafe_code)] // C ABI export for LLVM-emitted EPRINT; dup and dup2 have no safe API.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_eprint_begin() -> i32 {
-    if libc_fflush().is_err() {
-        return -1;
-    }
-    // SAFETY: `dup` takes a descriptor number and touches no memory of ours.
-    let saved = unsafe { libc::dup(STANDARD_OUTPUT) };
-    if saved < 0 {
-        return -1;
-    }
-    // SAFETY: both are descriptor numbers; standard error stays open.
-    if unsafe { libc::dup2(STANDARD_ERROR, STANDARD_OUTPUT) } < 0 {
-        // SAFETY: `saved` is the descriptor `dup` returned above.
-        unsafe { libc::close(saved) };
-        return -1;
-    }
-    saved
+/// One run of a task's output: whether it is standard error, and its bytes.
+type Segment = (bool, Vec<u8>);
+
+thread_local! {
+    /// The `PRINT`/`EPRINT` line this thread is rendering: its stream code
+    /// and its text so far.
+    static LINE: RefCell<Option<(i32, Vec<u8>)>> = const { RefCell::new(None) };
+    /// The output of the task this thread runs, kept in order until the
+    /// caller forwards it.
+    static TASK: RefCell<Option<Vec<Segment>>> = const { RefCell::new(None) };
 }
 
-/// Ends an `EPRINT` line: flushes it to standard error and points standard
-/// output back at `saved`, the value [`bn_rt_eprint_begin`] returned.
-#[allow(unsafe_code)] // C ABI export for LLVM-emitted EPRINT; dup2 and close have no safe API.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_eprint_end(saved: i32) {
-    if saved < 0 {
+/// What finished tasks wrote, forwarded by the next `AWAIT`.
+static FINISHED: Mutex<Vec<Segment>> = Mutex::new(Vec::new());
+
+/// Appends `bytes` to `segments`, joining the last run of the same stream.
+fn push_segment(segments: &mut Vec<Segment>, error: bool, bytes: &[u8]) {
+    if bytes.is_empty() {
         return;
     }
-    let _ = libc_fflush();
-    // SAFETY: `saved` is the descriptor `bn_rt_eprint_begin` returned; it
-    // is restored on standard output and then closed once.
-    unsafe {
-        libc::dup2(saved, STANDARD_OUTPUT);
+    match segments.last_mut() {
+        Some((last, text)) if *last == error => text.extend_from_slice(bytes),
+        _ => segments.push((error, bytes.to_vec())),
     }
-    // SAFETY: as above; `saved` is not used again.
-    unsafe {
-        libc::close(saved);
+}
+
+/// Appends `bytes` to the output of the task this thread runs: whether it
+/// runs one.
+fn to_task(error: bool, bytes: &[u8]) -> bool {
+    TASK.with(|task| {
+        task.borrow_mut()
+            .as_mut()
+            .map(|segments| push_segment(segments, error, bytes))
+            .is_some()
+    })
+}
+
+/// Puts back the task output a [`run_task_capturing`] replaced, also when
+/// the job unwinds, and hands the job's output to [`FINISHED`].
+struct TaskOutputScope(Option<Vec<Segment>>);
+
+impl Drop for TaskOutputScope {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let written = TASK.with(|task| task.replace(previous)).unwrap_or_default();
+        let mut finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
+        for (error, bytes) in written {
+            push_segment(&mut finished, error, &bytes);
+        }
+    }
+}
+
+/// Runs a task job on this thread with its output kept for its caller
+/// (0.7.md, "Isolation and conformance"): what it prints and writes to the
+/// console reaches the process streams at the caller's next `AWAIT`, in the
+/// task's order.
+pub(crate) fn run_task_capturing(job: impl FnOnce()) {
+    let _scope = TaskOutputScope(TASK.with(|task| task.replace(Some(Vec::new()))));
+    job();
+}
+
+/// Writes what finished tasks wrote, each part to its stream in order;
+/// standard output is flushed before a standard-error part (console.md).
+/// In a task, the parts join that task's own output.
+pub(crate) fn forward_task_output() {
+    let finished = std::mem::take(&mut *FINISHED.lock().unwrap_or_else(PoisonError::into_inner));
+    for (error, bytes) in finished {
+        if to_task(error, &bytes) {
+            continue;
+        }
+        let _ = if error {
+            write_standard_error(&bytes)
+        } else {
+            libc_write_stdout(&bytes)
+        };
+    }
+}
+
+/// Flushes standard output, then writes `bytes` whole to standard error.
+fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
+    libc_fflush()?;
+    let mut error = io::stderr().lock();
+    error.write_all(bytes)?;
+    error.flush()
+}
+
+/// Text a print helper produced: part of the open `PRINT`/`EPRINT` line,
+/// or, outside one, standard output.
+///
+/// # Errors
+///
+/// The operating-system error of the write.
+pub fn write_print_bytes(bytes: &[u8]) -> io::Result<()> {
+    let appended = LINE.with(|line| {
+        line.borrow_mut()
+            .as_mut()
+            .map(|(_, text)| text.extend_from_slice(bytes))
+            .is_some()
+    });
+    if appended {
+        Ok(())
+    } else {
+        libc_write_stdout(bytes)
+    }
+}
+
+/// Opens a `PRINT` line (`stream` 0) or an `EPRINT` line (`stream` 1) of a
+/// compiled program; the print helpers add to it until [`bn_rt_print_end`].
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT and EPRINT.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_begin(stream: i32) {
+    LINE.with(|line| line.replace(Some((stream, Vec::new()))));
+}
+
+/// Adds a NUL-terminated text to the open line.
+#[allow(unsafe_code)] // C ABI export: reads a NUL-terminated string from LLVM code.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_cstr(text: *const c_char) {
+    if text.is_null() {
+        return;
+    }
+    // SAFETY: the caller passes a NUL-terminated string that outlives the call.
+    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
+    let _ = write_print_bytes(bytes);
+}
+
+/// Adds a signed integer, in decimal, to the open line.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_int(value: i64) {
+    let _ = write_print_bytes(value.to_string().as_bytes());
+}
+
+/// Adds an unsigned integer, in decimal, to the open line.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_uint(value: u64) {
+    let _ = write_print_bytes(value.to_string().as_bytes());
+}
+
+/// Adds one byte (a separator, a bracket, the newline) to the open line.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_byte(byte: i32) {
+    if let Ok(byte) = u8::try_from(byte) {
+        let _ = write_print_bytes(&[byte]);
+    }
+}
+
+/// Ends the open line and writes it: in a task, to the task's output; an
+/// `EPRINT` line to standard error after flushing standard output; a
+/// `PRINT` line to `stdout`, the C library's standard output stream, so it
+/// keeps that stream's buffering. A failed write is not reported, as for
+/// `PRINT` in a compiled program.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT; fwrite has no safe API.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
+    let Some((stream, bytes)) = LINE.with(RefCell::take) else {
+        return;
+    };
+    let error = stream == LINE_TO_STANDARD_ERROR;
+    if to_task(error, &bytes) {
+        return;
+    }
+    if error {
+        let _ = write_standard_error(&bytes);
+    } else if stdout.is_null() {
+        let _ = libc_write_stdout(&bytes);
+    } else {
+        // SAFETY: `bytes` is borrowed for the call and `stdout` is the C
+        // library's standard output stream the caller loaded.
+        unsafe {
+            libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout);
+        }
     }
 }
 

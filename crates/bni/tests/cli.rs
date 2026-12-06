@@ -1036,8 +1036,10 @@ fn eval_host_exec_restricted_profile_denies_execution_and_side_effect() {
     let _ = fs::remove_dir_all(&base);
 }
 
+/// The ceiling follows use, not the import (0.7.md, "Host capabilities"):
+/// an `IMPORT HOST.FileSystem` nothing reads runs under `--no-filesystem`.
 #[test]
-fn run_without_filesystem_rejects_an_unused_import() {
+fn run_without_filesystem_accepts_an_unused_import() {
     let output = bni()
         .args([
             "run",
@@ -1046,13 +1048,13 @@ fn run_without_filesystem_rejects_an_unused_import() {
         ])
         .output()
         .expect("run import-only FileSystem without capability");
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("HOST_CAPABILITY_UNAVAILABLE"),
+    assert_eq!(
+        output.status.code(),
+        Some(0),
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("ran"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ran"));
 }
 
 /// `bni run` honours `host.exec.capture_limit_bytes` and

@@ -91,12 +91,6 @@ pub(crate) fn emit_preamble(
     {
         write_declarations(text, runtime_abi::PRINT_TEMPORAL_DECLARATIONS);
     }
-    if functions
-        .iter()
-        .any(|(_, analysis)| analysis.uses_error_print)
-    {
-        write_declarations(text, runtime_abi::EPRINT_DECLARATIONS);
-    }
     if needs_na || functions.iter().any(|(_, analysis)| {
             analysis.values.values().any(|ty| {
                 llvm_type(ty) == Some(crate::layout::optional_float_ty())

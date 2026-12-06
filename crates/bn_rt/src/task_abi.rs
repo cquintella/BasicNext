@@ -372,16 +372,21 @@ pub extern "C" fn bn_rt_core_async_submit(
         let args_guard = args_guard;
         let mut result = BnCallbackValue::null();
         let mut error = BnCallbackError::empty();
-        let status = bn_copy_abi::run(|| {
-            crate::arc_abi::run_in_fresh_core(|| {
-                task_fn(
-                    context_guard.context,
-                    args_guard.0.as_ptr().cast::<BnCallbackValue>(),
-                    u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
-                    &raw mut result,
-                    &raw mut error,
-                )
-            })
+        // The task's output is handed to its caller before it is marked
+        // done, so the `AWAIT` that sees it done forwards that output.
+        let mut status = 0;
+        crate::console::run_task_capturing(|| {
+            status = bn_copy_abi::run(|| {
+                crate::arc_abi::run_in_fresh_core(|| {
+                    task_fn(
+                        context_guard.context,
+                        args_guard.0.as_ptr().cast::<BnCallbackValue>(),
+                        u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
+                        &raw mut result,
+                        &raw mut error,
+                    )
+                })
+            });
         });
         drop(args_guard);
         if status != 0 && error.code == 0 {
@@ -466,6 +471,7 @@ pub extern "C" fn bn_rt_core_async_await(
     while !guard.done {
         let now = Instant::now();
         if now >= deadline {
+            crate::console::forward_task_output();
             return record_error(
                 ctx,
                 STATUS_TIMEOUT,
@@ -478,6 +484,8 @@ pub extern "C" fn bn_rt_core_async_await(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         guard = next_guard;
         if wait_res.timed_out() && !guard.done {
+            drop(guard);
+            crate::console::forward_task_output();
             return record_error(
                 ctx,
                 STATUS_TIMEOUT,
@@ -489,6 +497,7 @@ pub extern "C" fn bn_rt_core_async_await(
     let result = guard.result.0;
     let error = guard.error.0;
     drop(guard);
+    crate::console::forward_task_output();
 
     if result.kind == BnCallbackValueKind::String {
         // Retain so repeated AWAIT calls can each take/release the BN string safely.

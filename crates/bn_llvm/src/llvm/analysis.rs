@@ -25,7 +25,6 @@ pub(crate) fn analyze_function<'a>(
     let mut uses_float_print = false;
     let mut uses_string_ops = false;
     let mut uses_temporal_print = false;
-    let mut uses_error_print = false;
     let mut uses_heap = false;
     let mut uses_arc = !function.weak_symbols.is_empty();
     let mut intrinsics = BTreeSet::new();
@@ -336,11 +335,8 @@ pub(crate) fn analyze_function<'a>(
                     values.insert(*destination, ty.clone());
                 }
                 Instruction::Print {
-                    values: printed,
-                    stream,
-                    ..
+                    values: printed, ..
                 } => {
-                    uses_error_print |= *stream == bn_ir::OutputStream::Error;
                     if printed.iter().any(|value| {
                         matches!(
                             values.get(value),
@@ -662,7 +658,6 @@ pub(crate) fn analyze_function<'a>(
         uses_float_print,
         uses_string_ops,
         uses_temporal_print,
-        uses_error_print,
         uses_heap: uses_heap || uses_arc,
         uses_arc,
         multi_defs: def_counts

@@ -107,7 +107,7 @@ impl std::fmt::Debug for CallHost<'_> {
 pub(crate) type CallbackHost<'a> = (
     &'a bn_ir::Module,
     &'a crate::HostEnv,
-    std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    crate::task_output::TaskOutput,
 );
 
 impl NativeProvider {
@@ -430,7 +430,7 @@ impl NativeProvider {
         });
         let callback_host = callback_env
             .as_ref()
-            .map(|(module, host, sink)| (module, host, std::sync::Arc::clone(sink)));
+            .map(|(module, host, sink)| (module, host, sink.clone()));
         let value = if ready.has_regions
             && ready.constructor
             && matches!(

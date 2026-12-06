@@ -37,6 +37,15 @@ impl Executor<'_, '_> {
             bn_ir::OutputStream::Standard => {
                 self.output.write_all(line.as_bytes()).map_err(output_error)
             }
+            // In a task, the line joins the task's ordered output.
+            bn_ir::OutputStream::Error
+                if crate::task_output::TaskOutput::push_to_current(
+                    bn_ir::OutputStream::Error,
+                    line.as_bytes(),
+                ) =>
+            {
+                Ok(())
+            }
             bn_ir::OutputStream::Error => {
                 self.output.flush().map_err(output_error)?;
                 self.host

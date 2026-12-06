@@ -382,7 +382,7 @@ fn callback_argument(
         (*module).clone(),
         name.to_string(),
         host.fork_for_task(),
-        Some(std::sync::Arc::clone(sink)),
+        Some(sink.clone()),
     )))
 }
 

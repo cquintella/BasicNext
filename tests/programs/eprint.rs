@@ -140,3 +140,52 @@ fn a_session_turn_fills_stderr_with_eprint() {
     assert_eq!(answer["stdout"], "a\n", "{answer}");
     assert_eq!(answer["stderr"], "b 2\n", "{answer}");
 }
+
+const TASK_PROGRAM: &str = "ASYNC FUNCTION Work() AS INTEGER OR Error
+    PRINT \"task out\"
+    EPRINT \"task err\"
+    PRINT \"task more\"
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT \"main out\"
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Error THEN
+        RETURN
+    END IF
+    LET r AS INTEGER OR Error = AWAIT t(60000)
+    IF r IS Error THEN
+        RETURN
+    END IF
+    PRINT \"done\"
+END FUNCTION
+";
+
+/// Within one task, `EPRINT` still comes after what that task printed
+/// before it (console.md), however the task's output reaches the caller.
+#[test]
+fn eprint_in_a_task_comes_after_the_task_print_output() {
+    let directory = TestDir::new("eprint-task").expect("directory");
+    let path = directory.join("task.bn");
+    fs::write(&path, TASK_PROGRAM).expect("write source");
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&path);
+    let compiled = Command::new(artifact(&directory, &path));
+    for (backend, mut command) in [("bni", interpreted), ("bnc", compiled)] {
+        let merged = directory.join(format!("{backend}-task.txt"));
+        let file = fs::File::create(&merged).expect("create merged output");
+        let status = command
+            .stdin(Stdio::null())
+            .stdout(file.try_clone().expect("clone merged output"))
+            .stderr(file)
+            .status()
+            .expect("run");
+        assert!(status.success(), "{backend}");
+        assert_eq!(
+            fs::read_to_string(&merged).expect("read merged output"),
+            "main out\ntask out\ntask err\ntask more\ndone\n",
+            "{backend}"
+        );
+    }
+}

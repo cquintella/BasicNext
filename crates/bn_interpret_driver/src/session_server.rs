@@ -827,8 +827,6 @@ fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
     output.flush()
 }
 
-/// One line per carried variable a turn released (ide-tooling.md,
-/// "Interactive sessions").
 /// What a turn wrote with `EPRINT`, kept for its answer.
 #[derive(Clone, Default)]
 struct TurnErrors(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
@@ -856,6 +854,8 @@ impl io::Write for TurnErrors {
     }
 }
 
+/// One line per carried variable a turn released (ide-tooling.md,
+/// "Interactive sessions").
 fn released_notices(released: &[String]) -> String {
     released.iter().fold(String::new(), |mut text, name| {
         text.push_str(&bn_catalog::fill(

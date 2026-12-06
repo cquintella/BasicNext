@@ -105,7 +105,7 @@ pub trait CoreContext {
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn Provider>);
 
     /// Registers a buffer that captures an `ASYNC` task's `PRINT` output.
-    fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
+    fn register_async_output(&mut self) -> crate::task_output::TaskOutput;
 
     /// Flushes any captured `ASYNC` or callback `PRINT` output into the executor's output stream.
     fn flush_async_outputs(&mut self) {}

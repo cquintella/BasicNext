@@ -53,9 +53,9 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         self.host
     }
 
-    fn register_async_output(&mut self) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        self.async_outputs.push(std::sync::Arc::clone(&sink));
+    fn register_async_output(&mut self) -> crate::task_output::TaskOutput {
+        let sink = crate::task_output::TaskOutput::default();
+        self.async_outputs.push(sink.clone());
         sink
     }
 

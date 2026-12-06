@@ -15,7 +15,7 @@ pub(crate) struct AsyncTaskContext {
     pub(crate) task: String,
     pub(crate) arguments: Vec<bn_value::Value>,
     pub(crate) host: crate::HostEnv,
-    pub(crate) output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    pub(crate) output_sink: Option<crate::task_output::TaskOutput>,
 }
 
 /// Context for a library callback executed in an isolated interpreter.
@@ -24,25 +24,31 @@ pub(crate) struct CallbackContext {
     pub(crate) task: String,
     pub(crate) handle_params: Vec<Option<(String, String)>>,
     pub(crate) host: crate::HostEnv,
-    pub(crate) output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    pub(crate) output_sink: Option<crate::task_output::TaskOutput>,
 }
 
+/// Hands what a run wrote to the caller's sink, or, with none, writes each
+/// part to the process stream it names, in order.
 pub(crate) fn flush_captured_output(
-    output_sink: Option<&std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
-    output: &[u8],
+    output_sink: Option<&crate::task_output::TaskOutput>,
+    output: &crate::task_output::TaskOutput,
 ) {
-    if output.is_empty() {
+    let segments = output.take();
+    if let Some(sink) = output_sink {
+        sink.extend(segments);
         return;
     }
-    if let Some(sink) = output_sink {
-        let mut buffer = sink
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        buffer.extend_from_slice(output);
-    } else {
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(output);
-        let _ = stdout.flush();
+    for (stream, bytes) in segments {
+        match stream {
+            bn_ir::OutputStream::Standard => {
+                let mut stdout = std::io::stdout().lock();
+                let _ = stdout.write_all(&bytes);
+                let _ = stdout.flush();
+            }
+            bn_ir::OutputStream::Error => {
+                let _ = std::io::stderr().lock().write_all(&bytes);
+            }
+        }
     }
 }
 
@@ -136,16 +142,19 @@ pub(crate) fn run_async_task(
     task_ctx: &AsyncTaskContext,
 ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
-    let outcome = crate::execute_named_with_host(
-        &task_ctx.module,
-        &task_ctx.task,
-        task_ctx.arguments.clone(),
-        &mut input,
-        &mut output,
-        &task_ctx.host,
-    );
-    flush_captured_output(task_ctx.output_sink.as_ref(), &output);
+    let captured = crate::task_output::TaskOutput::default();
+    let mut output = captured.writer(bn_ir::OutputStream::Standard);
+    let outcome = captured.capture(|| {
+        crate::execute_named_with_host(
+            &task_ctx.module,
+            &task_ctx.task,
+            task_ctx.arguments.clone(),
+            &mut input,
+            &mut output,
+            &task_ctx.host,
+        )
+    });
+    flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
     outcome
 }
 
@@ -154,7 +163,8 @@ pub(crate) fn run_library_callback(
     resolved_args: Vec<crate::CallbackArgument>,
 ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
+    let captured = crate::task_output::TaskOutput::default();
+    let mut output = captured.writer(bn_ir::OutputStream::Standard);
     crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
         let Some(function) = validated
             .as_module()
@@ -172,15 +182,17 @@ pub(crate) fn run_library_callback(
                 crate::default_span(),
             ));
         };
-        let res = crate::execute_callback_with_host(
-            validated.as_module(),
-            function,
-            resolved_args,
-            &mut input,
-            &mut output,
-            &task_ctx.host,
-        );
-        flush_captured_output(task_ctx.output_sink.as_ref(), &output);
+        let res = captured.capture(|| {
+            crate::execute_callback_with_host(
+                validated.as_module(),
+                function,
+                resolved_args,
+                &mut input,
+                &mut output,
+                &task_ctx.host,
+            )
+        });
+        flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
         res
     })
 }

@@ -142,14 +142,17 @@ signatures! {
     POLICY_FILESYSTEM_ROOT = "bn_rt_policy_filesystem_root"(I32, Ptr) -> I32;
     POLICY_FILESYSTEM_SANDBOXED = "bn_rt_policy_filesystem_sandboxed"() -> I32;
     POLICY_INIT = "bn_rt_policy_init"(I32, I64) -> I32;
-    EPRINT_BEGIN = "bn_rt_eprint_begin"() -> I32;
-    EPRINT_END = "bn_rt_eprint_end"(I32) -> Void;
+    PRINT_BEGIN = "bn_rt_print_begin"(I32) -> Void;
+    PRINT_BYTE = "bn_rt_print_byte"(I32) -> Void;
+    PRINT_CSTR = "bn_rt_print_cstr"(Ptr) -> Void;
     PRINT_DATE = "bn_rt_print_date"(I32) -> Void;
+    PRINT_END = "bn_rt_print_end"(Ptr) -> Void;
     PRINT_FLOAT = "bn_rt_print_float"(Double) -> Void;
     PRINT_FLOAT32 = "bn_rt_print_float32"(Double) -> Void;
+    PRINT_INT = "bn_rt_print_int"(I64) -> Void;
     PRINT_STR = "bn_rt_print_str"(Ptr, I64) -> Void;
     PRINT_TIME = "bn_rt_print_time"(I32) -> Void;
-    PUTCHAR = "putchar"(I32) -> I32;
+    PRINT_UINT = "bn_rt_print_uint"(I64) -> Void;
     RANDOM_NEXT = "bn_rt_random_next"() -> Double;
     RANDOM_SEED = "bn_rt_random_seed"(I64) -> I32;
     SETMODE = "_setmode"(I32, I32) -> I32;
@@ -220,10 +223,9 @@ declarations! {
     STR_CONCAT STR_CONCAT_OWNED MALLOC LLVM_MEMCPY_P0_P0_I64
     ;
     ARC_DECLARATIONS = ARC_REGISTER ARC_RETAIN ARC_RELEASE ARC_FINISH_DESTROY ARC_ADDRESS;
-    PRINT_DECLARATIONS = PRINTF PUTCHAR PRINT_STR;
+    PRINT_DECLARATIONS = PRINTF PRINT_STR PRINT_BEGIN PRINT_END PRINT_CSTR PRINT_INT PRINT_UINT PRINT_BYTE;
     PRINT_FLOAT_DECLARATIONS = PRINT_FLOAT PRINT_FLOAT32;
     PRINT_TEMPORAL_DECLARATIONS = PRINT_DATE PRINT_TIME;
-    EPRINT_DECLARATIONS = EPRINT_BEGIN EPRINT_END;
     STRING_OPS_DECLARATIONS = STR_LEN STR_INDEX_UTF8 STR_CMP STR_EQ STR_FROM_CHAR STR_FROM_PACKED STR_CONCAT STR_CSTR_COPY STR_RELEASE STR_RETAIN;
     HEAP_COPY_DECLARATIONS = MALLOC LLVM_MEMCPY_P0_P0_I64;
     INPUT_DECLARATIONS = STR_INPUT STR_INPUT_FAILED;

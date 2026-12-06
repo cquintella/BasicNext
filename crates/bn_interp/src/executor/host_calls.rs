@@ -25,14 +25,20 @@ pub(super) fn require_console(value: &Value, span: Span) -> Result<(), Diagnosti
 }
 
 impl Executor<'_, '_> {
+    /// Forwards what the tasks wrote, each part to its stream in order;
+    /// standard output is flushed before a standard-error part (console.md).
     pub(crate) fn drain_async_outputs(&mut self) {
         for sink in &self.async_outputs {
-            let mut buffer = sink
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !buffer.is_empty() {
-                let _ = self.output.write_all(&buffer);
-                buffer.clear();
+            for (stream, bytes) in sink.take() {
+                match stream {
+                    bn_ir::OutputStream::Standard => {
+                        let _ = self.output.write_all(&bytes);
+                    }
+                    bn_ir::OutputStream::Error => {
+                        let _ = self.output.flush();
+                        let _ = self.host.error_stream().write_bytes(&bytes);
+                    }
+                }
             }
         }
     }

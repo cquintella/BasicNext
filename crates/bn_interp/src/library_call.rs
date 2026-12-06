@@ -850,7 +850,7 @@ pub(crate) fn build_async_callback(
     task: String,
     arguments: Vec<bn_value::Value>,
     host: crate::HostEnv,
-    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    output_sink: Option<crate::task_output::TaskOutput>,
 ) -> BnCallback {
     let context = Box::into_raw(Box::new(AsyncTaskContext {
         module,
@@ -876,7 +876,7 @@ pub(crate) fn build_callback(
     module: Module,
     task: String,
     host: crate::HostEnv,
-    output_sink: Option<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    output_sink: Option<crate::task_output::TaskOutput>,
 ) -> BnCallback {
     let handle_params = callback_handle_params(&module, &task);
     let context = Box::into_raw(Box::new(CallbackContext {

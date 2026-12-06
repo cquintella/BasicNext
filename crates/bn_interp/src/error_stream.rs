@@ -34,11 +34,20 @@ impl ErrorStream {
     ///
     /// The writer's error.
     pub fn write_line(&self, text: &str) -> io::Result<()> {
+        self.write_bytes(text.as_bytes())
+    }
+
+    /// Writes `bytes` whole and flushes them.
+    ///
+    /// # Errors
+    ///
+    /// The writer's error.
+    pub fn write_bytes(&self, bytes: &[u8]) -> io::Result<()> {
         let mut writer = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        writer.write_all(text.as_bytes())?;
+        writer.write_all(bytes)?;
         writer.flush()
     }
 }

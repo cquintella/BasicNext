@@ -13,21 +13,38 @@ use crate::layout::handle_result_ty;
 use emission2::union_ty;
 use general_alternative::{extract, layout, tag};
 
-/// `printf(fmt, value)`, named `dest` when it is `Some`.
-fn printf(text: &mut crate::ir::LlvmModule, dest: Option<String>, format: &str, value: (T, O)) {
-    let args = vec![(T::Ptr, O::global(format)), value];
-    let call = I::call_variadic(T::I32, vec![T::Ptr], "printf", args);
-    match dest {
-        Some(dest) => text.assign(dest, call),
-        None => text.emit(call),
+/// The stream code `bn_rt_print_begin` takes for a `PRINT` line.
+const LINE_TO_STANDARD_OUTPUT: i64 = 0;
+/// The stream code `bn_rt_print_begin` takes for an `EPRINT` line.
+const LINE_TO_STANDARD_ERROR: i64 = 1;
+
+/// The `bn_rt` helper that adds a value to the open print line as the
+/// `printf` `format` global (`%s`, `%lld`, `%llu`) wrote it.
+fn print_helper(format: &str) -> &'static str {
+    match format {
+        ".bn_fmt_int" => "bn_rt_print_int",
+        ".bn_fmt_uint" => "bn_rt_print_uint",
+        _ => "bn_rt_print_cstr",
     }
 }
 
-fn putchar(text: &mut crate::ir::LlvmModule, dest: String, byte: i64) {
-    text.assign(
-        dest,
-        I::call(T::I32, "putchar", vec![(T::I32, O::int(byte))]),
-    );
+/// Adds `value`, written as `format`, to the open print line.
+fn print_text(
+    text: &mut crate::ir::LlvmModule,
+    _dest: Option<String>,
+    format: &str,
+    value: (T, O),
+) {
+    text.emit(I::call(T::Void, print_helper(format), vec![value]));
+}
+
+/// Adds one byte to the open print line.
+fn print_byte(text: &mut crate::ir::LlvmModule, _dest: String, byte: i64) {
+    text.emit(I::call(
+        T::Void,
+        "bn_rt_print_byte",
+        vec![(T::I32, O::int(byte))],
+    ));
 }
 
 fn br(text: &mut crate::ir::LlvmModule, dest: String) {
@@ -63,30 +80,25 @@ pub(crate) fn lower_print_emission(
         let args = vec![(T::Ptr, O::reg(&stdout))];
         text.emit(I::call(T::Void, function, args));
     };
+    text.assign(&stdout, crate::platform_stdio::stdout_stream());
     if state.synchronize_prints {
-        text.assign(&stdout, crate::platform_stdio::stdout_stream());
         stream(text, lock);
     }
-    // `EPRINT`: standard output points at standard error for this line
-    // (`bn_rt_eprint_begin`); a line that cannot be redirected is skipped.
-    let error_line = (*target == bn_ir::OutputStream::Error).then(|| {
-        let count = state.print_count;
-        let saved = format!("eprintsaved{count}");
-        text.assign(&saved, I::call(T::I32, "bn_rt_eprint_begin", Vec::new()));
-        let failed = format!("eprintfailed{count}");
-        text.assign(
-            &failed,
-            I::icmp(ICmpCond::Slt, T::I32, O::reg(&saved), O::int(0)),
-        );
-        let (body, done) = (format!("eprintbody{count}"), format!("eprintdone{count}"));
-        cond_br(text, O::reg(&failed), done.clone(), body.clone());
-        state.control_flow.label(text, body);
-        state.print_count += 1;
-        (saved, done)
-    });
+    // The line is rendered by `bn_rt` and written whole at its end: to the
+    // task's output in a task, else to standard output or, for `EPRINT`,
+    // to standard error after standard output is flushed (console.md).
+    let line_stream = match target {
+        bn_ir::OutputStream::Standard => LINE_TO_STANDARD_OUTPUT,
+        bn_ir::OutputStream::Error => LINE_TO_STANDARD_ERROR,
+    };
+    text.emit(I::call(
+        T::Void,
+        "bn_rt_print_begin",
+        vec![(T::I32, O::int(line_stream))],
+    ));
     for (index, value) in printed.iter().enumerate() {
         if index > 0 {
-            putchar(text, format!("separator{}", state.print_count), 32);
+            print_byte(text, format!("separator{}", state.print_count), 32);
             state.print_count += 1;
         }
         lower_print_value(
@@ -99,14 +111,13 @@ pub(crate) fn lower_print_emission(
             state,
         );
     }
-    putchar(text, format!("newline{}", state.print_count), 10);
+    print_byte(text, format!("newline{}", state.print_count), 10);
     state.print_count += 1;
-    if let Some((saved, done)) = error_line {
-        let args = vec![(T::I32, O::reg(&saved))];
-        text.emit(I::call(T::Void, "bn_rt_eprint_end", args));
-        br(text, done.clone());
-        state.control_flow.label(text, done);
-    }
+    text.emit(I::call(
+        T::Void,
+        "bn_rt_print_end",
+        vec![(T::Ptr, O::reg(&stdout))],
+    ));
     if state.synchronize_prints {
         stream(text, unlock);
     }
@@ -159,7 +170,7 @@ pub(crate) fn lower_print_language_error_union(
         text.assign(label("isna"), is_na);
         cond_br(text, r("isna"), label("na"), label("present"));
         state.control_flow.label(text, label("na"));
-        printf(text, None, ".bn_fmt_str", (T::Ptr, r("naptr")));
+        print_text(text, None, ".bn_fmt_str", (T::Ptr, r("naptr")));
         br(text, label("join"));
         state.control_flow.label(text, label("present"));
     }
@@ -178,9 +189,9 @@ pub(crate) fn lower_print_language_error_union(
             crate::layout::string_payload(".bn_false"),
         );
         text.assign(label("boolstr"), words);
-        printf(text, None, ".bn_fmt_str", (T::Ptr, r("boolstr")));
+        print_text(text, None, ".bn_fmt_str", (T::Ptr, r("boolstr")));
     } else if integer_value || matches!(scalar, Some(Type::Integer(_))) {
-        printf(
+        print_text(
             text,
             Some(label("intprint")),
             ".bn_fmt_int",
@@ -188,9 +199,9 @@ pub(crate) fn lower_print_language_error_union(
         );
     } else if void_value {
         let null = (T::Ptr, O::global(".bn_null"));
-        printf(text, Some(label("nullprint")), ".bn_fmt_str", null);
+        print_text(text, Some(label("nullprint")), ".bn_fmt_str", null);
     } else {
-        printf(
+        print_text(
             text,
             Some(label("strprint")),
             ".bn_fmt_str",
@@ -243,7 +254,7 @@ pub(crate) fn lower_print_handle_error_union(
     br(text, label("join"));
     state.control_flow.label(text, label("ok"));
     let type_name = (T::Ptr, O::global(type_name_global(name)));
-    printf(text, Some(label("name")), ".bn_fmt_str", type_name);
+    print_text(text, Some(label("name")), ".bn_fmt_str", type_name);
     br(text, label("join"));
     state.control_flow.label(text, label("join"));
     state.print_count += 1;
@@ -277,10 +288,22 @@ pub(crate) fn define_type_name_globals(text: &mut crate::ir::LlvmModule) {
     }
 }
 
-/// `%dest = call i32 (ptr, ...) @printf(args)`.
-fn printf_call(text: &mut crate::ir::LlvmModule, dest: String, args: Vec<(LlvmType, LlvmOperand)>) {
-    let call = LlvmInst::call_variadic(LlvmType::I32, vec![LlvmType::Ptr], "printf", args);
-    text.assign(dest, call);
+/// Adds `args[1]` to the open print line as the format global `args[0]`
+/// names (see [`print_text`]).
+fn print_text_call(
+    text: &mut crate::ir::LlvmModule,
+    dest: String,
+    args: Vec<(LlvmType, LlvmOperand)>,
+) {
+    let mut args = args.into_iter();
+    let parts = (args.next(), args.next());
+    debug_assert!(
+        matches!(parts, (Some((_, LlvmOperand::Global(_))), Some(_))),
+        "{parts:?}"
+    );
+    if let (Some((_, LlvmOperand::Global(format))), Some(value)) = parts {
+        print_text(text, Some(dest), &format, value);
+    }
 }
 
 pub(crate) fn lower_print_value(
@@ -301,7 +324,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, global(".bn_null")),
         ];
-        printf_call(text, format!("print{}", state.print_count), args);
+        print_text_call(text, format!("print{}", state.print_count), args);
         state.print_count += 1;
         return;
     }
@@ -391,7 +414,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, reg(format!("netprint{count}"))),
         ];
-        printf_call(text, format!("print{count}"), args);
+        print_text_call(text, format!("print{count}"), args);
         state.print_count += 1;
         return;
     }
@@ -416,7 +439,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, crate::layout::string_payload(".bn_na")),
         ];
-        printf_call(text, format!("optnaprint{count}"), args);
+        print_text_call(text, format!("optnaprint{count}"), args);
         text.emit(LlvmInst::Br {
             dest: format!("optjoin{count}"),
         });
@@ -459,7 +482,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, LlvmOperand::reg(format!("printstr{count}"))),
         ];
-        printf_call(text, format!("print{count}"), args);
+        print_text_call(text, format!("print{count}"), args);
         state.print_count += 1;
         return;
     }
@@ -484,7 +507,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, global(&name_sym)),
         ];
-        printf_call(text, format!("print{count}"), args);
+        print_text_call(text, format!("print{count}"), args);
         state.print_count += 1;
         return;
     }
@@ -515,7 +538,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, global(&name_sym)),
         ];
-        printf_call(text, format!("print{count}"), args);
+        print_text_call(text, format!("print{count}"), args);
         state.print_count += 1;
         return;
     }
@@ -526,7 +549,7 @@ pub(crate) fn lower_print_value(
             (LlvmType::Ptr, global(".bn_fmt_str")),
             (LlvmType::Ptr, global(&name_sym)),
         ];
-        printf_call(text, format!("print{count}"), args);
+        print_text_call(text, format!("print{count}"), args);
         state.print_count += 1;
         return;
     }
@@ -558,7 +581,7 @@ pub(crate) fn lower_print_value(
                 (LlvmType::Ptr, global(".bn_fmt_str")),
                 (LlvmType::Ptr, reg(format!("bool{count}"))),
             ];
-            printf_call(text, print, args);
+            print_text_call(text, print, args);
         }
         width @ (LlvmType::I8 | LlvmType::I16 | LlvmType::I32) => {
             let opcode = if is_unsigned(ty) {
@@ -572,7 +595,7 @@ pub(crate) fn lower_print_value(
                 (LlvmType::Ptr, global(".bn_fmt_int")),
                 (LlvmType::I64, reg(format!("printint{count}"))),
             ];
-            printf_call(text, print, args);
+            print_text_call(text, print, args);
         }
         LlvmType::I64 => {
             let fmt = if is_unsigned(ty) {
@@ -580,7 +603,7 @@ pub(crate) fn lower_print_value(
             } else {
                 ".bn_fmt_int"
             };
-            printf_call(
+            print_text_call(
                 text,
                 print,
                 vec![(LlvmType::Ptr, global(fmt)), (LlvmType::I64, own)],
@@ -600,7 +623,7 @@ pub(crate) fn lower_print_value(
             ));
         }
         LlvmType::Ptr => {
-            printf_call(
+            print_text_call(
                 text,
                 print,
                 vec![(LlvmType::Ptr, global(".bn_fmt_str")), (LlvmType::Ptr, own)],
@@ -618,18 +641,8 @@ fn lower_print_int32_vector(
     state: &mut EmissionState,
 ) {
     let reg = LlvmOperand::reg;
-    let putchar = |text: &mut crate::ir::LlvmModule, dest: String, code: i64| {
-        text.assign(
-            dest,
-            LlvmInst::call(
-                LlvmType::I32,
-                "putchar",
-                vec![(LlvmType::I32, LlvmOperand::int(code))],
-            ),
-        );
-    };
     let vector = state.print_count;
-    putchar(text, format!("vecopen{vector}"), 91);
+    print_byte(text, format!("vecopen{vector}"), 91);
     let fat = LlvmType::struct_of([LlvmType::Ptr, LlvmType::I32]);
     text.assign(
         format!("vecprintdata{vector}"),
@@ -639,8 +652,8 @@ fn lower_print_int32_vector(
     for index in 0..length {
         let item = state.print_count;
         if index > 0 {
-            putchar(text, format!("veccomma{item}"), 44);
-            putchar(text, format!("vecspace{item}"), 32);
+            print_byte(text, format!("veccomma{item}"), 44);
+            print_byte(text, format!("vecspace{item}"), 32);
         }
         let at = vec![(LlvmType::I64, LlvmOperand::uint(index))];
         text.assign(
@@ -662,11 +675,11 @@ fn lower_print_int32_vector(
             (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_int")),
             (LlvmType::I64, reg(format!("vecitem64_{item}"))),
         ];
-        printf_call(text, format!("vecprint{item}"), args);
+        print_text_call(text, format!("vecprint{item}"), args);
         state.print_count += 1;
     }
     let close = state.print_count;
-    putchar(text, format!("vecclose{close}"), 93);
+    print_byte(text, format!("vecclose{close}"), 93);
     state.print_count += 1;
 }
 

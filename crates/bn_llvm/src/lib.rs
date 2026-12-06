@@ -89,8 +89,6 @@ pub(crate) struct LoweringAnalysis<'a> {
     uses_float_print: bool,
     uses_string_ops: bool,
     uses_temporal_print: bool,
-    /// The function has an `EPRINT`.
-    uses_error_print: bool,
     uses_heap: bool,
     multi_defs: HashSet<ValueId>,
     intrinsics: BTreeSet<crate::ir::Intrinsic>,

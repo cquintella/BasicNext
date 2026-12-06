@@ -533,7 +533,8 @@ fn build_emits_multiple_integer_prints() {
         .expect("run bn build");
     assert_eq!(output.status.code(), Some(0));
     let llvm = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(llvm.matches("@printf").count(), 4);
+    // One declaration and one call per printed integer.
+    assert_eq!(llvm.matches("@bn_rt_print_int").count(), 4);
     assert!(llvm.contains("add i64 0, 1"));
     assert!(llvm.contains("add i64 0, 2"));
     assert!(llvm.contains("add i64 0, 3"));

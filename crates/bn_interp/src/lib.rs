@@ -49,6 +49,7 @@ mod stack;
 mod static_table;
 pub use stack::spawn_program_thread;
 pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
+pub mod task_output;
 mod temporal_ops;
 
 pub use library_call::LibraryCall;
@@ -439,7 +440,7 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) stack_budget: usize,
     pub(crate) input: &'a mut dyn BufRead,
     pub(crate) output: &'a mut dyn Write,
-    pub(crate) async_outputs: Vec<std::sync::Arc<std::sync::Mutex<Vec<u8>>>>,
+    pub(crate) async_outputs: Vec<crate::task_output::TaskOutput>,
     pub(crate) host: &'a HostEnv,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,

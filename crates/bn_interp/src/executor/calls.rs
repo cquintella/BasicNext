@@ -233,8 +233,8 @@ impl<'a> Executor<'a, '_> {
         arguments: Vec<Value>,
         _span: Span,
     ) -> Value {
-        let sink = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        self.async_outputs.push(std::sync::Arc::clone(&sink));
+        let sink = crate::task_output::TaskOutput::default();
+        self.async_outputs.push(sink.clone());
         let callback = crate::library_call::build_async_callback(
             self.module.clone(),
             task.to_owned(),

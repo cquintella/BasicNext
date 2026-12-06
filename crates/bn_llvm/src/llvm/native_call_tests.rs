@@ -108,7 +108,6 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
         uses_float_print: false,
         uses_string_ops: false,
         uses_temporal_print: false,
-        uses_error_print: false,
         uses_heap: false,
         multi_defs: HashSet::new(),
         intrinsics: std::collections::BTreeSet::new(),

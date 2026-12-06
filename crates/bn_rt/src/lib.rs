@@ -63,7 +63,10 @@ pub mod text_abi;
 pub mod trap_abi;
 mod vector_abi;
 
-pub use console::{bn_rt_eprint_begin, bn_rt_eprint_end, libc_fflush, libc_write_stdout};
+pub use console::{
+    bn_rt_print_begin, bn_rt_print_byte, bn_rt_print_cstr, bn_rt_print_end, bn_rt_print_int,
+    bn_rt_print_uint, libc_fflush, libc_write_stdout, write_print_bytes,
+};
 pub use console::{cannot_read_input, cannot_write_output};
 pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
 pub use stack_abi::bn_rt_stack_check;
@@ -113,7 +116,7 @@ struct LibcStdout;
 
 impl Write for LibcStdout {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        libc_write_stdout(buf)?;
+        write_print_bytes(buf)?;
         Ok(buf.len())
     }
 

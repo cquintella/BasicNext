@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::eprint::eprint_in_a_task_comes_after_the_task_print_output",
+    "bn_interp::lib/bn_interp::task_output::tests::parts_keep_their_order_and_join_runs_of_one_stream",
     "bn::test/programs::eprint::a_session_turn_fills_stderr_with_eprint",
     "bn::test/programs::eprint::eprint_comes_after_the_earlier_print_output",
     "bn::test/programs::eprint::eprint_is_a_reserved_word_in_exact_uppercase",
