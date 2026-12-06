@@ -85,3 +85,9 @@ config.module_path.top_level = {key} must be declared at the top level
 config.module_path.once = {key} must be declared once at the top level
 config.module_path.array = {key} expects an array of paths
 config.module_path.quoted = {key} entries must be quoted strings
+
+# `bni dap-console <channel>`, the program terminal of a debug session
+# (ide-tooling.md).
+msg.dap_console_usage = usage: bni dap-console <channel>
+msg.dap_console_malformed = the channel file is not a port line then a secret line
+msg.dap_console_failed = cannot reach the debug session through {channel}: {error}

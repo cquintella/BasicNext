@@ -210,6 +210,24 @@ mod session {
             }
         }
 
+        /// Answers the adapter's `request` (a reverse request such as
+        /// `runInTerminal`).
+        fn respond(&mut self, request: &Value, success: bool, body: &Value) {
+            self.sequence += 1;
+            let payload = serde_json::to_vec(&json!({
+                "seq": self.sequence,
+                "type": "response",
+                "request_seq": request["seq"],
+                "command": request["command"],
+                "success": success,
+                "body": body,
+            }))
+            .expect("encode response");
+            let requests = self.requests.as_mut().expect("the client is connected");
+            write!(requests, "Content-Length: {}\r\n\r\n", payload.len()).expect("write header");
+            requests.write_all(&payload).expect("write response");
+        }
+
         /// The next `name` event; earlier events of other names are dropped.
         fn event(&mut self, name: &str) -> Value {
             while let Some(event) = self.events.pop_front() {
@@ -757,6 +775,136 @@ mod session {
             format!("three\n{}", format!("{LINE}\n").repeat(3000))
         );
         assert!(events >= 5, "{events} events for {} bytes", after.len());
+        client.request("disconnect", &json!({}));
+    }
+
+    const ASKING_PROGRAM: &str = "FUNCTION Start() AS VOID\n    PRINT \"name?\"\n    PRINT INPUT()\n    PRINT INPUT()\nEND FUNCTION\n";
+
+    /// With `supportsRunInTerminalRequest`, the adapter asks the client to
+    /// run `bni dap-console <channel>`; that console (here the relay itself,
+    /// on pipes) carries `PRINT` and `INPUT()`, and the channel is gone once
+    /// it connected.
+    #[test]
+    fn input_runs_in_the_client_terminal() {
+        let directory = TestDirectory::new("bn-dap-terminal");
+        let program = directory.write("ask.bn", ASKING_PROGRAM);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        let asked = loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["type"] == "request" && message["command"] == "runInTerminal" {
+                break message;
+            }
+        };
+        let args: Vec<String> = asked["arguments"]["args"]
+            .as_array()
+            .expect("args")
+            .iter()
+            .map(|arg| arg.as_str().expect("text").to_owned())
+            .collect();
+        assert_eq!(args.len(), 3, "{args:?}");
+        assert_eq!(args[1], "dap-console");
+        let channel = PathBuf::from(&args[2]);
+        assert!(
+            channel.is_file(),
+            "the channel exists until the console connects"
+        );
+        client.respond(&asked, true, &json!({"processId": 1}));
+        let mut shown = Vec::new();
+        bn_interpret_driver::dap_console::relay(&channel, &b"Ana\n"[..], &mut shown)
+            .expect("the console runs");
+        assert_eq!(
+            String::from_utf8(shown).expect("utf-8"),
+            "name?\nAna\nEOF\n"
+        );
+        assert!(!channel.exists(), "the channel is removed once connected");
+        assert!(!channel.parent().expect("directory").exists());
+        assert_eq!(client.event("exited")["body"]["exitCode"], 0);
+        client.request("disconnect", &json!({}));
+    }
+
+    /// A client that refuses `runInTerminal` keeps the output as events and
+    /// `INPUT()` gets `EOF`; the channel is removed.
+    #[test]
+    fn a_refused_terminal_keeps_output_events() {
+        let directory = TestDirectory::new("bn-dap-no-terminal");
+        let program = directory.write("ask.bn", ASKING_PROGRAM);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        let mut shown = String::new();
+        let mut channel = None;
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["command"] == "runInTerminal" {
+                channel = message["arguments"]["args"][2].as_str().map(PathBuf::from);
+                client.respond(&message, false, &json!({}));
+            } else if message["event"] == "output" && message["body"]["category"] == "stdout" {
+                shown.push_str(message["body"]["output"].as_str().expect("text"));
+            } else if message["event"] == "terminated" {
+                break;
+            }
+        }
+        assert_eq!(shown, "name?\nEOF\nEOF\n");
+        let channel = channel.expect("the terminal was asked for");
+        assert!(!channel.parent().expect("directory").exists());
+        client.request("disconnect", &json!({}));
+    }
+
+    /// A connection that does not send the secret is closed and does not
+    /// take the program's terminal.
+    #[test]
+    fn a_console_without_the_secret_is_refused() {
+        let directory = TestDirectory::new("bn-dap-secret");
+        let program = directory.write("ask.bn", ASKING_PROGRAM);
+        let mut client = Client::start();
+        client.request(
+            "initialize",
+            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        let asked = loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["command"] == "runInTerminal" {
+                break message;
+            }
+        };
+        let channel = PathBuf::from(asked["arguments"]["args"][2].as_str().expect("channel"));
+        let text = std::fs::read_to_string(&channel).expect("channel file");
+        let port = text.lines().next().expect("port line");
+        let mut intruder =
+            std::net::TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect");
+        intruder.write_all(b"not the secret\n").expect("send");
+        let mut answer = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut intruder, &mut answer);
+        assert!(answer.is_empty(), "the intruder sees no output");
+        let mut shown = Vec::new();
+        client.respond(&asked, true, &json!({}));
+        bn_interpret_driver::dap_console::relay(&channel, &b""[..], &mut shown)
+            .expect("the real console still connects");
+        assert_eq!(
+            String::from_utf8(shown).expect("utf-8"),
+            "name?\nEOF\nEOF\n"
+        );
         client.request("disconnect", &json!({}));
     }
 }

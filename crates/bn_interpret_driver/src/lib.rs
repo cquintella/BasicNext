@@ -19,6 +19,7 @@
 )]
 
 pub mod cli;
+pub mod dap_console;
 pub(crate) mod dynamic_providers;
 pub mod environment;
 pub(crate) mod eval;

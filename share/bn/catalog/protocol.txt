@@ -22,3 +22,9 @@ debug.not_at_exception = the program is not stopped at an exception
 debug.no_live_object = no live object
 debug.arc_without_object = {name}: {value} (no live object)
 debug.no_such_variable = {name}: no such variable
+
+# The title of the editor terminal that runs `bni dap-console`.
+debug.terminal_title = BN program
+
+# The system gave no randomness for the secret of the terminal channel.
+debug.no_randomness = the system gives no randomness for the terminal channel

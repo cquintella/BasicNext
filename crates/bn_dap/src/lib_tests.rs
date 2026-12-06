@@ -478,7 +478,7 @@ fn a_launch_is_compiled_once() {
     std::fs::remove_dir_all(&directory).unwrap();
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::new()));
-    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints)
+    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints, None)
         .map_err(|error| error.message.to_string());
     assert_eq!(exit, Ok(0));
 }
@@ -629,7 +629,7 @@ fn a_deep_stack_is_paged_within_the_message_bound() {
     let breakpoints = Arc::new(Mutex::new(registry));
     let prepared =
         validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");
-    let worker = super::start_program(prepared, program, Arc::clone(&session), breakpoints)
+    let worker = super::start_program(prepared, program, Arc::clone(&session), breakpoints, None)
         .expect("the program thread starts");
     wait_for_pause(&session);
     let whole = super::stack_response(&session, &json!({}));
@@ -753,7 +753,7 @@ fn a_launched_program_recurses_as_deep_as_bni_run() {
         validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::new()));
-    super::start_program(prepared, program, Arc::clone(&session), breakpoints)
+    super::start_program(prepared, program, Arc::clone(&session), breakpoints, None)
         .expect("the program thread starts")
         .join()
         .unwrap();

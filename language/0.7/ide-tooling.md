@@ -57,6 +57,25 @@ not yet been sent; a program that writes faster than the client reads waits
 at its next write until the client catches up, and the adapter's memory
 does not grow with the output.
 
+A client that declares `supportsRunInTerminalRequest` in `initialize` gets
+the program's terminal in the editor (BDFL decisions, 2026-12-05 and
+2026-12-06). At `launch` the adapter makes a channel: a directory only the
+user can open (mode 0700 on POSIX; the user's temporary directory on
+Windows) holding a file with a port of `127.0.0.1` the adapter listens on
+and a random 32-byte secret. It then asks the client, with the
+`runInTerminal` request, to run `bni dap-console <file>`. The console reads
+the file, connects and sends the secret first; a connection without the
+secret is closed. Once the console is connected, the directory is removed
+and the program's `PRINT` goes to the console's standard output and its
+`INPUT()` reads lines the console reads from its standard input; the end of
+that input is `EOF`. The program waits up to 30 seconds for the console
+before it starts. A client that refuses `runInTerminal`, a console that
+does not connect in time, and a client without
+`supportsRunInTerminalRequest` keep the output as `output` events (below),
+and `INPUT()` gets `EOF`. The directory is removed at the end of the session
+in every case. The console ends when the program does; the program's
+diagnostic, status and end still arrive as DAP events.
+
 A debugged program that stops with an error it did not handle sends, before
 it ends, one `output` event with category `stderr` whose text is that
 diagnostic as `bni run` writes it to standard error: code, message, location,

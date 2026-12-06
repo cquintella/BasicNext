@@ -65,6 +65,17 @@ Serve the Language Server Protocol over standard input and output.
 .TP
 .B dap
 Serve the Debug Adapter Protocol over standard input and output.
+.TP
+.BI "dap-console " channel
+The program terminal of a debug session: started by the editor at the
+request of
+.BR "bni dap" ,
+it connects to the session the
+.I channel
+file names, writes what the program prints to standard output, and passes
+lines of standard input to the program's
+.BR INPUT() .
+It ends when the program ends. Not meant to be run by hand.
 .SH OPTIONS
 .TP
 .BR -v , " --verbose" ", " -vv

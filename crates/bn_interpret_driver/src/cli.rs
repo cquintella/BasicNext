@@ -18,7 +18,8 @@ use bn_cli::{
 
 use crate::{eval::eval, options::InterpreterOptions, run::run};
 
-const USAGE: &str = "usage: bni <eval|check|lex|run|lsp|dap> [options] <file.bn>\ntry: bni --help";
+const USAGE: &str =
+    "usage: bni <eval|check|lex|run|lsp|dap|dap-console> [options] <file.bn>\ntry: bni --help";
 
 /// What the binary brings to the driver: the protocol servers `bni lsp` and
 /// `bni dap` start (passed in because `bn_dap` depends on this crate), and
@@ -38,7 +39,7 @@ fn help_text(version: &str) -> String {
     format!(
         "\
 {version}
-usage: bni <eval|check|lex|run|lsp|dap> [options] <file.bn> [-- program-args]
+usage: bni <eval|check|lex|run|lsp|dap|dap-console> [options] <file.bn> [-- program-args]
 
 commands:
   eval    evaluate one source fragment (SOURCE or --stdin)
@@ -47,6 +48,8 @@ commands:
   run     execute FUNCTION Start through typed BN IR
   lsp     serve Language Server Protocol over stdio
   dap     serve Debug Adapter Protocol over stdio
+  dap-console <channel>
+          the program terminal of a debug session (started by the editor)
 
 options:
   --mode snippet|program     select eval fragment mode (eval only)
@@ -119,6 +122,7 @@ fn command(version: &str, mut raw_args: Vec<String>, protocols: Protocols) -> Ex
         "eval" => return eval(raw_args[1..].to_vec()),
         "lsp" => return protocol("LSP", (protocols.lsp)()),
         "dap" => return protocol("DAP", (protocols.dap)()),
+        "dap-console" => return crate::dap_console::command(&raw_args[1..]),
         _ => {}
     }
     let (subcommand, args) = match first.as_str() {

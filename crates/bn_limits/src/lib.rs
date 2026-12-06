@@ -58,6 +58,17 @@ pub mod debug {
     /// Bytes of program output the adapter holds before the program waits
     /// for the client to read (ide-tooling.md).
     pub const OUTPUT_PENDING_BYTES: usize = 1024 * 1024;
+
+    /// Seconds a launched program waits for `bni dap-console` to connect
+    /// before it runs with output events instead (ide-tooling.md).
+    pub const CONSOLE_CONNECT_SECONDS: u64 = 30;
+
+    /// Bytes of the channel file `bni dap-console` reads: a port and the
+    /// secret, one per line.
+    pub const CHANNEL_FILE_BYTES: u64 = 1024;
+
+    /// Bytes of the random secret of a console channel; it travels as hex.
+    pub const CHANNEL_SECRET_BYTES: usize = 32;
 }
 
 const LIMITS_REGISTRY: &str = include_str!("../../../config/limits.toml");

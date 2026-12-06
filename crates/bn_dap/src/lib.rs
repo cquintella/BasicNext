@@ -27,6 +27,8 @@ use bn_frontend::{
 };
 use serde_json::{Value, json};
 
+mod terminal;
+use terminal::{Channel, open_terminal, program_streams, terminal_answer};
 mod output;
 use output::{ProgramOutput, output_bytes, output_sent, push_output};
 
@@ -81,6 +83,8 @@ struct SessionState {
     events: Vec<Value>,
     /// Set when the session ends: the event thread drains the queue and stops.
     events_closed: bool,
+    /// The client refused `runInTerminal`: the program keeps output events.
+    terminal_refused: bool,
     /// Bytes of output queued or being written, not yet sent.
     output_pending: usize,
     /// The client turned the `runtimeError` exception filter on.
@@ -127,6 +131,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     let mut launched = false;
     let mut configured = false;
     let mut terminated = false;
+    let mut run_in_terminal = false;
     let session: SharedSession = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let event_output = Arc::clone(&output);
     let event_session = Arc::clone(&session);
@@ -173,24 +178,21 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     };
     let mut execution = None;
     while let Some(message) = read_message(&mut input)? {
+        if message.get("type").and_then(Value::as_str) == Some("response") {
+            terminal_answer(&session, &message);
+            continue;
+        }
         let request_seq = message.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let command = message.get("command").and_then(Value::as_str).unwrap_or("");
         let (success, body, message_text) = match command {
-            "initialize" => (
-                true,
-                json!({
-                    "supportsConfigurationDoneRequest": true,
-                    "supportsTerminateRequest": true,
-                    "supportsEvaluateForHovers": true,
-                    "supportsExceptionInfoRequest": true,
-                    "exceptionBreakpointFilters": [{
-                        "filter": RUNTIME_ERROR_FILTER,
-                        "label": bn_catalog::text("protocol", "debug.runtime_error_filter"),
-                        "default": true
-                    }]
-                }),
-                None,
-            ),
+            "initialize" => {
+                run_in_terminal = message
+                    .get("arguments")
+                    .and_then(|arguments| arguments.get("supportsRunInTerminalRequest"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                (true, capabilities(), None)
+            }
             "launch" => match validate_launch(&message) {
                 Ok(prepared) if !launched && !terminated => {
                     launched = true;
@@ -207,7 +209,18 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                     if let Ok(mut state_guard) = state.0.lock() {
                         state_guard.stop_on_entry = stop_on_entry;
                     }
-                    match start_program(prepared, program, state, Arc::clone(&breakpoints)) {
+                    let terminal = if run_in_terminal {
+                        open_terminal(&session)
+                    } else {
+                        None
+                    };
+                    match start_program(
+                        prepared,
+                        program,
+                        state,
+                        Arc::clone(&breakpoints),
+                        terminal,
+                    ) {
                         Ok(handle) => {
                             execution = Some(handle);
                             (true, json!({}), None)
@@ -321,6 +334,21 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     Ok(())
 }
 
+/// What the adapter supports, the body of the `initialize` response.
+fn capabilities() -> Value {
+    json!({
+        "supportsConfigurationDoneRequest": true,
+        "supportsTerminateRequest": true,
+        "supportsEvaluateForHovers": true,
+        "supportsExceptionInfoRequest": true,
+        "exceptionBreakpointFilters": [{
+            "filter": RUNTIME_ERROR_FILTER,
+            "label": bn_catalog::text("protocol", "debug.runtime_error_filter"),
+            "default": true
+        }]
+    })
+}
+
 /// Ends the event thread when the session ends, on every exit path: it
 /// closes the queue, wakes the thread, which writes what is left, and joins it.
 struct EventPump {
@@ -403,7 +431,7 @@ fn execute_program(
     breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
-    execute_prepared(&prepared, path, session, breakpoints)
+    execute_prepared(&prepared, path, session, breakpoints, None)
         .map_err(|error| error.message.to_string())
 }
 
@@ -496,9 +524,14 @@ fn start_program(
     program: String,
     session: SharedSession,
     breakpoints: Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+    terminal: Option<Channel>,
 ) -> io::Result<thread::JoinHandle<()>> {
     bn_interp::spawn_program_thread("bni-dap", move || {
-        let result = execute_prepared(&prepared, &program, &session, &breakpoints);
+        let console = terminal
+            .as_ref()
+            .and_then(|channel| channel.connect(&session));
+        drop(terminal);
+        let result = execute_prepared(&prepared, &program, &session, &breakpoints, console);
         let (lock, condvar) = &*session;
         if let Ok(mut state) = lock.lock() {
             let status = match result {
@@ -532,6 +565,7 @@ fn execute_prepared(
     path: &str,
     session: &SharedSession,
     breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+    console: Option<std::net::TcpStream>,
 ) -> Result<u8, bn_diag::Diagnostic> {
     let module = &prepared.validated;
     let keys = breakpoint_keys(prepared, path);
@@ -540,8 +574,7 @@ fn execute_prepared(
         state.callers.clear();
         state.frame = None;
     }
-    let mut input = io::Cursor::new(Vec::<u8>::new());
-    let mut output = ProgramOutput::new(Arc::clone(session), "stdout");
+    let (mut input, mut output) = program_streams(session, console);
     let session_for_hook = Arc::clone(session);
     let mut control = move |function: &str,
                             depth: usize,
@@ -620,8 +653,8 @@ fn execute_prepared(
     };
     bn_interp::execute_validated_with_host_debugger(
         module,
-        &mut input,
-        &mut output,
+        &mut *input,
+        &mut *output,
         &bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
             bn_interp::HostEnv::system(vec![path.to_owned()]),
         ),
