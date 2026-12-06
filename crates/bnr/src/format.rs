@@ -165,3 +165,7 @@ pub fn format_dataframe_table(
     let _ = write!(output, "  {dims}");
     output
 }
+
+#[cfg(test)]
+#[path = "format_tests.rs"]
+mod tests;

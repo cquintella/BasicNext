@@ -7,7 +7,7 @@
 
 use std::{
     fs,
-    io::{self, BufRead, IsTerminal},
+    io::{self, BufRead, IsTerminal, Write},
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, Mutex},
@@ -29,7 +29,7 @@ use rustyline::{
 };
 
 use crate::{
-    commands::{CommandAction, handle_meta_command, is_meta_command},
+    commands::{CommandAction, handle_meta_command, handle_meta_command_to, is_meta_command},
     history::BnrHistory,
     session::{ExecutionOutcome, ReplSession},
 };
@@ -362,9 +362,9 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     ExitCode::SUCCESS
 }
 
-/// Prints what a piped turn printed, its preview or its diagnostic; `true`
+/// Writes what a piped turn printed, its preview or its diagnostic; `true`
 /// when the turn failed.
-fn report_piped_turn(outcome: ExecutionOutcome) -> bool {
+fn report_piped_turn(outcome: ExecutionOutcome, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     match outcome {
         ExecutionOutcome::Success {
             stdout,
@@ -374,30 +374,26 @@ fn report_piped_turn(outcome: ExecutionOutcome) -> bool {
             notices,
         } => {
             for notice in &notices {
-                eprintln!("{notice}");
+                let _ = writeln!(err, "{notice}");
             }
             if let Some(preview) = structured_preview {
                 if let Some(ty) = result_type {
-                    println!("{preview} : {ty}");
+                    let _ = writeln!(out, "{preview} : {ty}");
                 } else {
-                    println!("{preview}");
+                    let _ = writeln!(out, "{preview}");
                 }
             } else {
-                if !stdout.is_empty() {
-                    print!("{stdout}");
-                }
+                let _ = write!(out, "{stdout}");
                 if let (Some(val), Some(ty)) = (result_value, result_type) {
-                    println!("{val} : {ty}");
+                    let _ = writeln!(out, "{val} : {ty}");
                 }
             }
             false
         }
         ExecutionOutcome::Failure { stdout, diagnostic } => {
-            if !stdout.is_empty() {
-                print!("{stdout}");
-            }
+            let _ = write!(out, "{stdout}");
             if let Some(diag) = diagnostic {
-                eprintln!("{diag}");
+                let _ = writeln!(err, "{diag}");
             }
             true
         }
@@ -405,16 +401,39 @@ fn report_piped_turn(outcome: ExecutionOutcome) -> bool {
 }
 
 fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode {
-    let stdin = io::stdin();
+    let failed = run_piped(
+        session,
+        options,
+        io::stdin().lock(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    );
+    if failed {
+        tool_error()
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Runs the turns and commands read from `input`, one complete turn at a
+/// time; `true` when any of them failed. `:quit` ends the input with success.
+fn run_piped(
+    session: &mut ReplSession,
+    options: &Options,
+    input: impl BufRead,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
     let mut buffer = String::new();
     let mut had_error = false;
 
-    for line in stdin.lock().lines() {
+    for line in input.lines() {
         let Ok(line) = line else { break };
         if buffer.is_empty() && is_meta_command(&line) {
             let default_interp = InterpreterOptions::default();
-            match handle_meta_command(&line, session, options, &default_interp) {
-                CommandAction::Quit => return ExitCode::SUCCESS,
+            match handle_meta_command_to(&line, session, options, &default_interp, out, err) {
+                // `:quit` ends with success, as it always has.
+                CommandAction::Quit => return false,
                 CommandAction::Continue => {}
                 CommandAction::Failure => had_error = true,
             }
@@ -433,12 +452,12 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
             SubmissionCompleteness::Invalid { diagnostic, .. } => {
                 let source_file = SourceFile::new("<session-classify>", &buffer);
                 let formatted = present_diagnostic(&diagnostic, &source_file, None, options);
-                eprintln!("{formatted}");
+                let _ = writeln!(err, "{formatted}");
                 buffer.clear();
                 had_error = true;
             }
             SubmissionCompleteness::Complete { .. } => {
-                had_error |= report_piped_turn(session.execute(&buffer, options));
+                had_error |= report_piped_turn(session.execute(&buffer, options), out, err);
                 buffer.clear();
             }
         }
@@ -447,15 +466,10 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
     // A turn still incomplete at the end of the input is checked as it
     // stands, so its syntax error is reported instead of dropped.
     if !buffer.trim().is_empty() {
-        report_piped_turn(session.execute(&buffer, options));
+        report_piped_turn(session.execute(&buffer, options), out, err);
         had_error = true;
     }
-
-    if had_error {
-        tool_error()
-    } else {
-        ExitCode::SUCCESS
-    }
+    had_error
 }
 
 #[cfg(test)]

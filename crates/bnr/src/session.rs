@@ -121,19 +121,37 @@ impl ReplSession {
     }
 
     pub fn execute(&mut self, source: &str, options: &Options) -> ExecutionOutcome {
+        if self.live {
+            self.execute_from(source, options, Some((io::stdin().lock(), io::stdout())))
+        } else {
+            self.execute_from::<io::Empty, io::Sink>(source, options, None)
+        }
+    }
+
+    /// Runs one turn. With `terminal`, INPUT reads its reader and the output
+    /// is also written to its writer as it comes; without it, INPUT gets EOF.
+    pub(crate) fn execute_from<R: io::Read, W: io::Write>(
+        &mut self,
+        source: &str,
+        options: &Options,
+        terminal: Option<(R, W)>,
+    ) -> ExecutionOutcome {
         // An interrupt that came while no turn ran does not cancel this one.
         self.cancel_token
             .store(false, std::sync::atomic::Ordering::Release);
-        let outcome = if self.live {
-            InteractiveCoordinator::execute_turn_with_io(
+        let outcome = match terminal {
+            Some((input, output)) => InteractiveCoordinator::execute_turn_with_io(
                 &mut self.accumulator,
                 &mut self.session,
                 source,
-                io::stdin().lock(),
-                io::stdout(),
-            )
-        } else {
-            InteractiveCoordinator::execute_turn(&mut self.accumulator, &mut self.session, source)
+                input,
+                output,
+            ),
+            None => InteractiveCoordinator::execute_turn(
+                &mut self.accumulator,
+                &mut self.session,
+                source,
+            ),
         };
 
         match outcome {
@@ -471,3 +489,7 @@ impl ReplSession {
         methods
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+pub(crate) mod tests;

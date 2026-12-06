@@ -192,8 +192,10 @@ pub fn handle_meta_command_to(
                 for obj in &inspection.live_objects {
                     if arg.is_empty() || obj.class.contains(arg) {
                         let status = if obj.strong > 0 { "ALIVE" } else { "RELEASED" };
-                        let slot_str = obj.id.bits().to_string();
-                        let strong_str = obj.strong.to_string();
+                        // The columns line up under `msg.bnr_arc_header`.
+                        let slot_str = format!("{:<6}", obj.id.bits());
+                        let class_str = format!("{:<15}", obj.class);
+                        let strong_str = format!("{:<7}", obj.strong);
                         let _ = writeln!(
                             out,
                             "{}",
@@ -202,7 +204,7 @@ pub fn handle_meta_command_to(
                                 "msg.bnr_arc_row",
                                 &[
                                     ("slot", &slot_str),
-                                    ("class", &obj.class),
+                                    ("class", &class_str),
                                     ("strong", &strong_str),
                                     ("status", &status),
                                 ]
@@ -365,3 +367,7 @@ pub fn handle_meta_command_to(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod tests;

@@ -466,6 +466,7 @@ dependencies = [
  "bn_lsp",
  "bn_os_process",
  "bn_source",
+ "bn_types",
  "bn_value",
  "rustyline",
  "serde_json",
