@@ -93,6 +93,15 @@ impl InteractiveSession {
         &self.host
     }
 
+    /// Makes `EPRINT` write to `stream` from now on; returns the stream it
+    /// wrote to before.
+    pub fn replace_error_stream(
+        &mut self,
+        stream: crate::error_stream::ErrorStream,
+    ) -> crate::error_stream::ErrorStream {
+        std::mem::replace(&mut self.host.error_stream, stream)
+    }
+
     /// Handle to the atomic cancellation flag (set by signal handlers on Ctrl-C).
     #[must_use]
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {

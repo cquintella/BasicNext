@@ -589,3 +589,16 @@ fn an_incomplete_turn_at_end_of_input_reports_its_syntax_error() {
     assert!(stderr.contains("error["), "{stderr}");
     assert!(stderr.ends_with('\n'), "{stderr:?}");
 }
+
+/// `EPRINT` is the REPL's error output: its line reaches standard error,
+/// `PRINT` stays on standard output (console.md, "Stream macros").
+#[test]
+fn bnr_writes_eprint_to_standard_error() {
+    let (code, stdout, stderr) = run_piped_session("PRINT \"a\"\nEPRINT \"b\", 1\n");
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.contains("a\n") && !stdout.contains("b 1"),
+        "{stdout}"
+    );
+    assert_eq!(stderr, "b 1\n");
+}

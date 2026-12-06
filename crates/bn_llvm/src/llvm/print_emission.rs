@@ -50,7 +50,9 @@ pub(crate) fn lower_print_emission(
     state: &mut EmissionState,
 ) -> bool {
     let Instruction::Print {
-        values: printed, ..
+        values: printed,
+        stream: target,
+        ..
     } = instruction
     else {
         return false;
@@ -65,6 +67,23 @@ pub(crate) fn lower_print_emission(
         text.assign(&stdout, crate::platform_stdio::stdout_stream());
         stream(text, lock);
     }
+    // `EPRINT`: standard output points at standard error for this line
+    // (`bn_rt_eprint_begin`); a line that cannot be redirected is skipped.
+    let error_line = (*target == bn_ir::OutputStream::Error).then(|| {
+        let count = state.print_count;
+        let saved = format!("eprintsaved{count}");
+        text.assign(&saved, I::call(T::I32, "bn_rt_eprint_begin", Vec::new()));
+        let failed = format!("eprintfailed{count}");
+        text.assign(
+            &failed,
+            I::icmp(ICmpCond::Slt, T::I32, O::reg(&saved), O::int(0)),
+        );
+        let (body, done) = (format!("eprintbody{count}"), format!("eprintdone{count}"));
+        cond_br(text, O::reg(&failed), done.clone(), body.clone());
+        state.control_flow.label(text, body);
+        state.print_count += 1;
+        (saved, done)
+    });
     for (index, value) in printed.iter().enumerate() {
         if index > 0 {
             putchar(text, format!("separator{}", state.print_count), 32);
@@ -82,6 +101,12 @@ pub(crate) fn lower_print_emission(
     }
     putchar(text, format!("newline{}", state.print_count), 10);
     state.print_count += 1;
+    if let Some((saved, done)) = error_line {
+        let args = vec![(T::I32, O::reg(&saved))];
+        text.emit(I::call(T::Void, "bn_rt_eprint_end", args));
+        br(text, done.clone());
+        state.control_flow.label(text, done);
+    }
     if state.synchronize_prints {
         stream(text, unlock);
     }

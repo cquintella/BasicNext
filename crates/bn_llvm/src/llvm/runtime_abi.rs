@@ -142,6 +142,8 @@ signatures! {
     POLICY_FILESYSTEM_ROOT = "bn_rt_policy_filesystem_root"(I32, Ptr) -> I32;
     POLICY_FILESYSTEM_SANDBOXED = "bn_rt_policy_filesystem_sandboxed"() -> I32;
     POLICY_INIT = "bn_rt_policy_init"(I32, I64) -> I32;
+    EPRINT_BEGIN = "bn_rt_eprint_begin"() -> I32;
+    EPRINT_END = "bn_rt_eprint_end"(I32) -> Void;
     PRINT_DATE = "bn_rt_print_date"(I32) -> Void;
     PRINT_FLOAT = "bn_rt_print_float"(Double) -> Void;
     PRINT_FLOAT32 = "bn_rt_print_float32"(Double) -> Void;
@@ -221,6 +223,7 @@ declarations! {
     PRINT_DECLARATIONS = PRINTF PUTCHAR PRINT_STR;
     PRINT_FLOAT_DECLARATIONS = PRINT_FLOAT PRINT_FLOAT32;
     PRINT_TEMPORAL_DECLARATIONS = PRINT_DATE PRINT_TIME;
+    EPRINT_DECLARATIONS = EPRINT_BEGIN EPRINT_END;
     STRING_OPS_DECLARATIONS = STR_LEN STR_INDEX_UTF8 STR_CMP STR_EQ STR_FROM_CHAR STR_FROM_PACKED STR_CONCAT STR_CSTR_COPY STR_RELEASE STR_RETAIN;
     HEAP_COPY_DECLARATIONS = MALLOC LLVM_MEMCPY_P0_P0_I64;
     INPUT_DECLARATIONS = STR_INPUT STR_INPUT_FAILED;

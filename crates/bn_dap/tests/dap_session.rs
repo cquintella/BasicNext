@@ -14,6 +14,10 @@ use std::io::{BufRead, Cursor, Write};
 
 use serde_json::json;
 
+#[path = "support/dap_client.rs"]
+#[allow(dead_code, reason = "each test file uses part of the client")]
+mod dap_client;
+
 #[expect(
     clippy::unwrap_used,
     reason = "test helper: a failed set-up is a failed test"
@@ -85,251 +89,12 @@ fn dap_framing_bounds_max_message_bytes() {
 /// through a pipe to `run_session` and every response and event is read back
 /// from its output, never from the adapter's state.
 mod session {
+    use super::dap_client::*;
     use serde_json::{Value, json};
-    use std::collections::VecDeque;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-    use std::thread::JoinHandle;
+    use std::sync::mpsc::{RecvTimeoutError, channel};
     use std::time::{Duration, Instant};
-
-    /// How long one response or event may take.
-    const MESSAGE_WAIT: Duration = Duration::from_secs(30);
-    /// How long the adapter may take to end after the client goes away.
-    const END_WAIT: Duration = Duration::from_secs(5);
-    /// How long a looping program runs before the client goes away.
-    const RUN_BEFORE_DISCONNECT: Duration = Duration::from_millis(300);
-
-    static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
-
-    /// A directory under the system temporary folder, removed with its
-    /// content when the value drops, also when the test fails.
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new(label: &str) -> Self {
-            let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("{label}-{}-{id}", std::process::id()));
-            std::fs::create_dir(&path).expect("create test directory");
-            Self(path)
-        }
-
-        /// Writes `source` to `name` and returns its canonical path, the
-        /// path the adapter reports for the module.
-        fn write(&self, name: &str, source: &str) -> PathBuf {
-            let path = self.0.join(name);
-            std::fs::write(&path, source).expect("write program");
-            path.canonicalize().expect("canonical program path")
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            if let Err(error) = std::fs::remove_dir_all(&self.0)
-                && !std::thread::panicking()
-            {
-                panic!("remove test directory {}: {error}", self.0.display());
-            }
-        }
-    }
-
-    /// One DAP client of an adapter that runs `run_session` on its own thread.
-    struct Client {
-        requests: Option<std::io::PipeWriter>,
-        messages: Receiver<Value>,
-        events: VecDeque<Value>,
-        sequence: u64,
-        adapter: Option<JoinHandle<Result<(), String>>>,
-        ended: Receiver<()>,
-    }
-
-    impl Client {
-        fn start() -> Self {
-            let (request_reader, requests) = std::io::pipe().expect("request pipe");
-            let (output_reader, output) = std::io::pipe().expect("output pipe");
-            let (ended_sender, ended) = channel();
-            let adapter = std::thread::spawn(move || {
-                let result = bn_dap::run_session(BufReader::new(request_reader), output);
-                let _ = ended_sender.send(());
-                result
-            });
-            let (sender, messages) = channel();
-            std::thread::spawn(move || {
-                let mut output_reader = BufReader::new(output_reader);
-                while let Some(message) = read_frame(&mut output_reader) {
-                    if sender.send(message).is_err() {
-                        break;
-                    }
-                }
-            });
-            Self {
-                requests: Some(requests),
-                messages,
-                events: VecDeque::new(),
-                sequence: 0,
-                adapter: Some(adapter),
-                ended,
-            }
-        }
-
-        fn send(&mut self, command: &str, arguments: &Value) -> u64 {
-            self.sequence += 1;
-            let payload = serde_json::to_vec(&json!({
-                "seq": self.sequence,
-                "type": "request",
-                "command": command,
-                "arguments": arguments,
-            }))
-            .expect("encode request");
-            let requests = self.requests.as_mut().expect("the client is connected");
-            write!(requests, "Content-Length: {}\r\n\r\n", payload.len()).expect("write header");
-            requests.write_all(&payload).expect("write request");
-            self.sequence
-        }
-
-        fn next_message(&self) -> Value {
-            match self.messages.recv_timeout(MESSAGE_WAIT) {
-                Ok(message) => message,
-                Err(RecvTimeoutError::Timeout) => panic!("no DAP message in {MESSAGE_WAIT:?}"),
-                Err(RecvTimeoutError::Disconnected) => panic!("the adapter closed its output"),
-            }
-        }
-
-        /// Sends `command` and returns its successful response; events that
-        /// arrive first are kept for [`Client::event`].
-        fn request(&mut self, command: &str, arguments: &Value) -> Value {
-            let sequence = self.send(command, arguments);
-            loop {
-                let message = self.next_message();
-                if message["type"] == "response" && message["request_seq"] == sequence {
-                    assert_eq!(message["success"], true, "{command} failed: {message}");
-                    return message;
-                }
-                self.events.push_back(message);
-            }
-        }
-
-        /// Answers the adapter's `request` (a reverse request such as
-        /// `runInTerminal`).
-        fn respond(&mut self, request: &Value, success: bool, body: &Value) {
-            self.sequence += 1;
-            let payload = serde_json::to_vec(&json!({
-                "seq": self.sequence,
-                "type": "response",
-                "request_seq": request["seq"],
-                "command": request["command"],
-                "success": success,
-                "body": body,
-            }))
-            .expect("encode response");
-            let requests = self.requests.as_mut().expect("the client is connected");
-            write!(requests, "Content-Length: {}\r\n\r\n", payload.len()).expect("write header");
-            requests.write_all(&payload).expect("write response");
-        }
-
-        /// The next `name` event; earlier events of other names are dropped.
-        fn event(&mut self, name: &str) -> Value {
-            while let Some(event) = self.events.pop_front() {
-                if event["event"] == name {
-                    return event;
-                }
-            }
-            loop {
-                let message = self.next_message();
-                if message["event"] == name {
-                    return message;
-                }
-            }
-        }
-
-        /// Waits for the next stop and returns its reason and the stack.
-        fn stopped(&mut self) -> (String, Vec<Value>) {
-            let event = self.event("stopped");
-            let reason = event["body"]["reason"]
-                .as_str()
-                .expect("stop reason")
-                .to_owned();
-            let stack = self.request("stackTrace", &json!({"threadId": 1}));
-            let frames = stack["body"]["stackFrames"]
-                .as_array()
-                .expect("frames")
-                .clone();
-            (reason, frames)
-        }
-
-        /// Launches `program`, optionally stopping on entry, after setting
-        /// `breakpoints` (file and lines).
-        fn launch(&mut self, program: &Path, stop_on_entry: bool, breakpoints: &[(&Path, &[u64])]) {
-            self.request("initialize", &json!({"adapterID": "bn"}));
-            for (file, lines) in breakpoints {
-                let lines: Vec<Value> = lines.iter().map(|line| json!({"line": line})).collect();
-                self.request(
-                    "setBreakpoints",
-                    &json!({"source": {"path": file}, "breakpoints": lines}),
-                );
-            }
-            self.request(
-                "launch",
-                &json!({"program": program, "stopOnEntry": stop_on_entry}),
-            );
-            self.request("configurationDone", &json!({}));
-        }
-
-        /// Asserts the adapter ends within [`END_WAIT`] once `go_away` ran,
-        /// and that `run_session` returned success.
-        fn assert_ends_within(&mut self, go_away: impl FnOnce(&mut Self)) {
-            let started = Instant::now();
-            go_away(self);
-            match self.ended.recv_timeout(END_WAIT) {
-                Ok(()) => {}
-                Err(error) => panic!(
-                    "the adapter still runs {:?} after the client went away ({error})",
-                    started.elapsed()
-                ),
-            }
-            let result = self
-                .adapter
-                .take()
-                .expect("adapter")
-                .join()
-                .expect("adapter thread");
-            assert_eq!(result, Ok(()), "run_session ends cleanly");
-        }
-    }
-
-    impl Drop for Client {
-        fn drop(&mut self) {
-            // Closing the requests ends the session; a test that failed
-            // before that does not leave the adapter thread waiting.
-            self.requests = None;
-        }
-    }
-
-    /// One framed message, or `None` at the end of the output.
-    fn read_frame(reader: &mut impl BufRead) -> Option<Value> {
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).ok()? == 0 {
-                return None;
-            }
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            if let Some(value) = line.strip_prefix("Content-Length: ") {
-                length = value.parse::<usize>().ok();
-            }
-        }
-        let mut payload = vec![0; length?];
-        reader.read_exact(&mut payload).ok()?;
-        serde_json::from_slice(&payload).ok()
-    }
-
-    fn line_of(frame: &Value) -> u64 {
-        frame["line"].as_u64().expect("frame line")
-    }
 
     const STEP_PROGRAM: &str = "FUNCTION Helper(x AS INTEGER) AS INTEGER\n    LET y AS INTEGER = x * 2\n    RETURN y\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    LET a AS INTEGER = 10\n    LET b AS INTEGER = Helper(a)\n    PRINT b\nEND FUNCTION\n";
 
@@ -717,6 +482,43 @@ mod session {
         let scopes = client.request("scopes", &json!({"frameId": 201}));
         assert_eq!(scopes["body"]["scopes"], json!([]));
         client.request("disconnect", &json!({}));
+    }
+
+    /// `EPRINT` reaches the client as `stderr` output and `PRINT` as
+    /// `stdout`, in program order (ide-tooling.md).
+    #[test]
+    fn eprint_is_forwarded_as_stderr_output() {
+        let directory = TestDirectory::new("bn-dap-eprint");
+        let program = directory.write(
+            "warn.bn",
+            "FUNCTION Start() AS VOID\n    PRINT \"one\"\n    EPRINT \"careful\", 2\n    PRINT \"three\"\nEND FUNCTION\n",
+        );
+        let mut client = Client::start();
+        client.launch(&program, false, &[]);
+        let mut seen = Vec::new();
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["event"] == "terminated" {
+                break;
+            }
+            if message["event"] == "output" && message["body"]["category"] != "console" {
+                let category = message["body"]["category"].as_str().expect("category");
+                let text = message["body"]["output"].as_str().expect("text");
+                seen.push((category.to_owned(), text.to_owned()));
+            }
+        }
+        let expected = [
+            ("stdout", "one\n"),
+            ("stderr", "careful 2\n"),
+            ("stdout", "three\n"),
+        ];
+        assert_eq!(
+            seen,
+            expected.map(|(category, text)| (category.to_owned(), text.to_owned()))
+        );
     }
 
     /// A line of 100 characters the output test prints many times.

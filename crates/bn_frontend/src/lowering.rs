@@ -533,7 +533,9 @@ fn lower_graph_unvalidated(
     let host_uses = models
         .iter()
         .map(host_uses)
-        .fold(bn_ir::HostUses::default(), merged_uses);
+        .fold(bn_ir::HostUses::default(), |first, other| {
+            merged_uses(&first, &other)
+        });
     let console_import = graph
         .modules
         .iter()

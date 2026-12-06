@@ -265,9 +265,15 @@ impl<'a> Parser<'a> {
                 target,
                 span,
             })
-        } else if self.keyword("PRINT") {
+        } else if self.keyword("PRINT") || self.keyword("EPRINT") {
+            let stream = if self.keyword("EPRINT") {
+                bn_ir::OutputStream::Error
+            } else {
+                bn_ir::OutputStream::Standard
+            };
             Ok(Statement::Print {
                 values: self.expression_list(&line[1..])?,
+                stream,
                 span,
             })
         } else if self.keyword("RELEASE") {

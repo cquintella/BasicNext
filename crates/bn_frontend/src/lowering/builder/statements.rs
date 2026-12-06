@@ -109,13 +109,18 @@ impl Builder<'_> {
                     self.assign_place(place, result, &target_type, *span)?;
                 }
             }
-            Statement::Print { values, span } => {
+            Statement::Print {
+                values,
+                stream,
+                span,
+            } => {
                 let values = values
                     .iter()
                     .map(|value| self.expression(value))
                     .collect::<Result<Vec<_>, _>>()?;
                 self.emit(Instruction::Print {
                     values,
+                    stream: *stream,
                     span: *span,
                 });
             }

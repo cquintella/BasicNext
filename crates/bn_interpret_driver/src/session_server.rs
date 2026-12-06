@@ -168,6 +168,11 @@ fn handle_submit(
     client: ClientInput<'_, impl BufRead, impl Write>,
 ) -> JsonValue {
     let source = req["source"].as_str().unwrap_or("");
+    // The turn's `EPRINT` text is its answer's "stderr" (ide-tooling.md,
+    // "Interactive sessions").
+    let errors = TurnErrors::default();
+    let previous =
+        session.replace_error_stream(bn_interp::error_stream::ErrorStream::new(errors.clone()));
     let outcome = InteractiveCoordinator::execute_turn_with_io(
         accumulator,
         session,
@@ -175,6 +180,8 @@ fn handle_submit(
         client,
         io::sink(),
     );
+    session.replace_error_stream(previous);
+    let stderr = errors.text();
     let source_file = SourceFile::new("<session>", source);
 
     match outcome {
@@ -195,7 +202,7 @@ fn handle_submit(
                 "ok": false,
                 "exit_code": 1,
                 "stdout": stdout,
-                "stderr": "",
+                "stderr": stderr,
                 "result_value": null,
                 "result_type": null,
                 "structured_data": null,
@@ -222,7 +229,7 @@ fn handle_submit(
                 "ok": true,
                 "exit_code": res.exit_code,
                 "stdout": res.stdout,
-                "stderr": released_notices(&res.released),
+                "stderr": stderr + &released_notices(&res.released),
                 "result_value": res.result_value,
                 "result_type": res.result_type,
                 "structured_data": structured_data,
@@ -822,6 +829,33 @@ fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
 
 /// One line per carried variable a turn released (ide-tooling.md,
 /// "Interactive sessions").
+/// What a turn wrote with `EPRINT`, kept for its answer.
+#[derive(Clone, Default)]
+struct TurnErrors(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl TurnErrors {
+    fn text(&self) -> String {
+        self.0
+            .lock()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default()
+    }
+}
+
+impl io::Write for TurnErrors {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 fn released_notices(released: &[String]) -> String {
     released.iter().fold(String::new(), |mut text, name| {
         text.push_str(&bn_catalog::fill(

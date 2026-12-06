@@ -96,6 +96,7 @@ fn borrowing_uses_do_not_escape() {
             load(0, LINE),
             Instruction::Print {
                 values: vec![ValueId(0)],
+                stream: crate::OutputStream::Standard,
                 span: span(),
             },
         ],

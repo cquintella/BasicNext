@@ -35,6 +35,7 @@ pub use debug::{DEBUG_TRAP_FRAMES, DebugDecision, DebugTrapFrame, DebugVariable,
 pub(crate) use debug::{DebugControl, DebugHook, DebugTrap};
 
 mod diagnostics;
+pub mod error_stream;
 mod frame_storage;
 mod helpers;
 mod library_call;
@@ -116,6 +117,8 @@ pub struct HostEnv {
     policy: bn_rt::Policy,
     libraries: provider::Providers,
     hosts: provider::Providers,
+    /// Where `EPRINT` writes.
+    error_stream: error_stream::ErrorStream,
 }
 
 impl std::fmt::Debug for HostEnv {
@@ -139,6 +142,7 @@ impl Clone for HostEnv {
             policy: self.policy.clone(),
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
+            error_stream: self.error_stream.clone(),
         }
     }
 }
@@ -162,6 +166,7 @@ impl HostEnv {
             policy: bn_rt::Policy::unrestricted(),
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
+            error_stream: error_stream::ErrorStream::standard(),
         }
     }
 
@@ -177,6 +182,7 @@ impl HostEnv {
             policy: bn_rt::Policy::unrestricted(),
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
+            error_stream: error_stream::ErrorStream::standard(),
         }
     }
 
@@ -194,6 +200,7 @@ impl HostEnv {
             policy,
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
+            error_stream: error_stream::ErrorStream::standard(),
         }
     }
 
@@ -378,6 +385,7 @@ impl HostEnv {
             policy: self.policy.clone(),
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
+            error_stream: self.error_stream.clone(),
         }
     }
 }

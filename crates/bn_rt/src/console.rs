@@ -242,6 +242,57 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// The descriptor of standard output.
+const STANDARD_OUTPUT: libc::c_int = 1;
+/// The descriptor of standard error.
+const STANDARD_ERROR: libc::c_int = 2;
+
+/// Starts an `EPRINT` line of a compiled program: flushes what `PRINT`
+/// wrote, then points standard output at standard error, so the line is
+/// written by the same code as a `PRINT` line. Returns the saved standard
+/// output for [`bn_rt_eprint_end`], or `-1` when it cannot be saved; the
+/// caller then writes nothing (a failed write is not reported, as for
+/// `PRINT` in a compiled program). The caller holds the print lock.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted EPRINT; dup and dup2 have no safe API.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_eprint_begin() -> i32 {
+    if libc_fflush().is_err() {
+        return -1;
+    }
+    // SAFETY: `dup` takes a descriptor number and touches no memory of ours.
+    let saved = unsafe { libc::dup(STANDARD_OUTPUT) };
+    if saved < 0 {
+        return -1;
+    }
+    // SAFETY: both are descriptor numbers; standard error stays open.
+    if unsafe { libc::dup2(STANDARD_ERROR, STANDARD_OUTPUT) } < 0 {
+        // SAFETY: `saved` is the descriptor `dup` returned above.
+        unsafe { libc::close(saved) };
+        return -1;
+    }
+    saved
+}
+
+/// Ends an `EPRINT` line: flushes it to standard error and points standard
+/// output back at `saved`, the value [`bn_rt_eprint_begin`] returned.
+#[allow(unsafe_code)] // C ABI export for LLVM-emitted EPRINT; dup2 and close have no safe API.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_eprint_end(saved: i32) {
+    if saved < 0 {
+        return;
+    }
+    let _ = libc_fflush();
+    // SAFETY: `saved` is the descriptor `bn_rt_eprint_begin` returned; it
+    // is restored on standard output and then closed once.
+    unsafe {
+        libc::dup2(saved, STANDARD_OUTPUT);
+    }
+    // SAFETY: as above; `saved` is not used again.
+    unsafe {
+        libc::close(saved);
+    }
+}
+
 #[cfg(test)]
 #[path = "console_tests.rs"]
 mod tests;

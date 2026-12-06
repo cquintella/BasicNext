@@ -185,6 +185,7 @@ fn a_borrowed_value_must_be_retained_before_it_is_stored() {
 fn nothing_reads_a_consumed_value() {
     let print = Instruction::Print {
         values: vec![ValueId(0)],
+        stream: crate::OutputStream::Standard,
         span: span(),
     };
     assert!(rejected(vec![allocate(0), release(0), print]).contains("used after it was consumed"));

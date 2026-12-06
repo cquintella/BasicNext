@@ -63,8 +63,8 @@ pub mod text_abi;
 pub mod trap_abi;
 mod vector_abi;
 
+pub use console::{bn_rt_eprint_begin, bn_rt_eprint_end, libc_fflush, libc_write_stdout};
 pub use console::{cannot_read_input, cannot_write_output};
-pub use console::{libc_fflush, libc_write_stdout};
 pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
 pub use stack_abi::bn_rt_stack_check;
 pub use string::c_string;

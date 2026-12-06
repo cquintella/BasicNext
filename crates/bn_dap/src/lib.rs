@@ -656,7 +656,14 @@ fn execute_prepared(
         &mut *input,
         &mut *output,
         &bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
-            bn_interp::HostEnv::system(vec![path.to_owned()]),
+            // `EPRINT` is an `output` event with category `stderr`, with or
+            // without the program terminal (ide-tooling.md).
+            bn_interp::HostEnv::system(vec![path.to_owned()]).with_error_stream(
+                bn_interp::error_stream::ErrorStream::new(output::ProgramOutput::new(
+                    std::sync::Arc::clone(session),
+                    "stderr",
+                )),
+            ),
         ),
         &mut control,
         &mut trap,

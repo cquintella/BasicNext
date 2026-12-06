@@ -748,36 +748,9 @@ impl Executor<'_, '_> {
             }
             Instruction::Print {
                 values: printed,
+                stream,
                 span,
-            } => {
-                for (index, printed) in printed.iter().enumerate() {
-                    if index > 0 {
-                        write!(self.output, " ").map_err(|error| {
-                            runtime_error(
-                                bn_diag::DiagId::OUTPUT_ERROR,
-                                bn_rt::cannot_write_output(&error),
-                                *span,
-                            )
-                        })?;
-                    }
-                    write!(self.output, "{}", render(value(values, *printed, *span)?)).map_err(
-                        |error| {
-                            runtime_error(
-                                bn_diag::DiagId::OUTPUT_ERROR,
-                                bn_rt::cannot_write_output(&error),
-                                *span,
-                            )
-                        },
-                    )?;
-                }
-                writeln!(self.output).map_err(|error| {
-                    runtime_error(
-                        bn_diag::DiagId::OUTPUT_ERROR,
-                        bn_rt::cannot_write_output(&error),
-                        *span,
-                    )
-                })?;
-            }
+            } => self.print_line(printed, *stream, values, *span)?,
             Instruction::ClearScreen { console, span } => {
                 require_console(value(values, *console, *span)?, *span)?;
                 write!(self.output, "\x1b[2J\x1b[H").map_err(|error| {

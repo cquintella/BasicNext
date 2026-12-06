@@ -385,6 +385,8 @@ bn_rt_arc_finish_destroy
 bn_rt_arc_register
 bn_rt_arc_release
 bn_rt_arc_retain
+bn_rt_eprint_begin
+bn_rt_eprint_end
 bn_rt_error_code
 bn_rt_error_print
 bn_rt_error_set_report

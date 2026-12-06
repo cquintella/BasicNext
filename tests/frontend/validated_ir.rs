@@ -630,6 +630,7 @@ fn validator_rejects_value_defined_on_only_one_branch() {
             id: BlockId(3),
             instructions: vec![Instruction::Print {
                 values: vec![bn_ir::ValueId(1)],
+                stream: bn_ir::OutputStream::Standard,
                 span: span(),
             }],
             terminator: Terminator::Return { value: None },
@@ -1173,6 +1174,7 @@ fn validator_accepts_all_path_definitions_and_loop_reuse() {
                 },
                 Instruction::Print {
                     values: vec![bn_ir::ValueId(3)],
+                    stream: bn_ir::OutputStream::Standard,
                     span: span(),
                 },
             ],
@@ -1235,6 +1237,7 @@ fn alternative_default_is_the_first_members_default_on_both_backends() {
                 },
                 Instruction::Print {
                     values: vec![bn_ir::ValueId(0)],
+                    stream: bn_ir::OutputStream::Standard,
                     span: span(),
                 },
             ],

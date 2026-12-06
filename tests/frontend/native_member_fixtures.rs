@@ -21,7 +21,6 @@ use bn_source::SourceFile;
 use crate::support::TestDir;
 
 const INVALID_NATIVE_DECLARATION: &str = "INVALID_NATIVE_DECLARATION";
-const NAME_NOT_FOUND: &str = "NAME_NOT_FOUND";
 
 fn analyze_single(text: &str) -> Result<Vec<String>, (String, String)> {
     let source = SourceFile::new("fixture.bn", text.to_owned());

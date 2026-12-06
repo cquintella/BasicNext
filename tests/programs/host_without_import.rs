@@ -19,7 +19,7 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 /// `HOST.FileSystem.POLICY_DENIED` (host.md, "File system").
 const POLICY_DENIED: &str = "9";
 
-/// Clock, Random, Env and FileSystem reached through `HOST.` alone.
+/// `Clock`, `Random`, `Env` and `FileSystem` reached through `HOST.` alone.
 const QUALIFIED: &str = "FUNCTION Start() AS VOID
     HOST.Random.Seed(7)
     LET unit AS FLOAT = HOST.Random.Random()
@@ -268,10 +268,8 @@ fn args_and_env_reads_outside_start_are_refused() {
 
 /// One `bni eval --session` exchange: the answer line of each request.
 fn session(requests: &[&str]) -> Vec<serde_json::Value> {
-    let input = requests
-        .iter()
-        .map(|request| format!("{request}\n"))
-        .collect::<String>();
+    let mut input = requests.join("\n");
+    input.push('\n');
     let output = run(
         bni().args(["eval", "--session", "--format", "json"]),
         Some(input.as_bytes()),

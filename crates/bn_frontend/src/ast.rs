@@ -137,8 +137,10 @@ pub enum Statement {
         value: Option<Expression>,
         span: Span,
     },
+    /// `PRINT` (standard output) or `EPRINT` (standard error).
     Print {
         values: Vec<Expression>,
+        stream: bn_ir::OutputStream,
         span: Span,
     },
     Input {

@@ -138,6 +138,18 @@ pub struct Module {
     pub console_import: Option<Span>,
 }
 
+/// The stream a `PRINT`-family statement writes (0.7.md, "Console
+/// methods"): `EPRINT` flushes standard output first, so both keep
+/// program order.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum OutputStream {
+    /// `PRINT`.
+    #[default]
+    Standard,
+    /// `EPRINT`.
+    Error,
+}
+
 /// The span of the first use of each host capability a program reaches;
 /// `None` for one it never names.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -410,8 +422,10 @@ pub enum Instruction {
         value: ValueId,
         span: Span,
     },
+    /// `PRINT` or `EPRINT`: the values rendered as one line on `stream`.
     Print {
         values: Vec<ValueId>,
+        stream: OutputStream,
         span: Span,
     },
     ClearScreen {

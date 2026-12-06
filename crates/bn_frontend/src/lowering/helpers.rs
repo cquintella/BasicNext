@@ -275,7 +275,7 @@ pub(crate) fn host_uses(model: &SemanticModel) -> bn_ir::HostUses {
 }
 
 /// `first` with the uses `other` adds where `first` has none.
-pub(crate) fn merged_uses(first: bn_ir::HostUses, other: bn_ir::HostUses) -> bn_ir::HostUses {
+pub(crate) fn merged_uses(first: &bn_ir::HostUses, other: &bn_ir::HostUses) -> bn_ir::HostUses {
     bn_ir::HostUses {
         clock: first.clock.or(other.clock),
         random: first.random.or(other.random),

@@ -567,6 +567,7 @@ fn lower_module_emits_dead_vector_path() {
             id: BlockId(1),
             instructions: vec![Instruction::Print {
                 values: vec![ValueId(1)],
+                stream: bn_ir::OutputStream::Standard,
                 span: span(),
             }],
             terminator: Terminator::Return { value: None },

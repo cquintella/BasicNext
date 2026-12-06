@@ -40,11 +40,7 @@ impl Analyzer {
         }
     }
 
-    fn try_native_handle_base(
-        &mut self,
-        class_name: &str,
-        base_class: &TypeReference,
-    ) -> Result<bool, Diagnostic> {
+    fn try_native_handle_base(&mut self, class_name: &str, base_class: &TypeReference) -> bool {
         let base_name = qualified_type_name(&base_class.alternatives[0]);
         // `HOST.NativeHandle` needs no import; an alias of it, when
         // present, counts as used (0.7.md, "Host capabilities").
@@ -57,7 +53,7 @@ impl Analyzer {
                 self.type_alias_uses.borrow_mut().insert(alias.clone());
             }
             self.native_handle_classes.insert(class_name.to_owned());
-            return Ok(true);
+            return true;
         }
         if self
             .host_aliases
@@ -66,9 +62,9 @@ impl Analyzer {
         {
             self.type_alias_uses.borrow_mut().insert(base_name);
             self.native_handle_classes.insert(class_name.to_owned());
-            return Ok(true);
+            return true;
         }
-        Ok(false)
+        false
     }
 
     fn reject_native_handle_subclasses(&self, program: &Program) -> Result<(), Diagnostic> {
@@ -118,7 +114,7 @@ impl Analyzer {
                     base_class.span,
                 ));
             }
-            if self.try_native_handle_base(name, base_class)? {
+            if self.try_native_handle_base(name, base_class) {
                 continue;
             }
             let base = match self.resolve_reference(base_class) {
