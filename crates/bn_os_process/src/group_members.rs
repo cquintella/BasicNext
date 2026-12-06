@@ -10,6 +10,7 @@
 //! then gets its own `SIGKILL`, the deepest descendants first, so a parent
 //! cannot start a new child after its children were signalled.
 
+use std::collections::HashMap;
 use std::io;
 
 /// A member of a process group: its pid and its parent's pid (`0` when the
@@ -27,26 +28,49 @@ pub(crate) const MEMBERS_MAX: usize = 4096;
 
 /// The order in which `members` are signalled: deepest in the parent chain
 /// first, the leader last. A parent outside the group ends the chain.
+///
+/// Each member's depth is found once: a walk up the chain stops at a member
+/// whose depth is known, so the whole order costs one pass and a sort, also
+/// for a chain as long as a full listing.
 pub(crate) fn leaves_first(members: &[Member]) -> Vec<libc::pid_t> {
-    let depth = |member: &Member| {
-        let mut depth = 0_usize;
-        let mut parent = member.parent;
-        // The chain is at most as long as the group; a cycle (a pid reused
-        // while listing) ends there too.
-        while depth < members.len() {
-            match members.iter().find(|other| other.pid == parent) {
-                Some(other) => {
-                    depth += 1;
-                    parent = other.parent;
-                }
-                None => break,
-            }
+    let count = members.len();
+    let index: HashMap<libc::pid_t, usize> = members
+        .iter()
+        .enumerate()
+        .map(|(at, member)| (member.pid, at))
+        .collect();
+    let mut depths: Vec<Option<usize>> = vec![None; count];
+    let mut on_path = vec![false; count];
+    let mut path = Vec::new();
+    for start in 0..count {
+        if depths[start].is_some() {
+            continue;
         }
-        depth
-    };
+        path.clear();
+        let mut at = start;
+        // The depth of the walk's topmost member. A cycle (a pid reused
+        // while listing) takes the longest depth a chain can have.
+        let top = loop {
+            path.push(at);
+            on_path[at] = true;
+            match index.get(&members[at].parent) {
+                None => break 0,
+                Some(&parent) if on_path[parent] => break count,
+                Some(&parent) => match depths[parent] {
+                    Some(depth) => break depth.saturating_add(1).min(count),
+                    None => at = parent,
+                },
+            }
+        };
+        for (below_top, &walked) in path.iter().rev().enumerate() {
+            depths[walked] = Some(top.saturating_add(below_top).min(count));
+            on_path[walked] = false;
+        }
+    }
     let mut ordered: Vec<(usize, libc::pid_t)> = members
         .iter()
-        .map(|member| (depth(member), member.pid))
+        .zip(depths)
+        .map(|(member, depth)| (depth.unwrap_or(0), member.pid))
         .collect();
     ordered.sort_by(|left, right| right.0.cmp(&left.0).then(left.1.cmp(&right.1)));
     ordered.into_iter().map(|(_, pid)| pid).collect()
@@ -70,12 +94,21 @@ pub(crate) fn end_members(
     refused.map_or(Ok(()), Err)
 }
 
-/// `SIGKILL` to one process.
+/// `SIGKILL` to `pid`, a member listed in `group`. A pid that is no longer
+/// in the group is reported gone (`ESRCH`) and not signalled: it ended and
+/// its number may now name a process outside the tree. An unreaped
+/// process has no group left to read, so it is reported gone too; a signal
+/// would not reach it either.
 #[allow(unsafe_code)]
-pub(crate) fn kill_one(pid: libc::pid_t) -> io::Result<()> {
+pub(crate) fn kill_one(group: libc::pid_t, pid: libc::pid_t) -> io::Result<()> {
+    // SAFETY: `getpgid` takes an integer and touches no memory of ours.
+    if unsafe { libc::getpgid(pid) } != group {
+        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+    }
     // SAFETY: `kill` takes two integers and touches no memory of ours. The
-    // pid was listed as a member of a group whose leader is unreaped, so the
-    // group id, and a member pid still in it, name this tree.
+    // pid was in this tree's group (named while its leader is unreaped) one
+    // system call ago; only a member that ends, is reaped and has its number
+    // reused in that window could be mistaken for one.
     if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
         Ok(())
     } else {
@@ -89,18 +122,10 @@ pub(crate) fn kill_one(pid: libc::pid_t) -> io::Result<()> {
 ///
 /// The operating-system error of the listing.
 #[cfg(target_vendor = "apple")]
-#[allow(unsafe_code)]
 pub(crate) fn list(group: libc::pid_t) -> io::Result<Vec<Member>> {
-    let pid_bytes = std::mem::size_of::<libc::pid_t>();
     let mut pids: Vec<libc::pid_t> = vec![0; MEMBERS_MAX];
-    let capacity = libc::c_int::try_from(MEMBERS_MAX * pid_bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    // SAFETY: the buffer is a live allocation of `capacity` bytes the
-    // kernel fills with pids; the result is the number of pids written
-    // (checked on macOS: a count, not bytes as with `proc_listpids`).
-    let written = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), capacity) };
-    let written = usize::try_from(written).map_err(|_| io::Error::last_os_error())?;
-    pids.truncate(written.min(MEMBERS_MAX));
+    let written = listed_pids(group, &mut pids)?;
+    pids.truncate(written);
     Ok(pids
         .into_iter()
         .filter(|pid| *pid > 0)
@@ -109,6 +134,37 @@ pub(crate) fn list(group: libc::pid_t) -> io::Result<Vec<Member>> {
             parent: parent_of(pid),
         })
         .collect())
+}
+
+/// Fills `pids` with members of process group `group` and returns how many
+/// it wrote; a larger group fills them all.
+///
+/// # Errors
+///
+/// The operating-system error of the listing. libproc answers a failed
+/// listing with 0 pids, as it answers an empty group; `errno`, cleared
+/// before the call, tells them apart.
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+fn listed_pids(group: libc::pid_t, pids: &mut [libc::pid_t]) -> io::Result<usize> {
+    let capacity = libc::c_int::try_from(std::mem::size_of_val(pids))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    // SAFETY: `__error` takes nothing and returns the address of the
+    // calling thread's `errno`.
+    let errno = unsafe { libc::__error() };
+    // SAFETY: that address is valid and only this thread's for the thread's
+    // life; nothing else writes it before the listing below.
+    unsafe { *errno = 0 };
+    // SAFETY: `pids` is a live buffer of `capacity` bytes the kernel fills
+    // with pids; the result is the number of pids written (checked on
+    // macOS: a count, not bytes as with `proc_listpids`).
+    let written = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), capacity) };
+    let error = io::Error::last_os_error();
+    match usize::try_from(written) {
+        Ok(0) if error.raw_os_error().is_some_and(|code| code != 0) => Err(error),
+        Ok(written) => Ok(written.min(pids.len())),
+        Err(_) => Err(error),
+    }
 }
 
 /// The parent pid of `pid`, or `0` when it cannot be read (an unreaped

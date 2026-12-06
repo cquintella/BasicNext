@@ -780,6 +780,47 @@ mod session {
 
     const ASKING_PROGRAM: &str = "FUNCTION Start() AS VOID\n    PRINT \"name?\"\n    PRINT INPUT()\n    PRINT INPUT()\nEND FUNCTION\n";
 
+    /// Launches `program` for a client that supports `runInTerminal` and
+    /// returns the adapter's `runInTerminal` request.
+    fn launch_in_terminal(client: &mut Client, program: &Path) -> Value {
+        client.request(
+            "initialize",
+            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["type"] == "request" && message["command"] == "runInTerminal" {
+                return message;
+            }
+        }
+    }
+
+    /// The channel file the `runInTerminal` request names, a connection to
+    /// its port and its secret.
+    fn console_connection(asked: &Value) -> (PathBuf, std::net::TcpStream, String) {
+        let channel = PathBuf::from(asked["arguments"]["args"][2].as_str().expect("channel"));
+        let text = std::fs::read_to_string(&channel).expect("channel file");
+        let mut lines = text.lines();
+        let port = lines.next().expect("port line");
+        let secret = lines.next().expect("secret line").to_owned();
+        let stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect");
+        (channel, stream, secret)
+    }
+
+    /// Runs the console on `channel` with `input` as its standard input:
+    /// what it showed, or the error it ended with.
+    fn run_console(channel: &Path, input: Vec<u8>) -> Result<String, String> {
+        let mut shown = Vec::new();
+        let input = std::io::Cursor::new(input);
+        bn_interpret_driver::dap_console::relay(channel, input, &mut shown)?;
+        String::from_utf8(shown).map_err(|error| error.to_string())
+    }
+
     /// With `supportsRunInTerminalRequest`, the adapter asks the client to
     /// run `bni dap-console <channel>`; that console (here the relay itself,
     /// on pipes) carries `PRINT` and `INPUT()`, and the channel is gone once
@@ -789,21 +830,7 @@ mod session {
         let directory = TestDirectory::new("bn-dap-terminal");
         let program = directory.write("ask.bn", ASKING_PROGRAM);
         let mut client = Client::start();
-        client.request(
-            "initialize",
-            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
-        );
-        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
-        client.request("configurationDone", &json!({}));
-        let asked = loop {
-            let message = client
-                .events
-                .pop_front()
-                .unwrap_or_else(|| client.next_message());
-            if message["type"] == "request" && message["command"] == "runInTerminal" {
-                break message;
-            }
-        };
+        let asked = launch_in_terminal(&mut client, &program);
         let args: Vec<String> = asked["arguments"]["args"]
             .as_array()
             .expect("args")
@@ -818,13 +845,8 @@ mod session {
             "the channel exists until the console connects"
         );
         client.respond(&asked, true, &json!({"processId": 1}));
-        let mut shown = Vec::new();
-        bn_interpret_driver::dap_console::relay(&channel, &b"Ana\n"[..], &mut shown)
-            .expect("the console runs");
-        assert_eq!(
-            String::from_utf8(shown).expect("utf-8"),
-            "name?\nAna\nEOF\n"
-        );
+        let shown = run_console(&channel, b"Ana\n".to_vec()).expect("the console runs");
+        assert_eq!(shown, "name?\nAna\nEOF\n");
         assert!(!channel.exists(), "the channel is removed once connected");
         assert!(!channel.parent().expect("directory").exists());
         assert_eq!(client.event("exited")["body"]["exitCode"], 0);
@@ -873,37 +895,94 @@ mod session {
         let directory = TestDirectory::new("bn-dap-secret");
         let program = directory.write("ask.bn", ASKING_PROGRAM);
         let mut client = Client::start();
-        client.request(
-            "initialize",
-            &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
-        );
-        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
-        client.request("configurationDone", &json!({}));
-        let asked = loop {
-            let message = client
-                .events
-                .pop_front()
-                .unwrap_or_else(|| client.next_message());
-            if message["command"] == "runInTerminal" {
-                break message;
-            }
-        };
-        let channel = PathBuf::from(asked["arguments"]["args"][2].as_str().expect("channel"));
-        let text = std::fs::read_to_string(&channel).expect("channel file");
-        let port = text.lines().next().expect("port line");
-        let mut intruder =
-            std::net::TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect");
+        let asked = launch_in_terminal(&mut client, &program);
+        let (channel, mut intruder, _) = console_connection(&asked);
         intruder.write_all(b"not the secret\n").expect("send");
         let mut answer = Vec::new();
         let _ = std::io::Read::read_to_end(&mut intruder, &mut answer);
         assert!(answer.is_empty(), "the intruder sees no output");
-        let mut shown = Vec::new();
         client.respond(&asked, true, &json!({}));
-        bn_interpret_driver::dap_console::relay(&channel, &b""[..], &mut shown)
-            .expect("the real console still connects");
+        let shown = run_console(&channel, Vec::new()).expect("the real console still connects");
+        assert_eq!(shown, "name?\nEOF\nEOF\n");
+        client.request("disconnect", &json!({}));
+    }
+
+    /// A console that connected and then sends nothing leaves the program
+    /// waiting in `INPUT()`; `disconnect` still ends the adapter, and the
+    /// console sees the end.
+    #[test]
+    fn disconnect_ends_a_program_waiting_on_a_silent_console() {
+        let directory = TestDirectory::new("bn-dap-silent-console");
+        let program = directory.write("ask.bn", ASKING_PROGRAM);
+        let mut client = Client::start();
+        let asked = launch_in_terminal(&mut client, &program);
+        client.respond(&asked, true, &json!({}));
+        let (_, mut console, secret) = console_connection(&asked);
+        writeln!(console, "{secret}").expect("send the secret");
+        let mut prompt = [0_u8; 6];
+        std::io::Read::read_exact(&mut console, &mut prompt).expect("the program asks");
+        assert_eq!(&prompt, b"name?\n");
+        client.assert_ends_within(|client| {
+            client.send("disconnect", &json!({}));
+        });
+        console.set_read_timeout(Some(END_WAIT)).expect("timeout");
+        let mut rest = Vec::new();
+        std::io::Read::read_to_end(&mut console, &mut rest).expect("the console sees the end");
+        assert!(rest.is_empty(), "{rest:?}");
+    }
+
+    /// A connection that sends its first line a byte at a time holds the
+    /// channel for the secret's wait as a whole, not for a wait per byte:
+    /// the console that connects after it still gets the terminal.
+    #[test]
+    fn a_slow_first_line_does_not_hold_the_channel() {
+        const TRICKLE: Duration = Duration::from_millis(500);
+        const ADMITTED_WITHIN: Duration = Duration::from_secs(15);
+        let directory = TestDirectory::new("bn-dap-slow-console");
+        let program = directory.write("ask.bn", ASKING_PROGRAM);
+        let mut client = Client::start();
+        let asked = launch_in_terminal(&mut client, &program);
+        client.respond(&asked, true, &json!({}));
+        let (channel_file, mut slow, _) = console_connection(&asked);
+        let (stop, stopped) = channel::<()>();
+        let trickle = std::thread::spawn(move || {
+            while matches!(
+                stopped.recv_timeout(TRICKLE),
+                Err(RecvTimeoutError::Timeout)
+            ) {
+                if slow.write_all(b"0").is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let shown = run_console(&channel_file, Vec::new());
+        let waited = started.elapsed();
+        drop(stop);
+        trickle.join().expect("the trickle ends");
+        assert_eq!(shown, Ok("name?\nEOF\nEOF\n".to_owned()));
+        assert!(waited < ADMITTED_WITHIN, "the console waited {waited:?}");
+        client.request("disconnect", &json!({}));
+    }
+
+    /// A program that ends without reading all the console sent still
+    /// closes the console cleanly: the console shows all of the output and
+    /// ends without an error (a close with input left unread resets the
+    /// connection).
+    #[test]
+    fn input_left_unread_does_not_reset_the_console() {
+        let directory = TestDirectory::new("bn-dap-unread");
+        let lines = "    PRINT \"line\"\n".repeat(200);
+        let source = format!("FUNCTION Start() AS VOID\n    PRINT INPUT()\n{lines}END FUNCTION\n");
+        let program = directory.write("unread.bn", &source);
+        let mut client = Client::start();
+        let asked = launch_in_terminal(&mut client, &program);
+        client.respond(&asked, true, &json!({}));
+        let channel_file = PathBuf::from(asked["arguments"]["args"][2].as_str().expect("channel"));
+        let typed = b"typed ahead\n".repeat(4000);
         assert_eq!(
-            String::from_utf8(shown).expect("utf-8"),
-            "name?\nEOF\nEOF\n"
+            run_console(&channel_file, typed),
+            Ok(format!("typed ahead\n{}", "line\n".repeat(200)))
         );
         client.request("disconnect", &json!({}));
     }

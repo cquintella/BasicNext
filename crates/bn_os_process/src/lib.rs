@@ -391,7 +391,9 @@ mod unix {
         fn kill_members(&self) -> KillResult {
             for _ in 0..MEMBER_ROUNDS {
                 let members = group_members::list(self.group)?;
-                group_members::end_members(&members, group_members::kill_one)?;
+                group_members::end_members(&members, |pid| {
+                    group_members::kill_one(self.group, pid)
+                })?;
                 if members.len() < group_members::MEMBERS_MAX {
                     return Ok(());
                 }
