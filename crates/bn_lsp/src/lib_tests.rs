@@ -836,3 +836,82 @@ fn queued_changes_use_the_latest_text_without_crossing_a_request() {
     ));
     assert_eq!(paths[&uri], path.canonicalize().expect("real fixture path"));
 }
+
+/// Closing a document drops from the cache the modules no open document
+/// reaches, and keeps a module another open document still imports, also
+/// when that document is not the one analyzed last.
+#[test]
+fn did_close_drops_unreachable_modules() {
+    use lsp_server::Connection;
+
+    let fixture = Fixture::new("did-close");
+    let shared = "EXPORT FUNCTION Value() AS INTEGER\n    RETURN 1\nEND FUNCTION\n";
+    let importer = "IMPORT Shared AS Shared\n\nFUNCTION Start() AS INTEGER\n    RETURN Shared.Value()\nEND FUNCTION\n";
+    let alone = "FUNCTION Start() AS VOID\n    PRINT 1\nEND FUNCTION\n";
+    let a = fixture.write("a.bn", importer);
+    let b = fixture.write("Shared.bn", shared);
+    let d = fixture.write("d.bn", alone);
+    let e = fixture.write("e.bn", importer);
+    let source = |path: &std::path::Path| {
+        let path = path.canonicalize().expect("real path");
+        SourceFile::new(path.display().to_string(), "").source_id
+    };
+    let uri = |path: &std::path::Path| -> super::Uri {
+        super::file_uri::path_to_file_uri(path)
+            .parse()
+            .expect("file URI")
+    };
+    let (server, _client) = Connection::memory();
+    let (mut documents, mut paths) = (HashMap::new(), HashMap::new());
+    let mut session = bn_frontend::frontend_session::FrontendSession::default();
+    let mut cache = bn_frontend::editor_cache::EditorCache::default();
+    let mut navigation = super::NavigationSnapshot::default();
+    let mut active = None;
+    // As `didOpen` does: each opened document is analyzed in turn.
+    for (path, text) in [(&a, importer), (&e, importer), (&d, alone)] {
+        super::apply_document(&mut documents, &mut paths, &uri(path), text.to_owned());
+        active = Some(uri(path));
+        super::publish(
+            &server,
+            &documents,
+            &paths,
+            &mut session,
+            &mut cache,
+            &mut navigation,
+            active.as_ref().expect("active"),
+        )
+        .expect("publish");
+    }
+    let held = |session: &bn_frontend::frontend_session::FrontendSession| {
+        [&a, &b, &d, &e].map(|path| session.snapshot(source(path)).is_some())
+    };
+    assert_eq!(
+        held(&session),
+        [true; 4],
+        "every open document and its import"
+    );
+    let mut close =
+        |path: &std::path::Path,
+         documents: &mut HashMap<String, SourceFile>,
+         paths: &mut HashMap<String, std::path::PathBuf>,
+         session: &mut bn_frontend::frontend_session::FrontendSession| {
+            super::close_document(
+                &server,
+                &uri(path),
+                documents,
+                paths,
+                session,
+                &mut cache,
+                &mut navigation,
+                &mut active,
+            )
+            .expect("close");
+        };
+    close(&a, &mut documents, &mut paths, &mut session);
+    // E is still open and imports the shared module: it stays, though D is
+    // the document analyzed.
+    assert_eq!(held(&session), [false, true, true, true]);
+    close(&e, &mut documents, &mut paths, &mut session);
+    // Only D is open: neither the shared module nor E is held any more.
+    assert_eq!(held(&session), [false, false, true, false]);
+}

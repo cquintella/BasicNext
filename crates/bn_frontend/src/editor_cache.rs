@@ -1,6 +1,9 @@
 //! Revision-keyed frontend work for one editor session.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::{
     diagnostic::Diagnostic,
@@ -24,6 +27,9 @@ struct ModuleInputs {
 #[derive(Debug, Default)]
 pub struct EditorCache {
     inputs: BTreeMap<SourceId, (ModuleInputs, u64)>,
+    /// The sources the last graph of each entry reached, by the entry's
+    /// source: what an open document that is not the active one still needs.
+    reached: BTreeMap<SourceId, BTreeSet<SourceId>>,
     generation: u64,
     semantic: EditorSemanticCache,
     lowering: EditorLoweringCache,
@@ -33,6 +39,17 @@ impl EditorCache {
     /// Source identities retained by the most recent graph.
     pub fn sources(&self) -> impl Iterator<Item = SourceId> + '_ {
         self.inputs.keys().copied()
+    }
+
+    /// The sources an editor session still needs: the `open` documents and
+    /// every module the last graph of one of them reached. An entry that is no
+    /// longer open is forgotten.
+    pub fn live_sources(&mut self, open: &BTreeSet<SourceId>) -> BTreeSet<SourceId> {
+        self.reached.retain(|entry, _| open.contains(entry));
+        let mut live = open.clone();
+        live.extend(self.reached.values().flatten().copied());
+        live.extend(self.inputs.keys().copied());
+        live
     }
 
     fn revisions(&mut self, graph: &ModuleGraph) -> Vec<u64> {
@@ -74,6 +91,11 @@ impl EditorCache {
         graph: &ModuleGraph,
     ) -> Result<(ModuleAnalysis, Option<Diagnostic>), ModuleAnalysisError> {
         let revisions = self.revisions(graph);
+        if let Some(root) = graph.modules.iter().find(|module| module.id == graph.root) {
+            let sources = graph.modules.iter().map(|module| module.source.source_id);
+            self.reached
+                .insert(root.source.source_id, sources.collect());
+        }
         if self.semantic.update_context(graph, &revisions) {
             self.lowering.clear();
         }

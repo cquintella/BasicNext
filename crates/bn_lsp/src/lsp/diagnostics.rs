@@ -118,16 +118,20 @@ pub(crate) fn analyze_open_documents<S: std::hash::BuildHasher>(
             result.entry(uri).or_default().push(published);
         }
     };
+    let open = source_uris
+        .keys()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     let graph = match load_normalized_overlays(entry, session, overlays, &[]) {
         Ok(graph) => graph,
         Err(error) => {
-            session.prune_editor_sources(cache.sources());
+            session.prune_editor_sources(cache.live_sources(&open));
             add(&error.diagnostic, &mut result, None);
             return without_model(result);
         }
     };
     let result_of_check = cache.check(&graph);
-    session.prune_editor_sources(cache.sources());
+    session.prune_editor_sources(cache.live_sources(&open));
     let (analysis, lower_error) = match result_of_check {
         Ok(analysis) => analysis,
         Err(error) => {

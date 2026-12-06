@@ -277,31 +277,16 @@ pub fn run_stdio() -> Result<(), String> {
                 if notification.method == "textDocument/didClose" =>
             {
                 let params: DidCloseTextDocumentParams = decode(notification)?;
-                let key = params.text_document.uri.to_string();
-                documents.remove(&key);
-                if let Some(path) = paths.remove(&key) {
-                    let source = SourceFile::new(path.display().to_string(), "").source_id;
-                    let _ = session.remove(source);
-                }
-                publish_diagnostics(&connection, params.text_document.uri, Vec::new())?;
-                if active.as_ref().is_some_and(|uri| uri.as_str() == key) {
-                    active = paths.keys().min().and_then(|uri| uri.parse().ok());
-                }
-                if let Some(uri) = active.as_ref() {
-                    publish(
-                        &connection,
-                        &documents,
-                        &paths,
-                        &mut session,
-                        &mut cache,
-                        &mut navigation,
-                        uri,
-                    )?;
-                } else {
-                    session = FrontendSession::default();
-                    cache = EditorCache::default();
-                    navigation = NavigationSnapshot::default();
-                }
+                close_document(
+                    &connection,
+                    &params.text_document.uri,
+                    &mut documents,
+                    &mut paths,
+                    &mut session,
+                    &mut cache,
+                    &mut navigation,
+                    &mut active,
+                )?;
             }
             Message::Notification(_) | Message::Response(_) => {}
         }
@@ -582,6 +567,42 @@ pub(crate) fn word_prefix(source: &SourceFile, position: Position) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+/// `textDocument/didClose`: forgets the document, clears its diagnostics and
+/// analyzes again from the document that stays active; with none open the
+/// session starts afresh.
+#[allow(clippy::too_many_arguments)]
+fn close_document(
+    connection: &Connection,
+    uri: &Uri,
+    documents: &mut HashMap<String, SourceFile>,
+    paths: &mut HashMap<String, PathBuf>,
+    session: &mut FrontendSession,
+    cache: &mut EditorCache,
+    navigation: &mut NavigationSnapshot,
+    active: &mut Option<Uri>,
+) -> Result<(), String> {
+    let key = uri.to_string();
+    documents.remove(&key);
+    if let Some(path) = paths.remove(&key) {
+        let source = SourceFile::new(path.display().to_string(), "").source_id;
+        let _ = session.remove(source);
+    }
+    publish_diagnostics(connection, uri.clone(), Vec::new())?;
+    if active.as_ref().is_some_and(|open| open.as_str() == key) {
+        *active = paths.keys().min().and_then(|open| open.parse().ok());
+    }
+    if let Some(open) = active.as_ref() {
+        publish(
+            connection, documents, paths, session, cache, navigation, open,
+        )
+    } else {
+        *session = FrontendSession::default();
+        *cache = EditorCache::default();
+        *navigation = NavigationSnapshot::default();
+        Ok(())
+    }
 }
 
 fn publish(
