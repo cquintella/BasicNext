@@ -1,0 +1,60 @@
+CLASS Shape
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Name() AS STRING
+        RETURN "shape"
+    END FUNCTION
+    PUBLIC FUNCTION Sides() AS INTEGER
+        RETURN 0
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "free shape"
+    END FUNCTION
+END CLASS
+
+CLASS Polygon EXTENDS Shape
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Name() AS STRING
+        RETURN "polygon"
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "free polygon"
+    END FUNCTION
+END CLASS
+
+CLASS Square EXTENDS Polygon
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Name() AS STRING
+        RETURN "square"
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Sides() AS INTEGER
+        RETURN 4
+    END FUNCTION
+END CLASS
+
+CLASS Circle EXTENDS Shape
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Name() AS STRING
+        RETURN "circle"
+    END FUNCTION
+END CLASS
+
+FUNCTION Show(item AS Shape) AS VOID
+    PRINT item.Name(), item.Sides()
+END FUNCTION
+
+FUNCTION ShowPolygon(item AS Polygon) AS VOID
+    PRINT "as polygon:", item.Name(), item.Sides()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Show(NEW Shape())
+    Show(NEW Polygon())
+    Show(NEW Square())
+    Show(NEW Circle())
+    ShowPolygon(NEW Square())
+    PRINT "end"
+END FUNCTION

@@ -296,6 +296,12 @@ pub(crate) fn lower_user_call(
                 .filter(|(_, target)| *target != resolved)
                 .collect();
         if !overrides.is_empty() {
+            // A class receiver reads the override from its class table; an
+            // INTERFACE receiver (no table slot) compares its class.
+            if let Some(slot) = super::vtables::method_slot(module, static_type, method) {
+                emit_table_method_call(text, state, destination, &args, &ret, arguments[0], slot);
+                return;
+            }
             emit_virtual_method_call(
                 text,
                 state,
@@ -354,6 +360,45 @@ pub(crate) fn lower_user_call(
             ));
             text.emit(LlvmInst::store(Ptr, value_reg(destination), owned));
         }
+    }
+}
+
+/// Calls the method in `slot` of the receiver's class table: one indexed
+/// load (`vtables`).
+fn emit_table_method_call(
+    text: &mut crate::ir::LlvmModule,
+    state: &mut EmissionState,
+    destination: ValueId,
+    args: &[Argument],
+    ret: &LlvmType,
+    receiver: ValueId,
+    slot: usize,
+) {
+    let reg = LlvmOperand::reg;
+    let n = state.continuation_count;
+    state.continuation_count += 1;
+    text.assign(format!("vcls{n}"), LlvmInst::load(Ptr, value_reg(receiver)));
+    text.assign(
+        format!("vslot{n}"),
+        LlvmInst::GetElementPtr {
+            inbounds: false,
+            elem_ty: LlvmType::I8,
+            ptr: reg(format!("vcls{n}")),
+            indices: vec![(
+                LlvmType::I64,
+                LlvmOperand::int(super::vtables::slot_offset(slot)),
+            )],
+        },
+    );
+    text.assign(
+        format!("vfn{n}"),
+        LlvmInst::load(Ptr, reg(format!("vslot{n}"))),
+    );
+    let call = LlvmInst::call_operand(ret.clone(), reg(format!("vfn{n}")), args.to_vec());
+    if *ret == Void {
+        text.emit(call);
+    } else {
+        text.assign(format!("v{}", destination.0), call);
     }
 }
 

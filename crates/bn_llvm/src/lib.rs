@@ -560,6 +560,8 @@ mod arc_ops;
 mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
+#[path = "llvm/vtables.rs"]
+mod vtables;
 use layout::llvm_type;
 use layout::{function_return_llvm, is_native_pointer, is_native_vector, is_region_alternative};
 

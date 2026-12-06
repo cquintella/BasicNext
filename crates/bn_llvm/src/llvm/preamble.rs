@@ -173,10 +173,10 @@ pub(crate) fn emit_preamble(
             class_names.insert(class.to_string());
         }
     }
-    if uses_arc {
-        // The classes `NEW` creates: the destruction dispatches on them, and
-        // their destructors and field releases are emitted.
-        let allocated = functions
+    // The classes `NEW` creates: the destruction dispatches on them, and
+    // their destructors and field releases are emitted.
+    let allocated = if uses_arc {
+        functions
             .iter()
             .flat_map(|(function, _)| &function.blocks)
             .flat_map(|block| &block.instructions)
@@ -186,7 +186,11 @@ pub(crate) fn emit_preamble(
                 }
                 _ => None,
             })
-            .collect::<BTreeSet<_>>();
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    if uses_arc {
         super::arc_runtime::emit_glue(text, module, &allocated);
     } else {
         super::arc_runtime::emit_witness_glue(text, module);
@@ -204,9 +208,16 @@ pub(crate) fn emit_preamble(
             }
         }
     }
+    let emitted = functions
+        .iter()
+        .map(|(function, _)| function.name.as_str())
+        .collect::<BTreeSet<_>>();
+    let destroyed = super::arc_runtime::destroyed_classes(module, &allocated);
     for class in &class_names {
-        let gclass = sanitize_symbol(class);
-        text.global(LlvmGlobal::text(format!(".bn_cls_{gclass}"), class, true));
+        let destroy = destroyed
+            .contains(class.as_str())
+            .then(|| super::arc_runtime::drop_symbol(class));
+        super::vtables::emit_descriptor(text, module, class, &emitted, destroy.as_deref());
     }
     if uses_arc
         || uses_exit

@@ -24,7 +24,7 @@ pub use block::BasicBlock;
 pub(crate) use debug::{DebugFormat, DebugMetadata, MdRef};
 pub(crate) use emit::InstSink;
 pub(crate) use function::LlvmFunction;
-pub(crate) use global::{Linkage, LlvmGlobal};
+pub(crate) use global::{GlobalKind, Linkage, LlvmGlobal};
 pub(crate) use instructions::{BinaryOp, CastOp, FCmpCond, ICmpCond, LlvmInst};
 pub(crate) use module::{DebugScopes, LlvmModule};
 pub use operands::LlvmOperand;

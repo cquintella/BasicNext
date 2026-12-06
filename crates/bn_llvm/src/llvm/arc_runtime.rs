@@ -236,12 +236,90 @@ fn release() -> LlvmFunction {
     function
 }
 
+/// The classes whose objects have a destruction of their own: those `NEW`
+/// creates that have a field release.
+pub(crate) fn destroyed_classes<'a>(
+    module: &'a Module,
+    allocated: &BTreeSet<String>,
+) -> BTreeSet<&'a str> {
+    module
+        .functions
+        .iter()
+        .filter(|function| function.kind == FunctionKind::ReleaseFields)
+        .filter_map(|function| function.owner.as_deref())
+        .filter(|owner| allocated.contains(*owner))
+        .collect()
+}
+
+/// The destruction of one class, slot 0 of its table (`vtables`).
+pub(crate) fn drop_symbol(class: &str) -> String {
+    format!("bn_arc_drop_{}", sanitize_symbol(class))
+}
+
+/// The destruction of an object of `class`: its `DESTRUCTOR`, then its
+/// `$release`, then the buffers of its vector fields.
+fn drop_function(module: &Module, class: &str) -> LlvmFunction {
+    let mut function = LlvmFunction::new_definition(
+        drop_symbol(class),
+        LlvmType::Void,
+        vec![(LlvmType::Ptr, "object".into())],
+    );
+    function.set_linkage("private");
+    let run = function.add_block("entry");
+    for kind in [FunctionKind::Destructor, FunctionKind::ReleaseFields] {
+        if let Some(callee) = module.function_of_kind(kind, class) {
+            run.push(LlvmInst::call(
+                LlvmType::Void,
+                &llvm_function_symbol(&callee.name),
+                vec![(LlvmType::Ptr, reg("object"))],
+            ));
+        }
+    }
+    for (v_idx, offset) in super::layout::vector_field_offsets(module, class)
+        .into_iter()
+        .enumerate()
+    {
+        let fptr = format!("vfield_ptr_{v_idx}");
+        let fval = format!("vfield_val_{v_idx}");
+        let fbuf = format!("vfield_buf_{v_idx}");
+        run.push_assign(
+            &fptr,
+            LlvmInst::GetElementPtr {
+                inbounds: false,
+                elem_ty: LlvmType::I8,
+                ptr: reg("object"),
+                indices: vec![(LlvmType::I32, LlvmOperand::int(i64::from(offset)))],
+            },
+        );
+        run.push_assign(
+            &fval,
+            LlvmInst::load(crate::layout::vector_ty(), reg(&fptr)),
+        );
+        run.push_assign(
+            &fbuf,
+            LlvmInst::extract(
+                crate::layout::vector_ty(),
+                reg(&fval),
+                crate::layout::VECTOR_BUFFER_FIELD_INDEX,
+            ),
+        );
+        run.push(LlvmInst::call(
+            LlvmType::Void,
+            "free",
+            vec![(LlvmType::Ptr, reg(&fbuf))],
+        ));
+    }
+    run.terminate(LlvmInst::Ret { val: None });
+    function
+}
+
 /// The destruction of an object whose last strong reference is gone,
 /// selected by the class in its header (the dynamic class, so a derived
-/// object held as its base runs the derived chain): its `DESTRUCTOR`, then
-/// its `$release`; then the core frees the id and the memory is freed. A
-/// region (null class) has neither.
-fn destroy(module: &Module, allocated: &BTreeSet<String>) -> LlvmFunction {
+/// object held as its base runs the derived chain): slot 0 of the class
+/// table, one indexed load (`vtables`); then the core frees the id and the
+/// memory is freed. A region (null class) and a class without a
+/// destruction of its own (a null slot) have none.
+fn destroy() -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         DESTROY,
         LlvmType::Void,
@@ -250,85 +328,57 @@ fn destroy(module: &Module, allocated: &BTreeSet<String>) -> LlvmFunction {
     function.set_linkage("private");
     let entry = function.add_block("entry");
     entry.push_assign("class", LlvmInst::load(LlvmType::Ptr, reg("object")));
-    entry.terminate(LlvmInst::Br {
-        dest: "case0".into(),
+    entry.push_assign(
+        "region",
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            LlvmType::Ptr,
+            reg("class"),
+            LlvmOperand::null(),
+        ),
+    );
+    entry.terminate(LlvmInst::CondBr {
+        cond: reg("region"),
+        true_dest: "free".into(),
+        false_dest: "lookup".into(),
     });
-    let classes = module
-        .functions
-        .iter()
-        .filter(|function| function.kind == FunctionKind::ReleaseFields)
-        .filter_map(|function| function.owner.as_deref())
-        .filter(|owner| allocated.contains(*owner))
-        .collect::<BTreeSet<_>>();
-    for (index, class) in classes.iter().enumerate() {
-        let test = function.add_block(format!("case{index}"));
-        test.push_assign(
-            format!("is{index}"),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                LlvmType::Ptr,
-                reg("class"),
-                LlvmOperand::global(format!(".bn_cls_{}", sanitize_symbol(class))),
-            ),
-        );
-        test.terminate(LlvmInst::CondBr {
-            cond: reg(&format!("is{index}")),
-            true_dest: format!("run{index}"),
-            false_dest: format!("case{}", index + 1),
-        });
-        let run = function.add_block(format!("run{index}"));
-        for kind in [FunctionKind::Destructor, FunctionKind::ReleaseFields] {
-            if let Some(callee) = module.function_of_kind(kind, class) {
-                run.push(LlvmInst::call(
-                    LlvmType::Void,
-                    &llvm_function_symbol(&callee.name),
-                    vec![(LlvmType::Ptr, reg("object"))],
-                ));
-            }
-        }
-        for (v_idx, offset) in super::layout::vector_field_offsets(module, class)
-            .into_iter()
-            .enumerate()
-        {
-            let fptr = format!("vfield_ptr_{index}_{v_idx}");
-            let fval = format!("vfield_val_{index}_{v_idx}");
-            let fbuf = format!("vfield_buf_{index}_{v_idx}");
-            run.push_assign(
-                &fptr,
-                LlvmInst::GetElementPtr {
-                    inbounds: false,
-                    elem_ty: LlvmType::I8,
-                    ptr: reg("object"),
-                    indices: vec![(LlvmType::I32, LlvmOperand::int(i64::from(offset)))],
-                },
-            );
-            run.push_assign(
-                &fval,
-                LlvmInst::load(crate::layout::vector_ty(), reg(&fptr)),
-            );
-            run.push_assign(
-                &fbuf,
-                LlvmInst::extract(
-                    crate::layout::vector_ty(),
-                    reg(&fval),
-                    crate::layout::VECTOR_BUFFER_FIELD_INDEX,
-                ),
-            );
-            run.push(LlvmInst::call(
-                LlvmType::Void,
-                "free",
-                vec![(LlvmType::Ptr, reg(&fbuf))],
-            ));
-        }
-        run.terminate(LlvmInst::Br {
-            dest: "free".into(),
-        });
-    }
-    function
-        .add_block(format!("case{}", classes.len()))
-        .terminate(LlvmInst::Br {
-            dest: "free".into(),
-        });
+    let lookup = function.add_block("lookup");
+    lookup.push_assign(
+        "slot",
+        LlvmInst::GetElementPtr {
+            inbounds: false,
+            elem_ty: LlvmType::I8,
+            ptr: reg("class"),
+            indices: vec![(
+                LlvmType::I64,
+                LlvmOperand::int(super::vtables::slot_offset(super::vtables::DESTROY_SLOT)),
+            )],
+        },
+    );
+    lookup.push_assign("drop", LlvmInst::load(LlvmType::Ptr, reg("slot")));
+    lookup.push_assign(
+        "nodrop",
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            LlvmType::Ptr,
+            reg("drop"),
+            LlvmOperand::null(),
+        ),
+    );
+    lookup.terminate(LlvmInst::CondBr {
+        cond: reg("nodrop"),
+        true_dest: "free".into(),
+        false_dest: "run".into(),
+    });
+    let run = function.add_block("run");
+    run.push(LlvmInst::call_operand(
+        LlvmType::Void,
+        reg("drop"),
+        vec![(LlvmType::Ptr, reg("object"))],
+    ));
+    run.terminate(LlvmInst::Br {
+        dest: "free".into(),
+    });
     let free = function.add_block("free");
     load_id(free);
     free.push_assign("status", ARC_FINISH_DESTROY.call([reg("id")]));
@@ -839,15 +889,13 @@ pub(crate) fn emit_glue(
     allocated: &BTreeSet<String>,
 ) {
     crate::ir::write_declarations(text, ARC_DECLARATIONS);
-    for function in [
-        retain(),
-        release(),
-        destroy(module, allocated),
-        weak_id(),
-        weak_read(),
-    ] {
+    for function in [retain(), release(), destroy(), weak_id(), weak_read()] {
         text.blank();
         text.function(function);
+    }
+    for class in destroyed_classes(module, allocated) {
+        text.blank();
+        text.function(drop_function(module, class));
     }
     emit_witness_glue(text, module);
 }

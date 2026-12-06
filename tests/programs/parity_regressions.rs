@@ -380,6 +380,28 @@ fn struct_values_outside_start_match_on_both_backends() {
     }
 }
 
+/// Virtual calls and destructions through the class tables (BDFL decision, 2026-12-05): three
+/// levels, a method overridden in one branch only (its slot is empty in the
+/// other), a call through a middle class, and each destructor chain.
+#[test]
+fn virtual_tables_dispatch_and_destroy_alike_on_both_backends() {
+    let path = valid_fixture("virtual-table-hierarchy.bn");
+    let expected = "shape 0\nfree shape\npolygon 0\nfree polygon\nfree shape\nsquare 4\nfree polygon\nfree shape\ncircle 0\nfree shape\nas polygon: square 4\nfree polygon\nfree shape\nend\n";
+    let directory = TestDir::new("virtual-tables").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend}"
+        );
+    }
+}
+
 /// Recursion that never ends stops with `STACK_OVERFLOW` naming the call, on
 /// both backends, after the output written before it; a tail call takes
 /// stack too, so `bnc` does not loop forever (0.7.md, "Recursion depth").
@@ -1233,10 +1255,18 @@ END FUNCTION
             .any(|line| line.contains("@bn_rt_str_eq(") && line.contains("@.bn_cls_")),
         "virtual dispatch must not pass @.bn_cls_* to bn_rt_str_eq"
     );
+    // The override comes from the receiver's class table, one load
+    // before the name, not from comparing class descriptors.
     assert!(
         llvm.lines()
-            .any(|line| line.contains("icmp eq ptr") && line.contains("@.bn_cls_")),
-        "virtual dispatch must compare @.bn_cls_* with icmp eq ptr"
+            .any(|line| line.contains("= getelementptr i8, ptr %vcls")),
+        "virtual dispatch must read the class table"
+    );
+    assert!(
+        !llvm
+            .lines()
+            .any(|line| line.contains("icmp eq ptr %vcls") && line.contains("@.bn_cls_")),
+        "virtual dispatch must not compare class descriptors"
     );
 
     let artifact = compile_native(&path, &directory);

@@ -23,6 +23,16 @@ pub(crate) enum Linkage {
     External,
 }
 
+/// What a global is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GlobalKind {
+    /// A variable or constant with its own storage.
+    Storage,
+    /// `alias`: another name for the address `init` computes (a constant
+    /// `getelementptr` into a global); `ty` is the aliased type.
+    Alias,
+}
+
 /// A global: `@name = [linkage] [thread_local] [unnamed_addr] global|constant
 /// <type> [initializer]`.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,6 +46,8 @@ pub(crate) struct LlvmGlobal {
     pub init: Option<LlvmOperand>,
     /// `align N` when the value's address is significant (a STRING header).
     pub align: Option<u32>,
+    /// A global with storage, or an alias of an address.
+    pub kind: GlobalKind,
 }
 
 /// Alignment of a static STRING header (`[i64 count][i64 len][bytes]`).
@@ -56,6 +68,7 @@ impl LlvmGlobal {
             ty,
             init: Some(init),
             align: None,
+            kind: GlobalKind::Storage,
         }
     }
 
@@ -73,6 +86,7 @@ impl LlvmGlobal {
             ty,
             init: Some(LlvmOperand::ConstBytes(bytes)),
             align: None,
+            kind: GlobalKind::Storage,
         }
     }
 
@@ -113,6 +127,24 @@ impl LlvmGlobal {
             ty,
             init: Some(init),
             align: Some(STRING_GLOBAL_ALIGNMENT),
+            kind: GlobalKind::Storage,
+        }
+    }
+
+    /// A private alias: `@name = private alias <ty>, ptr <target>`, the
+    /// address `target` computes.
+    #[must_use]
+    pub(crate) fn alias(name: impl Into<String>, ty: LlvmType, target: LlvmOperand) -> Self {
+        Self {
+            name: name.into(),
+            linkage: Linkage::Private,
+            thread_local: false,
+            unnamed_addr: false,
+            constant: false,
+            ty,
+            init: Some(target),
+            align: None,
+            kind: GlobalKind::Alias,
         }
     }
 
@@ -128,6 +160,7 @@ impl LlvmGlobal {
             ty,
             init: None,
             align: None,
+            kind: GlobalKind::Storage,
         }
     }
 
@@ -148,6 +181,10 @@ impl fmt::Display for LlvmGlobal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = self.name.strip_prefix('@').unwrap_or(&self.name);
         write!(f, "@{name} = ")?;
+        if self.kind == GlobalKind::Alias {
+            let target = self.init.as_ref().unwrap_or(&LlvmOperand::Null);
+            return write!(f, "private alias {}, ptr {target}", self.ty);
+        }
         match self.linkage {
             Linkage::Default => {}
             Linkage::Private => write!(f, "private ")?,

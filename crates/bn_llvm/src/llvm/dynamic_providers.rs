@@ -75,6 +75,7 @@ pub(crate) fn emit_dynamic_providers(
                     ty: T::Ptr,
                     init: Some(O::Null),
                     align: None,
+                    kind: crate::ir::GlobalKind::Storage,
                 });
                 emit_trampoline(text, &sig, &slot_name);
                 symbol_slot_globals.insert(symbol.clone(), slot_name);
@@ -108,6 +109,7 @@ pub(crate) fn emit_dynamic_providers(
             ty: T::Array(name_entries.len(), Box::new(T::Ptr)),
             init: Some(O::ConstArray(name_entries)),
             align: None,
+            kind: crate::ir::GlobalKind::Storage,
         });
 
         let slots_array_global = format!(".bn_dyn_symslots_{provider_index}");
@@ -120,6 +122,7 @@ pub(crate) fn emit_dynamic_providers(
             ty: T::Array(slot_entries.len(), Box::new(T::Ptr)),
             init: Some(O::ConstArray(slot_entries)),
             align: None,
+            kind: crate::ir::GlobalKind::Storage,
         });
 
         let count = u64::try_from(required_symbols.len()).unwrap_or(0);

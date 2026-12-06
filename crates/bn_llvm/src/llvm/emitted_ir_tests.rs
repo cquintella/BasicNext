@@ -122,27 +122,55 @@ fn struct_fields_are_stored_at_their_layout_offsets() {
     );
 }
 
-/// A call through a base class compares the object's class with each
-/// override and calls that override; the base method answers the rest.
+/// A call through a base class reads the override from the receiver's class
+/// table, one indexed load whatever the number of classes (BDFL decision, 2026-12-05): the table
+/// sits before the class name, slot 0 the destruction, then the overridden
+/// methods, so `bn_arc_destroy` selects the destruction the same way.
 #[test]
-fn a_virtual_call_selects_each_override_by_class_and_falls_back_to_the_base() {
+fn virtual_dispatch_is_one_table_load() {
     let ir = verified_ir(ANIMALS);
-    for class in ["Cat", "Dog"] {
+    assert!(
+        lines_with(&ir, &["icmp eq ptr %vcls"]).is_empty(),
+        "no compare chain"
+    );
+    assert_eq!(
+        lines_with(&ir, &["= getelementptr i8, ptr %vcls", ", i64 -16"]).len(),
+        1,
+        "the Sound slot is the second before the name"
+    );
+    assert_eq!(
+        lines_with(&ir, &["= call ptr %vfn", "(ptr %v8)"]).len(),
+        1,
+        "the override is called through the loaded pointer"
+    );
+    for class in ["Animal", "Cat", "Dog"] {
         assert_eq!(
-            lines_with(&ir, &["icmp eq ptr %vcls", &format!("@.bn_cls_{class}")]).len(),
+            lines_with(
+                &ir,
+                &[
+                    &format!("@.bn_vt_{class} = private"),
+                    &format!("@bn_{class}_2eSound")
+                ]
+            )
+            .len(),
             1,
-            "{class} is tested by its class descriptor"
+            "{class}'s table holds its own Sound"
         );
         assert_eq!(
-            lines_with(&ir, &["call ptr", &format!("@bn_{class}_2eSound(ptr %v8)")]).len(),
+            lines_with(&ir, &[&format!("@.bn_cls_{class} = private alias")]).len(),
             1,
-            "{class}.Sound is called once, in its own branch"
+            "{class}'s name is an alias into its table"
         );
     }
+    let destroy = function_body(&ir, "define private void @bn_arc_destroy");
+    assert!(
+        lines_with(destroy, &["icmp eq ptr %class, @"]).is_empty(),
+        "{destroy}"
+    );
     assert_eq!(
-        lines_with(&ir, &["%vfb6 = call ptr @bn_Animal_2eSound(ptr %v8)"]).len(),
+        lines_with(destroy, &["= getelementptr i8, ptr %class", ", i64 -8"]).len(),
         1,
-        "the base method is the fallback"
+        "{destroy}"
     );
 }
 
