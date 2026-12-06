@@ -90,8 +90,18 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                         })?;
                     let selected = value(&values, source, *span)?.clone();
                     set(&mut values, *destination, selected);
-                } else {
-                    self.instruction(instruction, &mut symbols, &mut values)?;
+                } else if let Err(error) = self.instruction(instruction, &mut symbols, &mut values)
+                {
+                    if self.debug_trap.is_some() {
+                        self.keep_trap_frame(
+                            function,
+                            instruction.span(),
+                            &symbols,
+                            &values,
+                            &error,
+                        );
+                    }
+                    return Err(error);
                 }
                 // A STOP in a call the IR checks (`$stopping` follows) is
                 // handled by the IR, which releases this function's locals

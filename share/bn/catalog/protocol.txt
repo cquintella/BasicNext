@@ -11,3 +11,14 @@ debug.typed_value = {text} AS {type}
 debug.quoted_text = "{text}"
 debug.string_type = STRING
 debug.boolean_type = BOOLEAN
+
+# The debug adapter's exception filter (ide-tooling.md) and its refusal of
+# `exceptionInfo` when the program is not stopped at a runtime error.
+debug.runtime_error_filter = Runtime errors
+debug.not_at_exception = the program is not stopped at an exception
+
+# The debug console (`evaluate`): `:arc` with no live object, `:arc name`
+# for a variable that holds none, and a name the frame does not bind.
+debug.no_live_object = no live object
+debug.arc_without_object = {name}: {value} (no live object)
+debug.no_such_variable = {name}: no such variable

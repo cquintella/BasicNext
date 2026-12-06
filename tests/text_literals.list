@@ -164,12 +164,9 @@ crates/bn_dap/src/lib.rs	prose	launch requires a program path
 crates/bn_dap/src/lib.rs	prose	launch semantic analysis failed: {}
 crates/bn_dap/src/lib.rs	prose	line is not an executable statement
 crates/bn_dap/src/lib.rs	prose	missing Content-Length
-crates/bn_dap/src/lib.rs	prose	no live object
 crates/bn_dap/src/lib.rs	prose	request is not implemented
 crates/bn_dap/src/lib.rs	prose	source exceeds 8 MiB
 crates/bn_dap/src/lib.rs	prose	source is unavailable for breakpoint mapping
-crates/bn_dap/src/lib.rs	prose	{name}: no such variable
-crates/bn_dap/src/lib.rs	prose	{name}: {} (no live object)
 crates/bn_diag/src/catalog.rs	identifier	BN_DIAGNOSTICS_DIR
 crates/bn_diag/src/catalog.rs	prose	Fluent code attribute cannot be multiline
 crates/bn_diag/src/catalog.rs	prose	Fluent code does not match registry: {value}

@@ -233,3 +233,65 @@ fn a_capability_the_host_does_not_provide_is_unavailable() {
     );
     assert_eq!(outcome.stdout, "");
 }
+
+const FAILING: &str = "FUNCTION Half(n AS INTEGER) AS INTEGER\n    RETURN n DIV 0\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    LET k AS INTEGER = 4\n    PRINT Half(k)\nEND FUNCTION\n";
+
+/// The frames a runtime error left, by function, depth and bindings.
+type TrapFrames = Vec<(String, usize, Vec<String>)>;
+
+/// Runs `source` under a debugger whose control answers `decision`, and
+/// returns what the trap was handed: the error code and the frames.
+fn trapped(source: &'static str, decision: crate::DebugDecision) -> Vec<(String, TrapFrames)> {
+    on_program_thread(move || {
+        let validated = compile(source);
+        let mut seen = Vec::new();
+        let mut control = |_: &str, _: usize, _: bn_source::Span, _: &crate::DebugView| decision;
+        let mut trap = |error: &bn_diag::Diagnostic, frames: &[crate::DebugTrapFrame]| {
+            let frames = frames
+                .iter()
+                .map(|frame| {
+                    let names = frame
+                        .view
+                        .variables
+                        .iter()
+                        .map(|v| v.name.clone())
+                        .collect();
+                    (frame.function.clone(), frame.depth, names)
+                })
+                .collect();
+            seen.push((error.code.to_owned(), frames));
+        };
+        let _ = crate::execute_validated_with_host_debugger(
+            &validated,
+            &mut "".as_bytes(),
+            &mut Vec::new(),
+            &HostEnv::sandbox(Vec::new()),
+            &mut control,
+            &mut trap,
+        );
+        seen
+    })
+}
+
+#[test]
+fn a_runtime_error_hands_every_frame_to_the_trap_once() {
+    let seen = trapped(FAILING, crate::DebugDecision::Continue);
+    assert_eq!(
+        seen,
+        vec![(
+            "DIVISION_BY_ZERO".to_owned(),
+            vec![
+                ("Half".to_owned(), 1, vec!["n".to_owned()]),
+                ("Start".to_owned(), 0, vec!["k".to_owned()]),
+            ]
+        )]
+    );
+}
+
+#[test]
+fn an_end_the_debugger_asked_for_is_not_trapped() {
+    assert_eq!(
+        trapped(FAILING, crate::DebugDecision::Terminate),
+        Vec::new()
+    );
+}

@@ -113,4 +113,45 @@ impl Executor<'_, '_> {
         }
         Ok(())
     }
+
+    /// Keeps `function`'s frame as `error` leaves it, when a debugger trap
+    /// watches the run: its bindings are those the frame holds at the
+    /// failure, since nothing runs between the failure and here. At most
+    /// [`DEBUG_TRAP_FRAMES`] frames are kept, the innermost first; an end the
+    /// debugger asked for is not kept.
+    #[cold]
+    pub(super) fn keep_trap_frame(
+        &mut self,
+        function: &Function,
+        span: bn_source::Span,
+        symbols: &IdMap<SymbolId, Value>,
+        values: &ValueSlots,
+        error: &Diagnostic,
+    ) {
+        if self.debug_trap.is_none()
+            || self.trap_frames.len() >= crate::DEBUG_TRAP_FRAMES
+            || error.code == bn_diag::DiagId::DEBUG_TERMINATED.code()
+        {
+            return;
+        }
+        let view = self.debug_view(function, symbols, values);
+        self.trap_frames.push(crate::DebugTrapFrame {
+            function: function.name.clone(),
+            depth: self.call_depth,
+            span,
+            view,
+        });
+    }
+
+    /// Hands `error` and the frames it left to the debugger trap, once,
+    /// before the program ends.
+    #[cold]
+    pub(crate) fn trap(&mut self, error: &Diagnostic) {
+        let frames = std::mem::take(&mut self.trap_frames);
+        if error.code != bn_diag::DiagId::DEBUG_TERMINATED.code()
+            && let Some(trap) = self.debug_trap.as_deref_mut()
+        {
+            trap(error, &frames);
+        }
+    }
 }

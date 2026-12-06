@@ -572,4 +572,132 @@ mod session {
         assert_eq!(ending[1]["body"]["exitCode"], 1);
         client.request("disconnect", &json!({}));
     }
+
+    const EXCEPTION_PROGRAM: &str = "FUNCTION Dividir(a AS INTEGER, b AS INTEGER) AS INTEGER\n    RETURN a DIV b\nEND FUNCTION\n\nFUNCTION Calcular(total AS INTEGER) AS INTEGER\n    LET partes AS INTEGER = 0\n    RETURN Dividir(total, partes)\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    PRINT Calcular(7)\nEND FUNCTION\n";
+
+    /// The locals of frame `id` of the current stop, by name and value.
+    fn frame_locals(client: &mut Client, id: u64) -> Vec<(String, String)> {
+        let scopes = client.request("scopes", &json!({"frameId": id}));
+        let reference = scopes["body"]["scopes"]
+            .as_array()
+            .expect("scopes")
+            .iter()
+            .find(|scope| scope["name"] == "Locals")
+            .and_then(|scope| scope["variablesReference"].as_u64())
+            .unwrap_or_else(|| panic!("frame {id} has a Locals scope: {scopes}"));
+        let variables = client.request("variables", &json!({"variablesReference": reference}));
+        variables["body"]["variables"]
+            .as_array()
+            .expect("variables")
+            .iter()
+            .map(|variable| {
+                (
+                    variable["name"].as_str().expect("name").to_owned(),
+                    variable["value"].as_str().expect("value").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    /// With the `runtimeError` filter on, a division by zero stops as an
+    /// exception before the program ends, with every frame's locals.
+    #[test]
+    fn a_runtime_error_stops_as_an_exception() {
+        let directory = TestDirectory::new("bn-dap-exception");
+        let program = directory.write("calcular.bn", EXCEPTION_PROGRAM);
+        let mut client = Client::start();
+        let initialized = client.request("initialize", &json!({"adapterID": "bn"}));
+        assert_eq!(
+            initialized["body"]["exceptionBreakpointFilters"],
+            json!([{"filter": "runtimeError", "label": "Runtime errors", "default": true}])
+        );
+        assert_eq!(initialized["body"]["supportsExceptionInfoRequest"], true);
+        client.request(
+            "setExceptionBreakpoints",
+            &json!({"filters": ["runtimeError"]}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        let (reason, stack) = client.stopped();
+        assert_eq!(reason, "exception");
+        assert_eq!(
+            names_and_lines(&stack),
+            frames(&[("Dividir", 2), ("Calcular", 7), ("Start", 11)])
+        );
+        let info = client.request("exceptionInfo", &json!({"threadId": 1}));
+        assert_eq!(info["body"]["exceptionId"], "DIVISION_BY_ZERO");
+        assert_eq!(
+            info["body"]["description"],
+            "Division by zero: DIV cannot use zero as its divisor."
+        );
+        assert_eq!(info["body"]["breakMode"], "unhandled");
+        assert_eq!(
+            frame_locals(&mut client, 1),
+            pairs(&[("a", "7 AS INT32"), ("b", "0 AS INT32")])
+        );
+        assert_eq!(
+            frame_locals(&mut client, 2),
+            pairs(&[("partes", "0 AS INT32"), ("total", "7 AS INT32")])
+        );
+        assert_eq!(frame_locals(&mut client, 3), pairs(&[]));
+        client.request("continue", &json!({"threadId": 1}));
+        assert_eq!(client.event("exited")["body"]["exitCode"], 1);
+        client.event("terminated");
+        client.request("disconnect", &json!({}));
+    }
+
+    /// Without the filter the program ends with its diagnostic, no stop.
+    #[test]
+    fn a_runtime_error_does_not_stop_without_the_filter() {
+        let directory = TestDirectory::new("bn-dap-no-exception");
+        let program = directory.write("calcular.bn", EXCEPTION_PROGRAM);
+        let mut client = Client::start();
+        client.launch(&program, false, &[]);
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            assert_ne!(message["event"], "stopped", "{message}");
+            if message["event"] == "terminated" {
+                break;
+            }
+        }
+        client.request("disconnect", &json!({}));
+    }
+
+    /// A stop deeper than the view bound keeps the innermost frames' locals
+    /// and lists no scope for the rest (DEC-71).
+    #[test]
+    fn exception_views_are_bounded() {
+        let directory = TestDirectory::new("bn-dap-exception-deep");
+        let program = directory.write(
+            "deep.bn",
+            "FUNCTION Down(n AS INTEGER) AS INTEGER\n    IF n = 0 THEN\n        RETURN 1 DIV n\n    END IF\n    RETURN Down(n - 1)\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    PRINT Down(250)\nEND FUNCTION\n",
+        );
+        let mut client = Client::start();
+        client.request("initialize", &json!({"adapterID": "bn"}));
+        client.request(
+            "setExceptionBreakpoints",
+            &json!({"filters": ["runtimeError"]}),
+        );
+        client.request("launch", &json!({"program": program, "stopOnEntry": false}));
+        client.request("configurationDone", &json!({}));
+        let (reason, _) = client.stopped();
+        assert_eq!(reason, "exception");
+        assert_eq!(
+            frame_locals(&mut client, 200),
+            pairs(&[("n", "199 AS INT32")])
+        );
+        let scopes = client.request("scopes", &json!({"frameId": 201}));
+        assert_eq!(scopes["body"]["scopes"], json!([]));
+        client.request("disconnect", &json!({}));
+    }
 }

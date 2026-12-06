@@ -55,6 +55,19 @@ source excerpt, cause and help (BDFL decision, 2026-12-05). The `exited`
 event that follows carries the status `bni run` would return (1 for a
 language error, 2 for a denied execution policy), then `terminated`.
 
+The adapter offers one exception filter, `runtimeError` ("Runtime errors"),
+on by default in the editor and off until `setExceptionBreakpoints` names
+it (BDFL decision, 2026-12-05). With it on, a runtime error the program does
+not handle stops the program before it ends: a `stopped` event with reason
+`exception`, the stack of the statement that failed and of each call that
+led to it, and the locals of every one of those frames through `scopes` and
+`variables`, each frame as it was when the error left it. `exceptionInfo`
+gives the diagnostic's code as `exceptionId`, its message as `description`
+and `breakMode` `unhandled`. Locals are kept for at most 200 frames, the
+innermost first; a deeper frame lists no scope. Once the client continues,
+the program ends as above (diagnostic output, `exited`, `terminated`). An end
+the client asked for (`terminate`, `disconnect`) is not an exception.
+
 ## Boundaries
 
 - LSP and DAP are tools, not BN syntax, keywords, `HOST` capabilities, or

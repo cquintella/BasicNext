@@ -244,6 +244,8 @@ impl InteractiveSession {
             hosts,
             debug_hook: None,
             debug_control: None,
+            debug_trap: None,
+            trap_frames: Vec::new(),
             emitter: None,
             call_depth: 0,
             ownership_frames: Vec::new(),

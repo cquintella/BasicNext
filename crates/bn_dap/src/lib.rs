@@ -27,6 +27,12 @@ use bn_frontend::{
 };
 use serde_json::{Value, json};
 
+mod views;
+use views::{
+    RUNTIME_ERROR_FILTER, evaluate_response, exception_info, scopes_response, stop_at_exception,
+    variables_response,
+};
+
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Bytes reserved for the DAP response envelope around `stackFrames`.
 const STACK_RESPONSE_ENVELOPE_RESERVE_BYTES: usize = 4096;
@@ -72,6 +78,10 @@ struct SessionState {
     events: Vec<Value>,
     /// Set when the session ends: the event thread drains the queue and stops.
     events_closed: bool,
+    /// The client turned the `runtimeError` exception filter on.
+    stop_on_runtime_error: bool,
+    /// The code and message of the runtime error the program is stopped at.
+    exception: Option<(String, String)>,
 }
 
 /// How a resumed session stops again: after the next line at or above a call
@@ -163,7 +173,13 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 json!({
                     "supportsConfigurationDoneRequest": true,
                     "supportsTerminateRequest": true,
-                    "supportsEvaluateForHovers": true
+                    "supportsEvaluateForHovers": true,
+                    "supportsExceptionInfoRequest": true,
+                    "exceptionBreakpointFilters": [{
+                        "filter": RUNTIME_ERROR_FILTER,
+                        "label": bn_catalog::text("protocol", "debug.runtime_error_filter"),
+                        "default": true
+                    }]
                 }),
                 None,
             ),
@@ -231,15 +247,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             }
             "threads" => (true, json!({"threads": [{"id": 1, "name": "Start"}]}), None),
             "stackTrace" => (true, stack_response(&session, &message), None),
-            "scopes" if requested_top_frame(&message) => (
-                true,
-                json!({"scopes": [
-                    {"name": "Locals", "variablesReference": LOCALS, "expensive": false},
-                    {"name": "ARC", "variablesReference": ARC, "expensive": false}
-                ]}),
-                None,
-            ),
-            "scopes" => (true, json!({"scopes": []}), None),
+            "scopes" => (true, scopes_response(&session, &message), None),
             "variables" => (true, variables_response(&session, &message), None),
             "evaluate" => (true, evaluate_response(&session, &message), None),
             "disconnect" | "terminate" => {
@@ -254,7 +262,27 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 );
                 (true, response, None)
             }
-            "setExceptionBreakpoints" => (true, json!({"breakpoints": []}), None),
+            "setExceptionBreakpoints" => {
+                let on = message
+                    .get("arguments")
+                    .and_then(|arguments| arguments.get("filters"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|filters| {
+                        filters.iter().any(|filter| filter == RUNTIME_ERROR_FILTER)
+                    });
+                if let Ok(mut state) = session.0.lock() {
+                    state.stop_on_runtime_error = on;
+                }
+                (true, json!({"breakpoints": []}), None)
+            }
+            "exceptionInfo" => match exception_info(&session) {
+                Some(body) => (true, body, None),
+                None => (
+                    false,
+                    json!({}),
+                    Some(bn_catalog::text("protocol", "debug.not_at_exception").to_string()),
+                ),
+            },
             _ => (false, json!({}), Some("request is not implemented".into())),
         };
         let response_sequence = sequence.fetch_add(1, Ordering::Relaxed);
@@ -503,12 +531,7 @@ fn execute_prepared(
     let module = &prepared.validated;
     let keys = breakpoint_keys(prepared, path);
     if let Ok(mut state) = session.0.lock() {
-        state.sources = prepared
-            .graph
-            .modules
-            .iter()
-            .map(|module| (module.source.source_id, module.path.clone()))
-            .collect();
+        state.sources = sources_of(prepared);
         state.callers.clear();
         state.frame = None;
     }
@@ -589,7 +612,10 @@ fn execute_prepared(
             bn_interp::DebugDecision::Continue
         }
     };
-    bn_interp::execute_validated_with_host_debug_control(
+    let mut trap = |error: &bn_diag::Diagnostic, frames: &[bn_interp::DebugTrapFrame]| {
+        stop_at_exception(session, error, &headline(error, prepared), frames);
+    };
+    bn_interp::execute_validated_with_host_debugger(
         module,
         &mut input,
         &mut output,
@@ -597,12 +623,23 @@ fn execute_prepared(
             bn_interp::HostEnv::system(vec![path.to_owned()]),
         ),
         &mut control,
+        &mut trap,
     )
 }
 
 /// The diagnostic a debugged program stopped with, as `bni run` writes it to
 /// standard error (ide-tooling.md): rendered against the program's module
 /// graph, with its line ending.
+/// The path of each source of the program, by source id.
+fn sources_of(prepared: &Prepared) -> BTreeMap<bn_source::SourceId, std::path::PathBuf> {
+    prepared
+        .graph
+        .modules
+        .iter()
+        .map(|module| (module.source.source_id, module.path.clone()))
+        .collect()
+}
+
 fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
     let mut interpreter = bn_interpret_driver::options::InterpreterOptions::default();
     let root = prepared.graph.modules.first();
@@ -621,11 +658,23 @@ fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) ->
     format!("{rendered}\n")
 }
 
+/// The message of `diagnostic` as `bni run` writes it in its first line,
+/// without the `error[CODE]: ` prefix.
+fn headline(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
+    let rendered = stopping_diagnostic(diagnostic, prepared);
+    let first = rendered.lines().next().unwrap_or_default();
+    first
+        .split_once("]: ")
+        .map_or(first, |(_, message)| message)
+        .to_owned()
+}
+
 fn resume_session(session: &SharedSession, step: Option<StepMode>) {
     let (lock, condvar) = &**session;
     if let Ok(mut state) = lock.lock() {
         state.step = step;
         state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
+        state.exception = None;
         state.paused = false;
         state
             .events
@@ -718,116 +767,6 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
         frames.push(value);
     }
     json!({"stackFrames": frames, "totalFrames": total})
-}
-
-fn requested_top_frame(request: &Value) -> bool {
-    request
-        .get("arguments")
-        .and_then(|arguments| arguments.get("frameId"))
-        .and_then(Value::as_u64)
-        .is_none_or(|id| id == 1)
-}
-
-/// `variablesReference` of the `Locals` scope.
-const LOCALS: u64 = 1;
-/// `variablesReference` of the `ARC` scope: every live object of the core.
-const ARC: u64 = 2;
-/// `variablesReference` of the children (fields and `[arc]`) of local `n`
-/// is `CHILDREN + n`.
-const CHILDREN: u64 = 1000;
-
-fn frame_view(session: &SharedSession) -> bn_interp::DebugView {
-    let (lock, _) = &**session;
-    lock.lock()
-        .ok()
-        .and_then(|state| state.frame.as_ref().and_then(|frame| frame.view.clone()))
-        .unwrap_or_default()
-}
-
-fn variable_json(variable: &bn_interp::DebugVariable, reference: u64) -> Value {
-    json!({"name": variable.name, "value": variable.value, "variablesReference": reference})
-}
-
-fn variables_response(session: &SharedSession, request: &Value) -> Value {
-    let reference = request
-        .get("arguments")
-        .and_then(|arguments| arguments.get("variablesReference"))
-        .and_then(Value::as_u64)
-        .unwrap_or(LOCALS);
-    let view = frame_view(session);
-    let variables = match reference {
-        LOCALS => view
-            .variables
-            .iter()
-            .zip(0_u64..)
-            .map(|(variable, index)| {
-                let children = if variable.children.is_empty() {
-                    0
-                } else {
-                    CHILDREN + index
-                };
-                variable_json(variable, children)
-            })
-            .collect::<Vec<_>>(),
-        ARC => view
-            .arc
-            .iter()
-            .map(|object| variable_json(object, 0))
-            .collect(),
-        reference => usize::try_from(reference.saturating_sub(CHILDREN))
-            .ok()
-            .and_then(|index| view.variables.get(index))
-            .map(|variable| {
-                variable
-                    .children
-                    .iter()
-                    .map(|child| variable_json(child, 0))
-                    .collect()
-            })
-            .unwrap_or_default(),
-    };
-    json!({"variables": variables})
-}
-
-/// The debug console: a variable's value, `:arc` (every live object) or
-/// `:arc name` (the ARC record of the object a variable holds).
-fn evaluate_response(session: &SharedSession, request: &Value) -> Value {
-    let expression = request
-        .get("arguments")
-        .and_then(|arguments| arguments.get("expression"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    let view = frame_view(session);
-    let find = |name: &str| view.variables.iter().find(|variable| variable.name == name);
-    let value = if expression == ":arc" {
-        let objects = view
-            .arc
-            .iter()
-            .map(|object| format!("{} {}", object.name, object.value))
-            .collect::<Vec<_>>();
-        if objects.is_empty() {
-            "no live object".into()
-        } else {
-            objects.join("\n")
-        }
-    } else if let Some(name) = expression.strip_prefix(":arc ") {
-        let name = name.trim();
-        match find(name) {
-            Some(variable) => variable
-                .children
-                .iter()
-                .find(|child| child.name == "[arc]")
-                .map_or_else(
-                    || format!("{name}: {} (no live object)", variable.value),
-                    |arc| format!("{name}: {}, {}", variable.value, arc.value),
-                ),
-            None => format!("{name}: no such variable"),
-        }
-    } else {
-        find(expression).map_or_else(|| "<unavailable>".into(), |variable| variable.value.clone())
-    };
-    json!({"result": value, "variablesReference": 0})
 }
 
 fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<u64>>) -> Value {

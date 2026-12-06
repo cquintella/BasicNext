@@ -30,6 +30,10 @@ mod allocation;
 mod class_reach;
 mod collections;
 mod compare;
+mod debug;
+pub use debug::{DEBUG_TRAP_FRAMES, DebugDecision, DebugTrapFrame, DebugVariable, DebugView};
+pub(crate) use debug::{DebugControl, DebugHook, DebugTrap};
+
 mod diagnostics;
 mod frame_storage;
 mod helpers;
@@ -441,6 +445,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) hosts: provider::ProviderSet,
     pub(crate) debug_hook: Option<DebugHook<'debug>>,
     pub(crate) debug_control: Option<DebugControl<'debug>>,
+    pub(crate) debug_trap: Option<DebugTrap<'debug>>,
+    /// The frames a runtime error left so far, when a trap watches the run.
+    pub(crate) trap_frames: Vec<DebugTrapFrame>,
     pub(crate) emitter: Option<&'debug mut EventEmitter>,
     pub(crate) call_depth: usize,
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
@@ -495,6 +502,8 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             hosts: host.hosts.instantiate(),
             debug_hook,
             debug_control,
+            debug_trap: None,
+            trap_frames: Vec::new(),
             emitter,
             call_depth: 0,
             ownership_frames: Vec::new(),
@@ -507,38 +516,6 @@ impl<'a, 'debug> Executor<'a, 'debug> {
         }
     }
 }
-
-/// Read-only interpreter event emitted at an executable instruction boundary.
-pub(crate) type DebugHook<'a> = &'a mut dyn FnMut(&str, bn_source::Span);
-
-/// Decision returned by an interactive debugger at an instruction boundary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DebugDecision {
-    Continue,
-    Terminate,
-}
-
-/// Read-only value visible to an interactive debugger; an object has its
-/// fields and an `[arc]` child.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DebugVariable {
-    pub name: String,
-    pub value: String,
-    pub children: Vec<DebugVariable>,
-}
-
-/// What a debugger sees at a pause: the frame's bindings and values, and
-/// every live object of the ARC core (`#id`, class and strong count).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct DebugView {
-    pub variables: Vec<DebugVariable>,
-    pub arc: Vec<DebugVariable>,
-}
-
-/// Interactive debugger callback. It is invoked before each executable
-/// instruction and may block while the client is paused.
-pub(crate) type DebugControl<'a> =
-    &'a mut dyn FnMut(&str, usize, bn_source::Span, &DebugView) -> DebugDecision;
 
 #[derive(Clone, Copy, Debug)]
 enum ClassInit {
@@ -711,7 +688,18 @@ pub fn execute_validated_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<u8, Diagnostic> {
-    execute_with_host_inner(validated.as_module(), input, output, host, None, None, None)
+    execute_with_host_inner(
+        validated.as_module(),
+        input,
+        output,
+        host,
+        Observers {
+            hook: None,
+            control: None,
+            emitter: None,
+            trap: None,
+        },
+    )
 }
 
 /// Executes validated IR while reporting execution events to an [`EventEmitter`].
@@ -731,9 +719,12 @@ pub fn execute_validated_with_host_emitter(
         input,
         output,
         host,
-        None,
-        None,
-        emitter,
+        Observers {
+            hook: None,
+            control: None,
+            emitter,
+            trap: None,
+        },
     )
 }
 
@@ -771,9 +762,12 @@ pub(crate) fn execute_validated_with_host_debug(
         input,
         output,
         host,
-        Some(debug_hook),
-        None,
-        None,
+        Observers {
+            hook: Some(debug_hook),
+            control: None,
+            emitter: None,
+            trap: None,
+        },
     )
 }
 
@@ -817,21 +811,68 @@ pub fn execute_validated_with_host_debug_control(
         input,
         output,
         host,
-        None,
-        Some(debug_control),
-        None,
+        Observers {
+            hook: None,
+            control: Some(debug_control),
+            emitter: None,
+            trap: None,
+        },
     )
 }
 
-fn execute_with_host_inner<'debug>(
+/// Executes validated IR under an interactive debugger: `debug_control` at
+/// each instruction boundary, as [`execute_validated_with_host_debug_control`],
+/// and `debug_trap` once when a runtime error is about to end the program,
+/// with every frame it left.
+///
+/// # Errors
+///
+/// Returns the same runtime diagnostics as
+/// [`execute_validated_with_host_debug_control`].
+pub fn execute_validated_with_host_debugger(
+    validated: &ValidatedModule,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+    debug_control: DebugControl<'_>,
+    debug_trap: DebugTrap<'_>,
+) -> Result<u8, Diagnostic> {
+    execute_with_host_inner(
+        validated.as_module(),
+        input,
+        output,
+        host,
+        Observers {
+            hook: None,
+            control: Some(debug_control),
+            emitter: None,
+            trap: Some(debug_trap),
+        },
+    )
+}
+
+/// Who watches a run: a read-only hook, a debugger's control and trap, a
+/// tracer.
+struct Observers<'debug> {
+    hook: Option<DebugHook<'debug>>,
+    control: Option<DebugControl<'debug>>,
+    emitter: Option<&'debug mut EventEmitter>,
+    trap: Option<DebugTrap<'debug>>,
+}
+
+fn execute_with_host_inner(
     module: &Module,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
-    debug_hook: Option<DebugHook<'debug>>,
-    debug_control: Option<DebugControl<'debug>>,
-    emitter: Option<&'debug mut EventEmitter>,
+    observers: Observers<'_>,
 ) -> Result<u8, Diagnostic> {
+    let Observers {
+        hook: debug_hook,
+        control: debug_control,
+        emitter,
+        trap: debug_trap,
+    } = observers;
     // Only a host without the provider (`--no-filesystem`, a notebook
     // kernel) fails before Start; a policy that denies every path still
     // binds the capability and each operation returns an Error.
@@ -867,9 +908,11 @@ fn execute_with_host_inner<'debug>(
         debug_control,
         emitter,
     );
+    executor.debug_trap = debug_trap;
     let flow = match executor.function(start, Vec::new()) {
         Ok(flow) => flow,
         Err(diag) => {
+            executor.trap(&diag);
             if let Some(emitter) = executor.emitter.as_deref_mut() {
                 emitter.emit(&Event::ErrorThrown {
                     code: diag.code.to_string(),
