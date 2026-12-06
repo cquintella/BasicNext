@@ -789,7 +789,7 @@ impl<I: BufRead, O: Write> io::Read for ClientInput<'_, I, O> {
 
 /// The answer to a request line past `REQUEST_LINE_BYTES`.
 fn request_too_long() -> JsonValue {
-    protocol_error_text(bn_catalog::fill(
+    protocol_error_text(&bn_catalog::fill(
         "cli",
         "msg.session_request_too_long",
         &[("limit", &bn_limits::session::REQUEST_LINE_BYTES)],
@@ -798,11 +798,11 @@ fn request_too_long() -> JsonValue {
 
 /// A protocol-phase `CONFIG_INVALID` response with the catalog text `key`.
 fn protocol_error(key: &str) -> JsonValue {
-    protocol_error_text(bn_catalog::text("cli", key).to_string())
+    protocol_error_text(bn_catalog::text("cli", key))
 }
 
 /// A protocol-phase `CONFIG_INVALID` response with `message`.
-fn protocol_error_text(message: String) -> JsonValue {
+fn protocol_error_text(message: &str) -> JsonValue {
     json!({
         "ok": false,
         "diagnostics": [{
