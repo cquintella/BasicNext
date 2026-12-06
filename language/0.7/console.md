@@ -26,8 +26,9 @@ calls also return `EOF`.
 expressions included, and writes the text to standard error, unbuffered.
 Before it writes, everything `PRINT` buffered on standard output is flushed,
 so `PRINT` and `EPRINT` lines keep program order when both streams reach the
-same terminal. A failed write to standard error is ignored, as it is for the
-program's diagnostics. Where each host sends it:
+same terminal. TODO (normative gap): what a failed write does is not
+specified for `PRINT` either, and the backends differ; `EPRINT` follows the
+rule `PRINT` gets. Where each host sends it:
 
 | Host | `EPRINT` text goes to |
 |---|---|

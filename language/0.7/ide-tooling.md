@@ -75,7 +75,7 @@ does not connect in time, and a client without
 `supportsRunInTerminalRequest` keep the output as `output` events (below),
 and `INPUT()` gets `EOF`. The directory is removed at the end of the session
 in every case. `EPRINT` stays an `output` event with category `stderr`
-whether or not the console connected (BDFL decision, 2026-12-05). The console ends when the program does; the program's
+whether or not the console connected (BDFL decision, 2026-12-06). The console ends when the program does; the program's
 diagnostic, status and end still arrive as DAP events.
 
 A debugged program that stops with an error it did not handle sends, before
@@ -172,6 +172,10 @@ not BN syntax: each turn is checked by the same frontend as a program.
 - **`EPRINT` in a session** (BDFL decision, 2026-12-05). The text a turn's
   `EPRINT` writes is in the answer's `"stderr"` field, in program order, as
   `PRINT` fills `"stdout"`; `bnr` writes it to its standard error.
+- **`HOST.Args` and `HOST.Env` in a session** (BDFL decision, 2026-12-06).
+  A turn's top-level statements count as the body of `FUNCTION Start`, so
+  they may read `HOST.Args` and `HOST.Env.Get` / `Has`; a `FUNCTION` the
+  session defines may not (`HOST_START_SCOPE`).
 - **Standalone expressions.** An expression turn is checked as an expression:
   a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
   `TYPE_MISMATCH`, ...), never a syntax error from another reading of the

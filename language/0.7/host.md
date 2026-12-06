@@ -33,8 +33,7 @@ includes entry `0`. An out-of-range index raises `INDEX_OUT_OF_BOUNDS`.
 `HOST.Args` is not a value: only `LEN(HOST.Args)` and `HOST.Args[index]`
 are valid. Indexing is read-only.
 
-The reference `bni run` command always provides `HOST.Args` to the executable
-module.
+The reference `bni run` command always provides `HOST.Args` to `Start`.
 
 ## Console
 
