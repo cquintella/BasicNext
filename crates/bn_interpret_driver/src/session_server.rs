@@ -769,16 +769,12 @@ impl<I: BufRead, O: Write> io::Read for ClientInput<'_, I, O> {
             if self.ended {
                 return Ok(0);
             }
-            match self.ask() {
-                Some(answer) => {
-                    self.pending = answer;
-                    self.taken = 0;
-                }
-                None => {
-                    self.ended = true;
-                    return Ok(0);
-                }
-            }
+            let Some(answer) = self.ask() else {
+                self.ended = true;
+                return Ok(0);
+            };
+            self.pending = answer;
+            self.taken = 0;
         }
         let rest = self.pending.get(self.taken..).unwrap_or_default();
         let count = rest.len().min(buffer.len());
