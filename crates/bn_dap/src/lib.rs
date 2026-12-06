@@ -368,6 +368,7 @@ fn execute_program(
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
     execute_prepared(&prepared, path, session, breakpoints)
+        .map_err(|error| error.message.to_string())
 }
 
 /// The breakpoint keys of each source of the program: the canonical path the
@@ -464,10 +465,24 @@ fn start_program(
         let result = execute_prepared(&prepared, &program, &session, &breakpoints);
         let (lock, condvar) = &*session;
         if let Ok(mut state) = lock.lock() {
+            let status = match result {
+                Ok(status) => status,
+                Err(diagnostic) => {
+                    state.events.push(json!({
+                        "type": "event",
+                        "event": "output",
+                        "body": {
+                            "category": "stderr",
+                            "output": stopping_diagnostic(&diagnostic, &prepared),
+                        },
+                    }));
+                    bn_cli::output::runtime_error_status(&diagnostic.code)
+                }
+            };
             state.events.push(json!({
                 "type": "event",
                 "event": "exited",
-                "body": {"exitCode": result.unwrap_or(1)},
+                "body": {"exitCode": status},
             }));
             state
                 .events
@@ -484,7 +499,7 @@ fn execute_prepared(
     path: &str,
     session: &SharedSession,
     breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
-) -> Result<u8, String> {
+) -> Result<u8, bn_diag::Diagnostic> {
     let module = &prepared.validated;
     let keys = breakpoint_keys(prepared, path);
     if let Ok(mut state) = session.0.lock() {
@@ -583,7 +598,27 @@ fn execute_prepared(
         ),
         &mut control,
     )
-    .map_err(|error| error.message.to_string())
+}
+
+/// The diagnostic a debugged program stopped with, as `bni run` writes it to
+/// standard error (ide-tooling.md): rendered against the program's module
+/// graph, with its line ending.
+fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
+    let mut interpreter = bn_interpret_driver::options::InterpreterOptions::default();
+    let root = prepared.graph.modules.first();
+    let program = root.map(|root| root.path.display().to_string());
+    let options = program
+        .map(|program| bn_cli::options::parse_options(std::iter::once(program), &mut interpreter));
+    let rendered = match (options, root) {
+        (Some(Ok(options)), Some(root)) => bn_cli::diagnostics::present_diagnostic(
+            diagnostic,
+            &root.source,
+            Some(&prepared.graph),
+            &options,
+        ),
+        _ => diagnostic.message.to_string(),
+    };
+    format!("{rendered}\n")
 }
 
 fn resume_session(session: &SharedSession, step: Option<StepMode>) {

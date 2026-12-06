@@ -48,6 +48,13 @@ A scalar value in `variables` is the text `PRINT` writes for it, followed by
 `NULL`, `NA` and `EOF` are shown as themselves. An object keeps its class,
 id and strong count.
 
+A debugged program that stops with an error it did not handle sends, before
+it ends, one `output` event with category `stderr` whose text is that
+diagnostic as `bni run` writes it to standard error: code, message, location,
+source excerpt, cause and help (BDFL decision, 2026-12-05). The `exited`
+event that follows carries the status `bni run` would return (1 for a
+language error, 2 for a denied execution policy), then `terminated`.
+
 ## Boundaries
 
 - LSP and DAP are tools, not BN syntax, keywords, `HOST` capabilities, or

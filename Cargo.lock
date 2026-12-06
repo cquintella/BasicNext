@@ -161,6 +161,8 @@ name = "bn_dap"
 version = "0.7.0"
 dependencies = [
  "bn_catalog",
+ "bn_cli",
+ "bn_diag",
  "bn_frontend",
  "bn_interp",
  "bn_interpret_driver",

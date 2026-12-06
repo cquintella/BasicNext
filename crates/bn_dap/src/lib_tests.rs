@@ -478,7 +478,8 @@ fn a_launch_is_compiled_once() {
     std::fs::remove_dir_all(&directory).unwrap();
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::new()));
-    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints);
+    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints)
+        .map_err(|error| error.message.to_string());
     assert_eq!(exit, Ok(0));
 }
 

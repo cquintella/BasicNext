@@ -297,11 +297,7 @@ pub fn run_loaded(
                     "{}",
                     present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
                 );
-                if diagnostic.code == "EXECUTION_POLICY_DENIED" {
-                    tool_error()
-                } else {
-                    language_error()
-                }
+                ExitCode::from(bn_cli::output::runtime_error_status(&diagnostic.code))
             }
         };
         if let (Some(format), Some(stats)) = (interpreter.profile, &profiler_stats) {

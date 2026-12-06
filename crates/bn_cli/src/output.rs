@@ -11,16 +11,35 @@ use bn_frontend::token::Token;
 
 use crate::options::Color;
 
+/// The exit status of a program or configuration that is invalid in the
+/// language's terms.
+pub const LANGUAGE_ERROR_STATUS: u8 = 1;
+
+/// The exit status of a failure of the toolchain, an external tool, or the
+/// command line.
+pub const TOOL_ERROR_STATUS: u8 = 2;
+
 /// The program or its configuration is invalid in the language's terms.
 #[must_use]
 pub fn language_error() -> ExitCode {
-    ExitCode::from(1)
+    ExitCode::from(LANGUAGE_ERROR_STATUS)
 }
 
 /// The toolchain, an external tool, or the command line failed.
 #[must_use]
 pub fn tool_error() -> ExitCode {
-    ExitCode::from(2)
+    ExitCode::from(TOOL_ERROR_STATUS)
+}
+
+/// The exit status of a run that stopped with the error `code`: a denied
+/// execution policy is the tool's failure, any other error the program's.
+#[must_use]
+pub fn runtime_error_status(code: &str) -> u8 {
+    if code == "EXECUTION_POLICY_DENIED" {
+        TOOL_ERROR_STATUS
+    } else {
+        LANGUAGE_ERROR_STATUS
+    }
 }
 
 #[must_use]

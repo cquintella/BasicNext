@@ -531,4 +531,45 @@ mod session {
         });
         client.event("terminated");
     }
+
+    const DIVIDING_PROGRAM: &str = "FUNCTION Divide(a AS INTEGER, b AS INTEGER) AS INTEGER\n    RETURN a DIV b\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    PRINT Divide(1, 0)\nEND FUNCTION\n";
+
+    /// The diagnostic `bni run` writes reaches the editor as `stderr`
+    /// output, before the program's end and its status.
+    #[test]
+    fn a_program_that_stops_sends_its_diagnostic_as_output() {
+        let directory = TestDirectory::new("bn-dap-diagnostic");
+        let program = directory.write("divide.bn", DIVIDING_PROGRAM);
+        let shown = program.canonicalize().expect("the program path");
+        let mut client = Client::start();
+        client.launch(&program, false, &[]);
+        let mut ending = Vec::new();
+        while ending.last().map(|event: &Value| event["event"].clone()) != Some(json!("terminated"))
+        {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if ["output", "exited", "terminated"]
+                .contains(&message["event"].as_str().unwrap_or_default())
+            {
+                ending.push(message);
+            }
+        }
+        let names: Vec<&str> = ending
+            .iter()
+            .map(|event| event["event"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(names, ["output", "exited", "terminated"], "{ending:?}");
+        assert_eq!(ending[0]["body"]["category"], "stderr");
+        assert_eq!(
+            ending[0]["body"]["output"],
+            format!(
+                "error[DIVISION_BY_ZERO]: Division by zero: DIV cannot use zero as its divisor.\n --> {}:2:12\n  |\n2 |     RETURN a DIV b\n  |            ^ zero divisor\n  = cause: the right-hand operand evaluated to zero\n  = help: provide a non-zero divisor or guard the operation before evaluating it\n",
+                shown.display()
+            )
+        );
+        assert_eq!(ending[1]["body"]["exitCode"], 1);
+        client.request("disconnect", &json!({}));
+    }
 }
