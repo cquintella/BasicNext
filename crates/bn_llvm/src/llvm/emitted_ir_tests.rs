@@ -39,13 +39,11 @@ fn verified_ir(source: &str) -> String {
     let models = analyze_modules(&graph).expect("analyze the program");
     let validated = lower_graph_validated(&graph, &models).expect("lower the program");
     let ir = crate::lower_validated_module_for_target(&validated).expect("emit the program");
+    // A missing `opt` is a failure on every OS: without it the IR would be
+    // checked for its shape only. On Windows the LLVM installer has no `opt`;
+    // the full `clang+llvm-*-windows-msvc` archive does.
     let Some(opt) = find_opt() else {
-        // The Windows LLVM distribution ships no `opt`: the shape checks
-        // still run there; everywhere else a missing `opt` is a failure.
-        #[cfg(not(windows))]
         panic!("`opt` is on neither PATH nor beside clang (install the LLVM tools)");
-        #[cfg(windows)]
-        return ir;
     };
     let mut verifier = Command::new(opt)
         .args(["-passes=verify", "-disable-output", "-"])

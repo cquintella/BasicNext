@@ -94,15 +94,22 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $installer = Join-Path $env:RUNNER_TEMP 'LLVM-22.1.8-win64.exe'
-          Invoke-WebRequest -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe' -OutFile $installer
-          # SHA256 from the release's sigstore attestation (LLVM-22.1.8-win64.exe.jsonl).
-          $expected = '16e5709785fef73c854646241c4a92c5cd574318d1b33c63330dd7721903e55c'
-          $actual = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) { throw "LLVM installer SHA256 mismatch: $actual" }
-          $llvm = 'C:\llvm-22'
-          Start-Process -FilePath $installer -ArgumentList '/S', "/D=$llvm" -Wait
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $llvm 'bin')
+          # The full archive, not the installer: the installer ships no `opt`,
+          # which the emitted-IR tests run on every OS.
+          $archive = Join-Path $env:RUNNER_TEMP 'clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz'
+          Invoke-WebRequest -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-x86_64-pc-windows-msvc.tar.xz' -OutFile $archive
+          # SHA256 from the release's asset digest (and its .jsonl attestation).
+          $expected = 'd96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234'
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "LLVM archive SHA256 mismatch: $actual" }
+          $root = 'C:\llvm-22'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          tar -xf $archive -C $root --strip-components=1
+          if ($LASTEXITCODE -ne 0) { throw "LLVM archive extraction failed: $LASTEXITCODE" }
+          foreach ($tool in 'clang.exe', 'opt.exe', 'llvm-nm.exe', 'llvm-ar.exe') {
+            if (-not (Test-Path (Join-Path $root "bin\$tool"))) { throw "LLVM archive has no $tool" }
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $root 'bin')
           choco install ripgrep jq -y --no-progress
 
       - name: Toolchain versions
