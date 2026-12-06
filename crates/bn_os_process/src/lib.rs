@@ -84,8 +84,16 @@ pub fn cancel_on_interrupt(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) 
 }
 
 #[cfg(unix)]
+mod group_members;
+
+#[cfg(unix)]
 mod unix {
+    use super::group_members;
     use super::{Child, KillResult};
+
+    /// Rounds of one-by-one signals before a group that keeps refilling
+    /// its listing is a failure (DEC-70: bounded).
+    const MEMBER_ROUNDS: usize = 16;
     use std::io;
     use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Once};
@@ -351,12 +359,15 @@ mod unix {
             Ok(signalled_pid(&info) != 0)
         }
 
-        /// Sends `SIGKILL` to every member of the group.
+        /// Sends `SIGKILL` to every member of the group. When the kernel
+        /// refuses the group signal (`EPERM`: on macOS a group whose only
+        /// member is the unreaped leader), each member is signalled on its
+        /// own, leaves first.
         ///
         /// # Errors
         ///
-        /// The operating-system error, except that an empty group (`ESRCH`)
-        /// is success.
+        /// The operating-system error, except that an empty group or member
+        /// (`ESRCH`) is success.
         #[allow(unsafe_code)]
         pub(crate) fn kill_tree(&self) -> KillResult {
             // SAFETY: `killpg` takes two integers and touches no memory of
@@ -368,11 +379,24 @@ mod unix {
                 return Ok(());
             }
             let error = io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::ESRCH) {
-                Ok(())
-            } else {
-                Err(error)
+            match error.raw_os_error() {
+                Some(libc::ESRCH) => Ok(()),
+                Some(libc::EPERM) => self.kill_members(),
+                _ => Err(error),
             }
+        }
+
+        /// Signals the members of the group one by one, in rounds of at
+        /// most `MEMBERS_MAX`, until a listing is not full.
+        fn kill_members(&self) -> KillResult {
+            for _ in 0..MEMBER_ROUNDS {
+                let members = group_members::list(self.group)?;
+                group_members::end_members(&members, group_members::kill_one)?;
+                if members.len() < group_members::MEMBERS_MAX {
+                    return Ok(());
+                }
+            }
+            Err(io::Error::from_raw_os_error(libc::EPERM))
         }
     }
 }
