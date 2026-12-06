@@ -1,7 +1,19 @@
 # HOST.Env (0.6.5)
 
-`HOST.Env` provides read-only access to the process environment through
-`IMPORT HOST.Env AS <alias>`.
+`HOST.Env` provides read-only access to the process environment, as
+`HOST.Env` or through `IMPORT HOST.Env AS <alias>` (0.7.1: the import only
+names it; BDFL decision, 2026-12-05).
+
+## Where it may be read (0.7.1)
+
+`Env.Get` and `Env.Has` are valid only in the body of `FUNCTION Start`
+(BDFL decision, 2026-12-05). Naming them in any other function, method,
+constructor, field or module-level declaration, in the executable module or
+another, through `HOST.Env` or an alias, is the static error
+`HOST_START_SCOPE`; `Start` passes the values on as parameters. The
+error-code constants below (`Env.NOT_SET`, …) are values and are valid in
+any function (BDFL decision, 2026-12-06), so a function that receives an
+`Error` from `Start` can compare its code.
 
 ## Surface
 

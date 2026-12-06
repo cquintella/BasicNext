@@ -50,7 +50,8 @@ id and strong count.
 
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category
-`stdout` for `PRINT` (BDFL decision, 2026-12-05). One event carries at most
+`stdout` for `PRINT` (BDFL decision, 2026-12-05), `stderr` for `EPRINT`
+(BDFL decision, 2026-12-05). One event carries at most
 64 KiB of program text, cut only between characters, so it stays under the
 message bound. The adapter holds at most 1 MiB of output the client has
 not yet been sent; a program that writes faster than the client reads waits
@@ -73,7 +74,8 @@ before it starts. A client that refuses `runInTerminal`, a console that
 does not connect in time, and a client without
 `supportsRunInTerminalRequest` keep the output as `output` events (below),
 and `INPUT()` gets `EOF`. The directory is removed at the end of the session
-in every case. The console ends when the program does; the program's
+in every case. `EPRINT` stays an `output` event with category `stderr`
+whether or not the console connected (BDFL decision, 2026-12-05). The console ends when the program does; the program's
 diagnostic, status and end still arrive as DAP events.
 
 A debugged program that stops with an error it did not handle sends, before
@@ -167,6 +169,9 @@ not BN syntax: each turn is checked by the same frontend as a program.
   one gets `EOF`; the later `INPUT()` calls of that turn get `EOF` without
   asking, as a program's do once its input ends. The turn's own answer
   follows once the turn ends.
+- **`EPRINT` in a session** (BDFL decision, 2026-12-05). The text a turn's
+  `EPRINT` writes is in the answer's `"stderr"` field, in program order, as
+  `PRINT` fills `"stdout"`; `bnr` writes it to its standard error.
 - **Standalone expressions.** An expression turn is checked as an expression:
   a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
   `TYPE_MISMATCH`, ...), never a syntax error from another reading of the

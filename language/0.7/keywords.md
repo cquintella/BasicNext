@@ -40,6 +40,7 @@ EACH
 ELSE
 END
 EOF
+EPRINT
 EXIT
 EXPORT
 EXTENDS
@@ -138,6 +139,13 @@ ship with O3, `OVERRIDE` semantics with O2.
 ## 0.7.0 changes
 
 0.7.0 adds **no reserved word**: the 0.7 line opens as a copy of the 0.6 tree (BDFL decision, 2026-11-30).
+
+## 0.7.1 changes
+
+| Change | Detail |
+|---|---|
+| **Added** | `EPRINT` — statement `EPRINT [ expression-list ]`: the `PRINT` rendering written to standard error (BDFL decision, 2026-12-05; [0.7.md, Console methods](0.7.md#console-methods), [console.md](console.md)). A program that used `EPRINT` as a name is refused; `Eprint` and `eprint` stay identifiers. |
+| **No keyword** | `HOST.<capability>` without `IMPORT` and the `Start`-only `HOST.Args` / `HOST.Env` reads add no reserved word. |
 
 ## 0.6.0 changes
 

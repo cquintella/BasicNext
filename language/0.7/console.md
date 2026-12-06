@@ -1,7 +1,7 @@
 # Basic Next Console contract
 
-`PRINT` and `INPUT()` use the default portable console capability. They do not
-require an import.
+`PRINT`, `EPRINT` and `INPUT()` use the default portable console capability.
+They do not require an import.
 
 `HOST.Console` is the named console capability. New host capability names after
 `HOST.` start with a capital letter. An optional `IMPORT HOST.Console AS CON`
@@ -21,6 +21,21 @@ blank line. The `+` operator concatenates strings within one expression; it
 does not add a separator. `INPUT()` takes no arguments, returns one `STRING`
 without its line ending, and returns `EOF` after standard input ends; later
 calls also return `EOF`.
+
+`EPRINT` (0.7.1; BDFL decision, 2026-12-05) renders exactly as `PRINT`, zero
+expressions included, and writes the text to standard error, unbuffered.
+Before it writes, everything `PRINT` buffered on standard output is flushed,
+so `PRINT` and `EPRINT` lines keep program order when both streams reach the
+same terminal. A failed write to standard error is ignored, as it is for the
+program's diagnostics. Where each host sends it:
+
+| Host | `EPRINT` text goes to |
+|---|---|
+| `bni run`, a `bnc` program | the process's standard error |
+| `bnr` | its error output (standard error), apart from `PRINT` |
+| `bni eval --session` | the turn answer's `"stderr"` field, in order; `PRINT` fills `"stdout"` |
+| `bni dap` | an `output` event with category `stderr` ([ide-tooling.md](ide-tooling.md)) |
+| Jupyter kernel | a `stderr` stream message |
 
 `PRINT` renders booleans and special values as `TRUE`, `FALSE`, `NAN`, `INF`,
 `-INF`, `NULL`, `NA`, and `EOF`. Strings have no quotes. Finite floats use the

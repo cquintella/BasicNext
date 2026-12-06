@@ -4,14 +4,18 @@
 
 Accepted host contract for Basic Next 0.1, with the 0.2 capabilities in
 [Random (0.2)](#random-02), [File system (0.2)](#file-system-02), and the
-amended [Console](#console) section. Host capabilities use ordinary
-`IMPORT HOST.name AS alias` declarations; there is no separate plugin syntax.
+amended [Console](#console) section. Host capabilities are reached as
+`HOST.<name>`, with or without an `IMPORT HOST.name AS alias` that only names
+the capability (0.7.1; BDFL decision, 2026-12-05); there is no separate
+plugin syntax. Availability follows the capabilities a program uses
+([0.7.md, Host capabilities](0.7.md#host-capabilities)).
 
 ## Command-line environment
 
 0.2 withdraws `HOST.Main` (`SYSTEM`, `ArgumentCount`, `Argument`). The
-executable module reads arguments through `HOST.Args`. No `IMPORT` is
-required. Other modules must not name `HOST.Args`.
+program reads arguments through `HOST.Args`. No `IMPORT` is required.
+`HOST.Args` is valid only in the body of `FUNCTION Start`; anywhere else it
+is the static error `HOST_START_SCOPE` (0.7.1; BDFL decision, 2026-12-05).
 
 ```basic
 FUNCTION Start() AS VOID
@@ -308,7 +312,7 @@ to ordinary OS permissions.
 
 ## HOST.Exec (0.5.1)
 
-`HOST.Exec` is an explicitly imported capability for launching an operating
+`HOST.Exec` is a capability for launching an operating
 system executable. `Run(program, args)` resolves an explicit path or `PATH`,
 starts the child without a shell, closes child stdin, and waits while the BN
 process continues running. It does not interpret BN source and does not replace
@@ -317,8 +321,9 @@ the BN process. The result and limits are defined in
 the interpreter and the native (LLVM) backend implement it with the same
 observables.
 
-An imported host capability is required. Execution fails before `Start` with
-`HOST_CAPABILITY_UNAVAILABLE` when the selected host cannot provide it.
+A host capability the program uses, with or without `IMPORT`, that the
+selected host cannot provide fails before `Start` with
+`HOST_CAPABILITY_UNAVAILABLE`.
 
 `HOST.Memory` is not part of Basic Next 0.1 or 0.2. BN-owned typed regions
 use `NEW TYPE[count]`. Shared memory, memory-mapped I/O, device buffers, and
@@ -332,7 +337,7 @@ this document's historical scope.
 
 ## HOST.NativeHandle (0.7.0)
 
-`HOST.NativeHandle` is an explicitly imported base type for opaque native
+`HOST.NativeHandle` is a base type for opaque native
 handle classes in native library modules (BDFL decision, 2026-11-30):
 
 ```basic
@@ -344,10 +349,8 @@ EXPORT CLASS Counter EXTENDS NativeHandle
 END CLASS
 ```
 
-`HOST.NativeHandle` requires `IMPORT HOST.NativeHandle AS …`, like
-`HOST.Config`. Once imported, both the alias (`EXTENDS NativeHandle`) and the
-qualified form (`EXTENDS HOST.NativeHandle`) are valid in `EXTENDS`
-(BDFL decision, 2026-12-01).
+`EXTENDS HOST.NativeHandle` needs no `IMPORT` (0.7.1; BDFL decision,
+2026-12-05). With the import above, `EXTENDS NativeHandle` is the same base.
 
 `HOST.NativeHandle` declares no members. A class extending it declares no
 instance fields, no `STATIC` variables (`CONST` declarations are allowed), and

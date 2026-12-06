@@ -35,11 +35,19 @@
   0.7.0 amendments (native members and HOST.NativeHandle):
   - "NativeHandle" is an importable host capability name (IMPORT HOST.NativeHandle AS ...).
   - class-declaration accepts "HOST" "." "NativeHandle" in EXTENDS in addition
-    to an imported alias (named-type), both requiring IMPORT HOST.NativeHandle.
+    to an imported alias (named-type); 0.7.1 drops the required import.
   - function-declaration and constructor-declaration may omit the statement-block
     and "END" "FUNCTION" terminator for native declarations; semantic analysis
     restricts bodyless declarations to classes extending HOST.NativeHandle or
     modules whose binding descriptor names a native archive (0.7.md).
+
+  0.7.1 amendments (HOST without IMPORT, EPRINT; BDFL decisions, 2026-12-05):
+  - host-capability-expression names every host capability without an
+    import; IMPORT HOST.X AS Alias (host-import-path) stays and only names
+    the capability. EXTENDS HOST.NativeHandle no longer requires the import.
+    Where HOST.Args and HOST.Env may appear is semantic (0.7.md).
+  - eprint-statement ("EPRINT" [ expression-list ]) added; "EPRINT" is a
+    reserved word.
 
   Dialect: ISO 14977-style EBNF. Quoted text is a terminal; {} repeats zero
   or more times; [] is optional; () groups alternatives; and ?...? is a lexer
@@ -163,7 +171,7 @@ parameter-type-list  = parameter-type { "," parameter-type } ;
 statement            = simple-statement NEWLINE | if-statement | while-statement
                        | repeat-statement | for-statement ;
 simple-statement     = let-declaration | const-declaration | assignment-statement
-                       | increment-statement | call-statement | print-statement | input-statement | release-statement
+                       | increment-statement | call-statement | print-statement | eprint-statement | input-statement | release-statement
                        | return-statement | exit-statement | continue-statement
                        | stop-statement ;
 let-declaration      = "LET" identifier { "," identifier } "AS" local-variable-type
@@ -187,6 +195,8 @@ increment-statement  = increment-expression ;
                           after an assignment target, so a--b is a syntax error. *)
 call-statement       = call-expression ;
 print-statement      = "PRINT" [ expression-list ] ;
+eprint-statement     = "EPRINT" [ expression-list ] ;
+                       (* 0.7.1: PRINT rendering, written to stderr; see 0.7.md. *)
 input-statement      = "INPUT" assignment-target
                        | "INPUT" expression "," assignment-target ;
 (* Keyword DELETE removed in 0.5.0 — use scope end, RELEASE, or HOST Close. *)
@@ -276,7 +286,7 @@ literal              = integer-literal | floating-literal | string-literal
 
 reserved-word        = "AND" | "AS" | "ASYNC" | "AWAIT" | "BOOLEAN" | "BYTE" | "CLASS" | "CONST"
                        | "CONSTRUCTOR" | "CONTINUE" | "DATE" | "DESTRUCTOR" | "EACH" | "ELSE"
-                       | "DIV" | "END" | "EOF" | "EXIT" | "EXPORT" | "EXTENDS" | "FALSE"
+                       | "DIV" | "END" | "EOF" | "EPRINT" | "EXIT" | "EXPORT" | "EXTENDS" | "FALSE"
                        | "FLOAT" | "FLOAT32" | "FLOAT64" | "FOR" | "FUNCTION" | "HOST" | "IF"
                        | "IMPLEMENTS" | "IMPORT" | "IN" | "INPUT" | "INT8" | "INT16" | "INT32"
                        | "INT64" | "INTEGER" | "INTERFACE" | "IS" | "LEN" | "LET" | "NA" | "NEW" | "NOT"

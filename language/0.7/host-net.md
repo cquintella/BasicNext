@@ -5,7 +5,7 @@
 Accepted 0.3 functional scope. Phase 0 freezes exact type and method signatures,
 ownership, error codes, limits, and provider availability before implementation.
 
-`HOST.Net` is an explicitly imported host capability:
+`HOST.Net` is a host capability, reached as `HOST.Net` or through an alias:
 
 ```basic
 IMPORT HOST.Net AS Net
