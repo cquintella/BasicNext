@@ -21,6 +21,7 @@ msg.session_invalid_json = Invalid JSON request
 msg.session_unknown_action = Unknown session action
 msg.session_action_missing = Missing action field in JSON request
 msg.session_request_too_long = Request line exceeds {limit} bytes; the session ends
+msg.session_input_expected = A turn is waiting for INPUT: only an input request is read until it ends
 
 # Compiler options (bn_compile_driver).
 option.emit.repeated = --emit was specified more than once

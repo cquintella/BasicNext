@@ -108,6 +108,17 @@ not BN syntax: each turn is checked by the same frontend as a program.
   enough for the largest source with every byte escaped. A longer line is
   not buffered past that bound: the server answers it with one protocol
   error (`CONFIG_INVALID`) and ends the session with exit status 2.
+- **`INPUT` in a session** (BDFL decision, 2026-12-05). `bnr` reads
+  `INPUT()` from its terminal. In `bni eval --session` the process's standard
+  input carries the requests, so a turn's `INPUT()` asks the client: the
+  server writes the line `{"event": "input_request"}` and reads the next
+  request line. `{"action": "input", "text": "<line>"}` gives `INPUT()` that
+  text. `{"action": "input"}` without `text`, the end of input, or a text
+  that holds a line ending gives `EOF`; any other request gives `EOF` too and
+  is answered with a protocol error, not run. Each `INPUT()` asks again until
+  one gets `EOF`; the later `INPUT()` calls of that turn get `EOF` without
+  asking, as a program's do once its input ends. The turn's own answer
+  follows once the turn ends.
 - **Standalone expressions.** An expression turn is checked as an expression:
   a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
   `TYPE_MISMATCH`, ...), never a syntax error from another reading of the

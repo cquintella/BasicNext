@@ -297,3 +297,70 @@ fn a_request_line_at_the_cap_is_served() {
     assert_eq!(responses.len(), 1);
     assert_eq!(responses[0]["ok"], true, "{}", responses[0]);
 }
+
+#[test]
+fn session_input_is_requested_from_the_client() {
+    let (status, responses, _) = session(&[
+        request(&json!({"action": "submit", "source": "PRINT INPUT()\nPRINT INPUT()"})),
+        request(&json!({"action": "input", "text": "first"})),
+        request(&json!({"action": "input", "text": "second"})),
+        request(&json!({"action": "bindings"})),
+    ]);
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(responses.len(), 4, "{responses:?}");
+    // Each INPUT asks once, before the turn answers.
+    assert_eq!(responses[0], json!({"event": "input_request"}));
+    assert_eq!(responses[1], json!({"event": "input_request"}));
+    assert_eq!(responses[2]["ok"], true, "{}", responses[2]);
+    assert_eq!(responses[2]["stdout"], "first\nsecond\n");
+    // The session goes on after the turn.
+    assert_eq!(responses[3]["ok"], true, "{}", responses[3]);
+}
+
+#[test]
+fn session_input_eof_holds_for_the_rest_of_the_turn() {
+    for answer in [
+        json!({"action": "input"}),
+        json!({"action": "input", "text": "two\nlines"}),
+    ] {
+        let (status, responses, _) = session(&[
+            request(&json!({"action": "submit", "source": "PRINT INPUT()\nPRINT INPUT()"})),
+            request(&answer),
+            request(&json!({"action": "arc"})),
+        ]);
+        assert_eq!(status, ExitCode::SUCCESS);
+        // One request only: once INPUT gets EOF the turn does not ask again,
+        // and `arc` runs after the turn.
+        assert_eq!(responses.len(), 3, "{responses:?}");
+        assert_eq!(responses[0], json!({"event": "input_request"}));
+        assert_eq!(responses[1]["stdout"], "EOF\nEOF\n", "{}", responses[1]);
+        assert_eq!(responses[2]["ok"], true, "{}", responses[2]);
+    }
+}
+
+#[test]
+fn another_request_during_input_is_refused_and_gives_eof() {
+    let (status, responses, _) = session(&[
+        request(&json!({"action": "submit", "source": "PRINT INPUT()"})),
+        request(&json!({"action": "arc"})),
+        request(&json!({"action": "bindings"})),
+    ]);
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(responses.len(), 4, "{responses:?}");
+    assert_eq!(responses[0], json!({"event": "input_request"}));
+    // `arc` is not run in the middle of a turn.
+    protocol_failure(&responses[1]);
+    assert_eq!(responses[2]["stdout"], "EOF\n", "{}", responses[2]);
+    assert_eq!(responses[3]["ok"], true, "{}", responses[3]);
+}
+
+#[test]
+fn session_input_at_end_of_input_is_eof() {
+    let (status, responses, _) = session(&[request(
+        &json!({"action": "submit", "source": "PRINT INPUT()"}),
+    )]);
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(responses.len(), 2, "{responses:?}");
+    assert_eq!(responses[0], json!({"event": "input_request"}));
+    assert_eq!(responses[1]["stdout"], "EOF\n");
+}

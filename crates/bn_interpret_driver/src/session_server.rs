@@ -165,9 +165,16 @@ fn handle_submit(
     options: &Options,
     accumulator: &mut SessionAccumulator,
     session: &mut InteractiveSession,
+    client: ClientInput<'_, impl BufRead, impl Write>,
 ) -> JsonValue {
     let source = req["source"].as_str().unwrap_or("");
-    let outcome = InteractiveCoordinator::execute_turn(accumulator, session, source);
+    let outcome = InteractiveCoordinator::execute_turn_with_io(
+        accumulator,
+        session,
+        source,
+        client,
+        io::sink(),
+    );
     let source_file = SourceFile::new("<session>", source);
 
     match outcome {
@@ -618,6 +625,13 @@ pub(crate) fn serve(
                         tool_error()
                     };
                 }
+                Some("submit") => handle_submit(
+                    &req,
+                    options,
+                    &mut accumulator,
+                    &mut session,
+                    ClientInput::new(&mut input, output),
+                ),
                 Some(action) => dispatch(
                     action,
                     &req,
@@ -647,7 +661,6 @@ fn dispatch(
 ) -> JsonValue {
     match action {
         "classify" => handle_classify(req, options),
-        "submit" => handle_submit(req, options, accumulator, session),
         "type" => handle_type(req, options, accumulator),
         "bindings" => handle_bindings(accumulator, session),
         "policy" => handle_policy(options, interpreter),
@@ -695,6 +708,87 @@ fn read_request_line(input: &mut impl BufRead) -> RequestLine {
         return RequestLine::TooLong;
     }
     String::from_utf8(bytes).map_or(RequestLine::End, RequestLine::Text)
+}
+
+/// The standard input of a `submit` turn (ide-tooling.md, "`INPUT` in a
+/// session"): the process's standard input carries the requests, so a read
+/// the pending line cannot serve asks the client with an `input_request`
+/// event and takes the text of its `input` request. Once one read gets end
+/// of file, the rest of the turn does too, without asking.
+struct ClientInput<'a, I: BufRead, O: Write> {
+    requests: &'a mut I,
+    answers: &'a mut O,
+    /// The answered line and its line ending, not yet read by the turn.
+    pending: Vec<u8>,
+    /// Bytes of `pending` the turn has read.
+    taken: usize,
+    /// End of file was given; later reads give it again.
+    ended: bool,
+}
+
+impl<'a, I: BufRead, O: Write> ClientInput<'a, I, O> {
+    fn new(requests: &'a mut I, answers: &'a mut O) -> Self {
+        Self {
+            requests,
+            answers,
+            pending: Vec::new(),
+            taken: 0,
+            ended: false,
+        }
+    }
+
+    /// Asks the client for one line: the text and its line ending, or
+    /// `None` for end of file.
+    fn ask(&mut self) -> Option<Vec<u8>> {
+        respond(self.answers, &json!({"event": "input_request"})).ok()?;
+        let RequestLine::Text(line) = read_request_line(self.requests) else {
+            return None;
+        };
+        let Ok(request) = serde_json::from_str::<JsonValue>(line.trim()) else {
+            let _ = respond(self.answers, &protocol_error("msg.session_invalid_json"));
+            return None;
+        };
+        if request["action"].as_str() != Some("input") {
+            // Not run in the middle of a turn: answered, and INPUT ends.
+            let _ = respond(self.answers, &protocol_error("msg.session_input_expected"));
+            return None;
+        }
+        let text = request["text"].as_str()?;
+        if text.contains(['\n', '\r']) {
+            return None;
+        }
+        let mut answer = text.as_bytes().to_vec();
+        answer.push(b'\n');
+        Some(answer)
+    }
+}
+
+impl<I: BufRead, O: Write> io::Read for ClientInput<'_, I, O> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.taken >= self.pending.len() {
+            if self.ended {
+                return Ok(0);
+            }
+            match self.ask() {
+                Some(answer) => {
+                    self.pending = answer;
+                    self.taken = 0;
+                }
+                None => {
+                    self.ended = true;
+                    return Ok(0);
+                }
+            }
+        }
+        let rest = self.pending.get(self.taken..).unwrap_or_default();
+        let count = rest.len().min(buffer.len());
+        buffer
+            .get_mut(..count)
+            .unwrap_or_default()
+            .copy_from_slice(rest.get(..count).unwrap_or_default());
+        self.taken += count;
+        Ok(count)
+    }
 }
 
 /// The answer to a request line past `REQUEST_LINE_BYTES`.
