@@ -700,4 +700,63 @@ mod session {
         assert_eq!(scopes["body"]["scopes"], json!([]));
         client.request("disconnect", &json!({}));
     }
+
+    /// A line of 100 characters the output test prints many times.
+    const LINE: &str = "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789";
+
+    /// `PRINT` reaches the client as `stdout` output, in order with the
+    /// stops, in events of at most 64 KiB of text, each one message under
+    /// the 1 MiB bound.
+    #[test]
+    fn program_output_is_forwarded_in_bounded_events() {
+        let directory = TestDirectory::new("bn-dap-output");
+        let program = directory.write(
+            "talk.bn",
+            &format!(
+                "FUNCTION Start() AS VOID\n    PRINT \"one\"\n    PRINT \"two\"\n    PRINT \"three\"\n    LET i AS INTEGER = 0\n    WHILE i < 3000\n        PRINT \"{LINE}\"\n        i = i + 1\n    END WHILE\nEND FUNCTION\n"
+            ),
+        );
+        let mut client = Client::start();
+        client.launch(&program, false, &[(&program, &[4])]);
+        let mut before_stop = String::new();
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["event"] == "stopped" {
+                break;
+            }
+            if message["event"] == "output" {
+                assert_eq!(message["body"]["category"], "stdout", "{message}");
+                before_stop.push_str(message["body"]["output"].as_str().expect("text"));
+            }
+        }
+        assert_eq!(before_stop, "one\ntwo\n");
+        client.request("continue", &json!({"threadId": 1}));
+        let (mut after, mut events) = (String::new(), 0_usize);
+        loop {
+            let message = client
+                .events
+                .pop_front()
+                .unwrap_or_else(|| client.next_message());
+            if message["event"] == "terminated" {
+                break;
+            }
+            if message["event"] == "output" {
+                let text = message["body"]["output"].as_str().expect("text");
+                assert!(text.len() <= 64 * 1024, "an event of {} bytes", text.len());
+                let encoded = serde_json::to_vec(&message).expect("encode");
+                assert!(encoded.len() < 1024 * 1024);
+                after.push_str(text);
+                events += 1;
+            }
+        }
+        assert_eq!(
+            after,
+            format!("three\n{}", format!("{LINE}\n").repeat(3000))
+        );
+        assert!(events >= 5, "{events} events for {} bytes", after.len());
+        client.request("disconnect", &json!({}));
+    }
 }

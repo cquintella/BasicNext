@@ -49,6 +49,17 @@ pub mod session {
         super::source::SOURCE_BYTES * JSON_ESCAPE_BYTES + ENVELOPE_BYTES;
 }
 
+/// Limits of the debug adapter (`bni dap`, DEC-71).
+pub mod debug {
+    /// Bytes of program output one `output` event carries: escaped six
+    /// times over it still fits the 1 MiB message bound.
+    pub const OUTPUT_EVENT_BYTES: usize = 64 * 1024;
+
+    /// Bytes of program output the adapter holds before the program waits
+    /// for the client to read (ide-tooling.md).
+    pub const OUTPUT_PENDING_BYTES: usize = 1024 * 1024;
+}
+
 const LIMITS_REGISTRY: &str = include_str!("../../../config/limits.toml");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

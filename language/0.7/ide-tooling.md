@@ -48,6 +48,15 @@ A scalar value in `variables` is the text `PRINT` writes for it, followed by
 `NULL`, `NA` and `EOF` are shown as themselves. An object keeps its class,
 id and strong count.
 
+What a debugged program writes reaches the client as `output` events, in
+the order it was written and before any later `stopped` event: category
+`stdout` for `PRINT` (BDFL decision, 2026-12-05). One event carries at most
+64 KiB of program text, cut only between characters, so it stays under the
+message bound. The adapter holds at most 1 MiB of output the client has
+not yet been sent; a program that writes faster than the client reads waits
+at its next write until the client catches up, and the adapter's memory
+does not grow with the output.
+
 A debugged program that stops with an error it did not handle sends, before
 it ends, one `output` event with category `stderr` whose text is that
 diagnostic as `bni run` writes it to standard error: code, message, location,

@@ -27,6 +27,9 @@ use bn_frontend::{
 };
 use serde_json::{Value, json};
 
+mod output;
+use output::{ProgramOutput, output_bytes, output_sent, push_output};
+
 mod views;
 use views::{
     RUNTIME_ERROR_FILTER, evaluate_response, exception_info, scopes_response, stop_at_exception,
@@ -78,6 +81,8 @@ struct SessionState {
     events: Vec<Value>,
     /// Set when the session ends: the event thread drains the queue and stops.
     events_closed: bool,
+    /// Bytes of output queued or being written, not yet sent.
+    output_pending: usize,
     /// The client turned the `runtimeError` exception filter on.
     stop_on_runtime_error: bool,
     /// The code and message of the runtime error the program is stopped at.
@@ -142,6 +147,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 }
                 std::mem::take(&mut state.events)
             };
+            let sent = output_bytes(&events);
             if let Ok(mut output) = event_output.lock() {
                 for mut event in events {
                     if let Some(object) = event.as_object_mut() {
@@ -154,6 +160,8 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                         return;
                     }
                 }
+                drop(output);
+                output_sent(&event_session, sent);
             } else {
                 break;
             }
@@ -496,14 +504,11 @@ fn start_program(
             let status = match result {
                 Ok(status) => status,
                 Err(diagnostic) => {
-                    state.events.push(json!({
-                        "type": "event",
-                        "event": "output",
-                        "body": {
-                            "category": "stderr",
-                            "output": stopping_diagnostic(&diagnostic, &prepared),
-                        },
-                    }));
+                    push_output(
+                        &mut state,
+                        "stderr",
+                        &stopping_diagnostic(&diagnostic, &prepared),
+                    );
                     bn_cli::output::runtime_error_status(diagnostic.code)
                 }
             };
@@ -536,9 +541,7 @@ fn execute_prepared(
         state.frame = None;
     }
     let mut input = io::Cursor::new(Vec::<u8>::new());
-    // The adapter does not forward program output; it is discarded, never
-    // buffered (DEC-71).
-    let mut output = io::sink();
+    let mut output = ProgramOutput::new(Arc::clone(session), "stdout");
     let session_for_hook = Arc::clone(session);
     let mut control = move |function: &str,
                             depth: usize,
