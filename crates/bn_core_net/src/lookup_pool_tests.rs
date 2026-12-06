@@ -143,5 +143,10 @@ fn a_panicking_lookup_neither_kills_the_worker_nor_keeps_its_place() {
     });
     assert_eq!(outcome, Err(Refusal::Lost));
     assert_eq!(pool.run(Duration::from_secs(5), || 1), Ok(Some(1)));
+    // The second job's place is given back just after its answer is sent.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pool.in_flight() > 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(pool.in_flight(), 0);
 }
