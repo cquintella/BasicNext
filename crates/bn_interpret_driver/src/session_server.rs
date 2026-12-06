@@ -590,8 +590,18 @@ pub(crate) fn serve(
     let mut accumulator = SessionAccumulator::new();
     accumulator.set_module_roots(options.module_paths.clone());
 
-    for line in input.lines() {
-        let Ok(line) = line else { break };
+    let mut input = input;
+    loop {
+        let line = match read_request_line(&mut input) {
+            RequestLine::Text(line) => line,
+            RequestLine::End => break,
+            RequestLine::TooLong => {
+                // The rest of the line is never read: resynchronizing would
+                // wait on a client that may send no newline at all.
+                let _ = respond(output, &request_too_long());
+                return tool_error();
+            }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -653,15 +663,63 @@ fn dispatch(
     }
 }
 
+/// One request line as the server reads it.
+enum RequestLine {
+    /// The line, without its line ending.
+    Text(String),
+    /// End of input, a read failure or a line that is not UTF-8: the
+    /// session ends.
+    End,
+    /// A line longer than `REQUEST_LINE_BYTES`; only the cap and one byte
+    /// were buffered.
+    TooLong,
+}
+
+/// Reads one request line, buffering at most one byte past
+/// `REQUEST_LINE_BYTES` (DEC-70): a client that never sends a newline
+/// cannot grow the server's memory.
+fn read_request_line(input: &mut impl BufRead) -> RequestLine {
+    let cap = bn_limits::session::REQUEST_LINE_BYTES;
+    let bound = u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1);
+    let mut bytes = Vec::new();
+    match io::Read::take(&mut *input, bound).read_until(b'\n', &mut bytes) {
+        Ok(0) | Err(_) => return RequestLine::End,
+        Ok(_) => {}
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    } else if bytes.len() > cap {
+        return RequestLine::TooLong;
+    }
+    String::from_utf8(bytes).map_or(RequestLine::End, RequestLine::Text)
+}
+
+/// The answer to a request line past `REQUEST_LINE_BYTES`.
+fn request_too_long() -> JsonValue {
+    protocol_error_text(bn_catalog::fill(
+        "cli",
+        "msg.session_request_too_long",
+        &[("limit", &bn_limits::session::REQUEST_LINE_BYTES)],
+    ))
+}
+
 /// A protocol-phase `CONFIG_INVALID` response with the catalog text `key`.
 fn protocol_error(key: &str) -> JsonValue {
+    protocol_error_text(bn_catalog::text("cli", key).to_string())
+}
+
+/// A protocol-phase `CONFIG_INVALID` response with `message`.
+fn protocol_error_text(message: String) -> JsonValue {
     json!({
         "ok": false,
         "diagnostics": [{
             "code": bn_diag::DiagId::CONFIG_INVALID.code(),
             "severity": "error",
             "phase": "protocol",
-            "message": bn_catalog::text("cli", key),
+            "message": message,
         }]
     })
 }

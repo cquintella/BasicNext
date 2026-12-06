@@ -294,6 +294,7 @@ dependencies = [
  "bn_host_net",
  "bn_interp",
  "bn_ir",
+ "bn_limits",
  "bn_native_loader",
  "bn_os_process",
  "bn_rt",

@@ -250,3 +250,50 @@ fn every_introspection_action_answers_from_the_session() {
     assert!(exported.contains("FUNCTION Start() AS VOID"), "{exported}");
     assert!(exported.contains("kept"), "{exported}");
 }
+
+/// Serves raw `input` bytes and returns the status and the parsed responses.
+fn serve_bytes(input: impl io::BufRead) -> (ExitCode, Vec<JsonValue>) {
+    let (options, interpreter) = session_options();
+    let mut recorder = Recorder::default();
+    let status = serve(&options, &interpreter, input, &mut recorder);
+    let text = String::from_utf8(recorder.bytes).expect("UTF-8 responses");
+    let responses = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON value per line"))
+        .collect();
+    (status, responses)
+}
+
+#[test]
+fn session_server_ends_on_an_oversized_line() {
+    use std::io::Read;
+    let cap = bn_limits::session::REQUEST_LINE_BYTES;
+    let limit = u64::try_from(cap).expect("cap fits u64");
+    // One byte past the cap and no newline: the server must stop reading
+    // at the cap, answer once and end the session (no later line is read).
+    let endless = io::repeat(b' ').take(limit + 1);
+    let later = format!("\n{}\n", json!({"action": "arc"}));
+    let input = io::BufReader::new(endless.chain(later.as_bytes()));
+    let (status, responses) = serve_bytes(input);
+    assert_eq!(status, ExitCode::from(TOOL_ERROR));
+    assert_eq!(responses.len(), 1, "one answer, then the session ends");
+    protocol_failure(&responses[0]);
+    let message = responses[0]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(message.contains(&cap.to_string()), "{message}");
+}
+
+#[test]
+fn a_request_line_at_the_cap_is_served() {
+    let cap = bn_limits::session::REQUEST_LINE_BYTES;
+    let body = json!({"action": "arc"}).to_string();
+    let mut line = " ".repeat(cap - body.len());
+    line.push_str(&body);
+    assert_eq!(line.len(), cap);
+    let input = format!("{line}\n");
+    let (status, responses) = serve_bytes(input.as_bytes());
+    assert_eq!(status, ExitCode::SUCCESS);
+    assert_eq!(responses.len(), 1);
+    assert_eq!(responses[0]["ok"], true, "{}", responses[0]);
+}

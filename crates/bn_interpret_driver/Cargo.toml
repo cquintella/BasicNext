@@ -25,6 +25,7 @@ bn_os_process = { path = "../bn_os_process" }
 bn_host_fs = { path = "../bn_host_fs" }
 bn_host_net = { path = "../bn_host_net" }
 bn_interp = { path = "../bn_interp" }
+bn_limits = { path = "../bn_limits" }
 bn_ir = { path = "../bn_ir" }
 bn_native_loader = { path = "../bn_native_loader" }
 bn_rt = { path = "../bn_rt", default-features = false, features = ["net"] }

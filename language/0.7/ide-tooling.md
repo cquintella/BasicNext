@@ -103,6 +103,11 @@ not BN syntax: each turn is checked by the same frontend as a program.
   carried value reaches one of its objects (the variable defined again or
   released). An object keeps the methods and fields of the class that made
   it (BDFL decision, 2026-11-27).
+- **Request lines.** `bni eval --session` reads one JSON request per line.
+  A line is at most six times the source-file ceiling (8 MiB) plus 64 KiB,
+  enough for the largest source with every byte escaped. A longer line is
+  not buffered past that bound: the server answers it with one protocol
+  error (`CONFIG_INVALID`) and ends the session with exit status 2.
 - **Standalone expressions.** An expression turn is checked as an expression:
   a semantic error reports its own diagnostic (`NAME_NOT_FOUND`,
   `TYPE_MISMATCH`, ...), never a syntax error from another reading of the

@@ -30,6 +30,25 @@ pub mod source {
     pub const MAX_MODULES: usize = 512;
 }
 
+/// Limits of the interactive session protocol (`bni eval --session`): one
+/// JSON request per line.
+pub mod session {
+    /// Bytes JSON may spend on one source byte: a control character is
+    /// written as `\u00XX`.
+    const JSON_ESCAPE_BYTES: usize = 6;
+
+    /// Bytes of a request besides its `source` text: the action, the field
+    /// names and the quotes.
+    const ENVELOPE_BYTES: usize = 64 * 1024;
+
+    /// Bytes of one request line, newline excluded: a `submit` of the largest
+    /// source the toolchain reads, every byte escaped, plus its envelope.
+    /// Past it the server answers once and ends the session (BDFL decision,
+    /// 2026-12-05).
+    pub const REQUEST_LINE_BYTES: usize =
+        super::source::SOURCE_BYTES * JSON_ESCAPE_BYTES + ENVELOPE_BYTES;
+}
+
 const LIMITS_REGISTRY: &str = include_str!("../../../config/limits.toml");
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
