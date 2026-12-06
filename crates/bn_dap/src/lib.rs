@@ -74,7 +74,15 @@ struct SessionState {
     events_closed: bool,
 }
 
-pub use bn_runtime_instrumentation::StepMode;
+/// How a resumed session stops again: after the next line at or above a call
+/// depth (`Next`), at the next line or call (`In`), or once the call returns
+/// to a depth (`Out`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepMode {
+    Next(usize),
+    In,
+    Out(usize),
+}
 
 type SharedSession = Arc<(Mutex<SessionState>, Condvar)>;
 

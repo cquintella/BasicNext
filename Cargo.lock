@@ -165,7 +165,6 @@ dependencies = [
  "bn_interp",
  "bn_interpret_driver",
  "bn_limits",
- "bn_runtime_instrumentation",
  "bn_source",
  "serde_json",
 ]

@@ -49,12 +49,6 @@ pub enum Event {
         depth: usize,
         span: Span,
     },
-    ErrorCaught {
-        code: String,
-        message: String,
-        depth: usize,
-        span: Span,
-    },
 }
 
 impl Event {
@@ -68,8 +62,7 @@ impl Event {
             | Self::LineChange { span, .. }
             | Self::VariableWrite { span, .. }
             | Self::VariableRead { span, .. }
-            | Self::ErrorThrown { span, .. }
-            | Self::ErrorCaught { span, .. } => *span,
+            | Self::ErrorThrown { span, .. } => *span,
         }
     }
 
@@ -83,8 +76,7 @@ impl Event {
             | Self::LineChange { depth, .. }
             | Self::VariableWrite { depth, .. }
             | Self::VariableRead { depth, .. }
-            | Self::ErrorThrown { depth, .. }
-            | Self::ErrorCaught { depth, .. } => *depth,
+            | Self::ErrorThrown { depth, .. } => *depth,
         }
     }
 
@@ -167,18 +159,6 @@ impl Event {
                 span,
             } => json!({
                 "type": "ErrorThrown",
-                "code": code,
-                "message": message,
-                "depth": depth,
-                "span": format_span(span),
-            }),
-            Self::ErrorCaught {
-                code,
-                message,
-                depth,
-                span,
-            } => json!({
-                "type": "ErrorCaught",
                 "code": code,
                 "message": message,
                 "depth": depth,

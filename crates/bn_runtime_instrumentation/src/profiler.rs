@@ -158,8 +158,7 @@ impl EventConsumer for ProfilerConsumer {
             | Event::LineChange { .. }
             | Event::VariableWrite { .. }
             | Event::VariableRead { .. }
-            | Event::ErrorThrown { .. }
-            | Event::ErrorCaught { .. } => {}
+            | Event::ErrorThrown { .. } => {}
         }
     }
 }

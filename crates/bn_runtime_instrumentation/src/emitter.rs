@@ -93,8 +93,7 @@ impl EventEmitter {
             Event::Statement { depth, span, .. }
             | Event::VariableWrite { depth, span, .. }
             | Event::VariableRead { depth, span, .. }
-            | Event::ErrorThrown { depth, span, .. }
-            | Event::ErrorCaught { depth, span, .. } => {
+            | Event::ErrorThrown { depth, span, .. } => {
                 self.ctx.depth = *depth;
                 self.ctx.last_line = Some(span.start.line);
             }
