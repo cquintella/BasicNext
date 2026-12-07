@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "bn"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_core_text",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "bn_abi"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_ir",
  "bn_rt",
@@ -72,22 +72,22 @@ dependencies = [
 
 [[package]]
 name = "bn_capability"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_catalog"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog_build",
 ]
 
 [[package]]
 name = "bn_catalog_build"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_cli"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_diag",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "bn_compile_driver"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_cli",
@@ -111,11 +111,11 @@ dependencies = [
 
 [[package]]
 name = "bn_copy_abi"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_core_config"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "toml_edit",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "bn_core_fs"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_types",
@@ -132,14 +132,14 @@ dependencies = [
 
 [[package]]
 name = "bn_core_memory"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
 ]
 
 [[package]]
 name = "bn_core_net"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_limits",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "bn_core_text"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_types",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "bn_dap"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_cli",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "bn_diag"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_source",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "bn_distribution"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_abi",
  "bn_catalog",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "bn_frontend"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_abi",
  "bn_capability",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "bn_host_env"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_types",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "bn_host_exec"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_types",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "bn_host_fs"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_core_fs",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "bn_host_net"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_diag",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "bn_interp"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_abi",
  "bn_catalog",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "bn_interpret_driver"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_cli",
@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "bn_ir"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_diag",
@@ -321,11 +321,11 @@ dependencies = [
 
 [[package]]
 name = "bn_limits"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_llvm"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_capability",
  "bn_catalog",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "bn_lsp"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_diag",
@@ -355,7 +355,7 @@ dependencies = [
 
 [[package]]
 name = "bn_native_loader"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_abi",
  "bn_catalog",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "bn_os_process"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_host_exec",
  "libc",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "bn_rt"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_abi",
  "bn_capability",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "bn_runtime"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_diag",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "bn_runtime_instrumentation"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_source",
  "serde_json",
@@ -414,11 +414,11 @@ dependencies = [
 
 [[package]]
 name = "bn_source"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_thunk_build"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_ir",
  "bn_types",
@@ -426,11 +426,11 @@ dependencies = [
 
 [[package]]
 name = "bn_types"
-version = "0.7.0"
+version = "0.7.1"
 
 [[package]]
 name = "bn_value"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_source",
  "bn_types",
@@ -438,14 +438,14 @@ dependencies = [
 
 [[package]]
 name = "bnc"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_compile_driver",
 ]
 
 [[package]]
 name = "bni"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_dap",
  "bn_frontend",
@@ -458,7 +458,7 @@ dependencies = [
 
 [[package]]
 name = "bnr"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bn_catalog",
  "bn_cli",

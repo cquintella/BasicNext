@@ -177,10 +177,14 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 
 ## Release notes
 
-### 0.7.0
+### 0.7.1
+
+- **Built-in `HOST`**: use `HOST.Capability` directly or give it an alias with `IMPORT`. Reads of `HOST.Args` and `HOST.Env` belong in `Start`. The language server completes capability names without an import.
+- **Standard error**: `EPRINT` writes diagnostics to stderr and flushes earlier `PRINT` output first.
+- **Debugger and sessions**: debugger output and runtime exceptions reach the editor, and interactive sessions accept `INPUT`.
 
 - **Native library ABI and single host runtime**: generated `bn_abi.h` SDK header, verified Rust/C struct layout parity, host-table `STRING`, ARC handle, and policy-checked file services shared across `bni` and `bnc` so every provider calls one runtime under the effective execution policy.
-- **Native members and `HOST.NativeHandle`**: bodyless functions, methods, and constructors declare native operations without new keywords; classes extending `HOST.NativeHandle` (explicitly imported via `IMPORT HOST.NativeHandle`) represent ARC-managed opaque native handles whose provider destructor runs when the last strong reference ends.
+- **Native members and `HOST.NativeHandle`**: bodyless functions, methods, and constructors declare native operations without new keywords; classes extending `HOST.NativeHandle` (`IMPORT HOST.NativeHandle` can give it an alias) represent ARC-managed opaque native handles whose provider destructor runs when the last strong reference ends.
 - **Binding descriptor v2 and interface hashing**: companion `.binding` descriptors (`binding 2`, `abi 0`, `archive`, `uses`) are cross-checked against provider symbols and `bn_<lib>_library_info` (`abi_version` and 32-byte `bn-interface-1` SHA-256 hash) across Mach-O 64, ELF64, and COFF/PE32+.
 - **Run-time shared-object loading (`bni run` and `bnc --dynamic-libraries`)**: authorized shared objects resolve before `Start` from the backend native home (`<prefix>/lib/<os>-<arch>/` or `<executable dir>/lib/<os>-<arch>/`) and `host.libraries.native_roots` in `bnconfig.toml`, with pre-load ownership, permission, symlink/reparse-point, ABI, and interface-hash verification (`LIBRARY_LOAD_REFUSED`, exit status 2 before any initializer runs).
 - **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); `config.toml` uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
