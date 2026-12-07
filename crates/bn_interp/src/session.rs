@@ -278,6 +278,7 @@ impl InteractiveSession {
         if flow_result.is_ok() {
             flow_result = executor.function(start, Vec::new());
         }
+        executor.drain_async_outputs();
 
         // 5. Restore providers back to session
         self.libraries = executor.libraries;

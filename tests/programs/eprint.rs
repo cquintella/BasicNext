@@ -189,3 +189,212 @@ fn eprint_in_a_task_comes_after_the_task_print_output() {
         );
     }
 }
+
+/// Both streams of `program` into one file, per backend.
+/// Both backends.
+const BOTH: &[&str] = &["bni", "bnc"];
+
+/// `backends`: which of `bni` and `bnc` run.
+fn merged_runs(
+    directory: &TestDir,
+    name: &str,
+    program: &str,
+    backends: &[&str],
+) -> Vec<(&'static str, String)> {
+    let path = directory.join(format!("{name}.bn"));
+    fs::write(&path, program).expect("write source");
+    let mut interpreted = bni();
+    interpreted.arg("run").arg(&path);
+    let compiled = Command::new(artifact(directory, &path));
+    let mut runs = Vec::new();
+    for (backend, mut command) in [("bni", interpreted), ("bnc", compiled)] {
+        if backends.iter().all(|only| *only != backend) {
+            continue;
+        }
+        let merged = directory.join(format!("{backend}-{name}.txt"));
+        let file = fs::File::create(&merged).expect("create merged output");
+        let status = command
+            .stdin(Stdio::null())
+            .stdout(file.try_clone().expect("clone merged output"))
+            .stderr(file)
+            .status()
+            .expect("run");
+        assert!(status.success(), "{backend}");
+        runs.push((
+            backend,
+            fs::read_to_string(&merged).expect("read merged output"),
+        ));
+    }
+    runs
+}
+
+const NESTED_PROGRAM: &str = "ASYNC FUNCTION Inner() AS INTEGER OR Error
+    PRINT \"inner out\"
+    EPRINT \"inner err\"
+    RETURN 1
+END FUNCTION
+
+ASYNC FUNCTION Outer() AS INTEGER OR Error
+    PRINT \"outer before\"
+    LET t AS Task OR Error = ASYNC Inner()
+    IF t IS Error THEN
+        RETURN 0
+    END IF
+    LET r AS INTEGER OR Error = AWAIT t(60000)
+    IF r IS Error THEN
+        RETURN 0
+    END IF
+    EPRINT \"outer after\"
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Outer()
+    IF t IS Error THEN
+        RETURN
+    END IF
+    LET r AS INTEGER OR Error = AWAIT t(60000)
+    IF r IS Error THEN
+        RETURN
+    END IF
+    PRINT \"main\"
+END FUNCTION
+";
+
+/// A task awaited inside a task: its output joins the outer task's output
+/// in order, `EPRINT` included.
+#[test]
+fn a_nested_task_output_joins_the_outer_task_in_order() {
+    let directory = TestDir::new("eprint-nested").expect("directory");
+    for (backend, merged) in merged_runs(&directory, "nested", NESTED_PROGRAM, BOTH) {
+        assert_eq!(
+            merged, "outer before\ninner out\ninner err\nouter after\nmain\n",
+            "{backend}"
+        );
+    }
+}
+
+/// The task signals with the file `{flag}` once it has written; `Start`
+/// waits for it, then a little longer, and ends without an `AWAIT`.
+const UNAWAITED_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
+
+ASYNC FUNCTION Work(flag AS STRING) AS INTEGER OR Error
+    PRINT \"task out\"
+    EPRINT \"task err\"
+    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
+    IF file IS Error THEN
+        RETURN 0
+    END IF
+    LET closed AS VOID OR Error = file.Close()
+    IF closed IS Error THEN
+        RETURN 0
+    END IF
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Work(\"{flag}\")
+    IF t IS Error THEN
+        RETURN
+    END IF
+    LET seen AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 100000000
+        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}\")
+        IF there IS BOOLEAN THEN
+            IF there THEN
+                seen = seen + 1
+            END IF
+        END IF
+        IF seen >= 20000 THEN
+            EXIT FOR
+        END IF
+    END FOR
+    PRINT \"main\", seen
+END FUNCTION
+";
+
+/// What a finished task wrote is not lost when nothing awaits it: it is
+/// forwarded when the program ends.
+#[test]
+fn a_finished_task_output_is_forwarded_without_an_await() {
+    let directory = TestDir::new("eprint-unawaited").expect("directory");
+    for backend in BOTH {
+        let flag = directory.join(format!("{backend}.flag"));
+        let program = UNAWAITED_PROGRAM.replace("{flag}", &flag.to_string_lossy());
+        let runs = merged_runs(&directory, backend, &program, &[backend]);
+        let merged = runs
+            .iter()
+            .find(|(run, _)| run == backend)
+            .map(|(_, merged)| merged)
+            .expect("a run per backend");
+        assert!(
+            merged.contains("task out\ntask err\n"),
+            "{backend}: {merged}"
+        );
+        assert!(merged.contains("main 20000\n"), "{backend}: {merged}");
+    }
+}
+
+const LOUD_TASK_PROGRAM: &str = "ASYNC FUNCTION Loud() AS INTEGER OR Error
+    LET wide AS STRING = \"x\"
+    FOR i AS INTEGER = 1 TO 10
+        wide = wide + wide
+    END FOR
+    FOR i AS INTEGER = 1 TO 300
+        PRINT wide
+    END FOR
+    EPRINT \"last\"
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Loud()
+    IF t IS Error THEN
+        RETURN
+    END IF
+    LET r AS INTEGER OR Error = AWAIT t(60000)
+    IF r IS Error THEN
+        RETURN
+    END IF
+    PRINT \"done\"
+END FUNCTION
+";
+
+/// A task's held output keeps at most its last 256 KiB, dropping whole
+/// lines first; one line on standard error says how many bytes were dropped
+/// (0.7.md, "Isolation and conformance"). 300 lines of 1025 bytes and
+/// `last`: 255 lines fit, the 45 oldest (46125 bytes) are dropped.
+#[test]
+fn a_task_keeps_its_last_256_kib_on_both_backends() {
+    let directory = TestDir::new("eprint-tail").expect("directory");
+    let wide = "x".repeat(1024);
+    for (backend, merged) in merged_runs(&directory, "tail", LOUD_TASK_PROGRAM, BOTH) {
+        let lines: Vec<&str> = merged.lines().collect();
+        assert_eq!(lines.len(), 258, "{backend}");
+        assert!(lines[0].starts_with("46125 "), "{backend}: {}", lines[0]);
+        assert!(lines[1..256].iter().all(|line| *line == wide), "{backend}");
+        assert_eq!(lines[256], "last", "{backend}");
+        assert_eq!(lines[257], "done", "{backend}");
+    }
+}
+
+/// A session turn's `"stdout"` keeps at most its last 256 KiB after the line
+/// that says how many bytes were dropped.
+#[test]
+fn a_session_turn_keeps_its_last_256_kib() {
+    let request = r#"{"action":"submit","source":"LET wide AS STRING = \"x\"\nFOR i AS INTEGER = 1 TO 10\nwide = wide + wide\nEND FOR\nFOR i AS INTEGER = 1 TO 300\nPRINT wide\nEND FOR"}"#;
+    let output = run(
+        bni().args(["eval", "--session", "--format", "json"]),
+        Some(format!("{request}\n").as_bytes()),
+        TIMEOUT,
+    )
+    .expect("run bni eval --session");
+    let answer: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("one JSON answer");
+    let stdout = answer["stdout"].as_str().expect("stdout text");
+    let lines: Vec<&str> = stdout.lines().collect();
+    // The notice and 255 lines: the 45 oldest (46125 bytes) are dropped.
+    assert_eq!(lines.len(), 256, "{}", lines.len());
+    assert!(lines[0].starts_with("46125 "), "{}", lines[0]);
+    assert!(lines[1..].iter().all(|line| line.len() == 1024));
+}

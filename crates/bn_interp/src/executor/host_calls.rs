@@ -29,18 +29,28 @@ impl Executor<'_, '_> {
     /// standard output is flushed before a standard-error part (console.md).
     pub(crate) fn drain_async_outputs(&mut self) {
         for sink in &self.async_outputs {
-            for (stream, bytes) in sink.take() {
-                match stream {
-                    bn_ir::OutputStream::Standard => {
-                        let _ = self.output.write_all(&bytes);
-                    }
-                    bn_ir::OutputStream::Error => {
-                        let _ = self.output.flush();
-                        let _ = self.host.error_stream().write_bytes(&bytes);
-                    }
+            let taken = sink.take();
+            // In a task, everything joins the task's own output, the count
+            // of dropped lines included.
+            let Err(taken) = crate::task_output::TaskOutput::extend_current(taken) else {
+                continue;
+            };
+            if let Some(notice) = taken.dropped_notice() {
+                let _ = self.output.flush();
+                let _ = self.host.error_stream().write_line(&notice);
+            }
+            for (error, bytes) in taken.parts {
+                if error {
+                    let _ = self.output.flush();
+                    let _ = self.host.error_stream().write_bytes(&bytes);
+                } else {
+                    let _ = self.output.write_all(&bytes);
                 }
             }
         }
+        // A finished task's sink, drained, is no longer kept.
+        self.async_outputs
+            .retain(|sink| !sink.is_released_and_empty());
     }
 
     /// `HOST.<capability>.<member>` served by a registered HOST provider.

@@ -33,21 +33,21 @@ pub(crate) fn flush_captured_output(
     output_sink: Option<&crate::task_output::TaskOutput>,
     output: &crate::task_output::TaskOutput,
 ) {
-    let segments = output.take();
+    let taken = output.take();
     if let Some(sink) = output_sink {
-        sink.extend(segments);
+        sink.extend(taken);
         return;
     }
-    for (stream, bytes) in segments {
-        match stream {
-            bn_ir::OutputStream::Standard => {
-                let mut stdout = std::io::stdout().lock();
-                let _ = stdout.write_all(&bytes);
-                let _ = stdout.flush();
-            }
-            bn_ir::OutputStream::Error => {
-                let _ = std::io::stderr().lock().write_all(&bytes);
-            }
+    if let Some(notice) = taken.dropped_notice() {
+        let _ = std::io::stderr().lock().write_all(notice.as_bytes());
+    }
+    for (error, bytes) in taken.parts {
+        if error {
+            let _ = std::io::stderr().lock().write_all(&bytes);
+        } else {
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(&bytes);
+            let _ = stdout.flush();
         }
     }
 }

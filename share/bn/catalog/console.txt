@@ -4,3 +4,7 @@
 # INPUT_ERROR detail: reading standard input failed.
 input.cannot_read = cannot read input: {error}
 input.error_code = INPUT_ERROR
+
+# Held task or session-turn output passed its byte bound; the oldest bytes
+# were dropped before it was forwarded.
+output.tail_dropped = {bytes} earlier bytes of output were dropped; the last {limit} bytes were kept

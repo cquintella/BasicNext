@@ -933,6 +933,8 @@ fn execute_with_host_inner(
             return Err(diag);
         }
     };
+    // What finished tasks wrote and nothing awaited is still forwarded.
+    executor.drain_async_outputs();
     // Debug builds (the test suite): every count must match the references
     // the program still holds when it ends.
     if cfg!(debug_assertions) {

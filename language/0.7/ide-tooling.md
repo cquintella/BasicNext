@@ -172,6 +172,9 @@ not BN syntax: each turn is checked by the same frontend as a program.
 - **`EPRINT` in a session** (BDFL decision, 2026-12-05). The text a turn's
   `EPRINT` writes is in the answer's `"stderr"` field, in program order, as
   `PRINT` fills `"stdout"`; `bnr` writes it to its standard error.
+  Each of `"stdout"` and `"stderr"` keeps at most the turn's last 256 KiB,
+  oldest lines dropped first; when bytes were dropped, the field begins with
+  one line that says how many (BDFL decision, 2026-12-06).
 - **`HOST.Args` and `HOST.Env` in a session** (BDFL decision, 2026-12-06).
   A turn's top-level statements count as the body of `FUNCTION Start`, so
   they may read `HOST.Args` and `HOST.Env.Get` / `Has`; a `FUNCTION` the

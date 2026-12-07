@@ -20,13 +20,15 @@ fn parts_keep_their_order_and_join_runs_of_one_stream() {
     standard.write_all(b"b").unwrap();
     error.write_all(b"e").unwrap();
     standard.write_all(b"c").unwrap();
+    let taken = output.take();
+    assert_eq!(taken.dropped, 0);
     assert_eq!(
-        output.take(),
+        taken.parts,
         vec![
-            (OutputStream::Standard, b"ab".to_vec()),
-            (OutputStream::Error, b"e".to_vec()),
-            (OutputStream::Standard, b"c".to_vec()),
+            (false, b"ab".to_vec()),
+            (true, b"e".to_vec()),
+            (false, b"c".to_vec()),
         ]
     );
-    assert!(output.take().is_empty());
+    assert_eq!(output.take(), bn_rt::output_tail::TakenOutput::default());
 }

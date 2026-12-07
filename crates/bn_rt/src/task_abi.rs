@@ -320,6 +320,7 @@ pub extern "C" fn bn_rt_core_async_submit(
     out_task: *mut u64,
 ) -> i32 {
     const OPERATION: &str = "ASYNC";
+    crate::console::forward_task_output_at_exit();
     let guard = ContextGuard {
         context,
         drop_fn: drop_context,

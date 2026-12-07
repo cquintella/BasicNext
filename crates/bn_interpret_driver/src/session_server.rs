@@ -829,14 +829,17 @@ fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
 
 /// What a turn wrote with `EPRINT`, kept for its answer.
 #[derive(Clone, Default)]
-struct TurnErrors(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+struct TurnErrors(std::sync::Arc<std::sync::Mutex<bn_rt::output_tail::OutputTail>>);
 
 impl TurnErrors {
+    /// What the turn wrote, its last bytes kept, leaving none.
     fn text(&self) -> String {
-        self.0
-            .lock()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default()
+        crate::interactive::held_text(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        )
     }
 }
 
@@ -845,7 +848,7 @@ impl io::Write for TurnErrors {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .extend_from_slice(bytes);
+            .push(true, bytes);
         Ok(bytes.len())
     }
 

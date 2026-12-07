@@ -12,38 +12,50 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bn_ir::OutputStream;
+use bn_rt::output_tail::{OutputTail, TakenOutput};
 
-/// One run of bytes written to one stream.
-pub type Segment = (OutputStream, Vec<u8>);
-
-/// The ordered output of one or more tasks, shared with their writers.
+/// The ordered output of one or more tasks, shared with their writers,
+/// bounded to its last bytes ([`bn_rt::output_tail`]).
 #[derive(Clone, Debug, Default)]
-pub struct TaskOutput(Arc<Mutex<Vec<Segment>>>);
+pub struct TaskOutput(Arc<Mutex<OutputTail>>);
 
 impl TaskOutput {
-    /// Appends `bytes` to `stream`, joining the last part when it is the
-    /// same stream.
+    /// Appends `bytes` to `stream`.
     pub(crate) fn push(&self, stream: OutputStream, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        let mut segments = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match segments.last_mut() {
-            Some((last, text)) if *last == stream => text.extend_from_slice(bytes),
-            _ => segments.push((stream, bytes.to_vec())),
+        self.lock().push(stream == OutputStream::Error, bytes);
+    }
+
+    /// Appends what another holder handed over, in order.
+    pub(crate) fn extend(&self, taken: TakenOutput) {
+        self.lock().append(taken);
+    }
+
+    /// What was written so far, leaving none.
+    pub(crate) fn take(&self) -> TakenOutput {
+        self.lock().take()
+    }
+
+    /// Whether no writer holds this output any more and nothing is left
+    /// in it: a finished task's drained sink.
+    pub(crate) fn is_released_and_empty(&self) -> bool {
+        Arc::strong_count(&self.0) == 1 && self.lock().is_empty()
+    }
+
+    /// Appends `taken` to the current thread's task output; gives it back
+    /// when this thread runs no task.
+    pub(crate) fn extend_current(taken: TakenOutput) -> Result<(), TakenOutput> {
+        let current = CURRENT.with(|current| current.borrow().clone());
+        match current {
+            Some(output) => {
+                output.extend(taken);
+                Ok(())
+            }
+            None => Err(taken),
         }
     }
 
-    /// Appends every part of `other`, in order.
-    pub(crate) fn extend(&self, other: Vec<Segment>) {
-        for (stream, bytes) in other {
-            self.push(stream, &bytes);
-        }
-    }
-
-    /// The parts written so far, leaving none.
-    pub(crate) fn take(&self) -> Vec<Segment> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    fn lock(&self) -> std::sync::MutexGuard<'_, OutputTail> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Runs `run` with this output as the current thread's task output:

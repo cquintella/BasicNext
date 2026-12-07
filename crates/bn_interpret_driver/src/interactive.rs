@@ -9,6 +9,7 @@
 //! for multi-turn interactive environments (such as the Jupyter session server
 //! in `bni` and the interactive terminal REPL in `bnr`).
 
+use bn_rt::output_tail::{OutputTail, TakenOutput};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Read, Write};
 
@@ -113,7 +114,7 @@ impl InteractiveCoordinator {
         // The program's output reaches `output` as it is written (a prompt is
         // shown before INPUT reads), and the turn keeps a copy of it.
         let mut tee = Tee {
-            copy: Vec::new(),
+            copy: OutputTail::new(),
             output: &mut output,
         };
         let exec_res = session.execute_submission(
@@ -122,7 +123,7 @@ impl InteractiveCoordinator {
             &mut BufReader::new(input),
             &mut tee,
         );
-        let stdout = String::from_utf8_lossy(&tee.copy).into_owned();
+        let stdout = held_text(tee.copy.take());
 
         match exec_res {
             Err(mut diag) => {
@@ -192,7 +193,7 @@ impl InteractiveCoordinator {
 
 /// Writes through to `output`, flushing each write, and keeps a copy.
 struct Tee<'a, W: Write> {
-    copy: Vec<u8>,
+    copy: OutputTail,
     output: &'a mut W,
 }
 
@@ -200,7 +201,7 @@ impl<W: Write> Write for Tee<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.output.write_all(bytes)?;
         self.output.flush()?;
-        self.copy.extend_from_slice(bytes);
+        self.copy.push(false, bytes);
         Ok(bytes.len())
     }
 
@@ -400,3 +401,14 @@ mod tests;
 #[cfg(test)]
 #[path = "interactive_session_tests.rs"]
 mod session_tests;
+
+/// The text of held turn output: what it kept, after the line that says
+/// how many earlier bytes were dropped, if any (ide-tooling.md, "Interactive
+/// sessions").
+pub(crate) fn held_text(taken: TakenOutput) -> String {
+    let mut text = taken.dropped_notice().unwrap_or_default();
+    for (_, bytes) in taken.parts {
+        text.push_str(&String::from_utf8_lossy(&bytes));
+    }
+    text
+}

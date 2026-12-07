@@ -8,6 +8,7 @@ use std::ffi::{CStr, c_char};
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, PoisonError};
 
+use crate::output_tail::OutputTail;
 use crate::terminal::terminal_dimensions;
 
 const CLS: &str = "\x1b[2J\x1b[H";
@@ -252,55 +253,43 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
 /// The stream code of an `EPRINT` line (`bn_rt_print_begin`); `0` is `PRINT`.
 const LINE_TO_STANDARD_ERROR: i32 = 1;
 
-/// One run of a task's output: whether it is standard error, and its bytes.
-type Segment = (bool, Vec<u8>);
-
 thread_local! {
     /// The `PRINT`/`EPRINT` line this thread is rendering: its stream code
     /// and its text so far.
     static LINE: RefCell<Option<(i32, Vec<u8>)>> = const { RefCell::new(None) };
     /// The output of the task this thread runs, kept in order until the
     /// caller forwards it.
-    static TASK: RefCell<Option<Vec<Segment>>> = const { RefCell::new(None) };
+    static TASK: RefCell<Option<OutputTail>> = const { RefCell::new(None) };
 }
 
 /// What finished tasks wrote, forwarded by the next `AWAIT`.
-static FINISHED: Mutex<Vec<Segment>> = Mutex::new(Vec::new());
-
-/// Appends `bytes` to `segments`, joining the last run of the same stream.
-fn push_segment(segments: &mut Vec<Segment>, error: bool, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    match segments.last_mut() {
-        Some((last, text)) if *last == error => text.extend_from_slice(bytes),
-        _ => segments.push((error, bytes.to_vec())),
-    }
-}
+static FINISHED: Mutex<OutputTail> = Mutex::new(OutputTail::new());
 
 /// Appends `bytes` to the output of the task this thread runs: whether it
 /// runs one.
 fn to_task(error: bool, bytes: &[u8]) -> bool {
-    TASK.with(|task| {
+    // After thread-local teardown (an exit handler) no task runs here.
+    TASK.try_with(|task| {
         task.borrow_mut()
             .as_mut()
-            .map(|segments| push_segment(segments, error, bytes))
+            .map(|output| output.push(error, bytes))
             .is_some()
     })
+    .unwrap_or(false)
 }
 
 /// Puts back the task output a [`run_task_capturing`] replaced, also when
 /// the job unwinds, and hands the job's output to [`FINISHED`].
-struct TaskOutputScope(Option<Vec<Segment>>);
+struct TaskOutputScope(Option<OutputTail>);
 
 impl Drop for TaskOutputScope {
     fn drop(&mut self) {
         let previous = self.0.take();
-        let written = TASK.with(|task| task.replace(previous)).unwrap_or_default();
-        let mut finished = FINISHED.lock().unwrap_or_else(PoisonError::into_inner);
-        for (error, bytes) in written {
-            push_segment(&mut finished, error, &bytes);
-        }
+        let mut written = TASK.with(|task| task.replace(previous)).unwrap_or_default();
+        FINISHED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .append(written.take());
     }
 }
 
@@ -309,19 +298,50 @@ impl Drop for TaskOutputScope {
 /// console reaches the process streams at the caller's next `AWAIT`, in the
 /// task's order.
 pub(crate) fn run_task_capturing(job: impl FnOnce()) {
-    let _scope = TaskOutputScope(TASK.with(|task| task.replace(Some(Vec::new()))));
+    let _scope = TaskOutputScope(TASK.with(|task| task.replace(Some(OutputTail::new()))));
     job();
+}
+
+/// Forwards what finished tasks wrote when the process exits, so output no
+/// `AWAIT` forwarded is not lost; registered at the first task.
+#[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
+pub(crate) fn forward_task_output_at_exit() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        // SAFETY: the handler is a plain `extern "C" fn` with no arguments
+        // that lives for the whole process.
+        unsafe { libc::atexit(forward_task_output_on_exit) };
+    });
+}
+
+extern "C" fn forward_task_output_on_exit() {
+    forward_task_output();
 }
 
 /// Writes what finished tasks wrote, each part to its stream in order;
 /// standard output is flushed before a standard-error part (console.md).
 /// In a task, the parts join that task's own output.
 pub(crate) fn forward_task_output() {
-    let finished = std::mem::take(&mut *FINISHED.lock().unwrap_or_else(PoisonError::into_inner));
-    for (error, bytes) in finished {
-        if to_task(error, &bytes) {
-            continue;
-        }
+    let finished = FINISHED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    // In a task, the parts and the count of dropped lines join its output.
+    let in_task = TASK
+        .try_with(|task| task.borrow().is_some())
+        .unwrap_or(false);
+    if in_task {
+        TASK.with(|task| {
+            if let Some(output) = task.borrow_mut().as_mut() {
+                output.append(finished);
+            }
+        });
+        return;
+    }
+    if let Some(notice) = finished.dropped_notice() {
+        let _ = write_standard_error(notice.as_bytes());
+    }
+    for (error, bytes) in finished.parts {
         let _ = if error {
             write_standard_error(&bytes)
         } else {
@@ -345,12 +365,14 @@ fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
 ///
 /// The operating-system error of the write.
 pub fn write_print_bytes(bytes: &[u8]) -> io::Result<()> {
-    let appended = LINE.with(|line| {
-        line.borrow_mut()
-            .as_mut()
-            .map(|(_, text)| text.extend_from_slice(bytes))
-            .is_some()
-    });
+    let appended = LINE
+        .try_with(|line| {
+            line.borrow_mut()
+                .as_mut()
+                .map(|(_, text)| text.extend_from_slice(bytes))
+                .is_some()
+        })
+        .unwrap_or(false);
     if appended {
         Ok(())
     } else {
@@ -363,7 +385,7 @@ pub fn write_print_bytes(bytes: &[u8]) -> io::Result<()> {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT and EPRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_begin(stream: i32) {
-    LINE.with(|line| line.replace(Some((stream, Vec::new()))));
+    let _ = LINE.try_with(|line| line.replace(Some((stream, Vec::new()))));
 }
 
 /// Adds a NUL-terminated text to the open line.
@@ -409,7 +431,7 @@ pub extern "C" fn bn_rt_print_byte(byte: i32) {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT; fwrite has no safe API.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
-    let Some((stream, bytes)) = LINE.with(RefCell::take) else {
+    let Some((stream, bytes)) = LINE.try_with(RefCell::take).ok().flatten() else {
         return;
     };
     let error = stream == LINE_TO_STANDARD_ERROR;
