@@ -18,4 +18,18 @@ bnr> safe DIV 0
 bnr> safe + 3
 80 : INT32
 
+# A definite lexical error ends the turn without consuming the next command.
+bnr> LET NAME AS STRING = "CARLOS"
+bnr> PRINT (ÖI "+ NAME)
+!error[E0001]
+
+bnr> PRINT NAME
+CARLOS
+
+bnr> PRINT (OI "+ NAME)
+!error[E0001]
+
+bnr> PRINT NAME
+CARLOS
+
 bnr> :quit

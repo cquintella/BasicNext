@@ -101,6 +101,18 @@ Factorial(5)
 }
 
 #[test]
+fn bnr_recovers_after_lexical_errors_in_piped_turns() {
+    for greeting in ["ÖI", "OI"] {
+        let (status, out, err) = run_piped_session(&format!(
+            "LET NAME AS STRING = \"CARLOS\"\nPRINT ({greeting} \"+ NAME)\nPRINT NAME\n"
+        ));
+        assert_eq!(status, 2, "{err}");
+        assert_eq!(out.trim(), "CARLOS");
+        assert_eq!(err.matches("error[E0001]").count(), 1, "{err}");
+    }
+}
+
+#[test]
 fn bnr_recovers_gracefully_from_syntax_and_runtime_errors() {
     let input = "\
 LET base AS INTEGER = 42

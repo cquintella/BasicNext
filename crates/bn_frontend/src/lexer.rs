@@ -15,6 +15,31 @@ use crate::{
 ///
 /// Returns a diagnostic when the source violates a lexical rule.
 pub fn lex(source: &SourceFile) -> Result<Vec<Token>, Diagnostic> {
+    lex_for_submission(source).map_err(|failure| match failure {
+        LexFailure::Invalid(diagnostic) | LexFailure::OpenAtEof { diagnostic, .. } => diagnostic,
+    })
+}
+
+pub(crate) enum OpenLexicalConstruct {
+    String,
+    BlockComment,
+}
+
+pub(crate) enum LexFailure {
+    Invalid(Diagnostic),
+    OpenAtEof {
+        diagnostic: Diagnostic,
+        construct: OpenLexicalConstruct,
+    },
+}
+
+impl From<Diagnostic> for LexFailure {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self::Invalid(diagnostic)
+    }
+}
+
+pub(crate) fn lex_for_submission(source: &SourceFile) -> Result<Vec<Token>, LexFailure> {
     Lexer::new(source).run()
 }
 
@@ -37,7 +62,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn run(mut self) -> Result<Vec<Token>, Diagnostic> {
+    fn run(mut self) -> Result<Vec<Token>, LexFailure> {
         while let Some(character) = self.peek() {
             match character {
                 ' ' | '\t' => {
@@ -48,13 +73,13 @@ impl<'a> Lexer<'a> {
                     self.advance();
                     self.newline();
                 }
-                '\r' => return Err(self.error("bare carriage return; use LF or CRLF")),
+                '\r' => return Err(self.error("bare carriage return; use LF or CRLF").into()),
                 '/' if self.starts("//") => self.line_comment(),
                 '/' if self.starts("/*") => self.block_comment()?,
                 '"' => self.string()?,
                 '0'..='9' => self.number()?,
                 '.' if self.peek_next().is_some_and(|value| value.is_ascii_digit()) => {
-                    return Err(self.error("a number cannot start with '.'"));
+                    return Err(self.error("a number cannot start with '.'").into());
                 }
                 value if is_identifier_start(value) => self.identifier(),
                 _ => self.symbol()?,
@@ -129,27 +154,32 @@ impl<'a> Lexer<'a> {
             self.advance();
         }
     }
-    fn block_comment(&mut self) -> Result<(), Diagnostic> {
+    fn block_comment(&mut self) -> Result<(), LexFailure> {
         let start = self.position();
         self.advance();
         self.advance();
         while !self.starts("*/") {
             match self.peek() {
                 None => {
-                    return Err(Diagnostic::lexical(
-                        "unterminated block comment",
-                        self.span(start),
-                    ));
+                    return Err(LexFailure::OpenAtEof {
+                        diagnostic: Diagnostic::lexical(
+                            bn_catalog::text("frontend", "msg.session_unterminated_block_comment"),
+                            self.span(start),
+                        ),
+                        construct: OpenLexicalConstruct::BlockComment,
+                    });
                 }
                 Some('/') if self.starts("/*") => {
-                    return Err(self.error("nested block comments are not allowed"));
+                    return Err(self.error("nested block comments are not allowed").into());
                 }
                 Some('\n') => self.newline(),
                 Some('\r') if self.peek_next() == Some('\n') => {
                     self.advance();
                     self.newline();
                 }
-                Some('\r') => return Err(self.error("bare carriage return; use LF or CRLF")),
+                Some('\r') => {
+                    return Err(self.error("bare carriage return; use LF or CRLF").into());
+                }
                 Some(_) => {
                     self.advance();
                 }
@@ -159,23 +189,27 @@ impl<'a> Lexer<'a> {
         self.advance();
         Ok(())
     }
-    fn string(&mut self) -> Result<(), Diagnostic> {
+    fn string(&mut self) -> Result<(), LexFailure> {
         let start = self.position();
         self.advance();
         let mut value = String::new();
         loop {
             match self.peek() {
                 None => {
-                    return Err(Diagnostic::lexical(
-                        "unterminated string literal",
-                        self.span(start),
-                    ));
+                    return Err(LexFailure::OpenAtEof {
+                        diagnostic: Diagnostic::lexical(
+                            bn_catalog::text("frontend", "msg.session_unterminated_string_literal"),
+                            self.span(start),
+                        ),
+                        construct: OpenLexicalConstruct::String,
+                    });
                 }
                 Some('\n' | '\r') => {
                     return Err(Diagnostic::lexical(
                         "string literals cannot contain a line break",
                         self.span(start),
-                    ));
+                    )
+                    .into());
                 }
                 Some('"') => {
                     self.advance();
@@ -189,7 +223,8 @@ impl<'a> Lexer<'a> {
                         Some('\\') => value.push('\\'),
                         _ => {
                             return Err(self
-                                .error(bn_catalog::text("frontend", "lexer.escape.unsupported")));
+                                .error(bn_catalog::text("frontend", "lexer.escape.unsupported"))
+                                .into());
                         }
                     }
                 }
@@ -197,7 +232,8 @@ impl<'a> Lexer<'a> {
                     return Err(Diagnostic::lexical(
                         "string literals cannot contain control characters",
                         self.span(start),
-                    ));
+                    )
+                    .into());
                 }
                 Some(character) => {
                     value.push(character);

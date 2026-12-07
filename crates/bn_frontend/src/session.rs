@@ -12,7 +12,7 @@ use bn_diag::Diagnostic;
 use bn_source::{SourceFile, Span};
 
 use crate::{
-    lexer::lex,
+    lexer::{LexFailure, OpenLexicalConstruct, lex_for_submission},
     parser::{parse, parse_expression},
     token::{Symbol, Token, TokenKind, is_reserved_word},
 };
@@ -97,38 +97,21 @@ fn make_parse_error(message: impl Into<String>, span: Span) -> Diagnostic {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn classify_submission(source: &str) -> SubmissionCompleteness {
-    let (classified, lexical_incomplete) = scan_classified_tokens(source);
-
-    if let Some(reason) = lexical_incomplete {
-        return SubmissionCompleteness::Incomplete {
-            tokens: classified,
-            open_constructs: vec![reason],
-        };
-    }
-
+    let classified = scan_classified_tokens(source);
     let source_file = SourceFile::new("repl.bn", source);
-    let tokens = match lex(&source_file) {
+    let tokens = match lex_for_submission(&source_file) {
         Ok(tokens) => tokens,
-        Err(diagnostic) => {
-            let message = diagnostic.message.as_ref();
-            if message.contains(bn_catalog::text(
-                "frontend",
-                "msg.session_unterminated_string_literal",
-            )) {
-                return SubmissionCompleteness::Incomplete {
-                    tokens: classified,
-                    open_constructs: vec!["string".to_string()],
-                };
-            }
-            if message.contains(bn_catalog::text(
-                "frontend",
-                "msg.session_unterminated_block_comment",
-            )) {
-                return SubmissionCompleteness::Incomplete {
-                    tokens: classified,
-                    open_constructs: vec!["comment".to_string()],
-                };
-            }
+        Err(LexFailure::OpenAtEof { construct, .. }) => {
+            let construct = match construct {
+                OpenLexicalConstruct::String => "string",
+                OpenLexicalConstruct::BlockComment => "comment",
+            };
+            return SubmissionCompleteness::Incomplete {
+                tokens: classified,
+                open_constructs: vec![construct.to_string()],
+            };
+        }
+        Err(LexFailure::Invalid(diagnostic)) => {
             return SubmissionCompleteness::Invalid {
                 tokens: classified,
                 diagnostic,
@@ -536,238 +519,95 @@ pub(crate) fn trim_newlines(tokens: &[Token]) -> &[Token] {
     &tokens[start..end]
 }
 
-/// Tokenizes text into `ClassifiedTokens`, capturing comments and unclosed literals.
-#[allow(clippy::too_many_lines)]
-fn scan_classified_tokens(source: &str) -> (Vec<ClassifiedToken>, Option<String>) {
+/// Captures highlighting tokens, including comments and unclosed literals.
+/// The shared lexer determines whether a token is valid.
+fn scan_classified_tokens(source: &str) -> Vec<ClassifiedToken> {
+    use ClassifiedTokenKind as Kind;
+
     let mut tokens = Vec::new();
-    let mut incomplete_reason = None;
-    let bytes = source.as_bytes();
     let mut offset = 0;
     let mut line = 1;
     let mut column = 1;
 
-    while offset < bytes.len() {
-        let character = bytes[offset] as char;
-        let token_offset = offset;
-        let token_line = line;
-        let token_column = column;
-
-        if character == '\n' {
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::Newline,
-                text: "\n".to_string(),
-                offset: token_offset,
-                length: 1,
-                line: token_line,
-                column: token_column,
-            });
-            offset += 1;
-            line += 1;
-            column = 1;
-            continue;
-        }
-
-        if character.is_whitespace() {
-            let start = offset;
-            while offset < bytes.len()
-                && (bytes[offset] as char).is_whitespace()
-                && bytes[offset] != b'\n'
-            {
-                offset += 1;
-                column += 1;
+    while let Some(character) = source[offset..].chars().next() {
+        let remaining = &source[offset..];
+        let (kind, length) = match character {
+            '\n' => (Kind::Newline, 1),
+            value if value.is_whitespace() => (
+                Kind::Whitespace,
+                remaining
+                    .find(|value: char| value == '\n' || !value.is_whitespace())
+                    .unwrap_or(remaining.len()),
+            ),
+            '/' if remaining.starts_with("//") => (
+                Kind::Comment,
+                remaining.find(['\n', '\r']).unwrap_or(remaining.len()),
+            ),
+            '/' if remaining.starts_with("/*") => (
+                Kind::Comment,
+                remaining["/*".len()..]
+                    .find("*/")
+                    .map_or(remaining.len(), |end| end + "/*".len() + "*/".len()),
+            ),
+            '"' => (Kind::String, string_highlight_length(remaining)),
+            '0'..='9' => (
+                Kind::Number,
+                remaining
+                    .bytes()
+                    .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'.')
+                    .count(),
+            ),
+            value if value.is_ascii_alphabetic() || value == '_' => {
+                let length = remaining
+                    .bytes()
+                    .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                    .count();
+                let kind = match &remaining[..length] {
+                    text if is_reserved_word(text) => Kind::Keyword,
+                    "NULL" | "NA" | "EOF" | "TRUE" | "FALSE" => Kind::Special,
+                    _ => Kind::Identifier,
+                };
+                (kind, length)
             }
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::Whitespace,
-                text: source[start..offset].to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // Line comment `//`
-        if offset + 1 < bytes.len() && bytes[offset] == b'/' && bytes[offset + 1] == b'/' {
-            let start = offset;
-            while offset < bytes.len() && bytes[offset] != b'\n' && bytes[offset] != b'\r' {
-                offset += 1;
-                column += 1;
-            }
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::Comment,
-                text: source[start..offset].to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // Block comment `/* ... */`
-        if offset + 1 < bytes.len() && bytes[offset] == b'/' && bytes[offset + 1] == b'*' {
-            let start = offset;
-            offset += 2;
-            column += 2;
-            let mut closed = false;
-            while offset + 1 < bytes.len() {
-                if bytes[offset] == b'*' && bytes[offset + 1] == b'/' {
-                    offset += 2;
-                    column += 2;
-                    closed = true;
-                    break;
-                }
-                if bytes[offset] == b'\n' {
-                    line += 1;
-                    column = 1;
-                } else {
-                    column += 1;
-                }
-                offset += 1;
-            }
-            if !closed {
-                incomplete_reason = Some("comment".to_string());
-                tokens.push(ClassifiedToken {
-                    kind: ClassifiedTokenKind::Comment,
-                    text: source[start..].to_string(),
-                    offset: start,
-                    length: source.len() - start,
-                    line: token_line,
-                    column: token_column,
-                });
-                break;
-            }
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::Comment,
-                text: source[start..offset].to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // String literal `"`
-        if character == '"' {
-            let start = offset;
-            offset += 1;
-            column += 1;
-            let mut closed = false;
-            while offset < bytes.len() {
-                let current = bytes[offset];
-                if current == b'"' {
-                    offset += 1;
-                    column += 1;
-                    closed = true;
-                    break;
-                }
-                if current == b'\\' && offset + 1 < bytes.len() {
-                    offset += 2;
-                    column += 2;
-                    continue;
-                }
-                if current == b'\n' {
-                    line += 1;
-                    column = 1;
-                } else {
-                    column += 1;
-                }
-                offset += 1;
-            }
-            if !closed {
-                incomplete_reason = Some("string".to_string());
-                tokens.push(ClassifiedToken {
-                    kind: ClassifiedTokenKind::String,
-                    text: source[start..].to_string(),
-                    offset: start,
-                    length: source.len() - start,
-                    line: token_line,
-                    column: token_column,
-                });
-                break;
-            }
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::String,
-                text: source[start..offset].to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // Number
-        if character.is_ascii_digit() {
-            let start = offset;
-            while offset < bytes.len()
-                && (bytes[offset].is_ascii_alphanumeric() || bytes[offset] == b'.')
-            {
-                offset += 1;
-                column += 1;
-            }
-            tokens.push(ClassifiedToken {
-                kind: ClassifiedTokenKind::Number,
-                text: source[start..offset].to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // Identifier or Keyword
-        if character.is_ascii_alphabetic() || character == '_' {
-            let start = offset;
-            while offset < bytes.len()
-                && (bytes[offset].is_ascii_alphanumeric() || bytes[offset] == b'_')
-            {
-                offset += 1;
-                column += 1;
-            }
-            let text = &source[start..offset];
-            let kind = if is_reserved_word(text) {
-                ClassifiedTokenKind::Keyword
-            } else if matches!(text, "NULL" | "NA" | "EOF" | "TRUE" | "FALSE") {
-                ClassifiedTokenKind::Special
-            } else {
-                ClassifiedTokenKind::Identifier
-            };
-            tokens.push(ClassifiedToken {
-                kind,
-                text: text.to_string(),
-                offset: start,
-                length: offset - start,
-                line: token_line,
-                column: token_column,
-            });
-            continue;
-        }
-
-        // Symbols and Operators
-        let start = offset;
-        offset += 1;
-        column += 1;
-        let symbol_text = &source[start..offset];
-        let kind = match character {
-            '+' | '-' | '*' | '/' | '%' | '^' | '=' | '<' | '>' => ClassifiedTokenKind::Operator,
-            '(' | ')' | '[' | ']' | ',' | '.' | ':' | ';' => ClassifiedTokenKind::Symbol,
-            _ => ClassifiedTokenKind::Other,
+            '+' | '-' | '*' | '/' | '%' | '^' | '=' | '<' | '>' => (Kind::Operator, 1),
+            '(' | ')' | '[' | ']' | ',' | '.' | ':' | ';' => (Kind::Symbol, 1),
+            _ => (Kind::Other, character.len_utf8()),
         };
+        let text = &remaining[..length];
         tokens.push(ClassifiedToken {
             kind,
-            text: symbol_text.to_string(),
-            offset: start,
-            length: 1,
-            line: token_line,
-            column: token_column,
+            text: text.to_string(),
+            offset,
+            length,
+            line,
+            column,
         });
+        offset += length;
+        for character in text.chars() {
+            if character == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
     }
 
-    (tokens, incomplete_reason)
+    tokens
+}
+
+fn string_highlight_length(source: &str) -> usize {
+    let mut characters = source.char_indices().skip(1);
+    while let Some((offset, character)) = characters.next() {
+        match character {
+            '"' => return offset + 1,
+            '\\' => {
+                characters.next();
+            }
+            _ => {}
+        }
+    }
+    source.len()
 }
 
 #[path = "session_accumulator.rs"]

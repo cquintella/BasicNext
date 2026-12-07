@@ -63,6 +63,42 @@ fn incomplete_unclosed_string_and_block_comment() {
 }
 
 #[test]
+fn malformed_turns_take_precedence_over_lexical_continuation() {
+    for source in [
+        "PRINT (ÖI \"+ NAME)\n",
+        "PRINT (OI \"+ NAME)\n",
+        "Ö /* open",
+    ] {
+        let SubmissionCompleteness::Invalid { tokens, diagnostic } = classify_submission(source)
+        else {
+            panic!("expected lexical error for {source:?}");
+        };
+        assert_eq!(diagnostic.code, "E0001");
+        for token in tokens {
+            assert_eq!(
+                source.get(token.offset..token.offset + token.length),
+                Some(token.text.as_str())
+            );
+        }
+    }
+}
+
+#[test]
+fn unicode_in_strings_and_comments_has_valid_token_ranges() {
+    let source = "/* café */ PRINT \"ÖI\" // ação\n";
+    let SubmissionCompleteness::Complete { tokens } = classify_submission(source) else {
+        panic!("expected a complete turn");
+    };
+    let mut offset = 0;
+    for token in tokens {
+        assert_eq!(token.offset, offset);
+        offset += token.length;
+        assert_eq!(source.get(token.offset..offset), Some(token.text.as_str()));
+    }
+    assert_eq!(offset, source.len());
+}
+
+#[test]
 fn incomplete_open_delimiters() {
     let open_paren = classify_submission("PRINT (1 + 2");
     assert!(

@@ -11,6 +11,7 @@ is not part of the root Cargo workspace.
 | --- | --- |
 | `fuzz_targets/lex.rs` | `SourceFile` → `bn_frontend::lexer::lex` |
 | `fuzz_targets/parse.rs` | `lex`, then `bn_frontend::parser::parse` on success |
+| `fuzz_targets/classify_submission.rs` | `bn_frontend::session::classify_submission`, checking that highlighting tokens cover the source at UTF-8 boundaries |
 | `corpus/` | Growing seed corpus (gitignored) |
 | `artifacts/` | Crashing inputs when a run finds one (gitignored) |
 | `target/` | Fuzzer build output (gitignored) |
@@ -46,6 +47,7 @@ From the repository root:
 ```bash
 cargo fuzz run lex
 cargo fuzz run parse
+cargo fuzz run classify-submission
 ```
 
 Useful options (see `cargo fuzz run --help`):
