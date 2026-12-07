@@ -330,6 +330,11 @@ jobs:
         run: |
           set -euo pipefail
           tag="$GITHUB_REF_NAME"
-          gh release create "$tag" dist/* --verify-tag \
-            --title "Basic Next $tag" \
-            --notes "Prebuilt bni (interpreter), bnc (compiler) and bnr (REPL) from ${GITHUB_SHA:0:7}."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --draft=false --latest --verify-tag --target "$GITHUB_SHA"
+          else
+            gh release create "$tag" dist/* --verify-tag \
+              --title "Basic Next $tag" \
+              --notes "Prebuilt bni (interpreter), bnc (compiler) and bnr (REPL) from ${GITHUB_SHA:0:7}."
+          fi

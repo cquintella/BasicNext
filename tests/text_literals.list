@@ -506,8 +506,6 @@ crates/bn_frontend/src/lexer.rs	prose	malformed numeric literal '{text}'
 crates/bn_frontend/src/lexer.rs	prose	nested block comments are not allowed
 crates/bn_frontend/src/lexer.rs	prose	string literals cannot contain a line break
 crates/bn_frontend/src/lexer.rs	prose	string literals cannot contain control characters
-crates/bn_frontend/src/lexer.rs	prose	unterminated block comment
-crates/bn_frontend/src/lexer.rs	prose	unterminated string literal
 crates/bn_frontend/src/lexer.rs	prose	valid BN character sequence
 crates/bn_frontend/src/lowering.rs	prose	missing semantic model for module
 crates/bn_frontend/src/lowering.rs	prose	module index does not fit
