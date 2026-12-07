@@ -467,6 +467,7 @@ dependencies = [
  "bn_interp",
  "bn_interpret_driver",
  "bn_ir",
+ "bn_limits",
  "bn_lsp",
  "bn_os_process",
  "bn_source",

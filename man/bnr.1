@@ -32,6 +32,14 @@ or
 automatically switch the prompt to
 .B ...>
 until the construct is closed.
+.PP
+A turn accepts up to 8 MiB of UTF-8 source, counting one newline per
+submitted line. An oversized line or turn is discarded with a diagnostic.
+When reading a pipe, an invalid UTF-8 line also cancels the pending turn.
+The next line starts a new turn with prior bindings available.
+An incomplete turn at end of input or an unrecoverable read failure
+exits with status 2. In piped mode, a recovered error also gives status 2
+at end of input.
 .SH META-COMMANDS
 The following interactive commands begin with a colon:
 .TP

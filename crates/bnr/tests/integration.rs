@@ -26,6 +26,10 @@ fn bnr_cmd() -> Command {
 }
 
 fn run_piped_session(input: &str) -> (i32, String, String) {
+    run_piped_bytes(input.as_bytes())
+}
+
+fn run_piped_bytes(input: &[u8]) -> (i32, String, String) {
     let mut child = bnr_cmd()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -35,7 +39,7 @@ fn run_piped_session(input: &str) -> (i32, String, String) {
 
     {
         let stdin = child.stdin.as_mut().expect("stdin handle");
-        stdin.write_all(input.as_bytes()).expect("write to stdin");
+        stdin.write_all(input).expect("write to stdin");
     }
 
     let output = child.wait_with_output().expect("wait for bnr");
@@ -43,6 +47,54 @@ fn run_piped_session(input: &str) -> (i32, String, String) {
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     (status_code, stdout, stderr)
+}
+
+#[test]
+fn bnr_source_input_recovers_after_invalid_utf8_in_a_pending_turn() {
+    let (status, out, err) =
+        run_piped_bytes(b"LET NAME AS STRING = \"CARLOS\"\nIF TRUE THEN\n\xff\nPRINT NAME\n");
+    assert_eq!(status, 2, "{err}");
+    assert_eq!(out, "CARLOS\n");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("invalid UTF-8"), "{err}");
+}
+
+#[test]
+fn bnr_source_input_checks_the_exact_turn_budget_and_recovers() {
+    let limit = 8 * 1024 * 1024;
+    let line = |length: usize| format!("//{}\n", " ".repeat(length - 3));
+    let accepted = line(limit);
+    let oversized = line(limit + 1);
+    let pending = "IF TRUE THEN\n";
+    let over_budget = line(limit + 1 - pending.len());
+    let (status, out, err) = run_piped_session(&format!(
+        "LET NAME AS STRING = \"CARLOS\"\n{accepted}{oversized}PRINT NAME\n{pending}{over_budget}PRINT NAME\n"
+    ));
+    assert_eq!(status, 2, "{err}");
+    assert_eq!(out, "CARLOS\nCARLOS\n");
+    assert_eq!(err.lines().count(), 2, "{err}");
+    assert_eq!(err.matches("8388608").count(), 2, "{err}");
+}
+
+#[test]
+fn bnr_source_input_reports_incomplete_turn_at_eof() {
+    let (status, out, err) = run_piped_session("IF TRUE THEN\n    PRINT 1");
+    assert_eq!(status, 2, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("incomplete turn"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn bnr_source_input_read_error_is_not_eof() {
+    let directory = std::fs::File::open(std::env::temp_dir()).expect("open temp directory");
+    let output = bnr_cmd()
+        .stdin(Stdio::from(directory))
+        .output()
+        .expect("run bnr with a read error on stdin");
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{err}");
+    assert!(err.contains("cannot read REPL input"), "{err}");
 }
 
 #[test]
@@ -589,16 +641,14 @@ fn a_failed_turn_is_reported_in_the_turn_and_ends_its_line() {
     assert!(stderr.ends_with('\n'), "{stderr:?}");
 }
 
-/// A turn still incomplete at the end of the input is checked as it stands:
-/// its syntax error is reported, as `bni check` reports it for a program,
-/// never dropped in silence.
+/// EOF during a continued turn is a tool error. Completed turns still print.
 #[test]
-fn an_incomplete_turn_at_end_of_input_reports_its_syntax_error() {
+fn an_incomplete_turn_at_end_of_input_reports_its_diagnostic() {
     let (status, stdout, stderr) =
         run_piped_session("PRINT 1\nFOR i AS INTEGER = 1 TO 2\n    PRINT i\nNEXT i\n");
     assert_eq!(stdout, "1\n");
     assert_ne!(status, 0);
-    assert!(stderr.contains("error["), "{stderr}");
+    assert!(stderr.contains("error[BNR_INCOMPLETE_TURN]"), "{stderr}");
     assert!(stderr.ends_with('\n'), "{stderr:?}");
 }
 

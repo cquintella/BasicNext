@@ -18,6 +18,7 @@ use bn_cli::{
 };
 use bn_frontend::{SubmissionCompleteness, token::reserved_words};
 use bn_interpret_driver::options::InterpreterOptions;
+use bn_limits::source::SOURCE_BYTES;
 use bn_source::SourceFile;
 use rustyline::{
     Helper,
@@ -251,7 +252,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     }
 
     let mut buffer = String::new();
-    loop {
+    let status = loop {
         let prompt = if buffer.is_empty() {
             PROMPT_READY
         } else {
@@ -260,11 +261,16 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
 
         match rl.readline(prompt) {
             Ok(line) => {
+                if !repl_line_fits(&buffer, &line) {
+                    eprintln!("{}", source_limit_error());
+                    buffer.clear();
+                    continue;
+                }
                 if buffer.is_empty() && is_meta_command(&line) {
                     match handle_meta_command(&line, &mut session, options, interpreter) {
                         CommandAction::Quit => {
                             let _ = rl.add_history_entry(&line);
-                            break;
+                            break ExitCode::SUCCESS;
                         }
                         CommandAction::Continue => {
                             let _ = rl.add_history_entry(&line);
@@ -347,19 +353,63 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                     buffer.clear();
                 }
             }
-            Err(ReadlineError::Eof) => break,
+            Err(ReadlineError::Eof) => {
+                if buffer.is_empty() {
+                    break ExitCode::SUCCESS;
+                }
+                eprintln!("{}", bn_catalog::text("cli", "err.bnr_source_incomplete"));
+                break tool_error();
+            }
             Err(err) => {
-                eprintln!("{err}");
-                return tool_error();
+                eprintln!("{}", source_read_error(&err));
+                break tool_error();
             }
         }
-    }
+    };
 
     if let Some(ref path) = history_file {
         let _ = rl.save_history(path);
     }
 
-    ExitCode::SUCCESS
+    status
+}
+
+fn repl_line_fits(buffer: &str, line: &str) -> bool {
+    line.len().saturating_add(buffer.len()).saturating_add(1) <= SOURCE_BYTES
+}
+
+fn source_limit_error() -> String {
+    bn_catalog::fill("cli", "err.bnr_source_limit", &[("limit", &SOURCE_BYTES)])
+}
+
+fn source_read_error(error: &dyn std::fmt::Display) -> String {
+    bn_catalog::fill("cli", "err.bnr_source_read", &[("error", &error)])
+}
+
+enum PipedLine {
+    End,
+    Text(String),
+    Oversized,
+    InvalidEncoding,
+}
+
+fn read_piped_line(input: &mut impl BufRead) -> io::Result<PipedLine> {
+    let mut bytes = Vec::new();
+    // One extra byte distinguishes a line at the cap from a longer line.
+    let probe_bytes = SOURCE_BYTES as u64 + 1;
+    if io::Read::take(&mut *input, probe_bytes).read_until(b'\n', &mut bytes)? == 0 {
+        return Ok(PipedLine::End);
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    } else if bytes.len() > SOURCE_BYTES {
+        input.skip_until(b'\n')?;
+        return Ok(PipedLine::Oversized);
+    }
+    Ok(String::from_utf8(bytes).map_or(PipedLine::InvalidEncoding, PipedLine::Text))
 }
 
 /// Writes what a piped turn printed, its preview or its diagnostic; `true`
@@ -420,15 +470,34 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
 fn run_piped(
     session: &mut ReplSession,
     options: &Options,
-    input: impl BufRead,
+    mut input: impl BufRead,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
     let mut buffer = String::new();
     let mut had_error = false;
 
-    for line in input.lines() {
-        let Ok(line) = line else { break };
+    loop {
+        let line = match read_piped_line(&mut input) {
+            Ok(PipedLine::End) => break,
+            Ok(PipedLine::Text(line)) if repl_line_fits(&buffer, &line) => line,
+            Ok(rejected) => {
+                let error = match rejected {
+                    PipedLine::InvalidEncoding => {
+                        bn_catalog::text("cli", "err.bnr_source_encoding").to_string()
+                    }
+                    _ => source_limit_error(),
+                };
+                let _ = writeln!(err, "{error}");
+                buffer.clear();
+                had_error = true;
+                continue;
+            }
+            Err(error) => {
+                let _ = writeln!(err, "{}", source_read_error(&error));
+                return true;
+            }
+        };
         if buffer.is_empty() && is_meta_command(&line) {
             let default_interp = InterpreterOptions::default();
             match handle_meta_command_to(&line, session, options, &default_interp, out, err) {
@@ -463,11 +532,13 @@ fn run_piped(
         }
     }
 
-    // A turn still incomplete at the end of the input is checked as it
-    // stands, so its syntax error is reported instead of dropped.
-    if !buffer.trim().is_empty() {
-        report_piped_turn(session.execute(&buffer, options), out, err);
-        had_error = true;
+    if !buffer.is_empty() {
+        let _ = writeln!(
+            err,
+            "{}",
+            bn_catalog::text("cli", "err.bnr_source_incomplete")
+        );
+        return true;
     }
     had_error
 }

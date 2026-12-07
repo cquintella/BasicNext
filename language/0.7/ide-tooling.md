@@ -158,6 +158,21 @@ not BN syntax: each turn is checked by the same frontend as a program.
   enough for the largest source with every byte escaped. A longer line is
   not buffered past that bound: the server answers it with one protocol
   error (`CONFIG_INVALID`) and ends the session with exit status 2.
+- **BNR source input** (BDFL decision, 2026-12-07). A pending turn accepts
+  at most 8 MiB of UTF-8 source, counting one LF for each submitted line.
+  In a terminal, BNR checks each submission from the line editor before
+  adding it to the turn or classifying it. On a pipe, BNR reads each
+  physical line with bounded storage and
+  discards the remainder of an oversized line through the next LF or EOF.
+  An oversized line, a line that would make the turn too large, or a piped
+  line with invalid UTF-8 yields one error (`BNR_SOURCE_LIMIT` or
+  `BNR_INPUT_ENCODING`) and discards the pending turn.
+  The next line starts a new turn with previously committed definitions
+  and bindings. A read failure that prevents identifying the next line,
+  or EOF with an incomplete turn, yields `BNR_INPUT_READ` or
+  `BNR_INCOMPLETE_TURN` respectively and exit status 2.
+  In piped mode a recovered error still gives exit status 2 at EOF.
+  An explicit `:quit` exits successfully.
 - **`INPUT` in a session** (BDFL decision, 2026-12-05). `bnr` reads
   `INPUT()` from its terminal. In `bni eval --session` the process's standard
   input carries the requests, so a turn's `INPUT()` asks the client: the
