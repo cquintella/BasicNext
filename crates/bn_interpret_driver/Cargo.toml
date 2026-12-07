@@ -28,6 +28,7 @@ bn_interp = { path = "../bn_interp" }
 bn_limits = { path = "../bn_limits" }
 bn_ir = { path = "../bn_ir" }
 bn_native_loader = { path = "../bn_native_loader" }
+bn_core_text = { path = "../bn_core_text" }
 bn_rt = { path = "../bn_rt", default-features = false, features = ["net"] }
 bn_runtime_instrumentation = { path = "../bn_runtime_instrumentation" }
 bn_distribution = { path = "../../libraries/bn_distribution", optional = true }

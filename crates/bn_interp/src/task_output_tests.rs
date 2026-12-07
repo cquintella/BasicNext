@@ -30,5 +30,8 @@ fn parts_keep_their_order_and_join_runs_of_one_stream() {
             (false, b"c".to_vec()),
         ]
     );
-    assert_eq!(output.take(), bn_rt::output_tail::TakenOutput::default());
+    assert_eq!(
+        output.take(),
+        bn_core_text::output_tail::TakenOutput::default()
+    );
 }

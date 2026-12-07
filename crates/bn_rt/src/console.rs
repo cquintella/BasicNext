@@ -8,8 +8,8 @@ use std::ffi::{CStr, c_char};
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, PoisonError};
 
-use crate::output_tail::OutputTail;
 use crate::terminal::terminal_dimensions;
+use bn_core_text::output_tail::OutputTail;
 
 const CLS: &str = "\x1b[2J\x1b[H";
 const BEEP: &str = "\x07";

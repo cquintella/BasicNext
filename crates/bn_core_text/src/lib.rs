@@ -9,6 +9,7 @@
 //! - `parse_val`: string-to-float prefix parsing matching `VAL(...)` semantics.
 //! - `is_timezone_id`: canonical IANA timezone identifier validation.
 //! - Civil date/time conversions, RFC 3339 parsing and formatting.
+//! - `output_tail`: held program output bounded to its last bytes.
 
 #![allow(
     clippy::panic,
@@ -22,6 +23,7 @@
 
 pub mod builtin;
 pub mod civil;
+pub mod output_tail;
 pub mod temporal;
 pub mod timezone;
 

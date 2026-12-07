@@ -11,11 +11,11 @@ use std::cell::RefCell;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bn_core_text::output_tail::{OutputTail, TakenOutput};
 use bn_ir::OutputStream;
-use bn_rt::output_tail::{OutputTail, TakenOutput};
 
 /// The ordered output of one or more tasks, shared with their writers,
-/// bounded to its last bytes ([`bn_rt::output_tail`]).
+/// bounded to its last bytes ([`bn_core_text::output_tail`]).
 #[derive(Clone, Debug, Default)]
 pub struct TaskOutput(Arc<Mutex<OutputTail>>);
 

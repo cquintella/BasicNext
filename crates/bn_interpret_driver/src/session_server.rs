@@ -829,7 +829,7 @@ fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
 
 /// What a turn wrote with `EPRINT`, kept for its answer.
 #[derive(Clone, Default)]
-struct TurnErrors(std::sync::Arc<std::sync::Mutex<bn_rt::output_tail::OutputTail>>);
+struct TurnErrors(std::sync::Arc<std::sync::Mutex<bn_core_text::output_tail::OutputTail>>);
 
 impl TurnErrors {
     /// What the turn wrote, its last bytes kept, leaving none.
