@@ -295,6 +295,11 @@ fn resolve_chain(chain: &[String], imports: &[(Vec<String>, String)]) -> String 
 /// owners (`Error`, `HOST.Net`, `FS.File`, …), and the few namespaces that are
 /// not catalog tables.
 fn members_of(path: &str) -> Vec<String> {
+    if path == "HOST" {
+        return bn_frontend::host_capability_names()
+            .map(str::to_owned)
+            .collect();
+    }
     let owner = if path == "HOST.FileSystem.File" {
         "FS.File"
     } else {
@@ -305,16 +310,6 @@ fn members_of(path: &str) -> Vec<String> {
         return members;
     }
     let local: &[&str] = match path {
-        "HOST" => &[
-            "Args",
-            "Clock",
-            "Console",
-            "Exec",
-            "FileSystem",
-            "Net",
-            "NumProcs",
-            "Random",
-        ],
         "Date" | "Time" => &["Parse"],
         "TimeZone" => &["IsDST", "Offset", "Parse"],
         "Timestamp" => &["AtZone", "Format", "FromLocal", "Parse"],

@@ -34,6 +34,7 @@ This document provides a comprehensive catalog of all example programs in the `e
 - [bnstring_tour.bn](bnstring_tour.bn): String manipulation methods provided by the standard `BNString` library module.
 - [filesystem_tour.bn](filesystem_tour.bn): File system I/O via `HOST.FileSystem` covering open modes, reading, writing, seeking, and path handling.
 - [clock.bn](clock.bn): High-resolution timestamps and monotonic execution benchmarking using `HOST.Clock`.
+- [host_start.bn](host_start.bn): Read arguments and the environment in `Start` and write diagnostics with `EPRINT`.
 - [sqlite.bn](sqlite.bn): Relational database operations with `BNSqlite`, including table creation, parameterized queries, and row iteration.
 
 ## Data Structures & Algorithms

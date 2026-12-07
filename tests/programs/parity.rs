@@ -31,6 +31,64 @@ use wait_timeout::ChildExt;
 
 use crate::support::{TestDir, bnc, bni, remove_product};
 
+#[test]
+fn host_start_example_matches_on_both_backends() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/host_start.bn");
+    let directory = TestDir::new("host-start-example").expect("temporary directory");
+    let artifact = directory.join(format!("host_start{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc()
+        .arg(source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run bnc");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    for (argument, greeting, status, stdout, stderr) in [
+        (Some("Ana"), Some("Welcome"), 0, "Welcome Ana\n", ""),
+        (
+            Some("Ana"),
+            None,
+            0,
+            "Hello Ana\n",
+            "BN_GREETING is unset\n",
+        ),
+        (None, None, 2, "", "usage: host_start NAME\n"),
+    ] {
+        let mut interpreter = bni();
+        interpreter.args(["run", source, "--"]);
+        let compiled = Command::new(&artifact);
+        for mut command in [interpreter, compiled] {
+            command
+                .args(argument)
+                .current_dir(directory.path())
+                .env_remove("BN_HOST_CONFIG");
+            if let Some(value) = greeting {
+                command.env("BN_GREETING", value);
+            } else {
+                command.env_remove("BN_GREETING");
+            }
+            let output = command.output().expect("run example");
+            let actual_stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
+            assert_eq!(
+                output.status.code(),
+                Some(status),
+                "{command:?}: {actual_stderr}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+                stdout,
+                "{command:?}"
+            );
+            assert_eq!(actual_stderr, stderr, "{command:?}");
+        }
+    }
+}
+
 /// The process log's text with its field escapes undone (`\\` is `\`, `\s`
 /// is a space) and every path separator written `/`: values may hold
 /// `Debug` text, which doubles a Windows `\` once more.

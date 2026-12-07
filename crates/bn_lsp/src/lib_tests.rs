@@ -209,6 +209,9 @@ fn completion_lists_host_capabilities_after_a_dot() {
     let items = labels("PRINT HOST.", 0, 11);
     assert!(items.contains(&"Clock".into()), "{items:?}");
     assert!(items.contains(&"Console".into()), "{items:?}");
+    assert!(items.contains(&"Env".into()), "{items:?}");
+    assert!(items.contains(&"Config".into()), "{items:?}");
+    assert!(items.contains(&"NativeHandle".into()), "{items:?}");
     assert!(!items.contains(&"PRINT".into()), "{items:?}");
 }
 

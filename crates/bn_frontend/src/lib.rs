@@ -16,7 +16,7 @@ pub mod ast;
 pub mod editor_cache;
 pub mod frontend_session;
 mod host_spec;
-pub use host_spec::{host_member_names, host_operation_names};
+pub use host_spec::{host_capability_names, host_member_names, host_operation_names};
 pub mod keyword_registry;
 pub mod lexer;
 mod module_binding;

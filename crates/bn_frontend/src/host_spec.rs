@@ -105,6 +105,11 @@ pub(crate) enum Capability {
 }
 
 impl Capability {
+    fn name(self) -> &'static str {
+        let (_, name) = self.owner().split_once('.').expect("qualified HOST owner");
+        name
+    }
+
     #[must_use]
     pub(crate) const fn owner(self) -> &'static str {
         match self {
@@ -123,22 +128,30 @@ impl Capability {
     }
 }
 
+const CAPABILITIES: [Capability; 11] = [
+    Capability::Args,
+    Capability::Console,
+    Capability::Clock,
+    Capability::Random,
+    Capability::FileSystem,
+    Capability::Net,
+    Capability::Exec,
+    Capability::Env,
+    Capability::Config,
+    Capability::NativeHandle,
+    Capability::NumProcs,
+];
+
+/// The unqualified names accepted directly under the built-in HOST object.
+pub fn host_capability_names() -> impl Iterator<Item = &'static str> {
+    CAPABILITIES.into_iter().map(Capability::name)
+}
+
 #[must_use]
 pub(crate) fn capability(name: &str) -> Option<Capability> {
-    match name {
-        "Args" => Some(Capability::Args),
-        "Console" => Some(Capability::Console),
-        "Clock" => Some(Capability::Clock),
-        "Random" => Some(Capability::Random),
-        "FileSystem" => Some(Capability::FileSystem),
-        "Net" => Some(Capability::Net),
-        "Exec" => Some(Capability::Exec),
-        "Env" => Some(Capability::Env),
-        "Config" => Some(Capability::Config),
-        "NativeHandle" => Some(Capability::NativeHandle),
-        "NumProcs" => Some(Capability::NumProcs),
-        _ => None,
-    }
+    CAPABILITIES
+        .into_iter()
+        .find(|capability| capability.name() == name)
 }
 
 /// Every HOST operation the frontend type-checks, as `Owner.Member`

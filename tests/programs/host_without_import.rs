@@ -241,11 +241,31 @@ fn args_and_env_reads_outside_start_are_refused() {
         ),
     ];
     for (name, text) in refused {
+        let filename = format!("{name}.bn");
         assert_eq!(
-            checked(&directory, &format!("{name}.bn"), text).as_deref(),
+            checked(&directory, &filename, text).as_deref(),
             Some("HOST_START_SCOPE"),
             "{name}"
         );
+        let mut output = run(
+            bnc()
+                .arg(directory.join(filename))
+                .arg("-o")
+                .arg(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))),
+            None,
+            TIMEOUT,
+        )
+        .expect("run bnc");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && !output.timed_out,
+            "{name}: {stderr}"
+        );
+        assert!(
+            stderr.contains("error[HOST_START_SCOPE]"),
+            "{name}: {stderr}"
+        );
+        output.accept_expected_status();
     }
     let accepted = [
         (

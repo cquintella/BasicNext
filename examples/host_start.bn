@@ -1,0 +1,26 @@
+IMPORT HOST.Env AS Env
+
+FUNCTION Start() AS INTEGER
+    IF LEN(HOST.Args) <> 2 THEN
+        EPRINT "usage: host_start NAME"
+        RETURN 2
+    END IF
+
+    LET present AS BOOLEAN OR Error = HOST.Env.Has("BN_GREETING")
+    IF present IS Error THEN
+        EPRINT present.Message
+        RETURN 1
+    END IF
+    IF present THEN
+        LET greeting AS STRING OR Error = Env.Get("BN_GREETING")
+        IF greeting IS Error THEN
+            EPRINT greeting.Message
+            RETURN 1
+        END IF
+        PRINT greeting, HOST.Args[1]
+    ELSE
+        EPRINT "BN_GREETING is unset"
+        PRINT "Hello", HOST.Args[1]
+    END IF
+    RETURN 0
+END FUNCTION
