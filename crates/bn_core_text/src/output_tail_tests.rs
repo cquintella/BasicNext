@@ -94,3 +94,33 @@ fn one_write_cut_inside_a_line_drops_that_whole_line() {
     assert_eq!(taken.parts.len(), 1);
     assert_eq!(taken.parts[0].1.first(), Some(&b'b'));
 }
+
+#[test]
+fn small_writes_to_one_long_open_line_keep_its_end() {
+    let mut tail = OutputTail::new();
+    tail.push(false, &vec![b'a'; OUTPUT_TAIL_BYTES]);
+    for _ in 0..10_000 {
+        tail.push(false, b"b");
+    }
+    let taken = tail.take();
+    assert_eq!(taken.dropped, 10_000);
+    let mut kept = vec![b'a'; OUTPUT_TAIL_BYTES - 10_000];
+    kept.extend(vec![b'b'; 10_000]);
+    assert_eq!(taken.parts, vec![(false, kept)]);
+}
+
+#[test]
+fn streams_alternating_past_the_bound_keep_their_order() {
+    let mut tail = OutputTail::new();
+    for index in 0..OUTPUT_TAIL_BYTES {
+        tail.push(index % 2 == 1, b"\n");
+    }
+    tail.push(false, b"o\n");
+    tail.push(true, b"e\n");
+    let taken = tail.take();
+    assert_eq!(taken.dropped, 4);
+    assert_eq!(taken.parts.len(), OUTPUT_TAIL_BYTES - 2);
+    assert_eq!(taken.parts.first(), Some(&(false, b"\n".to_vec())));
+    assert_eq!(taken.parts[taken.parts.len() - 2], (false, b"o\n".to_vec()));
+    assert_eq!(taken.parts.last(), Some(&(true, b"e\n".to_vec())));
+}

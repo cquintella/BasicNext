@@ -277,7 +277,6 @@ proposal and changes the specification, with examples, before the code.
 ## Authors & Credits
 
 - **Carlos Quintella** ([@cquintella](https://github.com/cquintella)) — Creator and BDFL.
-- **Google Gemini** ([@google](https://github.com/google)) — Programming Co-author and Agentic Pair Programmer.
 
 ## License
 

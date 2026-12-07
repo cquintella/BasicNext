@@ -201,6 +201,17 @@ fn merged_runs(
     program: &str,
     backends: &[&str],
 ) -> Vec<(&'static str, String)> {
+    merged_runs_ending(directory, name, program, backends, true)
+}
+
+/// `succeeds`: whether each run must exit successfully or must fail.
+fn merged_runs_ending(
+    directory: &TestDir,
+    name: &str,
+    program: &str,
+    backends: &[&str],
+    succeeds: bool,
+) -> Vec<(&'static str, String)> {
     let path = directory.join(format!("{name}.bn"));
     fs::write(&path, program).expect("write source");
     let mut interpreted = bni();
@@ -219,7 +230,7 @@ fn merged_runs(
             .stderr(file)
             .status()
             .expect("run");
-        assert!(status.success(), "{backend}");
+        assert_eq!(status.success(), succeeds, "{backend}");
         runs.push((
             backend,
             fs::read_to_string(&merged).expect("read merged output"),
@@ -399,4 +410,128 @@ fn a_session_turn_keeps_its_last_256_kib() {
     assert_eq!(lines.len(), 256, "{}", lines.len());
     assert!(lines[0].starts_with("46125 "), "{}", lines[0]);
     assert!(lines[1..].iter().all(|line| line.len() == 1024));
+}
+
+/// Two finished tasks, each below the bound, waiting together: their
+/// output keeps at most its last 256 KiB in total (0.7.md, "Isolation and
+/// conformance"). 300 lines of 1025 bytes: 255 fit, the 45 oldest (46125
+/// bytes) are dropped.
+const FINISHED_TOGETHER_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
+
+ASYNC FUNCTION Loud(flag AS STRING) AS INTEGER OR Error
+    LET wide AS STRING = \"x\"
+    FOR i AS INTEGER = 1 TO 10
+        wide = wide + wide
+    END FOR
+    FOR i AS INTEGER = 1 TO 150
+        PRINT wide
+    END FOR
+    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
+    IF file IS Error THEN
+        RETURN 0
+    END IF
+    LET closed AS VOID OR Error = file.Close()
+    IF closed IS Error THEN
+        RETURN 0
+    END IF
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET a AS Task OR Error = ASYNC Loud(\"{flag}.a\")
+    LET b AS Task OR Error = ASYNC Loud(\"{flag}.b\")
+    LET seen AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 2000000
+        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}.a\")
+        LET also AS BOOLEAN OR Error = FS.Exists(\"{flag}.b\")
+        IF there IS BOOLEAN AND also IS BOOLEAN THEN
+            IF there AND also THEN
+                seen = seen + 1
+            END IF
+        END IF
+        IF seen >= 20000 THEN
+            EXIT FOR
+        END IF
+    END FOR
+    IF a IS Error OR b IS Error THEN
+        RETURN
+    END IF
+    LET ra AS INTEGER OR Error = AWAIT a(60000)
+    LET rb AS INTEGER OR Error = AWAIT b(60000)
+    IF ra IS Error OR rb IS Error THEN
+        RETURN
+    END IF
+    PRINT \"done\", seen
+END FUNCTION
+";
+
+#[test]
+fn finished_tasks_keep_their_last_256_kib_in_total() {
+    let directory = TestDir::new("eprint-finished-total").expect("directory");
+    let wide = "x".repeat(1024);
+    for backend in BOTH {
+        let flag = directory.join(format!("{backend}.flag"));
+        let flag = flag.to_string_lossy().replace('\\', "/");
+        let program = FINISHED_TOGETHER_PROGRAM.replace("{flag}", &flag);
+        for (run, merged) in merged_runs(&directory, backend, &program, &[backend]) {
+            let lines: Vec<&str> = merged.lines().collect();
+            assert_eq!(lines.len(), 257, "{run}");
+            assert!(lines[0].starts_with("46125 "), "{run}: {}", lines[0]);
+            assert!(lines[1..256].iter().all(|line| *line == wide), "{run}");
+            assert_eq!(lines[256], "done 20000", "{run}");
+        }
+    }
+}
+
+/// A failed `Start` still forwards what finished tasks wrote, before the
+/// error report, on both backends.
+const FAILED_START_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
+
+ASYNC FUNCTION Work(flag AS STRING) AS INTEGER OR Error
+    PRINT \"task out\"
+    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
+    IF file IS Error THEN
+        RETURN 0
+    END IF
+    LET closed AS VOID OR Error = file.Close()
+    IF closed IS Error THEN
+        RETURN 0
+    END IF
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Work(\"{flag}\")
+    LET seen AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 2000000
+        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}\")
+        IF there IS BOOLEAN THEN
+            IF there THEN
+                seen = seen + 1
+            END IF
+        END IF
+        IF seen >= 20000 THEN
+            EXIT FOR
+        END IF
+    END FOR
+    LET zero AS FLOAT = 0.0
+    LET value AS FLOAT = zero / zero
+    PRINT value AS INTEGER
+END FUNCTION
+";
+
+#[test]
+fn a_failed_start_forwards_finished_task_output_before_the_error() {
+    let directory = TestDir::new("eprint-failed-start").expect("directory");
+    for backend in BOTH {
+        let flag = directory.join(format!("{backend}.flag"));
+        let flag = flag.to_string_lossy().replace('\\', "/");
+        let program = FAILED_START_PROGRAM.replace("{flag}", &flag);
+        for (run, merged) in merged_runs_ending(&directory, backend, &program, &[backend], false) {
+            let error = merged.find("INVALID_NUMERIC_CONVERSION");
+            let task = merged.find("task out\n");
+            assert!(error.is_some() && task.is_some(), "{run}: {merged}");
+            assert!(task < error, "{run}: {merged}");
+        }
+    }
 }

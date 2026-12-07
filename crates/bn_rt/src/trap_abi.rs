@@ -53,9 +53,18 @@ const CODE_END: char = '\u{1e}';
 /// Prints `failure` directly to stderr without reading or writing thread-local
 /// storage, safe to invoke from `atexit` or TLS teardown handlers.
 pub(crate) fn write_failure(failure: &RuntimeFailure) {
+    before_report();
     let mut stderr = std::io::stderr().lock();
     let _ = writeln!(stderr, "{}", failure_text("", failure));
     let _ = stderr.flush();
+}
+
+/// What the program printed, and what finished tasks wrote, comes before a
+/// report, as under `bni`: the report follows it and the stop loses nothing.
+fn before_report() {
+    let _ = crate::console::libc_fflush();
+    crate::console::forward_task_output();
+    let _ = crate::console::libc_fflush();
 }
 
 /// Prints the recorded failure with the calling site's diagnostic for its
@@ -76,6 +85,7 @@ pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
             .to_string_lossy()
             .into_owned()
     };
+    before_report();
     let mut stderr = std::io::stderr().lock();
     let _ = writeln!(stderr, "{}", failure_text(&set, &failure));
 }
@@ -229,9 +239,7 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     }
     // SAFETY: emitted code passes a NUL-terminated constant.
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-    // What the program printed comes first, as under `bni`: the report
-    // follows it and the stop loses nothing.
-    let _ = crate::console::libc_fflush();
+    before_report();
     let mut stderr = std::io::stderr().lock();
     let _ = writeln!(stderr, "{}", at_call_site(&fill(&text, [first, second])));
 }
