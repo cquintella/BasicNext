@@ -64,3 +64,33 @@ fn an_appended_hand_over_keeps_its_dropped_count() {
     assert!(taken.dropped_notice().is_some());
     assert_eq!(TakenOutput::default().dropped_notice(), None);
 }
+
+#[test]
+fn one_write_past_the_bound_keeps_its_last_whole_lines() {
+    let mut tail = OutputTail::new();
+    tail.push(false, b"held\n");
+    let mut bytes = vec![b'a'; 100];
+    bytes.push(b'\n');
+    bytes.extend(vec![b'b'; OUTPUT_TAIL_BYTES - 1]);
+    bytes.push(b'\n');
+    tail.push(false, &bytes);
+    let taken = tail.take();
+    assert_eq!(taken.dropped, 5 + 101);
+    let mut kept = vec![b'b'; OUTPUT_TAIL_BYTES - 1];
+    kept.push(b'\n');
+    assert_eq!(taken.parts, vec![(false, kept)]);
+}
+
+#[test]
+fn one_write_cut_inside_a_line_drops_that_whole_line() {
+    let mut tail = OutputTail::new();
+    let mut bytes = vec![b'a'; 100];
+    bytes.push(b'\n');
+    bytes.extend(vec![b'b'; OUTPUT_TAIL_BYTES - 50]);
+    bytes.push(b'\n');
+    tail.push(true, &bytes);
+    let taken = tail.take();
+    assert_eq!(taken.dropped, 101);
+    assert_eq!(taken.parts.len(), 1);
+    assert_eq!(taken.parts[0].1.first(), Some(&b'b'));
+}

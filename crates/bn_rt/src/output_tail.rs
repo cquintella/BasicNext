@@ -63,7 +63,16 @@ impl OutputTail {
     pub fn push(&mut self, error: bool, bytes: &[u8]) {
         // Bytes before the last `OUTPUT_TAIL_BYTES` of this write would be
         // dropped anyway; they are counted, never copied.
-        let skip = bytes.len().saturating_sub(OUTPUT_TAIL_BYTES);
+        let mut skip = bytes.len().saturating_sub(OUTPUT_TAIL_BYTES);
+        // Whole lines go first: a cut inside a line moves past its end,
+        // unless that line is the last one.
+        if skip > 0
+            && bytes[skip - 1] != LINE_END
+            && let Some(end) = bytes[skip..].iter().position(|byte| *byte == LINE_END)
+            && skip + end + 1 < bytes.len()
+        {
+            skip += end + 1;
+        }
         if skip > 0 {
             self.drop_all();
             self.count_dropped(skip);

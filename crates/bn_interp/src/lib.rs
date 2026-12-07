@@ -923,9 +923,10 @@ fn execute_with_host_inner(
     let flow = match executor.function(start, Vec::new()) {
         Ok(flow) => flow,
         Err(diag) => {
-            // What finished tasks wrote comes before the error report.
-            executor.drain_async_outputs();
             executor.trap(&diag);
+            // As in a compiled program, what finished tasks wrote follows
+            // the error report.
+            executor.drain_async_outputs();
             if let Some(emitter) = executor.emitter.as_deref_mut() {
                 emitter.emit(&Event::ErrorThrown {
                     code: diag.code.to_string(),

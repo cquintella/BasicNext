@@ -8,6 +8,8 @@
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
     "bn_rt::lib/bn_rt::output_tail::tests::one_line_past_the_bound_keeps_its_end",
+    "bn_rt::lib/bn_rt::output_tail::tests::one_write_cut_inside_a_line_drops_that_whole_line",
+    "bn_rt::lib/bn_rt::output_tail::tests::one_write_past_the_bound_keeps_its_last_whole_lines",
     "bn_rt::lib/bn_rt::output_tail::tests::an_appended_hand_over_keeps_its_dropped_count",
     "bn_rt::lib/bn_rt::output_tail::tests::the_bound_drops_the_oldest_whole_lines",
     "bn_rt::lib/bn_rt::output_tail::tests::parts_keep_their_order_and_join_runs_of_one_stream",
