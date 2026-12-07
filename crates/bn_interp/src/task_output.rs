@@ -35,12 +35,6 @@ impl TaskOutput {
         self.lock().take()
     }
 
-    /// Whether no writer holds this output any more and nothing is left
-    /// in it: a finished task's drained sink.
-    pub(crate) fn is_released_and_empty(&self) -> bool {
-        Arc::strong_count(&self.0) == 1 && self.lock().is_empty()
-    }
-
     /// Appends `taken` to the current thread's task output; gives it back
     /// when this thread runs no task.
     pub(crate) fn extend_current(taken: TakenOutput) -> Result<(), TakenOutput> {

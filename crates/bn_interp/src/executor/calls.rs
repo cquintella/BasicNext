@@ -233,8 +233,7 @@ impl<'a> Executor<'a, '_> {
         arguments: Vec<Value>,
         _span: Span,
     ) -> Value {
-        let sink = crate::task_output::TaskOutput::default();
-        self.async_outputs.push(sink.clone());
+        let sink = self.async_output.clone();
         let callback = crate::library_call::build_async_callback(
             self.module.clone(),
             task.to_owned(),

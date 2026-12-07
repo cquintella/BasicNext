@@ -298,7 +298,7 @@ FUNCTION Start() AS VOID
         RETURN
     END IF
     LET seen AS INTEGER = 0
-    FOR i AS INTEGER = 1 TO 100000000
+    FOR i AS INTEGER = 1 TO 2000000
         LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}\")
         IF there IS BOOLEAN THEN
             IF there THEN
@@ -320,7 +320,9 @@ fn a_finished_task_output_is_forwarded_without_an_await() {
     let directory = TestDir::new("eprint-unawaited").expect("directory");
     for backend in BOTH {
         let flag = directory.join(format!("{backend}.flag"));
-        let program = UNAWAITED_PROGRAM.replace("{flag}", &flag.to_string_lossy());
+        // Forward slashes: a BN string literal keeps a backslash as an escape.
+        let flag = flag.to_string_lossy().replace('\\', "/");
+        let program = UNAWAITED_PROGRAM.replace("{flag}", &flag);
         let runs = merged_runs(&directory, backend, &program, &[backend]);
         let merged = runs
             .iter()

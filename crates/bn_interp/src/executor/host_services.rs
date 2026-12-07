@@ -54,9 +54,7 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
     }
 
     fn register_async_output(&mut self) -> crate::task_output::TaskOutput {
-        let sink = crate::task_output::TaskOutput::default();
-        self.async_outputs.push(sink.clone());
-        sink
+        self.async_output.clone()
     }
 
     fn flush_async_outputs(&mut self) {

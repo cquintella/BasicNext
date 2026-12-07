@@ -28,12 +28,12 @@ impl Executor<'_, '_> {
     /// Forwards what the tasks wrote, each part to its stream in order;
     /// standard output is flushed before a standard-error part (console.md).
     pub(crate) fn drain_async_outputs(&mut self) {
-        for sink in &self.async_outputs {
-            let taken = sink.take();
+        {
+            let taken = self.async_output.take();
             // In a task, everything joins the task's own output, the count
             // of dropped lines included.
             let Err(taken) = crate::task_output::TaskOutput::extend_current(taken) else {
-                continue;
+                return;
             };
             if let Some(notice) = taken.dropped_notice() {
                 let _ = self.output.flush();
@@ -48,9 +48,6 @@ impl Executor<'_, '_> {
                 }
             }
         }
-        // A finished task's sink, drained, is no longer kept.
-        self.async_outputs
-            .retain(|sink| !sink.is_released_and_empty());
     }
 
     /// `HOST.<capability>.<member>` served by a registered HOST provider.

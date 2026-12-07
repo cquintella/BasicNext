@@ -440,7 +440,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) stack_budget: usize,
     pub(crate) input: &'a mut dyn BufRead,
     pub(crate) output: &'a mut dyn Write,
-    pub(crate) async_outputs: Vec<crate::task_output::TaskOutput>,
+    /// What finished tasks wrote, until it is forwarded; one bound for all
+    /// of them (0.7.md, "Isolation and conformance").
+    pub(crate) async_output: crate::task_output::TaskOutput,
     pub(crate) host: &'a HostEnv,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
@@ -491,7 +493,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             stack_budget: stack_budget(),
             input,
             output,
-            async_outputs: Vec::new(),
+            async_output: crate::task_output::TaskOutput::default(),
             host,
             stop_code: None,
             unwinding: None,
@@ -921,6 +923,8 @@ fn execute_with_host_inner(
     let flow = match executor.function(start, Vec::new()) {
         Ok(flow) => flow,
         Err(diag) => {
+            // What finished tasks wrote comes before the error report.
+            executor.drain_async_outputs();
             executor.trap(&diag);
             if let Some(emitter) = executor.emitter.as_deref_mut() {
                 emitter.emit(&Event::ErrorThrown {

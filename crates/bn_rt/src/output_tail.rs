@@ -61,7 +61,14 @@ impl OutputTail {
     /// Appends `bytes` written to standard error (`error`) or standard
     /// output, dropping the oldest bytes past the bound.
     pub fn push(&mut self, error: bool, bytes: &[u8]) {
-        for piece in bytes.split_inclusive(|byte| *byte == LINE_END) {
+        // Bytes before the last `OUTPUT_TAIL_BYTES` of this write would be
+        // dropped anyway; they are counted, never copied.
+        let skip = bytes.len().saturating_sub(OUTPUT_TAIL_BYTES);
+        if skip > 0 {
+            self.drop_all();
+            self.count_dropped(skip);
+        }
+        for piece in bytes[skip..].split_inclusive(|byte| *byte == LINE_END) {
             match self.lines.back_mut() {
                 Some((stream, line)) if *stream == error && line.last() != Some(&LINE_END) => {
                     line.extend_from_slice(piece);
@@ -90,6 +97,13 @@ impl OutputTail {
             self.held = OUTPUT_TAIL_BYTES;
             self.count_dropped(excess);
         }
+    }
+
+    /// Drops everything held, counting it.
+    fn drop_all(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        self.lines.clear();
+        self.count_dropped(held);
     }
 
     fn count_dropped(&mut self, count: usize) {
