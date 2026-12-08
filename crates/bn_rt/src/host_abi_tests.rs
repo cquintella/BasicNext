@@ -168,6 +168,23 @@ fn program_context_allows_console_and_refuses_an_unknown_name() {
     let unknown = CString::new("Other").expect("capability");
     assert_eq!(call_allows(ctx, &console), BN_OK);
     assert_ne!(call_allows(ctx, &unknown), BN_OK);
+
+    assert_eq!(
+        super::bn_rt_policy_init(
+            crate::policy::POLICY_VERSION,
+            crate::policy::POLICY_ALL & !crate::policy::POLICY_CONSOLE,
+        ),
+        crate::policy::POLICY_OK
+    );
+    assert_ne!(call_allows(ctx, &console), BN_OK);
+    assert_eq!(
+        super::program_console_write(std::ptr::null_mut(), b"hi".as_ptr(), 2),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(
+        super::program_console_flush(std::ptr::null_mut()),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
 }
 
 fn call_allows(ctx: *const bn_ctx, name: &CString) -> i32 {

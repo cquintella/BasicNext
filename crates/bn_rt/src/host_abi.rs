@@ -62,6 +62,9 @@ extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i
 
 #[allow(unsafe_code, reason = "runtime console slice")]
 extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
+    if !allows(POLICY_CONSOLE) {
+        return bn_abi::HOST_ERR_PERMISSION_DENIED;
+    }
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
         return bn_abi::HOST_ERR_INVALID_INPUT;
@@ -73,6 +76,9 @@ extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length
 }
 
 extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
+    if !allows(POLICY_CONSOLE) {
+        return bn_abi::HOST_ERR_PERMISSION_DENIED;
+    }
     match crate::libc_fflush() {
         Ok(()) => BN_OK,
         Err(error) => bn_abi::host_status_from_io_error(&error),

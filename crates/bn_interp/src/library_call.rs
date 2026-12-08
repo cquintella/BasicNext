@@ -391,11 +391,14 @@ fn record_host_error(frame: &mut Frame<'_>, error: io::Error) -> i32 {
 
 #[allow(unsafe_code, reason = "interp console slice")]
 extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
+    let frame = frame(host);
+    if !frame.policy.allows(POLICY_CONSOLE) {
+        return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
+    }
     // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
     let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+        return record_host_error(frame, io::Error::from(io::ErrorKind::InvalidInput));
     };
-    let frame = frame(host);
     match frame.output.write_all(slice) {
         Ok(()) => BN_OK,
         Err(error) => record_host_error(frame, error),
@@ -404,6 +407,9 @@ extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) ->
 
 extern "C" fn console_flush(host: *mut c_void) -> i32 {
     let frame = frame(host);
+    if !frame.policy.allows(POLICY_CONSOLE) {
+        return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
+    }
     match frame.output.flush() {
         Ok(()) => BN_OK,
         Err(error) => record_host_error(frame, error),

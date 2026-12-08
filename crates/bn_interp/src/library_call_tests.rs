@@ -278,3 +278,30 @@ fn library_call_file_open_and_read_obey_policy_without_leaking_handles() {
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall console_write and console_flush under denied POLICY_CONSOLE"
+)]
+#[test]
+fn library_call_console_write_and_flush_refuse_when_console_policy_is_denied() {
+    let mut policy = bn_rt::Policy::unrestricted();
+    policy.deny_console();
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, policy, 0);
+    assert!(!call.allows("Console"));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.console_write)(ctx.host_context, b"blocked".as_ptr(), 7),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(
+            (table.console_flush)(ctx.host_context),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+    });
+    drop(call);
+    assert!(out.is_empty());
+}

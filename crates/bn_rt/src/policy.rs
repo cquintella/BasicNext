@@ -407,6 +407,10 @@ impl Policy {
         self.effective = self.effective.intersect_mask(mask);
     }
 
+    pub const fn deny_console(&mut self) {
+        self.restrict(!POLICY_CONSOLE);
+    }
+
     pub const fn deny_exec(&mut self) {
         self.restrict(!POLICY_EXEC);
     }
