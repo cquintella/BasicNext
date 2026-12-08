@@ -908,6 +908,14 @@ unsafe fn dispatch_flat(
         }
         [
             FlatArg::U64(a),
+            FlatArg::I32(b),
+            FlatArg::U64(c),
+            FlatArg::U64(d),
+        ] => {
+            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (u64, *c), (u64, *d)))
+        }
+        [
+            FlatArg::U64(a),
             FlatArg::U64(b),
             FlatArg::U64(c),
             FlatArg::U64(d),
