@@ -88,19 +88,11 @@ pub struct CallHost<'a> {
     pub arc: Option<&'a mut bn_rt::arc::ArcCore>,
     /// The policy ceiling of this call.
     pub policy: Policy,
-    /// The program imported `HOST.Console`.
-    pub console: bool,
-    /// The program imported `HOST.FileSystem`.
-    pub filesystem: bool,
 }
 
 impl std::fmt::Debug for CallHost<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CallHost")
-            .field("console", &self.console)
-            .field("filesystem", &self.filesystem)
-            .finish_non_exhaustive()
+        formatter.debug_struct("CallHost").finish_non_exhaustive()
     }
 }
 
@@ -297,8 +289,7 @@ impl NativeProvider {
             callback_host,
             span,
         )?;
-        let mut frame =
-            LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
+        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy);
         if let Some(arc) = host.arc {
             frame.set_arc(arc);
         }
@@ -414,8 +405,6 @@ impl NativeProvider {
     ) -> Result<Value, Diagnostic> {
         self.refresh_pinned_regions(core.memory(), span)?;
         let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
         let has_callbacks = ready
             .entry
             .parameters()
@@ -449,8 +438,6 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
-                    console,
-                    filesystem,
                 },
                 ready,
                 arguments,
@@ -466,8 +453,6 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
-                    console,
-                    filesystem,
                 },
                 ready,
                 arguments,
@@ -489,8 +474,6 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
-                    console,
-                    filesystem,
                 },
                 ready,
                 &prepared,
@@ -550,8 +533,7 @@ impl NativeProvider {
         host: HookHost<'_>,
     ) -> Option<bool> {
         let entry = *self.hooks.get(symbol)?;
-        let mut frame =
-            LibraryCall::with_lazy_clock(host.output, host.policy, host.console, host.filesystem);
+        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy);
         let outcome =
             frame.with_context(|ctx| entry.call(ctx, &[bn_abi::thunk::Argument::Handle(id)]));
         Some(outcome.is_ok())
@@ -589,10 +571,8 @@ impl NativeProvider {
             Some(output_sink),
         );
         let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
         let (output, arc) = core.output_and_arc();
-        let mut frame = LibraryCall::with_lazy_clock(output, policy, console, filesystem);
+        let mut frame = LibraryCall::with_lazy_clock(output, policy);
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             ready.entry.call(
@@ -628,10 +608,8 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let policy = core.host().policy().clone();
-        let console = core.module().console_import.is_some();
-        let filesystem = core.module().filesystem_import.is_some();
         let (output, arc) = core.output_and_arc();
-        let mut frame = LibraryCall::with_lazy_clock(output, policy, console, filesystem);
+        let mut frame = LibraryCall::with_lazy_clock(output, policy);
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             await_entry.call(

@@ -53,7 +53,7 @@ extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i
     let granted = if name == CAPABILITY_CONSOLE {
         allows(POLICY_CONSOLE)
     } else if name == CAPABILITY_FILESYSTEM {
-        allows(POLICY_FILESYSTEM)
+        crate::policy::allows_filesystem()
     } else {
         false
     };

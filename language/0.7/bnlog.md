@@ -31,8 +31,9 @@ must not open a second socket stack directly. `BNWeb` uses `BNLog` for access
 and internal error records. `BNLog` must not depend on `BNWeb` or `HOST.Net`;
 this prevents a logging failure from recursively issuing an HTTP request.
 
-Programs import every module or host capability they use directly. Importing
-`BNWeb` does not introduce a `Net` or `Log` alias into application scope.
+Programs reach `HOST` capabilities directly or through optional aliases (see
+`0.7.md`). Importing `BNWeb` does not introduce a `Net` or `Log` alias into
+application scope.
 
 ## Logging model
 
@@ -64,7 +65,6 @@ surface (`NEW Logger()`, `AddConsole`, `AddFile`, `AddNull`, `SetFormat`,
 
 ```basic
 IMPORT BNLog AS Log
-IMPORT HOST.Console AS CON
 
 FUNCTION Start() AS VOID
     LET app AS Log.Logger OR Error = Log.Logger.New("app", "JSON", "CONSOLE")
@@ -92,11 +92,13 @@ Logger.New(label AS STRING, format AS STRING, destination AS STRING) AS Logger O
   destination per logger; a program that writes to two makes two loggers.
 
 Any other `format`, an empty `destination`, or a `label` out of bounds is
-`INVALID_ARGUMENT`; `"CONSOLE"` without `IMPORT HOST.Console`, or a path
-without `IMPORT HOST.FileSystem`, is `CAPABILITY_REQUIRED`; a file that
-cannot be opened, including one the filesystem policy denies
-(`host.filesystem.mode`), is `IO_FAILED`. `Logger` has no public constructor:
-`NEW Log.Logger()` is a static error (`PRIVATE_ACCESS`).
+`INVALID_ARGUMENT`; `"CONSOLE"` when the effective `HOST` policy refuses
+`HOST.Console`, or a path when the effective `HOST` policy refuses
+`HOST.FileSystem` (for example `host.filesystem.mode = "deny"`), is
+`CAPABILITY_REQUIRED`; a file that cannot be opened, including one the
+filesystem policy denies writing (`host.filesystem.mode = "read-only"` or a
+path outside configured roots), is `IO_FAILED`. `Logger` has no public
+constructor: `NEW Log.Logger()` is a static error (`PRIVATE_ACCESS`).
 
 ### Records
 
@@ -272,8 +274,8 @@ been committed.
 | `DUPLICATE` | 2 | Reserved: no 0.6.5 member returns it (the 0.3 `Fields` did) |
 | `LIMIT` | 3 | A record line past 65,536 bytes |
 | `CLOSED` | 4 | An operation on a closed logger |
-| `IO_FAILED` | 5 | The destination could not be opened, written or flushed, including a file the filesystem policy denies (`host.filesystem.mode`) |
-| `CAPABILITY_REQUIRED` | 6 | A file destination without `IMPORT HOST.FileSystem`, `"CONSOLE"` without `IMPORT HOST.Console` (programs import every capability they use) |
+| `IO_FAILED` | 5 | The destination could not be opened, written or flushed, including a file the filesystem policy denies writing (`host.filesystem.mode = "read-only"` or a path outside configured roots) |
+| `CAPABILITY_REQUIRED` | 6 | `"CONSOLE"` when the effective `HOST` policy refuses `HOST.Console`, or a file destination when the effective `HOST` policy refuses `HOST.FileSystem` (`host.filesystem.mode = "deny"`) |
 | `TIMEOUT` | 7 | `Flush` or `Close` ran past its timeout |
 | `UNAVAILABLE` | 8 | The operation or provider is not available |
 

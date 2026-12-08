@@ -138,4 +138,22 @@ fn policy_bits_are_the_runtime_bits() {
             CapabilitySet::from_bits(runtime_bit)
         );
     }
+
+    let binding = bn_ir::binding::BindingTable {
+        uses: vec!["Console".into(), "FileSystem".into()],
+        ..bn_ir::binding::BindingTable::default()
+    };
+    let with_library = Module {
+        library_modules: [(ModuleId(1), "BNLog".into())].into(),
+        library_bindings: [(ModuleId(1), std::sync::Arc::new(binding))].into(),
+        ..Module::default()
+    };
+    assert_eq!(
+        Some(crate::policy_ceiling(&with_library)),
+        CapabilitySet::from_bits(
+            bn_capability::POLICY_CONSOLE
+                | bn_capability::POLICY_FILESYSTEM
+                | bn_capability::POLICY_DISPATCH
+        )
+    );
 }

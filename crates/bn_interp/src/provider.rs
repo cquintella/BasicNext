@@ -118,19 +118,11 @@ pub struct HookHost<'a> {
     pub output: &'a mut dyn Write,
     /// The policy ceiling of the program.
     pub policy: bn_rt::Policy,
-    /// The program imported `HOST.Console`.
-    pub console: bool,
-    /// The program imported `HOST.FileSystem`.
-    pub filesystem: bool,
 }
 
 impl std::fmt::Debug for HookHost<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("HookHost")
-            .field("console", &self.console)
-            .field("filesystem", &self.filesystem)
-            .finish_non_exhaustive()
+        formatter.debug_struct("HookHost").finish_non_exhaustive()
     }
 }
 

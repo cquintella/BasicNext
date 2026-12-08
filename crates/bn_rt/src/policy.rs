@@ -362,6 +362,13 @@ impl Policy {
         self.effective.contains_mask(capability)
     }
 
+    /// Returns whether both the `HOST.FileSystem` capability bit and the
+    /// filesystem policy allow filesystem access (`mode != "deny"`).
+    #[must_use]
+    pub fn allows_filesystem(&self) -> bool {
+        self.allows(POLICY_FILESYSTEM) && self.fs.allows_capability()
+    }
+
     /// The HOST.Exec policy for one call.
     #[must_use]
     pub const fn exec(&self) -> bn_host_exec::Policy {
@@ -571,6 +578,12 @@ pub fn native_roots() -> Vec<PathBuf> {
 /// Runs `f` against the effective filesystem policy.
 pub fn with_fs<T>(f: impl FnOnce(&FsPolicy) -> T) -> T {
     f(current().fs())
+}
+
+/// Returns whether the live policy allows `HOST.FileSystem` (`mode != "deny"`).
+#[must_use]
+pub fn allows_filesystem() -> bool {
+    current().allows_filesystem()
 }
 
 pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {

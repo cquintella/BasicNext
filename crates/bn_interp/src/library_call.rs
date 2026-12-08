@@ -57,8 +57,6 @@ struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
     timestamp_ms: Option<i64>,
-    console_import: bool,
-    filesystem_import: bool,
     files: HashMap<u64, File>,
     next: u64,
     last_error: Option<io::Error>,
@@ -100,13 +98,7 @@ impl std::fmt::Debug for LibraryCall<'_> {
 
 impl<'a> LibraryCall<'a> {
     #[must_use]
-    pub fn new(
-        output: &'a mut dyn Write,
-        policy: bn_rt::Policy,
-        timestamp_ms: i64,
-        console_import: bool,
-        filesystem_import: bool,
-    ) -> Self {
+    pub fn new(output: &'a mut dyn Write, policy: bn_rt::Policy, timestamp_ms: i64) -> Self {
         let host = bn_host_v1::new(
             allows,
             console_write,
@@ -131,8 +123,6 @@ impl<'a> LibraryCall<'a> {
                 output,
                 policy,
                 timestamp_ms: Some(timestamp_ms),
-                console_import,
-                filesystem_import,
                 files: HashMap::new(),
                 next: 1,
                 last_error: None,
@@ -148,12 +138,7 @@ impl<'a> LibraryCall<'a> {
     /// Creates a library call context that reads `bn_rt::timestamp_ms()` on
     /// demand only if the library invokes the host timestamp callback.
     #[must_use]
-    pub fn with_lazy_clock(
-        output: &'a mut dyn Write,
-        policy: bn_rt::Policy,
-        console_import: bool,
-        filesystem_import: bool,
-    ) -> Self {
+    pub fn with_lazy_clock(output: &'a mut dyn Write, policy: bn_rt::Policy) -> Self {
         let host = bn_host_v1::new(
             allows,
             console_write,
@@ -178,8 +163,6 @@ impl<'a> LibraryCall<'a> {
                 output,
                 policy,
                 timestamp_ms: None,
-                console_import,
-                filesystem_import,
                 files: HashMap::new(),
                 next: 1,
                 last_error: None,
@@ -393,8 +376,8 @@ extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
     };
     let frame = frame(host);
     let granted = match name.as_str() {
-        CAPABILITY_CONSOLE => frame.console_import && frame.policy.allows(POLICY_CONSOLE),
-        CAPABILITY_FILESYSTEM => frame.filesystem_import && frame.policy.allows(POLICY_FILESYSTEM),
+        CAPABILITY_CONSOLE => frame.policy.allows(POLICY_CONSOLE),
+        CAPABILITY_FILESYSTEM => frame.policy.allows_filesystem(),
         _ => false,
     };
     if granted { BN_OK } else { HOST_REFUSED }
@@ -451,7 +434,7 @@ extern "C" fn file_open_mode(
     };
     let handle = {
         let frame = frame(host);
-        if !frame.filesystem_import || !frame.policy.allows(POLICY_FILESYSTEM) {
+        if !frame.policy.allows(POLICY_FILESYSTEM) {
             return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
         }
         match frame.policy.fs().open(Path::new(&text), open_mode) {

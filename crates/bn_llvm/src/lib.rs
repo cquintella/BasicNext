@@ -458,10 +458,10 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
             _ => {}
         }
     }
-    // The capabilities the program uses, with or without `IMPORT`; a
-    // standard library's console and file destinations still follow
-    // `IMPORT HOST.Console` and `IMPORT HOST.FileSystem`, as its contract
-    // states, so those imports count too.
+    // The capabilities the program uses directly, through optional `IMPORT`
+    // aliases, or through imported native libraries whose `.binding` declares
+    // `uses <Capability>`. Runtime `bnconfig.toml` still narrows or denies
+    // these capabilities at startup.
     let uses = &module.host_uses;
     for (used, capability) in [
         (uses.clock, Capability::Clock),
@@ -477,6 +477,22 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
     ] {
         if used.is_some() {
             ceiling = ceiling.with(capability);
+        }
+    }
+    let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
+    tables.sort_by_key(|(id, _)| id.0);
+    for (_, table) in tables {
+        for capability in &table.uses {
+            match capability.as_str() {
+                "Clock" => ceiling = ceiling.with(Capability::Clock),
+                "Console" => ceiling = ceiling.with(Capability::Console),
+                "FileSystem" => ceiling = ceiling.with(Capability::FileSystem),
+                "Net" => ceiling = ceiling.with(Capability::Net),
+                "Random" => ceiling = ceiling.with(Capability::Random),
+                "Exec" => ceiling = ceiling.with(Capability::Exec),
+                "Env" => ceiling = ceiling.with(Capability::Env),
+                _ => {}
+            }
         }
     }
     if !module.library_modules.is_empty() {

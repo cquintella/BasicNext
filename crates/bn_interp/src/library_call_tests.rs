@@ -15,7 +15,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     assert!(!policy.allows(POLICY_FILESYSTEM));
     let mut output = Vec::new();
     {
-        let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000, true, true);
+        let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
         call.console(b"hi").expect("console write");
         assert!(call.allows("Console"));
         assert!(!call.allows("FileSystem"));
@@ -39,7 +39,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     }
     {
         let allowed_policy = HostEnv::system(Vec::new()).policy().clone();
-        let mut call = LibraryCall::new(&mut output, allowed_policy, 1_700_000_000_000, true, true);
+        let mut call = LibraryCall::new(&mut output, allowed_policy, 1_700_000_000_000);
         let missing = std::env::temp_dir()
             .join(format!("bn-libcall-notfound-{}", std::process::id()))
             .join("nested.log");
@@ -53,13 +53,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
         );
     }
     {
-        let mut call = LibraryCall::new(
-            &mut output,
-            host.policy().clone(),
-            1_700_000_000_000,
-            true,
-            true,
-        );
+        let mut call = LibraryCall::new(&mut output, host.policy().clone(), 1_700_000_000_000);
 
         let mut outcome = 0;
         let args = [42u64];
@@ -89,7 +83,7 @@ fn reentrant_invoke_can_call_host_without_aliasing() {
     let policy = host.policy().clone();
     let mut output = Vec::new();
     {
-        let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000, true, false);
+        let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
         let mut ctx_ptr: *const bn_abi::bn_ctx = std::ptr::null();
         call.with_context(|ctx| {
             ctx_ptr = std::ptr::from_ref(ctx);
@@ -168,7 +162,7 @@ fn library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_de
 
     let mut out = Vec::new();
     let mut arc = bn_rt::arc::ArcCore::new();
-    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0, true, false);
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
     call.set_arc(&mut arc);
 
     let destroyed = AtomicUsize::new(0);
@@ -241,7 +235,7 @@ fn library_call_file_open_and_read_obey_policy_without_leaking_handles() {
     let mut ro_policy = bn_rt::Policy::unrestricted();
     ro_policy.fs_mut().set_read_only();
     let mut out = Vec::new();
-    let mut call = LibraryCall::new(&mut out, ro_policy, 0, true, true);
+    let mut call = LibraryCall::new(&mut out, ro_policy, 0);
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };

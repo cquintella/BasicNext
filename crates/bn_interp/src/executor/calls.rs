@@ -242,16 +242,9 @@ impl<'a> Executor<'a, '_> {
             Some(sink),
         );
         let policy = self.host.policy().clone();
-        let console = self.module.console_import.is_some();
-        let filesystem = self.module.filesystem_import.is_some();
         let mut out_handle = 0_u64;
         let (status, report) = {
-            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
-                self.output,
-                policy,
-                console,
-                filesystem,
-            );
+            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(self.output, policy);
             frame.set_arc(&mut self.arc);
             let status = frame.with_context(|ctx| {
                 bn_rt::task_abi::bn_rt_core_async_submit(
@@ -306,17 +299,10 @@ impl<'a> Executor<'a, '_> {
             }
         };
         let policy = self.host.policy().clone();
-        let console = self.module.console_import.is_some();
-        let filesystem = self.module.filesystem_import.is_some();
         let mut result = bn_abi::callback::BnCallbackValue::null();
         let mut error = bn_abi::callback::BnCallbackError::empty();
         let (status, report) = {
-            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
-                self.output,
-                policy,
-                console,
-                filesystem,
-            );
+            let mut frame = crate::library_call::LibraryCall::with_lazy_clock(self.output, policy);
             frame.set_arc(&mut self.arc);
             let status = frame.with_context(|ctx| {
                 bn_rt::task_abi::bn_rt_core_async_await(
