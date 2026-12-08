@@ -156,6 +156,17 @@ Print help text and exit.
 .B BNR_HISTORY_FILE
 Override default path for command history file (defaults to
 .IR ~/.bn_history ).
+.TP
+.B BN_HOME
+Explicit Basic Next home for the standard-library modules (see
+.BR bni (1)).
+.TP
+.B BN_HOST_CONFIG
+Path to the HOST runtime configuration file, including
+.B [host.libraries]
+.B native_roots
+for authorized native provider shared objects (see
+.BR bni (1)).
 .SH SEE ALSO
 .BR bni (1),
 .BR bnc (1),

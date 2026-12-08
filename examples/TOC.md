@@ -10,6 +10,7 @@ This document provides a comprehensive catalog of all example programs in the `e
 - [div.bn](div.bn): Integer division (`DIV`) and remainder arithmetic (`%`).
 - [control-flow.bn](control-flow.bn): Flow control constructs including block `IF`/`ELSE`, inline conditionals, `WHILE`, `REPEAT...UNTIL`, counted `FOR`, and vector `FOR EACH`.
 - [conversions.bn](conversions.bn): Explicit type conversions using `AS`, string concatenation, and numeric truncation semantics.
+- [str_val_len.bn](str_val_len.bn): Core built-in functions `STR` (numeric-to-string), `VAL` (string-to-float prefix), and `LEN` (Unicode scalar and vector length).
 - [lexical.bn](lexical.bn): Lexical syntax specification validation covering identifiers, comments, escape sequences, and numerical literals.
 - [type_test.bn](type_test.bn): Dynamic and static type inspection, union types (`OR`), and runtime type queries using `IS`.
 - [global.bn](global.bn): Module-level global declarations and scope lifetime.
@@ -26,12 +27,12 @@ This document provides a comprehensive catalog of all example programs in the `e
 
 ## Standard Library Tours
 
-- [bnmath_tour.bn](bnmath_tour.bn): Complete validation suite for `BNMath` APIs including trigonometry, logarithms, limits, rounding, and descriptive statistics.
+- [bnmath_tour.bn](bnmath_tour.bn): Core numeric, `VAL`/`STR`/`LEN`, vector, and temporal tour (the full `IMPORT BNMath` tour lives in the standard-library repository).
 - [math_expressions.bn](math_expressions.bn): Numerical evaluation using compound `BNMath` operators and precedence rules.
 - [bncrypto_tour.bn](bncrypto_tour.bn): Comprehensive tour of cryptographic primitives in `BNCrypto` (SHA-256, SHA-512, AES-GCM, HMAC, UUIDv4/v7, and random generation).
 - [bndata_tour.bn](bndata_tour.bn): Data processing with `BNData.DataFrame`, covering column management, selections, joins, and CSV I/O.
 - [bnlog_tour.bn](bnlog_tour.bn): Structured logging tour using `BNLog` across multiple output formats, log levels, and destinations.
-- [bnstring_tour.bn](bnstring_tour.bn): String manipulation methods provided by the standard `BNString` library module.
+- [bnstring_tour.bn](bnstring_tour.bn): String manipulation, `ToNumber` strict decimal literal parsing, and tokenization provided by the standard `BNString` library module.
 - [filesystem_tour.bn](filesystem_tour.bn): File system I/O via `HOST.FileSystem` covering open modes, reading, writing, seeking, and path handling.
 - [clock.bn](clock.bn): High-resolution timestamps and monotonic execution benchmarking using `HOST.Clock`.
 - [host_start.bn](host_start.bn): Read arguments and the environment in `Start` and write diagnostics with `EPRINT`.

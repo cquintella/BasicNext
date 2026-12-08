@@ -100,36 +100,56 @@ explicit file and permission from the host.
 
 ## Installation
 
+Download the installer, verify its SHA-256 checksum before running it, and then execute it. During bootstrap installation, the installer also verifies the SHA-256 hash of every downloaded release package (`bni`, `bnc`, `bnr`, and `libbn_rt.a` / `bn_rt.lib`) against the release's `SHA256SUMS`, prints the verification result for each package, and stops on any mismatch.
+
+| Installer | SHA-256 |
+| --- | --- |
+| [`scripts/install.sh`](scripts/install.sh) | `cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1` |
+| [`scripts/install.ps1`](scripts/install.ps1) | `7f14ed6f49b44f28f09d94d955a6dbf614dbe0272616eab45dfa4768f7c55ea9` |
+
 **Linux / macOS**
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh | bash
+curl -fsSL -o install.sh https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh
+echo "cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1  install.sh" | shasum -a 256 -c -
+bash install.sh
+```
+
+On Linux distributions without `shasum`, use `sha256sum -c -` instead:
+
+```shell
+echo "cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1  install.sh" | sha256sum -c -
 ```
 
 The script asks for a prefix (`$HOME/basicnext`, `/opt/basicnext`,
-`/usr/local`, or another path), then installs the latest release's `bni`,
-`bnc` and `bnr` (checksum-verified; for a release that ships no `bnr` binary,
-such as 0.6.9, it builds the REPL from that release's source when `cargo` is
-installed), the standard-library modules, the diagnostics
-catalog, and the man pages. It uses `sudo` only when the prefix is not
-writable, and builds from source with `cargo` when the release has no binary
-for your platform. Skip the menu with `--prefix DIR`; pin a release with
-`BN_VERSION=v0.6.9`. The install writes `$HOME/.basicnext/uninstall.sh`.
+`/usr/local`, or another path), then downloads and verifies the latest
+release's `bni`, `bnc`, `bnr`, and `libbn_rt.a` against `SHA256SUMS` (for an
+older release without a `bnr` binary, such as 0.6.9, it builds the REPL from
+that release's source when `cargo` is installed), plus the standard-library
+modules, the diagnostics catalog, and the man pages. It uses `sudo` only when
+the prefix is not writable, and builds from source with `cargo` when the
+release has no binary for your platform. Skip the menu with `--prefix DIR`;
+pin a release with `BN_VERSION=v0.7.1`. The install writes
+`$HOME/.basicnext/uninstall.sh`.
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 | iex
+Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 -OutFile install.ps1
+$expected = '7f14ed6f49b44f28f09d94d955a6dbf614dbe0272616eab45dfa4768f7c55ea9'
+$actual = (Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $expected) { throw "install.ps1 SHA-256 mismatch: $actual" }
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 The script installs to `%LOCALAPPDATA%\Programs\BasicNext` without administrator
 rights, or to `$env:BN_PREFIX`. It downloads the latest release's `bni.exe`,
-`bnc.exe`, `bnr.exe` and `bn_rt.lib` (checksum-verified against `SHA256SUMS`;
-without a `bnr.exe` asset, as in 0.6.9, it builds the REPL from source when
-`cargo` is installed), the
-standard-library modules, and the diagnostics catalog, updates the user `PATH`,
-and writes `%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
-`$env:BN_VERSION = 'v0.6.9'`.
+`bnc.exe`, `bnr.exe`, and `bn_rt.lib` (verifying and reporting each package's
+SHA-256 against `SHA256SUMS`; without a `bnr.exe` asset, as in 0.6.9, it builds
+the REPL from source when `cargo` is installed), the standard-library modules,
+and the diagnostics catalog, updates the user `PATH`, and writes
+`%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
+`$env:BN_VERSION = 'v0.7.1'`.
 
 Or from a local repository checkout:
 
@@ -163,12 +183,14 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/hello.bn`](examples/hello.bn) | Minimal `Start` |
 | [`examples/language-tour.bn`](examples/language-tour.bn) | Broad language surface |
 | [`examples/conversions.bn`](examples/conversions.bn) | Every `AS` conversion |
+| [`examples/str_val_len.bn`](examples/str_val_len.bn) | Core built-ins `STR`, `VAL`, and `LEN` |
+| [`examples/bnmath_tour.bn`](examples/bnmath_tour.bn) | Core numeric, `VAL`/`STR`/`LEN`, vector, and temporal tour |
 | [`examples/filesystem_tour.bn`](examples/filesystem_tour.bn) | `HOST.FileSystem` |
 | [`examples/socket.bn`](examples/socket.bn) | `HOST.Net` |
 | [`examples/host_config_registry.bn`](examples/host_config_registry.bn) | `HOST.Config` registry: read, write and read back each key, with [`host_config_registry.toml`](examples/host_config_registry.toml) (run on a copy) |
 | [`examples/exec-demo.bn`](examples/exec-demo.bn) | `HOST.Exec` |
 | [`examples/bnlog_tour.bn`](examples/bnlog_tour.bn) | `BNLog` console and file transports |
-| [`examples/bnstring_tour.bn`](examples/bnstring_tour.bn) | `BNString` |
+| [`examples/bnstring_tour.bn`](examples/bnstring_tour.bn) | `BNString` (`String`, `Tokenizer`, and strict `ToNumber`) |
 | [`examples/bncrypto_tour.bn`](examples/bncrypto_tour.bn) | `BNCrypto` two-layer API, envelopes, signatures, passwords and post-quantum |
 | [`examples/bndata_tour.bn`](examples/bndata_tour.bn) | `BNData` and CSV |
 | [`examples/sqlite.bn`](examples/sqlite.bn) | `BNSqlite` database operations and transactions |
@@ -187,6 +209,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 - **Native members and `HOST.NativeHandle`**: bodyless functions, methods, and constructors declare native operations without new keywords; classes extending `HOST.NativeHandle` (`IMPORT HOST.NativeHandle` can give it an alias) represent ARC-managed opaque native handles whose provider destructor runs when the last strong reference ends.
 - **Binding descriptor v2 and interface hashing**: companion `.binding` descriptors (`binding 2`, `abi 0`, `archive`, `uses`) are cross-checked against provider symbols and `bn_<lib>_library_info` (`abi_version` and 32-byte `bn-interface-1` SHA-256 hash) across Mach-O 64, ELF64, and COFF/PE32+.
 - **Run-time shared-object loading (`bni run` and `bnc --dynamic-libraries`)**: authorized shared objects resolve before `Start` from the backend native home (`<prefix>/lib/<os>-<arch>/` or `<executable dir>/lib/<os>-<arch>/`) and `host.libraries.native_roots` in `bnconfig.toml`, with pre-load ownership, permission, symlink/reparse-point, ABI, and interface-hash verification (`LIBRARY_LOAD_REFUSED`, exit status 2 before any initializer runs).
+- **Built-in `VAL` and `STR` conversions and `ALLOCATION_TOO_LARGE` stop**: core built-in `VAL(text AS STRING) AS FLOAT` (classic BASIC numeric prefix parsing, moved out of `BNMath`) and `STR(numeric) AS STRING` (canonical formatting identical to `AS STRING`) are available without imports across `bni`, `bnc`, and `bni lsp`; `ALLOCATION_TOO_LARGE` is registered in `bn_diag::library_stop` for native library allocation-limit stops; `install.sh` and `install.ps1` verify and report per-package SHA-256 checksums against `SHA256SUMS` (fail-closed on any mismatch) with script hashes published in this README.
 - **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); `config.toml` uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
 
 ### 0.6.14

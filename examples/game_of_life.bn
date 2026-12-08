@@ -221,12 +221,12 @@ FUNCTION Start() AS VOID
         IF arg = "-d" OR arg = "--delay" THEN
             IF i + 1 < argCount THEN
                 i += 1
-                delaySeconds = Math.VAL(HOST.Args[i]) AS INTEGER
+                delaySeconds = VAL(HOST.Args[i]) AS INTEGER
             END IF
         ELSE IF arg = "-r" OR arg = "-g" OR arg = "--rounds" OR arg = "--generations" THEN
             IF i + 1 < argCount THEN
                 i += 1
-                rounds = Math.VAL(HOST.Args[i]) AS INTEGER
+                rounds = VAL(HOST.Args[i]) AS INTEGER
             END IF
         ELSE IF arg = "-p" OR arg = "--pattern" THEN
             IF i + 1 < argCount THEN
@@ -237,9 +237,9 @@ FUNCTION Start() AS VOID
             rounds = 0
         ELSE
             IF i = 1 THEN
-                rounds = Math.VAL(arg) AS INTEGER
+                rounds = VAL(arg) AS INTEGER
             ELSE IF i = 2 THEN
-                delaySeconds = Math.VAL(arg) AS INTEGER
+                delaySeconds = VAL(arg) AS INTEGER
             ELSE IF i = 3 THEN
                 preset = arg
             END IF

@@ -3,7 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// bnmath_tour.bn — core numeric, vector, and temporal tour.
+// bnmath_tour.bn — core numeric, conversion (VAL/STR/LEN), vector, and temporal tour.
+// For the full BNMath module tour (IMPORT BNMath AS Math), see bnstd/examples/bnmath_tour.bn.
 
 FUNCTION CheckInteger(label AS STRING, expected AS INTEGER, got AS INTEGER) AS VOID
     IF expected = got THEN
@@ -71,8 +72,13 @@ FUNCTION Start() AS VOID
     CheckInteger("MAX(2, 9)", 9, MaxInt(2, 9))
     CheckFloat("POW(2, 3)", 8.0, 2.0 ** 3.0)
     CheckFloat("FMA(2, 3, 4)", 10.0, 2.0 * 3.0 + 4.0)
+    CheckFloat("VAL(\" 3.14\")", 3.14, VAL(" 3.14"))
+    CheckFloat("VAL(\"abc\")", 0.0, VAL("abc"))
+    CheckBoolean("STR(42) = \"42\"", TRUE, STR(42) = "42")
+    CheckBoolean("STR(2.5) = \"2.5\"", TRUE, STR(2.5) = "2.5")
 
     LET samples AS INTEGER[4] = [1, 2, 2, 5]
+    CheckInteger("LEN(samples)", 4, LEN(samples))
     CheckInteger("MIN(vector)", 1, samples[0])
     CheckInteger("MAX(vector)", 5, samples[3])
     CheckFloat("MEAN([1,2,2,5])", 2.5, Mean4(samples))

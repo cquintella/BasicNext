@@ -48,10 +48,9 @@
     PATH to use bnc. bni does not need it.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 | iex
-
-.EXAMPLE
-    powershell -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 | iex"
+    Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 -OutFile install.ps1
+    (Get-FileHash install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()  # compare with README.md
+    powershell -ExecutionPolicy Bypass -File .\install.ps1
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Prefix C:\Tools\BasicNext
@@ -100,12 +99,17 @@ function Assert-ReleaseAsset(
     }
     $pattern = '\s' + [regex]::Escape($AssetName) + '$'
     $checksumLine = Get-Content $ChecksumsPath | Where-Object { $_ -match $pattern } | Select-Object -First 1
-    if (-not $checksumLine) { throw "$AssetName is absent from SHA256SUMS" }
+    if (-not $checksumLine) {
+        Write-Log "    verify ${AssetName}: SHA-256 FAILED (absent from SHA256SUMS)"
+        throw "$AssetName is absent from SHA256SUMS"
+    }
     $expected = ($checksumLine -split '\s+')[0].ToLowerInvariant()
     $actual = (Get-FileHash $AssetPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $expected) {
-        throw "SHA256 mismatch for $AssetName (expected $expected, got $actual)"
+        Write-Log "    verify ${AssetName}: SHA-256 FAILED (expected $expected, got $actual)"
+        throw "SHA-256 mismatch for $AssetName (expected $expected, got $actual)"
     }
+    Write-Log "    verify ${AssetName}: SHA-256 OK ($actual)"
 }
 
 function Receive-ReleaseAsset(
@@ -179,13 +183,24 @@ if (-not $repoRoot) {
     }
     $SourceArchive = Join-Path $BootstrapDir 'source.zip'
     Write-Log "==> Basic Next $Tag"
+    Write-Log "    downloaded SHA256SUMS for $Tag"
     Write-Log "==> Downloading source archive (modules, catalog)"
     if (Test-Path -LiteralPath $SourceUri -PathType Leaf) {
         Copy-Item -LiteralPath $SourceUri $SourceArchive
     } else {
         Invoke-WebRequest -UseBasicParsing -Uri $SourceUri -OutFile $SourceArchive
     }
-    Write-Log "==> Downloading prebuilt executables for windows-x86_64"
+    $NamedZip = "BasicNext-$Tag.zip"
+    $TagZip = "$Tag.zip"
+    if (Get-Content $Checksums | Where-Object { $_ -match ('\s' + [regex]::Escape($NamedZip) + '$') }) {
+        Assert-ReleaseAsset $Checksums $SourceArchive $NamedZip
+    } elseif (Get-Content $Checksums | Where-Object { $_ -match ('\s' + [regex]::Escape($TagZip) + '$') }) {
+        Assert-ReleaseAsset $Checksums $SourceArchive $TagZip
+    } else {
+        $srcActual = (Get-FileHash $SourceArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Log "    source archive ($TagZip): SHA-256 $srcActual (GitHub tag archive; not listed in SHA256SUMS)"
+    }
+    Write-Log "==> Downloading and verifying prebuilt packages for windows-x86_64"
 
     foreach ($AssetName in @(
             'bni-windows-x86_64.exe',
@@ -196,7 +211,6 @@ if (-not $repoRoot) {
         Receive-ReleaseAsset $Base $AssetName $AssetPath
         Assert-ReleaseAsset $Checksums $AssetPath $AssetName
     }
-    Write-Log "    checksums OK"
 
     Expand-Archive -LiteralPath $SourceArchive -DestinationPath $BootstrapDir -Force
     $SourceRoot = Get-ChildItem $BootstrapDir -Directory |
@@ -230,6 +244,7 @@ if (-not $repoRoot) {
     } else {
         Write-Log "    note: no bnr asset in $Tag and no cargo (or no REPL in this tag); installing without bnr"
     }
+    Write-Log "    all downloaded release packages verified against SHA256SUMS"
     $NoBuild = $true
 }
 Set-Location $repoRoot

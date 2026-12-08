@@ -1,0 +1,45 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Core built-ins STR, VAL, and LEN.
+// Spec: language/0.7/0.7.md ("Core built-in functions").
+
+FUNCTION Start() AS VOID
+    // STR converts any numeric value to its canonical STRING text (same as AS STRING).
+    LET count AS INTEGER = 42
+    LET big AS INT64 = 3000000000
+    LET ratio AS FLOAT = 1 / 4
+    LET tenth AS FLOAT32 = 0.1
+    PRINT "STR integer:", STR(count)
+    PRINT "STR int64:", STR(big)
+    PRINT "STR float:", STR(ratio)
+    PRINT "STR float32:", STR(tenth)
+    PRINT "STR matches AS STRING:", STR(count) = (count AS STRING), STR(ratio) = (ratio AS STRING)
+    PRINT "joined:", "count=" + STR(count) + ", ratio=" + STR(ratio)
+
+    // VAL parses a classic BASIC numeric prefix to FLOAT (leading whitespace skipped,
+    // trailing non-numeric text ignored, invalid prefix returns 0.0).
+    PRINT "VAL integer:", VAL("42")
+    PRINT "VAL decimal:", VAL("10.5")
+    PRINT "VAL signed prefix:", VAL("  -3.25kg")
+    PRINT "VAL empty:", VAL("")
+    PRINT "VAL non-numeric:", VAL("abc")
+
+    // LEN returns the Unicode scalar count of a STRING and element count of a vector.
+    LET ascii AS STRING = "Basic Next"
+    LET accented AS STRING = "ação"
+    LET emoji AS STRING = "BN😀!"
+    PRINT "LEN ascii:", LEN(ascii)
+    PRINT "LEN accented:", LEN(accented)
+    PRINT "LEN emoji:", LEN(emoji)
+    PRINT "LEN empty:", LEN("")
+
+    LET scores AS INTEGER[4] = [10, 20, 30, 40]
+    PRINT "LEN vector:", LEN(scores)
+
+    // Round-trip: number -> STR -> VAL -> LEN.
+    LET formatted AS STRING = STR(count)
+    PRINT "round-trip:", formatted, LEN(formatted), VAL(formatted)
+END FUNCTION

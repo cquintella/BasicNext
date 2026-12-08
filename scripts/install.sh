@@ -40,13 +40,18 @@
 #   4) Other path…
 # The prompt reads /dev/tty so `curl | bash` still works.
 #
-# Outside a checkout (curl | bash) the script bootstraps itself: it resolves the
-# latest release (or $BN_VERSION, e.g. v0.6.1; a 0.5 tag installs bn + bnc), downloads that tag's source
-# tarball for the modules/catalog/man pages, then the prebuilt bni/bnc for this
-# OS/arch verified against the release's SHA256SUMS; if the release has no
-# asset for this platform it builds from the tarball with cargo instead.
+# Outside a checkout the script bootstraps itself: it resolves the latest
+# release (or $BN_VERSION, e.g. v0.7.1; a 0.5 tag installs bn + bnc), downloads
+# the release's SHA256SUMS and tag source tarball for the modules/catalog/man
+# pages, then downloads each prebuilt binary/runtime for this OS/arch and
+# verifies its SHA-256 hash against SHA256SUMS (failing closed on any mismatch).
+# If the release has no prebuilt asset for this platform it builds from the
+# source tarball with cargo instead.
 #
-#   curl -fsSL https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh | bash
+# Recommended (download, verify SHA-256 from README.md, then run):
+#   curl -fsSL -o install.sh https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh
+#   echo "<sha256-from-README>  install.sh" | shasum -a 256 -c -   # or sha256sum -c -
+#   bash install.sh
 set -euo pipefail
 
 # PREFIX left unset until --prefix / PREFIX= / the install-location menu resolves it.
@@ -64,8 +69,6 @@ UNINSTALL_SCRIPT="$BN_STATE_DIR/uninstall.sh"
 MANIFEST=$(mktemp)
 trap 'rm -f "$MANIFEST"' EXIT
 
-mkdir -p "$BN_STATE_DIR"
-
 log() {
   echo "$*"
   echo "$*" >>"$INSTALL_LOG"
@@ -74,6 +77,51 @@ log() {
 record() {
   printf '%s\n' "$1" >>"$MANIFEST"
   echo "    installed: $1" >>"$INSTALL_LOG"
+}
+
+compute_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{ print tolower($1) }'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{ print tolower($1) }'
+  else
+    echo "error: sha256sum or shasum is required to verify package integrity" >&2
+    exit 1
+  fi
+}
+
+checksum_has_asset() {
+  local checksums="$1"
+  local asset_name="$2"
+  [[ -f "$checksums" ]] && awk -v n="$asset_name" '$2 == n { found = 1; exit } END { exit(found ? 0 : 1) }' "$checksums"
+}
+
+verify_sha256() {
+  local file="$1"
+  local asset_name="$2"
+  local checksums="$3"
+  local expected actual
+  expected=$(awk -v n="$asset_name" '$2 == n { print tolower($1); exit }' "$checksums")
+  actual=$(compute_sha256 "$file")
+  if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+    log "    verify $asset_name: SHA-256 FAILED (expected ${expected:-<absent>}, got $actual)"
+    echo "error: SHA-256 mismatch for $asset_name (expected ${expected:-<absent>}, got $actual)" >&2
+    exit 1
+  fi
+  log "    verify $asset_name: SHA-256 OK ($actual)"
+}
+
+fetch_release_asset() {
+  local base="$1"
+  local asset_name="$2"
+  local dest="$3"
+  if [[ -d "$base" ]]; then
+    [[ -f "$base/$asset_name" ]] || return 1
+    cp "$base/$asset_name" "$dest"
+  else
+    curl -fsSL -o "$dest" "${base%/}/$asset_name"
+  fi
 }
 
 ask_prefix() {
@@ -122,7 +170,7 @@ while (($# > 0)); do
       PREFIX="$2"; PREFIX_SET=1; shift 2 ;;
     --no-build) BUILD=0; shift ;;
     -h|--help)
-      if [[ -f "$0" ]]; then sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+      if [[ -f "$0" ]]; then sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
       else echo "usage: install.sh [--prefix DIR] [--no-build]  (PREFIX, BN_VERSION, BN_STATE_DIR env also honoured)"; fi
       exit 0 ;;
     *) echo "error: unknown argument '$1'" >&2; exit 2 ;;
@@ -134,6 +182,7 @@ if ((PREFIX_SET == 0)); then
 fi
 [[ -n "$PREFIX" ]] || { echo "error: empty PREFIX" >&2; exit 2; }
 
+mkdir -p "$BN_STATE_DIR"
 {
   echo "===== Basic Next install $(date '+%Y-%m-%d %H:%M:%S %z') ====="
   echo "user=$(id -un) host=$(uname -n) os=$(uname -s) arch=$(uname -m)"
@@ -158,9 +207,12 @@ case "$_self" in
     ;;
 esac
 if ((_bootstrap)); then
-  for tool in curl tar; do
+  for tool in tar; do
     command -v "$tool" >/dev/null 2>&1 || { echo "error: $tool is required" >&2; exit 1; }
   done
+  if [[ -z "${BN_RELEASE_BASE:-}" || ! -d "${BN_RELEASE_BASE:-}" ]]; then
+    command -v curl >/dev/null 2>&1 || { echo "error: curl is required" >&2; exit 1; }
+  fi
   tag="${BN_VERSION:-}"
   if [[ -z "$tag" ]]; then
     tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
@@ -169,9 +221,32 @@ if ((_bootstrap)); then
   fi
   work=$(mktemp -d)
   trap 'rm -rf "$work"; rm -f "$MANIFEST"' EXIT
+  base="${BN_RELEASE_BASE:-https://github.com/$REPO/releases/download/$tag}"
   log "==> Basic Next $tag"
-  log "==> Downloading source tree (modules, catalog, man page)"
-  curl -fsSL "https://github.com/$REPO/archive/refs/tags/$tag.tar.gz" | tar -xzf - -C "$work"
+
+  have_checksums=0
+  if fetch_release_asset "$base" "SHA256SUMS" "$work/SHA256SUMS" 2>/dev/null; then
+    have_checksums=1
+    log "    downloaded SHA256SUMS for $tag"
+  fi
+
+  log "==> Downloading source archive (modules, catalog, man pages)"
+  source_archive="$work/source.tar.gz"
+  if [[ -n "${BN_SOURCE_TARBALL:-}" && -f "${BN_SOURCE_TARBALL:-}" ]]; then
+    cp "$BN_SOURCE_TARBALL" "$source_archive"
+  else
+    source_url="${BN_SOURCE_TARBALL:-https://github.com/$REPO/archive/refs/tags/$tag.tar.gz}"
+    curl -fsSL -o "$source_archive" "$source_url"
+  fi
+  if ((have_checksums)) && checksum_has_asset "$work/SHA256SUMS" "BasicNext-$tag.tar.gz"; then
+    verify_sha256 "$source_archive" "BasicNext-$tag.tar.gz" "$work/SHA256SUMS"
+  elif ((have_checksums)) && checksum_has_asset "$work/SHA256SUMS" "$tag.tar.gz"; then
+    verify_sha256 "$source_archive" "$tag.tar.gz" "$work/SHA256SUMS"
+  else
+    source_sha=$(compute_sha256 "$source_archive")
+    log "    source archive ($tag.tar.gz): SHA-256 $source_sha (GitHub tag archive; not listed in SHA256SUMS)"
+  fi
+  tar -xzf "$source_archive" -C "$work"
   src=$(find "$work" -mindepth 1 -maxdepth 1 -type d | head -n1)
   [[ -f "$src/Cargo.toml" ]] || { echo "error: unexpected source tarball layout" >&2; exit 1; }
 
@@ -185,70 +260,58 @@ if ((_bootstrap)); then
     arm64|aarch64) arch=aarch64 ;;
     *) arch="" ;;
   esac
-  base="https://github.com/$REPO/releases/download/$tag"
   prebuilt=0
   if [[ -n "$os" && -n "$arch" ]]; then
-    log "==> Downloading prebuilt executables for $os-$arch"
+    log "==> Downloading and verifying prebuilt packages for $os-$arch"
     mkdir -p "$src/target/release"
-    # 0.6 releases ship bni + bnc; 0.5 releases ship bn + bnc (bn was the
-    # interpreter). Probe for bni and fall back so pinned old tags keep working.
-    binaries="bni bnc"
-    if ! curl -fsSL -o "$src/target/release/bni" "$base/bni-$os-$arch"; then
-      rm -f "$src/target/release/bni"
-      binaries="bn bnc"
-      log "    no bni asset in $tag: installing the 0.5 layout (bn + bnc)"
-    fi
-    downloaded=1
-    for name in $binaries; do
-      [[ $name == bni ]] && continue
-      curl -fsSL -o "$src/target/release/$name" "$base/$name-$os-$arch" || downloaded=0
-    done
-    curl -fsSL -o "$work/SHA256SUMS" "$base/SHA256SUMS" || downloaded=0
-    if ((downloaded)); then
-      if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum "$1" | cut -d' ' -f1; }
-      else sum() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
-      for name in $binaries; do
-        expected=$(awk -v n="$name-$os-$arch" '$2 == n { print $1 }' "$work/SHA256SUMS")
-        actual=$(sum "$src/target/release/$name")
-        [[ -n "$expected" && "$expected" == "$actual" ]] \
-          || { echo "error: SHA256 mismatch for $name-$os-$arch (expected ${expected:-<absent>}, got $actual)" >&2; exit 1; }
-        chmod +x "$src/target/release/$name"
-      done
-      # Native `bnc` needs libbn_rt.a in the install prefix (arch-specific).
-      if curl -fsSL -o "$src/target/release/libbn_rt.a" "$base/libbn_rt-$os-$arch.a"; then
-        expected=$(awk -v n="libbn_rt-$os-$arch.a" '$2 == n { print $1 }' "$work/SHA256SUMS")
-        actual=$(sum "$src/target/release/libbn_rt.a")
-        if [[ -n "$expected" && "$expected" == "$actual" ]]; then
-          log "    libbn_rt.a checksum OK"
-        else
-          log "    warning: libbn_rt.a SHA256 mismatch or missing from SHA256SUMS; will try cargo -p bn_rt"
-          rm -f "$src/target/release/libbn_rt.a"
-        fi
-      else
-        log "    note: no libbn_rt-$os-$arch.a asset in $tag (will try cargo -p bn_rt if available)"
+    if ((have_checksums)); then
+      # 0.6+ releases ship bni + bnc; 0.5 releases ship bn + bnc.
+      binaries=""
+      if checksum_has_asset "$work/SHA256SUMS" "bni-$os-$arch" && checksum_has_asset "$work/SHA256SUMS" "bnc-$os-$arch"; then
+        binaries="bni bnc"
+      elif checksum_has_asset "$work/SHA256SUMS" "bn-$os-$arch" && checksum_has_asset "$work/SHA256SUMS" "bnc-$os-$arch"; then
+        binaries="bn bnc"
+        log "    no bni asset in $tag: installing the 0.5 layout (bn + bnc)"
       fi
-      # The REPL ships as an asset from 0.6.10; for an older tag that has the
-      # bnr crate (0.6.9) it is built from the tag's source when cargo exists.
-      if curl -fsL -o "$src/target/release/bnr" "$base/bnr-$os-$arch" 2>/dev/null; then
-        expected=$(awk -v n="bnr-$os-$arch" '$2 == n { print $1 }' "$work/SHA256SUMS")
-        actual=$(sum "$src/target/release/bnr")
-        [[ -n "$expected" && "$expected" == "$actual" ]] \
-          || { echo "error: SHA256 mismatch for bnr-$os-$arch (expected ${expected:-<absent>}, got $actual)" >&2; exit 1; }
-        chmod +x "$src/target/release/bnr"
-      else
-        rm -f "$src/target/release/bnr"
-        if [[ -d "$src/crates/bnr" ]] && command -v cargo >/dev/null 2>&1; then
-          log "    no bnr asset in $tag: building the REPL from its source (cargo build --release --locked -p bnr)"
+      if [[ -n "$binaries" ]]; then
+        for name in $binaries; do
+          asset="$name-$os-$arch"
+          fetch_release_asset "$base" "$asset" "$src/target/release/$name" \
+            || { echo "error: failed to download $asset" >&2; exit 1; }
+          verify_sha256 "$src/target/release/$name" "$asset" "$work/SHA256SUMS"
+          chmod +x "$src/target/release/$name"
+        done
+        # Native `bnc` needs libbn_rt.a in the install prefix (arch-specific).
+        rt_asset="libbn_rt-$os-$arch.a"
+        if checksum_has_asset "$work/SHA256SUMS" "$rt_asset"; then
+          fetch_release_asset "$base" "$rt_asset" "$src/target/release/libbn_rt.a" \
+            || { echo "error: failed to download $rt_asset" >&2; exit 1; }
+          verify_sha256 "$src/target/release/libbn_rt.a" "$rt_asset" "$work/SHA256SUMS"
+        else
+          log "    note: no $rt_asset asset in $tag (will try cargo -p bn_rt if available)"
+        fi
+        # The REPL ships as an asset from 0.6.10; for an older tag that has the
+        # bnr crate (0.6.9) it is built from the tag's source when cargo exists.
+        bnr_asset="bnr-$os-$arch"
+        if checksum_has_asset "$work/SHA256SUMS" "$bnr_asset"; then
+          fetch_release_asset "$base" "$bnr_asset" "$src/target/release/bnr" \
+            || { echo "error: failed to download $bnr_asset" >&2; exit 1; }
+          verify_sha256 "$src/target/release/bnr" "$bnr_asset" "$work/SHA256SUMS"
+          chmod +x "$src/target/release/bnr"
+        elif [[ -d "$src/crates/bnr" ]] && command -v cargo >/dev/null 2>&1; then
+          log "    no $bnr_asset asset in $tag: building the REPL from its source (cargo build --release --locked -p bnr)"
           (cd "$src" && cargo build --release --locked -p bnr) \
             || log "    warning: building bnr failed; installing without bnr"
         else
-          log "    note: no bnr asset in $tag and no cargo (or no REPL in this tag); installing without bnr"
+          log "    note: no $bnr_asset asset in $tag and no cargo (or no REPL in this tag); installing without bnr"
         fi
+        log "    all downloaded release packages verified against SHA256SUMS"
+        prebuilt=1
+      else
+        log "    no prebuilt asset for $os-$arch in $tag"
       fi
-      log "    checksums OK"
-      prebuilt=1
     else
-      log "    no prebuilt asset for $os-$arch in $tag"
+      log "    warning: SHA256SUMS unavailable for $tag; refusing unverified prebuilt binaries"
     fi
   fi
   if ((prebuilt)); then
