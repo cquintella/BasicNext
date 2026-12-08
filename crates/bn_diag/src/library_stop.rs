@@ -52,6 +52,14 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
                 &[("member", &member)],
             ),
         )],
+        DiagId::ALLOCATION_TOO_LARGE => vec![(
+            "detail",
+            bn_catalog::fill(
+                "modules",
+                "library_stop.allocation_limit",
+                &[("member", &member)],
+            ),
+        )],
         _ => return None,
     })
 }

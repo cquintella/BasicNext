@@ -7,6 +7,7 @@ fn every_declarable_id_fills_its_schema_and_names_the_member() {
         DiagId::INDEX_OUT_OF_BOUNDS,
         DiagId::VECTOR_LENGTH_MISMATCH,
         DiagId::FORMAT_OUT_OF_RANGE,
+        DiagId::ALLOCATION_TOO_LARGE,
     ] {
         let facts = facts(id, "BNAbiShapes.Dot").expect("declarable");
         let args = facts
