@@ -538,29 +538,28 @@ fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnos
                 |c| Value::String(shared_string(c.to_string())),
             ));
     }
-    if name == "TOLOWER" {
+    if name == "TOLOWER" || name == "TOUPPER" || name == "VAL" {
         let Value::String(text) = &arguments[0] else {
             return Err(super::type_mismatch(
                 "STRING",
                 "non-STRING value",
-                "TOLOWER",
+                name,
                 span,
             ));
         };
-        // Unicode case mapping (same as bn_rt_str_to_lower / Rust to_lowercase).
-        return Ok(Value::String(shared_string(text.to_lowercase())));
-    }
-    if name == "TOUPPER" {
-        let Value::String(text) = &arguments[0] else {
-            return Err(super::type_mismatch(
-                "STRING",
-                "non-STRING value",
-                "TOUPPER",
-                span,
+        if name == "VAL" {
+            return Ok(Value::Float(
+                bn_core_text::parse_val(text),
+                FloatType::Float64,
             ));
+        }
+        // Unicode case mapping (same as bn_rt_str_to_lower / bn_rt_str_to_upper).
+        let mapped = if name == "TOLOWER" {
+            text.to_lowercase()
+        } else {
+            text.to_uppercase()
         };
-        // Unicode case mapping (same as bn_rt_str_to_upper / Rust to_uppercase).
-        return Ok(Value::String(shared_string(text.to_uppercase())));
+        return Ok(Value::String(shared_string(mapped)));
     }
     Err(super::name_not_found(name, "builtin dispatch", span))
 }

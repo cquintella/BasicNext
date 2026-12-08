@@ -39,6 +39,15 @@ impl Analyzer {
                 Span::unknown(),
             )?;
         }
+        self.declare_global(
+            "VAL",
+            Type::Function {
+                parameters: vec![Type::String],
+                return_type: Box::new(Type::Float(FloatType::Float64)),
+            },
+            false,
+            Span::unknown(),
+        )?;
         if !program
             .items
             .iter()

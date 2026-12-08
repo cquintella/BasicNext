@@ -123,7 +123,7 @@ These methods replace an existing **string** column in place. They do not
 add a column and they do not change `RowCount`. After a successful
 conversion, `GetInteger` / `GetFloat` and the statistics methods apply.
 
-Conversion uses `BNMath.VAL` per cell, then `AS INTEGER` or assignment to
+Conversion uses the core `VAL` rule per cell, then `AS INTEGER` or assignment to
 `FLOAT` as in 0.1 (range-checked). Leading and trailing spaces are handled
 as `VAL` specifies (leading spaces skipped; trailing non-numeric text
 ignored). A cell whose `LEN` is 0 after skipping leading spaces becomes

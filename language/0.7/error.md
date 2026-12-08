@@ -83,8 +83,10 @@ In 0.1, `TryParse` operations return their documented value type or `Error`
 when failure is an expected result. `Parse` operations require success and
 raise the runtime error `PARSE_ERROR` when parsing fails.
 
-In 0.2, `Float.TryParse` is withdrawn. Numeric text conversion is
-`BNMath.VAL`, which always returns `FLOAT` and does not use `Error`.
+In 0.2, `Float.TryParse` is withdrawn. Numeric text conversion is core `VAL`
+(moved from `BNMath` by BDFL decision, 2026-12-07), which always returns
+`FLOAT` and does not use `Error`. Strict typed literal parsing is
+`BNString.ToNumber` (`INTEGER OR INT64 OR FLOAT OR NA`).
 Temporal `Parse` operations still raise `PARSE_ERROR`. File and CSV
 operations return `T OR Error`; they do not raise exceptions. Unterminated
 CSV quotes, `WriteCSV` I/O failure, and `WriteBytes` I/O failure are

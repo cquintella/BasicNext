@@ -45,6 +45,8 @@ mod compiler_parity;
 mod compound_assignment;
 #[path = "programs/conformance.rs"]
 mod conformance;
+#[path = "programs/core_val_and_str.rs"]
+mod core_val_and_str;
 #[path = "programs/destructuring.rs"]
 mod destructuring;
 #[path = "programs/diagnostic_codes.rs"]

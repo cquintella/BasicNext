@@ -753,6 +753,16 @@ pub extern "C" fn bn_rt_str_to_upper(text: *const c_char) -> *mut c_char {
     c_string_from_bytes(uppered.as_bytes())
 }
 
+/// Classic BASIC numeric prefix conversion (`VAL(text AS STRING) AS FLOAT`).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_str_val(text: *const c_char) -> f64 {
+    let Some(bytes) = slice_from_raw(text) else {
+        return 0.0;
+    };
+    std::str::from_utf8(bytes).map_or(0.0, bn_core_text::parse_val)
+}
+
 /// Returns one UTF-8 scalar packed in native byte order. U+0000 is allowed.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

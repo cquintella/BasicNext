@@ -411,6 +411,20 @@ impl Builder<'_> {
                             ty,
                             span: expression.span,
                         }
+                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "STR")
+                    {
+                        let [argument] = arguments.as_slice() else {
+                            return Err(ir_error(
+                                bn_catalog::text("frontend", "msg.str_invalid_operands"),
+                                expression.span,
+                            ));
+                        };
+                        Instruction::Cast {
+                            destination,
+                            value: self.expression(argument)?,
+                            ty,
+                            span: expression.span,
+                        }
                     } else {
                         let (callee, arguments) = self.call_operands(callee, arguments)?;
                         if is_async {

@@ -269,6 +269,18 @@ pub(crate) fn lower_call_instruction(
                 I::call(T::Ptr, &symbol, args),
             );
         }
+        "VAL" => {
+            text.declare_external(crate::ir::ExternalSignature {
+                name: crate::runtime_abi::STR_VAL.name.to_string(),
+                ret: T::Double,
+                params: vec![T::Ptr],
+                variadic: false,
+            });
+            text.assign(
+                format!("v{}", destination.0),
+                crate::runtime_abi::STR_VAL.call([v(arguments[0])]),
+            );
+        }
         "ASC" => {
             let dest = destination.0;
             let r = |name: &str| O::reg(format!("asc{name}{dest}"));

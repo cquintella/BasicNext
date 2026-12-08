@@ -174,6 +174,7 @@ signatures! {
     STR_RETAIN = "bn_rt_str_retain"(Ptr) -> I32;
     STR_TO_LOWER = "bn_rt_str_to_lower"(Ptr) -> Ptr;
     STR_TO_UPPER = "bn_rt_str_to_upper"(Ptr) -> Ptr;
+    STR_VAL = "bn_rt_str_val"(Ptr) -> Double;
     TEXT_FLOAT = "bn_rt_text_float"(Double) -> Ptr;
     TEXT_FLOAT32 = "bn_rt_text_float32"(Double) -> Ptr;
     TEXT_INT = "bn_rt_text_int"(I64) -> Ptr;

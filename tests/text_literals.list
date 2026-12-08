@@ -1126,7 +1126,6 @@ crates/bn_interp/src/executor.rs	prose	named conversion
 crates/bn_interp/src/executor.rs	prose	named value
 crates/bn_interp/src/executor.rs	prose	non-STRING value
 crates/bn_interp/src/executor.rs	prose	non-STRING value
-crates/bn_interp/src/executor.rs	prose	non-STRING value
 crates/bn_interp/src/executor.rs	prose	non-integer-compatible value
 crates/bn_interp/src/executor.rs	prose	number or BOOLEAN
 crates/bn_interp/src/executor.rs	prose	numeric operator

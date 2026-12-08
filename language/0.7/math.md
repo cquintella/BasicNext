@@ -172,9 +172,11 @@ and temporal-type contract is in [Temporal standard library 0.1](temporal.md).
 
 ## Conversion, constants, and statistics (0.2)
 
-`Float.TryParse` is not part of Basic Next 0.2. Numeric text conversion is
-`BNMath.VAL`. Temporal `Date.Parse`, `Time.Parse`, and `Timestamp.Parse`
-are unchanged.
+`Float.TryParse` is not part of Basic Next 0.2. Numeric text conversion moved
+to the built-in global function `VAL(text AS STRING) AS FLOAT` (BDFL decision,
+2026-12-07; see [`0.7.md`, Core `VAL` and `STR` built-ins](0.7.md#core-val-and-str-built-ins));
+`BNMath` no longer exports `VAL`. Temporal `Date.Parse`, `Time.Parse`, and
+`Timestamp.Parse` are unchanged.
 
 `BNMath` still has no Portuguese aliases. Teaching maps `SEN→SIN` and so on;
 they are not names in the namespace. Angles remain radians. Randomness is
@@ -184,15 +186,16 @@ they are not names in the namespace. Angles remain radians. Randomness is
 and gain a one-argument vector form below. That arity split is a documented
 `BNMath` exception; it is not language overloading.
 
-### `BNMath.VAL`
+### `VAL` (moved to core)
+
+`VAL` was moved out of `BNMath` into the core language built-ins (BDFL
+decision, 2026-12-07). Its classic BASIC prefix-parsing semantics remain
+identical:
 
 ```basic
-LET x AS FLOAT = BNMath.VAL("  12abc")    // 12.0
-LET y AS INTEGER = BNMath.VAL("3.9") AS INTEGER
+LET x AS FLOAT = VAL("  12abc")    // 12.0
+LET y AS INTEGER = VAL("3.9") AS INTEGER
 ```
-
-`BNMath.VAL(text AS STRING) AS FLOAT` follows classic BASIC, not a strict
-parse.
 
 - Leading spaces are skipped.
 - The longest numeric prefix is converted; the rest of the string is

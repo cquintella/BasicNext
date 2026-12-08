@@ -2,15 +2,24 @@
 
 ## Status
 
-Official **extras** module (Carlos lock 2026-09-12 via Quorra). Source of truth:
-`modules/bn/BNString.bn` in the `bnstd` repository. Installed as
-`share/bn/modules/bn/BNString.bn` under the configured home.
-Implemented in Basic Next (LEN + index + loops) — not a
-`bn_rt` native stub. Primary `STRING` remains unchanged.
+Official standard library module (`modules/bn/BNString.bn` and
+`modules/bn/BNString.binding` in the `bnstd` repository). Implemented on the
+Basic Next 0.7 native library ABI (`binding 2`, `EXTENDS HOST.NativeHandle`,
+`bn_host_v1` string and ARC services, isolated from `bn_rt`) with no changes to
+existing method signatures (BDFL decision, 2026-12-07). Primary `STRING`
+remains unchanged.
 
-`LowCaps` / `HiCaps` use **Unicode case mapping** via builtins `TOLOWER` / `TOUPPER` (backed by `bn_rt_str_to_lower` / `bn_rt_str_to_upper`, Rust `str::to_lowercase` / `to_uppercase`). Not ASCII-only. Mapping can change scalar length (e.g. `ß` → `SS`). Not locale-tailored (no Turkish dotted-I rules beyond Unicode default).
+`LowCaps` / `HiCaps` use **Unicode case mapping** (Rust `str::to_lowercase` /
+`str::to_uppercase`). Not ASCII-only. Mapping can change scalar length (e.g.
+`ß` → `SS`). Not locale-tailored (no Turkish dotted-I rules beyond Unicode
+default).
 
-Nothing here replaces core `STRING` indexing/`LEN`.
+Operations that produce a new string or convert back to primary `STRING`
+(`CONSTRUCTOR`, `Concat`, `LowCaps`, `HiCaps`, `ToString`) enforce the host
+string allocation bound (`16 MiB`) and stop the program at the call site with
+`ALLOCATION_TOO_LARGE` when exceeded (BDFL decision, 2026-12-07).
+
+Nothing here replaces core `STRING` indexing/`LEN`, core `VAL`, or core `STR`.
 
 ## Access
 
@@ -19,51 +28,73 @@ IMPORT BNString AS S
 
 LET s AS S.String = NEW S.String("hello")
 LET tok AS S.Tokenizer OR NULL = s.Tokenizer(",")
+LET n AS INTEGER OR INT64 OR FLOAT OR NA = S.ToNumber("10.0")
 ```
 
 Logical import name: `BNString`. Path is not used in source.
+
+## Module functions
+
+| Function | Meaning |
+| --- | --- |
+| `S.ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT OR NA` | Strict decimal numeric literal parse (BDFL decision, 2026-12-07) |
+
+### `ToNumber` rules (BDFL decision, 2026-12-07)
+
+`BNString.ToNumber(text)` and `S.String.ToNumber()` parse a strict decimal
+numeric literal without automatic whitespace trimming (call `s.Trim().ToNumber()`
+when leading/trailing whitespace should be ignored):
+
+- Optional leading `+` or `-`, followed by ASCII digits (`0`–`9`).
+- **Integer literal** (no `.` and no `e`/`E`):
+  - Fits signed 32-bit (`-2147483648` to `2147483647`) → `INTEGER` (`INT32`).
+  - Outside `INT32` and fits signed 64-bit (`-9223372036854775808` to
+    `9223372036854775807`) → `INT64`.
+  - Overflow beyond `INT64` → `NA`.
+- **Floating-point literal** (contains `.` followed by one or more ASCII digits,
+  and/or `e`/`E` with optional `+`/`-` followed by one or more ASCII digits,
+  with at least one digit before `.` or `e`/`E`):
+  - Yields a finite IEEE 754 `FLOAT64` → `FLOAT`.
+  - Overflow to `INF`/`-INF` → `NA`.
+- Anything else — empty string, whitespace, trailing characters (`"12abc"`),
+  comma decimal separator (`"3,14"`), `NAN`, `INF`, base prefixes (`0x`/`0b`/`0o`),
+  underscores (`_`), bare `.5` or `1.` — returns `NA`.
 
 ## Types
 
 | Type | Role |
 | --- | --- |
-| `S.String` | Object wrapper over a `STRING` value (`PRIVATE value`) |
-| `S.Tokenizer` | Iterator over separator-delimited fields (`Next` → `STRING OR EOF`) |
+| `S.String` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) over an immutable UTF-8 string |
+| `S.Tokenizer` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) iterating over separator-delimited fields (`Next` → `STRING OR EOF`) |
 
 ## `S.String` methods
 
 | Method | Meaning |
 | --- | --- |
 | `CONSTRUCTOR(s AS STRING)` | Store `s` |
-| `Len() AS INTEGER` | `LEN(value)` |
+| `Len() AS INTEGER` | Count of Unicode scalar values (`LEN(value)`) |
 | `Length() AS INTEGER` | Synonym of `Len()` |
-| `LowCaps() AS S.String` | Unicode lowercase (`TOLOWER`) |
-| `HiCaps() AS S.String` | Unicode uppercase (`TOUPPER`) |
-| `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at `i`, or `NULL` if OOB |
-| `Concat(other AS STRING) AS S.String` | `NEW String(value + other)` |
-| `Contains(needle AS STRING) AS BOOLEAN` | Substring test |
-| `IndexOf(needle AS STRING) AS INTEGER OR NA` | First index, or `NA` |
+| `LowCaps() AS S.String` | Unicode lowercase |
+| `HiCaps() AS S.String` | Unicode uppercase |
+| `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at 0-based `i`, or `NULL` if OOB |
+| `Concat(other AS STRING) AS S.String` | New `S.String` with `value + other` |
+| `Contains(needle AS STRING) AS BOOLEAN` | Substring test (`""` is always `TRUE`) |
+| `IndexOf(needle AS STRING) AS INTEGER OR NA` | First 0-based scalar index (`""` → `0`), or `NA` |
 | `Trim() AS S.String` | Strip ASCII space/tab/LF/CR (codes 32/9/10/13) |
-| `Tokenizer(sep AS STRING) AS S.Tokenizer OR NULL` | Field iterator; empty `sep` → `NULL` |
-| `ToString() AS STRING` | Underlying primary |
+| `Tokenizer(sep AS STRING) AS S.Tokenizer OR NULL` | Field iterator sharing the underlying text; empty `sep` → `NULL` |
+| `ToNumber() AS INTEGER OR INT64 OR FLOAT OR NA` | Strict decimal literal parse of the wrapped string |
+| `ToString() AS STRING` | Underlying primary `STRING` |
 
 ## `S.Tokenizer`
 
 | API | Meaning |
 | --- | --- |
 | `Tokenizer.New(text, sep) AS Tokenizer OR NULL` | Empty `sep` → `NULL` (fail-closed) |
-| `Next() AS STRING OR EOF` | Next field |
+| `Next() AS STRING OR EOF` | Next field; trailing separator yields one final `""` then `EOF`; empty `sep` from direct `NEW` yields `EOF` immediately |
 | `Reset() AS VOID` | Rewind |
 
 Preferred over Split→`STRING[]`.
 
-## Precompiled objects
-
-No `.bno` / module object pipeline in the toolchain yet. **Intent (0.6.x):** ship
-precompiled module artifacts alongside source. Until then, distribute
-`modules/bn/BNString.bn` source only from `bnstd`; no native archive
-or binding descriptor is needed (`modules/README.md`).
-
 ## Tour
 
-`examples/bnstring_tour.bn` — `IMPORT BNString` smoke test (`bni run`).
+`examples/bnstring_tour.bn` — `IMPORT BNString` smoke test (`bni run` and `bnc`).

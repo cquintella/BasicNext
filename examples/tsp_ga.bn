@@ -362,48 +362,48 @@ FUNCTION Start() AS INTEGER
         ELSE IF arg = "-g" OR arg = "--generations" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                generations = Math.VAL(HOST.Args[argIdx]) AS INTEGER
+                generations = VAL(HOST.Args[argIdx]) AS INTEGER
             END IF
         ELSE IF arg = "-d" OR arg = "--degree" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                averageDegree = Math.VAL(HOST.Args[argIdx])
+                averageDegree = VAL(HOST.Args[argIdx])
             END IF
         ELSE IF arg = "-v" OR arg = "--vertices" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                vertexCount = Math.VAL(HOST.Args[argIdx]) AS INTEGER
+                vertexCount = VAL(HOST.Args[argIdx]) AS INTEGER
             END IF
         ELSE IF arg = "-n" OR arg = "--max-dist" OR arg = "--max-distance" OR arg = "-N" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                maxDistance = Math.VAL(HOST.Args[argIdx]) AS INTEGER
+                maxDistance = VAL(HOST.Args[argIdx]) AS INTEGER
             END IF
         ELSE IF arg = "-p" OR arg = "--pop-size" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                popSize = Math.VAL(HOST.Args[argIdx]) AS INTEGER
+                popSize = VAL(HOST.Args[argIdx]) AS INTEGER
             END IF
         ELSE IF arg = "-m" OR arg = "--mutation" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                mutationRate = Math.VAL(HOST.Args[argIdx])
+                mutationRate = VAL(HOST.Args[argIdx])
             END IF
         ELSE IF arg = "-s" OR arg = "--seed" THEN
             argIdx += 1
             IF argIdx < argCount THEN
-                seed = Math.VAL(HOST.Args[argIdx]) AS INTEGER
+                seed = VAL(HOST.Args[argIdx]) AS INTEGER
             END IF
         ELSE
             // Support positional arguments: generations [degree [vertices [maxDistance]]]
             IF argIdx = 1 THEN
-                generations = Math.VAL(arg) AS INTEGER
+                generations = VAL(arg) AS INTEGER
             ELSE IF argIdx = 2 THEN
-                averageDegree = Math.VAL(arg)
+                averageDegree = VAL(arg)
             ELSE IF argIdx = 3 THEN
-                vertexCount = Math.VAL(arg) AS INTEGER
+                vertexCount = VAL(arg) AS INTEGER
             ELSE IF argIdx = 4 THEN
-                maxDistance = Math.VAL(arg) AS INTEGER
+                maxDistance = VAL(arg) AS INTEGER
             END IF
         END IF
 

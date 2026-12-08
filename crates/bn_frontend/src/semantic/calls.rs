@@ -216,6 +216,30 @@ impl Analyzer {
             )?;
             return Ok(Type::String);
         }
+        if let ExpressionKind::Name { name } = &callee.kind
+            && name == "STR"
+        {
+            if arguments.len() != 1 {
+                return Err(type_mismatch(
+                    "1 argument",
+                    format!("{} arguments", arguments.len()),
+                    "STR",
+                    span,
+                ));
+            }
+            let source = self.expression(&arguments[0], locals)?;
+            self.settle_integer_constant(
+                &arguments[0],
+                bn_catalog::text("frontend", "msg.str_argument"),
+            )?;
+            if !matches!(
+                source,
+                Type::Integer(_) | Type::IntegerLiteral(_) | Type::Float(_) | Type::FloatLiteral
+            ) {
+                return Err(type_mismatch("number", display(&source), "STR", span));
+            }
+            return Ok(Type::String);
+        }
         if let ExpressionKind::Member { object, name } = &callee.kind
             && name == "Wait"
         {
