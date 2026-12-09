@@ -1,7 +1,7 @@
 use bn_source::{Position, Span};
 use bn_types::Type;
 
-use super::validate_ownership;
+use super::{BTreeSet, HashMap, State, VecDeque, merge, validate_ownership};
 use crate::{
     BasicBlock, BlockId, Function, FunctionKind, Instruction, Module, SymbolId, Terminator, ValueId,
 };
@@ -235,4 +235,38 @@ fn a_stop_may_end_the_process_with_owned_values() {
         Terminator::Stop { code: ValueId(1) },
     )];
     validate_ownership(&module(blocks)).expect("STOP ends the process");
+}
+
+#[test]
+fn core_ir_1_changed_join_state_reschedules_the_block_once() {
+    let function = function(
+        FunctionKind::Entry,
+        None,
+        vec![block(0, Vec::new(), returns())],
+    );
+    let mut entries = HashMap::from([(0, State::default())]);
+    let mut pending = VecDeque::new();
+    let incoming = State {
+        consumed: BTreeSet::from([1]),
+        ..State::default()
+    };
+
+    merge(&mut entries, &mut pending, Some(0), &incoming, &function).unwrap();
+    merge(&mut entries, &mut pending, Some(0), &incoming, &function).unwrap();
+
+    assert_eq!(entries[&0].consumed, incoming.consumed);
+    assert_eq!(pending, VecDeque::from([0]));
+}
+
+#[test]
+fn core_ir_1_loop_can_define_fresh_owned_values_on_each_iteration() {
+    let blocks = vec![
+        block(0, Vec::new(), Terminator::Jump { target: BlockId(1) }),
+        block(
+            1,
+            vec![allocate(0), release(0)],
+            Terminator::Jump { target: BlockId(1) },
+        ),
+    ];
+    validate_ownership(&module(blocks)).expect("each iteration owns a fresh value");
 }

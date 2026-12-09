@@ -266,13 +266,9 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
     let entry = index_of(function.entry.0)
         .ok_or_else(|| invalid_ir("entry block is missing", function.span))?;
     entry_state.insert(entry, State::default());
-    // Breadth first, so every path reaches a join before the paths after it.
+    // Revisit successors when a join learns about another consumed value.
     let mut pending = VecDeque::from([entry]);
-    let mut done = BTreeSet::new();
     while let Some(index) = pending.pop_front() {
-        if !done.insert(index) {
-            continue;
-        }
         let block = &function.blocks[index];
         let State {
             mut owned,
@@ -284,6 +280,7 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
             &value_types,
             entry_state[&index].clone(),
         )?;
+        check_terminator_use(&block.terminator, &consumed_values, function)?;
         match &block.terminator {
             Terminator::Return { value } => {
                 if let Some(value) = value
@@ -347,6 +344,26 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
     Ok(())
 }
 
+fn check_terminator_use(
+    terminator: &Terminator,
+    consumed_values: &BTreeSet<u32>,
+    function: &Function,
+) -> Result<(), Diagnostic> {
+    let operand = match terminator {
+        Terminator::Return { value } => *value,
+        Terminator::Stop { code } => Some(*code),
+        Terminator::Branch { condition, .. } => Some(*condition),
+        Terminator::Jump { .. } => None,
+    };
+    if operand.is_some_and(|value| consumed_values.contains(&value.0)) {
+        return Err(invalid_ir(
+            "an owned value is used after it was consumed",
+            function.span,
+        ));
+    }
+    Ok(())
+}
+
 /// Applies one block's instructions to the ownership `state`.
 fn check_instructions(
     types: &ArcTypes<'_>,
@@ -395,10 +412,13 @@ fn check_instructions(
             }
             consumed_values.insert(value.0);
         }
-        if let Some(value) = instruction_defines(instruction)
-            && produces_owned(types, instruction, value_types)
-        {
-            owned.insert(value.0);
+        if let Some(value) = instruction_defines(instruction) {
+            // A loop can execute this definition again after its previous
+            // iteration's value was consumed.
+            consumed_values.remove(&value.0);
+            if produces_owned(types, instruction, value_types) {
+                owned.insert(value.0);
+            }
         }
     }
     Ok(State {
@@ -423,7 +443,11 @@ fn merge(
             function.span,
         )),
         Some(existing) => {
+            let previous_len = existing.consumed.len();
             existing.consumed.extend(state.consumed.iter().copied());
+            if existing.consumed.len() != previous_len {
+                pending.push_back(target);
+            }
             Ok(())
         }
         None => {
