@@ -172,11 +172,14 @@ pub(crate) fn emit_ownership(
                     indices: vec![(I32, LlvmOperand::int(i64::from(offset)))],
                 },
             );
-            text.assign(
-                &tag,
-                LlvmInst::load(llvm(&field.ty), LlvmOperand::reg(format!("{tag}_ptr"))),
-            );
-            emit_ownership(text, module, op, &field.ty, &LlvmOperand::reg(&tag), state);
+            let address = LlvmOperand::reg(format!("{tag}_ptr"));
+            let value = if struct_owner(module, &field.ty).is_some() {
+                address
+            } else {
+                text.assign(&tag, LlvmInst::load(llvm(&field.ty), address));
+                LlvmOperand::reg(&tag)
+            };
+            emit_ownership(text, module, op, &field.ty, &value, state);
         }
         join(text, done, state);
     } else if let Type::Vector {
@@ -862,7 +865,12 @@ pub(crate) fn lower_ownership_instruction(
                 field.as_ref().expect("validated member field reference"),
             )
             .expect("validated member field slot");
-            let field_ptr = format!("takemember{}", destination.0);
+            let inline = struct_owner(module, ty).is_some();
+            let field_ptr = if inline {
+                format!("v{}", destination.0)
+            } else {
+                format!("takemember{}", destination.0)
+            };
             text.assign(
                 &field_ptr,
                 LlvmInst::GetElementPtr {
@@ -872,15 +880,19 @@ pub(crate) fn lower_ownership_instruction(
                     indices: vec![(I32, LlvmOperand::int(i64::from(offset)))],
                 },
             );
-            text.assign(
-                format!("v{}", destination.0),
-                LlvmInst::load(llvm(ty), LlvmOperand::reg(&field_ptr)),
-            );
-            text.emit(LlvmInst::store(
-                llvm(ty),
-                zero(ty),
-                LlvmOperand::reg(&field_ptr),
-            ));
+            // An inline STRUCT is already in its final storage. Its release
+            // walks that address while the enclosing allocation is still alive.
+            if !inline {
+                text.assign(
+                    format!("v{}", destination.0),
+                    LlvmInst::load(llvm(ty), LlvmOperand::reg(&field_ptr)),
+                );
+                text.emit(LlvmInst::store(
+                    llvm(ty),
+                    zero(ty),
+                    LlvmOperand::reg(&field_ptr),
+                ));
+            }
         }
         // 0.7.md, "`STOP`": the check after a call that may stop, and the
         // code to stop with (see `arc_runtime::STOPPING_GLOBAL`).

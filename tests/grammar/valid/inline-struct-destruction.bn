@@ -1,0 +1,34 @@
+CLASS Child
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "child released"
+    END FUNCTION
+END CLASS
+
+STRUCT Inner
+    child AS Child OR NULL = NULL
+    label AS STRING = ""
+    values AS INTEGER[2] = [42, 0]
+END STRUCT
+
+STRUCT Payload
+    inner AS Inner
+END STRUCT
+
+CLASS Wrapper
+    PUBLIC contents AS Payload
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SELF.contents.inner.child = NEW Child()
+        SELF.contents.inner.label = "owned"
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET value AS Wrapper = NEW Wrapper()
+    PRINT value.contents.inner.label, value.contents.inner.values[0]
+    RELEASE value
+    PRINT "done"
+END FUNCTION

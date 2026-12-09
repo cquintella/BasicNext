@@ -261,7 +261,7 @@ pub(crate) fn drop_symbol(class: &str) -> String {
 }
 
 /// The destruction of an object of `class`: its `DESTRUCTOR`, then its
-/// `$release`, then the buffers of its vector fields.
+/// `$release`, then heap vector buffers in the class and its inline fields.
 fn drop_function(module: &Module, class: &str) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         drop_symbol(class),
@@ -292,7 +292,7 @@ fn drop_function(module: &Module, class: &str) -> LlvmFunction {
                 inbounds: false,
                 elem_ty: LlvmType::I8,
                 ptr: reg("object"),
-                indices: vec![(LlvmType::I32, LlvmOperand::int(i64::from(offset)))],
+                indices: vec![(LlvmType::I64, LlvmOperand::uint(offset))],
             },
         );
         run.push_assign(

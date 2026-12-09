@@ -88,15 +88,24 @@ pub(crate) fn field_type(module: &Module, owner: &str, field: &str) -> Option<Ty
     })
 }
 
-pub(crate) fn vector_field_offsets(module: &Module, owner: &str) -> Vec<u32> {
-    class_layout_fields(module, owner)
-        .into_iter()
-        .filter_map(|field| {
-            matches!(field.ty, Type::Vector { .. })
-                .then(|| field_byte_offset(module, &field.reference))
-                .flatten()
-        })
-        .collect()
+/// Heap vector buffers embedded in a class allocation, including buffers
+/// reached through inline STRUCT fields.
+pub(crate) fn vector_field_offsets(module: &Module, owner: &str) -> Vec<u64> {
+    let mut offsets = Vec::new();
+    collect_vector_field_offsets(module, owner, 0, &mut offsets);
+    offsets
+}
+
+fn collect_vector_field_offsets(module: &Module, owner: &str, base: u64, offsets: &mut Vec<u64>) {
+    for field in class_layout_fields(module, owner) {
+        let relative = field_byte_offset(module, &field.reference).expect("validated field");
+        let offset = base + u64::from(relative);
+        if matches!(field.ty, Type::Vector { .. }) {
+            offsets.push(offset);
+        } else if let Some(nested) = struct_owner(module, &field.ty) {
+            collect_vector_field_offsets(module, &nested, offset, offsets);
+        }
+    }
 }
 
 /// The layout owner of the STRUCT `ty` names: its own name, or `#<module>.Name`

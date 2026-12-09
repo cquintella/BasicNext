@@ -635,6 +635,35 @@ fn core_stop_1_release_propagates_stop_from_a_destructor() {
     }
 }
 
+#[test]
+fn core_inline_1_inline_struct_fields_are_destroyed_once() {
+    let path = valid_fixture("inline-struct-destruction.bn");
+    let directory = TestDir::new("inline-struct-destruction").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"owned 42\nchild released\ndone\n",
+            "{backend}"
+        );
+    }
+
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
+    assert_success(&emitted, "emit LLVM");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    let drop = llvm
+        .split_once("define private void @bn_arc_drop_Wrapper(")
+        .expect("wrapper drop definition")
+        .1
+        .split_once("\n}")
+        .expect("wrapper drop body")
+        .0;
+    assert_eq!(drop.matches("call void @free").count(), 1, "{drop}");
+}
+
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {
