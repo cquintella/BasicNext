@@ -168,3 +168,100 @@ fn core_arc_1_boxed_aggregate_counts_reject_overflow_and_non_positive() {
     assert_eq!(count, 0);
     assert_eq!(bn_rt_boxed_release(&raw mut count), -1);
 }
+
+#[test]
+fn core_arc_2_reentrant_borrow_returns_defined_error_without_panic() {
+    let class = c"Node";
+    let mut obj = 0_u8;
+    let id = bn_rt_arc_register(class.as_ptr(), (&raw mut obj).cast(), 1, 1);
+    assert_ne!(id, 0);
+
+    CORE.with(|thread| {
+        let _guard = thread.core.borrow_mut();
+        assert_eq!(bn_rt_arc_retain(id, 1, 1), -1);
+        assert_eq!(bn_rt_arc_release(id, 1, 1), -1);
+        assert_eq!(bn_rt_arc_finish_destroy(id), -1);
+        assert_eq!(
+            bn_rt_arc_register(class.as_ptr(), (&raw mut obj).cast(), 1, 1),
+            0
+        );
+        assert!(bn_rt_arc_address(id).is_null());
+        assert!(bn_rt_arc_resolve_library(id, class.as_ptr()).is_null());
+        assert!(bn_rt_arc_box_library(id, class.as_ptr()).is_null());
+        assert!(!is_object_alive(id));
+    });
+
+    assert_eq!(bn_rt_arc_release(id, 1, 1), 1);
+    assert_eq!(bn_rt_arc_finish_destroy(id), 0);
+}
+
+#[test]
+fn core_arc_2_fresh_core_restores_outer_core_on_panic_and_runs_destructors_before_restore() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    static OUTER_ID: AtomicU64 = AtomicU64::new(0);
+    static DESTROYED: AtomicUsize = AtomicUsize::new(0);
+    static SAW_OUTER_ALIVE: AtomicBool = AtomicBool::new(false);
+
+    extern "C" fn task_destructor(_payload: *mut c_void) {
+        DESTROYED.fetch_add(1, Ordering::SeqCst);
+        let outer = OUTER_ID.load(Ordering::SeqCst);
+        if is_object_alive(outer) {
+            SAW_OUTER_ALIVE.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let class = c"Outer";
+    let mut outer_obj = 0_u8;
+    let outer = bn_rt_arc_register(class.as_ptr(), (&raw mut outer_obj).cast(), 1, 1);
+    OUTER_ID.store(outer, Ordering::SeqCst);
+    SAW_OUTER_ALIVE.store(false, Ordering::SeqCst);
+    let before = DESTROYED.load(Ordering::SeqCst);
+
+    let outcome = std::panic::catch_unwind(|| {
+        run_in_fresh_core(|| {
+            let lib_class = c"#2.TaskResource";
+            let mut payload = 7_i64;
+            let lib_id = bn_rt_arc_register_library(
+                lib_class.as_ptr(),
+                (&raw mut payload).cast(),
+                Some(task_destructor),
+            );
+            assert_ne!(lib_id, 0);
+            let _ = bn_rt_arc_box_library(lib_id, lib_class.as_ptr());
+            panic!("simulated task unwind");
+        });
+    });
+    assert!(outcome.is_err());
+    assert_eq!(DESTROYED.load(Ordering::SeqCst), before + 1);
+    assert!(
+        !SAW_OUTER_ALIVE.load(Ordering::SeqCst),
+        "library destructor must run before outer core is restored"
+    );
+    assert!(
+        is_object_alive(outer),
+        "outer core must be restored after panic unwind"
+    );
+    assert_eq!(bn_rt_arc_release(outer, 1, 1), 1);
+    assert_eq!(bn_rt_arc_finish_destroy(outer), 0);
+}
+
+#[test]
+fn core_arc_2_box_library_compares_class_name_contents_across_pointers() {
+    let class_a = std::ffi::CString::new("#2.Counter").expect("cstring");
+    let class_b = std::ffi::CString::new("#2.Counter").expect("cstring");
+    assert_ne!(class_a.as_ptr(), class_b.as_ptr());
+
+    let mut payload = 9_i64;
+    let id = bn_rt_arc_register_library(class_a.as_ptr(), (&raw mut payload).cast(), None);
+    assert_ne!(id, 0);
+
+    let first = bn_rt_arc_box_library(id, class_a.as_ptr());
+    assert!(!first.is_null());
+    let second = bn_rt_arc_box_library(id, class_b.as_ptr());
+    assert_eq!(
+        first, second,
+        "equal C string class names across distinct pointers must share the header box"
+    );
+    assert_eq!(bn_rt_arc_release(id, 1, 1), 0);
+}

@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::io::Write as _;
+use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Once, OnceLock};
 
@@ -133,9 +134,37 @@ fn new_core() -> ArcCore {
     core
 }
 
-/// Runs `operation` on this thread's core.
+/// Runs `operation` on this thread's core, returning `None` when thread-local
+/// storage is tearing down or the core is already mutably borrowed (reentry).
+fn try_with_core<R>(operation: impl FnOnce(&mut ArcCore) -> R) -> Option<R> {
+    CORE.try_with(|thread| {
+        thread
+            .core
+            .try_borrow_mut()
+            .ok()
+            .map(|mut core| operation(&mut core))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Runs `operation` on this thread's core for internal tests and helpers where
+/// the core is known to be available.
+#[cfg(test)]
 fn with_core<R>(operation: impl FnOnce(&mut ArcCore) -> R) -> R {
-    CORE.with(|thread| operation(&mut thread.core.borrow_mut()))
+    try_with_core(operation).expect("ARC core available in test")
+}
+
+/// Records an `INVALID_IR` failure when an ABI call cannot access the thread's
+/// ARC core due to thread teardown or reentrant borrowing.
+fn report_core_unavailable() {
+    record_failure(RuntimeFailure {
+        code: INVALID_IR_CODE,
+        facts: vec![(
+            "detail",
+            "ARC core is unavailable during teardown or reentrant borrow".to_owned(),
+        )],
+    });
 }
 
 /// Records one strong reference to library object `id` held by a `STATIC`
@@ -144,13 +173,16 @@ fn with_core<R>(operation: impl FnOnce(&mut ArcCore) -> R) -> R {
 #[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_account_static(id: u64) {
-    if id == 0 {
-        return;
-    }
-    let _ = CORE.try_with(|thread| {
-        let mut refs = thread.static_refs.borrow_mut();
-        let count = refs.entry(id).or_insert(0);
-        *count = count.saturating_add(1);
+    let _ = catch_unwind(|| {
+        if id == 0 {
+            return;
+        }
+        let _ = CORE.try_with(|thread| {
+            if let Ok(mut refs) = thread.static_refs.try_borrow_mut() {
+                let count = refs.entry(id).or_insert(0);
+                *count = count.saturating_add(1);
+            }
+        });
     });
 }
 
@@ -207,16 +239,28 @@ pub extern "C" fn bn_rt_arc_register(
     line: u32,
     column: u32,
 ) -> u64 {
-    // SAFETY: emitted code passes a NUL-terminated static class-name constant.
-    let class = unsafe { class_name_from_ptr(class) };
-    let address = u64::try_from(object.expose_provenance()).expect("addresses fit 64 bits");
-    match with_core(|core| core.try_register_borrowed(class, address, site(line, column))) {
-        Ok(id) => id.bits(),
-        Err(error) => {
-            report_arc_failure(error);
-            0
+    catch_unwind(|| {
+        // SAFETY: emitted code passes a NUL-terminated static class-name constant.
+        let class = unsafe { class_name_from_ptr(class) };
+        let Ok(address) = u64::try_from(object.expose_provenance()) else {
+            report_core_unavailable();
+            return 0;
+        };
+        let Some(result) =
+            try_with_core(|core| core.try_register_borrowed(class, address, site(line, column)))
+        else {
+            report_core_unavailable();
+            return 0;
+        };
+        match result {
+            Ok(id) => id.bits(),
+            Err(error) => {
+                report_arc_failure(error);
+                0
+            }
         }
-    }
+    })
+    .unwrap_or(0)
 }
 
 /// Registers a library payload of `class` with its `destructor` in this
@@ -229,20 +273,30 @@ pub extern "C" fn bn_rt_arc_register_library(
     payload: *mut c_void,
     destructor: Option<LibraryDestructor>,
 ) -> u64 {
-    // SAFETY: library callers pass a NUL-terminated C string for `class`.
-    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
-        return 0;
-    };
-    let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
-    match with_core(|core| {
-        core.try_register_library(Cow::Owned(class), address, destructor, site(0, 0))
-    }) {
-        Ok(id) => id.bits(),
-        Err(error) => {
-            report_arc_failure(error);
-            0
+    catch_unwind(|| {
+        // SAFETY: library callers pass a NUL-terminated C string for `class`.
+        let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+            return 0;
+        };
+        let Ok(address) = u64::try_from(payload.expose_provenance()) else {
+            report_core_unavailable();
+            return 0;
+        };
+        let Some(result) = try_with_core(|core| {
+            core.try_register_library(Cow::Owned(class), address, destructor, site(0, 0))
+        }) else {
+            report_core_unavailable();
+            return 0;
+        };
+        match result {
+            Ok(id) => id.bits(),
+            Err(error) => {
+                report_arc_failure(error);
+                0
+            }
         }
-    }
+    })
+    .unwrap_or(0)
 }
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
@@ -250,18 +304,22 @@ pub extern "C" fn bn_rt_arc_register_library(
 #[allow(unsafe_code)] // C ABI export; reads bounded class name and reconstructs payload pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *mut c_void {
-    if id == 0 {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
-        return std::ptr::null_mut();
-    };
-    let Some(address) = with_core(|core| core.resolve_library(ObjectId::from_bits(id), &class))
-    else {
-        return std::ptr::null_mut();
-    };
-    bn_abi::payload_ptr(address)
+    catch_unwind(|| {
+        if id == 0 {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: caller passes a NUL-terminated C string for `class`.
+        let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+            return std::ptr::null_mut();
+        };
+        let Some(Some(address)) =
+            try_with_core(|core| core.resolve_library(ObjectId::from_bits(id), &class))
+        else {
+            return std::ptr::null_mut();
+        };
+        bn_abi::payload_ptr(address)
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Compiled object-header box for a `HOST.NativeHandle` (`+0` class constant
@@ -285,47 +343,61 @@ struct LibraryHeaderBox {
 #[allow(unsafe_code)] // C ABI export; allocates and initializes a 16-byte C header block.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c_void {
-    if id == 0 || class.is_null() {
-        return std::ptr::null_mut();
-    }
-    let object_id = ObjectId::from_bits(id);
-    let Ok(Some(box_address)) = CORE.try_with(|thread| thread.core.borrow().library_box(object_id))
-    else {
-        return std::ptr::null_mut();
-    };
-    if box_address != 0 {
-        let existing = bn_abi::payload_ptr(box_address);
-        // SAFETY: `existing` is a live `LibraryHeaderBox` allocated by this
-        // function for `object_id` and remains valid while the slot is live.
-        let stored_class = unsafe { existing.cast::<LibraryHeaderBox>().read().class };
-        if stored_class != class {
+    catch_unwind(|| {
+        if id == 0 || class.is_null() {
             return std::ptr::null_mut();
         }
-        return existing;
-    }
-    let bytes = std::mem::size_of::<LibraryHeaderBox>();
-    // SAFETY: allocates one zeroed `LibraryHeaderBox` on the C heap, freed by
-    // `free_object` when the owning ARC slot ends.
-    let raw = unsafe { libc::calloc(1, bytes) };
-    if raw.is_null() {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: `raw` is non-null, properly aligned by `calloc`, and sized for
-    // `LibraryHeaderBox`. `class` is a `'static` `@.bn_cls_*` constant per the
-    // C ABI contract above.
-    unsafe {
-        raw.cast::<LibraryHeaderBox>()
-            .write(LibraryHeaderBox { class, id });
-    }
-    let address = u64::try_from(raw.expose_provenance()).expect("addresses fit 64 bits");
-    let recorded = CORE
-        .try_with(|thread| thread.core.borrow_mut().set_library_box(object_id, address))
-        .is_ok_and(|result| result.is_ok());
-    if !recorded {
-        free_object(address);
-        return std::ptr::null_mut();
-    }
-    raw
+        let object_id = ObjectId::from_bits(id);
+        let Some(Some(box_address)) = try_with_core(|core| core.library_box(object_id)) else {
+            return std::ptr::null_mut();
+        };
+        if box_address != 0 {
+            let existing = bn_abi::payload_ptr(box_address);
+            // SAFETY: `existing` is a live `LibraryHeaderBox` allocated by this
+            // function for `object_id` and remains valid while the slot is live.
+            let stored_class = unsafe { existing.cast::<LibraryHeaderBox>().read().class };
+            if stored_class != class {
+                // Compare C string contents across dynamic-library boundaries
+                // where distinct `@.bn_cls_*` globals carry identical class names.
+                // SAFETY: `stored_class` is a `'static` NUL-terminated C string.
+                let stored_name = unsafe { bn_abi::bounded_non_empty_text(stored_class) };
+                // SAFETY: `class` is a NUL-terminated C string per the C ABI contract.
+                let caller_name = unsafe { bn_abi::bounded_non_empty_text(class) };
+                let same_name = stored_name.zip(caller_name).is_some_and(|(a, b)| a == b);
+                if !same_name {
+                    return std::ptr::null_mut();
+                }
+            }
+            return existing;
+        }
+        let bytes = std::mem::size_of::<LibraryHeaderBox>();
+        // SAFETY: allocates one zeroed `LibraryHeaderBox` on the C heap, freed by
+        // `free_object` when the owning ARC slot ends.
+        let raw = unsafe { libc::calloc(1, bytes) };
+        if raw.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `raw` is non-null, properly aligned by `calloc`, and sized for
+        // `LibraryHeaderBox`. `class` is a `'static` `@.bn_cls_*` constant per the
+        // C ABI contract above.
+        unsafe {
+            raw.cast::<LibraryHeaderBox>()
+                .write(LibraryHeaderBox { class, id });
+        }
+        let Ok(address) = u64::try_from(raw.expose_provenance()) else {
+            // SAFETY: `raw` was just allocated by `calloc` above.
+            unsafe { libc::free(raw) };
+            return std::ptr::null_mut();
+        };
+        let recorded = try_with_core(|core| core.set_library_box(object_id, address))
+            .is_some_and(|result| result.is_ok());
+        if !recorded {
+            free_object(address);
+            return std::ptr::null_mut();
+        }
+        raw
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// What a weak binding holding `id` reads: the object while it is alive,
@@ -333,23 +405,35 @@ pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_address(id: u64) -> *mut c_void {
-    let id = ObjectId::from_bits(id);
-    let address = with_core(|core| core.address(id));
-    bn_abi::payload_ptr(address)
+    catch_unwind(|| {
+        let id = ObjectId::from_bits(id);
+        let Some(address) = try_with_core(|core| core.address(id)) else {
+            return std::ptr::null_mut();
+        };
+        bn_abi::payload_ptr(address)
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// One more strong reference: `0`, or `-1` after recording the failure.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_retain(id: u64, line: u32, column: u32) -> i32 {
-    let (id, at) = (ObjectId::from_bits(id), site(line, column));
-    match with_core(|core| core.retain(id, at)) {
-        Ok(_) => 0,
-        Err(error) => {
-            report_arc_failure(error);
-            -1
+    catch_unwind(|| {
+        let (id, at) = (ObjectId::from_bits(id), site(line, column));
+        let Some(result) = try_with_core(|core| core.retain(id, at)) else {
+            report_core_unavailable();
+            return -1;
+        };
+        match result {
+            Ok(_) => 0,
+            Err(error) => {
+                report_arc_failure(error);
+                -1
+            }
         }
-    }
+    })
+    .unwrap_or(-1)
 }
 
 /// One strong reference fewer: `1` when it was the last (destroy the
@@ -358,34 +442,44 @@ pub extern "C" fn bn_rt_arc_retain(id: u64, line: u32, column: u32) -> i32 {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
-    let (id, at) = (ObjectId::from_bits(id), site(line, column));
-    let outcome = with_core(|core| {
-        let last = core.release(id, at)?;
-        let library = if last {
-            core.library_destructor_and_box(id)
-        } else {
-            None
+    catch_unwind(|| {
+        let (id, at) = (ObjectId::from_bits(id), site(line, column));
+        let Some(outcome) = try_with_core(|core| {
+            let last = core.release(id, at)?;
+            let library = if last {
+                core.library_destructor_and_box(id)
+            } else {
+                None
+            };
+            Ok((last, library))
+        }) else {
+            report_core_unavailable();
+            return -1;
         };
-        Ok((last, library))
-    });
-    match outcome {
-        Ok((true, Some((destructor, payload, box_address)))) => {
-            bn_abi::run_library_destructor(destructor, payload);
-            if box_address != 0 {
-                free_object(box_address);
+        match outcome {
+            Ok((true, Some((destructor, payload, box_address)))) => {
+                bn_abi::run_library_destructor(destructor, payload);
+                if box_address != 0 {
+                    free_object(box_address);
+                }
+                let Some(finished) = try_with_core(|core| core.finish_destroy(id)) else {
+                    report_core_unavailable();
+                    return -1;
+                };
+                if let Err(error) = finished {
+                    report_arc_failure(error);
+                    return -1;
+                }
+                0
             }
-            if let Err(error) = with_core(|core| core.finish_destroy(id)) {
+            Ok((last, _)) => i32::from(last),
+            Err(error) => {
                 report_arc_failure(error);
-                return -1;
+                -1
             }
-            0
         }
-        Ok((last, _)) => i32::from(last),
-        Err(error) => {
-            report_arc_failure(error);
-            -1
-        }
-    }
+    })
+    .unwrap_or(-1)
 }
 
 /// Increments the reference count of a boxed native aggregate (`STRUCT OR Error`).
@@ -394,42 +488,45 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
 #[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
-    if rc.is_null() || !rc.is_aligned() {
-        record_failure(RuntimeFailure {
-            code: INVALID_IR_CODE,
-            facts: vec![(
-                "detail",
-                "boxed aggregate retain received an invalid refcount pointer".to_owned(),
-            )],
-        });
-        return -1;
-    }
-    // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
-    // 8-byte refcount header of a live boxed aggregate owned by this thread.
-    let current = unsafe { rc.read() };
-    if current <= 0 {
-        record_failure(RuntimeFailure {
-            code: INVALID_IR_CODE,
-            facts: vec![(
-                "detail",
-                format!("boxed aggregate retain on non-positive count {current}"),
-            )],
-        });
-        return -1;
-    }
-    let Some(next) = current.checked_add(1) else {
-        record_failure(RuntimeFailure {
-            code: RETAIN_OVERFLOW_CODE,
-            facts: vec![(
-                "detail",
-                "boxed aggregate reference count overflow".to_owned(),
-            )],
-        });
-        return -1;
-    };
-    // SAFETY: same valid refcount header slot as read above.
-    unsafe { rc.write(next) };
-    0
+    catch_unwind(|| {
+        if rc.is_null() || !rc.is_aligned() {
+            record_failure(RuntimeFailure {
+                code: INVALID_IR_CODE,
+                facts: vec![(
+                    "detail",
+                    "boxed aggregate retain received an invalid refcount pointer".to_owned(),
+                )],
+            });
+            return -1;
+        }
+        // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
+        // 8-byte refcount header of a live boxed aggregate owned by this thread.
+        let current = unsafe { rc.read() };
+        if current <= 0 {
+            record_failure(RuntimeFailure {
+                code: INVALID_IR_CODE,
+                facts: vec![(
+                    "detail",
+                    format!("boxed aggregate retain on non-positive count {current}"),
+                )],
+            });
+            return -1;
+        }
+        let Some(next) = current.checked_add(1) else {
+            record_failure(RuntimeFailure {
+                code: RETAIN_OVERFLOW_CODE,
+                facts: vec![(
+                    "detail",
+                    "boxed aggregate reference count overflow".to_owned(),
+                )],
+            });
+            return -1;
+        };
+        // SAFETY: same valid refcount header slot as read above.
+        unsafe { rc.write(next) };
+        0
+    })
+    .unwrap_or(-1)
 }
 
 /// Decrements the reference count of a boxed native aggregate (`STRUCT OR Error`).
@@ -439,33 +536,36 @@ pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
 #[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
-    if rc.is_null() || !rc.is_aligned() {
-        record_failure(RuntimeFailure {
-            code: INVALID_IR_CODE,
-            facts: vec![(
-                "detail",
-                "boxed aggregate release received an invalid refcount pointer".to_owned(),
-            )],
-        });
-        return -1;
-    }
-    // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
-    // 8-byte refcount header of a live boxed aggregate owned by this thread.
-    let current = unsafe { rc.read() };
-    if current <= 0 {
-        record_failure(RuntimeFailure {
-            code: INVALID_IR_CODE,
-            facts: vec![(
-                "detail",
-                format!("boxed aggregate release on non-positive count {current}"),
-            )],
-        });
-        return -1;
-    }
-    let next = current - 1;
-    // SAFETY: same valid refcount header slot as read above.
-    unsafe { rc.write(next) };
-    i32::from(next == 0)
+    catch_unwind(|| {
+        if rc.is_null() || !rc.is_aligned() {
+            record_failure(RuntimeFailure {
+                code: INVALID_IR_CODE,
+                facts: vec![(
+                    "detail",
+                    "boxed aggregate release received an invalid refcount pointer".to_owned(),
+                )],
+            });
+            return -1;
+        }
+        // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
+        // 8-byte refcount header of a live boxed aggregate owned by this thread.
+        let current = unsafe { rc.read() };
+        if current <= 0 {
+            record_failure(RuntimeFailure {
+                code: INVALID_IR_CODE,
+                facts: vec![(
+                    "detail",
+                    format!("boxed aggregate release on non-positive count {current}"),
+                )],
+            });
+            return -1;
+        }
+        let next = current - 1;
+        // SAFETY: same valid refcount header slot as read above.
+        unsafe { rc.write(next) };
+        i32::from(next == 0)
+    })
+    .unwrap_or(-1)
 }
 
 /// Ends the destruction `bn_rt_arc_release` started (it returned `1`):
@@ -473,22 +573,80 @@ pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
-    let id = ObjectId::from_bits(id);
-    match with_core(|core| core.finish_destroy(id)) {
-        Ok(()) => 0,
-        Err(error) => {
-            report_arc_failure(error);
-            -1
+    catch_unwind(|| {
+        let id = ObjectId::from_bits(id);
+        let Some(result) = try_with_core(|core| core.finish_destroy(id)) else {
+            report_core_unavailable();
+            return -1;
+        };
+        match result {
+            Ok(()) => 0,
+            Err(error) => {
+                report_arc_failure(error);
+                -1
+            }
+        }
+    })
+    .unwrap_or(-1)
+}
+
+/// Drop guard that tears down a task's fresh ARC core and restores the outer
+/// core on every exit path, including unwinds.
+struct FreshCoreGuard {
+    outer: Option<ArcCore>,
+    outer_statics: Option<HashMap<u64, u64>>,
+}
+
+impl Drop for FreshCoreGuard {
+    fn drop(&mut self) {
+        // Run library destructors while the task's own core is still installed
+        // so any reentrant ARC calls inside a destructor target the task core,
+        // never the outer core.
+        loop {
+            let drained =
+                try_with_core(ArcCore::drain_live_library_objects_with_boxes).unwrap_or_default();
+            if drained.is_empty() {
+                break;
+            }
+            for (destructor, address, box_address) in drained {
+                bn_abi::run_library_destructor(destructor, address);
+                if box_address != 0 {
+                    free_object(box_address);
+                }
+            }
+        }
+        let outer = self.outer.take();
+        let outer_statics = self.outer_statics.take();
+        let finished = CORE
+            .try_with(|thread| {
+                if let Some(statics) = outer_statics
+                    && let Ok(mut slot) = thread.static_refs.try_borrow_mut()
+                {
+                    *slot = statics;
+                }
+                if let Some(outer_core) = outer
+                    && let Ok(mut slot) = thread.core.try_borrow_mut()
+                {
+                    return Some(std::mem::replace(&mut *slot, outer_core));
+                }
+                None
+            })
+            .ok()
+            .flatten();
+        if let Some(finished) = finished {
+            for address in finished.live_addresses() {
+                free_object(address);
+            }
         }
     }
 }
 
 /// Runs `task`, an `ASYNC` task's trampoline call, on a fresh core: its
-/// module copy's objects. When it returns, the end of the task is the end of
-/// that program (`0.7.md`, "Isolation and conformance"): what the copy still
-/// holds — through its `STATIC` fields or a cycle — ceases to exist with no
-/// `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's core.
-/// The worker's own core comes back afterwards.
+/// module copy's objects. When it returns (or unwinds), the end of the task is
+/// the end of that program (`0.7.md`, "Isolation and conformance"): what the
+/// copy still holds — through its `STATIC` fields or a cycle — ceases to exist
+/// with no `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's
+/// core. The worker's own core comes back afterwards.
 pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
     let (outer, outer_statics) = CORE.with(|thread| {
         (
@@ -496,26 +654,11 @@ pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
             thread.static_refs.replace(HashMap::new()),
         )
     });
-    let result = task();
-    let mut finished = CORE.with(|thread| {
-        let _ = thread.static_refs.replace(outer_statics);
-        thread.core.replace(outer)
-    });
-    for address in finished.live_addresses() {
-        free_object(address);
-    }
-    for (destructor, address, box_address) in finished.drain_live_library_objects_with_boxes() {
-        if let Some(destroy) = destructor
-            && let Ok(address) = usize::try_from(address)
-        {
-            let payload = std::ptr::with_exposed_provenance_mut::<c_void>(address);
-            destroy(payload);
-        }
-        if box_address != 0 {
-            free_object(box_address);
-        }
-    }
-    result
+    let _guard = FreshCoreGuard {
+        outer: Some(outer),
+        outer_statics: Some(outer_statics),
+    };
+    task()
 }
 
 /// Frees the memory of an object of a finished copy.
@@ -545,11 +688,11 @@ fn info_line(info: &ObjectInfo) -> String {
 // `expr bn_rt_arc_dump()` as ambiguous. Their closures live in these.
 
 fn live_objects() -> Vec<ObjectInfo> {
-    with_core(|core| core.snapshot())
+    try_with_core(|core| core.snapshot()).unwrap_or_default()
 }
 
 fn object_line(id: ObjectId) -> String {
-    with_core(|core| core.info(id)).map_or_else(
+    try_with_core(|core| core.info(id)).flatten().map_or_else(
         || format!("arc: {id} is not alive"),
         |info| format!("arc: {}", info_line(&info)),
     )
@@ -560,20 +703,24 @@ fn object_line(id: ObjectId) -> String {
 #[allow(unsafe_code)] // C ABI export for debuggers.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_dump() {
-    let snapshot = live_objects();
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "arc: {} live object(s)", snapshot.len());
-    for info in &snapshot {
-        let _ = writeln!(stderr, "  {}", info_line(info));
-    }
+    let _ = catch_unwind(|| {
+        let snapshot = live_objects();
+        let mut stderr = std::io::stderr().lock();
+        let _ = writeln!(stderr, "arc: {} live object(s)", snapshot.len());
+        for info in &snapshot {
+            let _ = writeln!(stderr, "  {}", info_line(info));
+        }
+    });
 }
 
 /// Debugger aid: prints the object `id` names, or that it is not alive.
 #[allow(unsafe_code)] // C ABI export for debuggers.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_info(id: u64) {
-    let line = object_line(ObjectId::from_bits(id));
-    let _ = writeln!(std::io::stderr().lock(), "{line}");
+    let _ = catch_unwind(|| {
+        let line = object_line(ObjectId::from_bits(id));
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
+    });
 }
 
 /// Checks whether `id` names a currently live object or region in this thread's ARC core.
@@ -582,7 +729,7 @@ pub fn is_object_alive(id: u64) -> bool {
     if id == 0 {
         return false;
     }
-    with_core(|core| core.alive(ObjectId::from_bits(id)))
+    try_with_core(|core| core.alive(ObjectId::from_bits(id))).unwrap_or(false)
 }
 
 /// Reports a `USE_AFTER_RELEASE` failure and terminates the process when a native
