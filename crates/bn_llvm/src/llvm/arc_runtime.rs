@@ -523,9 +523,39 @@ fn emit_vector_elements_witness(
     text.end_function();
 }
 
-fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WitnessOwnership {
+    Elements,
+    Storage,
+}
+
+pub(crate) fn struct_copy_storage_witness_name(owner: &str) -> String {
+    format!("__bn_copy_storage_{}", sanitize_symbol(owner))
+}
+
+pub(crate) fn struct_destroy_storage_witness_name(owner: &str) -> String {
+    format!("__bn_destroy_storage_{}", sanitize_symbol(owner))
+}
+
+impl WitnessOwnership {
+    fn copy_name(self, owner: &str) -> String {
+        match self {
+            Self::Elements => struct_copy_witness_name(owner),
+            Self::Storage => struct_copy_storage_witness_name(owner),
+        }
+    }
+
+    fn destroy_name(self, owner: &str) -> String {
+        match self {
+            Self::Elements => struct_destroy_witness_name(owner),
+            Self::Storage => struct_destroy_storage_witness_name(owner),
+        }
+    }
+}
+
+fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
-        struct_copy_witness_name(owner),
+        ownership.copy_name(owner),
         LlvmType::Void,
         vec![(LlvmType::Ptr, "dst".into()), (LlvmType::Ptr, "src".into())],
     );
@@ -660,7 +690,7 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                         );
                         copy_blk.push(LlvmInst::call(
                             LlvmType::Void,
-                            &struct_copy_witness_name(&elem_owner),
+                            &ownership.copy_name(&elem_owner),
                             vec![
                                 (LlvmType::Ptr, reg(&dst_elem)),
                                 (LlvmType::Ptr, reg(&src_elem)),
@@ -678,7 +708,8 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                             (LlvmType::I1, LlvmOperand::bool(false)),
                         ],
                     ));
-                    if holds_references(module, element) {
+                    if ownership == WitnessOwnership::Elements && holds_references(module, element)
+                    {
                         copy_blk.push(LlvmInst::call(
                             LlvmType::Void,
                             &vector_elements_witness_name(
@@ -728,7 +759,7 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                 let nested_owner = super::layout::struct_owner(module, nested).expect("owner");
                 curr_blk.push(LlvmInst::call(
                     LlvmType::Void,
-                    &struct_copy_witness_name(&nested_owner),
+                    &ownership.copy_name(&nested_owner),
                     vec![
                         (LlvmType::Ptr, reg(&dst_field)),
                         (LlvmType::Ptr, reg(&src_field)),
@@ -743,9 +774,9 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
     function
 }
 
-fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
+fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
-        struct_destroy_witness_name(owner),
+        ownership.destroy_name(owner),
         LlvmType::Void,
         vec![(LlvmType::Ptr, "ptr".into())],
     );
@@ -835,11 +866,13 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
                         );
                         free_blk.push(LlvmInst::call(
                             LlvmType::Void,
-                            &struct_destroy_witness_name(&elem_owner),
+                            &ownership.destroy_name(&elem_owner),
                             vec![(LlvmType::Ptr, reg(&elem_ptr))],
                         ));
                     }
-                } else if holds_references(module, element) {
+                } else if ownership == WitnessOwnership::Elements
+                    && holds_references(module, element)
+                {
                     free_blk.push(LlvmInst::call(
                         LlvmType::Void,
                         &vector_elements_witness_name(
@@ -871,7 +904,7 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
                 let nested_owner = super::layout::struct_owner(module, nested).expect("owner");
                 curr_blk.push(LlvmInst::call(
                     LlvmType::Void,
-                    &struct_destroy_witness_name(&nested_owner),
+                    &ownership.destroy_name(&nested_owner),
                     vec![(LlvmType::Ptr, reg(&field_ptr))],
                 ));
             }
@@ -914,10 +947,12 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
         );
     }
     for owner in super::layout::all_struct_owners(module) {
-        text.blank();
-        text.function(copy_witness(module, &owner));
-        text.blank();
-        text.function(destroy_witness(module, &owner));
+        for ownership in [WitnessOwnership::Elements, WitnessOwnership::Storage] {
+            text.blank();
+            text.function(copy_witness(module, &owner, ownership));
+            text.blank();
+            text.function(destroy_witness(module, &owner, ownership));
+        }
         for field in super::layout::struct_managed_fields(module, &owner) {
             if let bn_types::Type::Vector {
                 element,

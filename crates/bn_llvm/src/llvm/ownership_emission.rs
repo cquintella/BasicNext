@@ -42,6 +42,16 @@ pub(crate) fn lower_ownership_emission(
                     emit_free_vector_buffer(text, *value);
                 }
             }
+            if analysis.previous_static_structs.contains(value)
+                && let Some(owner) = struct_owner(module, ty)
+            {
+                let dispose = arc_runtime::struct_destroy_storage_witness_name(&owner);
+                text.emit(I::call(
+                    T::Void,
+                    &dispose,
+                    vec![(T::Ptr, O::reg(format!("v{}", value.0)))],
+                ));
+            }
             // Values holding no counted references (scalars, Error/T OR Error
             // without references, FUNCTION, EOF, non-ARC STRUCTs/vectors,
             // uncounted handles) need no runtime work beyond EndBinding/Take.
@@ -97,33 +107,52 @@ pub(crate) fn lower_ownership_emission(
             let operand = coerce_to_type(text, module, *value, value_ty, ty);
             let global = static_global_name(class, field);
             let storage = global.replacen("@bn_st_", "@bn_sv_", 1);
-            if previous.is_some() && arc_ops::holds_references(module, ty) {
-                let kept = global.replacen("@bn_st_", "@bn_svp_", 1);
-                let slots = (O::global(&storage), O::global(&kept), O::global(&global));
-                vectors::emit_vector_keep_previous(
-                    text,
-                    module,
-                    (&slots.0, &slots.1, &slots.2),
-                    ty,
-                );
-            }
-            if let Some(previous) = previous {
-                text.assign(
-                    format!("v{}", previous.0),
-                    I::load(llvm_ty.clone(), O::global(&global)),
-                );
-            }
             if let Some(owner) = struct_owner(module, ty) {
                 let bytes = class_instance_bytes(module, &owner);
-                let args = vec![
-                    (T::Ptr, O::global(&storage)),
-                    (T::Ptr, operand),
-                    (T::I64, O::uint(bytes)),
-                    (T::I1, O::bool(false)),
-                ];
-                text.emit(I::call(T::Void, crate::runtime_abi::memmove().name, args));
-                text.emit(I::store(T::Ptr, O::global(&storage), O::global(global)));
+                let storage = O::global(&storage);
+                if let Some(previous) = previous {
+                    // Preserve the old buffer descriptors until the IR releases
+                    // the previous value. The destination may also be the source.
+                    let snapshot = format!("v{}", previous.0);
+                    let size = usize::try_from(bytes).expect("validated STRUCT size fits usize");
+                    text.entry_alloca(&snapshot, T::Array(size, Box::new(T::I8)));
+                    text.emit(I::call(
+                        T::Void,
+                        crate::runtime_abi::memmove().name,
+                        vec![
+                            (T::Ptr, O::reg(snapshot)),
+                            (T::Ptr, storage.clone()),
+                            (T::I64, O::uint(bytes)),
+                            (T::I1, O::bool(false)),
+                        ],
+                    ));
+                }
+                // IR transfers the element references to the new value. The
+                // witness copies only the buffers they reside in.
+                let copy = arc_runtime::struct_copy_storage_witness_name(&owner);
+                text.emit(I::call(
+                    T::Void,
+                    &copy,
+                    vec![(T::Ptr, storage.clone()), (T::Ptr, operand)],
+                ));
+                text.emit(I::store(T::Ptr, storage, O::global(global)));
             } else {
+                if previous.is_some() && arc_ops::holds_references(module, ty) {
+                    let kept = global.replacen("@bn_st_", "@bn_svp_", 1);
+                    let slots = (O::global(&storage), O::global(&kept), O::global(&global));
+                    vectors::emit_vector_keep_previous(
+                        text,
+                        module,
+                        (&slots.0, &slots.1, &slots.2),
+                        ty,
+                    );
+                }
+                if let Some(previous) = previous {
+                    text.assign(
+                        format!("v{}", previous.0),
+                        I::load(llvm_ty.clone(), O::global(&global)),
+                    );
+                }
                 let operand =
                     vectors::emit_vector_copy(text, module, &O::global(&storage), &operand, ty)
                         .unwrap_or(operand);

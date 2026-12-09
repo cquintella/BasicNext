@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::core_static_1_struct_store_copies_its_owned_storage",
     "bn::test/programs::parity_regressions::core_inline_1_inline_struct_fields_are_destroyed_once",
     "fixture::tests/grammar/valid/inline-struct-destruction.bn",
     "bn_llvm::lib/bn_llvm::emitted_ir_tests::core_vector_1_string_elements_use_string_ownership_in_struct_witnesses",

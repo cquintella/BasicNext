@@ -259,3 +259,29 @@ END FUNCTION
     assert!(retain.contains("call i32 @bn_rt_str_retain"), "{retain}");
     assert!(release.contains("call i32 @bn_rt_str_release"), "{release}");
 }
+
+#[test]
+fn core_static_1_struct_store_copies_its_owned_storage() {
+    let ir = verified_ir(
+        r"
+STRUCT Sample
+    values AS INTEGER[2] = [1, 2]
+END STRUCT
+
+CLASS Settings
+    PUBLIC STATIC current AS Sample
+END CLASS
+
+FUNCTION Save(value AS Sample) AS VOID
+    Settings.current = value
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET sample AS Sample
+    Save(sample)
+END FUNCTION
+",
+    );
+    let save = function_body(&ir, "define void @bn_Save(");
+    assert!(save.contains("call void @__bn_copy_storage_"), "{save}");
+}

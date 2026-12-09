@@ -101,6 +101,7 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
         input_count: 0,
         released_symbols: HashSet::new(),
         owned_struct_results: HashSet::new(),
+        previous_static_structs: HashSet::new(),
         dynamic_vector_defaults: HashSet::new(),
         consumable_string_concats: HashSet::new(),
         uses_string_concat: false,
