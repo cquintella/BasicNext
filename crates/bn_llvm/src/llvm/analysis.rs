@@ -481,6 +481,25 @@ pub(crate) fn analyze_function<'a>(
             )?;
         }
     }
+    for owner in crate::layout::all_struct_owners(module) {
+        if let Some(layout) = module.field_layouts.get(&owner)
+            && layout.fields.iter().any(|field| {
+                matches!(
+                    &field.ty,
+                    Type::Vector { dimensions, .. } if dimensions.len() >= 2
+                )
+            })
+        {
+            return Err(crate::lowering_error::LoweringError::at(
+                bn_diag::DiagId::TARGET_UNSUPPORTED_OP,
+                format!(
+                    "Target native does not support a multidimensional vector field in STRUCT {owner}"
+                ),
+                layout.span,
+            ));
+        }
+    }
+
     // A general alternative with an object member: the member must be a
     // class or interface (an ARC object), not a `STRUCT` value.
     let unsupported_object = |ty: &Type| {

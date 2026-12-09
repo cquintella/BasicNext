@@ -17,8 +17,8 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::ffi::{CStr, c_char, c_void};
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::{c_char, c_void};
 use std::io::Write as _;
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,6 +30,7 @@ use crate::trap_abi::{RuntimeFailure, record_failure};
 struct ThreadCore {
     core: RefCell<ArcCore>,
     static_refs: RefCell<HashMap<u64, u64>>,
+    live_boxes: RefCell<BTreeSet<usize>>,
 }
 
 const INVALID_IR_CODE: &str = "INVALID_IR";
@@ -119,6 +120,7 @@ thread_local! {
     static CORE: ThreadCore = ThreadCore {
         core: RefCell::new(new_core()),
         static_refs: RefCell::new(HashMap::new()),
+        live_boxes: RefCell::new(BTreeSet::new()),
     };
 }
 
@@ -217,32 +219,15 @@ fn report_arc_failure(error: ArcError) {
     });
 }
 
-/// Borrows a static C class-name pointer without heap allocation when valid UTF-8.
-///
-/// # Safety
-///
-/// `class` must be null or point to a NUL-terminated static C string.
-#[allow(
-    unsafe_code,
-    reason = "reads a NUL-terminated static class-name constant"
+/// Registers a new object of class `class` (a bounded NUL-terminated name) at
+/// `object` with one strong reference; returns its id. Traps and exits non-zero
+/// if the slot table is exhausted or the thread core is unavailable, because
+/// emitted native code stores the returned id directly in the object header.
+#[allow(unsafe_code)] // C ABI export; reads bounded class name.
+#[expect(
+    clippy::exit,
+    reason = "registration failure traps immediately rather than storing id 0 in a live object"
 )]
-unsafe fn class_name_from_ptr(class: *const c_char) -> Cow<'static, str> {
-    if class.is_null() {
-        return Cow::Borrowed("");
-    }
-    // SAFETY: caller guarantees `class` is a NUL-terminated static C string.
-    let cstr = unsafe { CStr::from_ptr(class) };
-    match cstr.to_str() {
-        Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(cstr.to_string_lossy().into_owned()),
-    }
-}
-
-/// Registers a new object of class `class` (a NUL-terminated static name) at
-/// `object` with one strong reference; returns its id. The core keeps the
-/// address only to hand it back to a weak binding (`bn_rt_arc_address`); it
-/// never reads or writes the object.
-#[allow(unsafe_code)] // C ABI export; reads the class name constant.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_register(
     class: *const c_char,
@@ -250,28 +235,42 @@ pub extern "C" fn bn_rt_arc_register(
     line: u32,
     column: u32,
 ) -> u64 {
-    catch_unwind(|| {
-        // SAFETY: emitted code passes a NUL-terminated static class-name constant.
-        let class = unsafe { class_name_from_ptr(class) };
+    let result = catch_unwind(|| {
+        // SAFETY: caller passes null or a NUL-terminated C string.
+        let class =
+            unsafe { bn_abi::bounded_non_empty_text(class) }.map_or(Cow::Borrowed(""), Cow::Owned);
         let Ok(address) = u64::try_from(object.expose_provenance()) else {
             report_core_unavailable();
-            return 0;
+            abort_recorded_failure();
         };
-        let Some(result) =
+        let Some(registered) =
             try_with_core(|core| core.try_register_borrowed(class, address, site(line, column)))
         else {
             report_core_unavailable();
-            return 0;
+            abort_recorded_failure();
         };
-        match result {
+        match registered {
             Ok(id) => id.bits(),
             Err(error) => {
                 report_arc_failure(error);
-                0
+                abort_recorded_failure();
             }
         }
-    })
-    .unwrap_or(0)
+    });
+    match result {
+        Ok(id) => id,
+        Err(_) => std::process::exit(1),
+    }
+}
+
+#[expect(
+    clippy::exit,
+    reason = "a runtime trap ends the program with the recorded diagnostic"
+)]
+fn abort_recorded_failure() -> ! {
+    crate::trap_abi::mark_trapped();
+    crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
+    std::process::exit(1);
 }
 
 /// Registers a library payload of `class` with its `destructor` in this
@@ -355,31 +354,21 @@ struct LibraryHeaderBox {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c_void {
     catch_unwind(|| {
-        if id == 0 || class.is_null() {
+        if id == 0 {
             return std::ptr::null_mut();
         }
+        // SAFETY: caller passes null or a NUL-terminated C string.
+        let Some(class_name) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+            return std::ptr::null_mut();
+        };
         let object_id = ObjectId::from_bits(id);
-        let Some(Some(box_address)) = try_with_core(|core| core.library_box(object_id)) else {
+        let Some(Some(box_address)) =
+            try_with_core(|core| core.library_box_for_class(object_id, &class_name))
+        else {
             return std::ptr::null_mut();
         };
         if box_address != 0 {
-            let existing = bn_abi::payload_ptr(box_address);
-            // SAFETY: `existing` is a live `LibraryHeaderBox` allocated by this
-            // function for `object_id` and remains valid while the slot is live.
-            let stored_class = unsafe { existing.cast::<LibraryHeaderBox>().read().class };
-            if stored_class != class {
-                // Compare C string contents across dynamic-library boundaries
-                // where distinct `@.bn_cls_*` globals carry identical class names.
-                // SAFETY: `stored_class` is a `'static` NUL-terminated C string.
-                let stored_name = unsafe { bn_abi::bounded_non_empty_text(stored_class) };
-                // SAFETY: `class` is a NUL-terminated C string per the C ABI contract.
-                let caller_name = unsafe { bn_abi::bounded_non_empty_text(class) };
-                let same_name = stored_name.zip(caller_name).is_some_and(|(a, b)| a == b);
-                if !same_name {
-                    return std::ptr::null_mut();
-                }
-            }
-            return existing;
+            return bn_abi::payload_ptr(box_address);
         }
         let bytes = std::mem::size_of::<LibraryHeaderBox>();
         // SAFETY: allocates one zeroed `LibraryHeaderBox` on the C heap, freed by
@@ -540,25 +529,91 @@ fn abort_allocation_failed(bytes: u64) -> ! {
     std::process::exit(1);
 }
 
+/// Allocates a refcounted boxed native aggregate `[i64 rc = 1][payload]` of
+/// `bytes` (at least 8) and registers its base address in this thread's live
+/// box set so subsequent retain/release calls reject forged, freed, or
+/// cross-thread pointers before dereferencing memory.
+#[allow(unsafe_code)] // C ABI export; allocates and initializes boxed refcount header.
+#[expect(
+    clippy::exit,
+    reason = "boxed allocation failure traps immediately through the defined error path"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_boxed_alloc(bytes: u64) -> *mut c_void {
+    let result = catch_unwind(|| {
+        let total = bytes.max(8);
+        let ptr = bn_rt_alloc_checked(total);
+        // SAFETY: `ptr` is non-null, at least 8 bytes, and aligned for `i64`
+        // (guaranteed by `libc::malloc` for allocations >= 8 bytes).
+        unsafe { ptr.cast::<i64>().write(1) };
+        let address = ptr.expose_provenance();
+        let registered = CORE
+            .try_with(|thread| {
+                thread
+                    .live_boxes
+                    .try_borrow_mut()
+                    .ok()
+                    .map(|mut boxes| boxes.insert(address))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or(false);
+        if !registered {
+            // SAFETY: `ptr` was just allocated by `bn_rt_alloc_checked`.
+            unsafe { libc::free(ptr) };
+            report_core_unavailable();
+            abort_recorded_failure();
+        }
+        ptr
+    });
+    match result {
+        Ok(ptr) => ptr,
+        Err(_) => std::process::exit(1),
+    }
+}
+
+fn is_live_box(rc: *mut i64) -> bool {
+    let address = rc.addr();
+    CORE.try_with(|thread| {
+        thread
+            .live_boxes
+            .try_borrow()
+            .is_ok_and(|boxes| boxes.contains(&address))
+    })
+    .unwrap_or(false)
+}
+
+fn retire_live_box(rc: *mut i64) -> bool {
+    let address = rc.addr();
+    CORE.try_with(|thread| {
+        thread
+            .live_boxes
+            .try_borrow_mut()
+            .is_ok_and(|mut boxes| boxes.remove(&address))
+    })
+    .unwrap_or(false)
+}
+
 /// Increments the reference count of a boxed native aggregate (`STRUCT OR Error`).
-/// Returns `0` on success or `-1` after recording `INVALID_IR` (null/misaligned
-/// pointer or non-positive count) or `RETAIN_OVERFLOW` (`i64::MAX`).
-#[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
+/// Returns `0` on success or `-1` after recording `INVALID_IR` (null, misaligned,
+/// unregistered/freed/foreign pointer, or non-positive count) or
+/// `RETAIN_OVERFLOW` (`i64::MAX`).
+#[allow(unsafe_code)] // C ABI export; validates live box membership before reading header.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
     catch_unwind(|| {
-        if rc.is_null() || !rc.is_aligned() {
+        if rc.is_null() || !rc.is_aligned() || !is_live_box(rc) {
             record_failure(RuntimeFailure {
                 code: INVALID_IR_CODE,
                 facts: vec![(
                     "detail",
-                    "boxed aggregate retain received an invalid refcount pointer".to_owned(),
+                    "boxed aggregate retain received an invalid or dead box pointer".to_owned(),
                 )],
             });
             return -1;
         }
-        // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
-        // 8-byte refcount header of a live boxed aggregate owned by this thread.
+        // SAFETY: `rc` is non-null, aligned for `i64`, and verified live in this
+        // thread's `live_boxes` set (single-thread owned, not yet freed).
         let current = unsafe { rc.read() };
         if current <= 0 {
             record_failure(RuntimeFailure {
@@ -580,7 +635,7 @@ pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
             });
             return -1;
         };
-        // SAFETY: same valid refcount header slot as read above.
+        // SAFETY: same live thread-local refcount header slot as read above.
         unsafe { rc.write(next) };
         0
     })
@@ -588,25 +643,26 @@ pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
 }
 
 /// Decrements the reference count of a boxed native aggregate (`STRUCT OR Error`).
-/// Returns `1` when the count reaches `0` (caller destroys and frees the box),
-/// `0` when references remain, or `-1` after recording `INVALID_IR` for a
-/// null/misaligned pointer or non-positive count.
-#[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
+/// Returns `1` when the count reaches `0` (retiring the box before the caller
+/// destroys and frees it), `0` when references remain, or `-1` after recording
+/// `INVALID_IR` for a null, misaligned, unregistered/freed/foreign pointer, or
+/// non-positive count.
+#[allow(unsafe_code)] // C ABI export; validates live box membership before reading header.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
     catch_unwind(|| {
-        if rc.is_null() || !rc.is_aligned() {
+        if rc.is_null() || !rc.is_aligned() || !is_live_box(rc) {
             record_failure(RuntimeFailure {
                 code: INVALID_IR_CODE,
                 facts: vec![(
                     "detail",
-                    "boxed aggregate release received an invalid refcount pointer".to_owned(),
+                    "boxed aggregate release received an invalid or dead box pointer".to_owned(),
                 )],
             });
             return -1;
         }
-        // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
-        // 8-byte refcount header of a live boxed aggregate owned by this thread.
+        // SAFETY: `rc` is non-null, aligned for `i64`, and verified live in this
+        // thread's `live_boxes` set (single-thread owned, not yet freed).
         let current = unsafe { rc.read() };
         if current <= 0 {
             record_failure(RuntimeFailure {
@@ -619,9 +675,14 @@ pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
             return -1;
         }
         let next = current - 1;
-        // SAFETY: same valid refcount header slot as read above.
+        // SAFETY: same live thread-local refcount header slot as read above.
         unsafe { rc.write(next) };
-        i32::from(next == 0)
+        if next == 0 {
+            let _ = retire_live_box(rc);
+            1
+        } else {
+            0
+        }
     })
     .unwrap_or(-1)
 }
@@ -653,6 +714,7 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
 struct FreshCoreGuard {
     outer: Option<ArcCore>,
     outer_statics: Option<HashMap<u64, u64>>,
+    outer_boxes: Option<BTreeSet<usize>>,
 }
 
 impl Drop for FreshCoreGuard {
@@ -675,6 +737,7 @@ impl Drop for FreshCoreGuard {
         }
         let outer = self.outer.take();
         let outer_statics = self.outer_statics.take();
+        let outer_boxes = self.outer_boxes.take();
         let finished = CORE
             .try_with(|thread| {
                 if let Some(statics) = outer_statics
@@ -682,18 +745,35 @@ impl Drop for FreshCoreGuard {
                 {
                     *slot = statics;
                 }
-                if let Some(outer_core) = outer
-                    && let Ok(mut slot) = thread.core.try_borrow_mut()
-                {
-                    return Some(std::mem::replace(&mut *slot, outer_core));
-                }
-                None
+                let finished_boxes = outer_boxes
+                    .and_then(|boxes| {
+                        thread
+                            .live_boxes
+                            .try_borrow_mut()
+                            .ok()
+                            .map(|mut slot| std::mem::replace(&mut *slot, boxes))
+                    })
+                    .unwrap_or_default();
+                let finished_core = outer.and_then(|outer_core| {
+                    thread
+                        .core
+                        .try_borrow_mut()
+                        .ok()
+                        .map(|mut slot| std::mem::replace(&mut *slot, outer_core))
+                });
+                (finished_core, finished_boxes)
             })
-            .ok()
-            .flatten();
-        if let Some(finished) = finished {
-            for address in finished.live_addresses() {
-                free_object(address);
+            .ok();
+        if let Some((finished_core, finished_boxes)) = finished {
+            if let Some(finished_core) = finished_core {
+                for address in finished_core.live_addresses() {
+                    free_object(address);
+                }
+            }
+            for address in finished_boxes {
+                if let Ok(address) = u64::try_from(address) {
+                    free_object(address);
+                }
             }
         }
     }
@@ -706,15 +786,17 @@ impl Drop for FreshCoreGuard {
 /// with no `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's
 /// core. The worker's own core comes back afterwards.
 pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
-    let (outer, outer_statics) = CORE.with(|thread| {
+    let (outer, outer_statics, outer_boxes) = CORE.with(|thread| {
         (
             thread.core.replace(new_core()),
             thread.static_refs.replace(HashMap::new()),
+            thread.live_boxes.replace(BTreeSet::new()),
         )
     });
     let _guard = FreshCoreGuard {
         outer: Some(outer),
         outer_statics: Some(outer_statics),
+        outer_boxes: Some(outer_boxes),
     };
     task()
 }

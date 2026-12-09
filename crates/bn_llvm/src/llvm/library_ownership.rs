@@ -133,7 +133,7 @@ pub(crate) fn emit_boxed_struct_copy(
     let base = format!("{tag}_base");
     let payload = format!("{tag}_payload");
     text.declare_external(ExternalSignature {
-        name: crate::runtime_abi::ALLOC_CHECKED.name.to_string(),
+        name: crate::runtime_abi::BOXED_ALLOC.name.to_string(),
         ret: LlvmType::Ptr,
         params: vec![LlvmType::I64],
         variadic: false,
@@ -142,15 +142,10 @@ pub(crate) fn emit_boxed_struct_copy(
         &base,
         LlvmInst::call(
             LlvmType::Ptr,
-            crate::runtime_abi::ALLOC_CHECKED.name,
+            crate::runtime_abi::BOXED_ALLOC.name,
             vec![(LlvmType::I64, LlvmOperand::uint(total))],
         ),
     );
-    text.emit(LlvmInst::store(
-        LlvmType::I64,
-        LlvmOperand::int(1),
-        LlvmOperand::reg(&base),
-    ));
     text.assign(
         &payload,
         LlvmInst::GetElementPtr {

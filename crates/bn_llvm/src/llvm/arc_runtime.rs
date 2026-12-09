@@ -645,10 +645,12 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                 });
 
                 let copy_blk = function.add_block(&copy_blk_name);
-                let count =
-                    usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
+                let count = dimensions.iter().copied().try_fold(1_u64, u64::checked_mul);
                 let elem_bytes = element_storage_bytes(module, element);
-                let total_bytes = (count as u64).saturating_mul(elem_bytes);
+                let total_bytes = count
+                    .and_then(|n| n.checked_mul(elem_bytes))
+                    .unwrap_or(u64::MAX);
+                let loop_count = count.unwrap_or(0);
                 let dst_buf = format!("dst_buf_{slot_val}");
                 copy_blk.push_assign(
                     &dst_buf,
@@ -688,7 +690,7 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                             ICmpCond::Ult,
                             LlvmType::I64,
                             reg(&idx_reg),
-                            LlvmOperand::uint(count as u64),
+                            LlvmOperand::uint(loop_count),
                         ),
                     );
                     hdr_blk.terminate(LlvmInst::CondBr {
@@ -898,8 +900,11 @@ fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) ->
                 });
 
                 let free_blk = function.add_block(&free_blk_name);
-                let count =
-                    usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
+                let loop_count = dimensions
+                    .iter()
+                    .copied()
+                    .try_fold(1_u64, u64::checked_mul)
+                    .unwrap_or(0);
                 let elem_bytes = element_storage_bytes(module, element);
 
                 let mut finish_blk = free_blk;
@@ -920,7 +925,7 @@ fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) ->
                         LlvmInst::Phi {
                             ty: LlvmType::I64,
                             incoming: vec![
-                                (LlvmOperand::uint(count as u64), free_blk_name),
+                                (LlvmOperand::uint(loop_count), free_blk_name),
                                 (reg(&prev_reg), loop_body_name.clone()),
                             ],
                         },
@@ -1076,8 +1081,12 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
                 && super::layout::struct_owner(module, element).is_none()
                 && holds_references(module, element)
             {
-                let count =
-                    usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
+                let count = dimensions
+                    .iter()
+                    .copied()
+                    .try_fold(1_u64, u64::checked_mul)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(0);
                 for op in [Ownership::Retain, Ownership::Release] {
                     text.blank();
                     let name = vector_elements_witness_name(&owner, field.reference.slot, op);

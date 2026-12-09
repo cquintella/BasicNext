@@ -401,15 +401,17 @@ impl ArcCore {
     }
 
     /// Returns the heap box address (`0` when not yet boxed) of a live library
-    /// handle, or `None` when `id` is not a live library slot.
+    /// handle whose registered class matches `class`, or `None` when `id` is
+    /// not a live library slot of that class.
     #[must_use]
-    pub(crate) fn library_box(&self, id: ObjectId) -> Option<u64> {
+    pub(crate) fn library_box_for_class(&self, id: ObjectId, class: &str) -> Option<u64> {
         if !self.owns_generation(id.generation()) {
             return None;
         }
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
             && slot.strong > 0
+            && slot.class == class
             && let SlotKind::Library { box_address, .. } = slot.kind
         {
             Some(box_address)

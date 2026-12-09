@@ -143,30 +143,53 @@ fn library_box_is_unique_per_handle_serves_weak_and_frees_on_release() {
 }
 
 #[test]
+#[allow(unsafe_code)] // Exercises boxed alloc/retain/release C ABI and frees the retired box.
 fn core_arc_1_boxed_aggregate_counts_reject_overflow_and_non_positive() {
     assert_eq!(bn_rt_boxed_retain(std::ptr::null_mut()), -1);
     assert_eq!(bn_rt_boxed_release(std::ptr::null_mut()), -1);
 
-    let mut zero = 0_i64;
-    assert_eq!(bn_rt_boxed_retain(&raw mut zero), -1);
-    assert_eq!(bn_rt_boxed_release(&raw mut zero), -1);
+    // Forged / unregistered stack pointer is rejected before dereferencing.
+    let mut stack_count = 1_i64;
+    assert_eq!(bn_rt_boxed_retain(&raw mut stack_count), -1);
+    assert_eq!(bn_rt_boxed_release(&raw mut stack_count), -1);
+    assert_eq!(stack_count, 1);
 
-    let mut negative = -5_i64;
-    assert_eq!(bn_rt_boxed_retain(&raw mut negative), -1);
-    assert_eq!(bn_rt_boxed_release(&raw mut negative), -1);
+    // Properly allocated live box enforces non-positive, overflow, and post-retire checks.
+    let raw = bn_rt_boxed_alloc(16).cast::<i64>();
+    assert!(!raw.is_null());
 
-    let mut max = i64::MAX;
-    assert_eq!(bn_rt_boxed_retain(&raw mut max), -1);
-    assert_eq!(max, i64::MAX);
+    // Cross-thread access is rejected before dereferencing (no data race).
+    let raw_addr = raw.addr();
+    let foreign_result = std::thread::spawn(move || {
+        let foreign_ptr = std::ptr::with_exposed_provenance_mut::<i64>(raw_addr);
+        (
+            bn_rt_boxed_retain(foreign_ptr),
+            bn_rt_boxed_release(foreign_ptr),
+        )
+    })
+    .join()
+    .expect("join thread");
+    assert_eq!(foreign_result, (-1, -1));
 
-    let mut count = 1_i64;
-    assert_eq!(bn_rt_boxed_retain(&raw mut count), 0);
-    assert_eq!(count, 2);
-    assert_eq!(bn_rt_boxed_release(&raw mut count), 0);
-    assert_eq!(count, 1);
-    assert_eq!(bn_rt_boxed_release(&raw mut count), 1);
-    assert_eq!(count, 0);
-    assert_eq!(bn_rt_boxed_release(&raw mut count), -1);
+    // SAFETY: `raw` is a live box owned by this thread.
+    unsafe { raw.write(0) };
+    assert_eq!(bn_rt_boxed_retain(raw), -1);
+    assert_eq!(bn_rt_boxed_release(raw), -1);
+
+    // SAFETY: `raw` is a live box owned by this thread.
+    unsafe { raw.write(i64::MAX) };
+    assert_eq!(bn_rt_boxed_retain(raw), -1);
+
+    // SAFETY: `raw` is a live box owned by this thread.
+    unsafe { raw.write(1) };
+    assert_eq!(bn_rt_boxed_retain(raw), 0);
+    assert_eq!(bn_rt_boxed_release(raw), 0);
+    assert_eq!(bn_rt_boxed_release(raw), 1);
+    // Retired box is rejected without dereferencing even before/after free.
+    // SAFETY: `raw` was allocated by `bn_rt_boxed_alloc` and retired above.
+    unsafe { libc::free(raw.cast()) };
+    assert_eq!(bn_rt_boxed_release(raw), -1);
+    assert_eq!(bn_rt_boxed_retain(raw), -1);
 }
 
 #[test]
@@ -182,7 +205,7 @@ fn core_arc_2_reentrant_borrow_returns_defined_error_without_panic() {
         assert_eq!(bn_rt_arc_release(id, 1, 1), -1);
         assert_eq!(bn_rt_arc_finish_destroy(id), -1);
         assert_eq!(
-            bn_rt_arc_register(class.as_ptr(), (&raw mut obj).cast(), 1, 1),
+            bn_rt_arc_register_library(class.as_ptr(), (&raw mut obj).cast(), None),
             0
         );
         assert!(bn_rt_arc_address(id).is_null());
