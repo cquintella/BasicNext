@@ -57,8 +57,8 @@ impl Executor<'_, '_> {
         span: Span,
     ) -> Result<(), Diagnostic> {
         match value {
-            Value::Object { handle, .. } | Value::Pointer { handle, .. } => {
-                if matches!(value, Value::Object { .. })
+            Value::Object { handle, class } => {
+                if !self.module.field_layouts.contains_key(class.as_ref())
                     && let Some(retained) = self.library_retain(value, span)
                 {
                     retained?;
@@ -68,6 +68,11 @@ impl Executor<'_, '_> {
                     .map(|_| ())
                     .map_err(|error| arc_error(error, span))
             }
+            Value::Pointer { handle, .. } => self
+                .arc
+                .retain(id_of(*handle), site(span))
+                .map(|_| ())
+                .map_err(|error| arc_error(error, span)),
             Value::Vector(values) => {
                 for value in values.iter() {
                     self.retain_owned_value(value, span)?;
@@ -254,12 +259,16 @@ impl Executor<'_, '_> {
     }
 
     /// The value a weak binding or a weak field reads: `NULL` once its
-    /// object or native library handle is gone.
+    /// object, region, or native library handle is gone (or empty `id == 0`).
     pub(crate) fn weak_read(&self, value: Value) -> Value {
         match value {
-            Value::Object { handle, .. } if !self.arc.alive(id_of(handle)) => Value::Null,
+            Value::Object { handle, .. } | Value::Pointer { handle, .. }
+                if !self.arc.alive(id_of(handle)) =>
+            {
+                Value::Null
+            }
             Value::LibraryHandle { id, .. }
-                if id != 0 && !self.arc.alive(ObjectId::from_bits(id)) =>
+                if id == 0 || !self.arc.alive(ObjectId::from_bits(id)) =>
             {
                 Value::Null
             }

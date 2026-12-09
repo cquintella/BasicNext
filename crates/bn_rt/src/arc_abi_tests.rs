@@ -287,3 +287,27 @@ fn core_native_1_alloc_checked_reports_allocation_too_large_on_overflow() {
         "expected ALLOCATION_TOO_LARGE in stderr, got: {stderr}"
     );
 }
+
+#[test]
+fn core_verify_1_exit_verifier_covers_all_arc_domains_when_enabled() {
+    let class = c"Node";
+    let mut obj = 0_u8;
+    let id = bn_rt_arc_register(class.as_ptr(), (&raw mut obj).cast(), 1, 1);
+    assert_ne!(id, 0);
+
+    let default_live = CORE.with(|thread| thread.unaccounted_live_objects(false));
+    assert!(
+        !default_live.iter().any(|info| info.id.bits() == id),
+        "default mode only reports library objects"
+    );
+    let all_live = CORE.with(|thread| thread.unaccounted_live_objects(true));
+    assert!(
+        all_live.iter().any(|info| info.id.bits() == id),
+        "all-domains verification must report unaccounted class objects"
+    );
+
+    assert_eq!(bn_rt_arc_release(id, 1, 1), 1);
+    assert_eq!(bn_rt_arc_finish_destroy(id), 0);
+    let after = CORE.with(|thread| thread.unaccounted_live_objects(true));
+    assert!(!after.iter().any(|info| info.id.bits() == id));
+}

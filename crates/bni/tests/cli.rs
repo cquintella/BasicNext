@@ -1274,3 +1274,87 @@ fn core_native_1_boxed_struct_alternative_releases_nested_ownership_and_checks_a
 
     let _ = fs::remove_dir_all(&base);
 }
+
+const CORE_VERIFY_1_PROGRAM: &str = "\
+CLASS Node
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT \"drop\", SELF.id
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET n AS Node = NEW Node(42)
+    LET w AS WEAK Node OR NULL = n
+    PRINT w IS NULL
+    RELEASE n
+    PRINT w IS NULL
+END FUNCTION
+";
+
+#[test]
+fn core_verify_1_runtime_ownership_and_exit_verification_agree_across_backends() {
+    let base = std::env::temp_dir().join(format!("basicnext-core-verify-1-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).expect("create directory");
+    let program = base.join("verify_arc.bn");
+    fs::write(&program, CORE_VERIFY_1_PROGRAM).expect("write program");
+
+    let interp = bni().args(["run"]).arg(&program).output().expect("run bni");
+    assert_eq!(
+        interp.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&interp.stdout),
+        "FALSE\ndrop 42\nTRUE\n"
+    );
+
+    let bnc_bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_bni"))
+        .parent()
+        .expect("target dir")
+        .join(format!("bnc{}", std::env::consts::EXE_SUFFIX));
+    for (label, extra) in [
+        ("native static", Vec::<&str>::new()),
+        ("native dynamic", vec!["--dynamic-libraries"]),
+    ] {
+        let exe = base.join(format!(
+            "{}{}",
+            label.replace(' ', "_"),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let built = Command::new(&bnc_bin)
+            .args(&extra)
+            .arg(&program)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("compile native");
+        assert_eq!(
+            built.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(&exe)
+            .env("BN_ARC_VERIFY", "1")
+            .output()
+            .expect("run native with BN_ARC_VERIFY=1");
+        assert_eq!(
+            ran.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "FALSE\ndrop 42\nTRUE\n",
+            "{label}"
+        );
+    }
+    let _ = fs::remove_dir_all(&base);
+}

@@ -35,32 +35,43 @@ struct ThreadCore {
 const INVALID_IR_CODE: &str = "INVALID_IR";
 
 impl ThreadCore {
-    /// Ends the process with `INVALID_IR` when a library object of this
-    /// core has strong references unaccounted for by `STATIC` roots.
-    #[allow(
-        unsafe_code,
-        reason = "exits non-zero if library objects remain live at teardown"
-    )]
-    fn report_live_library_objects(&self) {
-        if crate::trap_abi::has_trapped() {
-            return;
-        }
+    /// Returns live objects whose strong counts are not accounted for by
+    /// `STATIC` roots. Always checks library objects; when `all_domains` is
+    /// true (enabled via `BN_ARC_VERIFY=1`), checks all `ArcCore` domains
+    /// (classes, pointer regions, and library objects).
+    fn unaccounted_live_objects(&self, all_domains: bool) -> Vec<ObjectInfo> {
         let Ok(core) = self.core.try_borrow() else {
-            return;
+            return Vec::new();
         };
         let Ok(statics) = self.static_refs.try_borrow() else {
-            return;
+            return Vec::new();
         };
-        let live: Vec<ObjectInfo> = core
-            .live_library_objects()
+        let candidates = if all_domains {
+            core.snapshot()
+        } else {
+            core.live_library_objects()
+        };
+        candidates
             .into_iter()
             .filter(|info| {
                 let accounted = statics.get(&info.id.bits()).copied().unwrap_or(0);
                 info.strong != accounted
             })
-            .collect();
-        drop(statics);
-        drop(core);
+            .collect()
+    }
+
+    /// Ends the process with `INVALID_IR` when a tracked object of this
+    /// core has strong references unaccounted for by `STATIC` roots.
+    #[allow(
+        unsafe_code,
+        reason = "exits non-zero if tracked objects remain live at teardown"
+    )]
+    fn report_live_library_objects(&self) {
+        if crate::trap_abi::has_trapped() {
+            return;
+        }
+        let all_domains = trace_enabled(std::env::var("BN_ARC_VERIFY").ok().as_deref());
+        let live = self.unaccounted_live_objects(all_domains);
         if !live.is_empty() {
             for info in &live {
                 crate::trap_abi::write_failure(&RuntimeFailure {
@@ -72,7 +83,7 @@ impl ThreadCore {
                 });
             }
             let _ = crate::libc_fflush();
-            // SAFETY: exits immediately at teardown when library objects leaked.
+            // SAFETY: exits immediately at teardown when tracked objects leaked.
             unsafe { libc::_exit(1) };
         }
     }
