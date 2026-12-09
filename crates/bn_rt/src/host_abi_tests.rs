@@ -40,7 +40,8 @@ fn a_busy_file_does_not_hold_up_a_write_to_another() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-use bn_abi::{BN_OK, bn_ctx, bn_report, bn_report_set};
+use crate::bn_report_set;
+use bn_abi::{BN_OK, bn_ctx, bn_report};
 
 #[test]
 fn adopt_report_reads_this_context_and_ignores_another() {

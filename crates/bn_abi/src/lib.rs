@@ -11,7 +11,6 @@
 
 pub mod callback;
 mod layout;
-mod machine;
 mod report;
 mod text;
 pub mod thunk;
@@ -20,15 +19,13 @@ pub use layout::{
     ABI_LAYOUT_METRICS, AbiLayoutMetric, BN_LAYOUT_MISMATCH, MAX_LAYOUT_METRICS,
     first_layout_mismatch,
 };
-pub use machine::machine_host;
 
 pub use report::{
-    bn_abi_verify_layout, bn_report_clear, bn_report_set, has_machine_regions, report_failure,
-    report_stop,
+    bn_abi_verify_layout, bn_report_set, has_machine_regions, report_failure, report_stop,
 };
 pub use text::{
     HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_non_empty_text,
-    bounded_text, string_slice, transfer_slice, transfer_slice_mut,
+    bounded_text, copy_terminated, string_slice, transfer_slice, transfer_slice_mut,
 };
 
 use std::ffi::c_void;

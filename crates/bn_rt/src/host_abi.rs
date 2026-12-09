@@ -10,13 +10,16 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::fs::File;
 use std::io::{self, Read as _, Write};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
+use bn_abi::{
+    ABI_LAYOUT_METRICS, BN_LAYOUT_MISMATCH, BN_NULL_ARGUMENT, BN_OK, BnLibraryDestructor,
+    MAX_LAYOUT_METRICS, bn_ctx, bn_host_v1, bn_report, copy_terminated, first_layout_mismatch,
+};
 
 use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM, allows};
 
@@ -420,6 +423,156 @@ pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     status
 }
 
+struct OwnedReport {
+    operation: CString,
+    message: CString,
+    cause: CString,
+}
+
+fn report_texts() -> std::sync::MutexGuard<'static, HashMap<usize, OwnedReport>> {
+    static REPORT_TEXTS: LazyLock<Mutex<HashMap<usize, OwnedReport>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    REPORT_TEXTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn report_key(report: *mut bn_report) -> usize {
+    report.addr()
+}
+
+/// Writes `owned` into `report`. The buffers stay valid after `owned` is moved
+/// into the table.
+#[allow(
+    unsafe_code,
+    reason = "stores the copied pointers into the host report"
+)]
+fn store_report(report: *mut bn_report, code: i32, owned: &OwnedReport) {
+    // SAFETY: `bn_report_set` checked that `report` is non-null and aligned.
+    let slot = unsafe { &mut *report };
+    slot.code = code;
+    slot.operation = owned.operation.as_ptr().cast_mut();
+    slot.message = owned.message.as_ptr().cast_mut();
+    slot.cause = owned.cause.as_ptr().cast_mut();
+}
+
+/// Records `code` and the three texts on the report `ctx` points at.
+/// A null or misaligned context or report writes nothing. A text without a
+/// terminator inside the bound writes nothing.
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI: the host passes the context and the report strings"
+)]
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_report_set(
+    ctx: *const bn_ctx,
+    code: i32,
+    operation: *const c_char,
+    message: *const c_char,
+    cause: *const c_char,
+) -> i32 {
+    if ctx.is_null() || !ctx.is_aligned() {
+        return BN_NULL_ARGUMENT;
+    }
+    // SAFETY: `ctx` is non-null, aligned, and kept alive by the host for this call.
+    let report = unsafe { (*ctx).report };
+    if report.is_null() || !report.is_aligned() {
+        return BN_NULL_ARGUMENT;
+    }
+    // SAFETY: `operation`, `message`, and `cause` are null or bounded C strings.
+    let operation = match unsafe { copy_terminated(operation) } {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    // SAFETY: `message` is null or a bounded C string.
+    let message = match unsafe { copy_terminated(message) } {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    // SAFETY: `cause` is null or a bounded C string.
+    let cause = match unsafe { copy_terminated(cause) } {
+        Ok(text) => text,
+        Err(status) => return status,
+    };
+    let owned = OwnedReport {
+        operation,
+        message,
+        cause,
+    };
+    // Pointers are taken before the move. Moving a `CString` keeps its buffer.
+    store_report(report, code, &owned);
+    drop(report_texts().insert(report_key(report), owned));
+    BN_OK
+}
+
+/// Drops the texts of `report` and leaves it empty. A null pointer and a
+/// second call are no-ops.
+///
+/// # Safety
+///
+/// If `report` is non-null, it must be valid for writes and properly aligned.
+#[allow(unsafe_code, reason = "the host passes the report it owns")]
+pub unsafe fn bn_report_clear(report: *mut bn_report) {
+    if report.is_null() || !report.is_aligned() {
+        return;
+    }
+    // SAFETY: `report` is non-null and aligned. The caller guarantees it is valid for writes.
+    let slot = unsafe { &mut *report };
+    *slot = bn_report::empty();
+    drop(report_texts().remove(&report_key(report)));
+}
+
+fn record_host_failure(ctx: *const bn_ctx, code: i32, operation: &str, message: &str) -> i32 {
+    let to_cstr = |value: &str| {
+        let cut = value.split('\0').next().unwrap_or_default();
+        CString::new(cut).unwrap_or_default()
+    };
+    let (operation, message, cause) = (to_cstr(operation), to_cstr(message), CString::default());
+    let _recorded = bn_report_set(
+        ctx,
+        code,
+        operation.as_ptr(),
+        message.as_ptr(),
+        cause.as_ptr(),
+    );
+    code
+}
+
+/// Compares the C compiler's layout measurements (`sizeof`, `alignof` and
+/// every field `offsetof` of `bn_report`, `bn_host_v1` and `bn_ctx`) against
+/// Rust's layout. On mismatch, records the differing field name on the report
+/// of `ctx` and returns [`BN_LAYOUT_MISMATCH`].
+#[allow(
+    unsafe_code,
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI: the C probe passes its layout array to compare with Rust"
+)]
+#[must_use]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_abi_verify_layout(
+    ctx: *const bn_ctx,
+    c_values: *const u32,
+    count: u32,
+) -> i32 {
+    if c_values.is_null() || !c_values.is_aligned() {
+        return BN_NULL_ARGUMENT;
+    }
+    let bounded = usize::try_from(count)
+        .unwrap_or(MAX_LAYOUT_METRICS)
+        .min(MAX_LAYOUT_METRICS);
+    // SAFETY: `c_values` is non-null, aligned, and the C caller supplies `count` `u32` slots.
+    let slice = unsafe { std::slice::from_raw_parts(c_values, bounded) };
+    if let Some(mismatch) = first_layout_mismatch(slice) {
+        return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
+    }
+    if usize::try_from(count).unwrap_or(usize::MAX) != ABI_LAYOUT_METRICS.len() {
+        let rust_len = ABI_LAYOUT_METRICS.len();
+        let mismatch = format!("bn_abi.layout_count:{count}!={rust_len}");
+        return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
+    }
+    BN_OK
+}
+
 /// Copies this call's report into the thread-local the compiled `Error` reads,
 /// then clears the report so its code is reset and its strings are freed.
 /// A null context, a null report, or a success code (`0`) leaves that local alone.
@@ -439,7 +592,7 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
     let code = report_code(report);
     if code == BN_OK {
         // SAFETY: `report` is non-null and owned by the caller's frame.
-        unsafe { bn_abi::bn_report_clear(report) };
+        unsafe { bn_report_clear(report) };
         return;
     }
     let operation = report_text(field_operation(report));
@@ -447,7 +600,7 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
     let cause = report_text(field_cause(report));
     crate::set_error_report(code, &operation, message, cause);
     // SAFETY: `report` is non-null and owned by the caller's frame.
-    unsafe { bn_abi::bn_report_clear(report) };
+    unsafe { bn_report_clear(report) };
 }
 
 #[allow(unsafe_code, reason = "reads the report pointer of a non-null context")]

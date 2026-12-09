@@ -19,12 +19,15 @@ use std::{
 };
 
 #[cfg(unix)]
-use std::{fs::File, io::Read, os::unix::ffi::OsStrExt, path::Path, thread, time::Duration};
-
-#[cfg(unix)]
-use rustix::{
-    pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
-    termios::{Winsize, tcsetwinsize},
+use std::{
+    ffi::CStr,
+    fs::File,
+    io::Read,
+    os::fd::{AsRawFd, FromRawFd},
+    os::unix::ffi::OsStrExt,
+    path::Path,
+    thread,
+    time::Duration,
 };
 #[cfg(unix)]
 use wait_timeout::ChildExt;
@@ -1526,27 +1529,71 @@ fn build_typed_dispatch_supports_handle_arguments_and_concurrency() {
 }
 
 #[cfg(unix)]
-#[test]
-fn console_size_uses_stdout_when_stdin_is_piped() {
-    let winsize = Winsize {
-        ws_row: 24,
-        ws_col: 80,
+#[allow(unsafe_code, reason = "POSIX PTY setup in Unix parity test")]
+fn open_pty_pair(rows: u16, cols: u16) -> (File, File) {
+    let winsize = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
-    let master =
-        openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("open pseudo-terminal master");
-    grantpt(&master).expect("grant pseudo-terminal slave");
-    unlockpt(&master).expect("unlock pseudo-terminal slave");
-    let slave_name = ptsname(&master, Vec::new()).expect("resolve pseudo-terminal slave");
-    let slave_path = Path::new(std::ffi::OsStr::from_bytes(slave_name.to_bytes()));
+    // SAFETY: `posix_openpt` takes plain integer flags and returns a new fd or -1.
+    let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
+    assert!(
+        master_fd >= 0,
+        "open pseudo-terminal master: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: `master_fd` is a newly opened owned descriptor.
+    let master = unsafe { File::from_raw_fd(master_fd) };
+    // SAFETY: `master` is a valid open PTY master descriptor.
+    let granted = unsafe { libc::grantpt(master.as_raw_fd()) };
+    assert_eq!(
+        granted,
+        0,
+        "grant pseudo-terminal slave: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: `master` is a valid open PTY master descriptor.
+    let unlocked = unsafe { libc::unlockpt(master.as_raw_fd()) };
+    assert_eq!(
+        unlocked,
+        0,
+        "unlock pseudo-terminal slave: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: `master` is a valid open PTY master; `ptsname` returns a NUL-terminated path or null.
+    let slave_name_ptr = unsafe { libc::ptsname(master.as_raw_fd()) };
+    assert!(
+        !slave_name_ptr.is_null(),
+        "resolve pseudo-terminal slave: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: `slave_name_ptr` is non-null and NUL-terminated until the next `ptsname` call.
+    let slave_name = unsafe { CStr::from_ptr(slave_name_ptr) }
+        .to_bytes()
+        .to_vec();
+    let slave_path = Path::new(std::ffi::OsStr::from_bytes(&slave_name));
     let slave = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open(slave_path)
         .expect("open pseudo-terminal slave");
-    tcsetwinsize(&slave, winsize).expect("set pseudo-terminal to 80x24");
-    let mut master = File::from(master);
+    // SAFETY: `slave` is a valid PTY fd and `winsize` is an initialized `libc::winsize`.
+    let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const winsize) };
+    assert_eq!(
+        resized,
+        0,
+        "set pseudo-terminal to {cols}x{rows}: {}",
+        std::io::Error::last_os_error()
+    );
+    (master, slave)
+}
+
+#[cfg(unix)]
+#[test]
+fn console_size_uses_stdout_when_stdin_is_piped() {
+    let (mut master, slave) = open_pty_pair(24, 80);
 
     // Only stdout is the PTY; stdin stays a pipe (closed at once).
     let mut child = bni()

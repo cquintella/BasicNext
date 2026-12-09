@@ -68,7 +68,10 @@ pub use console::{
     bn_rt_print_uint, libc_fflush, libc_write_stdout, write_print_bytes,
 };
 pub use console::{cannot_read_input, cannot_write_output};
-pub use host_abi::{bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init};
+pub use host_abi::{
+    bn_abi_adopt_report, bn_abi_program_context, bn_abi_program_context_init, bn_abi_verify_layout,
+    bn_report_clear, bn_report_set,
+};
 pub use stack_abi::bn_rt_stack_check;
 pub use string::c_string;
 pub use vector_abi::{Row, bn_rt_vector_nest};

@@ -67,7 +67,7 @@ fn stop_id(ctx: *const bn_ctx) -> String {
         String::new()
     };
     // SAFETY: `report` is non-null and owned by the caller's frame.
-    unsafe { bn_abi::bn_report_clear(report) };
+    unsafe { crate::bn_report_clear(report) };
     id
 }
 

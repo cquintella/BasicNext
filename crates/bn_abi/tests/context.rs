@@ -15,9 +15,9 @@ use std::mem::{offset_of, size_of};
 
 use bn_abi::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BN_TEXT_UNTERMINATED, BnLibraryDestructor,
-    MAX_REPORT_TEXT_BYTES, bn_ctx, bn_host_v1, bn_report, bn_report_clear, bn_report_set,
-    report_stop,
+    MAX_REPORT_TEXT_BYTES, bn_ctx, bn_host_v1, bn_report, report_stop,
 };
+use bn_rt::{bn_abi_verify_layout, bn_report_clear, bn_report_set};
 
 struct Recorder {
     written: Vec<u8>,
@@ -571,7 +571,7 @@ fn host_table_slot_validation_checks_abi_and_readable_size() {
     );
     // Unaligned c_values pointer is rejected even when count == 0.
     assert_eq!(
-        bn_abi::bn_abi_verify_layout(std::ptr::null(), std::ptr::without_provenance::<u32>(1), 0),
+        bn_abi_verify_layout(std::ptr::null(), std::ptr::without_provenance::<u32>(1), 0),
         bn_abi::BN_NULL_ARGUMENT
     );
 }

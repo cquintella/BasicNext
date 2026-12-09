@@ -412,3 +412,164 @@ fn standalone_provider_uses_only_public_core_services() {
     .expect("standalone shapes.c must pass the SDK boundary check");
     assert_planted_symbol_violations(&header, &temp, &allowed_imports);
 }
+
+fn static_artifact_name(crate_name: &str) -> String {
+    if cfg!(windows) {
+        format!("{crate_name}.lib")
+    } else {
+        format!("lib{crate_name}.a")
+    }
+}
+
+fn shared_artifact_name(crate_name: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("lib{crate_name}.dylib")
+    } else if cfg!(windows) {
+        format!("{crate_name}.dll")
+    } else {
+        format!("lib{crate_name}.so")
+    }
+}
+
+fn build_standalone_rust_provider(
+    root: &Path,
+    crate_dir: &Path,
+    crate_name: &str,
+    crate_types: &str,
+    source: &str,
+) -> PathBuf {
+    fs::create_dir_all(crate_dir.join("src")).expect("create standalone Rust provider src");
+    let bn_abi_path = root
+        .join("crates/bn_abi")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    fs::write(
+        crate_dir.join("Cargo.toml"),
+        format!(
+            "[package]\n\
+             name = \"{crate_name}\"\n\
+             version = \"0.7.1\"\n\
+             edition = \"2024\"\n\
+             [lib]\n\
+             path = \"src/lib.rs\"\n\
+             crate-type = [{crate_types}]\n\
+             [dependencies]\n\
+             bn_abi = {{ path = \"{bn_abi_path}\" }}\n"
+        ),
+    )
+    .expect("write standalone Rust provider Cargo.toml");
+    fs::write(crate_dir.join("src/lib.rs"), source).expect("write standalone Rust provider lib.rs");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let output = Command::new(&cargo)
+        .current_dir(crate_dir)
+        .args(["build", "--offline"])
+        .output()
+        .expect("build standalone Rust provider");
+    assert!(
+        output.status.success(),
+        "cargo build --offline for {crate_name} failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    crate_dir.join("target/debug")
+}
+
+#[test]
+fn rust_standalone_providers_embed_no_host_abi_symbols() {
+    let root = workspace_root();
+    let allowed_imports = sdk_public_core_imports(&root);
+    let temp = TestDir::new("abi-sdk-rust-provider").expect("create temporary directory");
+
+    let abi_zero_source = r#"
+use bn_abi::{ABI_VERSION, BN_OK, bn_ctx, bn_library_info, host_table_has_slot};
+
+#[unsafe(no_mangle)]
+pub static bn_rust_sdk_library_info: bn_library_info = bn_library_info {
+    abi_version: ABI_VERSION,
+    interface_hash: [0u8; 32],
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rust_sdk_probe(ctx: *const bn_ctx) -> i32 {
+    if ctx.is_null() {
+        return 1;
+    }
+    if host_table_has_slot(ABI_VERSION, 64, 16) {
+        BN_OK
+    } else {
+        1
+    }
+}
+"#;
+    let abi_zero_out = build_standalone_rust_provider(
+        &root,
+        &temp.join("abi_zero_provider"),
+        "bn_rust_sdk_zero",
+        "\"staticlib\", \"cdylib\"",
+        abi_zero_source,
+    );
+    let abi_zero_static = abi_zero_out.join(static_artifact_name("bn_rust_sdk_zero"));
+    let (zero_static_def, zero_static_undef) = inspect_archive_symbols(&abi_zero_static);
+    verify_provider_symbols(
+        "rust staticlib ABI-0 provider",
+        "bn_rust_sdk_",
+        &zero_static_def,
+        &zero_static_undef,
+        &allowed_imports,
+    )
+    .expect("rust staticlib ABI-0 provider must not define host-owned ABI symbols");
+    assert!(
+        zero_static_undef.is_empty(),
+        "pure ABI-0 staticlib provider should not import host symbols, found: {zero_static_undef:?}"
+    );
+
+    let abi_zero_shared = abi_zero_out.join(shared_artifact_name("bn_rust_sdk_zero"));
+    let (zero_shared_def, zero_shared_undef) = inspect_archive_symbols(&abi_zero_shared);
+    verify_provider_symbols(
+        "rust cdylib ABI-0 provider",
+        "bn_rust_sdk_",
+        &zero_shared_def,
+        &zero_shared_undef,
+        &allowed_imports,
+    )
+    .expect("rust cdylib ABI-0 provider must not define host-owned ABI symbols");
+    assert!(
+        zero_shared_undef.is_empty(),
+        "pure ABI-0 cdylib provider should not import host symbols, found: {zero_shared_undef:?}"
+    );
+
+    let report_source = r#"
+use bn_abi::{bn_ctx, report_failure, report_stop};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rust_rep_fail(ctx: *const bn_ctx) -> i32 {
+    report_failure(ctx, 7, "RustRep.Fail", "probe failure", "")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rust_rep_stop(ctx: *const bn_ctx) -> i32 {
+    report_stop(ctx, "NUMERIC_OVERFLOW")
+}
+"#;
+    let report_out = build_standalone_rust_provider(
+        &root,
+        &temp.join("report_provider"),
+        "bn_rust_rep",
+        "\"staticlib\"",
+        report_source,
+    );
+    let report_static = report_out.join(static_artifact_name("bn_rust_rep"));
+    let (rep_def, rep_undef) = inspect_archive_symbols(&report_static);
+    verify_provider_symbols(
+        "rust staticlib reporting provider",
+        "bn_rust_rep_",
+        &rep_def,
+        &rep_undef,
+        &allowed_imports,
+    )
+    .expect("rust staticlib provider calling report_failure must import bn_report_set without defining it");
+    assert!(
+        rep_undef.contains("bn_report_set"),
+        "rust staticlib reporting provider must import bn_report_set from the host, got: {rep_undef:?}"
+    );
+}

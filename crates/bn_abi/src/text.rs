@@ -12,7 +12,22 @@ use crate::{BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES};
 /// Copies `text`. A null pointer is an empty string. No terminator inside
 /// [`MAX_REPORT_TEXT_BYTES`] is [`BN_TEXT_UNTERMINATED`], and nothing past
 /// that bound is read.
-pub(crate) fn copy_terminated(text: *const c_char) -> Result<CString, i32> {
+///
+/// # Safety
+///
+/// If `text` is non-null, it must be valid to read bytes from `text` up to the
+/// first NUL terminator or `MAX_REPORT_TEXT_BYTES + 1` bytes, whichever comes
+/// first.
+///
+/// # Errors
+///
+/// Returns [`BN_TEXT_UNTERMINATED`] if no NUL byte is found within
+/// [`MAX_REPORT_TEXT_BYTES`] bytes.
+#[allow(
+    unsafe_code,
+    reason = "copies a caller-supplied C string up to the report bound"
+)]
+pub unsafe fn copy_terminated(text: *const c_char) -> Result<CString, i32> {
     if text.is_null() {
         return Ok(CString::default());
     }

@@ -86,7 +86,7 @@ impl Drop for LibraryCall<'_> {
     )]
     fn drop(&mut self) {
         // SAFETY: `self.report` is owned by this `LibraryCall` and valid until drop.
-        unsafe { bn_abi::bn_report_clear(&raw mut self.report) };
+        unsafe { bn_rt::bn_report_clear(&raw mut self.report) };
     }
 }
 

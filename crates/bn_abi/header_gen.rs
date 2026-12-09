@@ -175,19 +175,33 @@ fn c_parameters(arguments: &str) -> String {
 fn exported_functions(source: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut lines = source.lines();
+    let mut in_extern_c = false;
     while let Some(line) = lines.next() {
-        let Some(rest) = line.trim().strip_prefix("pub extern \"C\" fn ") else {
+        let trimmed = line.trim();
+        if trimmed == "extern \"C\" {" || trimmed == "unsafe extern \"C\" {" {
+            in_extern_c = true;
+            continue;
+        }
+        if in_extern_c && trimmed == "}" {
+            in_extern_c = false;
+            continue;
+        }
+        let (rest, terminator) = if let Some(rest) = trimmed.strip_prefix("pub extern \"C\" fn ") {
+            (rest, '{')
+        } else if in_extern_c && let Some(rest) = trimmed.strip_prefix("pub fn ") {
+            (rest, ';')
+        } else {
             continue;
         };
         let mut signature = rest.to_owned();
-        while !signature.contains('{') {
+        while !signature.contains(terminator) {
             let Some(next) = lines.next() else {
                 break;
             };
             signature.push(' ');
             signature.push_str(next.trim());
         }
-        let Some((signature, _)) = signature.split_once('{') else {
+        let Some((signature, _)) = signature.split_once(terminator) else {
             continue;
         };
         let Some((name, rest)) = signature.trim().split_once('(') else {
