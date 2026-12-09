@@ -636,6 +636,87 @@ fn core_stop_1_release_propagates_stop_from_a_destructor() {
 }
 
 #[test]
+fn core_weak_1_static_does_not_count_a_live_reference_twice() {
+    let path = valid_fixture("core-weak-static-live.bn");
+    let directory = TestDir::new("core-weak-static-live").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"FALSE\n", "{backend}");
+    }
+}
+
+#[test]
+fn core_weak_1_static_does_not_keep_referent_alive() {
+    let path = valid_fixture("core-weak-static.bn");
+    let directory = TestDir::new("core-weak-static").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"FALSE\nreleased\nTRUE\n", "{backend}");
+    }
+}
+
+#[test]
+fn core_weak_1_struct_field_does_not_keep_referent_alive() {
+    let path = valid_fixture("core-weak-struct.bn");
+    let directory = TestDir::new("core-weak-struct").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"FALSE\nreleased\nTRUE\n", "{backend}");
+    }
+}
+
+#[test]
 fn core_assign_1_first_parameter_releases_previous_storage() {
     let path = valid_fixture("core-assign-parameter.bn");
     let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);

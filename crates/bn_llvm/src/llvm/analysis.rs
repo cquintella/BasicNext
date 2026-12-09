@@ -657,6 +657,8 @@ pub(crate) fn analyze_function<'a>(
             | Instruction::SetMember {
                 field: Some(field), ..
             } => module.field_is_weak(field),
+            Instruction::LoadStatic { class, field, .. }
+            | Instruction::StoreStatic { class, field, .. } => module.static_is_weak(class, field),
             _ => false,
         });
     Ok(LoweringAnalysis {

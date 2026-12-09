@@ -73,8 +73,10 @@ impl Executor<'_, '_> {
                 Ok(())
             }
             Value::Record { record } => {
-                for value in record.iter() {
-                    self.retain_owned_value(value, span)?;
+                for (slot, value) in record.iter().enumerate() {
+                    if !self.record_field_is_weak(record.type_name(), slot) {
+                        self.retain_owned_value(value, span)?;
+                    }
                 }
                 Ok(())
             }
@@ -144,8 +146,11 @@ impl Executor<'_, '_> {
                 Ok(())
             }
             Value::Record { record } => {
-                for value in record.into_fields().into_iter().rev() {
-                    self.release_owned_value(value, span)?;
+                let owner = std::sync::Arc::clone(record.type_name());
+                for (slot, value) in record.into_fields().into_iter().enumerate().rev() {
+                    if !self.record_field_is_weak(&owner, slot) {
+                        self.release_owned_value(value, span)?;
+                    }
                 }
                 Ok(())
             }
@@ -262,6 +267,14 @@ impl Executor<'_, '_> {
 }
 
 impl Executor<'_, '_> {
+    fn record_field_is_weak(&self, owner: &str, slot: usize) -> bool {
+        self.module
+            .field_layouts
+            .get(owner)
+            .and_then(|layout| layout.fields.get(slot))
+            .is_some_and(|field| field.weak)
+    }
+
     /// Tells every library the core destroyed the object at `handle`.
     pub(crate) fn notify_object_destroyed(&mut self, handle: Handle) {
         #[expect(

@@ -53,7 +53,9 @@ impl StaticState {
                     if let Some(globals) = field_globals(module, class, field, ty) {
                         fields.insert((class.clone(), field.clone()), globals);
                     }
-                    if type_may_hold_library_handle(module, ty) {
+                    if !module.static_is_weak(class, field)
+                        && type_may_hold_library_handle(module, ty)
+                    {
                         let slot = static_global_name(class, field)
                             .trim_start_matches('@')
                             .to_owned();

@@ -1,0 +1,20 @@
+CLASS Node
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "released"
+    END FUNCTION
+END CLASS
+
+STRUCT RefBox
+    target AS WEAK Node OR NULL = NULL
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET node AS Node = NEW Node()
+    LET refbox AS RefBox
+    refbox.target = node
+    PRINT refbox.target IS NULL
+    RELEASE node
+    PRINT refbox.target IS NULL
+END FUNCTION

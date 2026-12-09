@@ -270,3 +270,122 @@ fn core_ir_1_loop_can_define_fresh_owned_values_on_each_iteration() {
     ];
     validate_ownership(&module(blocks)).expect("each iteration owns a fresh value");
 }
+
+#[test]
+fn core_weak_1_rejects_empty_weak_static_metadata() {
+    let mut m = module(vec![block(0, Vec::new(), returns())]);
+    m.weak_statics.insert((String::new(), "Watch".into()));
+    let error = crate::validate(&m).expect_err("empty weak static class must fail");
+    assert!(error.message.contains("weak static"), "{}", error.message);
+
+    m.weak_statics.clear();
+    m.weak_statics.insert(("Box".into(), String::new()));
+    let error = crate::validate(&m).expect_err("empty weak static field must fail");
+    assert!(error.message.contains("weak static"), "{}", error.message);
+}
+
+#[test]
+fn core_weak_1_rejects_previous_on_weak_static_store() {
+    let mut m = module(vec![block(
+        0,
+        vec![
+            allocate(0),
+            Instruction::StoreStatic {
+                previous: Some(ValueId(1)),
+                class: "Box".into(),
+                field: "Watch".into(),
+                value: ValueId(0),
+                ty: boxed(),
+                span: span(),
+            },
+            release(1),
+            release(0),
+        ],
+        returns(),
+    )]);
+    m.weak_statics.insert(("Box".into(), "Watch".into()));
+    let error = crate::validate(&m).expect_err("weak static store with previous must fail");
+    assert!(error.message.contains("weak store"), "{}", error.message);
+}
+
+#[test]
+fn core_weak_1_rejects_previous_on_weak_local_store() {
+    let mut m = module(vec![block(
+        0,
+        vec![allocate(0), store(0, Some(1)), release(1), release(0)],
+        returns(),
+    )]);
+    m.functions[1].weak_symbols.insert(SymbolId(0));
+    let error = crate::validate(&m).expect_err("weak local store with previous must fail");
+    assert!(error.message.contains("weak store"), "{}", error.message);
+}
+
+#[test]
+fn core_weak_1_rejects_non_reference_weak_static_type() {
+    let mut m = Module {
+        functions: vec![function(
+            FunctionKind::Entry,
+            None,
+            vec![block(
+                0,
+                vec![Instruction::LoadStatic {
+                    destination: ValueId(0),
+                    class: "Box".into(),
+                    field: "Watch".into(),
+                    ty: Type::Integer(bn_types::IntegerType::Int32),
+                    span: span(),
+                }],
+                returns(),
+            )],
+        )],
+        ..Module::default()
+    };
+    m.weak_statics.insert(("Box".into(), "Watch".into()));
+    let error = crate::validate(&m).expect_err("primitive weak static must fail");
+    assert!(
+        error.message.contains("weak static field"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn core_weak_1_rejects_indexed_weak_static_store() {
+    let mut m = Module {
+        functions: vec![function(
+            FunctionKind::Entry,
+            None,
+            vec![block(
+                0,
+                vec![
+                    Instruction::Constant {
+                        destination: ValueId(0),
+                        value: crate::Constant::Integer("0".into()),
+                        ty: Type::Integer(bn_types::IntegerType::Int32),
+                        span: span(),
+                    },
+                    Instruction::SetStaticIndex {
+                        previous: None,
+                        class: "Box".into(),
+                        field: "Watch".into(),
+                        indices: vec![ValueId(0)],
+                        value: ValueId(0),
+                        ty: Type::Integer(bn_types::IntegerType::Int32),
+                        span: span(),
+                    },
+                ],
+                returns(),
+            )],
+        )],
+        ..Module::default()
+    };
+    m.weak_statics.insert(("Box".into(), "Watch".into()));
+    let error = crate::validate(&m).expect_err("indexed weak static must fail");
+    assert!(
+        error
+            .message
+            .contains("weak static field cannot be indexed"),
+        "{}",
+        error.message
+    );
+}

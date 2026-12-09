@@ -328,6 +328,7 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         functions,
         field_names,
         field_layouts,
+        weak_statics: collect_weak_statics(program, ""),
         class_model,
         interfaces: lowered_interfaces(program, ""),
         library_modules: HashMap::new(),
@@ -548,6 +549,14 @@ fn lower_graph_unvalidated(
         functions,
         field_names,
         field_layouts,
+        weak_statics: graph
+            .modules
+            .iter()
+            .flat_map(|loaded| {
+                let prefix = module_prefix(ir_module_id(graph.root), ir_module_id(loaded.id));
+                collect_weak_statics(&loaded.program, &prefix)
+            })
+            .collect(),
         class_model,
         interfaces,
         library_modules: graph
@@ -602,7 +611,9 @@ pub fn lower_graph(graph: &ModuleGraph, models: &[SemanticModel]) -> Result<Modu
 
 #[path = "lowering/lowering.rs"]
 mod program_lowering;
-use program_lowering::{collect_methods, lower_program, lower_standard_module_data, module_prefix};
+use program_lowering::{
+    collect_methods, collect_weak_statics, lower_program, lower_standard_module_data, module_prefix,
+};
 
 #[path = "lowering/helpers.rs"]
 mod helpers;

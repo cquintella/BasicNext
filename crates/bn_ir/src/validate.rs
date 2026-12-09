@@ -655,6 +655,22 @@ fn validate_instruction_types(
                 span,
             ));
         }
+        super::Instruction::SetStaticIndex { class, field, .. }
+            if module.static_is_weak(class, field) =>
+        {
+            return Err(invalid_ir("weak static field cannot be indexed", span));
+        }
+        super::Instruction::LoadStatic {
+            class, field, ty, ..
+        }
+        | super::Instruction::StoreStatic {
+            class, field, ty, ..
+        } if module.static_is_weak(class, field) && !is_weak_reference_type(module, ty) => {
+            return Err(invalid_ir(
+                "weak static field must have a class or interface reference type",
+                span,
+            ));
+        }
         super::Instruction::EnsureClass { class, .. } if class.is_empty() => {
             return Err(invalid_ir("class name cannot be empty", span));
         }
@@ -928,6 +944,41 @@ fn is_integer(ty: Option<&Type>) -> bool {
 
 fn is_boolean(ty: Option<&Type>) -> bool {
     ty.is_some_and(|ty| matches!(ty, Type::Boolean))
+}
+
+fn is_struct_owner(module: &Module, owner: &str) -> bool {
+    module.functions.iter().any(|function| {
+        function.kind == super::FunctionKind::Default && function.owner.as_deref() == Some(owner)
+    })
+}
+
+fn is_weak_class_or_interface(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) if name != "VOID" => !is_struct_owner(module, name),
+        Type::ImportedNamed { module: id, name } => {
+            !is_struct_owner(module, &format!("#{}.{name}", id.0))
+        }
+        _ => false,
+    }
+}
+
+fn is_weak_reference_type(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Alternative(members) => {
+            let mut has_ref = false;
+            for member in members {
+                if matches!(member, Type::Null) {
+                    continue;
+                }
+                if !is_weak_class_or_interface(module, member) {
+                    return false;
+                }
+                has_ref = true;
+            }
+            has_ref
+        }
+        _ => is_weak_class_or_interface(module, ty),
+    }
 }
 
 fn validate_successor_bounds(

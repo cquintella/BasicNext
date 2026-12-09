@@ -86,6 +86,12 @@ pub(crate) fn lower_ownership_emission(
             block_state.constants.remove(destination);
             let llvm_ty = llvm_type(ty).expect("validated static type");
             let global = static_global_name(class, field);
+            if module.static_is_weak(class, field) {
+                let raw = format!("weakstatic{}", destination.0);
+                text.assign(&raw, I::load(T::Ptr, O::global(global)));
+                crate::weak_ref::weak_read(text, &format!("v{}", destination.0), &O::reg(raw));
+                return true;
+            }
             text.assign(
                 format!("v{}", destination.0),
                 I::load(llvm_ty, O::global(global)),
@@ -106,6 +112,11 @@ pub(crate) fn lower_ownership_emission(
                 .expect("validated static value type");
             let operand = coerce_to_type(text, module, *value, value_ty, ty);
             let global = static_global_name(class, field);
+            if module.static_is_weak(class, field) {
+                let weak = arc_ops::weak_store_operand(text, &operand, state);
+                text.emit(I::store(T::Ptr, weak, O::global(global)));
+                return true;
+            }
             let storage = global.replacen("@bn_st_", "@bn_sv_", 1);
             if let Some(owner) = struct_owner(module, ty) {
                 let bytes = class_instance_bytes(module, &owner);

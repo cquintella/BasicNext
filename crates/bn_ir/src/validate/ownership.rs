@@ -124,6 +124,11 @@ fn consumed(
         Instruction::Store { symbol, .. } if function.weak_symbols.contains(symbol) => {
             return Vec::new();
         }
+        Instruction::StoreStatic { class, field, .. }
+            if types.module.static_is_weak(class, field) =>
+        {
+            return Vec::new();
+        }
         Instruction::SetMember {
             field: Some(field), ..
         } if types.module.field_is_weak(field) => return Vec::new(),
@@ -363,6 +368,41 @@ fn check_terminator_use(
     Ok(())
 }
 
+/// Whether `instruction` is a store into a weak target that illegally requests
+/// a `previous` owned value.
+fn weak_store_captures_previous(
+    types: &ArcTypes<'_>,
+    function: &Function,
+    instruction: &Instruction,
+) -> bool {
+    match instruction {
+        Instruction::Store {
+            symbol,
+            previous: Some(_),
+            ..
+        } => function.weak_symbols.contains(symbol),
+        Instruction::StoreStatic {
+            class,
+            field,
+            previous: Some(_),
+            ..
+        } => types.module.static_is_weak(class, field),
+        Instruction::SetMember {
+            field: Some(field),
+            previous: Some(_),
+            ..
+        } => types.module.field_is_weak(field),
+        Instruction::SetField {
+            fields: Some(fields),
+            previous: Some(_),
+            ..
+        } => fields
+            .last()
+            .is_some_and(|field| types.module.field_is_weak(field)),
+        _ => false,
+    }
+}
+
 /// Applies one block's instructions to the ownership `state`.
 fn check_instructions(
     types: &ArcTypes<'_>,
@@ -396,6 +436,12 @@ fn check_instructions(
         {
             return Err(invalid_ir(
                 "retain type must match the retained value",
+                span,
+            ));
+        }
+        if weak_store_captures_previous(types, function, instruction) {
+            return Err(invalid_ir(
+                "a weak store cannot capture a previous owned value",
                 span,
             ));
         }

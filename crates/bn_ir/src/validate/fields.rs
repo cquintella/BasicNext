@@ -21,6 +21,15 @@ pub(super) fn validate_field_layouts(module: &Module) -> Result<(), Diagnostic> 
         }
     }
 
+    for (class, field) in &module.weak_statics {
+        if class.is_empty() || field.is_empty() {
+            return Err(invalid_ir(
+                "weak static class and field names cannot be empty",
+                module_span,
+            ));
+        }
+    }
+
     for (owner, layout) in &module.field_layouts {
         if owner.is_empty() || layout.owner.is_empty() || layout.owner != *owner {
             return Err(invalid_ir(

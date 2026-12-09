@@ -33,21 +33,27 @@ impl Executor<'_, '_> {
             (Value::Error { detail, .. }, "Operation" | "Cause") => Ok(Value::String(
                 bn_value::error_detail_field(detail.as_deref(), name == "Cause"),
             )),
-            (Value::Record { record }, _) => record
-                .get(
-                    field
-                        .ok_or_else(|| {
-                            runtime_error(
-                                bn_diag::DiagId::INVALID_IR,
-                                "record member lacks a field slot",
-                                span,
-                            )
-                        })?
-                        .slot
-                        .value() as usize,
-                )
-                .cloned()
-                .ok_or_else(|| super::name_not_found(name, "record member", span)),
+            (Value::Record { record }, _) => {
+                let member = record
+                    .get(
+                        field
+                            .ok_or_else(|| {
+                                runtime_error(
+                                    bn_diag::DiagId::INVALID_IR,
+                                    "record member lacks a field slot",
+                                    span,
+                                )
+                            })?
+                            .slot
+                            .value() as usize,
+                    )
+                    .cloned()
+                    .ok_or_else(|| super::name_not_found(name, "record member", span))?;
+                Ok(match field {
+                    Some(field) if self.module.field_is_weak(field) => self.weak_read(member),
+                    _ => member,
+                })
+            }
             (Value::Object { handle, .. }, _) => {
                 let instance = self.objects.get(*handle, 0, span)?;
                 let member = instance

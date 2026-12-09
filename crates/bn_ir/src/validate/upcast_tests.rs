@@ -8,6 +8,7 @@ fn make_test_module() -> Module {
         functions: Vec::new(),
         field_names: Vec::new(),
         field_layouts: BTreeMap::new(),
+        weak_statics: BTreeSet::new(),
         class_model: bn_types::class_model::ClassModel::default(),
         interfaces: BTreeSet::new(),
         library_modules: HashMap::new(),

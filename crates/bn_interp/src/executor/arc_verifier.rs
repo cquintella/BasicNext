@@ -31,8 +31,10 @@ impl Executor<'_, '_> {
     /// program still holds; `INVALID_IR` names the first mismatch.
     pub(crate) fn verify_arc(&self, span: Span) -> Result<(), Diagnostic> {
         let mut held = HashMap::<u64, u64>::new();
-        for value in self.statics.values() {
-            count_references(value, &mut held);
+        for (class, field, value) in self.statics.entries() {
+            if !self.module.static_is_weak(class, field) {
+                count_references(self.module, value, &mut held);
+            }
         }
         let live = self.arc.snapshot();
         for info in &live {
@@ -44,12 +46,16 @@ impl Executor<'_, '_> {
                         .and_then(|layout| layout.fields.get(slot))
                         .is_some_and(|entry| entry.weak);
                     if !weak {
-                        count_references(field, &mut held);
+                        count_references(self.module, field, &mut held);
                     }
                 }
             } else if let Ok(length) = self.memory.len(handle, span) {
                 for index in 0..length {
-                    count_references(self.memory.get(handle, index, span)?, &mut held);
+                    count_references(
+                        self.module,
+                        self.memory.get(handle, index, span)?,
+                        &mut held,
+                    );
                 }
             }
         }
@@ -75,7 +81,7 @@ impl Executor<'_, '_> {
 }
 
 /// Adds one for each object or region `value` holds.
-fn count_references(value: &Value, held: &mut HashMap<u64, u64>) {
+fn count_references(module: &bn_ir::Module, value: &Value, held: &mut HashMap<u64, u64>) {
     match value {
         Value::Object { handle, .. } | Value::Pointer { handle, .. } => {
             *held.entry(id_of(*handle).bits()).or_insert(0) += 1;
@@ -85,12 +91,19 @@ fn count_references(value: &Value, held: &mut HashMap<u64, u64>) {
         }
         Value::Vector(values) => {
             for value in values.iter() {
-                count_references(value, held);
+                count_references(module, value, held);
             }
         }
         Value::Record { record } => {
-            for value in record.iter() {
-                count_references(value, held);
+            for (slot, value) in record.iter().enumerate() {
+                if !module
+                    .field_layouts
+                    .get(record.type_name().as_ref())
+                    .and_then(|layout| layout.fields.get(slot))
+                    .is_some_and(|field| field.weak)
+                {
+                    count_references(module, value, held);
+                }
             }
         }
         _ => {}

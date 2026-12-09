@@ -1,0 +1,16 @@
+CLASS Node
+    PUBLIC STATIC Watch AS WEAK Node OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "released"
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET node AS Node = NEW Node()
+    Node.Watch = node
+    PRINT Node.Watch IS NULL
+    RELEASE node
+    PRINT Node.Watch IS NULL
+END FUNCTION

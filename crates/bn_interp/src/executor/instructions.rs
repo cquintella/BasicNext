@@ -884,6 +884,11 @@ impl Executor<'_, '_> {
                         *span,
                     )
                 })?;
+                let loaded = if self.module.static_is_weak(class, field) {
+                    self.weak_read(loaded)
+                } else {
+                    loaded
+                };
                 set(values, *destination, loaded);
             }
             Instruction::StoreStatic {

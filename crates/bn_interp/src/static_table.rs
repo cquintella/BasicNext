@@ -50,8 +50,15 @@ impl StaticTable {
         self.values.get_mut(index)?.take()
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = &Value> {
-        self.values.iter().flatten()
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &str, &Value)> {
+        self.slots.iter().flat_map(move |(class, fields)| {
+            fields.iter().filter_map(move |(field, index)| {
+                self.values
+                    .get(*index)?
+                    .as_ref()
+                    .map(|value| (class.as_str(), field.as_str(), value))
+            })
+        })
     }
 
     /// Every field that holds a value, as `Class.field`, in name order.

@@ -25,27 +25,27 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
         else {
             continue;
         };
+        if matches!(kind, DeclarationKind::Class | DeclarationKind::Struct) {
+            for statement in statements {
+                if let Statement::Binding {
+                    name: field,
+                    type_ref,
+                    ..
+                } = statement
+                    && type_ref
+                        .alternatives
+                        .first()
+                        .is_some_and(|atom| atom.name == "WEAK")
+                {
+                    names.insert(format!("{prefix}{name}.{field}.$weak"));
+                }
+            }
+        }
         match kind {
             DeclarationKind::Class => {
                 for statement in statements {
-                    match statement {
-                        Statement::MemberFunction { name: method, .. } => {
-                            names.insert(format!("{prefix}{name}.{method}"));
-                        }
-                        // A weak field: a write neither retains nor releases.
-                        Statement::Binding {
-                            name: field,
-                            type_ref,
-                            is_static: false,
-                            ..
-                        } if type_ref
-                            .alternatives
-                            .first()
-                            .is_some_and(|atom| atom.name == "WEAK") =>
-                        {
-                            names.insert(format!("{prefix}{name}.{field}.$weak"));
-                        }
-                        _ => {}
+                    if let Statement::MemberFunction { name: method, .. } = statement {
+                        names.insert(format!("{prefix}{name}.{method}"));
                     }
                 }
                 names.insert(format!("{prefix}{name}.$init"));
@@ -96,6 +96,36 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
         }
     }
     names
+}
+
+pub(crate) fn collect_weak_statics(program: &Program, prefix: &str) -> BTreeSet<(String, String)> {
+    let mut fields = BTreeSet::new();
+    for item in &program.items {
+        if let Item::Declaration {
+            kind: DeclarationKind::Class,
+            name,
+            statements,
+            ..
+        } = item
+        {
+            for statement in statements {
+                if let Statement::Binding {
+                    name: field,
+                    type_ref,
+                    is_static: true,
+                    ..
+                } = statement
+                    && type_ref
+                        .alternatives
+                        .first()
+                        .is_some_and(|atom| atom.name == "WEAK")
+                {
+                    fields.insert((format!("{prefix}{name}"), field.clone()));
+                }
+            }
+        }
+    }
+    fields
 }
 
 #[allow(clippy::too_many_lines)] // Class lowering keeps construction order explicit.
@@ -352,6 +382,9 @@ pub(crate) fn lower_static_init(
             ty,
             span: *span,
         });
+        if !builder.terminated() {
+            builder.release_temporaries(None);
+        }
     }
     if !builder.terminated() {
         builder.terminate(Terminator::Return { value: None });
@@ -671,6 +704,9 @@ pub(crate) fn emit_field_inits(
             ty,
             span: *span,
         });
+        if !builder.terminated() {
+            builder.release_temporaries(Some(object));
+        }
     }
     Ok(())
 }

@@ -116,6 +116,8 @@ pub struct Module {
     /// Complete record/class layouts keyed by fully-qualified owner. The
     /// ordered map makes metadata construction deterministic.
     pub field_layouts: BTreeMap<String, FieldLayout>,
+    /// Qualified STATIC fields whose references are non-owning.
+    pub weak_statics: BTreeSet<(String, String)>,
     /// Fully qualified class inheritance and interface implementation model.
     pub class_model: ClassModel,
     /// Fully qualified names of the declared `INTERFACE`s. A value of an
@@ -611,6 +613,12 @@ pub enum Constant {
 }
 
 impl Module {
+    #[must_use]
+    pub fn static_is_weak(&self, class: &str, field: &str) -> bool {
+        self.weak_statics
+            .contains(&(class.to_owned(), field.to_owned()))
+    }
+
     /// Resolves an interned field spelling to its checked positional address.
     #[must_use]
     pub fn field_ref(&self, owner: &str, name: &str) -> Option<FieldRef> {
