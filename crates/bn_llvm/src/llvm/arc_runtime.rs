@@ -14,10 +14,14 @@
 
 use std::collections::BTreeSet;
 
-use bn_ir::{FunctionKind, Module};
+use bn_ir::{FieldSlot, FunctionKind, Module};
 
+use super::arc_ops::{Ownership, emit_ownership, holds_references};
 use super::{llvm_function_symbol, sanitize_symbol};
-use crate::ir::{BasicBlock, ICmpCond, LlvmFunction, LlvmInst, LlvmOperand, LlvmType};
+use crate::ir::{
+    BasicBlock, BinaryOp, ICmpCond, InstSink, LlvmFunction, LlvmInst, LlvmModule, LlvmOperand,
+    LlvmType,
+};
 use crate::runtime_abi::{
     ARC_ADDRESS, ARC_DECLARATIONS, ARC_FINISH_DESTROY, ARC_RELEASE, ARC_RETAIN, TRAP_REPORT_FAILURE,
 };
@@ -446,28 +450,77 @@ fn weak_read() -> LlvmFunction {
 pub(crate) use crate::names::{struct_copy_witness_name, struct_destroy_witness_name};
 
 fn element_storage_bytes(module: &Module, ty: &bn_types::Type) -> u64 {
-    if let Some(owner) = super::layout::struct_owner(module, ty) {
-        return super::layout::class_instance_bytes(module, &owner);
-    }
-    match super::layout::llvm_type(ty).unwrap_or(LlvmType::I32) {
-        LlvmType::I1 | LlvmType::I8 => u64::from(crate::layout::I8_BYTES),
-        LlvmType::I16 => u64::from(crate::layout::I16_BYTES),
-        LlvmType::I32 | LlvmType::Float => u64::from(crate::layout::I32_BYTES),
-        LlvmType::I64 | LlvmType::Double | LlvmType::Ptr => u64::from(crate::layout::POINTER_BYTES),
-        other
-            if crate::layout::is_one_of(
-                &other,
-                &[
-                    crate::layout::vector_ty(),
-                    crate::layout::optional_float_ty(),
-                    crate::layout::status_pointer_ty(),
-                ],
-            ) =>
-        {
-            u64::from(crate::layout::FAT_POINTER_BYTES)
-        }
-        _ => u64::from(crate::layout::POINTER_BYTES),
-    }
+    let (bytes, _) =
+        super::layout::llvm_storage_layout(module, ty).expect("validated vector element layout");
+    u64::from(bytes)
+}
+
+fn vector_elements_witness_name(owner: &str, slot: FieldSlot, op: Ownership) -> String {
+    let action = match op {
+        Ownership::Retain => "retain",
+        Ownership::Release => "release",
+    };
+    format!(
+        "__bn_{action}_vector_elements_{}_{}",
+        sanitize_symbol(owner),
+        slot.value()
+    )
+}
+
+fn emit_vector_elements_witness(
+    text: &mut LlvmModule,
+    module: &Module,
+    name: String,
+    element: &bn_types::Type,
+    count: usize,
+    op: Ownership,
+) {
+    let mut function =
+        LlvmFunction::new_definition(name, LlvmType::Void, vec![(LlvmType::Ptr, "buffer".into())]);
+    function.set_linkage("private");
+    text.begin_function(function);
+    let mut state = crate::EmissionState::empty();
+    let layout = super::layout::llvm_type(element).expect("validated vector element type");
+    super::counted_loop::emit_counted_loop(
+        text,
+        &mut state,
+        "elements",
+        count,
+        |text, state, at| {
+            let index = if op == Ownership::Release {
+                let last = i64::try_from(count.saturating_sub(1)).expect("vector length fits i64");
+                text.assign(
+                    "reverse_index",
+                    LlvmInst::binary(
+                        BinaryOp::Sub,
+                        LlvmType::I64,
+                        LlvmOperand::int(last),
+                        at.clone(),
+                    ),
+                );
+                reg("reverse_index")
+            } else {
+                at.clone()
+            };
+            text.assign(
+                "element_address",
+                LlvmInst::GetElementPtr {
+                    inbounds: true,
+                    elem_ty: layout.clone(),
+                    ptr: reg("buffer"),
+                    indices: vec![(LlvmType::I64, index)],
+                },
+            );
+            text.assign(
+                "element",
+                LlvmInst::load(layout.clone(), reg("element_address")),
+            );
+            // Use the same representation-specific ARC operation as a regular value.
+            emit_ownership(text, module, op, element, &reg("element"), state);
+        },
+    );
+    text.emit(LlvmInst::Ret { val: None });
+    text.end_function();
 }
 
 fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
@@ -614,45 +667,6 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                             ],
                         ));
                     }
-                } else if super::arc_ops::holds_references(module, element) {
-                    copy_blk.push(LlvmInst::call(
-                        LlvmType::Void,
-                        crate::runtime_abi::memmove().name,
-                        vec![
-                            (LlvmType::Ptr, reg(&dst_buf)),
-                            (LlvmType::Ptr, reg(&src_buf)),
-                            (LlvmType::I64, LlvmOperand::uint(total_bytes)),
-                            (LlvmType::I1, LlvmOperand::bool(false)),
-                        ],
-                    ));
-                    for i in 0..count {
-                        let offset_i = (i as u64).saturating_mul(elem_bytes);
-                        let elem_ptr = format!("elem_ptr_{slot_val}_{i}");
-                        copy_blk.push_assign(
-                            &elem_ptr,
-                            LlvmInst::GetElementPtr {
-                                inbounds: false,
-                                elem_ty: LlvmType::I8,
-                                ptr: reg(&dst_buf),
-                                indices: vec![(
-                                    LlvmType::I64,
-                                    LlvmOperand::int(i64::try_from(offset_i).unwrap_or(0)),
-                                )],
-                            },
-                        );
-                        let elem_obj = format!("elem_obj_{slot_val}_{i}");
-                        copy_blk
-                            .push_assign(&elem_obj, LlvmInst::load(LlvmType::Ptr, reg(&elem_ptr)));
-                        copy_blk.push(LlvmInst::call(
-                            LlvmType::Void,
-                            RETAIN,
-                            vec![
-                                (LlvmType::Ptr, reg(&elem_obj)),
-                                (LlvmType::I32, LlvmOperand::int(0)),
-                                (LlvmType::I32, LlvmOperand::int(0)),
-                            ],
-                        ));
-                    }
                 } else {
                     copy_blk.push(LlvmInst::call(
                         LlvmType::Void,
@@ -664,6 +678,17 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                             (LlvmType::I1, LlvmOperand::bool(false)),
                         ],
                     ));
+                    if holds_references(module, element) {
+                        copy_blk.push(LlvmInst::call(
+                            LlvmType::Void,
+                            &vector_elements_witness_name(
+                                owner,
+                                field.reference.slot,
+                                Ownership::Retain,
+                            ),
+                            vec![(LlvmType::Ptr, reg(&dst_buf))],
+                        ));
+                    }
                 }
 
                 let new_fat0 = format!("new_fat0_{slot_val}");
@@ -814,35 +839,16 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
                             vec![(LlvmType::Ptr, reg(&elem_ptr))],
                         ));
                     }
-                } else if super::arc_ops::holds_references(module, element) {
-                    for i in (0..count).rev() {
-                        let offset_i = (i as u64).saturating_mul(elem_bytes);
-                        let elem_ptr = format!("elem_ptr_{slot_val}_{i}");
-                        free_blk.push_assign(
-                            &elem_ptr,
-                            LlvmInst::GetElementPtr {
-                                inbounds: false,
-                                elem_ty: LlvmType::I8,
-                                ptr: reg(&buf),
-                                indices: vec![(
-                                    LlvmType::I64,
-                                    LlvmOperand::int(i64::try_from(offset_i).unwrap_or(0)),
-                                )],
-                            },
-                        );
-                        let elem_obj = format!("elem_obj_{slot_val}_{i}");
-                        free_blk
-                            .push_assign(&elem_obj, LlvmInst::load(LlvmType::Ptr, reg(&elem_ptr)));
-                        free_blk.push(LlvmInst::call(
-                            LlvmType::Void,
-                            RELEASE,
-                            vec![
-                                (LlvmType::Ptr, reg(&elem_obj)),
-                                (LlvmType::I32, LlvmOperand::int(0)),
-                                (LlvmType::I32, LlvmOperand::int(0)),
-                            ],
-                        ));
-                    }
+                } else if holds_references(module, element) {
+                    free_blk.push(LlvmInst::call(
+                        LlvmType::Void,
+                        &vector_elements_witness_name(
+                            owner,
+                            field.reference.slot,
+                            Ownership::Release,
+                        ),
+                        vec![(LlvmType::Ptr, reg(&buf))],
+                    ));
                 }
 
                 free_blk.push(LlvmInst::call(
@@ -912,5 +918,22 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
         text.function(copy_witness(module, &owner));
         text.blank();
         text.function(destroy_witness(module, &owner));
+        for field in super::layout::struct_managed_fields(module, &owner) {
+            if let bn_types::Type::Vector {
+                element,
+                dimensions,
+            } = &field.ty
+                && super::layout::struct_owner(module, element).is_none()
+                && holds_references(module, element)
+            {
+                let count =
+                    usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
+                for op in [Ownership::Retain, Ownership::Release] {
+                    text.blank();
+                    let name = vector_elements_witness_name(&owner, field.reference.slot, op);
+                    emit_vector_elements_witness(text, module, name, element, count, op);
+                }
+            }
+        }
     }
 }

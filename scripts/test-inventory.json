@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_llvm::lib/bn_llvm::emitted_ir_tests::core_vector_1_string_elements_use_string_ownership_in_struct_witnesses",
     "bn::test/programs::parity_regressions::core_dtor_1_receiver_can_be_borrowed_during_destruction",
     "bn::test/programs::parity_regressions::core_print_1_temporal_alternatives_match_on_both_backends",
     "bn::test/programs::parity_regressions::core_return_1_for_each_releases_its_collection_on_each_return",

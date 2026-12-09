@@ -229,3 +229,33 @@ fn an_alternative_is_a_tagged_triple_whose_tag_names_the_member() {
         "an integer carries no pointer"
     );
 }
+
+#[test]
+fn core_vector_1_string_elements_use_string_ownership_in_struct_witnesses() {
+    let ir = verified_ir(
+        r"
+STRUCT Labels
+    names AS STRING[2]
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET labels AS Labels
+    PRINT labels.names[0]
+END FUNCTION
+",
+    );
+    let copy = function_body(&ir, "define private void @__bn_copy_L");
+    let destroy = function_body(&ir, "define private void @__bn_destroy_L");
+    assert!(
+        copy.contains("call void @__bn_retain_vector_elements_"),
+        "{copy}"
+    );
+    assert!(
+        destroy.contains("call void @__bn_release_vector_elements_"),
+        "{destroy}"
+    );
+    let retain = function_body(&ir, "define private void @__bn_retain_vector_elements_");
+    let release = function_body(&ir, "define private void @__bn_release_vector_elements_");
+    assert!(retain.contains("call i32 @bn_rt_str_retain"), "{retain}");
+    assert!(release.contains("call i32 @bn_rt_str_release"), "{release}");
+}
