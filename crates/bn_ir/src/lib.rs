@@ -23,6 +23,7 @@ pub mod dispatch;
 pub mod escape;
 mod model;
 pub mod names;
+pub mod ownership;
 mod validate;
 
 pub use model::{

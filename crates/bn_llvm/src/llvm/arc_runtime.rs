@@ -644,7 +644,7 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                     false_dest: copy_blk_name.clone(),
                 });
 
-                let copy_blk = function.add_block(copy_blk_name);
+                let copy_blk = function.add_block(&copy_blk_name);
                 let count =
                     usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
                 let elem_bytes = element_storage_bytes(module, element);
@@ -659,46 +659,99 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                     ),
                 );
 
+                let mut finish_blk = copy_blk;
                 if let Some(elem_owner) = super::layout::struct_owner(module, element) {
-                    for i in 0..count {
-                        let offset_i = (i as u64).saturating_mul(elem_bytes);
-                        let dst_elem = format!("dst_elem_{slot_val}_{i}");
-                        let src_elem = format!("src_elem_{slot_val}_{i}");
-                        copy_blk.push_assign(
-                            &dst_elem,
-                            LlvmInst::GetElementPtr {
-                                inbounds: false,
-                                elem_ty: LlvmType::I8,
-                                ptr: reg(&dst_buf),
-                                indices: vec![(
-                                    LlvmType::I64,
-                                    LlvmOperand::int(i64::try_from(offset_i).unwrap_or(0)),
-                                )],
-                            },
-                        );
-                        copy_blk.push_assign(
-                            &src_elem,
-                            LlvmInst::GetElementPtr {
-                                inbounds: false,
-                                elem_ty: LlvmType::I8,
-                                ptr: reg(&src_buf),
-                                indices: vec![(
-                                    LlvmType::I64,
-                                    LlvmOperand::int(i64::try_from(offset_i).unwrap_or(0)),
-                                )],
-                            },
-                        );
-                        copy_blk.push(LlvmInst::call(
-                            LlvmType::Void,
-                            &ownership.copy_name(&elem_owner),
-                            vec![
-                                (LlvmType::Ptr, reg(&dst_elem)),
-                                (LlvmType::Ptr, reg(&src_elem)),
+                    let loop_hdr_name = format!("vec_copy_hdr_{slot_val}");
+                    let loop_body_name = format!("vec_copy_body_{slot_val}");
+                    let loop_end_name = format!("vec_copy_end_{slot_val}");
+                    finish_blk.terminate(LlvmInst::Br {
+                        dest: loop_hdr_name.clone(),
+                    });
+
+                    let idx_reg = format!("copy_idx_{slot_val}");
+                    let next_idx_reg = format!("copy_next_{slot_val}");
+                    let cond_reg = format!("copy_cond_{slot_val}");
+                    let hdr_blk = function.add_block(&loop_hdr_name);
+                    hdr_blk.push_assign(
+                        &idx_reg,
+                        LlvmInst::Phi {
+                            ty: LlvmType::I64,
+                            incoming: vec![
+                                (LlvmOperand::int(0), copy_blk_name),
+                                (reg(&next_idx_reg), loop_body_name.clone()),
                             ],
-                        ));
-                    }
+                        },
+                    );
+                    hdr_blk.push_assign(
+                        &cond_reg,
+                        LlvmInst::icmp(
+                            ICmpCond::Ult,
+                            LlvmType::I64,
+                            reg(&idx_reg),
+                            LlvmOperand::uint(count as u64),
+                        ),
+                    );
+                    hdr_blk.terminate(LlvmInst::CondBr {
+                        cond: reg(&cond_reg),
+                        true_dest: loop_body_name.clone(),
+                        false_dest: loop_end_name.clone(),
+                    });
+
+                    let body_blk = function.add_block(&loop_body_name);
+                    let off_reg = format!("copy_off_{slot_val}");
+                    let dst_elem = format!("dst_elem_{slot_val}");
+                    let src_elem = format!("src_elem_{slot_val}");
+                    body_blk.push_assign(
+                        &off_reg,
+                        LlvmInst::binary(
+                            BinaryOp::Mul,
+                            LlvmType::I64,
+                            reg(&idx_reg),
+                            LlvmOperand::uint(elem_bytes),
+                        ),
+                    );
+                    body_blk.push_assign(
+                        &dst_elem,
+                        LlvmInst::GetElementPtr {
+                            inbounds: false,
+                            elem_ty: LlvmType::I8,
+                            ptr: reg(&dst_buf),
+                            indices: vec![(LlvmType::I64, reg(&off_reg))],
+                        },
+                    );
+                    body_blk.push_assign(
+                        &src_elem,
+                        LlvmInst::GetElementPtr {
+                            inbounds: false,
+                            elem_ty: LlvmType::I8,
+                            ptr: reg(&src_buf),
+                            indices: vec![(LlvmType::I64, reg(&off_reg))],
+                        },
+                    );
+                    body_blk.push(LlvmInst::call(
+                        LlvmType::Void,
+                        &ownership.copy_name(&elem_owner),
+                        vec![
+                            (LlvmType::Ptr, reg(&dst_elem)),
+                            (LlvmType::Ptr, reg(&src_elem)),
+                        ],
+                    ));
+                    body_blk.push_assign(
+                        &next_idx_reg,
+                        LlvmInst::binary(
+                            BinaryOp::Add,
+                            LlvmType::I64,
+                            reg(&idx_reg),
+                            LlvmOperand::int(1),
+                        ),
+                    );
+                    body_blk.terminate(LlvmInst::Br {
+                        dest: loop_hdr_name,
+                    });
+
+                    finish_blk = function.add_block(loop_end_name);
                 } else {
-                    copy_blk.push(LlvmInst::call(
+                    finish_blk.push(LlvmInst::call(
                         LlvmType::Void,
                         crate::runtime_abi::memmove().name,
                         vec![
@@ -710,7 +763,7 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                     ));
                     if ownership == WitnessOwnership::Elements && holds_references(module, element)
                     {
-                        copy_blk.push(LlvmInst::call(
+                        finish_blk.push(LlvmInst::call(
                             LlvmType::Void,
                             &vector_elements_witness_name(
                                 owner,
@@ -721,6 +774,7 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                         ));
                     }
                 }
+                let copy_blk = finish_blk;
 
                 let new_fat0 = format!("new_fat0_{slot_val}");
                 copy_blk.push_assign(
@@ -843,37 +897,93 @@ fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) ->
                     false_dest: free_blk_name.clone(),
                 });
 
-                let free_blk = function.add_block(free_blk_name);
+                let free_blk = function.add_block(&free_blk_name);
                 let count =
                     usize::try_from(dimensions.iter().copied().product::<u64>()).unwrap_or(0);
                 let elem_bytes = element_storage_bytes(module, element);
 
+                let mut finish_blk = free_blk;
                 if let Some(elem_owner) = super::layout::struct_owner(module, element) {
-                    for i in (0..count).rev() {
-                        let offset_i = (i as u64).saturating_mul(elem_bytes);
-                        let elem_ptr = format!("elem_ptr_{slot_val}_{i}");
-                        free_blk.push_assign(
-                            &elem_ptr,
-                            LlvmInst::GetElementPtr {
-                                inbounds: false,
-                                elem_ty: LlvmType::I8,
-                                ptr: reg(&buf),
-                                indices: vec![(
-                                    LlvmType::I64,
-                                    LlvmOperand::int(i64::try_from(offset_i).unwrap_or(0)),
-                                )],
-                            },
-                        );
-                        free_blk.push(LlvmInst::call(
-                            LlvmType::Void,
-                            &ownership.destroy_name(&elem_owner),
-                            vec![(LlvmType::Ptr, reg(&elem_ptr))],
-                        ));
-                    }
+                    let loop_hdr_name = format!("vec_destroy_hdr_{slot_val}");
+                    let loop_body_name = format!("vec_destroy_body_{slot_val}");
+                    let loop_end_name = format!("vec_destroy_end_{slot_val}");
+                    finish_blk.terminate(LlvmInst::Br {
+                        dest: loop_hdr_name.clone(),
+                    });
+
+                    let rem_reg = format!("destroy_rem_{slot_val}");
+                    let prev_reg = format!("destroy_prev_{slot_val}");
+                    let cond_reg = format!("destroy_cond_{slot_val}");
+                    let hdr_blk = function.add_block(&loop_hdr_name);
+                    hdr_blk.push_assign(
+                        &rem_reg,
+                        LlvmInst::Phi {
+                            ty: LlvmType::I64,
+                            incoming: vec![
+                                (LlvmOperand::uint(count as u64), free_blk_name),
+                                (reg(&prev_reg), loop_body_name.clone()),
+                            ],
+                        },
+                    );
+                    hdr_blk.push_assign(
+                        &cond_reg,
+                        LlvmInst::icmp(
+                            ICmpCond::Ugt,
+                            LlvmType::I64,
+                            reg(&rem_reg),
+                            LlvmOperand::int(0),
+                        ),
+                    );
+                    hdr_blk.terminate(LlvmInst::CondBr {
+                        cond: reg(&cond_reg),
+                        true_dest: loop_body_name.clone(),
+                        false_dest: loop_end_name.clone(),
+                    });
+
+                    let body_blk = function.add_block(&loop_body_name);
+                    let off_reg = format!("destroy_off_{slot_val}");
+                    let elem_ptr = format!("elem_ptr_{slot_val}");
+                    body_blk.push_assign(
+                        &prev_reg,
+                        LlvmInst::binary(
+                            BinaryOp::Sub,
+                            LlvmType::I64,
+                            reg(&rem_reg),
+                            LlvmOperand::int(1),
+                        ),
+                    );
+                    body_blk.push_assign(
+                        &off_reg,
+                        LlvmInst::binary(
+                            BinaryOp::Mul,
+                            LlvmType::I64,
+                            reg(&prev_reg),
+                            LlvmOperand::uint(elem_bytes),
+                        ),
+                    );
+                    body_blk.push_assign(
+                        &elem_ptr,
+                        LlvmInst::GetElementPtr {
+                            inbounds: false,
+                            elem_ty: LlvmType::I8,
+                            ptr: reg(&buf),
+                            indices: vec![(LlvmType::I64, reg(&off_reg))],
+                        },
+                    );
+                    body_blk.push(LlvmInst::call(
+                        LlvmType::Void,
+                        &ownership.destroy_name(&elem_owner),
+                        vec![(LlvmType::Ptr, reg(&elem_ptr))],
+                    ));
+                    body_blk.terminate(LlvmInst::Br {
+                        dest: loop_hdr_name,
+                    });
+
+                    finish_blk = function.add_block(loop_end_name);
                 } else if ownership == WitnessOwnership::Elements
                     && holds_references(module, element)
                 {
-                    free_blk.push(LlvmInst::call(
+                    finish_blk.push(LlvmInst::call(
                         LlvmType::Void,
                         &vector_elements_witness_name(
                             owner,
@@ -883,6 +993,7 @@ fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) ->
                         vec![(LlvmType::Ptr, reg(&buf))],
                     ));
                 }
+                let free_blk = finish_blk;
 
                 free_blk.push(LlvmInst::call(
                     LlvmType::Void,

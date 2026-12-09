@@ -328,7 +328,7 @@ fn emit_general_alternative_ownership(
             ));
         } else if **member == Type::String || is_error_type(member) {
             emit_string_buffer(text, op, &ptr_op);
-        } else if matches!(member, Type::Vector { .. }) {
+        } else if matches!(member, Type::Vector { .. } | Type::Pointer { .. }) {
             let vec_ty = crate::layout::vector_ty();
             text.assign(
                 format!("{step}_len64"),
@@ -363,6 +363,52 @@ fn emit_general_alternative_ownership(
                 op,
                 member,
                 &LlvmOperand::reg(format!("{step}_vec")),
+                state,
+            );
+        } else if struct_owner(module, member).is_some() {
+            emit_ownership(text, module, op, member, &ptr_op, state);
+        } else if is_fs_file(member) || host_handle(member).is_some() {
+            let handle_ty = crate::layout::handle_result_ty();
+            text.assign(
+                format!("{step}_handle"),
+                LlvmInst::extract(layout.clone(), operand.clone(), 2),
+            );
+            text.assign(
+                format!("{step}_h0"),
+                LlvmInst::insert(
+                    handle_ty.clone(),
+                    LlvmOperand::undef(),
+                    LlvmType::I1,
+                    LlvmOperand::bool(false),
+                    0,
+                ),
+            );
+            text.assign(
+                format!("{step}_h1"),
+                LlvmInst::insert(
+                    handle_ty.clone(),
+                    LlvmOperand::reg(format!("{step}_h0")),
+                    Ptr,
+                    LlvmOperand::null(),
+                    1,
+                ),
+            );
+            text.assign(
+                format!("{step}_hval"),
+                LlvmInst::insert(
+                    handle_ty,
+                    LlvmOperand::reg(format!("{step}_h1")),
+                    I64,
+                    LlvmOperand::reg(format!("{step}_handle")),
+                    2,
+                ),
+            );
+            emit_ownership(
+                text,
+                module,
+                op,
+                member,
+                &LlvmOperand::reg(format!("{step}_hval")),
                 state,
             );
         }

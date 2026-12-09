@@ -14,48 +14,18 @@
 //! consumed. `STOP` ends the process, so values still owned there are not a
 //! leak.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use bn_types::Type;
 
 use super::operands::{instruction_defines, instruction_type, instruction_uses};
-use crate::{
-    Diagnostic, Function, FunctionKind, Instruction, Module, Terminator, ValueId, invalid_ir,
-};
+use crate::ownership::{ModuleOwnership, is_arc_type as canonical_is_arc_type};
+use crate::{Diagnostic, Function, Instruction, Module, Terminator, ValueId, invalid_ir};
 
-/// Whether values of `ty` carry a strong reference: a class instance, a
-/// pointer region, a STRING buffer, or an alternative with one of those
-/// members. The STRING count is the value copy; it does not make STRING a class.
+/// Whether values of `ty` carry a strong reference: delegates to the canonical
+/// [`crate::ownership::is_arc_type`] classifier.
 pub(super) fn is_arc_type(types: &ArcTypes<'_>, ty: &Type) -> bool {
-    match ty {
-        Type::String | Type::Pointer { .. } => true,
-        // A counted HOST handle (`FS.File`, an Exec result, an address list):
-        // the count lives in a runtime table.
-        Type::Named(name)
-            if name == "Task" || name == "Error" || crate::names::is_counted_host_handle(name) =>
-        {
-            true
-        }
-        Type::ImportedNamed { name, .. } if name == "Error" => true,
-        Type::Named(name) => is_declared(types, name),
-        // A class a library's binding descriptor counts (`handle`) carries a count.
-        Type::ImportedNamed { module: id, name }
-            if types.module.standard_library_of((*id).into()).is_some() =>
-        {
-            types
-                .module
-                .library_bindings
-                .get(&(*id).into())
-                .is_some_and(|table| table.handle(name).is_some())
-                || is_declared(types, &format!("#{}.{name}", id.0))
-        }
-        Type::ImportedNamed { module: id, name } => {
-            is_declared(types, &format!("#{}.{name}", id.0))
-        }
-        Type::Vector { element, .. } => is_arc_type(types, element),
-        Type::Alternative(members) => members.iter().any(|member| is_arc_type(types, member)),
-        _ => false,
-    }
+    canonical_is_arc_type(ty, &types.ownership)
 }
 
 /// A phi may carry a STRING buffer. A phi of a class, region, or struct may not.
@@ -70,44 +40,18 @@ fn counts_only_string_buffers(types: &ArcTypes<'_>, ty: &Type) -> bool {
     }
 }
 
-/// A class (its `FieldInit`), an `INTERFACE` (it holds an object), or a
-/// `STRUCT` (its `Default`). Every `STRUCT` counts, as in the lowering: one
-/// without strong fields makes `Retain` and `Release` do nothing.
-fn is_declared(types: &ArcTypes<'_>, name: &str) -> bool {
-    let unadorned = name.rsplit('.').next().unwrap_or(name);
-    types.declared.contains(name)
-        || types.declared.contains(unadorned)
-        || types
-            .module
-            .library_bindings
-            .values()
-            .any(|table| table.handle(unadorned).is_some() || table.handle(name).is_some())
-}
-
-/// The module and, built once, the names of its classes (`FieldInit`),
-/// `INTERFACE`s and `STRUCT`s (`Default`): a type question is a set lookup,
-/// not a scan of every function.
+/// The module and its canonical ownership lookup table.
 pub(super) struct ArcTypes<'a> {
     module: &'a Module,
-    declared: HashSet<&'a str>,
+    ownership: ModuleOwnership<'a>,
 }
 
 impl<'a> ArcTypes<'a> {
     fn new(module: &'a Module) -> Self {
-        let mut declared: HashSet<&'a str> = module.interfaces.iter().map(String::as_str).collect();
-        declared.extend(
-            module
-                .functions
-                .iter()
-                .filter(|function| {
-                    matches!(
-                        function.kind,
-                        FunctionKind::FieldInit | FunctionKind::Default
-                    )
-                })
-                .filter_map(|function| function.owner.as_deref()),
-        );
-        Self { module, declared }
+        Self {
+            module,
+            ownership: ModuleOwnership::new(module),
+        }
     }
 }
 

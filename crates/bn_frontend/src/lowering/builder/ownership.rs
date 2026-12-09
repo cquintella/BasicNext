@@ -26,66 +26,36 @@ impl Builder<'_> {
     /// tracking which ones hold objects. `RELEASE` of a STRING does not
     /// expose the buffer count.
     pub(crate) fn is_arc(&self, ty: &Type) -> bool {
-        let declared = |name: &str| {
-            [".$fields", ".$default", ".$interface"]
-                .iter()
-                .any(|suffix| {
-                    self.methods
-                        .contains(&format!("{}{name}{suffix}", self.prefix))
-                        || self.methods.contains(&format!("{name}{suffix}"))
-                })
-        };
-        match ty {
-            // A counted HOST handle (`FS.File`, an Exec result, an address
-            // list) is not an object: the last strong reference closes or frees
-            // it (host.md). The count is a runtime table, not `bn_rt_arc_retain`.
-            Type::Named(name)
-                if name == "Task"
-                    || name == "Error"
-                    || bn_ir::names::is_counted_host_handle(name) =>
-            {
-                true
-            }
-            Type::ImportedNamed { name, .. } if name == "Error" => true,
-            // A class its library's binding descriptor counts (`handle`): a
-            // copy retains it and the end of its last binding releases it.
-            // `qualify_local_type` leaves a library return of an imported
-            // library class as `Type::Named("<Alias>.<Class>")`, so also
-            // check the unqualified class name against counted library handles.
-            Type::Named(name)
-                if name.split_once('.').is_some_and(|(_, class)| {
-                    self.model
-                        .counted_library_classes
-                        .iter()
-                        .any(|(_, counted)| counted == class)
-                }) =>
-            {
-                true
-            }
-            Type::Named(name) => declared(name),
-            Type::ImportedNamed { module, name }
-                if self
-                    .model
-                    .counted_library_classes
-                    .contains(&(*module, name.clone())) =>
-            {
-                true
+        struct BuilderOwnership<'a> {
+            builder: &'a Builder<'a>,
+        }
+        impl bn_ir::ownership::OwnershipContext for BuilderOwnership<'_> {
+            fn is_declared_type(&self, name: &str) -> bool {
+                [".$fields", ".$default", ".$interface"]
+                    .iter()
+                    .any(|suffix| {
+                        self.builder
+                            .methods
+                            .contains(&format!("{}{name}{suffix}", self.builder.prefix))
+                            || self.builder.methods.contains(&format!("{name}{suffix}"))
+                    })
             }
 
-            Type::ImportedNamed { module, name } if declared(&format!("#{}.{name}", module.0)) => {
-                true
+            fn is_library_handle(&self, module: ModuleId, name: &str) -> bool {
+                self.builder
+                    .model
+                    .counted_library_classes
+                    .contains(&(bn_types::ModuleId(module.0), name.to_owned()))
             }
-            // Any other type of a natively implemented library is a handle
-            // the IR does not count.
-            Type::ImportedNamed { module, .. } if self.model.standard_modules.contains(module) => {
-                false
+
+            fn is_standard_library_module(&self, module: ModuleId) -> bool {
+                self.builder
+                    .model
+                    .standard_modules
+                    .contains(&bn_types::ModuleId(module.0))
             }
-            Type::ImportedNamed { module, name } => declared(&format!("#{}.{name}", module.0)),
-            Type::Pointer { .. } | Type::String => true,
-            Type::Vector { element, .. } => self.is_arc(element),
-            Type::Alternative(members) => members.iter().any(|member| self.is_arc(member)),
-            _ => false,
         }
+        bn_ir::ownership::is_arc_type(ty, &BuilderOwnership { builder: self })
     }
 
     /// Whether the assignment target `target` is a weak field
