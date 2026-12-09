@@ -36,6 +36,8 @@ signatures! {
     ARC_REGISTER = "bn_rt_arc_register"(Ptr, Ptr, I32, I32) -> I64;
     ARC_RELEASE = "bn_rt_arc_release"(I64, I32, I32) -> I32;
     ARC_RETAIN = "bn_rt_arc_retain"(I64, I32, I32) -> I32;
+    BOXED_RELEASE = "bn_rt_boxed_release"(Ptr) -> I32;
+    BOXED_RETAIN = "bn_rt_boxed_retain"(Ptr) -> I32;
     ACRT_IOB_FUNC = "__acrt_iob_func"(I32) -> Ptr;
     CALLOC = "calloc"(I64, I64) -> Ptr;
     CLOCK_NOW = "bn_rt_clock_now"() -> I64;

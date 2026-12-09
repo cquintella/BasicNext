@@ -81,6 +81,10 @@ pub enum ArcError {
     NotAlive(ObjectId),
     /// No new strong references can be acquired during destruction.
     Destroying(ObjectId),
+    /// Retaining would overflow the 64-bit strong reference count.
+    RetainOverflow(ObjectId),
+    /// The 32-bit slot table has no remaining capacity for a new object.
+    SlotsExhausted,
 }
 
 impl fmt::Display for ArcError {
@@ -96,6 +100,8 @@ impl fmt::Display for ArcError {
                     &[("object", &id.to_string())],
                 )
             ),
+            Self::RetainOverflow(id) => write!(f, "ARC retain count overflow on object {id}"),
+            Self::SlotsExhausted => write!(f, "ARC object slot table is exhausted"),
         }
     }
 }
@@ -162,6 +168,12 @@ pub struct ArcCore {
     /// core in `bnc`, so an id from another module copy's core does not
     /// name a live object here.
     first_generation: u32,
+    /// Inclusive upper bound of generations issued by this core. Once a slot
+    /// reaches `max_generation` and is destroyed, it is retired permanently so
+    /// generations never wrap around or cross into another core's partition.
+    max_generation: u32,
+    /// Maximum number of slots this core may allocate.
+    max_slots: usize,
 }
 
 impl Default for ArcCore {
@@ -174,19 +186,44 @@ impl ArcCore {
     /// An empty core (no live object), not tracing.
     #[must_use]
     pub const fn new() -> Self {
-        Self::with_first_generation(1)
+        Self::with_generation_range(1, u32::MAX)
     }
 
     /// An empty core whose slots start at `generation` (never zero, so no
-    /// id is zero).
+    /// id is zero) and retire at `max_generation`.
     #[must_use]
-    pub(crate) const fn with_first_generation(generation: u32) -> Self {
+    pub(crate) const fn with_generation_range(generation: u32, max_generation: u32) -> Self {
+        let first = if generation == 0 { 1 } else { generation };
+        let max = if max_generation < first {
+            first
+        } else {
+            max_generation
+        };
         Self {
             slots: Vec::new(),
             free: Vec::new(),
             trace: false,
-            first_generation: if generation == 0 { 1 } else { generation },
+            first_generation: first,
+            max_generation: max,
+            max_slots: u32::MAX as usize,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn with_max_slots(mut self, max_slots: usize) -> Self {
+        self.max_slots = max_slots;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_strong_for_test(&mut self, id: ObjectId, strong: u64) {
+        if let Ok(slot) = self.slot(id) {
+            slot.strong = strong;
+        }
+    }
+
+    const fn owns_generation(&self, generation: u32) -> bool {
+        generation >= self.first_generation && generation <= self.max_generation
     }
 
     /// Turns the `BN_ARC_TRACE` lines on or off.
@@ -211,17 +248,33 @@ impl ArcCore {
     ///
     /// When 2^32 objects are alive at once, the most a slot index holds.
     pub fn register(&mut self, class: &str, address: u64, at: Site) -> ObjectId {
-        self.register_slot(Cow::Owned(class.to_owned()), address, SlotKind::Object, at)
+        self.try_register(class, address, at)
+            .expect("fewer than 2^32 live objects")
+    }
+
+    /// Fallible version of [`ArcCore::register`]: returns [`ArcError::SlotsExhausted`]
+    /// instead of panicking when the slot table has no remaining capacity.
+    ///
+    /// # Errors
+    ///
+    /// [`ArcError::SlotsExhausted`] when no slot can be allocated.
+    pub fn try_register(
+        &mut self,
+        class: &str,
+        address: u64,
+        at: Site,
+    ) -> Result<ObjectId, ArcError> {
+        self.try_register_slot(Cow::Owned(class.to_owned()), address, SlotKind::Object, at)
     }
 
     /// Records a new object with a borrowed class name (no heap allocation).
-    pub(crate) fn register_borrowed(
+    pub(crate) fn try_register_borrowed(
         &mut self,
         class: Cow<'static, str>,
         address: u64,
         at: Site,
-    ) -> ObjectId {
-        self.register_slot(class, address, SlotKind::Object, at)
+    ) -> Result<ObjectId, ArcError> {
+        self.try_register_slot(class, address, SlotKind::Object, at)
     }
 
     /// Records a new library object of `class` with `payload` and `destructor`.
@@ -236,7 +289,23 @@ impl ArcCore {
         destructor: Option<LibraryDestructor>,
         at: Site,
     ) -> ObjectId {
-        self.register_slot(
+        self.try_register_library(class, payload, destructor, at)
+            .expect("fewer than 2^32 live objects")
+    }
+
+    /// Fallible version of [`ArcCore::register_library`].
+    ///
+    /// # Errors
+    ///
+    /// [`ArcError::SlotsExhausted`] when no slot can be allocated.
+    pub fn try_register_library(
+        &mut self,
+        class: Cow<'static, str>,
+        payload: u64,
+        destructor: Option<LibraryDestructor>,
+        at: Site,
+    ) -> Result<ObjectId, ArcError> {
+        self.try_register_slot(
             class,
             payload,
             SlotKind::Library {
@@ -247,15 +316,16 @@ impl ArcCore {
         )
     }
 
-    fn register_slot(
+    fn try_register_slot(
         &mut self,
         class: Cow<'static, str>,
         address: u64,
         kind: SlotKind,
         at: Site,
-    ) -> ObjectId {
+    ) -> Result<ObjectId, ArcError> {
         let id = if let Some(index) = self.free.pop() {
-            let slot = &mut self.slots[usize::try_from(index).expect("slot index fits usize")];
+            let slot_index = usize::try_from(index).map_err(|_| ArcError::SlotsExhausted)?;
+            let slot = &mut self.slots[slot_index];
             slot.strong = 1;
             slot.destroying = false;
             slot.address = address;
@@ -263,7 +333,12 @@ impl ArcCore {
             slot.kind = kind;
             ObjectId::from_parts(index, slot.generation)
         } else {
-            let index = u32::try_from(self.slots.len()).expect("fewer than 2^32 live objects");
+            if self.slots.len() >= self.max_slots {
+                return Err(ArcError::SlotsExhausted);
+            }
+            let Ok(index) = u32::try_from(self.slots.len()) else {
+                return Err(ArcError::SlotsExhausted);
+            };
             self.slots.push(Slot {
                 generation: self.first_generation,
                 strong: 1,
@@ -275,12 +350,15 @@ impl ArcCore {
             ObjectId::from_parts(index, self.first_generation)
         };
         self.trace("new", id, at);
-        id
+        Ok(id)
     }
 
     /// Resolves a live library handle of `class` to its payload address.
     #[must_use]
     pub fn resolve_library(&self, id: ObjectId, class: &str) -> Option<u64> {
+        if !self.owns_generation(id.generation()) {
+            return None;
+        }
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
             && slot.strong > 0
@@ -306,6 +384,9 @@ impl ArcCore {
         &self,
         id: ObjectId,
     ) -> Option<(Option<LibraryDestructor>, u64, u64)> {
+        if !self.owns_generation(id.generation()) {
+            return None;
+        }
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
             && let SlotKind::Library {
@@ -323,6 +404,9 @@ impl ArcCore {
     /// handle, or `None` when `id` is not a live library slot.
     #[must_use]
     pub(crate) fn library_box(&self, id: ObjectId) -> Option<u64> {
+        if !self.owns_generation(id.generation()) {
+            return None;
+        }
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
             && slot.strong > 0
@@ -416,6 +500,9 @@ impl ArcCore {
 
     /// The slot of a live object, or of one whose destructor is running.
     fn slot(&mut self, id: ObjectId) -> Result<&mut Slot, ArcError> {
+        if !self.owns_generation(id.generation()) {
+            return Err(ArcError::NotAlive(id));
+        }
         self.slots
             .get_mut(id.index())
             .filter(|slot| {
@@ -428,8 +515,9 @@ impl ArcCore {
     ///
     /// # Errors
     ///
-    /// [`ArcError::NotAlive`] for a stale id or [`ArcError::Destroying`] once
-    /// its last reference has started destruction.
+    /// [`ArcError::NotAlive`] for a stale id, [`ArcError::Destroying`] once
+    /// its last reference has started destruction, or [`ArcError::RetainOverflow`]
+    /// when the strong count would overflow `u64::MAX`.
     pub fn retain(&mut self, id: ObjectId, at: Site) -> Result<u64, ArcError> {
         let slot = self.slot(id)?;
         if slot.destroying {
@@ -437,8 +525,10 @@ impl ArcCore {
             // retain would let an owning store outlive that borrow.
             return Err(ArcError::Destroying(id));
         }
-        slot.strong += 1;
-        let strong = slot.strong;
+        let Some(strong) = slot.strong.checked_add(1) else {
+            return Err(ArcError::RetainOverflow(id));
+        };
+        slot.strong = strong;
         self.trace("retain", id, at);
         Ok(strong)
     }
@@ -478,25 +568,34 @@ impl ArcCore {
     ///
     /// Never for an id this core issued: its index fits 32 bits.
     pub fn finish_destroy(&mut self, id: ObjectId) -> Result<(), ArcError> {
+        let max_generation = self.max_generation;
         let slot = self.slot(id)?;
         if !slot.destroying {
             return Err(ArcError::NotAlive(id));
         }
         slot.destroying = false;
-        slot.generation = slot.generation.wrapping_add(1).max(1);
         slot.class = Cow::Borrowed("");
         slot.address = 0;
         slot.kind = SlotKind::Object;
-        self.free.push(slot_number(id.index()));
+        if slot.generation < max_generation {
+            slot.generation += 1;
+            self.free.push(slot_number(id.index()));
+        } else {
+            // Permanently retire the slot so generations never wrap around or
+            // collide with another core's partition.
+            slot.generation = 0;
+        }
         Ok(())
     }
 
     /// Whether `id` still names a live object (a weak binding reads it).
     #[must_use]
     pub fn alive(&self, id: ObjectId) -> bool {
-        self.slots
-            .get(id.index())
-            .is_some_and(|slot| slot.generation == id.generation() && slot.strong > 0)
+        self.owns_generation(id.generation())
+            && self
+                .slots
+                .get(id.index())
+                .is_some_and(|slot| slot.generation == id.generation() && slot.strong > 0)
     }
 
     /// The address registered for `id` while it is alive, else zero: what a

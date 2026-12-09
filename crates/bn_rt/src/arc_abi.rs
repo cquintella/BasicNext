@@ -110,21 +110,23 @@ thread_local! {
     };
 }
 
-/// How far apart the first generations of consecutive cores start (the
-/// golden ratio of 2^32), so ids of two cores do not coincide in practice.
-const GENERATION_SPREAD: u32 = 0x9E37_79B9;
+/// Each core owns a disjoint 16-bit slice of the 32-bit generation space
+/// (`(core_tag << 16) | 1..=0xFFFF`). Slots retire permanently at the top of
+/// their core's partition, so generations never wrap into another core's range.
+const CORE_GENERATION_BITS: u32 = 16;
+const CORE_GENERATION_MASK: u32 = (1 << CORE_GENERATION_BITS) - 1;
 
 /// An empty core that writes the `BN_ARC_TRACE` lines when asked to. Its
-/// slots start at a generation no other core of the process starts at.
+/// slots use a generation partition disjoint from every other core's.
 fn new_core() -> ArcCore {
     static TRACE: OnceLock<bool> = OnceLock::new();
     static CORES: AtomicU32 = AtomicU32::new(0);
     register_exit_check();
-    let first = CORES
-        .fetch_add(1, Ordering::Relaxed)
-        .wrapping_mul(GENERATION_SPREAD)
-        .wrapping_add(1);
-    let mut core = ArcCore::with_first_generation(first);
+    let core_index = CORES.fetch_add(1, Ordering::Relaxed);
+    let prefix = (core_index & CORE_GENERATION_MASK) << CORE_GENERATION_BITS;
+    let first = prefix | 1;
+    let max = prefix | CORE_GENERATION_MASK;
+    let mut core = ArcCore::with_generation_range(first, max);
     core.set_trace(
         *TRACE.get_or_init(|| trace_enabled(std::env::var("BN_ARC_TRACE").ok().as_deref())),
     );
@@ -156,12 +158,17 @@ fn site(line: u32, column: u32) -> Site {
     Site { line, column }
 }
 
+const RETAIN_OVERFLOW_CODE: &str = "RETAIN_OVERFLOW";
+const ALLOCATION_TOO_LARGE_CODE: &str = "ALLOCATION_TOO_LARGE";
+
 /// Records the failure for the caller to report before resuming ownership operations.
 fn report_arc_failure(error: ArcError) {
     record_failure(RuntimeFailure {
         code: match error {
             ArcError::Destroying(_) => bn_catalog::text("memory", "arc.destroying_code"),
             ArcError::NotAlive(_) => INVALID_IR_CODE,
+            ArcError::RetainOverflow(_) => RETAIN_OVERFLOW_CODE,
+            ArcError::SlotsExhausted => ALLOCATION_TOO_LARGE_CODE,
         },
         facts: vec![("detail", error.to_string())],
     });
@@ -203,12 +210,18 @@ pub extern "C" fn bn_rt_arc_register(
     // SAFETY: emitted code passes a NUL-terminated static class-name constant.
     let class = unsafe { class_name_from_ptr(class) };
     let address = u64::try_from(object.expose_provenance()).expect("addresses fit 64 bits");
-    with_core(|core| core.register_borrowed(class, address, site(line, column))).bits()
+    match with_core(|core| core.try_register_borrowed(class, address, site(line, column))) {
+        Ok(id) => id.bits(),
+        Err(error) => {
+            report_arc_failure(error);
+            0
+        }
+    }
 }
 
 /// Registers a library payload of `class` with its `destructor` in this
 /// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
-/// empty, unterminated, or not UTF-8).
+/// empty, unterminated, not UTF-8, or if slots are exhausted).
 #[allow(unsafe_code)] // C ABI export; reads bounded class name.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_register_library(
@@ -221,8 +234,15 @@ pub extern "C" fn bn_rt_arc_register_library(
         return 0;
     };
     let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
-    with_core(|core| core.register_library(Cow::Owned(class), address, destructor, site(0, 0)))
-        .bits()
+    match with_core(|core| {
+        core.try_register_library(Cow::Owned(class), address, destructor, site(0, 0))
+    }) {
+        Ok(id) => id.bits(),
+        Err(error) => {
+            report_arc_failure(error);
+            0
+        }
+    }
 }
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
@@ -366,6 +386,86 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
             -1
         }
     }
+}
+
+/// Increments the reference count of a boxed native aggregate (`STRUCT OR Error`).
+/// Returns `0` on success or `-1` after recording `INVALID_IR` (null/misaligned
+/// pointer or non-positive count) or `RETAIN_OVERFLOW` (`i64::MAX`).
+#[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
+    if rc.is_null() || !rc.is_aligned() {
+        record_failure(RuntimeFailure {
+            code: INVALID_IR_CODE,
+            facts: vec![(
+                "detail",
+                "boxed aggregate retain received an invalid refcount pointer".to_owned(),
+            )],
+        });
+        return -1;
+    }
+    // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
+    // 8-byte refcount header of a live boxed aggregate owned by this thread.
+    let current = unsafe { rc.read() };
+    if current <= 0 {
+        record_failure(RuntimeFailure {
+            code: INVALID_IR_CODE,
+            facts: vec![(
+                "detail",
+                format!("boxed aggregate retain on non-positive count {current}"),
+            )],
+        });
+        return -1;
+    }
+    let Some(next) = current.checked_add(1) else {
+        record_failure(RuntimeFailure {
+            code: RETAIN_OVERFLOW_CODE,
+            facts: vec![(
+                "detail",
+                "boxed aggregate reference count overflow".to_owned(),
+            )],
+        });
+        return -1;
+    };
+    // SAFETY: same valid refcount header slot as read above.
+    unsafe { rc.write(next) };
+    0
+}
+
+/// Decrements the reference count of a boxed native aggregate (`STRUCT OR Error`).
+/// Returns `1` when the count reaches `0` (caller destroys and frees the box),
+/// `0` when references remain, or `-1` after recording `INVALID_IR` for a
+/// null/misaligned pointer or non-positive count.
+#[allow(unsafe_code)] // C ABI export; validates and updates boxed refcount header.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
+    if rc.is_null() || !rc.is_aligned() {
+        record_failure(RuntimeFailure {
+            code: INVALID_IR_CODE,
+            facts: vec![(
+                "detail",
+                "boxed aggregate release received an invalid refcount pointer".to_owned(),
+            )],
+        });
+        return -1;
+    }
+    // SAFETY: `rc` is non-null, properly aligned for `i64`, and points to the
+    // 8-byte refcount header of a live boxed aggregate owned by this thread.
+    let current = unsafe { rc.read() };
+    if current <= 0 {
+        record_failure(RuntimeFailure {
+            code: INVALID_IR_CODE,
+            facts: vec![(
+                "detail",
+                format!("boxed aggregate release on non-positive count {current}"),
+            )],
+        });
+        return -1;
+    }
+    let next = current - 1;
+    // SAFETY: same valid refcount header slot as read above.
+    unsafe { rc.write(next) };
+    i32::from(next == 0)
 }
 
 /// Ends the destruction `bn_rt_arc_release` started (it returned `1`):

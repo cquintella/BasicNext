@@ -168,3 +168,92 @@ fn live_addresses_are_the_objects_not_yet_destroyed() {
     assert_eq!(core.finish_destroy(held), Ok(()));
     assert_eq!(core.live_addresses(), vec![300]);
 }
+
+#[test]
+fn core_arc_1_retain_overflow_returns_defined_error_without_panic() {
+    let mut core = ArcCore::default();
+    let id = core.register("Box", 0, Site::default());
+    core.set_strong_for_test(id, u64::MAX);
+    assert_eq!(
+        core.retain(id, Site::default()),
+        Err(ArcError::RetainOverflow(id))
+    );
+    assert_eq!(core.info(id).map(|info| info.strong), Some(u64::MAX));
+}
+
+#[test]
+fn core_arc_1_slot_exhaustion_returns_defined_error_without_panic() {
+    let mut core = ArcCore::default().with_max_slots(2);
+    let first = core
+        .try_register("A", 1, Site::default())
+        .expect("first slot");
+    let _second = core
+        .try_register("B", 2, Site::default())
+        .expect("second slot");
+    assert_eq!(
+        core.try_register("C", 3, Site::default()),
+        Err(ArcError::SlotsExhausted)
+    );
+    assert_eq!(core.release(first, Site::default()), Ok(true));
+    core.finish_destroy(first).expect("destroyed");
+    let reused = core
+        .try_register("D", 4, Site::default())
+        .expect("freed slot can be reused");
+    assert_eq!(reused.slot(), first.slot());
+    assert_ne!(reused, first);
+}
+
+#[test]
+fn core_arc_1_retired_slot_never_wraps_or_aliases_previous_id() {
+    let mut core = ArcCore::with_generation_range(u32::MAX - 1, u32::MAX);
+    let first = core.register("Node", 10, Site::default());
+    assert_eq!(first.generation(), u32::MAX - 1);
+    assert_eq!(core.release(first, Site::default()), Ok(true));
+    core.finish_destroy(first).expect("advance to max");
+
+    let second = core.register("Node", 20, Site::default());
+    assert_eq!(second.slot(), first.slot());
+    assert_eq!(second.generation(), u32::MAX);
+    assert_eq!(core.release(second, Site::default()), Ok(true));
+    core.finish_destroy(second).expect("retire slot at max");
+
+    let third = core.register("Node", 30, Site::default());
+    assert_ne!(
+        third.slot(),
+        first.slot(),
+        "retired slot must not be reused or wrap generation"
+    );
+    assert!(!core.alive(first));
+    assert!(!core.alive(second));
+    assert_eq!(core.address(first), 0);
+    assert_eq!(core.address(second), 0);
+}
+
+#[test]
+fn core_arc_1_cross_core_identities_never_collide_even_after_destroy() {
+    let mut core_a = ArcCore::with_generation_range(0x0000_0001, 0x0000_FFFF);
+    let mut core_b = ArcCore::with_generation_range(0x0001_0001, 0x0001_FFFF);
+
+    let a_id = core_a.register("Node", 100, Site::default());
+    let b_id = core_b.register("Node", 200, Site::default());
+
+    assert!(!core_a.alive(b_id));
+    assert!(!core_b.alive(a_id));
+    assert_eq!(
+        core_a.retain(b_id, Site::default()),
+        Err(ArcError::NotAlive(b_id))
+    );
+    assert_eq!(
+        core_b.retain(a_id, Site::default()),
+        Err(ArcError::NotAlive(a_id))
+    );
+
+    // Even a core starting at the top of the 32-bit space retires instead of
+    // wrapping back to generation 1 (core_a's partition).
+    let mut core_top = ArcCore::with_generation_range(0xFFFF_FFFF, 0xFFFF_FFFF);
+    let top_id = core_top.register("Node", 300, Site::default());
+    assert_eq!(core_top.release(top_id, Site::default()), Ok(true));
+    core_top.finish_destroy(top_id).expect("retire top slot");
+    assert!(!core_top.alive(a_id));
+    assert!(!core_a.alive(top_id));
+}

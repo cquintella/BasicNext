@@ -141,3 +141,30 @@ fn library_box_is_unique_per_handle_serves_weak_and_frees_on_release() {
         "dead handle refuses boxing"
     );
 }
+
+#[test]
+fn core_arc_1_boxed_aggregate_counts_reject_overflow_and_non_positive() {
+    assert_eq!(bn_rt_boxed_retain(std::ptr::null_mut()), -1);
+    assert_eq!(bn_rt_boxed_release(std::ptr::null_mut()), -1);
+
+    let mut zero = 0_i64;
+    assert_eq!(bn_rt_boxed_retain(&raw mut zero), -1);
+    assert_eq!(bn_rt_boxed_release(&raw mut zero), -1);
+
+    let mut negative = -5_i64;
+    assert_eq!(bn_rt_boxed_retain(&raw mut negative), -1);
+    assert_eq!(bn_rt_boxed_release(&raw mut negative), -1);
+
+    let mut max = i64::MAX;
+    assert_eq!(bn_rt_boxed_retain(&raw mut max), -1);
+    assert_eq!(max, i64::MAX);
+
+    let mut count = 1_i64;
+    assert_eq!(bn_rt_boxed_retain(&raw mut count), 0);
+    assert_eq!(count, 2);
+    assert_eq!(bn_rt_boxed_release(&raw mut count), 0);
+    assert_eq!(count, 1);
+    assert_eq!(bn_rt_boxed_release(&raw mut count), 1);
+    assert_eq!(count, 0);
+    assert_eq!(bn_rt_boxed_release(&raw mut count), -1);
+}

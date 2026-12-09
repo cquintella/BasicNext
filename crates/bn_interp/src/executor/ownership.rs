@@ -35,6 +35,8 @@ fn arc_error(error: ArcError, span: Span) -> Diagnostic {
     let diagnostic = match error {
         ArcError::Destroying(_) => bn_diag::DiagId::DESTRUCTOR_RECEIVER_ESCAPE,
         ArcError::NotAlive(_) => bn_diag::DiagId::INVALID_IR,
+        ArcError::RetainOverflow(_) => bn_diag::DiagId::RETAIN_OVERFLOW,
+        ArcError::SlotsExhausted => bn_diag::DiagId::ALLOCATION_TOO_LARGE,
     };
     runtime_error(diagnostic, error.to_string(), span)
 }

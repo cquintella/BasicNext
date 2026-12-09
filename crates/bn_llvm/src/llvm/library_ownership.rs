@@ -10,7 +10,7 @@
 
 use super::{Ownership, fresh};
 use crate::ir::{
-    BinaryOp, CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType,
+    CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst, LlvmOperand, LlvmType,
 };
 use bn_ir::{Module, ModuleId};
 use bn_types::Type;
@@ -485,51 +485,113 @@ fn emit_struct_alternative(
             indices: vec![(LlvmType::I64, LlvmOperand::int(header_offset))],
         },
     );
-    text.assign(
-        format!("{tag}rc"),
-        LlvmInst::load(LlvmType::I64, LlvmOperand::reg(format!("{tag}base"))),
-    );
+    text.declare_external(ExternalSignature {
+        name: crate::runtime_abi::TRAP_REPORT_FAILURE.name.to_string(),
+        ret: LlvmType::Void,
+        params: vec![LlvmType::Ptr],
+        variadic: false,
+    });
+    text.declare_external(ExternalSignature {
+        name: crate::runtime_abi::EXIT.name.to_string(),
+        ret: LlvmType::Void,
+        params: vec![LlvmType::I32],
+        variadic: false,
+    });
+    let fail = format!("{tag}fail");
     match op {
         Ownership::Retain => {
+            text.declare_external(ExternalSignature {
+                name: crate::runtime_abi::BOXED_RETAIN.name.to_string(),
+                ret: LlvmType::I32,
+                params: vec![LlvmType::Ptr],
+                variadic: false,
+            });
             text.assign(
-                format!("{tag}next"),
-                LlvmInst::binary(
-                    BinaryOp::Add,
-                    LlvmType::I64,
-                    LlvmOperand::reg(format!("{tag}rc")),
-                    LlvmOperand::int(1),
+                format!("{tag}rc"),
+                LlvmInst::call(
+                    LlvmType::I32,
+                    crate::runtime_abi::BOXED_RETAIN.name,
+                    vec![(LlvmType::Ptr, LlvmOperand::reg(format!("{tag}base")))],
                 ),
             );
-            text.emit(LlvmInst::store(
-                LlvmType::I64,
-                LlvmOperand::reg(format!("{tag}next")),
-                LlvmOperand::reg(format!("{tag}base")),
+            text.assign(
+                format!("{tag}bad"),
+                LlvmInst::icmp(
+                    ICmpCond::Slt,
+                    LlvmType::I32,
+                    LlvmOperand::reg(format!("{tag}rc")),
+                    LlvmOperand::int(0),
+                ),
+            );
+            text.emit(LlvmInst::CondBr {
+                cond: LlvmOperand::reg(format!("{tag}bad")),
+                true_dest: fail.clone(),
+                false_dest: done.clone(),
+            });
+            state.control_flow.label(text, fail);
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                crate::runtime_abi::TRAP_REPORT_FAILURE.name,
+                vec![(LlvmType::Ptr, LlvmOperand::null())],
             ));
-            text.emit(LlvmInst::Br { dest: done.clone() });
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                crate::runtime_abi::EXIT.name,
+                vec![(LlvmType::I32, LlvmOperand::int(1))],
+            ));
+            text.emit(LlvmInst::Unreachable);
         }
         Ownership::Release => {
+            text.declare_external(ExternalSignature {
+                name: crate::runtime_abi::BOXED_RELEASE.name.to_string(),
+                ret: LlvmType::I32,
+                params: vec![LlvmType::Ptr],
+                variadic: false,
+            });
+            let check_destroy = format!("{tag}checkdestroy");
             let destroy = format!("{tag}destroy");
             text.assign(
-                format!("{tag}next"),
-                LlvmInst::binary(
-                    BinaryOp::Sub,
-                    LlvmType::I64,
-                    LlvmOperand::reg(format!("{tag}rc")),
-                    LlvmOperand::int(1),
+                format!("{tag}rc"),
+                LlvmInst::call(
+                    LlvmType::I32,
+                    crate::runtime_abi::BOXED_RELEASE.name,
+                    vec![(LlvmType::Ptr, LlvmOperand::reg(format!("{tag}base")))],
                 ),
             );
-            text.emit(LlvmInst::store(
-                LlvmType::I64,
-                LlvmOperand::reg(format!("{tag}next")),
-                LlvmOperand::reg(format!("{tag}base")),
+            text.assign(
+                format!("{tag}bad"),
+                LlvmInst::icmp(
+                    ICmpCond::Slt,
+                    LlvmType::I32,
+                    LlvmOperand::reg(format!("{tag}rc")),
+                    LlvmOperand::int(0),
+                ),
+            );
+            text.emit(LlvmInst::CondBr {
+                cond: LlvmOperand::reg(format!("{tag}bad")),
+                true_dest: fail.clone(),
+                false_dest: check_destroy.clone(),
+            });
+            state.control_flow.label(text, fail);
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                crate::runtime_abi::TRAP_REPORT_FAILURE.name,
+                vec![(LlvmType::Ptr, LlvmOperand::null())],
             ));
+            text.emit(LlvmInst::call(
+                LlvmType::Void,
+                crate::runtime_abi::EXIT.name,
+                vec![(LlvmType::I32, LlvmOperand::int(1))],
+            ));
+            text.emit(LlvmInst::Unreachable);
+            state.control_flow.label(text, check_destroy);
             text.assign(
                 format!("{tag}zero"),
                 LlvmInst::icmp(
                     ICmpCond::Eq,
-                    LlvmType::I64,
-                    LlvmOperand::reg(format!("{tag}next")),
-                    LlvmOperand::int(0),
+                    LlvmType::I32,
+                    LlvmOperand::reg(format!("{tag}rc")),
+                    LlvmOperand::int(1),
                 ),
             );
             text.emit(LlvmInst::CondBr {
