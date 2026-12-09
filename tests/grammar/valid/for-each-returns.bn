@@ -1,0 +1,19 @@
+FUNCTION Words() AS STRING[2]
+    RETURN ["alpha", "beta"]
+END FUNCTION
+
+FUNCTION Find(target AS STRING) AS INTEGER
+    FOR EACH item AS STRING IN Words()
+        IF target = item THEN
+            RETURN 1
+        END IF
+        IF target = "stop" THEN
+            RETURN 2
+        END IF
+    END FOR
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT Find("beta"), Find("stop"), Find("missing")
+END FUNCTION

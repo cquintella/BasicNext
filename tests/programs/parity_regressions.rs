@@ -559,6 +559,21 @@ fn core_print_1_temporal_alternatives_match_on_both_backends() {
     assert_eq!(String::from_utf8_lossy(&native.stdout), expected);
 }
 
+#[test]
+fn core_return_1_for_each_releases_its_collection_on_each_return() {
+    let path = valid_fixture("for-each-returns.bn");
+    let expected = b"1 2 0\n";
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "bni");
+    assert_eq!(interpreted.stdout, expected);
+
+    let directory = TestDir::new("for-each-returns").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let native = execute_artifact(&artifact, &[], None);
+    assert_success(&native, "native");
+    assert_eq!(native.stdout, expected);
+}
+
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {

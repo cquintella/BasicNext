@@ -254,7 +254,8 @@ impl Builder<'_> {
     /// Releases values a loop is holding, except `keep` (a `RETURN` of the
     /// vector itself). The loop's exit blocks are not on this path.
     pub(crate) fn release_held(&mut self, keep: Option<ValueId>) {
-        let pending = std::mem::take(&mut self.held);
+        // Other exits from the same loop still need this cleanup.
+        let pending = self.held.clone();
         for (value, span) in pending {
             if Some(value) == keep {
                 continue;
