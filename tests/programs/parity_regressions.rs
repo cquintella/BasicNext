@@ -528,6 +528,37 @@ fn temporal_builtins_match_on_both_backends() {
     }
 }
 
+#[test]
+fn core_print_1_temporal_alternatives_match_on_both_backends() {
+    let path = valid_fixture("print-temporal-alternative.bn");
+    let expected = "2026-01-02\n03:04:05.000\n42\n7\n";
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "bni");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), expected);
+
+    let directory = TestDir::new("print-temporal-alternative").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let native = execute_artifact(&artifact, &[], None);
+    assert_success(&native, "native");
+    assert_eq!(String::from_utf8_lossy(&native.stdout), expected);
+
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    let native = execute_artifact(&dynamic, &[], None);
+    assert_success(&native, "native dynamic");
+    assert_eq!(String::from_utf8_lossy(&native.stdout), expected);
+}
+
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {

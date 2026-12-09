@@ -353,11 +353,12 @@ pub(crate) fn analyze_function<'a>(
                     }) {
                         uses_float_print = true;
                     }
-                    if printed.iter().any(|value| {
-                        matches!(
-                            values.get(value),
-                            Some(Type::Named(name)) if name == "DATE" || name == "TIME"
-                        )
+                    if printed.iter().filter_map(|value| values.get(value)).any(|ty| {
+                        let prints_temporal = |member: &Type| {
+                            matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
+                        };
+                        prints_temporal(ty)
+                            || general_alternative(ty).is_some_and(|members| members.iter().any(prints_temporal))
                     }) {
                         uses_temporal_print = true;
                     }

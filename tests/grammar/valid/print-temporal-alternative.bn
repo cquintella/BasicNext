@@ -1,0 +1,10 @@
+FUNCTION Start() AS VOID
+    LET day AS DATE OR INTEGER = Date.Parse("2026-01-02")
+    LET timeValue AS TIME OR INTEGER = Time.Parse("03:04:05.000")
+    PRINT day
+    PRINT timeValue
+    day = 42
+    timeValue = 7
+    PRINT day
+    PRINT timeValue
+END FUNCTION
