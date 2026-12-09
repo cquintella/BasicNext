@@ -1,0 +1,29 @@
+CLASS Stopper
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "destructor"
+        STOP 42
+    END FUNCTION
+END CLASS
+
+CLASS Watcher
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        ReportCleanup()
+    END FUNCTION
+END CLASS
+
+FUNCTION ReportCleanup() AS VOID
+    PRINT "cleanup"
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET watcher AS Watcher = NEW Watcher()
+    LET value AS Stopper = NEW Stopper()
+    RELEASE value
+    PRINT "after release"
+END FUNCTION

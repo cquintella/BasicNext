@@ -98,9 +98,12 @@ impl<'a> Executor<'a, '_> {
         // every iteration, and none has a dot, a `HOST.` or `#` prefix, or a
         // temporal name, so no later test would claim them.
         if name == bn_ir::names::STOPPING {
-            let code = self.stop_code.take();
-            self.unwinding = code;
-            return Ok(Value::Boolean(code.is_some()));
+            if let Some(code) = self.stop_code.take() {
+                self.unwinding = Some(code);
+                return Ok(Value::Boolean(true));
+            }
+            // A check during destructor cleanup must leave the outer STOP intact.
+            return Ok(Value::Boolean(false));
         }
         if name == bn_ir::names::STOP_CODE {
             let code = self.unwinding.take().unwrap_or(0);

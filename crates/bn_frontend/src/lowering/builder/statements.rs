@@ -292,6 +292,7 @@ impl Builder<'_> {
             return Ok(());
         }
         let destructor = destructor_name(self.model, value, self.methods, &self.prefix);
+        let may_destroy = owner || destructor.is_some();
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,
@@ -304,6 +305,10 @@ impl Builder<'_> {
             destructor: if owner { None } else { destructor },
             span,
         });
+        if may_destroy {
+            // A destructor can stop before control returns to the next statement.
+            self.stop_check(span);
+        }
         Ok(())
     }
 
