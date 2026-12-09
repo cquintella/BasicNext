@@ -132,11 +132,17 @@ pub(crate) fn emit_boxed_struct_copy(
     let total = bytes.saturating_add(STRUCT_BOX_HEADER_BYTES);
     let base = format!("{tag}_base");
     let payload = format!("{tag}_payload");
+    text.declare_external(ExternalSignature {
+        name: crate::runtime_abi::ALLOC_CHECKED.name.to_string(),
+        ret: LlvmType::Ptr,
+        params: vec![LlvmType::I64],
+        variadic: false,
+    });
     text.assign(
         &base,
         LlvmInst::call(
             LlvmType::Ptr,
-            "malloc",
+            crate::runtime_abi::ALLOC_CHECKED.name,
             vec![(LlvmType::I64, LlvmOperand::uint(total))],
         ),
     );
@@ -608,6 +614,15 @@ fn emit_struct_alternative(
                 &LlvmOperand::reg(format!("{tag}rec")),
                 state,
             );
+            if let Some(owner) = crate::layout::struct_owner(module, record) {
+                let destroy_storage =
+                    crate::arc_runtime::struct_destroy_storage_witness_name(&owner);
+                text.emit(LlvmInst::call(
+                    LlvmType::Void,
+                    &destroy_storage,
+                    vec![(LlvmType::Ptr, LlvmOperand::reg(format!("{tag}rec")))],
+                ));
+            }
             text.emit(LlvmInst::call(
                 LlvmType::Void,
                 "free",

@@ -1158,3 +1158,119 @@ fn unknown_member_names_the_member_and_its_owner() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+const CORE_NATIVE_1_PACK: &str = "\
+EXPORT CLASS Item
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT \"drop\", SELF.id
+    END FUNCTION
+END CLASS
+EXPORT STRUCT Pack
+    item AS Item OR NULL = NULL
+    nums AS INTEGER[2] = [1, 2]
+END STRUCT
+EXPORT FUNCTION MakePack() AS Pack OR Error
+    LET p AS Pack
+    p.item = NEW Item(7)
+    p.nums[0] = 10
+    RETURN p
+END FUNCTION
+";
+
+const CORE_NATIVE_1_MAIN: &str = "\
+IMPORT pack AS P
+FUNCTION Start() AS VOID
+    LET res AS P.Pack OR Error = P.MakePack()
+    IF res IS P.Pack THEN
+        PRINT res.nums[0]
+    END IF
+END FUNCTION
+";
+
+#[test]
+fn core_native_1_boxed_struct_alternative_releases_nested_ownership_and_checks_alloc() {
+    let base = std::env::temp_dir().join(format!("basicnext-core-native-1-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).expect("create directory");
+    fs::write(base.join("pack.bn"), CORE_NATIVE_1_PACK).expect("write helper module");
+    let program = base.join("boxed_struct.bn");
+    fs::write(&program, CORE_NATIVE_1_MAIN).expect("write program");
+
+    let interp = bni().args(["run"]).arg(&program).output().expect("run bni");
+    assert_eq!(
+        interp.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&interp.stdout), "10\ndrop 7\n");
+
+    let bnc_bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_bni"))
+        .parent()
+        .expect("target dir")
+        .join(format!("bnc{}", std::env::consts::EXE_SUFFIX));
+    let llvm_path = base.join("boxed_struct.ll");
+    let emit = Command::new(&bnc_bin)
+        .args(["--emit", "llvm-ir", "-o"])
+        .arg(&llvm_path)
+        .arg(&program)
+        .output()
+        .expect("emit llvm-ir");
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let llvm = fs::read_to_string(&llvm_path).expect("read llvm ir");
+    assert!(
+        llvm.contains("bn_rt_alloc_checked"),
+        "expected checked allocation in boxed struct/copy witness:\n{llvm}"
+    );
+    assert!(
+        llvm.contains("bn_rt_boxed_release"),
+        "expected checked boxed release in LLVM IR"
+    );
+    assert!(
+        llvm.contains("__bn_destroy_storage_"),
+        "expected storage destroy witness for boxed struct cleanup"
+    );
+
+    for (label, extra) in [
+        ("native static", Vec::<&str>::new()),
+        ("native dynamic", vec!["--dynamic-libraries"]),
+    ] {
+        let exe = base.join(format!(
+            "{}{}",
+            label.replace(' ', "_"),
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut cmd = Command::new(&bnc_bin);
+        cmd.args(&extra).arg(&program).arg("-o").arg(&exe);
+        let built = cmd.output().expect("compile native");
+        assert_eq!(
+            built.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(&exe).output().expect("run native");
+        assert_eq!(
+            ran.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "10\ndrop 7\n",
+            "{label}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&base);
+}

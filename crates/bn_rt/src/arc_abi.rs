@@ -482,6 +482,53 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
     .unwrap_or(-1)
 }
 
+/// Allocates `bytes` (at least 1) on the C heap for native aggregate storage.
+/// On size overflow or allocation failure, reports `ALLOCATION_TOO_LARGE`
+/// through the defined runtime trap path and exits non-zero.
+#[allow(unsafe_code)] // C ABI export; allocates via C malloc and traps on NULL.
+#[expect(
+    clippy::exit,
+    reason = "an allocation failure trap ends the program with ALLOCATION_TOO_LARGE"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_alloc_checked(bytes: u64) -> *mut c_void {
+    let result = catch_unwind(|| {
+        let size = usize::try_from(bytes.max(1))
+            .ok()
+            .filter(|&n| isize::try_from(n).is_ok());
+        let Some(size) = size else {
+            abort_allocation_failed(bytes);
+        };
+        // SAFETY: `size` is in `1..=isize::MAX`.
+        let ptr = unsafe { libc::malloc(size) };
+        if ptr.is_null() {
+            abort_allocation_failed(bytes);
+        }
+        ptr
+    });
+    match result {
+        Ok(ptr) => ptr,
+        Err(_) => std::process::exit(1),
+    }
+}
+
+#[expect(
+    clippy::exit,
+    reason = "an allocation failure trap ends the program with ALLOCATION_TOO_LARGE"
+)]
+fn abort_allocation_failed(bytes: u64) -> ! {
+    crate::trap_abi::mark_trapped();
+    record_failure(RuntimeFailure {
+        code: ALLOCATION_TOO_LARGE_CODE,
+        facts: vec![(
+            "detail",
+            format!("native aggregate allocation of {bytes} bytes failed"),
+        )],
+    });
+    crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
+    std::process::exit(1);
+}
+
 /// Increments the reference count of a boxed native aggregate (`STRUCT OR Error`).
 /// Returns `0` on success or `-1` after recording `INVALID_IR` (null/misaligned
 /// pointer or non-positive count) or `RETAIN_OVERFLOW` (`i64::MAX`).

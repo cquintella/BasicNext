@@ -29,6 +29,7 @@ macro_rules! declarations {
 }
 
 signatures! {
+    ALLOC_CHECKED = "bn_rt_alloc_checked"(I64) -> Ptr;
     ARC_ACCOUNT_STATIC = "bn_rt_arc_account_static"(I64) -> Void;
     ARC_ADDRESS = "bn_rt_arc_address"(I64) -> Ptr;
     ARC_BOX_LIBRARY = "bn_rt_arc_box_library"(I64, Ptr) -> Ptr;

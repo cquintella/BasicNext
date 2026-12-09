@@ -654,7 +654,7 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
                     &dst_buf,
                     LlvmInst::call(
                         LlvmType::Ptr,
-                        "malloc",
+                        crate::runtime_abi::ALLOC_CHECKED.name,
                         vec![(LlvmType::I64, LlvmOperand::uint(total_bytes))],
                     ),
                 );
@@ -943,7 +943,11 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
     if !super::layout::all_struct_owners(module).is_empty() {
         crate::ir::write_declarations(
             text,
-            &[&crate::runtime_abi::FREE, &crate::runtime_abi::MALLOC],
+            &[
+                &crate::runtime_abi::ALLOC_CHECKED,
+                &crate::runtime_abi::FREE,
+                &crate::runtime_abi::MALLOC,
+            ],
         );
     }
     for owner in super::layout::all_struct_owners(module) {

@@ -265,3 +265,25 @@ fn core_arc_2_box_library_compares_class_name_contents_across_pointers() {
     );
     assert_eq!(bn_rt_arc_release(id, 1, 1), 0);
 }
+
+#[test]
+fn core_native_1_alloc_checked_reports_allocation_too_large_on_overflow() {
+    const CHILD: &str = "BN_ALLOC_CHECKED_OVERFLOW_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let _ = bn_rt_alloc_checked(u64::MAX);
+        return;
+    }
+    let exe = std::env::current_exe().expect("test executable");
+    let output = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("arc_abi::tests::core_native_1_alloc_checked_reports_allocation_too_large_on_overflow")
+        .env(CHILD, "1")
+        .output()
+        .expect("spawn child");
+    assert!(!output.status.success(), "expected non-zero exit");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ALLOCATION_TOO_LARGE"),
+        "expected ALLOCATION_TOO_LARGE in stderr, got: {stderr}"
+    );
+}
