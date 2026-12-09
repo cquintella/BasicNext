@@ -1487,6 +1487,7 @@
         "Load",
         "Phi",
         "Print",
+        "Release",
         "Store",
         "Unary",
         "Vector"

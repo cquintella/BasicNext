@@ -12,3 +12,4 @@ allocation.length_not_integer = the region length does not fit INTEGER, the type
 allocation.invalid_code = ALLOCATION_SIZE_INVALID
 allocation.too_large_code = ALLOCATION_TOO_LARGE
 msg.arc_retain_during_destruction = cannot acquire a strong reference to object {object} during destruction
+arc.destroying_code = DESTRUCTOR_RECEIVER_ESCAPE

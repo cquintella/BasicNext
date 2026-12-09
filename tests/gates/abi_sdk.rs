@@ -174,6 +174,50 @@ fn inspect_archive_symbols(archive: &Path) -> (BTreeSet<String>, BTreeSet<String
     (defined, undefined)
 }
 
+/// PE DLLs can have export and import directories without a COFF symbol table.
+fn inspect_shared_symbols(library: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+    if !cfg!(windows) {
+        return inspect_archive_symbols(library);
+    }
+    let output = Command::new("llvm-readobj")
+        .args(["--coff-exports", "--coff-imports"])
+        .arg(library)
+        .output()
+        .expect("run llvm-readobj on the provider DLL");
+    assert!(
+        output.status.success(),
+        "llvm-readobj failed on {}: {}",
+        library.display(),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut in_export = false;
+    let mut defined = BTreeSet::new();
+    let mut undefined = BTreeSet::new();
+    for line in stdout.lines().map(str::trim) {
+        match line {
+            "Export {" => in_export = true,
+            "}" => in_export = false,
+            _ => {
+                if in_export
+                    && let Some(name) = line.strip_prefix("Name: ")
+                    && name.starts_with("bn_")
+                {
+                    defined.insert(name.to_owned());
+                }
+                if let Some(name) = line
+                    .strip_prefix("Symbol: ")
+                    .and_then(|rest| rest.split_whitespace().next())
+                    && name.starts_with("bn_")
+                {
+                    undefined.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    (defined, undefined)
+}
+
 fn verify_provider_symbols(
     provider_label: &str,
     allowed_defined_prefix: &str,
@@ -524,7 +568,7 @@ pub extern "C" fn bn_rust_sdk_probe(ctx: *const bn_ctx) -> i32 {
     );
 
     let abi_zero_shared = abi_zero_out.join(shared_artifact_name("bn_rust_sdk_zero"));
-    let (zero_shared_def, zero_shared_undef) = inspect_archive_symbols(&abi_zero_shared);
+    let (zero_shared_def, zero_shared_undef) = inspect_shared_symbols(&abi_zero_shared);
     verify_provider_symbols(
         "rust cdylib ABI-0 provider",
         "bn_rust_sdk_",

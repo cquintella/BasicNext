@@ -233,6 +233,8 @@ pub(super) fn validate_ownership(module: &Module) -> Result<(), Diagnostic> {
     Ok(())
 }
 
+const CONSUMED_VALUE_USE: &str = "an owned value is used after it was consumed";
+
 /// Owned values alive at a program point, by id (ordered, so two states
 /// compare deterministically).
 type Owned = BTreeSet<u32>;
@@ -356,10 +358,7 @@ fn check_terminator_use(
         Terminator::Jump { .. } => None,
     };
     if operand.is_some_and(|value| consumed_values.contains(&value.0)) {
-        return Err(invalid_ir(
-            "an owned value is used after it was consumed",
-            function.span,
-        ));
+        return Err(invalid_ir(CONSUMED_VALUE_USE, function.span));
     }
     Ok(())
 }
@@ -389,10 +388,7 @@ fn check_instructions(
         }
         for used in instruction_uses(instruction) {
             if consumed_values.contains(&used.0) {
-                return Err(invalid_ir(
-                    "an owned value is used after it was consumed",
-                    span,
-                ));
+                return Err(invalid_ir(CONSUMED_VALUE_USE, span));
             }
         }
         if let Instruction::Retain { value, ty, .. } = instruction

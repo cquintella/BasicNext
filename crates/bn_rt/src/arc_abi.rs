@@ -160,7 +160,7 @@ fn site(line: u32, column: u32) -> Site {
 fn report_arc_failure(error: ArcError) {
     record_failure(RuntimeFailure {
         code: match error {
-            ArcError::Destroying(_) => "DESTRUCTOR_RECEIVER_ESCAPE",
+            ArcError::Destroying(_) => bn_catalog::text("memory", "arc.destroying_code"),
             ArcError::NotAlive(_) => INVALID_IR_CODE,
         },
         facts: vec![("detail", error.to_string())],
