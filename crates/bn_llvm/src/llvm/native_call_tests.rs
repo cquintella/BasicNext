@@ -33,6 +33,7 @@ fn static_binding(parameters: Vec<AbiType>) -> NativeBinding {
         result: ResultConvention::Value(AbiType::Handle),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     }
 }
 
@@ -52,6 +53,7 @@ fn native_lowering_refuses_the_forms_it_has_no_marshaling_for() {
         result,
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
     for value in [AbiType::Endpoint, AbiType::Cidr] {
         let binding = with(vec![], ResultConvention::Value(value));
@@ -129,6 +131,7 @@ fn native_binding_resolves_from_module_descriptors() {
             result: ResultConvention::Void,
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let table = BindingTable {
@@ -170,6 +173,7 @@ fn lower_native_call_void_infallible() {
         result: ResultConvention::Void,
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(
@@ -200,6 +204,7 @@ fn lower_native_call_instance_receiver() {
         result: ResultConvention::VoidOrError,
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(
@@ -231,6 +236,7 @@ fn lower_native_call_value_or_error_handle() {
         result: ResultConvention::ValueOrError(AbiType::Handle),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(&mut text, ValueId(21), &binding, &[ValueId(20)], &analysis);
@@ -257,6 +263,7 @@ fn lower_native_call_value_or_error_string() {
         result: ResultConvention::ValueOrError(AbiType::String),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(&mut text, ValueId(31), &binding, &[ValueId(30)], &analysis);
@@ -281,6 +288,7 @@ fn lower_native_call_value_or_error_boolean() {
         result: ResultConvention::ValueOrError(AbiType::Boolean),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(&mut text, ValueId(40), &binding, &[], &analysis);
@@ -308,6 +316,7 @@ fn lower_native_call_infallible_scalar_and_boolean() {
         result: ResultConvention::Value(AbiType::Boolean),
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
 
     lower_in_test(&mut text, ValueId(51), &binding, &[ValueId(50)], &analysis);
@@ -333,6 +342,7 @@ fn lower_native_call_no_branch_on_library_or_member_name() {
             result: ResultConvention::Value(AbiType::Int64),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let table = BindingTable {
@@ -384,6 +394,7 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     module.library_bindings.insert(
@@ -404,6 +415,7 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
         result: ResultConvention::VoidOrError,
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
     lower_in_test(&mut text, ValueId(3), &binding, &[], &analysis);
     let rendered = text.render();

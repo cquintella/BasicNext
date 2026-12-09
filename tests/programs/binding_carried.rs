@@ -145,6 +145,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_result: String::new(),
         })),
         "the record of the planted file, not a table compiled into a crate"
     );
@@ -165,6 +166,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
             result: ResultConvention::Value(AbiType::Int32),
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_result: "INTEGER".to_owned(),
         })),
         "an unlisted bodyless member derives its canonical symbol and ABI shape"
     );

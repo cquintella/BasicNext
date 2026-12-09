@@ -66,6 +66,7 @@ fn native(
         result,
         receiver,
         stops: Vec::new(),
+        declared_result: String::new(),
     })
 }
 
@@ -553,6 +554,7 @@ fn native_binding_argument_count_adds_the_receiver_of_an_instance_member() {
         result: ResultConvention::Void,
         receiver,
         stops: Vec::new(),
+        declared_result: String::new(),
     };
     assert_eq!(binding(Receiver::Instance).argument_count(), 3);
     assert_eq!(binding(Receiver::Static).argument_count(), 2);

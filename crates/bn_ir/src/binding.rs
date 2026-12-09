@@ -22,6 +22,7 @@ pub use interface::{
     INTERFACE_HASH_PREFIX, canonical_interface_text, compute_interface_hash,
     default_destroy_symbol, default_member_symbol, format_interface_hash, library_info_symbol,
     library_symbol_prefix, params_word, receiver_word, result_word, to_snake_case,
+    typed_overload_declared_result,
 };
 
 /// The descriptor format this toolchain reads.
@@ -169,6 +170,21 @@ pub enum ResultConvention {
     ErrorOrNa,
 }
 
+impl ResultConvention {
+    /// The payload ABI type carried by this result convention, if any.
+    #[must_use]
+    pub const fn payload_type(self) -> Option<AbiType> {
+        match self {
+            Self::Value(ty)
+            | Self::ValueOrError(ty)
+            | Self::ValueOrNa(ty)
+            | Self::ValueOrNaOrError(ty)
+            | Self::ValueOrStop(ty) => Some(ty),
+            Self::Void | Self::VoidOrError | Self::ErrorOrNa => None,
+        }
+    }
+}
+
 /// Whether a member is called on an instance or on its class.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Receiver {
@@ -200,6 +216,11 @@ pub struct NativeBinding {
     /// The run-time diagnostics a `ValueOrStop` member may stop with, in
     /// descriptor order; empty for every other convention.
     pub stops: Vec<bn_diag::DiagId>,
+    /// The declared Basic Next result type for numeric/temporal narrowing or
+    /// qualified handle class (`Tokenizer`, `OtherLib.Box`). Empty for
+    /// constructors, `VOID`, and non-narrowed scalars; excluded from the
+    /// `bn-interface-1` hash.
+    pub declared_result: String,
 }
 
 impl NativeBinding {
@@ -773,6 +794,7 @@ impl Reader {
                 result,
                 receiver,
                 stops,
+                declared_result: String::new(),
             }),
         )
     }

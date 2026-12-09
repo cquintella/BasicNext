@@ -188,6 +188,7 @@ fn a_descriptor_named_archive_is_linked_from_the_configured_home() {
             result: bn_ir::binding::ResultConvention::VoidOrError,
             receiver: bn_ir::binding::Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let hash_init = bn_ir::binding::compute_interface_hash(&table, &[])
@@ -799,6 +800,7 @@ fn run_compiled_probe_with_perturbed_slot(slot: usize, expected_field: &str) {
             result: bn_ir::binding::ResultConvention::VoidOrError,
             receiver: bn_ir::binding::Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let hash = bn_ir::binding::compute_interface_hash(&table, &[]);
@@ -1591,6 +1593,7 @@ fn assert_legacy_prefix_consumer_links_on_bnc(header: &Path) {
             result: bn_ir::binding::ResultConvention::VoidOrError,
             receiver: bn_ir::binding::Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let legacy_hash = bn_ir::binding::compute_interface_hash(&legacy_table, &[]);
@@ -2378,6 +2381,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::Value(AbiType::Handle),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table.members.insert(
@@ -2388,6 +2392,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::Value(AbiType::Int64),
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table.members.insert(
@@ -2398,6 +2403,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::Value(AbiType::Int64),
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table
@@ -2411,6 +2417,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table.members.insert(
@@ -2421,6 +2428,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::ValueOrError(AbiType::String),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table.members.insert(
@@ -2431,6 +2439,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::Value(AbiType::Int64),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table.members.insert(
@@ -2441,6 +2450,7 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             result: ResultConvention::ValueOrError(AbiType::String),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     table

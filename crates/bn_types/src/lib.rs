@@ -251,6 +251,22 @@ pub fn typed_member_public_name(name: &str) -> Option<&str> {
     (!public.is_empty() && TYPED_MEMBER_WORDS.contains(&word)).then_some(public)
 }
 
+/// The canonical numeric type word of a typed library member
+/// (`ABS_BYTE` → `BYTE`, `MIN_FLOAT32_VECTOR` → `FLOAT32`), or `None` for any
+/// other member name.
+#[must_use]
+pub fn typed_member_type_word(name: &str) -> Option<&'static str> {
+    let name = name.strip_suffix(TYPED_VECTOR_SUFFIX).unwrap_or(name);
+    let (public, word) = name.rsplit_once(TYPED_MEMBER_SEPARATOR)?;
+    if public.is_empty() {
+        return None;
+    }
+    TYPED_MEMBER_WORDS
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == word)
+}
+
 #[cfg(test)]
 #[path = "lib_typed_member_tests.rs"]
 mod typed_member_tests;

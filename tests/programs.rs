@@ -51,6 +51,8 @@ mod core_val_and_str;
 mod destructuring;
 #[path = "programs/diagnostic_codes.rs"]
 mod diagnostic_codes;
+#[path = "programs/dynamic_return_types.rs"]
+mod dynamic_return_types;
 #[path = "programs/entry_point.rs"]
 mod entry_point;
 #[path = "programs/eprint.rs"]

@@ -242,6 +242,7 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                 result,
                 receiver,
                 stops,
+                declared_result,
             }) => {
                 let params = parameters
                     .iter()
@@ -259,10 +260,15 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                     .map(|id| format!("::bn_diag::DiagId::{}", id.code()))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let declared_expr = if declared_result.is_empty() {
+                    "String::new()".to_owned()
+                } else {
+                    format!("{declared_result:?}.to_owned()")
+                };
                 render::emit(
                     code,
                     format_args!(
-                        "    table.members.insert({member:?}.to_owned(), ::bn_ir::binding::MemberBinding::Native(::bn_ir::binding::NativeBinding {{ symbol: {symbol:?}.to_owned(), parameters: vec![{params}], result: {res}, receiver: {recv}, stops: vec![{stop_exprs}] }}));\n"
+                        "    table.members.insert({member:?}.to_owned(), ::bn_ir::binding::MemberBinding::Native(::bn_ir::binding::NativeBinding {{ symbol: {symbol:?}.to_owned(), parameters: vec![{params}], result: {res}, receiver: {recv}, stops: vec![{stop_exprs}], declared_result: {declared_expr} }}));\n"
                     ),
                 );
             }

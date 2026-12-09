@@ -76,6 +76,7 @@ fn write_test_lib_info_c(path: &Path) {
             result: bn_ir::binding::ResultConvention::Value(bn_ir::binding::AbiType::Int64),
             receiver: bn_ir::binding::Receiver::Static,
             stops: Vec::new(),
+            declared_result: String::new(),
         }),
     );
     let hash = bn_ir::binding::compute_interface_hash(&table, &[]);

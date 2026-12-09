@@ -172,6 +172,7 @@ pub fn canonical_interface_text(
             result,
             receiver,
             stops,
+            ..
         }) = binding
         else {
             continue;
@@ -209,4 +210,27 @@ pub fn format_interface_hash(hash: &[u8; 32]) -> String {
         let _ = write!(out, "{byte:02x}");
     }
     out
+}
+
+/// Derives the declared numeric return type word for a typed overload member
+/// (`ABS_BYTE`, `MIN_INT8_VECTOR`, `Class.Op_FLOAT32`) when it matches the
+/// binding's ABI payload type; returns empty otherwise.
+#[must_use]
+pub fn typed_overload_declared_result(member: &str, result: ResultConvention) -> String {
+    let name = member.split_once('.').map_or(member, |(_, m)| m);
+    let Some(word) = bn_types::typed_member_type_word(name) else {
+        return String::new();
+    };
+    let matches_abi = matches!(
+        (result.payload_type(), bn_types::scalar_test_type(word)),
+        (
+            Some(AbiType::Int32 | AbiType::Int64),
+            Some(bn_types::Type::Integer(_))
+        ) | (Some(AbiType::Float64), Some(bn_types::Type::Float(_)))
+    );
+    if matches_abi {
+        word.to_owned()
+    } else {
+        String::new()
+    }
 }

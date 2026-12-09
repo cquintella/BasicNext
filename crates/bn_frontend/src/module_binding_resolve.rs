@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
     compute_interface_hash, default_destroy_symbol, default_member_symbol,
+    typed_overload_declared_result,
 };
 
 use crate::ast::{
@@ -113,6 +114,16 @@ pub(crate) fn resolve_module_binding(
     }
     for (member, binding) in raw.members {
         if is_declared_typed_overload(program, &member) {
+            let binding = match binding {
+                MemberBinding::Native(mut native) => {
+                    if native.declared_result.is_empty() {
+                        native.declared_result =
+                            typed_overload_declared_result(&member, native.result);
+                    }
+                    MemberBinding::Native(native)
+                }
+                MemberBinding::Body => MemberBinding::Body,
+            };
             resolved.members.insert(member, binding);
         } else {
             return Err(bn_catalog::fill(
@@ -255,8 +266,8 @@ fn derive_member_binding(
                 &[("member", &member_key), ("detail", &detail)],
             )
         })?;
-    let derived_result = derive_result_convention(context, return_type, !stops.is_empty())
-        .map_err(|detail| {
+    let (derived_result, declared_result) =
+        derive_result_convention(context, return_type, !stops.is_empty()).map_err(|detail| {
             bn_catalog::fill(
                 "modules",
                 "binding.error.unsupported_signature",
@@ -269,9 +280,13 @@ fn derive_member_binding(
         result: derived_result,
         receiver,
         stops,
+        declared_result,
     };
-    if let Some(MemberBinding::Native(explicit)) = raw.members.remove(member_key) {
+    if let Some(MemberBinding::Native(mut explicit)) = raw.members.remove(member_key) {
         verify_override_compatibility(member_key, &derived, &explicit)?;
+        if explicit.declared_result.is_empty() {
+            explicit.declared_result = derived.declared_result;
+        }
         return Ok(explicit);
     }
     Ok(derived)
@@ -353,12 +368,14 @@ struct ModuleContext {
     native_handle_classes: BTreeSet<String>,
     structs: BTreeSet<String>,
     host_aliases: BTreeMap<String, String>,
+    module_imports: BTreeMap<String, String>,
     exported_constants: Vec<(String, String, String)>,
 }
 
 impl ModuleContext {
     fn from_program(program: &Program) -> Self {
         let mut host_aliases = BTreeMap::new();
+        let mut module_imports = BTreeMap::new();
         let mut native_handle_aliases = BTreeSet::new();
         let mut structs = BTreeSet::new();
         let mut native_handle_classes = BTreeSet::new();
@@ -373,6 +390,9 @@ impl ModuleContext {
                         native_handle_aliases.insert(alias.clone());
                     }
                     host_aliases.insert(alias.clone(), qualified);
+                }
+                Item::Import { path, alias, .. } if !path.is_empty() => {
+                    module_imports.insert(alias.clone(), path.join("."));
                 }
                 Item::Constant {
                     exported: true,
@@ -414,6 +434,7 @@ impl ModuleContext {
             native_handle_classes,
             structs,
             host_aliases,
+            module_imports,
             exported_constants,
         }
     }
@@ -422,6 +443,20 @@ impl ModuleContext {
         let (alias, member) = qualified.split_once('.')?;
         let host = self.host_aliases.get(alias)?;
         Some((host.clone(), member.to_owned()))
+    }
+
+    fn qualify_type(&self, ty: &str) -> String {
+        match ty.split_once('.') {
+            Some((alias, name)) => self
+                .module_imports
+                .get(alias)
+                .map_or_else(|| ty.to_owned(), |module| format!("{module}.{name}")),
+            None => self
+                .module_imports
+                .get(ty)
+                .cloned()
+                .unwrap_or_else(|| ty.to_owned()),
+        }
     }
 }
 
@@ -479,9 +514,9 @@ fn derive_result_convention(
     context: &ModuleContext,
     return_type: Option<&TypeReference>,
     has_stops: bool,
-) -> Result<ResultConvention, String> {
+) -> Result<(ResultConvention, String), String> {
     let Some(return_type) = return_type else {
-        return Ok(ResultConvention::Value(AbiType::Handle));
+        return Ok((ResultConvention::Value(AbiType::Handle), String::new()));
     };
     let mut has_error = false;
     let mut has_na = false;
@@ -504,14 +539,14 @@ fn derive_result_convention(
     }
     if has_void {
         return match (has_error, has_na, has_stops) {
-            (false, false, false) => Ok(ResultConvention::Void),
-            (true, false, false) => Ok(ResultConvention::VoidOrError),
+            (false, false, false) => Ok((ResultConvention::Void, String::new())),
+            (true, false, false) => Ok((ResultConvention::VoidOrError, String::new())),
             _ => Err(bn_catalog::text("modules", "binding.detail.void_alt").to_owned()),
         };
     }
     if payload.is_none() {
         if has_error && has_na && !has_stops {
-            return Ok(ResultConvention::ErrorOrNa);
+            return Ok((ResultConvention::ErrorOrNa, String::new()));
         }
         return Err(bn_catalog::text("modules", "binding.detail.empty_return").to_owned());
     }
@@ -522,18 +557,24 @@ fn derive_result_convention(
     if matches!(abi, AbiType::Struct | AbiType::Vector) {
         return Err(bn_catalog::text("modules", "binding.detail.non_returnable").to_owned());
     }
+    let declared = match abi {
+        AbiType::Int32 | AbiType::Int64 | AbiType::Float64 => atom.name.clone(),
+        AbiType::Handle => context.qualify_type(&atom_qualified_name(atom)),
+        _ => String::new(),
+    };
     if has_stops {
         if has_error || has_na {
             return Err(bn_catalog::text("modules", "binding.detail.stop_alt").to_owned());
         }
-        return Ok(ResultConvention::ValueOrStop(abi));
+        return Ok((ResultConvention::ValueOrStop(abi), declared));
     }
-    Ok(match (has_na, has_error) {
+    let convention = match (has_na, has_error) {
         (false, false) => ResultConvention::Value(abi),
         (false, true) => ResultConvention::ValueOrError(abi),
         (true, false) => ResultConvention::ValueOrNa(abi),
         (true, true) => ResultConvention::ValueOrNaOrError(abi),
-    })
+    };
+    Ok((convention, declared))
 }
 
 fn derive_atom_type(context: &ModuleContext, atom: &TypeAtom, widen_int: bool) -> AbiType {

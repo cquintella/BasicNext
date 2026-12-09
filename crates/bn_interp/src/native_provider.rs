@@ -179,7 +179,7 @@ impl NativeProvider {
                 thunks_by_id.push(None);
                 continue;
             };
-            let entry = dynamic_entry(native, loaded, String::new())
+            let entry = dynamic_entry(native, loaded, native.declared_result.clone())
                 .ok_or_else(|| shape(path, &native.symbol))?;
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);

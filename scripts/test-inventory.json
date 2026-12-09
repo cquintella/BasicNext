@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::dynamic_return_types::dynamic_provider_preserves_cross_class_handles_and_declared_return_types_on_both_backends",
+    "bn_frontend::lib/bn_frontend::module_binding::tests::resolve_populates_declared_result_for_handles_temporals_scalars_and_typed_overloads",
     "bn::test/programs::core_val_and_str::core_val_matches_classic_basic_rule_on_both_backends",
     "bn::test/programs::core_val_and_str::core_str_formats_all_numeric_types_on_both_backends",
     "bn::test/programs::core_val_and_str::core_val_and_str_reject_invalid_argument_types",

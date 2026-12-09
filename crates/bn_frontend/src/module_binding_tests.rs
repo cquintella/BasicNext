@@ -5,7 +5,9 @@
 
 //! The descriptor loader against entries that are not plain files.
 
-use super::{bounded_text, check_typed_members, not_a_file, read_descriptor};
+use super::{
+    bounded_text, check_typed_members, not_a_file, read_descriptor, resolve_and_validate_binding,
+};
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -82,5 +84,96 @@ fn a_typed_member_without_its_public_form_is_refused() {
     assert!(
         detail.contains("ABS_INT64") && detail.contains("`ABS`"),
         "{detail}"
+    );
+}
+
+#[test]
+fn resolve_populates_declared_result_for_handles_temporals_scalars_and_typed_overloads() {
+    let source = "\
+IMPORT OtherLib AS Other
+IMPORT ExternalLib.Token AS ExtToken
+
+EXPORT CLASS Child EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+END CLASS
+
+EXPORT CLASS Parent EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION MakeChild() AS Child
+    PUBLIC FUNCTION MakeForeign() AS Other.Box
+    PUBLIC FUNCTION MakeImported() AS ExtToken
+    PUBLIC FUNCTION GetText() AS STRING
+END CLASS
+
+EXPORT FUNCTION MakeDate() AS DATE
+EXPORT FUNCTION MakeTime() AS TIME
+EXPORT FUNCTION MakeInt32Stop() AS INTEGER
+EXPORT FUNCTION MakeByte() AS BYTE
+EXPORT FUNCTION MakeUInt64() AS UINT64
+EXPORT FUNCTION MakeFloat32() AS FLOAT32
+EXPORT FUNCTION ABS(value AS FLOAT) AS FLOAT
+EXPORT FUNCTION Dot(left AS FLOAT[], right AS FLOAT[]) AS FLOAT
+";
+    let descriptor = "\
+binding\t2
+abi\t0
+archive\tbn_demo
+stop\tMakeInt32Stop\tNUMERIC_OVERFLOW
+native\tABS_BYTE\tbn_demo_abs_byte\tstatic\ti64\ti64
+native\tABS_INT8\tbn_demo_abs_int8\tstatic\ti64\ti64
+native\tABS_FLOAT32\tbn_demo_abs_float32\tstatic\tf64\tf64
+native\tDot_BYTE\tbn_demo_dot_byte\tstatic\tvector,vector\tf64
+";
+    let file = bn_source::SourceFile::new("BNDemo.bn", source);
+    let tokens = crate::lexer::lex(&file).expect("lex BNDemo");
+    let program = crate::parser::parse(&tokens).expect("parse BNDemo");
+    let raw = bn_ir::binding::BindingTable::parse(descriptor).expect("parse descriptor");
+    let resolved = resolve_and_validate_binding(&program, &raw).expect("resolve BNDemo");
+
+    let declared_of = |member: &str| -> &str {
+        match resolved.members.get(member) {
+            Some(bn_ir::binding::MemberBinding::Native(native)) => &native.declared_result,
+            other => panic!("expected native binding for {member}, got {other:?}"),
+        }
+    };
+
+    assert_eq!(declared_of("Parent.CONSTRUCTOR"), "", "constructor");
+    assert_eq!(
+        declared_of("Parent.MakeChild"),
+        "Child",
+        "cross-class handle"
+    );
+    assert_eq!(
+        declared_of("Parent.MakeForeign"),
+        "OtherLib.Box",
+        "cross-library aliased handle"
+    );
+    assert_eq!(
+        declared_of("Parent.MakeImported"),
+        "ExternalLib.Token",
+        "direct imported class handle"
+    );
+    assert_eq!(declared_of("Parent.GetText"), "", "string non-narrowed");
+    assert_eq!(declared_of("MakeDate"), "DATE", "date return");
+    assert_eq!(declared_of("MakeTime"), "TIME", "time return");
+    assert_eq!(
+        declared_of("MakeInt32Stop"),
+        "INTEGER",
+        "widened INTEGER stop preserves declared type"
+    );
+    assert_eq!(declared_of("MakeByte"), "BYTE", "byte return");
+    assert_eq!(declared_of("MakeUInt64"), "UINT64", "uint64 return");
+    assert_eq!(declared_of("MakeFloat32"), "FLOAT32", "float32 return");
+    assert_eq!(declared_of("ABS_BYTE"), "BYTE", "typed integer overload");
+    assert_eq!(declared_of("ABS_INT8"), "INT8", "typed signed overload");
+    assert_eq!(
+        declared_of("ABS_FLOAT32"),
+        "FLOAT32",
+        "typed float overload"
+    );
+    assert_eq!(
+        declared_of("Dot_BYTE"),
+        "",
+        "float-returning vector overload must not narrow to BYTE"
     );
 }

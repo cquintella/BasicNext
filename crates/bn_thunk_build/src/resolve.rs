@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
     compute_interface_hash, default_destroy_symbol, default_member_symbol,
+    typed_overload_declared_result,
 };
 
 use crate::module::{ModuleSource, Signature};
@@ -85,7 +86,7 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
             .iter()
             .map(|ty| derive_param_type(module, ty))
             .collect::<Vec<_>>();
-        let result = derive_result(module, sig, !stops.is_empty())
+        let (result, declared_result) = derive_result(module, sig, !stops.is_empty())
             .map_err(|e| format!("{member_key}: {e}"))?;
         let derived = NativeBinding {
             symbol,
@@ -93,13 +94,17 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
             result,
             receiver,
             stops,
+            declared_result,
         };
-        let binding = if let Some(MemberBinding::Native(explicit)) = raw.members.remove(member_key)
-        {
-            explicit
-        } else {
-            derived
-        };
+        let binding =
+            if let Some(MemberBinding::Native(mut explicit)) = raw.members.remove(member_key) {
+                if explicit.declared_result.is_empty() {
+                    explicit.declared_result = derived.declared_result;
+                }
+                explicit
+            } else {
+                derived
+            };
         resolved
             .members
             .insert(member_key.to_owned(), MemberBinding::Native(binding));
@@ -112,7 +117,10 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
         return Err(format!("stop override for unknown member `{extra}`"));
     }
     for (member, binding) in raw.members {
-        resolved.members.insert(member, binding);
+        resolved.members.insert(
+            member.clone(),
+            attach_typed_overload_declared(&member, binding),
+        );
     }
 
     resolved.interface_hash = Some(compute_interface_hash(
@@ -120,6 +128,18 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
         module.exported_constants(),
     ));
     Ok(resolved)
+}
+
+fn attach_typed_overload_declared(member: &str, binding: MemberBinding) -> MemberBinding {
+    match binding {
+        MemberBinding::Native(mut native) => {
+            if native.declared_result.is_empty() {
+                native.declared_result = typed_overload_declared_result(member, native.result);
+            }
+            MemberBinding::Native(native)
+        }
+        MemberBinding::Body => MemberBinding::Body,
+    }
 }
 
 fn derive_param_type(module: &ModuleSource, ty: &str) -> AbiType {
@@ -134,9 +154,9 @@ fn derive_result(
     module: &ModuleSource,
     sig: &Signature,
     has_stops: bool,
-) -> Result<ResultConvention, String> {
+) -> Result<(ResultConvention, String), String> {
     if sig.full_result.is_empty() {
-        return Ok(ResultConvention::Value(AbiType::Handle));
+        return Ok((ResultConvention::Value(AbiType::Handle), String::new()));
     }
     let parts: Vec<&str> = sig.full_result.split(" OR ").map(str::trim).collect();
     let has_error = parts.contains(&"Error");
@@ -149,14 +169,14 @@ fn derive_result(
         .collect();
     if has_void {
         return match (has_error, has_na, has_stops) {
-            (false, false, false) => Ok(ResultConvention::Void),
-            (true, false, false) => Ok(ResultConvention::VoidOrError),
+            (false, false, false) => Ok((ResultConvention::Void, String::new())),
+            (true, false, false) => Ok((ResultConvention::VoidOrError, String::new())),
             _ => Err(format!("unsupported VOID result `{}`", sig.full_result)),
         };
     }
     if payload.is_empty() {
         if has_error && has_na && !has_stops {
-            return Ok(ResultConvention::ErrorOrNa);
+            return Ok((ResultConvention::ErrorOrNa, String::new()));
         }
         return Err(format!("unsupported result `{}`", sig.full_result));
     }
@@ -165,15 +185,21 @@ fn derive_result(
     }
     let widen = has_error || has_na || has_stops;
     let abi = derive_single_type(module, payload[0], widen);
+    let declared = match abi {
+        AbiType::Int32 | AbiType::Int64 | AbiType::Float64 => payload[0].to_owned(),
+        AbiType::Handle => module.qualified(payload[0]),
+        _ => String::new(),
+    };
     if has_stops {
-        return Ok(ResultConvention::ValueOrStop(abi));
+        return Ok((ResultConvention::ValueOrStop(abi), declared));
     }
-    Ok(match (has_na, has_error) {
+    let convention = match (has_na, has_error) {
         (false, false) => ResultConvention::Value(abi),
         (false, true) => ResultConvention::ValueOrError(abi),
         (true, false) => ResultConvention::ValueOrNa(abi),
         (true, true) => ResultConvention::ValueOrNaOrError(abi),
-    })
+    };
+    Ok((convention, declared))
 }
 
 fn derive_single_type(module: &ModuleSource, ty: &str, widen_int: bool) -> AbiType {
