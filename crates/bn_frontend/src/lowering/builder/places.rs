@@ -117,6 +117,27 @@ impl Builder<'_> {
         })
     }
 
+    pub(super) fn check_destructor_assignment(
+        &self,
+        place: &Place<'_>,
+        value: &Expression,
+    ) -> Result<(), Diagnostic> {
+        if self.in_destructor
+            && matches!(&value.kind, ExpressionKind::Name { name } if name == "SELF")
+            && matches!(place, Place::Direct {
+                place: AssignPlace::Static { .. } | AssignPlace::StaticIndex { .. },
+                target,
+            } if !self.is_weak_field(target))
+        {
+            return Err(crate::semantic::error(
+                bn_diag::DiagId::DESTRUCTOR_RECEIVER_ESCAPE,
+                bn_catalog::text("frontend", "msg.destructor_receiver_static_escape"),
+                value.span,
+            ));
+        }
+        Ok(())
+    }
+
     /// Reads a resolved place with the types the analyzer gave `read`, the
     /// read of that same place in a compound assignment (a narrowed binding
     /// is read as its member type). Evaluates nothing again.

@@ -574,6 +574,34 @@ fn core_return_1_for_each_releases_its_collection_on_each_return() {
     assert_eq!(native.stdout, expected);
 }
 
+#[test]
+fn core_dtor_1_receiver_can_be_borrowed_during_destruction() {
+    let path = valid_fixture("destructor-borrow.bn");
+    let directory = TestDir::new("destructor-borrow").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"7 7\n", "{backend}");
+    }
+}
+
 /// Returning a struct by value containing ARC references and vectors outlives its frame.
 #[test]
 fn struct_return_arc_matches_on_both_backends() {

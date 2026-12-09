@@ -72,6 +72,7 @@ impl<'a> Builder<'a> {
             next_value: 0,
             loops: Vec::new(),
             receiver: None,
+            in_destructor: false,
             derived_fields: None,
             scopes: Vec::new(),
             session_owned_scope: false,

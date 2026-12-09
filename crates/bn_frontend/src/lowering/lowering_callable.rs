@@ -20,6 +20,7 @@ pub(crate) fn lower_callable(
     prefix: &str,
 ) -> Result<Function, Diagnostic> {
     let mut builder = Builder::new(model, methods, prefix, module_id);
+    builder.in_destructor = kind == FunctionKind::Destructor;
     for parameter in parameters {
         let symbol = builder.symbol(parameter.span)?;
         builder.parameters.insert(symbol);

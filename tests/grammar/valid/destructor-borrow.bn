@@ -1,0 +1,23 @@
+CLASS Counter
+    PUBLIC Value AS INTEGER = 7
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Read() AS INTEGER
+        RETURN SELF.Value
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT ReadCounter(SELF), SELF.Read()
+    END FUNCTION
+END CLASS
+
+FUNCTION ReadCounter(counter AS Counter) AS INTEGER
+    RETURN counter.Value
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET counter AS Counter = NEW Counter()
+    RELEASE counter
+END FUNCTION

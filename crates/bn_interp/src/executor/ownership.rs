@@ -30,10 +30,13 @@ fn site(span: Span) -> Site {
     }
 }
 
-/// A broken ARC invariant: the validated IR retained or released an object
-/// that is not alive.
+/// Distinguishes an attempted resurrection from an invalid ARC handle.
 fn arc_error(error: ArcError, span: Span) -> Diagnostic {
-    runtime_error(bn_diag::DiagId::INVALID_IR, error.to_string(), span)
+    let diagnostic = match error {
+        ArcError::Destroying(_) => bn_diag::DiagId::DESTRUCTOR_RECEIVER_ESCAPE,
+        ArcError::NotAlive(_) => bn_diag::DiagId::INVALID_IR,
+    };
+    runtime_error(diagnostic, error.to_string(), span)
 }
 
 impl Executor<'_, '_> {

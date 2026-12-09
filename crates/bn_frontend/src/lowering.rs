@@ -274,6 +274,7 @@ struct Builder<'a> {
     next_value: u32,
     loops: Vec<LoopTargets>,
     receiver: Option<(SymbolId, Type)>,
+    in_destructor: bool,
     derived_fields: Option<String>,
     // Ownership (proposal `arc-shared-core-0.6.5`), decided here only.
     /// The ARC locals of each open block, in declaration order.

@@ -104,6 +104,7 @@ impl Builder<'_> {
                     // order"); the write uses that one place.
                     let target_type = expression_type(self.model, target)?;
                     let place = self.resolve_place(target)?;
+                    self.check_destructor_assignment(&place, value)?;
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
                     self.assign_place(place, result, &target_type, *span)?;

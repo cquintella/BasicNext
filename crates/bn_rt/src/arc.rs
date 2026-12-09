@@ -74,18 +74,28 @@ impl fmt::Display for ObjectId {
     }
 }
 
-/// A broken ARC invariant: the lowering emitted a retain or release for an
-/// object that is not alive. Never a program error the user can cause.
+/// Failure to change the strong count of an object.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArcError {
     /// The id names no live object (already destroyed, or never registered).
     NotAlive(ObjectId),
+    /// No new strong references can be acquired during destruction.
+    Destroying(ObjectId),
 }
 
 impl fmt::Display for ArcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotAlive(id) => write!(f, "ARC operation on object {id}, which is not alive"),
+            Self::Destroying(id) => write!(
+                f,
+                "{}",
+                bn_catalog::fill(
+                    "memory",
+                    "msg.arc_retain_during_destruction",
+                    &[("object", &id.to_string())],
+                )
+            ),
         }
     }
 }
@@ -116,8 +126,7 @@ struct Slot {
     /// Zero when the slot holds no live object.
     strong: u64,
     /// The last strong reference is gone and the destructor chain runs: the
-    /// count is frozen (a retain or release from the destructor does
-    /// nothing) and weak bindings already read `NULL`, until
+    /// count is frozen and weak bindings already read `NULL`, until
     /// [`ArcCore::finish_destroy`].
     destroying: bool,
     class: Cow<'static, str>,
@@ -415,16 +424,18 @@ impl ArcCore {
             .ok_or(ArcError::NotAlive(id))
     }
 
-    /// One more strong reference to `id`; returns the new count (zero while
-    /// the destructor runs, when the count is frozen).
+    /// One more strong reference to `id`; returns the new count.
     ///
     /// # Errors
     ///
-    /// [`ArcError::NotAlive`] when `id` is not a live object.
+    /// [`ArcError::NotAlive`] for a stale id or [`ArcError::Destroying`] once
+    /// its last reference has started destruction.
     pub fn retain(&mut self, id: ObjectId, at: Site) -> Result<u64, ArcError> {
         let slot = self.slot(id)?;
         if slot.destroying {
-            return Ok(slot.strong);
+            // A borrowed destructor receiver remains usable. A successful
+            // retain would let an owning store outlive that borrow.
+            return Err(ArcError::Destroying(id));
         }
         slot.strong += 1;
         let strong = slot.strong;

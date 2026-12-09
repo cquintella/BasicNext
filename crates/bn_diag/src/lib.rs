@@ -172,6 +172,7 @@ diagnostic_registry! {
     INVALID_ALTERNATIVE_USE { code: "INVALID_ALTERNATIVE_USE", fluent: "INVALID_ALTERNATIVE_USE", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_CONSTRUCTOR { code: "INVALID_CONSTRUCTOR", fluent: "INVALID_CONSTRUCTOR", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_DATE { code: "INVALID_DATE", fluent: "INVALID_DATE", severity: Error, schema: DETAIL },
+    DESTRUCTOR_RECEIVER_ESCAPE { code: "DESTRUCTOR_RECEIVER_ESCAPE", fluent: "destructor-receiver-escape", severity: Error, schema: DETAIL },
     INVALID_DESTRUCTOR { code: "INVALID_DESTRUCTOR", fluent: "INVALID_DESTRUCTOR", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_EXIT_CODE { code: "INVALID_EXIT_CODE", fluent: "INVALID_EXIT_CODE", severity: Error, schema: DETAIL },
     INVALID_EXPONENT { code: "INVALID_EXPONENT", fluent: "INVALID_EXPONENT", severity: Error, schema: DETAIL },

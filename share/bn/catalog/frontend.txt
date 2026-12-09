@@ -127,3 +127,4 @@ msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle clas
 msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {toolchain})
 msg.use_version_newer = recommends newer Basic Next {requested} (toolchain is {toolchain})
 msg.use_version_malformed = malformed directive '{raw}'; expected //use_version=X.Y.Z
+msg.destructor_receiver_static_escape = a DESTRUCTOR cannot store a strong reference to SELF in STATIC storage

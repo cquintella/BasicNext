@@ -22,6 +22,11 @@ fn the_c_abi_counts_and_reports_a_broken_invariant() {
     );
     assert!(bn_rt_arc_address(id).is_null(), "from the destructor on");
     assert_eq!(
+        bn_rt_arc_retain(id, 1, 1),
+        -1,
+        "ownership acquisition fails before the caller can publish the reference"
+    );
+    assert_eq!(
         bn_rt_arc_release(id, 1, 1),
         0,
         "frozen while the destructor runs"

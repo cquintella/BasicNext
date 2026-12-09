@@ -156,10 +156,13 @@ fn site(line: u32, column: u32) -> Site {
     Site { line, column }
 }
 
-/// A broken ARC invariant is a toolchain defect: the calling site reports it.
-fn invariant(error: ArcError) {
+/// Records the failure for the caller to report before resuming ownership operations.
+fn report_arc_failure(error: ArcError) {
     record_failure(RuntimeFailure {
-        code: INVALID_IR_CODE,
+        code: match error {
+            ArcError::Destroying(_) => "DESTRUCTOR_RECEIVER_ESCAPE",
+            ArcError::NotAlive(_) => INVALID_IR_CODE,
+        },
         facts: vec![("detail", error.to_string())],
     });
 }
@@ -323,7 +326,7 @@ pub extern "C" fn bn_rt_arc_retain(id: u64, line: u32, column: u32) -> i32 {
     match with_core(|core| core.retain(id, at)) {
         Ok(_) => 0,
         Err(error) => {
-            invariant(error);
+            report_arc_failure(error);
             -1
         }
     }
@@ -352,14 +355,14 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
                 free_object(box_address);
             }
             if let Err(error) = with_core(|core| core.finish_destroy(id)) {
-                invariant(error);
+                report_arc_failure(error);
                 return -1;
             }
             0
         }
         Ok((last, _)) => i32::from(last),
         Err(error) => {
-            invariant(error);
+            report_arc_failure(error);
             -1
         }
     }
@@ -374,7 +377,7 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
     match with_core(|core| core.finish_destroy(id)) {
         Ok(()) => 0,
         Err(error) => {
-            invariant(error);
+            report_arc_failure(error);
             -1
         }
     }

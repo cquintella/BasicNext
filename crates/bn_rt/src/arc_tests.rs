@@ -41,8 +41,8 @@ fn the_count_is_frozen_while_the_destructor_runs() {
     assert!(!core.alive(id), "a weak binding reads NULL from now on");
     assert_eq!(
         core.retain(id, Site::default()),
-        Ok(0),
-        "SELF passed around by the destructor"
+        Err(ArcError::Destroying(id)),
+        "a new strong reference cannot be acquired during destruction"
     );
     assert_eq!(
         core.release(id, Site::default()),
