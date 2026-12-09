@@ -1,0 +1,16 @@
+STRUCT Payload
+    values AS INTEGER[3] = [11, 22, 33]
+END STRUCT
+
+CLASS Wrapper
+    PUBLIC contents AS Payload
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET value AS Wrapper = NEW Wrapper()
+    value.contents = value.contents
+    PRINT value.contents.values[0], value.contents.values[1], value.contents.values[2]
+END FUNCTION

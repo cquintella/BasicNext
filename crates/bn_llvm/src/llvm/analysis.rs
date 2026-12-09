@@ -31,7 +31,7 @@ pub(crate) fn analyze_function<'a>(
     let mut def_counts = HashMap::<ValueId, usize>::new();
     let mut input_values = HashSet::new();
     let mut owned_struct_results = HashSet::new();
-    let mut previous_static_structs = HashSet::new();
+    let mut previous_struct_storage = HashSet::new();
     let mut dynamic_vector_defaults = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
@@ -60,6 +60,14 @@ pub(crate) fn analyze_function<'a>(
                     _ => None,
                 };
                 values.insert(previous, representable(ty, slot));
+            }
+            if let Instruction::SetField { ty, previous, .. } = instruction
+                && struct_owner(module, ty).is_some()
+            {
+                if let Some(previous) = previous {
+                    previous_struct_storage.insert(*previous);
+                }
+                intrinsics.insert(crate::runtime_abi::memmove());
             }
             match instruction {
                 Instruction::Retain {
@@ -434,7 +442,7 @@ pub(crate) fn analyze_function<'a>(
                     if let Some(previous) = previous
                         && struct_owner(module, ty).is_some()
                     {
-                        previous_static_structs.insert(*previous);
+                        previous_struct_storage.insert(*previous);
                     }
                     if vectors::fixed_vector_array(ty).is_some() {
                         intrinsics.insert(crate::runtime_abi::memmove());
@@ -660,7 +668,7 @@ pub(crate) fn analyze_function<'a>(
         input_count,
         released_symbols,
         owned_struct_results,
-        previous_static_structs,
+        previous_struct_storage,
         dynamic_vector_defaults,
         consumable_string_concats,
         uses_string_concat,

@@ -42,7 +42,7 @@ pub(crate) fn lower_ownership_emission(
                     emit_free_vector_buffer(text, *value);
                 }
             }
-            if analysis.previous_static_structs.contains(value)
+            if analysis.previous_struct_storage.contains(value)
                 && let Some(owner) = struct_owner(module, ty)
             {
                 let dispose = arc_runtime::struct_destroy_storage_witness_name(&owner);
@@ -225,40 +225,71 @@ pub(crate) fn lower_ownership_emission(
                 vec![(T::I32, O::int(i64::from(offset)))],
             );
             text.assign(format!("fieldptr{}", value.0), gep);
-            if let Some(previous) = previous {
-                text.assign(
-                    format!("v{}", previous.0),
-                    I::load(llvm_ty.clone(), O::reg(format!("fieldptr{}", value.0))),
-                );
-            }
             if let Some(owner) = struct_owner(module, ty) {
-                let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-                let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
+                let bytes = class_instance_bytes(module, &owner);
+                let size = usize::try_from(bytes).expect("validated STRUCT size fits usize");
                 let fieldptr = O::reg(format!("fieldptr{}", value.0));
+                let tag = state.continuation_count;
+                state.continuation_count += 1;
+                let staging = format!("fieldcopy{tag}");
+                text.entry_alloca(&staging, T::Array(size, Box::new(T::I8)));
+                let copy = arc_runtime::struct_copy_storage_witness_name(&owner);
+                // The source may point into the destination: copy it before
+                // replacing or releasing the old aggregate storage.
                 text.emit(I::call(
                     T::Void,
-                    &destroy_witness,
-                    vec![(T::Ptr, fieldptr.clone())],
+                    &copy,
+                    vec![(T::Ptr, O::reg(&staging)), (T::Ptr, value_op)],
                 ));
-                text.emit(I::call(
-                    T::Void,
-                    &copy_witness,
-                    vec![(T::Ptr, fieldptr), (T::Ptr, value_op)],
-                ));
-            } else if matches!(ty, Type::Vector { .. }) {
-                let fieldptr = O::reg(format!("fieldptr{}", value.0));
-                vectors::emit_vector_field_store(text, fieldptr, value_op, ty, state);
-            } else {
-                let value_op = if resolved.is_some_and(|field| module.field_is_weak(field)) {
-                    arc_ops::weak_store_operand(text, &value_op, state)
+                if let Some(previous) = previous {
+                    let snapshot = format!("v{}", previous.0);
+                    text.entry_alloca(&snapshot, T::Array(size, Box::new(T::I8)));
+                    text.emit(I::call(
+                        T::Void,
+                        crate::runtime_abi::memmove().name,
+                        vec![
+                            (T::Ptr, O::reg(snapshot)),
+                            (T::Ptr, fieldptr.clone()),
+                            (T::I64, O::uint(bytes)),
+                            (T::I1, O::bool(false)),
+                        ],
+                    ));
                 } else {
-                    value_op
-                };
-                text.emit(I::store(
-                    llvm_ty,
-                    value_op,
-                    O::reg(format!("fieldptr{}", value.0)),
+                    let dispose = arc_runtime::struct_destroy_storage_witness_name(&owner);
+                    text.emit(I::call(T::Void, &dispose, vec![(T::Ptr, fieldptr.clone())]));
+                }
+                text.emit(I::call(
+                    T::Void,
+                    crate::runtime_abi::memmove().name,
+                    vec![
+                        (T::Ptr, fieldptr),
+                        (T::Ptr, O::reg(staging)),
+                        (T::I64, O::uint(bytes)),
+                        (T::I1, O::bool(false)),
+                    ],
                 ));
+            } else {
+                if let Some(previous) = previous {
+                    text.assign(
+                        format!("v{}", previous.0),
+                        I::load(llvm_ty.clone(), O::reg(format!("fieldptr{}", value.0))),
+                    );
+                }
+                if matches!(ty, Type::Vector { .. }) {
+                    let fieldptr = O::reg(format!("fieldptr{}", value.0));
+                    vectors::emit_vector_field_store(text, fieldptr, value_op, ty, state);
+                } else {
+                    let value_op = if resolved.is_some_and(|field| module.field_is_weak(field)) {
+                        arc_ops::weak_store_operand(text, &value_op, state)
+                    } else {
+                        value_op
+                    };
+                    text.emit(I::store(
+                        llvm_ty,
+                        value_op,
+                        O::reg(format!("fieldptr{}", value.0)),
+                    ));
+                }
             }
         }
         Instruction::SetFieldIndex {

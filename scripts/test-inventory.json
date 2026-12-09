@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::parity_regressions::core_assign_1_first_parameter_releases_previous_storage",
+    "fixture::tests/grammar/valid/core-assign-parameter.bn",
+    "bn::test/programs::parity_regressions::core_assign_1_self_assignment_preserves_struct_contents",
+    "bn::test/programs::parity_regressions::core_assign_1_managed_struct_replacement_releases_previous_once",
+    "fixture::tests/grammar/valid/core-assign-self.bn",
+    "fixture::tests/grammar/valid/core-assign-managed.bn",
     "bn_llvm::lib/bn_llvm::emitted_ir_tests::core_static_1_struct_store_copies_its_owned_storage",
     "bn::test/programs::parity_regressions::core_inline_1_inline_struct_fields_are_destroyed_once",
     "fixture::tests/grammar/valid/inline-struct-destruction.bn",

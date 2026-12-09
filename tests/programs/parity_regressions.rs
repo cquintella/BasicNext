@@ -636,6 +636,107 @@ fn core_stop_1_release_propagates_stop_from_a_destructor() {
 }
 
 #[test]
+fn core_assign_1_first_parameter_releases_previous_storage() {
+    let path = valid_fixture("core-assign-parameter.bn");
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
+    assert_success(&emitted, "emit LLVM");
+    let llvm = String::from_utf8_lossy(&emitted.stdout);
+    let replace = llvm
+        .split_once("define void @bn_Replace(")
+        .expect("Replace definition")
+        .1
+        .split_once("\n}")
+        .expect("Replace body")
+        .0;
+    assert!(
+        replace.contains("call void @__bn_destroy_storage_Payload("),
+        "{replace}"
+    );
+    let directory = TestDir::new("core-assign-parameter").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"1\ndrop 1\n2 2\nfirst released\ndrop 2\ndone\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn core_assign_1_managed_struct_replacement_releases_previous_once() {
+    let path = valid_fixture("core-assign-managed.bn");
+    let directory = TestDir::new("core-assign-managed").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"1\ndrop 1\n2 2\nfirst released\ndrop 2\ndone\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn core_assign_1_self_assignment_preserves_struct_contents() {
+    let path = valid_fixture("core-assign-self.bn");
+    let directory = TestDir::new("core-assign-self").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"11 22 33\n", "{backend}");
+    }
+}
+
+#[test]
 fn core_inline_1_inline_struct_fields_are_destroyed_once() {
     let path = valid_fixture("inline-struct-destruction.bn");
     let directory = TestDir::new("inline-struct-destruction").expect("create directory");

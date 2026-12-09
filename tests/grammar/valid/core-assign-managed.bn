@@ -1,0 +1,37 @@
+CLASS Item
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+STRUCT Payload
+    item AS Item OR NULL = NULL
+    values AS INTEGER[2] = [0, 0]
+END STRUCT
+
+CLASS Wrapper
+    PUBLIC contents AS Payload
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        LET item AS Item OR NULL = NEW Item(id)
+        SELF.contents = [item, [id, id]]
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET first AS Wrapper = NEW Wrapper(1)
+    LET alias AS Wrapper = first
+    LET second AS Wrapper = NEW Wrapper(2)
+    first.contents = alias.contents
+    PRINT first.contents.values[0]
+    first.contents = second.contents
+    PRINT first.contents.values[1], second.contents.values[0]
+    RELEASE first
+    RELEASE alias
+    PRINT "first released"
+    RELEASE second
+    PRINT "done"
+END FUNCTION
