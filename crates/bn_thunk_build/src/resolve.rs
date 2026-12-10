@@ -156,7 +156,12 @@ fn derive_result(
     has_stops: bool,
 ) -> Result<(ResultConvention, String), String> {
     if sig.full_result.is_empty() {
-        return Ok((ResultConvention::Value(AbiType::Handle), String::new()));
+        let result = if has_stops {
+            ResultConvention::ValueOrStop(AbiType::Handle)
+        } else {
+            ResultConvention::Value(AbiType::Handle)
+        };
+        return Ok((result, String::new()));
     }
     let parts: Vec<&str> = sig.full_result.split(" OR ").map(str::trim).collect();
     let has_error = parts.contains(&"Error");
@@ -239,5 +244,29 @@ fn derive_single_type(module: &ModuleSource, ty: &str, widen_int: bool) -> AbiTy
             }
             AbiType::Handle
         }
+    }
+}
+
+#[cfg(test)]
+mod str_construct_1_tests {
+    use super::*;
+
+    #[test]
+    fn constructor_stop_uses_fallible_handle_result() {
+        let module = ModuleSource::parse(
+            "EXPORT CLASS Widget EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION CONSTRUCTOR()\nEND CLASS\n",
+        )
+        .expect("valid native module");
+        let signature = module
+            .signatures()
+            .find_map(|(name, signature)| (name == "Widget.CONSTRUCTOR").then_some(signature))
+            .expect("constructor");
+        assert_eq!(
+            derive_result(&module, signature, true),
+            Ok((
+                ResultConvention::ValueOrStop(AbiType::Handle),
+                String::new()
+            ))
+        );
     }
 }

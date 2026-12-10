@@ -46,6 +46,31 @@ fn native_constructor_call_passes_the_new_object_first() {
 }
 
 #[test]
+fn str_construct_1_stop_constructor_rejects_zero_handle_after_success() {
+    let module = Module::default();
+    let analysis = test_analysis(&module, HashMap::new());
+    let mut text = crate::ir::LlvmModule::new();
+    let binding = NativeBinding {
+        symbol: "test_create_handle".into(),
+        parameters: vec![],
+        result: ResultConvention::ValueOrStop(AbiType::Handle),
+        receiver: Receiver::Static,
+        stops: vec![bn_diag::DiagId::ALLOCATION_TOO_LARGE],
+        declared_result: String::new(),
+    };
+    lower_in_test(&mut text, ValueId(71), &binding, &[], &analysis);
+    let rendered = text.render();
+    assert!(
+        rendered.contains("icmp eq i64 %nbh71, 0"),
+        "zero handle must be checked"
+    );
+    assert!(
+        rendered.contains("bn_rt_library_stop"),
+        "invalid success stops"
+    );
+}
+
+#[test]
 fn native_lowering_refuses_the_forms_it_has_no_marshaling_for() {
     let with = |parameters: Vec<AbiType>, result| NativeBinding {
         symbol: "bn_test_member".into(),

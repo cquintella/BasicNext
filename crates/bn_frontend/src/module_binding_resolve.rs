@@ -516,7 +516,12 @@ fn derive_result_convention(
     has_stops: bool,
 ) -> Result<(ResultConvention, String), String> {
     let Some(return_type) = return_type else {
-        return Ok((ResultConvention::Value(AbiType::Handle), String::new()));
+        let result = if has_stops {
+            ResultConvention::ValueOrStop(AbiType::Handle)
+        } else {
+            ResultConvention::Value(AbiType::Handle)
+        };
+        return Ok((result, String::new()));
     };
     let mut has_error = false;
     let mut has_na = false;
@@ -659,4 +664,27 @@ fn is_declared_typed_overload(program: &Program, member: &str) -> bool {
         _ => false,
     }
     })
+}
+
+#[cfg(test)]
+mod str_construct_1_tests {
+    use super::*;
+
+    #[test]
+    fn constructor_stop_uses_fallible_handle_result() {
+        let context = ModuleContext {
+            native_handle_classes: BTreeSet::new(),
+            structs: BTreeSet::new(),
+            host_aliases: BTreeMap::new(),
+            module_imports: BTreeMap::new(),
+            exported_constants: Vec::new(),
+        };
+        assert_eq!(
+            derive_result_convention(&context, None, true),
+            Ok((
+                ResultConvention::ValueOrStop(AbiType::Handle),
+                String::new()
+            ))
+        );
+    }
 }

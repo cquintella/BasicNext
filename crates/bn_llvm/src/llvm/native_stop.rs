@@ -78,6 +78,26 @@ pub(crate) fn lower_stop_call(
     let status = format!("nbrc{dest}");
     text.assign(&status, I::call(T::I32, &binding.symbol, call_args));
 
+    // A successful call must not publish a null native handle. Route a zero
+    // handle through the existing undeclared-stop contract diagnostic.
+    let effective_status = if value == AbiType::Handle {
+        let handle = format!("nbh{dest}");
+        text.assign(&handle, I::load(T::I64, O::reg(&slot)));
+        let missing = format!("nbhzero{dest}");
+        text.assign(
+            &missing,
+            I::icmp(ICmpCond::Eq, T::I64, O::reg(handle), O::int(0)),
+        );
+        let effective = format!("nbstatus{dest}");
+        text.assign(
+            &effective,
+            I::select(O::reg(missing), T::I32, O::int(1), O::reg(&status)),
+        );
+        O::reg(effective)
+    } else {
+        O::reg(&status)
+    };
+
     let declared = binding
         .stops
         .iter()
@@ -95,7 +115,7 @@ pub(crate) fn lower_stop_call(
         LIBRARY_STOP,
         vec![
             (T::Ptr, context.unwrap_or_else(O::null)),
-            (T::I32, O::reg(&status)),
+            (T::I32, effective_status.clone()),
             (
                 T::Ptr,
                 O::global(crate::traps::stop_call_symbol(member, &declared)),
@@ -105,7 +125,7 @@ pub(crate) fn lower_stop_call(
     let failed = format!("nbstop{dest}");
     text.assign(
         &failed,
-        I::icmp(ICmpCond::Ne, T::I32, O::reg(&status), O::int(0)),
+        I::icmp(ICmpCond::Ne, T::I32, effective_status, O::int(0)),
     );
     let mut entries = binding
         .stops
@@ -143,7 +163,6 @@ pub(crate) fn lower_stop_call(
         AbiType::Float64 => assign_float_result(text, dest, load, destination, analysis),
         AbiType::Handle => {
             let handle = format!("nbh{dest}");
-            text.assign(&handle, load);
             assign_handle_result(text, dest, O::reg(handle), destination, analysis);
         }
         _ => text.assign(format!("v{dest}"), load),

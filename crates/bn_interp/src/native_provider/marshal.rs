@@ -536,7 +536,8 @@ pub(super) fn finish(
     span: Span,
 ) -> Result<Value, Diagnostic> {
     Ok(match outcome {
-        Ok(bn_abi::thunk::Value::None | bn_abi::thunk::Value::Handle(0)) => Value::Null,
+        Ok(bn_abi::thunk::Value::None) => Value::Null,
+        Ok(bn_abi::thunk::Value::Handle(0)) => return Err(stop(report, member, span)),
         Ok(bn_abi::thunk::Value::NotAvailable) => Value::NotAvailable,
         Ok(bn_abi::thunk::Value::Boolean(flag)) => Value::Boolean(flag),
         Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, &member.entry, span)?,
