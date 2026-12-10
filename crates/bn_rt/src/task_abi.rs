@@ -117,8 +117,20 @@ impl Drop for ContextGuard {
 #[derive(Debug)]
 struct TaskOutcome {
     done: bool,
+    owner_thread: std::thread::ThreadId,
     result: SendValue,
     error: SendError,
+}
+
+impl TaskOutcome {
+    fn new() -> Self {
+        Self {
+            done: false,
+            owner_thread: std::thread::current().id(),
+            result: SendValue(BnCallbackValue::null()),
+            error: SendError(BnCallbackError::empty()),
+        }
+    }
 }
 
 impl Drop for TaskOutcome {
@@ -133,8 +145,11 @@ impl Drop for TaskOutcome {
             if !ptr.is_null() {
                 bn_rt_str_release(ptr);
             }
-        } else if self.result.0.kind == BnCallbackValueKind::Handle {
-            // SAFETY: when kind is Handle, `payload.handle` is the task's owned ARC handle id.
+        } else if self.result.0.kind == BnCallbackValueKind::Handle
+            && std::thread::current().id() == self.owner_thread
+        {
+            // SAFETY: when kind is Handle and running on the owning thread,
+            // `payload.handle` belongs to this thread's ARC core.
             let handle = unsafe { self.result.0.payload.handle };
             if handle != 0 {
                 let _ = crate::arc_abi::bn_rt_arc_release(handle, 0, 0);
@@ -365,14 +380,7 @@ pub extern "C" fn bn_rt_core_async_submit(
     retain_string_args(&args);
     let args_guard = ArgsGuard(args);
 
-    let state = Arc::new((
-        Mutex::new(TaskOutcome {
-            done: false,
-            result: SendValue(BnCallbackValue::null()),
-            error: SendError(BnCallbackError::empty()),
-        }),
-        Condvar::new(),
-    ));
+    let state = Arc::new((Mutex::new(TaskOutcome::new()), Condvar::new()));
     let task_state = Arc::clone(&state);
 
     let submit_res = core_pool().try_submit(Box::new(move || {
@@ -434,6 +442,27 @@ pub extern "C" fn bn_rt_core_async_submit(
     // SAFETY: `out_task` was checked non-null.
     unsafe { *out_task = handle };
     STATUS_OK
+}
+
+#[allow(
+    unsafe_code,
+    reason = "retains an owned String or Handle callback result before handing it to AWAIT caller"
+)]
+fn retain_await_result(result: BnCallbackValue) -> bool {
+    if result.kind == BnCallbackValueKind::String {
+        // SAFETY: `payload.bytes.data` is a valid BN string pointer produced by the task.
+        let ptr = unsafe { result.payload.bytes.data.cast::<c_char>().cast_mut() };
+        if !ptr.is_null() {
+            bn_rt_str_retain(ptr);
+        }
+    } else if result.kind == BnCallbackValueKind::Handle {
+        // SAFETY: `payload.handle` is a valid ARC handle id when kind is Handle.
+        let handle = unsafe { result.payload.handle };
+        if handle != 0 && crate::arc_abi::bn_rt_arc_retain(handle, 0, 0) < 0 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Awaits a core `Task` handle up to `timeout_ms` (`1..=60000`) and writes the
@@ -517,20 +546,13 @@ pub extern "C" fn bn_rt_core_async_await(
     drop(guard);
     crate::console::forward_task_output();
 
-    if result.kind == BnCallbackValueKind::String {
-        // Retain so repeated AWAIT calls can each take/release the BN string safely.
-        // SAFETY: `payload.bytes.data` is a valid BN string pointer produced by the task.
-        let ptr = unsafe { result.payload.bytes.data.cast::<c_char>().cast_mut() };
-        if !ptr.is_null() {
-            bn_rt_str_retain(ptr);
-        }
-    } else if result.kind == BnCallbackValueKind::Handle {
-        // Retain so repeated AWAIT calls do not double-release the ARC handle.
-        // SAFETY: `payload.handle` is a valid ARC handle id when kind is Handle.
-        let handle = unsafe { result.payload.handle };
-        if handle != 0 {
-            let _ = crate::arc_abi::bn_rt_arc_retain(handle, 0, 0);
-        }
+    if !out_result.is_null() && error.code == 0 && !retain_await_result(result) {
+        return record_error(
+            ctx,
+            STATUS_TASK_FAILED,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_failed"),
+        );
     }
 
     if !out_result.is_null() {
