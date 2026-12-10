@@ -30,6 +30,7 @@ use crate::trap_abi::{RuntimeFailure, record_failure};
 struct ThreadCore {
     core: RefCell<ArcCore>,
     static_refs: RefCell<HashMap<u64, u64>>,
+    accounted_visits: RefCell<BTreeSet<u64>>,
     live_boxes: RefCell<BTreeSet<usize>>,
 }
 
@@ -139,6 +140,7 @@ thread_local! {
     static CORE: ThreadCore = ThreadCore {
         core: RefCell::new(new_core()),
         static_refs: RefCell::new(HashMap::new()),
+        accounted_visits: RefCell::new(BTreeSet::new()),
         live_boxes: RefCell::new(BTreeSet::new()),
     };
 }
@@ -216,6 +218,28 @@ pub extern "C" fn bn_rt_arc_account_static(id: u64) {
             }
         });
     });
+}
+
+/// Marks object `id` as visited during exit-time `STATIC` accounting. Returns
+/// `1` on the first visit and `0` if `id` is `0`, already visited, or the
+/// thread core is unavailable, bounding traversal over cyclic object graphs.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_account_visit(id: u64) -> i32 {
+    catch_unwind(|| {
+        if id == 0 {
+            return 0;
+        }
+        CORE.try_with(|thread| {
+            thread
+                .accounted_visits
+                .try_borrow_mut()
+                .ok()
+                .map_or(0, |mut visits| i32::from(visits.insert(id)))
+        })
+        .unwrap_or(0)
+    })
+    .unwrap_or(0)
 }
 
 fn site(line: u32, column: u32) -> Site {
@@ -417,7 +441,7 @@ pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c
             unsafe { libc::free(raw) };
             return std::ptr::null_mut();
         };
-        let recorded = try_with_core(|core| core.set_library_box(object_id, address))
+        let recorded = try_with_core(|core| core.set_library_box(object_id, address, class_name))
             .is_some_and(|result| result.is_ok());
         if !recorded {
             free_object(address);
@@ -742,6 +766,7 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
 struct FreshCoreGuard {
     outer: Option<ArcCore>,
     outer_statics: Option<HashMap<u64, u64>>,
+    outer_visits: Option<BTreeSet<u64>>,
     outer_boxes: Option<BTreeSet<usize>>,
 }
 
@@ -765,6 +790,7 @@ impl Drop for FreshCoreGuard {
         }
         let outer = self.outer.take();
         let outer_statics = self.outer_statics.take();
+        let outer_visits = self.outer_visits.take();
         let outer_boxes = self.outer_boxes.take();
         let finished = CORE
             .try_with(|thread| {
@@ -772,6 +798,11 @@ impl Drop for FreshCoreGuard {
                     && let Ok(mut slot) = thread.static_refs.try_borrow_mut()
                 {
                     *slot = statics;
+                }
+                if let Some(visits) = outer_visits
+                    && let Ok(mut slot) = thread.accounted_visits.try_borrow_mut()
+                {
+                    *slot = visits;
                 }
                 let finished_boxes = outer_boxes
                     .and_then(|boxes| {
@@ -814,16 +845,18 @@ impl Drop for FreshCoreGuard {
 /// with no `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's
 /// core. The worker's own core comes back afterwards.
 pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
-    let (outer, outer_statics, outer_boxes) = CORE.with(|thread| {
+    let (outer, outer_statics, outer_visits, outer_boxes) = CORE.with(|thread| {
         (
             thread.core.replace(new_core()),
             thread.static_refs.replace(HashMap::new()),
+            thread.accounted_visits.replace(BTreeSet::new()),
             thread.live_boxes.replace(BTreeSet::new()),
         )
     });
     let _guard = FreshCoreGuard {
         outer: Some(outer),
         outer_statics: Some(outer_statics),
+        outer_visits: Some(outer_visits),
         outer_boxes: Some(outer_boxes),
     };
     task()

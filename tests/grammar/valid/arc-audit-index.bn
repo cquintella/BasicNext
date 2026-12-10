@@ -1,0 +1,23 @@
+CLASS Item
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+STRUCT Wrap
+    item AS Item OR NULL = NULL
+    nums AS INTEGER[2] = [1, 2]
+END STRUCT
+FUNCTION Start() AS VOID
+    LET arr AS Wrap[2]
+    LET first AS Wrap
+    LET second AS Wrap
+    first.item = NEW Item(1)
+    second.item = NEW Item(2)
+    arr[0] = first
+    arr[0] = second
+    PRINT "done"
+END FUNCTION

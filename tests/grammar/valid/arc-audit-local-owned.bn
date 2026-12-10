@@ -1,0 +1,16 @@
+CLASS Item
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+STRUCT Pack
+    items AS Item[2] = [NEW Item(1), NEW Item(2)]
+END STRUCT
+FUNCTION Start() AS VOID
+    LET p AS Pack
+    PRINT p.items[0].id, p.items[1].id
+END FUNCTION

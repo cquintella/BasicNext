@@ -66,6 +66,7 @@ pub(crate) fn analyze_function<'a>(
     let mut input_values = HashSet::new();
     let mut owned_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
+    let mut previous_field_vector_storage = HashSet::new();
     let mut dynamic_vector_defaults = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
@@ -80,6 +81,19 @@ pub(crate) fn analyze_function<'a>(
 
     for block in &function.blocks {
         for instruction in &block.instructions {
+            if let Instruction::SetField {
+                ty: Type::Vector { .. },
+                previous: Some(previous),
+                ..
+            }
+            | Instruction::SetMember {
+                ty: Type::Vector { .. },
+                previous: Some(previous),
+                ..
+            } = instruction
+            {
+                previous_field_vector_storage.insert(*previous);
+            }
             if let Some(destination) = instruction_destination(instruction) {
                 *def_counts.entry(destination).or_insert(0) += 1;
             }
@@ -95,7 +109,13 @@ pub(crate) fn analyze_function<'a>(
                 };
                 values.insert(previous, representable(ty, slot));
             }
-            if let Instruction::SetField { ty, previous, .. } = instruction
+            if let Instruction::SetField { ty, previous, .. }
+            | Instruction::SetMember { ty, previous, .. }
+            | Instruction::SetIndex { ty, previous, .. }
+            | Instruction::SetMemberIndex { ty, previous, .. }
+            | Instruction::SetFieldIndex { ty, previous, .. }
+            | Instruction::SetStaticIndex { ty, previous, .. }
+            | Instruction::Store { ty, previous, .. } = instruction
                 && struct_owner(module, ty).is_some()
             {
                 if let Some(previous) = previous {
@@ -705,6 +725,7 @@ pub(crate) fn analyze_function<'a>(
         released_symbols,
         owned_struct_results,
         previous_struct_storage,
+        previous_field_vector_storage,
         dynamic_vector_defaults,
         consumable_string_concats,
         uses_string_concat,

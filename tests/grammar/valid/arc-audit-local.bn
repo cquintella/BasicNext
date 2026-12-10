@@ -1,0 +1,8 @@
+STRUCT Pack
+    nums AS INTEGER[2] = [11, 22]
+END STRUCT
+FUNCTION Start() AS VOID
+    LET p AS Pack
+    p = p
+    PRINT p.nums[0], p.nums[1]
+END FUNCTION

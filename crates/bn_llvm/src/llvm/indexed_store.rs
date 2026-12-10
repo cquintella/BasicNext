@@ -74,6 +74,7 @@ fn emit_bounds_check(
 
 /// Writes `%{prefix}slot{tag}`, the element of type `llvm_elem` at `index`;
 /// the element replaced goes to `previous` (explicit ownership).
+#[allow(clippy::too_many_arguments)]
 fn emit_element_store(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -82,13 +83,14 @@ fn emit_element_store(
     tag: usize,
     (index, value, llvm_elem): (&O, &O, crate::ir::LlvmType),
     previous: Option<ValueId>,
+    state: &mut EmissionState,
 ) {
     let elem = llvm_elem;
     let slot = O::reg(format!("{prefix}slot{tag}"));
     let base = O::reg(format!("{prefix}ptr{tag}"));
     let at = vec![(T::I32, index.clone())];
     text.assign(format!("{prefix}slot{tag}"), I::gep(elem.clone(), base, at));
-    if let Some(previous) = previous {
+    if let Some(previous) = previous.filter(|_| struct_owner(module, elem_ty).is_none()) {
         text.assign(
             format!("v{}", previous.0),
             I::load(elem.clone(), slot.clone()),
@@ -106,20 +108,17 @@ fn emit_element_store(
         text.assign(src_ptr.clone(), I::extract(vector_ty(), value.clone(), 0));
         vectors::emit_copy_elements(text, module, elem_ty, O::reg(dest_ptr), O::reg(src_ptr));
     } else if let Some(owner) = struct_owner(module, elem_ty) {
-        let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-        let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
         let dest = format!("{prefix}elemptr{tag}");
         text.assign(dest.clone(), I::load(T::Ptr, slot));
-        text.emit(I::call(
-            T::Void,
-            &destroy_witness,
-            vec![(T::Ptr, O::reg(dest.clone()))],
-        ));
-        text.emit(I::call(
-            T::Void,
-            &copy_witness,
-            vec![(T::Ptr, O::reg(dest)), (T::Ptr, value.clone())],
-        ));
+        vectors::emit_struct_replacement(
+            text,
+            module,
+            &owner,
+            O::reg(dest),
+            value.clone(),
+            previous,
+            state,
+        );
     } else {
         text.emit(I::store(elem, value.clone(), slot));
     }
@@ -170,7 +169,7 @@ pub(crate) fn emit_vector_set_indices(
         );
         if depth + 1 == indices.len() {
             let store = (&index_op.at, &value_op, llvm_elem.clone());
-            emit_element_store(text, module, elem_ty, "mdset", tag, store, previous);
+            emit_element_store(text, module, elem_ty, "mdset", tag, store, previous, state);
         } else {
             let next = format!("mdsetfat{base_tag}_{}", depth + 1);
             let at = vec![(T::I32, index_op.at)];
@@ -359,6 +358,7 @@ fn emit_fat_pointer_store(
         tag,
         (&index.at, value, llvm_elem),
         previous,
+        state,
     );
     state.needs_numeric_overflow_trap = true;
 }

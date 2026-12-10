@@ -422,7 +422,7 @@ pub(crate) fn cleanup_owned_memory(
     struct_symbols.sort_by_key(|(raw, _, _)| *raw);
     for (_, symbol, owner) in struct_symbols {
         let slot = symbols[&symbol];
-        let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
+        let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
         text.emit(LlvmInst::call(
             LlvmType::Void,
             &destroy_witness,
@@ -444,7 +444,7 @@ pub(crate) fn cleanup_owned_memory(
         if let Some(ty) = analysis.values.get(&value)
             && let Some(owner) = struct_owner(module, ty)
         {
-            let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
+            let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
             text.emit(LlvmInst::call(
                 LlvmType::Void,
                 &destroy_witness,

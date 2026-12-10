@@ -190,6 +190,104 @@ END FUNCTION
 }
 
 #[test]
+fn arc_audit_account_static_inline_struct_accounts_handle() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+STRUCT Box
+    item AS S.Counter OR NULL = NULL
+END STRUCT
+CLASS Node
+    PUBLIC contents AS Box
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SELF.contents.item = NEW S.Counter(42)
+    END FUNCTION
+END CLASS
+CLASS Roots
+    PUBLIC STATIC root AS Node OR NULL = NULL
+END CLASS
+FUNCTION Start() AS VOID
+    Roots.root = NEW Node()
+    PRINT \"ok\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-account-inline", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"ok\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_account_recursive_static_compiles_and_runs() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC counter AS S.Counter OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Roots
+    PUBLIC STATIC root AS Node OR NULL = NULL
+END CLASS
+FUNCTION Start() AS VOID
+    Roots.root = NEW Node()
+    PRINT \"ok\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-account-recursive", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"ok\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_account_strong_cycle_terminates_and_accounts_handle() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC counter AS S.Counter OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Roots
+    PUBLIC STATIC root AS Node OR NULL = NULL
+END CLASS
+FUNCTION Start() AS VOID
+    LET a AS Node = NEW Node()
+    LET b AS Node = NEW Node()
+    a.counter = NEW S.Counter(7)
+    a.next = b
+    b.next = a
+    Roots.root = a
+    PRINT \"ok\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-account-cycle", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"ok\n", "{backend}");
+    }
+}
+
+#[test]
 fn nested_library_handles_in_struct_and_vector_release_on_both_backends() {
     let program = "\
 IMPORT BNAbiShapes AS S

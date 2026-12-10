@@ -346,7 +346,7 @@ pub(crate) fn lower_user_call(
             if let Some(ty) = analysis.values.get(&destination)
                 && let Some(owner) = struct_owner(module, ty)
             {
-                let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
+                let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
                 text.emit(LlvmInst::call(
                     Void,
                     &destroy_witness,

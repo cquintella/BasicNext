@@ -114,7 +114,7 @@ pub struct ObjectInfo {
     pub strong: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum SlotKind {
     Object,
     Library {
@@ -123,6 +123,8 @@ enum SlotKind {
         /// so a `HOST.NativeHandle` carries the same object header as a BN
         /// `CLASS` (one box per `ObjectId`, zero when unboxed).
         box_address: u64,
+        /// Compiled class-name constant recorded when `box_address` is set.
+        box_class: Option<String>,
     },
 }
 
@@ -311,6 +313,7 @@ impl ArcCore {
             SlotKind::Library {
                 destructor,
                 box_address: 0,
+                box_class: None,
             },
             at,
         )
@@ -392,6 +395,7 @@ impl ArcCore {
             && let SlotKind::Library {
                 destructor,
                 box_address,
+                ..
             } = slot.kind
         {
             Some((destructor, slot.address, box_address))
@@ -401,8 +405,8 @@ impl ArcCore {
     }
 
     /// Returns the heap box address (`0` when not yet boxed) of a live library
-    /// handle whose registered class matches `class`, or `None` when `id` is
-    /// not a live library slot of that class.
+    /// handle whose registered class (or already-recorded box class) matches
+    /// `class`, or `None` when `id` is not a live library slot of that class.
     #[must_use]
     pub(crate) fn library_box_for_class(&self, id: ObjectId, class: &str) -> Option<u64> {
         if !self.owns_generation(id.generation()) {
@@ -411,10 +415,18 @@ impl ArcCore {
         let slot = self.slots.get(id.index())?;
         if slot.generation == id.generation()
             && slot.strong > 0
-            && slot.class == class
-            && let SlotKind::Library { box_address, .. } = slot.kind
+            && let SlotKind::Library {
+                box_address,
+                ref box_class,
+                ..
+            } = slot.kind
         {
-            Some(box_address)
+            let matches = if box_address != 0 {
+                box_class.as_deref() == Some(class)
+            } else {
+                library_box_class_matches(&slot.class, class)
+            };
+            matches.then_some(box_address)
         } else {
             None
         }
@@ -425,10 +437,17 @@ impl ArcCore {
         &mut self,
         id: ObjectId,
         new_box_address: u64,
+        new_box_class: String,
     ) -> Result<(), ArcError> {
         let slot = self.slot(id)?;
-        if let SlotKind::Library { box_address, .. } = &mut slot.kind {
+        if let SlotKind::Library {
+            box_address,
+            box_class,
+            ..
+        } = &mut slot.kind
+        {
             *box_address = new_box_address;
+            *box_class = Some(new_box_class);
             Ok(())
         } else {
             Err(ArcError::NotAlive(id))
@@ -489,6 +508,7 @@ impl ArcCore {
                     && let SlotKind::Library {
                         destructor,
                         box_address,
+                        ..
                     } = slot.kind
                 {
                     slot.strong = 0;
@@ -647,6 +667,24 @@ impl ArcCore {
             })
             .collect()
     }
+}
+
+/// Whether a requested box class constant (`#<id>.<Class>` or `<Module>.<Class>`)
+/// matches the provider-registered class name (`<Module>.<Class>` or `#<id>.<Class>`).
+fn library_box_class_matches(registered: &str, requested: &str) -> bool {
+    if registered == requested {
+        return true;
+    }
+    if let Some(rest) = requested.strip_prefix('#')
+        && let Some((id_str, base)) = rest.split_once('.')
+        && !id_str.is_empty()
+        && id_str.bytes().all(|byte| byte.is_ascii_digit())
+        && !base.is_empty()
+    {
+        let registered_base = registered.rsplit('.').next().unwrap_or(registered);
+        return registered_base == base;
+    }
+    false
 }
 
 /// A slot index as the 32-bit half of an [`ObjectId`].

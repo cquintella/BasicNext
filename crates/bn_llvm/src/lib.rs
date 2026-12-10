@@ -80,6 +80,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     released_symbols: HashSet<SymbolId>,
     owned_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
+    previous_field_vector_storage: HashSet<ValueId>,
     dynamic_vector_defaults: HashSet<ValueId>,
     consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,

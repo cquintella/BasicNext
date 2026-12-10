@@ -309,6 +309,7 @@ pub(crate) fn emit_vector_field_store(
     dest_ptr: O,
     source_val: O,
     field_ty: &Type,
+    defer_previous_free: bool,
     state: &mut EmissionState,
 ) {
     let tag = state.continuation_count;
@@ -365,7 +366,9 @@ pub(crate) fn emit_vector_field_store(
     );
     let old = I::extract(vector_ty(), O::reg(format!("vcopy_old_{tag}")), 0);
     text.assign(format!("vcopy_oldptr_{tag}"), old);
-    free(text, O::reg(format!("vcopy_oldptr_{tag}")));
+    if !defer_previous_free {
+        free(text, O::reg(format!("vcopy_oldptr_{tag}")));
+    }
     emit_fat(
         text,
         format!("vcopy_fat0_{tag}"),
@@ -380,10 +383,62 @@ pub(crate) fn emit_vector_field_store(
     ));
 }
 
-/// Stores `value` into the field at `field_offset` of `object`. Under
-/// explicit ownership the field's previous content goes to `previous`, the
-/// stored value is owned (the IR retained it), and a weak field stores the
-/// object's core id.
+/// Stages a STRUCT replacement before transferring the old storage to the IR.
+pub(crate) fn emit_struct_replacement(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    owner: &str,
+    destination: O,
+    source: O,
+    previous: Option<ValueId>,
+    state: &mut EmissionState,
+) {
+    let bytes = class_instance_bytes(module, owner);
+    let size = usize::try_from(bytes).expect("validated STRUCT size fits usize");
+    let tag = state.continuation_count;
+    state.continuation_count += 1;
+    let staging = format!("structreplace{tag}");
+    text.entry_alloca(&staging, T::Array(size, Box::new(T::I8)));
+    let copy = arc_runtime::struct_copy_storage_witness_name(owner);
+    text.emit(I::call(
+        T::Void,
+        &copy,
+        vec![(T::Ptr, O::reg(&staging)), (T::Ptr, source)],
+    ));
+    if let Some(previous) = previous {
+        let snapshot = format!("v{}", previous.0);
+        text.entry_alloca(&snapshot, T::Array(size, Box::new(T::I8)));
+        text.emit(I::call(
+            T::Void,
+            crate::runtime_abi::memmove().name,
+            vec![
+                (T::Ptr, O::reg(snapshot)),
+                (T::Ptr, destination.clone()),
+                (T::I64, O::uint(bytes)),
+                (T::I1, O::bool(false)),
+            ],
+        ));
+    } else {
+        let dispose = arc_runtime::struct_destroy_storage_witness_name(owner);
+        text.emit(I::call(
+            T::Void,
+            &dispose,
+            vec![(T::Ptr, destination.clone())],
+        ));
+    }
+    text.emit(I::call(
+        T::Void,
+        crate::runtime_abi::memmove().name,
+        vec![
+            (T::Ptr, destination),
+            (T::Ptr, O::reg(staging)),
+            (T::I64, O::uint(bytes)),
+            (T::I1, O::bool(false)),
+        ],
+    ));
+}
+
+/// Stores a value in a member, returning its previous content when requested.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_set_member(
     text: &mut crate::ir::LlvmModule,
@@ -406,18 +461,7 @@ pub(crate) fn emit_set_member(
         I::gep(T::I8, v(object), offset),
     );
     if let Some(owner) = struct_owner(module, field_ty) {
-        let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-        let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
-        text.emit(I::call(
-            T::Void,
-            &destroy_witness,
-            vec![(T::Ptr, member.clone())],
-        ));
-        text.emit(I::call(
-            T::Void,
-            &copy_witness,
-            vec![(T::Ptr, member), (T::Ptr, value_op)],
-        ));
+        emit_struct_replacement(text, module, &owner, member, value_op, previous, state);
         return;
     }
     if let Some(previous) = previous {
@@ -427,7 +471,7 @@ pub(crate) fn emit_set_member(
         );
     }
     if matches!(field_ty, Type::Vector { .. }) {
-        emit_vector_field_store(text, member, value_op, field_ty, state);
+        emit_vector_field_store(text, member, value_op, field_ty, previous.is_some(), state);
         return;
     }
     if weak {

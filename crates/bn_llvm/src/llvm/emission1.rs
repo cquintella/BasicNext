@@ -571,21 +571,15 @@ pub(crate) fn lower_scalar_instruction(
                 // (`functions.rs`); a store copies the value into it, so a loop
                 // never grows the stack.
                 let storage = format!("structslot{}", symbols[symbol]);
-                let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-                let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
-                text.emit(I::call(
-                    T::Void,
-                    &destroy_witness,
-                    vec![(T::Ptr, O::reg(&storage))],
-                ));
-                text.emit(I::call(
-                    T::Void,
-                    &copy_witness,
-                    vec![
-                        (T::Ptr, O::reg(&storage)),
-                        (T::Ptr, O::reg(format!("v{}", value.0))),
-                    ],
-                ));
+                vectors::emit_struct_replacement(
+                    text,
+                    module,
+                    &owner,
+                    O::reg(&storage),
+                    O::reg(format!("v{}", value.0)),
+                    *previous,
+                    state,
+                );
                 O::reg(&storage)
             } else if slot_llvm == crate::layout::optional_float_ty()
                 && matches!(value_llvm, T::Float | T::Double)
@@ -642,7 +636,7 @@ pub(crate) fn lower_scalar_instruction(
             }
             // Explicit ownership: the write gives back the previous content
             // (the IR releases it) and stores a value it owns.
-            if let Some(previous) = previous {
+            if let Some(previous) = previous.filter(|_| struct_owner(module, slot_ty).is_none()) {
                 crate::ir::InstSink::assign(
                     text,
                     format!("v{}", previous.0),

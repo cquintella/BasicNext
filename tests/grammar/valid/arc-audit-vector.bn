@@ -1,0 +1,19 @@
+CLASS Item
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+CLASS Box
+    PUBLIC items AS Item[2] = [NEW Item(1), NEW Item(2)]
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET box AS Box = NEW Box()
+    box.items = [NEW Item(3), NEW Item(4)]
+    PRINT "done"
+END FUNCTION

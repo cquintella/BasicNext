@@ -117,7 +117,7 @@ fn struct_fields_are_stored_at_their_layout_offsets() {
         "Right is read from offset 20"
     );
     assert!(
-        !lines_with(ir, &["call void @__bn_destroy_Pair"]).is_empty(),
+        !lines_with(ir, &["call void @__bn_destroy_storage_Pair"]).is_empty(),
         "the scope destroys the struct"
     );
 }

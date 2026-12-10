@@ -118,6 +118,14 @@ impl StaticState {
             params: vec![T::I64],
             variadic: false,
         });
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: crate::runtime_abi::ARC_ACCOUNT_VISIT.name.to_string(),
+            ret: T::I32,
+            params: vec![T::I64],
+            variadic: false,
+        });
+        let mut pending_owners = Vec::<(String, bool)>::new();
+        let mut scheduled_owners = HashSet::<String>::new();
         let mut account = LlvmFunction::new_definition(STATICS_ACCOUNT, T::Void, Vec::new());
         account.set_linkage("private");
         text.blank();
@@ -129,11 +137,30 @@ impl StaticState {
             };
             let loaded = format!("stacc_val_{index}");
             text.assign(&loaded, I::load(val_ty, O::global(name)));
-            emit_account_value(text, module, ty, &O::reg(&loaded), &mut state);
+            emit_account_value(
+                text,
+                module,
+                ty,
+                &O::reg(&loaded),
+                &mut state,
+                &mut pending_owners,
+                &mut scheduled_owners,
+            );
         }
         text.emit(I::Ret { val: None });
         text.end_function();
         let _ = state.control_flow.resolve(text);
+
+        while let Some((owner, is_struct)) = pending_owners.pop() {
+            emit_account_owner(
+                text,
+                module,
+                &owner,
+                is_struct,
+                &mut pending_owners,
+                &mut scheduled_owners,
+            );
+        }
     }
 }
 
@@ -189,12 +216,140 @@ fn type_may_hold_library_handle_inner(
     }
 }
 
+fn account_owner_fn_name(owner: &str) -> String {
+    format!(
+        "bn_statics_account_owner_{}",
+        crate::names::sanitize_symbol(owner)
+    )
+}
+
+fn emit_account_owner(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    owner: &str,
+    is_struct: bool,
+    pending_owners: &mut Vec<(String, bool)>,
+    scheduled_owners: &mut HashSet<String>,
+) {
+    let mut function = LlvmFunction::new_definition(
+        account_owner_fn_name(owner),
+        T::Void,
+        vec![(T::Ptr, "obj".to_owned())],
+    );
+    function.set_linkage("private");
+    text.blank();
+    text.begin_function(function);
+    let mut state = crate::EmissionState::empty();
+    let obj = O::reg("obj");
+    let tag = fresh(&mut state, "stobj");
+    let done = format!("{tag}_done");
+    let walk = format!("{tag}_walk");
+    let non_null = if is_struct {
+        walk.clone()
+    } else {
+        format!("{tag}_visit")
+    };
+    text.assign(
+        format!("{tag}_null"),
+        I::icmp(ICmpCond::Eq, T::Ptr, obj.clone(), O::null()),
+    );
+    text.emit(I::CondBr {
+        cond: O::reg(format!("{tag}_null")),
+        true_dest: done.clone(),
+        false_dest: non_null.clone(),
+    });
+    if !is_struct {
+        state.control_flow.label(text, non_null);
+        text.assign(
+            format!("{tag}_idptr"),
+            I::GetElementPtr {
+                inbounds: false,
+                elem_ty: T::I8,
+                ptr: obj.clone(),
+                indices: vec![(T::I64, O::int(8))],
+            },
+        );
+        text.assign(
+            format!("{tag}_id"),
+            I::load(T::I64, O::reg(format!("{tag}_idptr"))),
+        );
+        text.assign(
+            format!("{tag}_first"),
+            I::call(
+                T::I32,
+                crate::runtime_abi::ARC_ACCOUNT_VISIT.name,
+                vec![(T::I64, O::reg(format!("{tag}_id")))],
+            ),
+        );
+        text.assign(
+            format!("{tag}_visit_ok"),
+            I::icmp(
+                ICmpCond::Ne,
+                T::I32,
+                O::reg(format!("{tag}_first")),
+                O::int(0),
+            ),
+        );
+        text.emit(I::CondBr {
+            cond: O::reg(format!("{tag}_visit_ok")),
+            true_dest: walk.clone(),
+            false_dest: done.clone(),
+        });
+    }
+    state.control_flow.label(text, walk);
+    for field in class_layout_fields(module, owner) {
+        if module.field_is_weak(&field.reference)
+            || !type_may_hold_library_handle(module, &field.ty)
+        {
+            continue;
+        }
+        let Some(offset) = field_byte_offset(module, &field.reference) else {
+            continue;
+        };
+        let Some(field_llvm) = llvm_type(&field.ty) else {
+            continue;
+        };
+        let ftag = fresh(&mut state, "stfld");
+        text.assign(
+            format!("{ftag}_ptr"),
+            I::GetElementPtr {
+                inbounds: false,
+                elem_ty: T::I8,
+                ptr: obj.clone(),
+                indices: vec![(T::I32, O::int(i64::from(offset)))],
+            },
+        );
+        let field_value = if struct_owner(module, &field.ty).is_some() {
+            O::reg(format!("{ftag}_ptr"))
+        } else {
+            text.assign(&ftag, I::load(field_llvm, O::reg(format!("{ftag}_ptr"))));
+            O::reg(&ftag)
+        };
+        emit_account_value(
+            text,
+            module,
+            &field.ty,
+            &field_value,
+            &mut state,
+            pending_owners,
+            scheduled_owners,
+        );
+    }
+    text.emit(I::Br { dest: done.clone() });
+    state.control_flow.label(text, done);
+    text.emit(I::Ret { val: None });
+    text.end_function();
+    let _ = state.control_flow.resolve(text);
+}
+
 fn emit_account_value(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     ty: &Type,
     operand: &O,
     state: &mut crate::EmissionState,
+    pending_owners: &mut Vec<(String, bool)>,
+    scheduled_owners: &mut HashSet<String>,
 ) {
     if arc_ops::library_ownership::is_counted_library_handle(module, ty)
         || crate::type_names::is_interface_type(module, ty)
@@ -301,56 +456,35 @@ fn emit_account_value(
                 &elem,
                 I::load(item_ty.clone(), O::reg(format!("{elem}_ptr"))),
             );
-            emit_account_value(text, module, &item, &O::reg(&elem), state);
+            emit_account_value(
+                text,
+                module,
+                &item,
+                &O::reg(&elem),
+                state,
+                pending_owners,
+                scheduled_owners,
+            );
         });
         text.emit(I::Br { dest: done.clone() });
         state.control_flow.label(text, done);
         return;
     }
-    if let Some(owner) = struct_owner(module, ty).or_else(|| arc::class_name(ty)) {
+    let owner_kind = struct_owner(module, ty)
+        .map(|owner| (owner, true))
+        .or_else(|| arc::class_name(ty).map(|owner| (owner, false)));
+    if let Some((owner, is_struct)) = owner_kind {
         if llvm_type(ty) != Some(T::Ptr) {
             return;
         }
-        let tag = fresh(state, "stobj");
-        let done = format!("{tag}_done");
-        let walk = format!("{tag}_walk");
-        text.assign(
-            format!("{tag}_null"),
-            I::icmp(ICmpCond::Eq, T::Ptr, operand.clone(), O::null()),
-        );
-        text.emit(I::CondBr {
-            cond: O::reg(format!("{tag}_null")),
-            true_dest: done.clone(),
-            false_dest: walk.clone(),
-        });
-        state.control_flow.label(text, walk);
-        for field in class_layout_fields(module, &owner) {
-            if module.field_is_weak(&field.reference)
-                || !type_may_hold_library_handle(module, &field.ty)
-            {
-                continue;
-            }
-            let Some(offset) = field_byte_offset(module, &field.reference) else {
-                continue;
-            };
-            let Some(field_llvm) = llvm_type(&field.ty) else {
-                continue;
-            };
-            let ftag = fresh(state, "stfld");
-            text.assign(
-                format!("{ftag}_ptr"),
-                I::GetElementPtr {
-                    inbounds: false,
-                    elem_ty: T::I8,
-                    ptr: operand.clone(),
-                    indices: vec![(T::I32, O::int(i64::from(offset)))],
-                },
-            );
-            text.assign(&ftag, I::load(field_llvm, O::reg(format!("{ftag}_ptr"))));
-            emit_account_value(text, module, &field.ty, &O::reg(&ftag), state);
+        if scheduled_owners.insert(owner.clone()) {
+            pending_owners.push((owner.clone(), is_struct));
         }
-        text.emit(I::Br { dest: done.clone() });
-        state.control_flow.label(text, done);
+        text.emit(I::call(
+            T::Void,
+            &account_owner_fn_name(&owner),
+            vec![(T::Ptr, operand.clone())],
+        ));
     }
 }
 

@@ -791,6 +791,171 @@ fn core_assign_1_managed_struct_replacement_releases_previous_once() {
 }
 
 #[test]
+fn arc_audit_local_owned_vector_elements_drop_once() {
+    let path = valid_fixture("arc-audit-local-owned.bn");
+    let directory = TestDir::new("arc-audit-local-owned").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"1 2\ndrop 1\ndrop 2\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_vector_field_replacement_releases_elements_once() {
+    let path = valid_fixture("arc-audit-vector.bn");
+    let directory = TestDir::new("arc-audit-vector").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"drop 1\ndrop 2\ndone\ndrop 3\ndrop 4\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn arc_audit_local_self_assignment_preserves_vector() {
+    let path = valid_fixture("arc-audit-local.bn");
+    let directory = TestDir::new("arc-audit-local").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"11 22\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_member_temporary_receiver_preserves_owned_fields() {
+    let path = valid_fixture("arc-audit-member.bn");
+    let directory = TestDir::new("arc-audit-member").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"ok\ndrop\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_index_self_assignment_preserves_vector() {
+    let path = valid_fixture("arc-audit-index-self.bn");
+    let directory = TestDir::new("arc-audit-index-self").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"11 22\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_index_struct_replacement_preserves_owned_fields() {
+    let path = valid_fixture("arc-audit-index.bn");
+    let directory = TestDir::new("arc-audit-index").expect("create directory");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"done\ndrop 1\ndrop 2\n", "{backend}");
+    }
+}
+
+#[test]
 fn core_assign_1_self_assignment_preserves_struct_contents() {
     let path = valid_fixture("core-assign-self.bn");
     let directory = TestDir::new("core-assign-self").expect("create directory");

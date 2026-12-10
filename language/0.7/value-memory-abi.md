@@ -380,6 +380,7 @@ bn_rt_stack_check
 bn_rt_vector_nest
 bn_rt_alloc_checked
 bn_rt_arc_account_static
+bn_rt_arc_account_visit
 bn_rt_arc_address
 bn_rt_arc_box_library
 bn_rt_arc_finish_destroy
