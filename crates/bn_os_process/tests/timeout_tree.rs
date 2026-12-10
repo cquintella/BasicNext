@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 const TIMEOUT_MS: u64 = 200;
 #[cfg(windows)]
-const TIMEOUT_MS: u64 = 1000;
+// The deadline includes starting PowerShell and publishing the child's PID.
+const TIMEOUT_MS: u64 = 5_000;
 
 #[cfg(unix)]
 const RUNS: usize = 50;
@@ -45,7 +46,13 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 #[cfg(unix)]
 const GRANDCHILD_SCRIPT: &str = "sleep 60 & echo $! > \"$1\"; wait";
 #[cfg(windows)]
-const GRANDCHILD_SCRIPT: &str = "& { param($path) $p = Start-Process powershell -ArgumentList '-NoProfile -Command Start-Sleep 60' -PassThru; Set-Content -Path $path -Value $p.Id; Start-Sleep 60 }";
+const GRANDCHILD_SCRIPT: &str = r"
+param([string] $PidPath)
+$ErrorActionPreference = 'Stop'
+$child = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep 60' -PassThru
+[IO.File]::WriteAllText($PidPath, [string] $child.Id)
+Start-Sleep 60
+";
 
 fn policy() -> Policy {
     Policy {
@@ -134,6 +141,12 @@ fn wait_until_gone(pid: &str) -> bool {
 fn a_timeout_ends_the_grandchildren_and_the_capture_threads() {
     let directory = std::env::temp_dir().join(format!("bn_host_exec_tree_{}", std::process::id()));
     fs::create_dir_all(&directory).expect("directory");
+    #[cfg(windows)]
+    let script = {
+        let path = directory.join("spawn-grandchild.ps1");
+        fs::write(&path, GRANDCHILD_SCRIPT).expect("write the PowerShell fixture");
+        path
+    };
     let before = live_reader_threads();
     let mut survivors = Vec::new();
     for index in 0..RUNS {
@@ -150,7 +163,12 @@ fn a_timeout_ends_the_grandchildren_and_the_capture_threads() {
         #[cfg(windows)]
         let failure = bn_host_exec::run(
             "powershell.exe",
-            &["-NoProfile", "-Command", GRANDCHILD_SCRIPT, pid_path],
+            &[
+                "-NoProfile",
+                "-File",
+                script.to_str().expect("UTF-8 script path"),
+                pid_path,
+            ],
             &policy(),
             &OsProcessControl,
         )
