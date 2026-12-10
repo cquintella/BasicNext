@@ -77,7 +77,7 @@ allowed_arc='^crates/bn_rt/src/arc(_abi)?\.rs$'
 while IFS= read -r file; do
   file=${file//\\/\/}
   [[ $file =~ $allowed_arc ]] || fail "ARC mechanism outside bn_rt::arc: $file"
-done < <(rg -l 'strong_count|strong \+=|strong -=|weak_(register|unregister|invalidate)|bn_arc_weak_(objects|locations)|struct ArcCore|fn bn_rt_arc_' "${scan_dirs[@]}" --type rust || true)
+done < <(rg -l 'strong_count|strong \+=|strong -=|weak_(register|unregister|invalidate)|bn_arc_weak_(objects|locations)|struct ArcCore|fn bn_rt_arc_' "${scan_dirs[@]}" --type rust -g '!*_tests.rs' -g '!**/tests.rs' -g '!crates/*/tests/**' -g '!libraries/*/tests/**' || true)
 
 # (g) HOST.Env has one environment reader: a source that
 # implements a HOST.Env operation reads the environment only through

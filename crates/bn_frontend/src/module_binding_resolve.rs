@@ -667,24 +667,5 @@ fn is_declared_typed_overload(program: &Program, member: &str) -> bool {
 }
 
 #[cfg(test)]
-mod str_construct_1_tests {
-    use super::*;
-
-    #[test]
-    fn constructor_stop_uses_fallible_handle_result() {
-        let context = ModuleContext {
-            native_handle_classes: BTreeSet::new(),
-            structs: BTreeSet::new(),
-            host_aliases: BTreeMap::new(),
-            module_imports: BTreeMap::new(),
-            exported_constants: Vec::new(),
-        };
-        assert_eq!(
-            derive_result_convention(&context, None, true),
-            Ok((
-                ResultConvention::ValueOrStop(AbiType::Handle),
-                String::new()
-            ))
-        );
-    }
-}
+#[path = "module_binding_resolve_tests.rs"]
+mod str_construct_1_tests;

@@ -24,7 +24,7 @@ pub(super) fn validate_field_layouts(module: &Module) -> Result<(), Diagnostic> 
     for (class, field) in &module.weak_statics {
         if class.is_empty() || field.is_empty() {
             return Err(invalid_ir(
-                "weak static class and field names cannot be empty",
+                bn_catalog::text("frontend", "ir.weak_static_name"),
                 module_span,
             ));
         }

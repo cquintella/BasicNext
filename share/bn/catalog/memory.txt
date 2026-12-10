@@ -15,3 +15,18 @@ allocation.invalid_code = ALLOCATION_SIZE_INVALID
 allocation.too_large_code = ALLOCATION_TOO_LARGE
 msg.arc_retain_during_destruction = cannot acquire a strong reference to object {object} during destruction
 arc.destroying_code = DESTRUCTOR_RECEIVER_ESCAPE
+
+arc.slots_exhausted = ARC object slot table is exhausted
+arc.retain_overflow = ARC retain count overflow on object {id}
+arc.verify_env = BN_ARC_VERIFY
+arc.retain_overflow_code = RETAIN_OVERFLOW
+arc.core_unavailable = ARC core is unavailable during teardown or reentrant borrow
+arc.invalid_class_pointer = arc register received an invalid class name pointer
+arc.boxed_retain_count_overflow = boxed aggregate reference count overflow
+arc.boxed_release_nonpositive = boxed aggregate release on non-positive count {current}
+arc.boxed_release_invalid_pointer = boxed aggregate release received an invalid or dead box pointer
+arc.boxed_retain_nonpositive = boxed aggregate retain on non-positive count {current}
+arc.boxed_retain_invalid_pointer = boxed aggregate retain received an invalid or dead box pointer
+arc.boxed_live_count = boxed aggregates still live={leaked_boxes}
+arc.aggregate_alloc_failed = native aggregate allocation of {bytes} bytes failed
+arc.runtime_retain_overflow = runtime handle reference count overflow

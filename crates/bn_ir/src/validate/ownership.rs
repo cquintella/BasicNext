@@ -385,7 +385,7 @@ fn check_instructions(
         }
         if weak_store_captures_previous(types, function, instruction) {
             return Err(invalid_ir(
-                "a weak store cannot capture a previous owned value",
+                bn_catalog::text("frontend", "ir.weak_store_previous"),
                 span,
             ));
         }

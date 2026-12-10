@@ -785,42 +785,9 @@ pub(crate) fn weak_store_operand(
     LlvmOperand::reg(&tag)
 }
 
-/// Registers the allocation at `base` (an object of the class named by the
-/// constant `class`, or a region for `None`) in the ARC core and stores the
-/// id in its header.
-pub(crate) fn register(
-    text: &mut crate::ir::LlvmModule,
-    destination: ValueId,
-    class: Option<&str>,
-    base: &LlvmOperand,
-    state: &EmissionState,
-) {
-    let tag = format!("arcid{}", destination.0);
-    let (line, column) = site(state);
-    text.assign(
-        &tag,
-        crate::runtime_abi::ARC_REGISTER.call([
-            class.map_or_else(LlvmOperand::null, LlvmOperand::global),
-            base.clone(),
-            LlvmOperand::int(line),
-            LlvmOperand::int(column),
-        ]),
-    );
-    text.assign(
-        format!("{tag}_ptr"),
-        LlvmInst::GetElementPtr {
-            inbounds: false,
-            elem_ty: LlvmType::I8,
-            ptr: base.clone(),
-            indices: vec![(I64, LlvmOperand::int(arc_runtime::ID_OFFSET))],
-        },
-    );
-    text.emit(LlvmInst::store(
-        I64,
-        LlvmOperand::reg(&tag),
-        LlvmOperand::reg(format!("{tag}_ptr")),
-    ));
-}
+#[path = "arc_registration.rs"]
+mod arc_registration;
+pub(crate) use arc_registration::register;
 
 /// The explicit ownership instructions: `Retain`, `Take`, `TakeMember`,
 /// `EndBinding`. Returns `false` for any other instruction.

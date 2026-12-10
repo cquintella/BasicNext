@@ -77,7 +77,11 @@ impl ThreadCore {
         if crate::trap_abi::has_trapped() {
             return;
         }
-        let all_domains = trace_enabled(std::env::var("BN_ARC_VERIFY").ok().as_deref());
+        let all_domains = trace_enabled(
+            std::env::var(bn_catalog::text("memory", "arc.verify_env"))
+                .ok()
+                .as_deref(),
+        );
         let live = self.unaccounted_live_objects(all_domains);
         let leaked_boxes = if all_domains {
             self.live_box_count()
@@ -99,7 +103,11 @@ impl ThreadCore {
                     code: INVALID_IR_CODE,
                     facts: vec![(
                         "detail",
-                        format!("boxed aggregates still live={leaked_boxes}"),
+                        bn_catalog::fill(
+                            "memory",
+                            "arc.boxed_live_count",
+                            &[("leaked_boxes", &leaked_boxes)],
+                        ),
                     )],
                 });
             }
@@ -145,7 +153,7 @@ thread_local! {
     };
 }
 
-#[path = "arc_account.rs"]
+#[path = "arc_abi/account.rs"]
 mod account;
 
 #[allow(
@@ -214,16 +222,17 @@ fn with_core<R>(operation: impl FnOnce(&mut ArcCore) -> R) -> R {
     try_with_core(operation).expect("ARC core available in test")
 }
 
+fn record_invalid_arc(detail: impl Into<String>) {
+    record_failure(RuntimeFailure {
+        code: INVALID_IR_CODE,
+        facts: vec![("detail", detail.into())],
+    });
+}
+
 /// Records an `INVALID_IR` failure when an ABI call cannot access the thread's
 /// ARC core due to thread teardown or reentrant borrowing.
 fn report_core_unavailable() {
-    record_failure(RuntimeFailure {
-        code: INVALID_IR_CODE,
-        facts: vec![(
-            "detail",
-            "ARC core is unavailable during teardown or reentrant borrow".to_owned(),
-        )],
-    });
+    record_invalid_arc(bn_catalog::text("memory", "arc.core_unavailable"));
 }
 
 /// Records one strong reference to library object `id` held by a `STATIC`
@@ -271,17 +280,14 @@ fn site(line: u32, column: u32) -> Site {
     Site { line, column }
 }
 
-const RETAIN_OVERFLOW_CODE: &str = "RETAIN_OVERFLOW";
-const ALLOCATION_TOO_LARGE_CODE: &str = "ALLOCATION_TOO_LARGE";
-
 /// Records the failure for the caller to report before resuming ownership operations.
 fn report_arc_failure(error: ArcError) {
     record_failure(RuntimeFailure {
         code: match error {
             ArcError::Destroying(_) => bn_catalog::text("memory", "arc.destroying_code"),
             ArcError::NotAlive(_) => INVALID_IR_CODE,
-            ArcError::RetainOverflow(_) => RETAIN_OVERFLOW_CODE,
-            ArcError::SlotsExhausted => ALLOCATION_TOO_LARGE_CODE,
+            ArcError::RetainOverflow(_) => bn_catalog::text("memory", "arc.retain_overflow_code"),
+            ArcError::SlotsExhausted => bn_catalog::text("memory", "allocation.too_large_code"),
         },
         facts: vec![("detail", error.to_string())],
     });
@@ -307,13 +313,7 @@ pub extern "C" fn bn_rt_arc_register(
         // SAFETY: emitted code passes a `'static` NUL-terminated class-name
         // constant (`@.bn_cls_*`).
         let Some(class) = (unsafe { bn_abi::bounded_static_str(class) }) else {
-            record_failure(RuntimeFailure {
-                code: INVALID_IR_CODE,
-                facts: vec![(
-                    "detail",
-                    "arc register received an invalid class name pointer".to_owned(),
-                )],
-            });
+            record_invalid_arc(bn_catalog::text("memory", "arc.invalid_class_pointer"));
             abort_recorded_failure();
         };
         let Ok(address) = u64::try_from(object.expose_provenance()) else {
@@ -354,10 +354,10 @@ fn abort_recorded_failure() -> ! {
 /// overflows `usize::MAX`, preventing premature release after saturation.
 pub(crate) fn abort_retain_overflow() -> ! {
     record_failure(RuntimeFailure {
-        code: RETAIN_OVERFLOW_CODE,
+        code: bn_catalog::text("memory", "arc.retain_overflow_code"),
         facts: vec![(
             "detail",
-            "runtime handle reference count overflow".to_owned(),
+            bn_catalog::text("memory", "arc.runtime_retain_overflow").to_owned(),
         )],
     });
     abort_recorded_failure();
@@ -609,10 +609,10 @@ pub extern "C" fn bn_rt_alloc_checked(bytes: u64) -> *mut c_void {
 fn abort_allocation_failed(bytes: u64) -> ! {
     crate::trap_abi::mark_trapped();
     record_failure(RuntimeFailure {
-        code: ALLOCATION_TOO_LARGE_CODE,
+        code: bn_catalog::text("memory", "allocation.too_large_code"),
         facts: vec![(
             "detail",
-            format!("native aggregate allocation of {bytes} bytes failed"),
+            bn_catalog::fill("memory", "arc.aggregate_alloc_failed", &[("bytes", &bytes)]),
         )],
     });
     crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
@@ -693,34 +693,29 @@ fn retire_live_box(rc: *mut i64) -> bool {
 pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
     catch_unwind(|| {
         if rc.is_null() || !rc.is_aligned() || !is_live_box(rc) {
-            record_failure(RuntimeFailure {
-                code: INVALID_IR_CODE,
-                facts: vec![(
-                    "detail",
-                    "boxed aggregate retain received an invalid or dead box pointer".to_owned(),
-                )],
-            });
+            record_invalid_arc(bn_catalog::text(
+                "memory",
+                "arc.boxed_retain_invalid_pointer",
+            ));
             return -1;
         }
         // SAFETY: `rc` is non-null, aligned for `i64`, and verified live in this
         // thread's `live_boxes` set (single-thread owned, not yet freed).
         let current = unsafe { rc.read() };
         if current <= 0 {
-            record_failure(RuntimeFailure {
-                code: INVALID_IR_CODE,
-                facts: vec![(
-                    "detail",
-                    format!("boxed aggregate retain on non-positive count {current}"),
-                )],
-            });
+            record_invalid_arc(bn_catalog::fill(
+                "memory",
+                "arc.boxed_retain_nonpositive",
+                &[("current", &current)],
+            ));
             return -1;
         }
         let Some(next) = current.checked_add(1) else {
             record_failure(RuntimeFailure {
-                code: RETAIN_OVERFLOW_CODE,
+                code: bn_catalog::text("memory", "arc.retain_overflow_code"),
                 facts: vec![(
                     "detail",
-                    "boxed aggregate reference count overflow".to_owned(),
+                    bn_catalog::text("memory", "arc.boxed_retain_count_overflow").to_owned(),
                 )],
             });
             return -1;
@@ -742,26 +737,21 @@ pub extern "C" fn bn_rt_boxed_retain(rc: *mut i64) -> i32 {
 pub extern "C" fn bn_rt_boxed_release(rc: *mut i64) -> i32 {
     catch_unwind(|| {
         if rc.is_null() || !rc.is_aligned() || !is_live_box(rc) {
-            record_failure(RuntimeFailure {
-                code: INVALID_IR_CODE,
-                facts: vec![(
-                    "detail",
-                    "boxed aggregate release received an invalid or dead box pointer".to_owned(),
-                )],
-            });
+            record_invalid_arc(bn_catalog::text(
+                "memory",
+                "arc.boxed_release_invalid_pointer",
+            ));
             return -1;
         }
         // SAFETY: `rc` is non-null, aligned for `i64`, and verified live in this
         // thread's `live_boxes` set (single-thread owned, not yet freed).
         let current = unsafe { rc.read() };
         if current <= 0 {
-            record_failure(RuntimeFailure {
-                code: INVALID_IR_CODE,
-                facts: vec![(
-                    "detail",
-                    format!("boxed aggregate release on non-positive count {current}"),
-                )],
-            });
+            record_invalid_arc(bn_catalog::fill(
+                "memory",
+                "arc.boxed_release_nonpositive",
+                &[("current", &current)],
+            ));
             return -1;
         }
         let next = current - 1;

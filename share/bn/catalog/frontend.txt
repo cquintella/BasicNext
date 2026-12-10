@@ -128,3 +128,8 @@ msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {to
 msg.use_version_newer = recommends newer Basic Next {requested} (toolchain is {toolchain})
 msg.use_version_malformed = malformed directive '{raw}'; expected //use_version=X.Y.Z
 msg.destructor_receiver_static_escape = a DESTRUCTOR cannot store a strong reference to SELF in STATIC storage
+
+ir.weak_static_index = weak static field cannot be indexed
+ir.weak_static_type = weak static field must have a class or interface reference type
+ir.weak_static_name = weak static class and field names cannot be empty
+ir.weak_store_previous = a weak store cannot capture a previous owned value

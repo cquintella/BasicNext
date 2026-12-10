@@ -658,7 +658,10 @@ fn validate_instruction_types(
         super::Instruction::SetStaticIndex { class, field, .. }
             if module.static_is_weak(class, field) =>
         {
-            return Err(invalid_ir("weak static field cannot be indexed", span));
+            return Err(invalid_ir(
+                bn_catalog::text("frontend", "ir.weak_static_index"),
+                span,
+            ));
         }
         super::Instruction::LoadStatic {
             class, field, ty, ..
@@ -667,7 +670,7 @@ fn validate_instruction_types(
             class, field, ty, ..
         } if module.static_is_weak(class, field) && !is_weak_reference_type(module, ty) => {
             return Err(invalid_ir(
-                "weak static field must have a class or interface reference type",
+                bn_catalog::text("frontend", "ir.weak_static_type"),
                 span,
             ));
         }
@@ -981,49 +984,9 @@ fn is_weak_reference_type(module: &Module, ty: &Type) -> bool {
     }
 }
 
-fn validate_successor_bounds(
-    block: &super::BasicBlock,
-    block_count: u32,
-    span: super::Span,
-) -> Result<(), Diagnostic> {
-    let targets = block_successors(&block.terminator);
-    if targets.iter().any(|target| *target >= block_count) {
-        return Err(invalid_ir(
-            "terminator references a basic block that does not exist",
-            span,
-        ));
-    }
-    Ok(())
-}
-
-fn block_successors(terminator: &Terminator) -> Vec<u32> {
-    match terminator {
-        Terminator::Jump { target } => vec![target.0],
-        Terminator::Branch {
-            then_block,
-            else_block,
-            ..
-        } => vec![then_block.0, else_block.0],
-        Terminator::Return { .. } | Terminator::Stop { .. } => Vec::new(),
-    }
-}
-
-fn reachable_blocks(entry: usize, successors: &[Vec<u32>]) -> Vec<bool> {
-    let mut reachable = vec![false; successors.len()];
-    let mut pending = vec![entry];
-    while let Some(index) = pending.pop() {
-        if reachable[index] {
-            continue;
-        }
-        reachable[index] = true;
-        pending.extend(
-            successors[index]
-                .iter()
-                .filter_map(|target| usize::try_from(*target).ok()),
-        );
-    }
-    reachable
-}
+#[path = "validate/control_flow.rs"]
+mod control_flow;
+use control_flow::{block_successors, reachable_blocks, validate_successor_bounds};
 
 #[cfg(test)]
 #[path = "validate/kind_tests.rs"]

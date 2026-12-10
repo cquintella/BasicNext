@@ -100,8 +100,12 @@ impl fmt::Display for ArcError {
                     &[("object", &id.to_string())],
                 )
             ),
-            Self::RetainOverflow(id) => write!(f, "ARC retain count overflow on object {id}"),
-            Self::SlotsExhausted => write!(f, "ARC object slot table is exhausted"),
+            Self::RetainOverflow(id) => f.write_str(&bn_catalog::fill(
+                "memory",
+                "arc.retain_overflow",
+                &[("id", &id)],
+            )),
+            Self::SlotsExhausted => f.write_str(bn_catalog::text("memory", "arc.slots_exhausted")),
         }
     }
 }

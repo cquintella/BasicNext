@@ -248,25 +248,5 @@ fn derive_single_type(module: &ModuleSource, ty: &str, widen_int: bool) -> AbiTy
 }
 
 #[cfg(test)]
-mod str_construct_1_tests {
-    use super::*;
-
-    #[test]
-    fn constructor_stop_uses_fallible_handle_result() {
-        let module = ModuleSource::parse(
-            "EXPORT CLASS Widget EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION CONSTRUCTOR()\nEND CLASS\n",
-        )
-        .expect("valid native module");
-        let signature = module
-            .signatures()
-            .find_map(|(name, signature)| (name == "Widget.CONSTRUCTOR").then_some(signature))
-            .expect("constructor");
-        assert_eq!(
-            derive_result(&module, signature, true),
-            Ok((
-                ResultConvention::ValueOrStop(AbiType::Handle),
-                String::new()
-            ))
-        );
-    }
-}
+#[path = "resolve_tests.rs"]
+mod str_construct_1_tests;

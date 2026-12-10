@@ -129,9 +129,9 @@ pub extern "C" fn bn_rt_exec_run(
     else {
         crate::error_abi::set_error_report(
             1,
-            "HOST.Exec.Run",
-            "exec result table exhausted",
-            "ALLOCATION_TOO_LARGE",
+            bn_catalog::text("exec", "run.operation"),
+            bn_catalog::text("exec", "run.table_exhausted"),
+            bn_catalog::text("memory", "allocation.too_large_code"),
         );
         return 1;
     };

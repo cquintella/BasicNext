@@ -1373,7 +1373,7 @@ crates/bn_ir/src/validate.rs	prose	return value does not match the function retu
 crates/bn_ir/src/validate.rs	prose	static member class and field names cannot be empty
 crates/bn_ir/src/validate.rs	prose	stop code must have an integer type
 crates/bn_ir/src/validate.rs	prose	stored value does not match its declared type
-crates/bn_ir/src/validate.rs	prose	terminator references a basic block that does not exist
+crates/bn_ir/src/validate/control_flow.rs	prose	terminator references a basic block that does not exist
 crates/bn_ir/src/validate.rs	prose	terminator value is not defined
 crates/bn_ir/src/validate.rs	prose	unary operand has no type
 crates/bn_ir/src/validate.rs	prose	unary operator {operator} has incompatible operand/result types

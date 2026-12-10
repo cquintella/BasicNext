@@ -47,3 +47,5 @@ msg.vector_field_store_on_non_vector_type = vector field store on non-vector typ
 msg.vector_allocation_failed = vector allocation failed
 msg.dynamic_vector_copy_or_alias = copy or alias of a dynamically sized vector
 msg.dynamic_vector_return = returning a dynamically sized vector
+
+layout.multidimensional_struct_vector = Target native does not support a multidimensional vector field in STRUCT {owner}

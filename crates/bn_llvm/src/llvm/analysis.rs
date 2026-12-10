@@ -33,8 +33,10 @@ pub(crate) fn validate_struct_layouts(
         {
             return Err(crate::lowering_error::LoweringError::at(
                 bn_diag::DiagId::TARGET_UNSUPPORTED_OP,
-                format!(
-                    "Target native does not support a multidimensional vector field in STRUCT {owner}"
+                bn_catalog::fill(
+                    "llvm",
+                    "layout.multidimensional_struct_vector",
+                    &[("owner", &owner)],
                 ),
                 layout.span,
             ));
