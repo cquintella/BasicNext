@@ -124,6 +124,18 @@ impl StaticState {
             params: vec![T::I64],
             variadic: false,
         });
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: "bn_rt_arc_account_push".to_owned(),
+            ret: T::Void,
+            params: vec![T::Ptr, T::Ptr],
+            variadic: false,
+        });
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: "bn_rt_arc_account_drain".to_owned(),
+            ret: T::Void,
+            params: Vec::new(),
+            variadic: false,
+        });
         let mut pending_owners = Vec::<(String, bool)>::new();
         let mut scheduled_owners = HashSet::<String>::new();
         let mut account = LlvmFunction::new_definition(STATICS_ACCOUNT, T::Void, Vec::new());
@@ -147,6 +159,7 @@ impl StaticState {
                 &mut scheduled_owners,
             );
         }
+        text.emit(I::call(T::Void, "bn_rt_arc_account_drain", Vec::new()));
         text.emit(I::Ret { val: None });
         text.end_function();
         let _ = state.control_flow.resolve(text);
@@ -482,8 +495,11 @@ fn emit_account_value(
         }
         text.emit(I::call(
             T::Void,
-            &account_owner_fn_name(&owner),
-            vec![(T::Ptr, operand.clone())],
+            "bn_rt_arc_account_push",
+            vec![
+                (T::Ptr, operand.clone()),
+                (T::Ptr, O::global(account_owner_fn_name(&owner))),
+            ],
         ));
     }
 }

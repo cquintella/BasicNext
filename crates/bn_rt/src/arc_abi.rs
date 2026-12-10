@@ -145,6 +145,31 @@ thread_local! {
     };
 }
 
+#[path = "arc_account.rs"]
+mod account;
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI export for bounded STATIC accounting work"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_account_push(
+    object: *mut c_void,
+    visitor: Option<account::AccountVisitor>,
+) {
+    if !matches!(catch_unwind(|| account::push(object, visitor)), Ok(true)) {
+        account::abort_pending();
+    }
+}
+
+#[allow(unsafe_code, reason = "C ABI export for iterative STATIC accounting")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_account_drain() {
+    if !matches!(catch_unwind(account::drain), Ok(true)) {
+        account::abort_pending();
+    }
+}
+
 /// Each core owns a disjoint 16-bit slice of the 32-bit generation space
 /// (`(core_tag << 16) | 1..=0xFFFF`). Slots retire permanently at the top of
 /// their core's partition, so generations never wrap into another core's range.

@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/arc_library_objects::arc_audit_account_deep_static_chain_does_not_overflow_stack",
     "fixture::tests/grammar/valid/arc-audit-index.bn",
     "fixture::tests/grammar/valid/arc-audit-index-self.bn",
     "fixture::tests/grammar/valid/arc-audit-local.bn",

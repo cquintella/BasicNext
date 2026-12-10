@@ -288,6 +288,40 @@ END FUNCTION
 }
 
 #[test]
+fn arc_audit_account_deep_static_chain_does_not_overflow_stack() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC counter AS S.Counter OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Roots
+    PUBLIC STATIC root AS Node OR NULL = NULL
+END CLASS
+FUNCTION Start() AS VOID
+    FOR i AS INTEGER = 1 TO 1000000
+        LET n AS Node = NEW Node()
+        n.next = Roots.root
+        Roots.root = n
+    END FOR
+    PRINT \"built\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-account-deep", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"built\n", "{backend}");
+    }
+}
+
+#[test]
 fn nested_library_handles_in_struct_and_vector_release_on_both_backends() {
     let program = "\
 IMPORT BNAbiShapes AS S

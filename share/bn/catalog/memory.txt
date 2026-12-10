@@ -1,6 +1,8 @@
 # Pointer-region allocation texts (`NEW T[n]`) shared by bni and bnc. One
 # `key = value` per line; code refers to the key, never to the value.
 
+arc.account_work_limit = STATIC accounting work limit exceeded
+
 # ALLOCATION_SIZE_INVALID detail: the element count is negative.
 allocation.negative = numeric NEW length cannot be negative
 # ALLOCATION_TOO_LARGE details.
