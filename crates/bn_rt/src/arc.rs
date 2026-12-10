@@ -681,6 +681,9 @@ fn library_box_class_matches(registered: &str, requested: &str) -> bool {
         && id_str.bytes().all(|byte| byte.is_ascii_digit())
         && !base.is_empty()
     {
+        if registered.starts_with('#') {
+            return false;
+        }
         let registered_base = registered.rsplit('.').next().unwrap_or(registered);
         return registered_base == base;
     }

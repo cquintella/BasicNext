@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn library_box_rejects_homonymous_class_from_another_module() {
+    let mut core = ArcCore::default();
+    let id = core.register_library(Cow::Borrowed("#2.Counter"), 0, None, Site::default());
+    assert_eq!(core.library_box_for_class(id, "#3.Counter"), None);
+}
+
+#[test]
 fn an_object_dies_with_its_last_strong_reference() {
     let mut core = ArcCore::default();
     let id = core.register("Box", 0, Site::default());
