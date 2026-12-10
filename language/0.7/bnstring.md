@@ -80,6 +80,7 @@ when leading/trailing whitespace should be ignored):
 | `CONSTRUCTOR(s AS STRING)` | Store `s` |
 | `Len() AS INTEGER` | Count of Unicode scalar values (`LEN(value)`) |
 | `Length() AS INTEGER` | Synonym of `Len()` |
+| `IsEmpty() AS BOOLEAN` | `TRUE` exactly when the stored string has no Unicode scalar values |
 | `LowCaps() AS S.String` | Unicode lowercase |
 | `HiCaps() AS S.String` | Unicode uppercase |
 | `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at 0-based `i`, or `NULL` if OOB |

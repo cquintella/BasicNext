@@ -23,6 +23,9 @@ FUNCTION Start() AS VOID
     LET s AS S.String = NEW S.String("  hello,world,bn  ")
     PRINT "Len=", s.Len()
     PRINT "Length=", s.Length()
+    LET empty AS S.String = NEW S.String("")
+    PRINT "IsEmpty(empty)=", empty.IsEmpty()
+    PRINT "IsEmpty(nonempty)=", s.IsEmpty()
     PRINT "LowCaps=", s.LowCaps().ToString()
     PRINT "HiCaps=", s.HiCaps().ToString()
 
