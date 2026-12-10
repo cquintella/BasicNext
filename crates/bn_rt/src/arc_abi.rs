@@ -325,6 +325,19 @@ fn abort_recorded_failure() -> ! {
     std::process::exit(1);
 }
 
+/// Traps immediately when a non-ArcCore runtime handle's reference count
+/// overflows `usize::MAX`, preventing premature release after saturation.
+pub(crate) fn abort_retain_overflow() -> ! {
+    record_failure(RuntimeFailure {
+        code: RETAIN_OVERFLOW_CODE,
+        facts: vec![(
+            "detail",
+            "runtime handle reference count overflow".to_owned(),
+        )],
+    });
+    abort_recorded_failure();
+}
+
 /// Registers a library payload of `class` with its `destructor` in this
 /// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
 /// empty, unterminated, not UTF-8, or if slots are exhausted).

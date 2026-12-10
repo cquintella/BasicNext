@@ -64,8 +64,10 @@ impl Executor<'_, '_> {
                 let last = self.arc.release(oid, site).map_err(|err| {
                     runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                 })?;
-                if last && let Some((destructor, payload)) = self.arc.library_destructor(oid) {
-                    bn_abi::run_library_destructor(destructor, payload);
+                if last {
+                    if let Some((destructor, payload)) = self.arc.library_destructor(oid) {
+                        bn_abi::run_library_destructor(destructor, payload);
+                    }
                     self.arc.finish_destroy(oid).map_err(|err| {
                         runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                     })?;

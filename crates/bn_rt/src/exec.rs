@@ -122,13 +122,19 @@ pub extern "C" fn bn_rt_exec_run(
         stderr,
         holders: 1,
     };
-    let id = RESULTS
+    let Some(id) = RESULTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(result, usize::MAX)
-        // Refused only past 2^32 live results, each holding heap memory: that is
-        // allocation failure, reported as such.
-        .unwrap_or_else(|| std::alloc::handle_alloc_error(std::alloc::Layout::new::<ExecResult>()));
+    else {
+        crate::error_abi::set_error_report(
+            1,
+            "HOST.Exec.Run",
+            "exec result table exhausted",
+            "ALLOCATION_TOO_LARGE",
+        );
+        return 1;
+    };
     // SAFETY: `out_result` was checked non-null above and points to the
     // caller's result slot.
     unsafe { *out_result = id.cast_unsigned() };
@@ -179,7 +185,11 @@ pub extern "C" fn bn_rt_exec_result_retain(handle: u64) -> i32 {
         .and_then(|id| results.get_mut(id))
     {
         Some(result) => {
-            result.holders = result.holders.saturating_add(1);
+            let Some(next) = result.holders.checked_add(1) else {
+                drop(results);
+                crate::arc_abi::abort_retain_overflow();
+            };
+            result.holders = next;
             0
         }
         None => crate::arc_abi::abort_use_after_release(),

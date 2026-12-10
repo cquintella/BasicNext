@@ -133,6 +133,12 @@ impl Drop for TaskOutcome {
             if !ptr.is_null() {
                 bn_rt_str_release(ptr);
             }
+        } else if self.result.0.kind == BnCallbackValueKind::Handle {
+            // SAFETY: when kind is Handle, `payload.handle` is the task's owned ARC handle id.
+            let handle = unsafe { self.result.0.payload.handle };
+            if handle != 0 {
+                let _ = crate::arc_abi::bn_rt_arc_release(handle, 0, 0);
+            }
         }
         let msg = self.error.0.message;
         if !msg.is_null() {
@@ -174,7 +180,7 @@ impl CoreTaskPool {
                             guard.pop_front()
                         };
                         if let Some(job) = job {
-                            job();
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
                         }
                     }
                 });
@@ -326,9 +332,10 @@ pub extern "C" fn bn_rt_core_async_submit(
         drop_fn: drop_context,
     };
     if out_task.is_null()
+        || !out_task.is_aligned()
         || task.is_none()
         || argument_count > CORE_TASK_MAX_ARGUMENTS
-        || (argument_count > 0 && arguments.is_null())
+        || (argument_count > 0 && (arguments.is_null() || !arguments.is_aligned()))
     {
         return record_error(
             ctx,
@@ -444,6 +451,16 @@ pub extern "C" fn bn_rt_core_async_await(
     out_error: *mut BnCallbackError,
 ) -> i32 {
     const OPERATION: &str = "AWAIT";
+    if (!out_result.is_null() && !out_result.is_aligned())
+        || (!out_error.is_null() && !out_error.is_aligned())
+    {
+        return record_error(
+            ctx,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_invalid_args"),
+        );
+    }
     if !(CORE_TASK_TIMEOUT_MIN_MS..=CORE_TASK_TIMEOUT_MAX_MS).contains(&timeout_ms) {
         return record_error(
             ctx,
@@ -507,14 +524,21 @@ pub extern "C" fn bn_rt_core_async_await(
         if !ptr.is_null() {
             bn_rt_str_retain(ptr);
         }
+    } else if result.kind == BnCallbackValueKind::Handle {
+        // Retain so repeated AWAIT calls do not double-release the ARC handle.
+        // SAFETY: `payload.handle` is a valid ARC handle id when kind is Handle.
+        let handle = unsafe { result.payload.handle };
+        if handle != 0 {
+            let _ = crate::arc_abi::bn_rt_arc_retain(handle, 0, 0);
+        }
     }
 
     if !out_result.is_null() {
-        // SAFETY: `out_result` is non-null and writable.
+        // SAFETY: `out_result` is non-null, aligned (checked at entry), and writable.
         unsafe { *out_result = result };
     }
     if !out_error.is_null() {
-        // SAFETY: `out_error` is non-null and writable.
+        // SAFETY: `out_error` is non-null, aligned (checked at entry), and writable.
         unsafe { *out_error = error };
     }
     if error.code != 0 {

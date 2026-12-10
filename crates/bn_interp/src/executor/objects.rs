@@ -11,14 +11,17 @@ impl Executor<'_, '_> {
             .get(class)
             .map_or(0, |layout| layout.fields.len());
         let handle = self.register_allocation(class, span);
-        self.objects.insert(
+        if let Err(err) = self.objects.insert(
             handle,
             1,
             Instance {
                 fields: vec![Value::Null; field_count].into_boxed_slice(),
             },
             span,
-        )?;
+        ) {
+            self.rollback_allocation(handle, span);
+            return Err(err);
+        }
         Ok(Value::Object {
             handle,
             class: shared_string(class),
@@ -51,11 +54,25 @@ impl Executor<'_, '_> {
         })?;
         let initial = pointer_element_default(element, span)?;
         let handle = self.register_allocation(&display_element(element), span);
-        self.memory.insert(handle, count, initial, span)?;
+        if let Err(err) = self.memory.insert(handle, count, initial, span) {
+            self.rollback_allocation(handle, span);
+            return Err(err);
+        }
         let code = bn_types::alternatives::member_code(element).unwrap_or(0);
         Ok(Value::Pointer {
             handle,
             element: code,
         })
+    }
+
+    fn rollback_allocation(&mut self, handle: Handle, span: Span) {
+        let oid = bn_rt::arc::ObjectId::from_parts(handle.slot, handle.generation);
+        let site = bn_rt::arc::Site {
+            line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
+            column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+        };
+        if let Ok(true) = self.arc.release(oid, site) {
+            let _ = self.arc.finish_destroy(oid);
+        }
     }
 }

@@ -1085,6 +1085,96 @@ END FUNCTION
 }
 
 #[test]
+fn arc_audit_vector_multidimensional_class_field() {
+    let source = r"
+CLASS MatrixBox
+    PUBLIC items AS INTEGER[2][2]
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SELF.items = [[5, 6], [7, 8]]
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET m AS MatrixBox = NEW MatrixBox()
+    PRINT m.items[0][0], m.items[1][1]
+    m.items = [[10, 20], [30, 40]]
+    PRINT m.items[0][1], m.items[1][0]
+END FUNCTION
+";
+    for (backend, output) in run_inline_arc_parity("arc-audit-vector-2d", source) {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"5 8\n20 30\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_value_struct_literal_union_and_weak() {
+    let source = r#"
+CLASS Item
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.id = n
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+STRUCT Inner
+    it AS Item OR NULL = NULL
+    w AS WEAK Item OR NULL = NULL
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET a AS Item OR NULL = NEW Item(5)
+    LET box AS Inner = [NEW Item(9), a]
+    PRINT box.it IS Item, box.w IS Item
+    a = NULL
+    PRINT box.w IS NULL
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-value", source) {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"TRUE TRUE\ndrop 5\nTRUE\ndrop 9\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn arc_audit_interp_struct_weak_and_lifecycle_parity() {
+    let source = r#"
+CLASS Item
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.id = n
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+STRUCT Holder
+    weak_ref AS WEAK Item OR NULL = NULL
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET obj AS Item OR NULL = NEW Item(11)
+    LET h AS Holder
+    h.weak_ref = obj
+    PRINT h.weak_ref IS Item
+    obj = NULL
+    PRINT h.weak_ref IS NULL
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-interp", source) {
+        assert_success(&output, backend);
+        assert_eq!(output.stdout, b"TRUE\ndrop 11\nTRUE\n", "{backend}");
+    }
+}
+
+#[test]
 fn arc_audit_index_self_assignment_preserves_vector() {
     let path = valid_fixture("arc-audit-index-self.bn");
     let directory = TestDir::new("arc-audit-index-self").expect("create directory");

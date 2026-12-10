@@ -245,6 +245,20 @@ pub(crate) fn emit_allocate(
     let bytes = object_bytes.max(u64::from(OBJECT_HEADER_BYTES) + 4);
     let args = vec![(T::I64, O::int(1)), (T::I64, O::uint(bytes))];
     text.assign(format!("v{dest}"), I::call(T::Ptr, "calloc", args));
+    let r = |prefix: &str| O::reg(format!("{prefix}{dest}"));
+    text.assign(
+        format!("allocnull{dest}"),
+        I::icmp(ICmpCond::Eq, T::Ptr, O::reg(format!("v{dest}")), O::null()),
+    );
+    traps::emit_trap(
+        text,
+        site.block_id,
+        site.state,
+        &r("allocnull"),
+        format!("allocreserved{dest}"),
+        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+        vec![("detail", memory_fact("allocation.not_reserved"))],
+    );
 }
 
 /// A catalog text of the `memory` domain as a trap fact.
@@ -314,6 +328,73 @@ pub(crate) fn emit_vector_field_store(
 ) {
     let tag = state.continuation_count;
     state.continuation_count += 1;
+    if let Some(nested) = nest(field_ty) {
+        let storage = nested.storage();
+        let size_ptr = format!("vcopy_nsizeptr_{tag}");
+        text.assign(
+            &size_ptr,
+            I::gep(storage, O::null(), vec![(T::I32, O::int(1))]),
+        );
+        text.assign(
+            format!("vcopy_bytes_{tag}"),
+            I::cast(CastOp::PtrToInt, T::Ptr, O::reg(&size_ptr), T::I64),
+        );
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: crate::runtime_abi::ALLOC_CHECKED.name.to_string(),
+            ret: T::Ptr,
+            params: vec![T::I64],
+            variadic: false,
+        });
+        text.declare_external(crate::ir::abi::ExternalSignature {
+            name: "bn_rt_vector_nest".to_string(),
+            ret: T::Void,
+            params: vec![T::Ptr, T::Ptr, T::Ptr, T::Ptr, T::I32, T::I64],
+            variadic: false,
+        });
+        text.assign(
+            format!("vcopy_buf_{tag}"),
+            I::call(
+                T::Ptr,
+                crate::runtime_abi::ALLOC_CHECKED.name,
+                vec![(T::I64, O::reg(format!("vcopy_bytes_{tag}")))],
+            ),
+        );
+        text.assign(
+            format!("vcopy_src_{tag}"),
+            I::extract(vector_ty(), source_val.clone(), 0),
+        );
+        text.assign(
+            format!("vcopy_len_{tag}"),
+            I::extract(vector_ty(), source_val, 1),
+        );
+        nested.emit_copy(
+            text,
+            &O::reg(format!("vcopy_buf_{tag}")),
+            O::reg(format!("vcopy_src_{tag}")),
+        );
+        text.assign(
+            format!("vcopy_old_{tag}"),
+            I::load(vector_ty(), dest_ptr.clone()),
+        );
+        let old = I::extract(vector_ty(), O::reg(format!("vcopy_old_{tag}")), 0);
+        text.assign(format!("vcopy_oldptr_{tag}"), old);
+        if !defer_previous_free {
+            free(text, O::reg(format!("vcopy_oldptr_{tag}")));
+        }
+        emit_fat(
+            text,
+            format!("vcopy_fat0_{tag}"),
+            format!("vcopy_fat_{tag}"),
+            O::reg(format!("vcopy_buf_{tag}")),
+            O::reg(format!("vcopy_len_{tag}")),
+        );
+        text.emit(I::store(
+            vector_ty(),
+            O::reg(format!("vcopy_fat_{tag}")),
+            dest_ptr,
+        ));
+        return;
+    }
     let Type::Vector { element, .. } = field_ty else {
         unreachable!(
             "{}",

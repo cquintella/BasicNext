@@ -97,3 +97,33 @@ fn null_pointers_and_overflowing_dimensions_are_rejected_safely() {
     );
     assert!(rows[0].elements.is_null());
 }
+
+#[test]
+#[allow(clippy::cast_ptr_alignment)] // Intentionally constructs a misaligned pointer to test rejection.
+fn arc_audit_abi_vector_nest_rejects_unaligned_and_i32_overflow() {
+    let mut raw_buf = [0_u8; 64];
+    let unaligned_rows = raw_buf.as_mut_ptr().wrapping_add(1).cast::<Row>();
+    let dims = [2_u32, 2_u32];
+    bn_rt_vector_nest(
+        unaligned_rows,
+        raw_buf.as_mut_ptr(),
+        std::ptr::null(),
+        dims.as_ptr(),
+        2,
+        4,
+    );
+    let mut rows = [Row {
+        elements: std::ptr::null_mut(),
+        length: 0,
+    }; 4];
+    let huge_dims = [2_u32, u32::MAX];
+    bn_rt_vector_nest(
+        rows.as_mut_ptr(),
+        raw_buf.as_mut_ptr(),
+        std::ptr::null(),
+        huge_dims.as_ptr(),
+        2,
+        4,
+    );
+    assert_eq!(rows[0].length, 0);
+}

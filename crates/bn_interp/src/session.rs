@@ -288,7 +288,7 @@ impl InteractiveSession {
         let flow = match flow_result {
             Ok(flow) => flow,
             Err(diag) => {
-                self.state = backup_state;
+                self.rollback_turn(backup_state, &executor.arc);
                 self.cancel_flag.store(false, Ordering::Relaxed);
                 return Err(diag);
             }
@@ -308,7 +308,7 @@ impl InteractiveSession {
                 )
             }
             Flow::Return(Some(error @ Value::Error { .. })) => {
-                self.state = backup_state;
+                self.rollback_turn(backup_state, &executor.arc);
                 self.cancel_flag.store(false, Ordering::Relaxed);
                 return Err(runtime_error(
                     bn_diag::DiagId::START_ERROR,
@@ -349,6 +349,43 @@ impl InteractiveSession {
             returned_value,
             updated_variables,
         })
+    }
+
+    /// Restores `backup_state` after a failed REPL turn while reconciling
+    /// native library handles: newly created handles are destroyed so they do
+    /// not leak, and handles already destroyed during the failed turn are
+    /// retired in `backup_state.arc` so they cannot be used-after-free.
+    fn rollback_turn(&mut self, mut backup_state: SessionState, failed_arc: &bn_rt::arc::ArcCore) {
+        let backup_live: std::collections::BTreeSet<u64> = backup_state
+            .arc
+            .live_library_objects()
+            .into_iter()
+            .map(|info| info.id.bits())
+            .collect();
+        let failed_live: std::collections::BTreeSet<u64> = failed_arc
+            .live_library_objects()
+            .into_iter()
+            .map(|info| info.id.bits())
+            .collect();
+        for bits in &failed_live {
+            if !backup_live.contains(bits) {
+                let oid = bn_rt::arc::ObjectId::from_bits(*bits);
+                if let Some((destructor, payload)) = failed_arc.library_destructor(oid) {
+                    bn_abi::run_library_destructor(destructor, payload);
+                }
+            }
+        }
+        let site = bn_rt::arc::Site::default();
+        for info in backup_state.arc.live_library_objects() {
+            if !failed_live.contains(&info.id.bits()) {
+                for _ in 0..info.strong {
+                    if let Ok(true) = backup_state.arc.release(info.id, site) {
+                        let _ = backup_state.arc.finish_destroy(info.id);
+                    }
+                }
+            }
+        }
+        self.state = backup_state;
     }
 }
 

@@ -253,7 +253,11 @@ pub extern "C" fn bn_rt_net_addresses_retain(handle: *mut std::ffi::c_void) -> i
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match lists.get_mut(handle as i64) {
         Some(held) => {
-            held.holders = held.holders.saturating_add(1);
+            let Some(next) = held.holders.checked_add(1) else {
+                drop(lists);
+                crate::arc_abi::abort_retain_overflow();
+            };
+            held.holders = next;
             0
         }
         None => crate::arc_abi::abort_use_after_release(),

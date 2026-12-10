@@ -325,3 +325,27 @@ END FUNCTION
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{backend}");
     }
 }
+
+#[test]
+fn arc_audit_task_unawaited_library_handle_compiles_and_drops() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+ASYNC FUNCTION MakeCounter() AS S.Counter OR Error
+    RETURN NEW S.Counter(12)
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC MakeCounter()
+    PRINT \"ok\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("arc-audit-task", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout, b"ok\n", "{backend}");
+    }
+}

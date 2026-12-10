@@ -263,6 +263,7 @@ pub(crate) fn emit_preamble(
         let wrapper = dispatch_trampoline_symbol(&task);
         emit_trampoline(
             text,
+            module,
             task_fn,
             task_analysis,
             &symbol,
@@ -296,8 +297,10 @@ fn prints_null(function: &Function, analysis: &LoweringAnalysis<'_>) -> bool {
 /// argument cells, calls the task, and writes its result (`kind` at 0, the
 /// payload at 8) or its `Error` (code at 0, record at 8). A task starts on
 /// its own fresh copy of the `STATIC` fields (`statics.rs`).
+#[allow(clippy::too_many_arguments)]
 fn emit_trampoline(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     task_fn: &Function,
     task_analysis: &LoweringAnalysis<'_>,
     symbol: &str,
@@ -332,7 +335,10 @@ fn emit_trampoline(
     if resets_statics {
         text.emit(super::statics::reset_call());
     }
-    let is_task_handle = matches!(&task_fn.return_type, Type::Alternative(alternatives)
+    let is_task_handle = arc_ops::library_ownership::is_counted_library_handle(
+        module,
+        &task_fn.return_type,
+    ) || matches!(&task_fn.return_type, Type::Alternative(alternatives)
     if alternatives.iter().any(|ty| match ty {
         Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => dispatch_handle_name(name),
         Type::Named(name) | Type::TypeName(name) => dispatch_handle_name(name) || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name)),

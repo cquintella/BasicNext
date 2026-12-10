@@ -23,6 +23,8 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::{LibcStdout, trap_abi};
 
+static TRACKED_CAPACITIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Capacity table for uniquely owned heap strings grown by `bn_rt_str_concat`.
 /// Tracks `(payload_address -> payload_capacity_bytes)` without changing the
 /// 16-byte `[ref_count u64][len u64]` header ABI.
@@ -32,24 +34,42 @@ fn string_capacities() -> &'static Mutex<std::collections::HashMap<usize, usize>
 }
 
 fn record_string_capacity(ptr: *const c_char, capacity: usize) {
-    string_capacities()
+    let inserted = string_capacities()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(ptr.expose_provenance(), capacity);
+        .insert(ptr.expose_provenance(), capacity)
+        .is_none();
+    if inserted {
+        TRACKED_CAPACITIES.fetch_add(1, Ordering::Release);
+    }
 }
 
 fn take_string_capacity(ptr: *const c_char) -> Option<usize> {
-    string_capacities()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&ptr.expose_provenance())
-}
-
-fn clear_string_capacity(ptr: *const c_char) {
-    string_capacities()
+    if TRACKED_CAPACITIES.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let removed = string_capacities()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&ptr.expose_provenance());
+    if removed.is_some() {
+        TRACKED_CAPACITIES.fetch_sub(1, Ordering::Release);
+    }
+    removed
+}
+
+fn clear_string_capacity(ptr: *const c_char) {
+    if TRACKED_CAPACITIES.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    if string_capacities()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&ptr.expose_provenance())
+        .is_some()
+    {
+        TRACKED_CAPACITIES.fetch_sub(1, Ordering::Release);
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -286,6 +306,9 @@ pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
         if current == IMMORTAL_REF_COUNT {
             return 0;
         }
+        if current == 0 {
+            trap_count("release-of-zero");
+        }
         if current >= MAX_STRING_REF_COUNT {
             trap_count("retain-overflow");
         }
@@ -408,7 +431,7 @@ fn allocate_string_with_capacity(
     // bytes or null.
     let base = unsafe { libc::malloc(total_alloc) }.cast::<u8>();
     if base.is_null() {
-        return std::ptr::null_mut();
+        trap_count("msg.string_size_fits_address_space");
     }
     let Ok(len_u64) = u64::try_from(len) else {
         trap_count("msg.string_length_fits_u64");

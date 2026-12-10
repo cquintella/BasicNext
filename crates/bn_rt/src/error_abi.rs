@@ -15,7 +15,7 @@
 //! `bn_rt_str_retain` and `bn_rt_str_release` refcount and reclaim the record
 //! and its three owned field strings without a global leak set.
 
-use std::ffi::{CStr, c_char};
+use std::ffi::c_char;
 use std::sync::atomic::AtomicU64;
 
 use crate::string::{
@@ -51,28 +51,37 @@ pub fn set_error_report(
     message: impl Into<String>,
     cause: impl Into<String>,
 ) {
-    LAST_ERROR.with(|slot| {
-        *slot.borrow_mut() = Report {
-            code,
-            operation: operation.to_owned(),
-            message: message.into(),
-            cause: cause.into(),
-        };
+    let _ = LAST_ERROR.try_with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Report {
+                code,
+                operation: operation.to_owned(),
+                message: message.into(),
+                cause: cause.into(),
+            };
+        }
     });
 }
 
 #[must_use]
 pub fn take_error_report() -> (i32, String, String, String) {
-    LAST_ERROR.with(|slot| {
-        let report = std::mem::take(&mut *slot.borrow_mut());
-        (report.code, report.operation, report.message, report.cause)
-    })
+    LAST_ERROR
+        .try_with(|slot| {
+            slot.try_borrow_mut()
+                .ok()
+                .map(|mut guard| {
+                    let report = std::mem::take(&mut *guard);
+                    (report.code, report.operation, report.message, report.cause)
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
 }
 
 /// Sets the recorded report for the next `bn_rt_error_take` from C ABI. The
 /// callers are external libraries, which pass plain NUL-terminated strings,
-/// not STRING payloads: they are read as C strings. Reading them through
-/// `text` would take the bytes before each pointer for a STRING header.
+/// not STRING payloads: they are read as bounded C strings. Reading them
+/// through `text` would take the bytes before each pointer for a STRING header.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_set_report(
@@ -81,18 +90,23 @@ pub extern "C" fn bn_rt_error_set_report(
     message: *const c_char,
     cause: *const c_char,
 ) {
-    set_error_report(code, c_text(operation), c_text(message), c_text(cause));
+    let _ = std::panic::catch_unwind(|| {
+        let operation = bounded_c_text(operation);
+        let message = bounded_c_text(message);
+        let cause = bounded_c_text(cause);
+        set_error_report(code, &operation, message, cause);
+    });
 }
 
-/// A plain NUL-terminated string; null or invalid UTF-8 is empty.
-#[allow(unsafe_code)]
-fn c_text<'a>(ptr: *const c_char) -> &'a str {
-    if ptr.is_null() {
-        return "";
-    }
-    // SAFETY: the caller passes a non-null NUL-terminated string that lives
-    // for this call (`bn_rt_error_set_report`'s contract).
-    unsafe { CStr::from_ptr(ptr) }.to_str().unwrap_or("")
+/// A plain NUL-terminated string bounded by `MAX_REPORT_TEXT_BYTES`; null,
+/// unterminated, or invalid UTF-8 is empty.
+#[allow(
+    unsafe_code,
+    reason = "reads bounded C string via bn_abi::bounded_text"
+)]
+fn bounded_c_text(ptr: *const c_char) -> String {
+    // SAFETY: caller passes null or a NUL-terminated C string per the C ABI contract.
+    unsafe { bn_abi::bounded_text(ptr) }.unwrap_or_default()
 }
 
 /// A borrowed STRING payload. Null, a pointer whose header is not a STRING's,
@@ -145,21 +159,31 @@ fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_take(failed: i32, operation: *const c_char) -> *mut c_char {
-    if failed == 0 {
-        return std::ptr::null_mut();
-    }
-    let report = LAST_ERROR.with(|slot| std::mem::take(&mut *slot.borrow_mut()));
-    let operation = if report.operation.is_empty() {
-        text(operation)
-    } else {
-        &report.operation
-    };
-    new_record(
-        i64::from(report.code.max(1)),
-        &report.message,
-        operation,
-        &report.cause,
-    )
+    std::panic::catch_unwind(|| {
+        if failed == 0 {
+            return std::ptr::null_mut();
+        }
+        let report = LAST_ERROR
+            .try_with(|slot| {
+                slot.try_borrow_mut()
+                    .ok()
+                    .map(|mut guard| std::mem::take(&mut *guard))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let operation = if report.operation.is_empty() {
+            text(operation)
+        } else {
+            &report.operation
+        };
+        new_record(
+            i64::from(report.code.max(1)),
+            &report.message,
+            operation,
+            &report.cause,
+        )
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// The pointer field of an alternative: `value` unchanged when `failed` is

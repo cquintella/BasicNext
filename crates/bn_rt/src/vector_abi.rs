@@ -44,7 +44,15 @@ impl Shape<'_> {
             && self
                 .dimensions
                 .iter()
-                .try_fold(1usize, |acc, &d| acc.checked_mul(d as usize))
+                .try_fold(1usize, |acc, &d| {
+                    if i32::try_from(d).is_err() {
+                        return None;
+                    }
+                    acc.checked_mul(d as usize)
+                })
+                .is_some()
+            && (0..self.dimensions.len().saturating_sub(1))
+                .try_fold(0usize, |acc, level| acc.checked_add(self.rows_at(level)))
                 .is_some()
     }
 }
@@ -130,7 +138,14 @@ pub extern "C" fn bn_rt_vector_nest(
     rank: u32,
     element_bytes: u64,
 ) {
-    if rows.is_null() || leaves.is_null() || dimensions.is_null() || rank < 2 {
+    if rows.is_null()
+        || !rows.is_aligned()
+        || leaves.is_null()
+        || dimensions.is_null()
+        || !dimensions.is_aligned()
+        || (!source.is_null() && !source.is_aligned())
+        || rank < 2
+    {
         return;
     }
     let Ok(element_bytes) = usize::try_from(element_bytes) else {

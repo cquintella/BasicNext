@@ -149,8 +149,13 @@ impl Builder<'_> {
             // A STRUCT field is copied by the witness, which destroys the
             // previous contents itself and does not define `previous`.
             // Defining one and releasing it reads a value LLVM never assigned.
+            let field_is_weak = self
+                .methods
+                .contains(&format!("{owner}.{}.$weak", field.name));
             let field_is_struct = self.struct_default_name(&field.ty).is_some();
-            let (stored, previous) = if self.is_arc(&field.ty) && !field_is_struct {
+            let (stored, previous) = if field_is_weak {
+                (element, None)
+            } else if self.is_arc(&field.ty) && !field_is_struct {
                 (self.owned_value(element, value.span), Some(self.value()))
             } else if field_is_struct {
                 (self.owned_value(element, value.span), None)
@@ -329,6 +334,11 @@ impl Builder<'_> {
 
     fn cast_to(&mut self, value: ValueId, from: &Type, to: &Type, span: Span) -> ValueId {
         if from == to {
+            return value;
+        }
+        if let Type::Alternative(members) = to
+            && members.contains(from)
+        {
             return value;
         }
         let destination = self.value();

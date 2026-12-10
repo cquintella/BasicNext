@@ -431,3 +431,34 @@ fn exit_verifier_reports_leaked_live_boxes_when_enabled() {
         "expected INVALID_IR boxed leak diagnostic in stderr, got: {stderr}"
     );
 }
+
+#[test]
+#[allow(clippy::cast_ptr_alignment)] // Intentionally constructs a misaligned pointer to test rejection.
+fn arc_audit_abi_rejects_unaligned_and_overflow_inputs() {
+    let mut raw_buf = [0_u8; 64];
+    // Unaligned out_task to bn_rt_core_async_submit is rejected.
+    let unaligned_u64 = raw_buf.as_mut_ptr().wrapping_add(1).cast::<u64>();
+    let status = crate::task_abi::bn_rt_core_async_submit(
+        std::ptr::null(),
+        None,
+        std::ptr::null_mut(),
+        None,
+        std::ptr::null(),
+        0,
+        unaligned_u64,
+    );
+    assert_ne!(status, 0);
+
+    // bn_rt_error_set_report accepts null and bounded texts without panicking.
+    crate::error_abi::bn_rt_error_set_report(
+        1,
+        std::ptr::null(),
+        c"bounded msg".as_ptr(),
+        std::ptr::null(),
+    );
+    let (code, op, msg, cause) = crate::error_abi::take_error_report();
+    assert_eq!(
+        (code, op.as_str(), msg.as_str(), cause.as_str()),
+        (1, "", "bounded msg", "")
+    );
+}
