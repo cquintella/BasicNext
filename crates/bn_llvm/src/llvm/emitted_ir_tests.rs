@@ -285,3 +285,70 @@ END FUNCTION
     let save = function_body(&ir, "define void @bn_Save(");
     assert!(save.contains("call void @__bn_copy_storage_"), "{save}");
 }
+
+#[test]
+fn struct_multidimensional_vector_field_is_rejected_on_native() {
+    let source = r"
+STRUCT Grid
+    cells AS INTEGER[2][2]
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET g AS Grid
+END FUNCTION
+";
+    let entry = PathBuf::from("/virtual/main.bn");
+    let overlays = BTreeMap::from([(entry.clone(), source.to_string())]);
+    let mut session = FrontendSession::default();
+    let graph = load_with_overlays(&entry, &mut session, &overlays).expect("load the program");
+    let models = analyze_modules(&graph).expect("analyze the program");
+    let validated = lower_graph_validated(&graph, &models).expect("lower the program");
+    let err = crate::lower_validated_module_for_target(&validated)
+        .expect_err("2D vector in STRUCT must fail on native");
+    assert!(
+        err.contains("multidimensional vector field in STRUCT"),
+        "{err}"
+    );
+}
+
+#[test]
+fn witness_glue_handles_oversized_vector_dimensions_without_panic() {
+    let source = r"
+STRUCT Labels
+    names AS STRING[2]
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET labels AS Labels
+    PRINT labels.names[0]
+END FUNCTION
+";
+    let entry = PathBuf::from("/virtual/main.bn");
+    let overlays = BTreeMap::from([(entry.clone(), source.to_string())]);
+    let mut session = FrontendSession::default();
+    let graph = load_with_overlays(&entry, &mut session, &overlays).expect("load the program");
+    let models = analyze_modules(&graph).expect("analyze the program");
+    let validated = lower_graph_validated(&graph, &models).expect("lower the program");
+    let mut module = validated.into_module();
+    let layout = module
+        .field_layouts
+        .get_mut("Labels")
+        .expect("Labels layout");
+    if let bn_types::Type::Vector { dimensions, .. } = &mut layout.fields[0].ty {
+        *dimensions = vec![u64::MAX];
+    } else {
+        panic!("expected vector field in Labels");
+    }
+
+    let mut text = crate::ir::LlvmModule::new();
+    super::arc_runtime::emit_witness_glue(&mut text, &module);
+    let rendered = text.render();
+    assert!(
+        rendered.contains("call ptr @bn_rt_alloc_checked(i64 18446744073709551615)"),
+        "expected overflow fallback u64::MAX in copy witness:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("define private void @__bn_release_vector_elements_Labels_0"),
+        "expected vector element release witness without panic:\n{rendered}"
+    );
+}

@@ -334,3 +334,100 @@ fn core_verify_1_exit_verifier_covers_all_arc_domains_when_enabled() {
     let after = CORE.with(|thread| thread.unaccounted_live_objects(true));
     assert!(!after.iter().any(|info| info.id.bits() == id));
 }
+
+#[test]
+fn bn_rt_arc_register_traps_on_invalid_class_name() {
+    const CHILD: &str = "BN_ARC_REGISTER_INVALID_CLASS_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let mut obj = 0_u8;
+        let _ = bn_rt_arc_register(std::ptr::null(), (&raw mut obj).cast(), 1, 1);
+        return;
+    }
+    let exe = std::env::current_exe().expect("test executable");
+    let output = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("arc_abi::tests::bn_rt_arc_register_traps_on_invalid_class_name")
+        .env(CHILD, "1")
+        .output()
+        .expect("spawn child");
+    assert!(!output.status.success(), "expected non-zero exit");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("INVALID_IR"),
+        "expected INVALID_IR in stderr, got: {stderr}"
+    );
+}
+
+#[test]
+fn bn_rt_arc_box_library_rejects_mismatched_class_on_first_call() {
+    let class = c"#2.Counter";
+    let wrong_class = c"#2.Other";
+    let mut payload = 7_i64;
+    let id = bn_rt_arc_register_library(class.as_ptr(), (&raw mut payload).cast(), None);
+    assert_ne!(id, 0);
+
+    assert!(
+        bn_rt_arc_box_library(id, wrong_class.as_ptr()).is_null(),
+        "first boxing call with a mismatched class must be rejected"
+    );
+    assert!(
+        bn_rt_arc_address(id).is_null(),
+        "rejected first call must not allocate a header box"
+    );
+
+    let boxed = bn_rt_arc_box_library(id, class.as_ptr());
+    assert!(!boxed.is_null(), "matching class must box cleanly");
+    assert_eq!(bn_rt_arc_release(id, 1, 1), 0);
+}
+
+#[test]
+#[allow(unsafe_code)] // Frees the outer retired box allocated by bn_rt_boxed_alloc.
+fn fresh_core_restores_outer_boxes_and_frees_leaked_inner_boxes() {
+    let outer_box = bn_rt_boxed_alloc(16).cast::<i64>();
+    assert!(!outer_box.is_null());
+
+    let inner_addr = std::panic::catch_unwind(|| {
+        run_in_fresh_core(|| {
+            // Outer box is not live in the inner task core.
+            assert_eq!(bn_rt_boxed_retain(outer_box), -1);
+            let inner_box = bn_rt_boxed_alloc(16).cast::<i64>();
+            assert!(!inner_box.is_null());
+            let addr = inner_box.addr();
+            // Unwind with inner_box still live; FreshCoreGuard must free it and restore outer_boxes.
+            panic!("simulated inner task unwind with box {addr}");
+        });
+    });
+    assert!(inner_addr.is_err());
+
+    // Outer box is still live and releasable after inner task teardown.
+    assert_eq!(bn_rt_boxed_retain(outer_box), 0);
+    assert_eq!(bn_rt_boxed_release(outer_box), 0);
+    assert_eq!(bn_rt_boxed_release(outer_box), 1);
+    // SAFETY: `outer_box` was allocated by `bn_rt_boxed_alloc` and retired above.
+    unsafe { libc::free(outer_box.cast()) };
+}
+
+#[test]
+fn exit_verifier_reports_leaked_live_boxes_when_enabled() {
+    const CHILD: &str = "BN_ARC_VERIFY_BOX_LEAK_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let raw = bn_rt_boxed_alloc(16);
+        assert!(!raw.is_null());
+        // Intentionally leak `raw` so the atexit verifier sees it under BN_ARC_VERIFY=1.
+        return;
+    }
+    let exe = std::env::current_exe().expect("test executable");
+    let output = std::process::Command::new(exe)
+        .arg("--exact")
+        .arg("arc_abi::tests::exit_verifier_reports_leaked_live_boxes_when_enabled")
+        .env(CHILD, "1")
+        .env("BN_ARC_VERIFY", "1")
+        .output()
+        .expect("spawn child");
+    assert!(!output.status.success(), "expected non-zero exit");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("INVALID_IR") && stderr.contains("boxed aggregates still live=1"),
+        "expected INVALID_IR boxed leak diagnostic in stderr, got: {stderr}"
+    );
+}

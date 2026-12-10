@@ -25,7 +25,8 @@ pub use report::{
 };
 pub use text::{
     HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_non_empty_text,
-    bounded_text, copy_terminated, string_slice, transfer_slice, transfer_slice_mut,
+    bounded_static_str, bounded_text, copy_terminated, string_slice, transfer_slice,
+    transfer_slice_mut,
 };
 
 use std::ffi::c_void;

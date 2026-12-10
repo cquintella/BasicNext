@@ -61,6 +61,11 @@ impl ThreadCore {
             .collect()
     }
 
+    /// Returns the number of boxed native aggregates still live on this thread.
+    fn live_box_count(&self) -> usize {
+        self.live_boxes.try_borrow().map_or(0, |boxes| boxes.len())
+    }
+
     /// Ends the process with `INVALID_IR` when a tracked object of this
     /// core has strong references unaccounted for by `STATIC` roots.
     #[allow(
@@ -73,13 +78,27 @@ impl ThreadCore {
         }
         let all_domains = trace_enabled(std::env::var("BN_ARC_VERIFY").ok().as_deref());
         let live = self.unaccounted_live_objects(all_domains);
-        if !live.is_empty() {
+        let leaked_boxes = if all_domains {
+            self.live_box_count()
+        } else {
+            0
+        };
+        if !live.is_empty() || leaked_boxes > 0 {
             for info in &live {
                 crate::trap_abi::write_failure(&RuntimeFailure {
                     code: INVALID_IR_CODE,
                     facts: vec![(
                         "detail",
                         format!("{}{} strong={}", info.class, info.id, info.strong),
+                    )],
+                });
+            }
+            if leaked_boxes > 0 {
+                crate::trap_abi::write_failure(&RuntimeFailure {
+                    code: INVALID_IR_CODE,
+                    facts: vec![(
+                        "detail",
+                        format!("boxed aggregates still live={leaked_boxes}"),
                     )],
                 });
             }
@@ -236,16 +255,25 @@ pub extern "C" fn bn_rt_arc_register(
     column: u32,
 ) -> u64 {
     let result = catch_unwind(|| {
-        // SAFETY: caller passes null or a NUL-terminated C string.
-        let class =
-            unsafe { bn_abi::bounded_non_empty_text(class) }.map_or(Cow::Borrowed(""), Cow::Owned);
+        // SAFETY: emitted code passes a `'static` NUL-terminated class-name
+        // constant (`@.bn_cls_*`).
+        let Some(class) = (unsafe { bn_abi::bounded_static_str(class) }) else {
+            record_failure(RuntimeFailure {
+                code: INVALID_IR_CODE,
+                facts: vec![(
+                    "detail",
+                    "arc register received an invalid class name pointer".to_owned(),
+                )],
+            });
+            abort_recorded_failure();
+        };
         let Ok(address) = u64::try_from(object.expose_provenance()) else {
             report_core_unavailable();
             abort_recorded_failure();
         };
-        let Some(registered) =
-            try_with_core(|core| core.try_register_borrowed(class, address, site(line, column)))
-        else {
+        let Some(registered) = try_with_core(|core| {
+            core.try_register_borrowed(Cow::Borrowed(class), address, site(line, column))
+        }) else {
             report_core_unavailable();
             abort_recorded_failure();
         };

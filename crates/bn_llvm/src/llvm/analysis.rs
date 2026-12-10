@@ -9,6 +9,40 @@
 use super::*;
 use crate::ir::LlvmType;
 
+fn contains_multidimensional_vector(ty: &Type) -> bool {
+    match ty {
+        Type::Vector {
+            dimensions,
+            element,
+        } => dimensions.len() >= 2 || contains_multidimensional_vector(element),
+        Type::Alternative(members) => members.iter().any(contains_multidimensional_vector),
+        Type::Pointer { element, .. } => contains_multidimensional_vector(element),
+        _ => false,
+    }
+}
+
+pub(crate) fn validate_struct_layouts(
+    module: &Module,
+) -> Result<(), crate::lowering_error::LoweringError> {
+    for owner in crate::layout::all_struct_owners(module) {
+        if let Some(layout) = module.field_layouts.get(&owner)
+            && layout
+                .fields
+                .iter()
+                .any(|field| contains_multidimensional_vector(&field.ty))
+        {
+            return Err(crate::lowering_error::LoweringError::at(
+                bn_diag::DiagId::TARGET_UNSUPPORTED_OP,
+                format!(
+                    "Target native does not support a multidimensional vector field in STRUCT {owner}"
+                ),
+                layout.span,
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn analyze_function<'a>(
     module: &'a Module,
     function: &'a Function,
@@ -481,25 +515,6 @@ pub(crate) fn analyze_function<'a>(
             )?;
         }
     }
-    for owner in crate::layout::all_struct_owners(module) {
-        if let Some(layout) = module.field_layouts.get(&owner)
-            && layout.fields.iter().any(|field| {
-                matches!(
-                    &field.ty,
-                    Type::Vector { dimensions, .. } if dimensions.len() >= 2
-                )
-            })
-        {
-            return Err(crate::lowering_error::LoweringError::at(
-                bn_diag::DiagId::TARGET_UNSUPPORTED_OP,
-                format!(
-                    "Target native does not support a multidimensional vector field in STRUCT {owner}"
-                ),
-                layout.span,
-            ));
-        }
-    }
-
     // A general alternative with an object member: the member must be a
     // class or interface (an ARC object), not a `STRUCT` value.
     let unsupported_object = |ty: &Type| {

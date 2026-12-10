@@ -23,6 +23,7 @@ pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
 ) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, LoweringError> {
+    analysis::validate_struct_layouts(module)?;
     let module_functions = module
         .functions
         .iter()

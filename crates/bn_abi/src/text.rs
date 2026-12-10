@@ -114,6 +114,40 @@ pub unsafe fn bounded_non_empty_text(text: *const c_char) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// Borrows a non-empty `'static` NUL-terminated C string without heap
+/// allocation, scanning at most [`MAX_REPORT_TEXT_BYTES`] bytes for NUL.
+/// Returns `None` if `text` is null, empty, unterminated within
+/// [`MAX_REPORT_TEXT_BYTES`], or not valid UTF-8.
+///
+/// # Safety
+///
+/// If `text` is non-null, it must point to immutable `'static` memory valid for
+/// reads up to the first NUL terminator or `MAX_REPORT_TEXT_BYTES + 1` bytes,
+/// whichever comes first.
+#[must_use]
+#[allow(
+    unsafe_code,
+    reason = "borrows a static caller-supplied C string up to the report bound"
+)]
+pub unsafe fn bounded_static_str(text: *const c_char) -> Option<&'static str> {
+    if text.is_null() {
+        return None;
+    }
+    let bytes = text.cast::<u8>();
+    for index in 0..=MAX_REPORT_TEXT_BYTES {
+        if read_byte(bytes, index) == 0 {
+            if index == 0 {
+                return None;
+            }
+            // SAFETY: caller guarantees `text` points to immutable `'static`
+            // memory valid for `index` bytes before the NUL terminator.
+            let slice = unsafe { std::slice::from_raw_parts(bytes, index) };
+            return std::str::from_utf8(slice).ok();
+        }
+    }
+    None
+}
+
 /// The most bytes one console or file write accepts.
 pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 
@@ -192,4 +226,30 @@ pub unsafe fn string_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u8]
     }
     // SAFETY: `bytes` is non-null when `count > 0` and caller guarantees `count` readable bytes.
     Some(unsafe { bounded_bytes(bytes, count) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(unsafe_code, reason = "exercises bounded_static_str C ABI helper")]
+    fn bounded_static_str_borrows_valid_and_rejects_invalid() {
+        static INVALID_UTF8: [u8; 3] = [0xFF, 0xFE, 0];
+        static OVERLONG: [u8; MAX_REPORT_TEXT_BYTES + 2] = [b'a'; MAX_REPORT_TEXT_BYTES + 2];
+
+        // SAFETY: null pointer satisfies bounded_static_str contract.
+        assert_eq!(unsafe { bounded_static_str(std::ptr::null()) }, None);
+        // SAFETY: empty static C string satisfies bounded_static_str contract.
+        assert_eq!(unsafe { bounded_static_str(c"".as_ptr()) }, None);
+        // SAFETY: valid static C string satisfies bounded_static_str contract.
+        let node = unsafe { bounded_static_str(c"Node".as_ptr()) };
+        assert_eq!(node, Some("Node"));
+        // SAFETY: NUL-terminated static buffer satisfies bounded_static_str contract.
+        let invalid = unsafe { bounded_static_str(INVALID_UTF8.as_ptr().cast()) };
+        assert_eq!(invalid, None);
+        // SAFETY: static buffer exceeds MAX_REPORT_TEXT_BYTES + 1 readable bytes.
+        let overlong = unsafe { bounded_static_str(OVERLONG.as_ptr().cast()) };
+        assert_eq!(overlong, None);
+    }
 }

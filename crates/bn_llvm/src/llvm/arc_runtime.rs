@@ -1085,6 +1085,7 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
                     .iter()
                     .copied()
                     .try_fold(1_u64, u64::checked_mul)
+                    .filter(|&n| i64::try_from(n).is_ok())
                     .and_then(|n| usize::try_from(n).ok())
                     .unwrap_or(0);
                 for op in [Ownership::Retain, Ownership::Release] {
