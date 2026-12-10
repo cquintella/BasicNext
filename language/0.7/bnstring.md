@@ -19,6 +19,12 @@ Operations that produce a new string or convert back to primary `STRING`
 string allocation bound (`16 MiB`) and stop the program at the call site with
 `ALLOCATION_TOO_LARGE` when exceeded (BDFL decision, 2026-12-07).
 
+`CharAt` returns `NULL` only for an out-of-bounds scalar index. `Next`
+returns `EOF` only after the tokenizer has no more fields. A native provider
+failure in either operation stops execution at the call with the applicable
+diagnostic; it never becomes `NULL` or `EOF`. If creating a token fails, the
+tokenizer cursor remains at that token (BDFL decision, 2026-12-10).
+
 Nothing here replaces core `STRING` indexing/`LEN`, core `VAL`, or core `STR`.
 
 ## Access
