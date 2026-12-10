@@ -106,7 +106,7 @@ impl<'a> Executor<'a, '_> {
             return Ok(Value::Boolean(false));
         }
         if name == bn_ir::names::STOP_CODE {
-            let code = self.unwinding.take().unwrap_or(0);
+            let code = self.stop_code.take().or(self.unwinding).unwrap_or(0);
             return Ok(Value::Integer(code, IntegerType::Int32));
         }
         if matches!(name, "ASC" | "CHAR" | "TOLOWER" | "TOUPPER" | "VAL")

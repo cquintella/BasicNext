@@ -901,6 +901,189 @@ fn arc_audit_member_temporary_receiver_preserves_owned_fields() {
     }
 }
 
+fn run_inline_arc_parity(name: &str, source: &str) -> [(&'static str, support::ProcessOutput); 3] {
+    let directory = TestDir::new(name).expect("create directory");
+    let path = directory.join("main.bn");
+    std::fs::write(&path, source).expect("write test program");
+    let artifact = compile_native(&path, &directory);
+    let dynamic = directory
+        .path()
+        .join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = execute(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&dynamic),
+        None,
+    );
+    assert_success(&compiled, "compile dynamic");
+    [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+        ("native dynamic", execute_artifact(&dynamic, &[], None)),
+    ]
+}
+
+#[test]
+fn arc_audit_boolean_short_circuit_preserves_outer_temporaries() {
+    let source = r#"
+CLASS Node
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.id = n
+    END FUNCTION
+    PUBLIC FUNCTION Flag(v AS BOOLEAN) AS BOOLEAN
+        RETURN v
+    END FUNCTION
+    PUBLIC FUNCTION Check(v AS BOOLEAN) AS INTEGER
+        IF v THEN
+            RETURN SELF.id
+        END IF
+        RETURN 0 - SELF.id
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeNode(n AS INTEGER) AS Node
+    RETURN NEW Node(n)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET a AS BOOLEAN = TRUE
+    LET b AS BOOLEAN = FALSE
+    PRINT MakeNode(1).Check(a AND b)
+    PRINT MakeNode(2).Check(MakeNode(3).Flag(TRUE) OR MakeNode(4).Flag(FALSE))
+    PRINT MakeNode(5).Check(MakeNode(6).Flag(TRUE) AND MakeNode(7).Flag(TRUE))
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-boolean", source) {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"-1\ndrop 1\ndrop 3\n2\ndrop 2\ndrop 6\ndrop 7\n5\ndrop 5\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn arc_audit_jump_outer_loop_releases_foreach_held_collections() {
+    let source = r#"
+CLASS Node
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.id = n
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeNodes(base AS INTEGER) AS Node[2]
+    RETURN [NEW Node(base), NEW Node(base + 1)]
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET i AS INTEGER = 0
+    WHILE i < 2
+        i = i + 1
+        FOR EACH n IN MakeNodes(i * 10)
+            PRINT n.id
+            IF i = 1 THEN
+                CONTINUE WHILE
+            END IF
+            EXIT WHILE
+        END FOR
+    END WHILE
+    PRINT "done"
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-jump", source) {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"10\ndrop 10\ndrop 11\n20\ndrop 20\ndrop 21\ndone\n",
+            "{backend}"
+        );
+    }
+}
+
+#[test]
+fn arc_audit_stop_preserves_exit_code_across_destructor_calls() {
+    let source = r#"
+FUNCTION Helper() AS INTEGER
+    RETURN 1
+END FUNCTION
+
+CLASS Guard
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        LET x AS INTEGER = Helper()
+        PRINT "dtor", x
+    END FUNCTION
+END CLASS
+
+FUNCTION Fail() AS VOID
+    LET g AS Guard = NEW Guard()
+    STOP 42
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Fail()
+    PRINT "unreachable"
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-stop", source) {
+        assert_eq!(
+            output.status.code(),
+            Some(42),
+            "{backend}: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"dtor 1\n", "{backend}");
+    }
+}
+
+#[test]
+fn arc_audit_weak_multi_name_and_destructuring_bindings() {
+    let source = r#"
+CLASS Node
+    PUBLIC id AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.id = n
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "drop", SELF.id
+    END FUNCTION
+END CLASS
+
+STRUCT Pair
+    node AS Node OR NULL = NULL
+    tag AS INTEGER = 0
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET n AS Node OR NULL = NEW Node(7)
+    LET a, b AS WEAK Node OR NULL = n, n
+    LET p AS Pair = [n, 99]
+    LET [node AS WEAK Node OR NULL, tag AS INTEGER] = p
+    PRINT tag, a IS Node, b IS Node, node IS Node
+    p.node = NULL
+    n = NULL
+    PRINT a IS NULL, b IS NULL, node IS NULL
+END FUNCTION
+"#;
+    for (backend, output) in run_inline_arc_parity("arc-audit-weak", source) {
+        assert_success(&output, backend);
+        assert_eq!(
+            output.stdout, b"99 TRUE TRUE TRUE\ndrop 7\nTRUE TRUE TRUE\n",
+            "{backend}"
+        );
+    }
+}
+
 #[test]
 fn arc_audit_index_self_assignment_preserves_vector() {
     let path = valid_fixture("arc-audit-index-self.bn");

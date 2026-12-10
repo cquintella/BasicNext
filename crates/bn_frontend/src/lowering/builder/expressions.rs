@@ -691,6 +691,7 @@ impl Builder<'_> {
         right: &Expression,
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
+        let owned_before = self.owned.len();
         let left = self.expression(left)?;
         let right_block = self.block();
         let short_block = self.block();
@@ -700,11 +701,14 @@ impl Builder<'_> {
         } else {
             (short_block, right_block, true)
         };
-        self.terminate(Terminator::Branch {
-            condition: left,
-            then_block,
-            else_block,
-        });
+        self.terminate_releasing_since(
+            Terminator::Branch {
+                condition: left,
+                then_block,
+                else_block,
+            },
+            owned_before,
+        );
         self.current = short_block;
         let short_result = self.value();
         self.emit(Instruction::Constant {
@@ -713,7 +717,7 @@ impl Builder<'_> {
             ty: Type::Boolean,
             span,
         });
-        self.terminate(Terminator::Jump { target: join });
+        self.terminate_releasing_since(Terminator::Jump { target: join }, owned_before);
         self.current = right_block;
         let right = self.expression(right)?;
         let right_result = self.value();
@@ -724,7 +728,7 @@ impl Builder<'_> {
             span,
         });
         let right_end = self.current;
-        self.terminate(Terminator::Jump { target: join });
+        self.terminate_releasing_since(Terminator::Jump { target: join }, owned_before);
         self.current = join;
         self.emit(Instruction::Phi {
             destination,

@@ -198,12 +198,15 @@ impl Builder<'_> {
                     .rev()
                     .find(|targets| targets.kind == target)
                     .ok_or_else(|| ir_error("loop target is missing", *span))?;
+                let scope_depth = targets.scope_depth;
+                let held_depth = targets.held_depth;
                 let destination = if kind == "EXIT" {
                     targets.exit
                 } else {
                     targets.continue_at
                 };
-                self.release_scopes(targets.scope_depth);
+                self.release_scopes(scope_depth);
+                self.release_held_from(held_depth);
                 self.terminate(Terminator::Jump {
                     target: destination,
                 });
@@ -397,6 +400,7 @@ impl Builder<'_> {
             exit,
             continue_at: condition_block,
             scope_depth: self.scopes.len(),
+            held_depth: self.held.len(),
         });
         self.scoped_statements(&body.statements)?;
         self.loops.pop();
@@ -420,6 +424,7 @@ impl Builder<'_> {
             exit,
             continue_at: condition_block,
             scope_depth: self.scopes.len(),
+            held_depth: self.held.len(),
         });
         self.scoped_statements(&body.statements)?;
         self.loops.pop();
@@ -499,6 +504,7 @@ impl Builder<'_> {
                     exit,
                     continue_at: next_block,
                     scope_depth: self.scopes.len(),
+                    held_depth: self.held.len(),
                 });
                 self.scoped_statements(&body.statements)?;
                 self.loops.pop();
@@ -715,6 +721,7 @@ impl Builder<'_> {
             exit: each.leave,
             continue_at: next_block,
             scope_depth,
+            held_depth: self.held.len(),
         });
         self.scoped_statements(each.body)?;
         self.loops.pop();

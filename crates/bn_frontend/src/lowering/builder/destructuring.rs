@@ -22,7 +22,7 @@ impl Builder<'_> {
     ) -> Result<(), Diagnostic> {
         let source_type = expression_type(self.model, source)?;
         let mut value = self.expression(source)?;
-        if self.is_arc(&source_type) {
+        let hidden_source = if self.is_arc(&source_type) {
             value = self.owned_value(value, span);
             let local = self.hidden_local();
             self.declare_owner(local, source_type.clone(), span);
@@ -34,7 +34,10 @@ impl Builder<'_> {
                 span,
             });
             value = self.load(local, source_type.clone(), span);
-        }
+            Some(local)
+        } else {
+            None
+        };
         if Self::region_length_is_runtime(&source_type) {
             let element = Self::region_element_type(&source_type)?;
             self.reject_wrong_length(value, bindings.len(), element, span)?;
@@ -73,6 +76,25 @@ impl Builder<'_> {
                 .unwrap_or(binding_type.clone());
             let received = self.cast_to(received, &received_type, &binding_type, binding.span);
             self.store_binding(binding, received, &binding_type)?;
+        }
+        if let Some(local) = hidden_source {
+            if let Some(scope) = self.scopes.last_mut()
+                && let Some(pos) = scope.iter().rposition(|(sym, _, _)| *sym == local)
+            {
+                scope.remove(pos);
+            }
+            let taken = self.value();
+            self.emit(Instruction::Take {
+                destination: taken,
+                symbol: local,
+                ty: source_type,
+                span,
+            });
+            self.emit(Instruction::Release {
+                value: taken,
+                destructor: None,
+                span,
+            });
         }
         Ok(())
     }
@@ -332,7 +354,10 @@ impl Builder<'_> {
                 .first()
                 .is_some_and(|atom| atom.name == "WEAK")
         });
-        let value = if self.is_arc(ty) && !weak {
+        let value = if weak {
+            self.weak_locals.insert(symbol);
+            value
+        } else if self.is_arc(ty) {
             let value = self.owned_value(value, binding.span);
             self.declare_owner(symbol, ty.clone(), binding.span);
             value

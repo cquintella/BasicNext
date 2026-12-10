@@ -224,6 +224,9 @@ struct LoopTargets {
     /// Open scopes outside the loop body: `EXIT` and `CONTINUE` release the
     /// ones from here inward.
     scope_depth: usize,
+    /// Held `FOR EACH` collections live at this loop: jumping out of an inner
+    /// `FOR EACH` releases the ones from here inward without touching outer ones.
+    held_depth: usize,
 }
 
 enum AssignPlace {

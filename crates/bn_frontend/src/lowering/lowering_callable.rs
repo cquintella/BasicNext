@@ -130,14 +130,35 @@ fn collect_weak_symbols(model: &SemanticModel, statements: &[Statement]) -> Hash
     ) {
         for statement in statements {
             match statement {
-                Statement::Binding { type_ref, span, .. }
-                    if type_ref
-                        .alternatives
-                        .first()
-                        .is_some_and(|atom| atom.name == "WEAK") =>
+                Statement::Binding {
+                    type_ref,
+                    span,
+                    additional_name_spans,
+                    ..
+                } if type_ref
+                    .alternatives
+                    .first()
+                    .is_some_and(|atom| atom.name == "WEAK") =>
                 {
-                    if let Some(symbol) = model.symbol_at(*span) {
-                        output.insert(super::ir_symbol_id(symbol.id));
+                    for binding_span in
+                        std::iter::once(*span).chain(additional_name_spans.iter().copied())
+                    {
+                        if let Some(symbol) = model.symbol_at(binding_span) {
+                            output.insert(super::ir_symbol_id(symbol.id));
+                        }
+                    }
+                }
+                Statement::Destructuring { bindings, .. } => {
+                    for binding in bindings {
+                        let is_weak = binding.type_ref.as_ref().is_some_and(|type_ref| {
+                            type_ref
+                                .alternatives
+                                .first()
+                                .is_some_and(|atom| atom.name == "WEAK")
+                        });
+                        if is_weak && let Some(symbol) = model.symbol_at(binding.span) {
+                            output.insert(super::ir_symbol_id(symbol.id));
+                        }
                     }
                 }
                 Statement::If {

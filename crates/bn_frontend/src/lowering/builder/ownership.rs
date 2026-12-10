@@ -221,6 +221,19 @@ impl Builder<'_> {
         retained
     }
 
+    /// Releases held `FOR EACH` collections pushed since `from` without
+    /// draining `self.held`, for `EXIT`/`CONTINUE` jumping past inner loops.
+    pub(crate) fn release_held_from(&mut self, from: usize) {
+        let pending = self.held[from..].to_vec();
+        for (value, span) in pending.into_iter().rev() {
+            self.emit(Instruction::Release {
+                value,
+                destructor: None,
+                span,
+            });
+        }
+    }
+
     /// Releases values a loop is holding, except `keep` (a `RETURN` of the
     /// vector itself). The loop's exit blocks are not on this path.
     pub(crate) fn release_held(&mut self, keep: Option<ValueId>) {
@@ -311,6 +324,23 @@ impl Builder<'_> {
         if let Some(span) = stop_check {
             self.stop_check(span);
         }
+    }
+
+    /// Ends the current block while releasing only temporaries pushed since
+    /// `owned_from`, preserving enclosing expression temporaries across
+    /// internal control-flow diamonds (such as short-circuit `AND`/`OR`).
+    pub(crate) fn terminate_releasing_since(&mut self, terminator: Terminator, owned_from: usize) {
+        if !self.terminated() {
+            let pending = self.owned.drain(owned_from..).collect::<Vec<_>>();
+            for (value, span) in pending {
+                self.emit(Instruction::Release {
+                    value,
+                    destructor: None,
+                    span,
+                });
+            }
+        }
+        self.blocks[self.current.0 as usize].terminator = Some(terminator);
     }
 
     pub(crate) fn terminate(&mut self, terminator: Terminator) {
