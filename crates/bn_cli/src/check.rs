@@ -13,6 +13,7 @@ use crate::{
     native_archive::check_used_native_archives,
     options::{Emit, Options},
     output::{colorize, language_error, module_index, tokens_text, tool_error},
+    static_library::CHECK_PREFERS_RELEASE,
 };
 
 /// The `--emit` artifact of a prepared program (tokens, AST, typed AST or
@@ -56,7 +57,7 @@ pub fn check(source: &SourceFile, tokens: &[Token], options: &Options) -> ExitCo
         Ok(frontend) => frontend,
         Err(code) => return code,
     };
-    if let Err(diagnostic) = check_used_native_archives(&frontend, options) {
+    if let Err(diagnostic) = check_used_native_archives(&frontend, options, CHECK_PREFERS_RELEASE) {
         eprintln!(
             "{}",
             present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)

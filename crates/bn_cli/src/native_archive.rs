@@ -7,10 +7,9 @@
 //! `bni check` and `bnc` (ELF, Mach-O BSD `__.SYMDEF`, and COFF `.lib`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs;
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_ir::binding::{
@@ -23,6 +22,7 @@ use bn_source::{Position, Revision, SourceId, Span};
 
 use crate::frontend::Frontend;
 use crate::options::Options;
+use crate::static_library::{ArchiveSearch, search_library_archive};
 
 const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
 const ARCHIVE_MAGIC: &[u8; 8] = b"!<arch>\n";
@@ -83,63 +83,6 @@ pub fn archive_library_info(path: &Path, symbol: &str) -> Result<Option<(u32, [u
     let mut hash = [0u8; 32];
     hash.copy_from_slice(&raw[4..36]);
     Ok(Some((abi_version, hash)))
-}
-
-/// Locates a static library archive using `<ARCHIVE>_LIB`, `--library-path`,
-/// `BN_HOME/share/bn/lib`, and executable-relative library directories.
-///
-/// # Errors
-///
-/// Returns an error string when the archive name is invalid or `<ARCHIVE>_LIB`
-/// points to a missing path.
-pub fn locate_library_archive(
-    archive: &str,
-    library_paths: &[PathBuf],
-    prefer_release: bool,
-) -> Result<Option<PathBuf>, String> {
-    if archive.is_empty()
-        || !archive
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-    {
-        return Err(bn_catalog::fill(
-            "cli",
-            "msg.native_archive_invalid",
-            &[("archive", &archive)],
-        ));
-    }
-    let setting = format!("{}_LIB", archive.to_ascii_uppercase());
-    if let Some(path) = env::var_os(&setting) {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Ok(Some(path));
-        }
-        return Err(bn_catalog::fill(
-            "cli",
-            "msg.native_archive_override_invalid",
-            &[("setting", &setting), ("path", &path.display())],
-        ));
-    }
-    let file_name = if cfg!(windows) {
-        format!("{archive}.lib")
-    } else {
-        format!("lib{archive}.a")
-    };
-    for directory in library_paths {
-        let path = directory.join(&file_name);
-        if path.is_file() {
-            return Ok(Some(path));
-        }
-    }
-    if let Some(home) =
-        env::var_os(bn_catalog::text("cli", "msg.bn_home")).filter(|value| !value.is_empty())
-    {
-        let path = PathBuf::from(home).join("share/bn/lib").join(&file_name);
-        if path.is_file() {
-            return Ok(Some(path));
-        }
-    }
-    Ok(find_static_lib(&file_name, prefer_release))
 }
 
 /// Cross-checks every required native member symbol, native handle destroy
@@ -236,7 +179,9 @@ pub fn verify_archive_against_binding(
     Ok(())
 }
 
-/// Verifies every used native archive reachable by `bni check`.
+/// Verifies every used native archive against its binding: the archive
+/// [`search_library_archive`] finds, the one `bnc` links with the same
+/// `prefer_release`. An archive found nowhere is left to the link step.
 ///
 /// # Errors
 ///
@@ -245,6 +190,7 @@ pub fn verify_archive_against_binding(
 pub fn check_used_native_archives(
     frontend: &Frontend,
     options: &Options,
+    prefer_release: bool,
 ) -> Result<(), Diagnostic> {
     let used_modules = used_library_modules(frontend.validated.as_module());
     for loaded in &frontend.graph.modules {
@@ -258,9 +204,12 @@ pub fn check_used_native_archives(
             continue;
         }
         let binding_path = loaded.path.with_extension("binding");
-        let Ok(Some(archive_path)) =
-            locate_library_archive(&table.archive, &options.library_paths, false)
-        else {
+        let Ok(ArchiveSearch::Found(archive_path)) = search_library_archive(
+            &table.archive,
+            &options.library_paths,
+            prefer_release,
+            env!("CARGO_MANIFEST_DIR"),
+        ) else {
             continue;
         };
         if let Err(detail) = verify_archive_against_binding(&archive_path, table) {
@@ -305,7 +254,9 @@ pub fn binding_invalid_diagnostic(binding_path: &Path, detail: String) -> Diagno
     })
 }
 
-fn used_library_modules(module: &bn_ir::Module) -> BTreeSet<u32> {
+/// The ids of the library modules whose native members `module` calls.
+#[must_use]
+pub fn used_library_modules(module: &bn_ir::Module) -> BTreeSet<u32> {
     let callees = CalleeTable::new(module);
     let mut used = BTreeSet::new();
     for function in &module.functions {
@@ -327,27 +278,6 @@ fn used_library_modules(module: &bn_ir::Module) -> BTreeSet<u32> {
         }
     }
     used
-}
-
-fn find_static_lib(file_name: &str, prefer_release: bool) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Ok(exe) = env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join(file_name));
-        if let Some(parent) = dir.parent() {
-            candidates.push(parent.join("lib").join(file_name));
-            candidates.push(parent.join(file_name));
-            if prefer_release {
-                candidates.push(parent.join("release").join(file_name));
-                candidates.push(parent.join("debug").join(file_name));
-            } else {
-                candidates.push(parent.join("debug").join(file_name));
-                candidates.push(parent.join("release").join(file_name));
-            }
-        }
-    }
-    candidates.into_iter().find(|path| path.is_file())
 }
 
 fn read_archive_bytes(path: &Path) -> Result<Vec<u8>, String> {

@@ -29,8 +29,6 @@ literal	runtime compatibility diagnostic schema	the same message text is written
 literal	the current declaration or statement	the same message text is written in more than one crate; to move to the catalog or one shared constant
 literal	type-mismatch diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
 literal	{} needs an explicit argument mapping ({} arguments)	the same message text is written in more than one crate; to move to the catalog or one shared constant
-window	crates/bn_cli/src/native_archive.rs|crates/bn_compile_driver/src/toolchain.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
-window	crates/bn_cli/src/native_archive.rs|crates/bn_interpret_driver/src/dynamic_providers.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
 window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
 window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
 window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule

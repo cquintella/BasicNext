@@ -28,6 +28,12 @@ impl Optimization {
             Self::Size => "-Oz",
         }
     }
+
+    /// Whether the build links release archives first: every level but `-O0`.
+    #[must_use]
+    pub(crate) const fn prefers_release(self) -> bool {
+        !matches!(self, Self::None)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

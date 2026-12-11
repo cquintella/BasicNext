@@ -6,15 +6,13 @@
 //! Resolves and loads dynamic native provider shared objects for `bni run`
 //! before `Start` executes.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bn_cli::frontend::Frontend;
 use bn_interp::HostEnv;
 use bn_interp::native_provider::NativeProvider;
+use bn_ir::ModuleId;
 use bn_ir::binding::{HandleBinding, MemberBinding};
-use bn_ir::callee::{Callee, CalleeTable};
-use bn_ir::{Constant, Instruction, ModuleId};
 use bn_native_loader::{LoadRefusal, ProviderRequest, bni_native_home, load_provider};
 
 /// Loads every used native provider not already statically registered on `host`.
@@ -28,7 +26,7 @@ pub(crate) fn load_used_providers(
     host: &mut HostEnv,
 ) -> Result<(), LoadRefusal> {
     let ir_module = frontend.validated.as_module();
-    let used = used_native_modules(ir_module);
+    let used = bn_cli::native_archive::used_library_modules(ir_module);
     if used.is_empty() {
         return Ok(());
     }
@@ -91,28 +89,4 @@ pub(crate) fn load_used_providers(
         );
     }
     Ok(())
-}
-
-fn used_native_modules(module: &bn_ir::Module) -> BTreeSet<u32> {
-    let callees = CalleeTable::new(module);
-    let mut used = BTreeSet::new();
-    for function in &module.functions {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                if let Instruction::Constant {
-                    value: Constant::Function(name),
-                    ..
-                } = instruction
-                    && let Some(Callee::Library {
-                        module: lib_id,
-                        binding: Some(MemberBinding::Native(_)),
-                        ..
-                    }) = callees.callee(name)
-                {
-                    used.insert(lib_id.0);
-                }
-            }
-        }
-    }
-    used
 }

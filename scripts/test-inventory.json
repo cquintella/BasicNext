@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::library_path::archive_search_an_archive_in_a_build_root_is_checked_before_it_is_linked",
     "bn_native_loader::lib/bn_native_loader::object_file::tests::an_unknown_image_format_is_reported_and_a_malformed_object_is_absent",
     "bn_native_loader::lib/bn_native_loader::object_file::tests::a_mach_o_debugging_entry_is_not_the_symbol",
     "bn::test/programs::abi_c_library::host_file_handle_lifetime_spans_library_calls_until_close",

@@ -288,7 +288,7 @@ pub(crate) fn emit_build_output(
         command_args.extend(native_program_link_args().iter().map(ToString::to_string));
         command_args.extend(debug_flag.map(ToString::to_string));
         command_args.extend(cpu_flag.map(ToString::to_string));
-        let prefer_release = build_options.optimization != crate::options::Optimization::None;
+        let prefer_release = build_options.optimization.prefers_release();
         let mut static_libs = Vec::new();
         let mut provider_archives = Vec::new();
         for archive in &link_metadata.archives {

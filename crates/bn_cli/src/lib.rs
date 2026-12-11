@@ -28,3 +28,4 @@ pub mod native_archive;
 pub mod options;
 pub mod output;
 pub mod process_log;
+pub mod static_library;

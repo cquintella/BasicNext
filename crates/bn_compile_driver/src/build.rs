@@ -134,7 +134,11 @@ fn build_inner(
         }
     };
     if !build_options.dynamic_libraries
-        && let Err(diagnostic) = check_used_native_archives(&frontend, options)
+        && let Err(diagnostic) = check_used_native_archives(
+            &frontend,
+            options,
+            build_options.optimization.prefers_release(),
+        )
     {
         eprintln!(
             "{}",
