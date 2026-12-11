@@ -27,7 +27,9 @@
 //! an LLVM sigil `%`, `@` or `!`, or starting with an LLVM keyword) are
 //! machine text, not prose. A crate named `*_build` (`bn_catalog_build`,
 //! `bn_thunk_build`) is a code generator only build scripts use; its
-//! literals are the Rust source it writes and the reasons it fails a build. The argument of `env!` or `option_env!` is a
+//! literals are the Rust source it writes and the reasons it fails a build.
+//! A crate named `*_gate` (`bn_duplication_gate`) is tooling only the gates
+//! use; its literals are the reports it gives a developer. The argument of `env!` or `option_env!` is a
 //! Cargo or Rust environment name that the compiler requires to be a
 //! literal; it is not a Basic Next message.
 
@@ -40,8 +42,9 @@ const LIST: &str = "tests/text_literals.list";
 /// Workspace folders whose `*/src` trees are production code.
 const SCAN_ROOTS: [&str; 2] = ["crates", "libraries"];
 
-/// The name suffix of a crate that only build scripts depend on.
-const BUILD_GENERATOR_SUFFIX: &str = "_build";
+/// The name suffixes of a crate only build scripts (`_build`) or gates
+/// (`_gate`) depend on.
+const TOOLING_SUFFIXES: [&str; 2] = ["_build", "_gate"];
 
 /// Words that start an LLVM IR line or instruction.
 const LLVM_KEYWORDS: &[&str] = &[
@@ -459,14 +462,15 @@ fn module_files(file: &Path, name: &str) -> [PathBuf; 2] {
     ]
 }
 
-/// A crate named `*_build` is a generator only build scripts use: its literals
-/// are the Rust source it writes and the reasons it fails a build, machine text
-/// as an LLVM template is, never a message a Basic Next user reads.
-fn is_build_generator(crate_dir: &Path) -> bool {
+/// A crate named `*_build` is a generator only build scripts use, and one
+/// named `*_gate` is tooling only the gates use: their literals are the Rust
+/// source a generator writes and the reports given to a developer, never a
+/// message a Basic Next user reads.
+fn is_tooling_crate(crate_dir: &Path) -> bool {
     crate_dir
         .file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(BUILD_GENERATOR_SUFFIX))
+        .is_some_and(|name| TOOLING_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
 
 fn production_source_files() -> Vec<PathBuf> {
@@ -474,7 +478,7 @@ fn production_source_files() -> Vec<PathBuf> {
     for root in SCAN_ROOTS {
         for crate_dir in fs::read_dir(root).expect("source root directory") {
             let crate_dir = crate_dir.expect("crate entry").path();
-            if is_build_generator(&crate_dir) {
+            if is_tooling_crate(&crate_dir) {
                 continue;
             }
             let source = crate_dir.join("src");

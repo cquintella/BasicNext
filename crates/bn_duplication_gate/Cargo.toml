@@ -1,0 +1,16 @@
+[package]
+name = "bn_duplication_gate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Finds code written more than once across the crates of the Basic Next repositories, for their duplication gates"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -39,6 +39,7 @@ dependencies = [
  "bn_catalog",
  "bn_core_text",
  "bn_diag",
+ "bn_duplication_gate",
  "bn_frontend",
  "bn_interp",
  "bn_interpret_driver",
@@ -193,6 +194,10 @@ dependencies = [
  "bn_value",
  "cc",
 ]
+
+[[package]]
+name = "bn_duplication_gate"
+version = "0.7.1"
 
 [[package]]
 name = "bn_frontend"

@@ -1,2 +1,55 @@
-# Allowed shared logic between the interpreter and the native side.
-# Empty: every shared rule lives in a core crate.
+# Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
+# accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
+# goes when its copy moves to the crate that owns it.
+extern-c	allows: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	arc_register: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	arc_release: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	arc_resolve: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	arc_retain: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	console_flush: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	console_write: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	file_close: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	file_open: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	file_open_mode: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	file_read: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	file_write: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	invoke: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+extern-c	timestamp: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+function	extract_elf64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
+function	extract_macho64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
+literal	HOST.FileSystem.DeleteFile	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.Addresses.Count	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.TCPListener.Accept	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.TCPListener.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.TCPStream.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.TCPStream.RemoteEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.TCPStream.Write	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.UDPPacket.CopyTo	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.UDPPacket.Source	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.UDPSocket.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.UDPSocket.Receive	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST.Net.UDPSocket.SendTo	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	HOST_CAPABILITY_UNAVAILABLE	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
+literal	a datagram holds 0..{maximum} bytes; got {length}	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	bn_rt_policy_filesystem_root	an ABI symbol name the emitter and the link step both spell; to become one constant
+literal	code={} source={} line={} column={}	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	converting a value to INTEGER	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	error[CONFIG_INVALID]: {message}	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	field ID is absent from the name table	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	host function '{name}' is not available	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	index-out-of-bounds diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	name-not-found diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	read from the TCP stream	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	result does not fit INTEGER	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	runtime compatibility diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	the current declaration or statement	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	type-mismatch diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
+literal	{} needs an explicit argument mapping ({} arguments)	the same message text is written in more than one crate; to move to the catalog or one shared constant
+owner	object file symbols: crates/bn_cli/src/native_archive.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
+window	crates/bn_cli/src/native_archive.rs|crates/bn_compile_driver/src/toolchain.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
+window	crates/bn_cli/src/native_archive.rs|crates/bn_interpret_driver/src/dynamic_providers.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
+window	crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs (57)	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
+window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
+window	crates/bn_interp/src/library_call.rs|crates/bn_rt/src/host_abi.rs (1)	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
+window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
+window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule
