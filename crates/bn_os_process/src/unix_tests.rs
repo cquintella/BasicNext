@@ -154,8 +154,7 @@ fn a_signal_inside_a_spawn_window_is_held_for_the_last_window() {
             signal: Some(libc::SIGHUP),
         }
     );
-    assert!(gate.open(), "the gate is clear again");
-    assert_eq!(gate.close(), NOTHING);
+    assert!(!gate.open(), "shut until the raise ends the program");
 }
 
 /// Overlapping windows: each close ends the groups while a kill is
@@ -214,14 +213,7 @@ fn an_interrupt_asks_open_windows_to_end_the_groups() {
     gate.on_interrupt();
     assert!(gate.open(), "no window was open: nothing recorded");
     gate.on_interrupt();
-    assert!(gate.open(), "an interrupt does not stop new starts");
-    assert_eq!(
-        gate.close(),
-        Deferred {
-            kill_groups: true,
-            signal: None,
-        }
-    );
+    assert!(!gate.open(), "the windows drain before new starts");
     assert_eq!(
         gate.close(),
         Deferred {

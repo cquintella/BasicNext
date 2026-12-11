@@ -241,12 +241,13 @@ mod unix {
         }
 
         /// Opens a window; `false` once an ending signal is recorded or
-        /// acting (or the count is full), and then no child may start.
+        /// acting, or while an interrupt is ending the open windows (or the
+        /// count is full); no child may start then.
         pub(crate) fn open(&self) -> bool {
             self.state
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    let refused =
-                        state & (TERMINATING | SIGNAL_MASK) != 0 || state & OPEN_MASK == OPEN_MASK;
+                    let refused = state & (TERMINATING | SIGNAL_MASK | PENDING_KILL) != 0
+                        || state & OPEN_MASK == OPEN_MASK;
                     (!refused).then_some(state + 1)
                 })
                 .is_ok()
@@ -297,6 +298,9 @@ mod unix {
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
                     Some(match state & OPEN_MASK {
                         0 => state,
+                        // A signal to raise keeps the gate shut until the
+                        // raise ends the program.
+                        1 if state & SIGNAL_MASK != 0 => TERMINATING,
                         1 => state & TERMINATING,
                         _ => state - 1,
                     })
