@@ -3532,14 +3532,19 @@ fn foreign_c_source(hash: &[u8; 32]) -> String {
         .join(", ");
     format!(
         "#include \"bn_abi.h\"\n\
-         const bn_library_info bn_abi_foreign_library_info = {{ 0u, {{{bytes}}} }};\n\
+         #if defined(_WIN32)\n\
+         #define BN_EXPORT __declspec(dllexport)\n\
+         #else\n\
+         #define BN_EXPORT __attribute__((visibility(\"default\")))\n\
+         #endif\n\
+         BN_EXPORT const bn_library_info bn_abi_foreign_library_info = {{ 0u, {{{bytes}}} }};\n\
          static int32_t refuse(const bn_ctx *ctx, int32_t code) {{\n\
          \x20   if (ctx != 0 && ctx->report != 0) {{\n\
          \x20       ctx->report->code = code;\n\
          \x20   }}\n\
          \x20   return code;\n\
          }}\n\
-         int32_t bn_abi_foreign_handle_write(const bn_ctx *ctx, int64_t file, const char *text) {{\n\
+         BN_EXPORT int32_t bn_abi_foreign_handle_write(const bn_ctx *ctx, int64_t file, const char *text) {{\n\
          \x20   const uint8_t *bytes = 0;\n\
          \x20   uint64_t len = 0;\n\
          \x20   if (!BN_HOST_HAS_SLOT(ctx, file_write) || !BN_HOST_HAS_SLOT(ctx, string_bytes) ||\n\
