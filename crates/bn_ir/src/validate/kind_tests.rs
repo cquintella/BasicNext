@@ -538,3 +538,49 @@ fn null_is_not_indexable_and_a_nullable_pointer_indexes_its_element() {
         "the index result has to be the pointer element"
     );
 }
+
+/// The task channel carries only the primitive scalar MVP set: an
+/// asynchronous function returning anything else is invalid IR, so no
+/// backend meets it.
+#[test]
+fn asynchronous_results_are_limited_to_the_task_scalars() {
+    use bn_types::{FloatType, IntegerType};
+    let error = || Type::Named("Error".into());
+    let task = |return_type: Type| {
+        let mut worker = function("W", FunctionKind::User, None, 0, "VOID");
+        worker.asynchronous = true;
+        worker.return_type = return_type;
+        module(vec![worker])
+    };
+    for accepted in [
+        Type::Named("VOID".into()),
+        Type::Alternative(vec![Type::Named("VOID".into()), error()]),
+        Type::Alternative(vec![Type::Integer(IntegerType::Int32), error()]),
+        Type::Alternative(vec![Type::Float(FloatType::Float64), error()]),
+        Type::Alternative(vec![Type::String, error()]),
+        Type::Alternative(vec![Type::Boolean, error()]),
+    ] {
+        let verdict = super::super::validate(&task(accepted.clone()));
+        assert!(
+            verdict.as_ref().map_or_else(
+                |error| !error.message.contains("asynchronous function result"),
+                |()| true
+            ),
+            "{accepted:?}: {verdict:?}"
+        );
+    }
+    for rejected in [
+        Type::Alternative(vec![Type::Integer(IntegerType::Int64), error()]),
+        Type::Alternative(vec![Type::Float(FloatType::Float32), error()]),
+        Type::Alternative(vec![Type::Named("Box".into()), error()]),
+        Type::Alternative(vec![Type::Named("Task".into()), error()]),
+        Type::Alternative(vec![Type::String, Type::Boolean, error()]),
+        error(),
+    ] {
+        assert!(
+            detail(super::super::validate(&task(rejected.clone())))
+                .contains("asynchronous function result"),
+            "{rejected:?}"
+        );
+    }
+}

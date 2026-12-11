@@ -176,6 +176,18 @@ impl Analyzer {
                                 signature.return_type.span,
                             ));
                         }
+                        let result = self.resolve_reference(&signature.return_type);
+                        if !result.is_task_result() {
+                            return Err(error(
+                                DiagId::ASYNC_RETURN_TYPE,
+                                bn_catalog::fill(
+                                    "frontend",
+                                    "msg.async_result_type",
+                                    &[("found", &display(&result))],
+                                ),
+                                signature.return_type.span,
+                            ));
+                        }
                     }
                     let ty = signature.as_ref().map_or_else(
                         || declaration_type(*kind, name),

@@ -75,6 +75,12 @@ pub(super) fn validate_function_kinds(module: &Module) -> Result<(), Diagnostic>
             }
             User => {}
         }
+        if function.asynchronous && !function.return_type.is_task_result() {
+            return Err(invalid_ir(
+                bn_catalog::text("frontend", "ir.async_result_type"),
+                function.span,
+            ));
+        }
     }
     Ok(())
 }

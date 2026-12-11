@@ -361,7 +361,7 @@ END FUNCTION
 }
 
 #[test]
-fn arc_audit_task_unawaited_library_handle_compiles_and_drops() {
+fn arc_audit_task_library_handle_result_is_rejected() {
     let program = "\
 IMPORT BNAbiShapes AS S
 ASYNC FUNCTION MakeCounter() AS S.Counter OR Error
@@ -373,13 +373,18 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ";
     let directory = setup_shapes_program("arc-audit-task", program);
-    for backend in ["bni", "bnc"] {
-        let out = run_on_backend(&directory, backend);
-        assert!(
-            out.status.success(),
-            "{backend}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(out.stdout, b"ok\n", "{backend}");
-    }
+    // A task result is a primitive scalar: a native handle never crosses
+    // the task channel, so the program is refused before it runs.
+    let checked = run(
+        bni().arg("check").arg(directory.join("main.bn")),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni check");
+    assert!(!checked.status.success(), "bni check accepted it");
+    assert!(
+        String::from_utf8_lossy(&checked.stderr).contains("ASYNC_RETURN_TYPE"),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
 }

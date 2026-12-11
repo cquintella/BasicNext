@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_ir::lib/bn_ir::validate::kind_tests::asynchronous_results_are_limited_to_the_task_scalars",
+    "bn::test/frontend::async_return_types::async_scalar_results_are_accepted_on_every_backend",
+    "bn::test/frontend::async_return_types::async_native_handle_result_rejected_on_every_backend",
     "bn_rt::rlib/bn_rt::tests::network_test_lock_keeps_policy_tests_out",
     "bn_abi::lib/bn_abi::text::tests::bounded_static_str_borrows_valid_and_rejects_invalid",
     "bn_frontend::lib/bn_frontend::module_binding::resolve::str_construct_1_tests::constructor_stop_uses_fallible_handle_result",

@@ -4,10 +4,11 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 // A parameter the body never reads keeps its declared type, in a plain
-// call and in an ASYNC task; a FLOAT32 argument crosses ASYNC exactly.
+// call and in an ASYNC task; a FLOAT32 argument crosses ASYNC exactly. A task
+// result is a task scalar, so the FLOAT32 product returns as FLOAT.
 
-ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT32 OR Error
-    RETURN x * 2.0
+ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
+    RETURN (x * 2.0) AS FLOAT
 END FUNCTION
 
 FUNCTION Ignore(flag AS BOOLEAN, n AS INT16) AS INTEGER
@@ -22,7 +23,7 @@ FUNCTION Start() AS VOID OR Error
     IF ticket IS Error THEN
         RETURN ticket
     END IF
-    LET scaled AS FLOAT32 OR Error = AWAIT ticket(1000)
+    LET scaled AS FLOAT OR Error = AWAIT ticket(1000)
     IF scaled IS Error THEN
         RETURN scaled
     END IF

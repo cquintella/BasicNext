@@ -80,6 +80,33 @@ pub enum Type {
     Unknown,
 }
 
+impl Type {
+    /// Whether `self`, the declared result of an `ASYNC FUNCTION`, is `T` or
+    /// `T OR Error` with `T` in the primitive scalar MVP set: `VOID`,
+    /// `INTEGER` (`INT32`), `FLOAT` (`FLOAT64`), `STRING`, `BOOLEAN`. The
+    /// task channel carries nothing else.
+    #[must_use]
+    pub fn is_task_result(&self) -> bool {
+        let alternatives = match self {
+            Self::Alternative(items) => items.as_slice(),
+            single => std::slice::from_ref(single),
+        };
+        let mut results = alternatives
+            .iter()
+            .filter(|item| !matches!(item, Self::Named(name) if name == "Error"));
+        matches!(
+            (results.next(), results.next()),
+            (Some(result), None) if matches!(
+                result,
+                Self::Boolean
+                    | Self::Integer(IntegerType::Int32)
+                    | Self::Float(FloatType::Float64)
+                    | Self::String
+            ) || matches!(result, Self::Named(name) if name == "VOID")
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IntegerType {
     Byte,
