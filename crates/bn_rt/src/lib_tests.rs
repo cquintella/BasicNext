@@ -307,3 +307,24 @@ fn clock_functions_respect_policy_clock() {
     assert_eq!(super::bn_rt_clock_now(), -1);
     assert_eq!(super::bn_rt_clock_timer(), -1);
 }
+
+/// A network test runs under an unrestricted policy that no policy test can
+/// narrow while it holds the network lock (a restriction raced the TCP read).
+#[test]
+fn network_test_lock_keeps_policy_tests_out() {
+    const HOLD: Duration = Duration::from_millis(200);
+    let network = super::network_test_lock();
+    let (restricted, observed) = std::sync::mpsc::channel();
+    let policy_test = std::thread::spawn(move || {
+        let _policy = super::policy::reset_for_tests();
+        super::policy::restrict_for_tests(0);
+        let _ = restricted.send(());
+    });
+    assert!(
+        observed.recv_timeout(HOLD).is_err(),
+        "a policy test restricted the policy under the network lock"
+    );
+    assert!(super::policy::allows(POLICY_NET));
+    drop(network);
+    policy_test.join().expect("policy test");
+}

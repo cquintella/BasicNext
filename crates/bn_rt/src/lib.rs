@@ -418,14 +418,32 @@ pub extern "C" fn bn_rt_net_socket_active_count() -> usize {
     bn_core_net::local_socket_count()
 }
 
+/// Held by a network test: serializes the tests that open sockets and keeps
+/// the process-wide policy unrestricted for the whole test, so no policy test
+/// can deny `HOST.Net` in the middle of it.
 #[cfg(test)]
-pub(crate) fn network_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) struct NetworkTestGuard {
+    // Dropped in declaration order: the policy is restored before the next
+    // network test may start. Held, not read.
+    _policy: policy::PolicyTestGuard,
+    _network: std::sync::MutexGuard<'static, ()>,
+}
+
+/// Lock order: the network lock, then the policy lock. No test takes them
+/// the other way round.
+#[cfg(test)]
+pub(crate) fn network_test_lock() -> NetworkTestGuard {
     static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+    let network = LOCK
+        .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
         // One environment-level bind failure must not turn every later,
         // independent network test into a mutex-poison cascade.
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    NetworkTestGuard {
+        _policy: policy::reset_for_tests(),
+        _network: network,
+    }
 }
 
 #[cfg(test)]
