@@ -46,7 +46,9 @@ fn an_interrupt_between_spawn_and_contain_ends_the_new_child() {
     bn_os_process::cancel_on_interrupt(Arc::clone(&flag));
     let control = bn_os_process::OsProcessControl;
 
-    let window = control.open_spawn_window();
+    let window = control
+        .open_spawn_window()
+        .expect("no signal is ending the program");
     let mut child = Command::new("/bin/sleep")
         .arg("50")
         .process_group(0)
