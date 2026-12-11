@@ -366,9 +366,10 @@ pub(crate) fn abort_retain_overflow() -> ! {
 /// Registers a library payload of `class` with its `destructor` in this
 /// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
 /// empty, unterminated, not UTF-8, or if slots are exhausted).
-#[allow(unsafe_code)] // C ABI export; reads bounded class name.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_arc_register_library(
+/// Runtime-internal: the task handles call it with a C class name; no
+/// emitted code or library does, so it is not a C export.
+#[allow(unsafe_code)] // Reads a bounded class name.
+pub(crate) fn bn_rt_arc_register_library(
     class: *const c_char,
     payload: *mut c_void,
     destructor: Option<LibraryDestructor>,
@@ -418,9 +419,10 @@ pub(crate) fn resolve_library(id: u64, class: &str) -> Option<u64> {
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
 /// released, or belongs to another class.
-#[allow(unsafe_code)] // C ABI export; reads bounded class name and reconstructs payload pointer.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *mut c_void {
+/// Runtime-internal: the task handles call it with a C class name; no
+/// emitted code or library does, so it is not a C export.
+#[allow(unsafe_code)] // Reads a bounded class name and reconstructs the payload pointer.
+pub(crate) fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *mut c_void {
     catch_unwind(|| {
         if id == 0 {
             return std::ptr::null_mut();
