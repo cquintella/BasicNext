@@ -274,3 +274,224 @@ fn task_owner_1_a_handle_result_fails_the_task() {
         bn_abi::callback::BnCallbackValueKind::Null
     );
 }
+
+fn integer_value(number: i64) -> BnCallbackValue {
+    let mut value = BnCallbackValue::null();
+    value.kind = bn_abi::callback::BnCallbackValueKind::Integer;
+    value.payload.integer = number;
+    value
+}
+
+/// The state and, for an integer result, its value, as a waiter sees them.
+fn seen(cell: &TaskCell) -> (TaskState, Option<i64>, u32) {
+    let outcome = cell
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let number = (outcome.result.0.kind == bn_abi::callback::BnCallbackValueKind::Integer)
+        .then(|| result_integer(&outcome.result.0));
+    (outcome.state, number, outcome.error.0.code)
+}
+
+#[test]
+fn task_wait_1_completion_before_waiting_is_seen_by_every_await() {
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    publisher.start();
+    publisher.publish(integer_value(42), BnCallbackError::empty());
+    for _ in 0..5 {
+        assert_eq!(
+            super::wait_terminal(&cell, Duration::from_millis(1)),
+            Some(TaskState::Completed)
+        );
+        assert_eq!(seen(&cell), (TaskState::Completed, Some(42), 0));
+    }
+}
+
+#[test]
+fn task_wait_1_completion_during_waiting_gives_every_waiter_one_value() {
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    publisher.start();
+    let ready = Arc::new(Barrier::new(5));
+    let waiters: Vec<_> = (0..4)
+        .map(|_| {
+            let cell = Arc::clone(&cell);
+            let ready = Arc::clone(&ready);
+            std::thread::spawn(move || {
+                ready.wait();
+                let state = super::wait_terminal(&cell, WAIT);
+                (state, seen(&cell))
+            })
+        })
+        .collect();
+    ready.wait();
+    publisher.publish(integer_value(7), BnCallbackError::empty());
+    for waiter in waiters {
+        let (state, view) = waiter.join().expect("waiter");
+        assert_eq!(state, Some(TaskState::Completed));
+        assert_eq!(view, (TaskState::Completed, Some(7), 0));
+    }
+}
+
+#[test]
+fn task_wait_1_a_timed_out_wait_leaves_the_task_to_finish() {
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    assert_eq!(super::wait_terminal(&cell, Duration::from_millis(1)), None);
+    assert_eq!(
+        seen(&cell).0,
+        TaskState::Pending,
+        "a timeout changes nothing"
+    );
+    publisher.start();
+    assert_eq!(super::wait_terminal(&cell, Duration::from_millis(1)), None);
+    publisher.publish(BnCallbackValue::null(), error_with(5));
+    for _ in 0..3 {
+        assert_eq!(
+            super::wait_terminal(&cell, Duration::from_millis(1)),
+            Some(TaskState::Failed)
+        );
+        assert_eq!(
+            seen(&cell),
+            (TaskState::Failed, None, 5),
+            "one stable error"
+        );
+    }
+}
+
+#[test]
+fn task_wait_1_releasing_a_running_task_releases_its_result_once() {
+    if !in_child(
+        "task_abi::task_abi_tests::task_wait_1_releasing_a_running_task_releases_its_result_once",
+    ) {
+        return;
+    }
+    let before = crate::string::live_string_count();
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    publisher.start();
+    // The caller releases its Task while the task still runs.
+    drop(cell);
+    publisher.publish(string_value(bn_string(b"late")), BnCallbackError::empty());
+    assert_eq!(crate::string::live_string_count(), before);
+}
+
+/// A task through the C ABI: it writes the integer 42.
+#[allow(unsafe_code, reason = "a C ABI task callback writes its result slot")]
+extern "C" fn answer(
+    _context: *mut std::ffi::c_void,
+    _arguments: *const BnCallbackValue,
+    _count: u32,
+    result: *mut BnCallbackValue,
+    _error: *mut BnCallbackError,
+) -> u32 {
+    // SAFETY: the core passes its live, aligned result slot.
+    unsafe { *result = integer_value(42) };
+    0
+}
+
+#[test]
+fn task_wait_1_repeated_await_through_the_abi_returns_one_value() {
+    let mut task = 0_u64;
+    let submitted = super::bn_rt_core_async_submit(
+        std::ptr::null(),
+        Some(answer),
+        std::ptr::null_mut(),
+        None,
+        std::ptr::null(),
+        0,
+        &raw mut task,
+    );
+    assert_eq!(submitted, 0);
+    for _ in 0..3 {
+        let mut result = BnCallbackValue::null();
+        let mut error = BnCallbackError::empty();
+        let status = super::bn_rt_core_async_await(
+            std::ptr::null(),
+            task,
+            10_000,
+            &raw mut result,
+            &raw mut error,
+        );
+        assert_eq!(status, 0);
+        assert_eq!(result.kind, bn_abi::callback::BnCallbackValueKind::Integer);
+        assert_eq!(result_integer(&result), 42);
+    }
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(task, 0, 0), 0);
+}
+
+#[allow(unsafe_code, reason = "reads the integer member of a callback value")]
+fn result_integer(value: &BnCallbackValue) -> i64 {
+    assert_eq!(value.kind, bn_abi::callback::BnCallbackValueKind::Integer);
+    // SAFETY: an Integer value carries its payload in `integer`.
+    unsafe { value.payload.integer }
+}
+
+/// Held shut until the test opens it, so the gated task is still running
+/// when the first `AWAIT` times out.
+static GATE: (std::sync::Mutex<bool>, std::sync::Condvar) =
+    (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+/// A task through the C ABI that waits for [`GATE`], then writes 42.
+#[allow(unsafe_code, reason = "a C ABI task callback writes its result slot")]
+extern "C" fn gated_answer(
+    _context: *mut std::ffi::c_void,
+    _arguments: *const BnCallbackValue,
+    _count: u32,
+    result: *mut BnCallbackValue,
+    _error: *mut BnCallbackError,
+) -> u32 {
+    let (lock, opened) = &GATE;
+    let mut open = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while !*open {
+        open = opened
+            .wait(open)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    drop(open);
+    // SAFETY: the core passes its live, aligned result slot.
+    unsafe { *result = integer_value(42) };
+    0
+}
+
+#[test]
+fn task_wait_1_an_await_that_times_out_leaves_the_running_task_to_finish() {
+    let mut task = 0_u64;
+    let submitted = super::bn_rt_core_async_submit(
+        std::ptr::null(),
+        Some(gated_answer),
+        std::ptr::null_mut(),
+        None,
+        std::ptr::null(),
+        0,
+        &raw mut task,
+    );
+    assert_eq!(submitted, 0);
+    let mut result = BnCallbackValue::null();
+    let mut error = BnCallbackError::empty();
+    let first =
+        super::bn_rt_core_async_await(std::ptr::null(), task, 1, &raw mut result, &raw mut error);
+    assert_eq!(first, super::STATUS_TIMEOUT, "the task is still gated");
+    {
+        let (lock, opened) = &GATE;
+        *lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        opened.notify_all();
+    }
+    for _ in 0..3 {
+        let status = super::bn_rt_core_async_await(
+            std::ptr::null(),
+            task,
+            10_000,
+            &raw mut result,
+            &raw mut error,
+        );
+        assert_eq!(status, 0);
+        assert_eq!(result_integer(&result), 42);
+    }
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(task, 0, 0), 0);
+}
