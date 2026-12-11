@@ -58,14 +58,8 @@ CONST TEXT_PIECE AS INTEGER = 512
 // ---------------------------------------------------------------------------
 // STRING is a sequence of Unicode scalars: LEN, s[i], FOR EACH, ASC and
 // CHAR. There is no slice and no method on STRING, so a slice or a search is
-// a loop over those operations; case mapping is BNString.LowCaps.
+// a loop over those operations; case mapping is BNString.ToLower.
 // ---------------------------------------------------------------------------
-
-// Unicode lowercase through BNString.
-FUNCTION Lower(text AS STRING) AS STRING
-    LET wrapped AS S.String = NEW S.String(text)
-    RETURN wrapped.LowCaps().ToString()
-END FUNCTION
 
 // CHAR is the language's newline. A string literal cannot hold one.
 FUNCTION LineFeed() AS STRING
@@ -290,7 +284,7 @@ END FUNCTION
 
 FUNCTION ManifestId(fileName AS STRING) AS STRING
     LET result AS STRING = "item-"
-    FOR EACH ch IN Lower(fileName)
+    FOR EACH ch IN S.ToLower(fileName)
         IF IsAsciiLetter(ch) OR IsDigit(ch) THEN
             result += ch
         ELSE
@@ -301,7 +295,7 @@ FUNCTION ManifestId(fileName AS STRING) AS STRING
 END FUNCTION
 
 FUNCTION MediaTypeOf(fileName AS STRING) AS STRING
-    LET lower AS STRING = Lower(fileName)
+    LET lower AS STRING = S.ToLower(fileName)
     IF EndsWith(lower, ".png") THEN RETURN "image/png"
     IF EndsWith(lower, ".jpg") OR EndsWith(lower, ".jpeg") THEN RETURN "image/jpeg"
     IF EndsWith(lower, ".gif") THEN RETURN "image/gif"
@@ -598,7 +592,7 @@ END FUNCTION
 // spaces become hyphens.
 FUNCTION Slugify(plain AS STRING) AS STRING
     LET slug AS STRING = ""
-    FOR EACH ch IN Lower(plain)
+    FOR EACH ch IN S.ToLower(plain)
         IF ch = " " THEN
             slug += "-"
         ELSE IF IsWordChar(ch) OR ch = "-" THEN
@@ -955,7 +949,7 @@ END FUNCTION
 // ---------------------------------------------------------------------------
 
 FUNCTION IsHighlightedLanguage(language AS STRING) AS BOOLEAN
-    LET lower AS STRING = Lower(language)
+    LET lower AS STRING = S.ToLower(language)
     RETURN lower = "basic" OR lower = "basicnext" OR lower = "bn"
 END FUNCTION
 
@@ -1154,7 +1148,7 @@ FUNCTION AlignmentClass(delimiterCell AS STRING) AS STRING
 END FUNCTION
 
 FUNCTION CalloutKind(firstLine AS STRING) AS STRING
-    LET lower AS STRING = Lower(Trim(firstLine))
+    LET lower AS STRING = S.ToLower(Trim(firstLine))
     IF StartsWith(lower, "**note") OR StartsWith(lower, "[!note]") THEN RETURN "note"
     IF StartsWith(lower, "**tip") OR StartsWith(lower, "[!tip]") THEN RETURN "tip"
     IF StartsWith(lower, "**warning") OR StartsWith(lower, "**caution") OR StartsWith(lower, "[!warning]") THEN RETURN "warning"
@@ -1264,7 +1258,7 @@ CLASS MarkdownConverter
         LET highlight AS BOOLEAN = IsHighlightedLanguage(language)
         LET classes AS STRING = ""
         IF language <> "" THEN
-            classes = " class=\"language-" + EscapeXml(Lower(language)) + "\""
+            classes = " class=\"language-" + EscapeXml(S.ToLower(language)) + "\""
         END IF
         SELF.out.Add("<pre" + classes + "><code" + classes + ">")
         SELF.position += 1
@@ -1466,9 +1460,9 @@ FUNCTION ReadOutline(tocLines AS StringList) AS BookOutline
             LET entry AS TocLink = FirstMarkdownLink(FromIndex(Trim(line), level + 1))
             IF entry.found THEN
                 LET role AS STRING = ROLE_CHAPTER
-                IF level = 2 AND StartsWith(Lower(entry.label), "preface") THEN
+                IF level = 2 AND StartsWith(S.ToLower(entry.label), "preface") THEN
                     role = ROLE_PREFACE
-                ELSE IF level = 2 AND StartsWith(Lower(entry.label), "appendi") THEN
+                ELSE IF level = 2 AND StartsWith(S.ToLower(entry.label), "appendi") THEN
                     role = ROLE_APPENDICES
                     inAppendices = TRUE
                 END IF

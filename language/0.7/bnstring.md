@@ -9,13 +9,15 @@ Basic Next 0.7 native library ABI (`binding 2`, `EXTENDS HOST.NativeHandle`,
 existing method signatures (BDFL decision, 2026-12-07). Primary `STRING`
 remains unchanged.
 
-`LowCaps` / `HiCaps` use **Unicode case mapping** (Rust `str::to_lowercase` /
+`ToLower` / `ToUpper` (module functions and `S.String` methods) use **Unicode
+case mapping** (Rust `str::to_lowercase` /
 `str::to_uppercase`). Not ASCII-only. Mapping can change scalar length (e.g.
 `ß` → `SS`). Not locale-tailored (no Turkish dotted-I rules beyond Unicode
 default).
 
 Operations that produce a new string or convert back to primary `STRING`
-(`CONSTRUCTOR`, `Concat`, `LowCaps`, `HiCaps`, `ToString`) enforce the host
+(`CONSTRUCTOR`, `Concat`, `ToLower`, `ToUpper`, `ToString`, and the module
+functions `ToLower` and `ToUpper`) enforce the host
 string allocation bound (`16 MiB`) and stop the program at the call site with
 `ALLOCATION_TOO_LARGE` when exceeded (BDFL decision, 2026-12-07).
 
@@ -35,6 +37,7 @@ IMPORT BNString AS S
 LET s AS S.String = NEW S.String("hello")
 LET tok AS S.Tokenizer OR NULL = s.Tokenizer(",")
 LET n AS INTEGER OR INT64 OR FLOAT OR NA = S.ToNumber("10.0")
+LET low AS STRING = S.ToLower("ÁGUA")
 ```
 
 Logical import name: `BNString`. Path is not used in source.
@@ -44,6 +47,8 @@ Logical import name: `BNString`. Path is not used in source.
 | Function | Meaning |
 | --- | --- |
 | `S.ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT OR NA` | Strict decimal numeric literal parse (BDFL decision, 2026-12-07) |
+| `S.ToLower(text AS STRING) AS STRING` | Unicode lowercase of `text` (BDFL decision, 2026-12-10) |
+| `S.ToUpper(text AS STRING) AS STRING` | Unicode uppercase of `text` (BDFL decision, 2026-12-10) |
 
 ### `ToNumber` rules (BDFL decision, 2026-12-07)
 
@@ -81,8 +86,8 @@ when leading/trailing whitespace should be ignored):
 | `Len() AS INTEGER` | Count of Unicode scalar values (`LEN(value)`) |
 | `Length() AS INTEGER` | Synonym of `Len()` |
 | `IsEmpty() AS BOOLEAN` | `TRUE` exactly when the stored string has no Unicode scalar values |
-| `LowCaps() AS S.String` | Unicode lowercase |
-| `HiCaps() AS S.String` | Unicode uppercase |
+| `ToLower() AS S.String` | Unicode lowercase (renamed from `LowCaps`, BDFL decision, 2026-12-10) |
+| `ToUpper() AS S.String` | Unicode uppercase (renamed from `HiCaps`, BDFL decision, 2026-12-10) |
 | `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at 0-based `i`, or `NULL` if OOB |
 | `Concat(other AS STRING) AS S.String` | New `S.String` with `value + other` |
 | `Contains(needle AS STRING) AS BOOLEAN` | Substring test (`""` is always `TRUE`) |

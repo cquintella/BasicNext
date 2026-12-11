@@ -26,15 +26,17 @@ FUNCTION Start() AS VOID
     LET empty AS S.String = NEW S.String("")
     PRINT "IsEmpty(empty)=", empty.IsEmpty()
     PRINT "IsEmpty(nonempty)=", s.IsEmpty()
-    PRINT "LowCaps=", s.LowCaps().ToString()
-    PRINT "HiCaps=", s.HiCaps().ToString()
+    PRINT "ToLower=[" + s.ToLower().ToString() + "]"
+    PRINT "ToUpper=[" + s.ToUpper().ToString() + "]"
 
     LET acao AS S.String = NEW S.String("AÇÃO")
-    PRINT "Unicode LowCaps=", acao.LowCaps().ToString()
+    PRINT "Unicode ToLower=", acao.ToLower().ToString()
     LET acaoLow AS S.String = NEW S.String("ação")
-    PRINT "Unicode HiCaps=", acaoLow.HiCaps().ToString()
+    PRINT "Unicode ToUpper=", acaoLow.ToUpper().ToString()
     LET sharp AS S.String = NEW S.String("straße")
-    PRINT "Unicode HiCaps eszett=", sharp.HiCaps().ToString()
+    PRINT "Unicode ToUpper eszett=", sharp.ToUpper().ToString()
+    PRINT "S.ToLower=", S.ToLower("ΟΔΟΣ")
+    PRINT "S.ToUpper=", S.ToUpper("água")
 
     LET ch AS STRING OR NULL = acaoLow.CharAt(1)
     IF ch IS STRING THEN
