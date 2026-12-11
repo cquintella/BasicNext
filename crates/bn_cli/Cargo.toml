@@ -15,6 +15,7 @@ bn_catalog = { path = "../bn_catalog" }
 bn_diag = { path = "../bn_diag" }
 bn_frontend = { path = "../bn_frontend" }
 bn_ir = { path = "../bn_ir" }
+bn_native_loader = { path = "../bn_native_loader" }
 bn_source = { path = "../bn_source" }
 serde_json = "1.0"
 

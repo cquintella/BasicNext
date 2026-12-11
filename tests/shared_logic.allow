@@ -1,8 +1,6 @@
 # Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
 # accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
 # goes when its copy moves to the crate that owns it.
-function	extract_elf64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
-function	extract_macho64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 literal	HOST.FileSystem.DeleteFile	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
 literal	HOST.Net.Addresses.Count	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
 literal	HOST.Net.TCPListener.Accept	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
@@ -31,10 +29,8 @@ literal	runtime compatibility diagnostic schema	the same message text is written
 literal	the current declaration or statement	the same message text is written in more than one crate; to move to the catalog or one shared constant
 literal	type-mismatch diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
 literal	{} needs an explicit argument mapping ({} arguments)	the same message text is written in more than one crate; to move to the catalog or one shared constant
-owner	object file symbols: crates/bn_cli/src/native_archive.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 window	crates/bn_cli/src/native_archive.rs|crates/bn_compile_driver/src/toolchain.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
 window	crates/bn_cli/src/native_archive.rs|crates/bn_interpret_driver/src/dynamic_providers.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
-window	crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs (57)	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
 window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
 window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule

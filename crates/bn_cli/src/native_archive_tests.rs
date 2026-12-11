@@ -165,7 +165,7 @@ fn elf64_archive_reads_symbols_and_library_info() {
     hostile_elf[58..60].copy_from_slice(&64u16.to_le_bytes());
     hostile_elf[60..62].copy_from_slice(&1u16.to_le_bytes());
     assert_eq!(
-        super::extract_elf64_symbol(&hostile_elf, sym_name, 36),
+        bn_native_loader::object_file::relocatable_symbol(&hostile_elf, sym_name, 36),
         None
     );
 }
@@ -233,7 +233,11 @@ fn macho64_archive_reads_symbols_and_library_info() {
     hostile_macho[32..36].copy_from_slice(&0x19u32.to_le_bytes());
     hostile_macho[36..40].copy_from_slice(&8u32.to_le_bytes());
     assert_eq!(
-        super::extract_macho64_symbol(&hostile_macho, "bn_demo_library_info", 36),
+        bn_native_loader::object_file::relocatable_symbol(
+            &hostile_macho,
+            "bn_demo_library_info",
+            36
+        ),
         None
     );
 }

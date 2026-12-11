@@ -6,8 +6,8 @@
 //! Core native provider shared-object loader shared by `bni` and `bn_rt`
 //! startup.
 
-mod binary_info;
 mod dispatch;
+pub mod object_file;
 mod os;
 
 use std::collections::BTreeMap;
@@ -442,8 +442,8 @@ fn verify_preloaded_info(
     expected_abi: u32,
     expected_hash: &[u8; 32],
 ) -> Result<(), LoadRefusal> {
-    match binary_info::probe_shared_library_info(bytes, info_symbol) {
-        binary_info::BinaryInfoProbe::Found { abi_version, hash } => {
+    match object_file::probe_shared_library_info(bytes, info_symbol) {
+        object_file::BinaryInfoProbe::Found { abi_version, hash } => {
             if abi_version != bn_abi::ABI_VERSION || abi_version != expected_abi {
                 return Err(LoadRefusal::UnservedAbi {
                     archive: archive.to_owned(),
@@ -463,11 +463,11 @@ fn verify_preloaded_info(
             }
             Ok(())
         }
-        binary_info::BinaryInfoProbe::Missing => Err(LoadRefusal::MissingLibraryInfo {
+        object_file::BinaryInfoProbe::Missing => Err(LoadRefusal::MissingLibraryInfo {
             archive: archive.to_owned(),
             symbol: info_symbol.to_owned(),
         }),
-        binary_info::BinaryInfoProbe::UnrecognizedFormat => Ok(()),
+        object_file::BinaryInfoProbe::UnrecognizedFormat => Ok(()),
     }
 }
 
