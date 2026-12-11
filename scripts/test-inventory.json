@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_rt::rlib/bn_rt::tests::network_test_lock_keeps_policy_tests_out",
     "bn_abi::lib/bn_abi::text::tests::bounded_static_str_borrows_valid_and_rejects_invalid",
     "bn_frontend::lib/bn_frontend::module_binding::resolve::str_construct_1_tests::constructor_stop_uses_fallible_handle_result",
     "bn_ir::lib/bn_ir::ownership::tests::core_classify_1_qualified_library_lookup_does_not_leak_across_modules",

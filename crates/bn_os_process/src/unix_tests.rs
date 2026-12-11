@@ -139,7 +139,7 @@ const NOTHING: Deferred = Deferred {
     signal: None,
 };
 
-/// B252: a signal that arrives while a child is being started is held for
+/// A signal that arrives while a child is being started is held for
 /// the windows, which end the new group and raise the signal again.
 #[test]
 fn a_signal_inside_a_spawn_window_is_held_for_the_last_window() {

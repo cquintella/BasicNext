@@ -204,8 +204,9 @@ mod unix {
     ///   close raises again;
     /// - [`TERMINATING`]: an ending signal is acting now.
     ///
-    /// No window opens once a signal is recorded or acting: the count drains
-    /// and no child starts that the handler could no longer reach.
+    /// No window opens once a signal is recorded or acting, or while a kill
+    /// is pending: the count drains and no child starts that the handler
+    /// could no longer reach.
     pub(crate) struct SpawnGate {
         state: AtomicU64,
     }
@@ -290,8 +291,9 @@ mod unix {
         }
 
         /// Closes one window. Every close ends the live groups while a kill
-        /// is pending; the last one also takes the signal to raise and clears
-        /// what was recorded.
+        /// is pending; the last one clears what was recorded and takes the
+        /// signal to raise, leaving the gate terminating so no window opens
+        /// before the raise ends the program.
         pub(crate) fn close(&self) -> Deferred {
             let previous = self
                 .state
