@@ -238,10 +238,17 @@ impl ArcCore {
     }
 
     /// Writes one trace line when tracing (the same text on both backends).
+    /// The check stays inline: it runs on every retain and release.
+    #[inline]
     fn trace(&self, event: &str, id: ObjectId, at: Site) {
-        if !self.trace {
-            return;
+        if self.trace {
+            self.write_trace(event, id, at);
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn write_trace(&self, event: &str, id: ObjectId, at: Site) {
         let slot = &self.slots[id.index()];
         let line = trace_line(event, &slot.class, id, slot.strong, at);
         let _ = writeln!(std::io::stderr().lock(), "{line}");
