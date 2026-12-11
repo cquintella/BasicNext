@@ -335,6 +335,8 @@
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_run_time_stop_reports_in_the_turn",
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_declaration_and_an_expression_turn_report_in_the_turn",
     "bn_os_process::lib/bn_os_process::unix_tests::an_ended_child_is_reported_but_left_for_the_core_to_reap",
+    "bn_os_process::lib/bn_os_process::unix_tests::a_signal_inside_a_spawn_window_is_held_for_the_last_window",
+    "bn_os_process::test/spawn_window::an_interrupt_between_spawn_and_contain_ends_the_new_child",
     "bn_os_process::lib/bn_os_process::unix_tests::releasing_twice_or_dropping_after_release_keeps_another_trees_slot",
     "bn_os_process::lib/bn_os_process::unix_tests::an_ignored_interrupt_stays_ignored",
     "bnr::test/integration::a_failed_turn_is_reported_in_the_turn_and_ends_its_line",

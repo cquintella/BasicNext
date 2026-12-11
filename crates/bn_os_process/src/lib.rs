@@ -56,6 +56,11 @@ impl ProcessControl for OsProcessControl {
     fn contain(&self, child: &Child) -> io::Result<Box<dyn ContainedTree>> {
         Ok(Box::new(ProcessTree::adopt(child)?))
     }
+
+    #[cfg(unix)]
+    fn open_spawn_window(&self) -> Box<dyn bn_host_exec::SpawnWindow> {
+        Box::new(unix::OpenSpawn::open())
+    }
 }
 
 impl ContainedTree for ProcessTree {
@@ -125,6 +130,10 @@ mod unix {
     /// raised again. It calls only async-signal-safe functions.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_reraise(signal: libc::c_int) {
+        if SPAWN_GATE.defer(Some(signal)) {
+            // A child is being started: the window ends it and re-raises.
+            return;
+        }
         kill_live_groups();
         // SAFETY: `signal` and `raise` are async-signal-safe; the signal is
         // blocked while this handler runs, so it is delivered with its
@@ -185,6 +194,131 @@ mod unix {
         }
     }
 
+    /// Open spawn windows and the work a signal left for them: the low word
+    /// counts open windows; [`PENDING_KILL`] asks the last window to end the
+    /// live groups, and the bits at [`SIGNAL_SHIFT`] hold a signal it must
+    /// raise again. One atomic word, so a handler and a closing window never
+    /// both miss the signal.
+    pub(crate) struct SpawnGate {
+        state: AtomicU64,
+    }
+
+    const OPEN_MASK: u64 = u32::MAX as u64;
+    const PENDING_KILL: u64 = 1 << u32::BITS;
+    const SIGNAL_SHIFT: u32 = u32::BITS + 1;
+    /// Signal numbers fit in eight bits on every Unix Basic Next targets.
+    const SIGNAL_MASK: u64 = 0xFF << SIGNAL_SHIFT;
+
+    /// What the last window to close must do.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub(crate) struct Deferred {
+        pub(crate) kill_groups: bool,
+        pub(crate) signal: Option<libc::c_int>,
+    }
+
+    impl SpawnGate {
+        pub(crate) const fn new() -> Self {
+            Self {
+                state: AtomicU64::new(0),
+            }
+        }
+
+        /// Opens a window; `false` when the count is full (the window then
+        /// holds nothing back).
+        pub(crate) fn open(&self) -> bool {
+            self.state
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                    (state & OPEN_MASK != OPEN_MASK).then_some(state + 1)
+                })
+                .is_ok()
+        }
+
+        /// From a signal handler: records the work when a window is open and
+        /// returns `true`; returns `false` when none is. Atomics only.
+        pub(crate) fn defer(&self, signal: Option<libc::c_int>) -> bool {
+            let recorded = signal
+                .and_then(|number| u64::try_from(number).ok())
+                .filter(|number| *number <= SIGNAL_MASK >> SIGNAL_SHIFT)
+                .map_or(0, |number| number << SIGNAL_SHIFT);
+            self.state
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                    if state & OPEN_MASK == 0 {
+                        return None;
+                    }
+                    let state = state | PENDING_KILL;
+                    Some(if recorded == 0 {
+                        state
+                    } else {
+                        (state & !SIGNAL_MASK) | recorded
+                    })
+                })
+                .is_ok()
+        }
+
+        /// Closes one window; the last one takes the recorded work.
+        pub(crate) fn close(&self) -> Deferred {
+            let previous = self
+                .state
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                    Some(if state & OPEN_MASK <= 1 { 0 } else { state - 1 })
+                })
+                .unwrap_or(0);
+            if previous & OPEN_MASK != 1 {
+                return Deferred {
+                    kill_groups: false,
+                    signal: None,
+                };
+            }
+            let number = (previous & SIGNAL_MASK) >> SIGNAL_SHIFT;
+            Deferred {
+                kill_groups: previous & PENDING_KILL != 0,
+                signal: libc::c_int::try_from(number)
+                    .ok()
+                    .filter(|signal| *signal != 0),
+            }
+        }
+    }
+
+    static SPAWN_GATE: SpawnGate = SpawnGate::new();
+
+    /// [`bn_host_exec::SpawnWindow`] on Unix: installs the handlers before
+    /// the spawn and, on drop, does what a signal held back during it asked.
+    pub(crate) struct OpenSpawn {
+        counted: bool,
+    }
+
+    impl OpenSpawn {
+        pub(crate) fn open() -> Self {
+            INSTALL.call_once(install_handler);
+            Self {
+                counted: SPAWN_GATE.open(),
+            }
+        }
+    }
+
+    impl bn_host_exec::SpawnWindow for OpenSpawn {}
+
+    impl Drop for OpenSpawn {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.counted {
+                return;
+            }
+            let deferred = SPAWN_GATE.close();
+            if deferred.kill_groups {
+                kill_live_groups();
+            }
+            if let Some(signal) = deferred.signal {
+                // SAFETY: `signal` and `raise` take integers and touch no
+                // memory; the default action ends the program as the signal
+                // would have, now that the new child's group is ended too.
+                unsafe { libc::signal(signal, libc::SIG_DFL) };
+                // SAFETY: as above.
+                unsafe { libc::raise(signal) };
+            }
+        }
+    }
+
     /// The pid `waitid` reported, 0 when no child changed state.
     #[cfg(target_vendor = "apple")]
     const fn signalled_pid(info: &libc::siginfo_t) -> libc::pid_t {
@@ -209,6 +343,8 @@ mod unix {
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_cancel(_signal: libc::c_int) {
         kill_live_groups();
+        // A child being started is not named yet: its window ends it.
+        let _deferred = SPAWN_GATE.defer(None);
         let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
         if !flag.is_null() {
             // SAFETY: `flag` came from `Arc::into_raw` and is never released,

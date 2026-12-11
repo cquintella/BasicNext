@@ -96,7 +96,24 @@ pub trait ContainedTree {
 /// signals): the core stays safe Rust, and each adapter hands it the
 /// implementation (`bn_os_process::OsProcessControl`), as it hands the
 /// [`Policy`].
+/// Open from just before a child is started until it is contained. On Unix a
+/// signal that ends the program and arrives inside the window is held until
+/// the window closes, when the new child's group is already named to the
+/// signal handlers. Dropping the window closes it.
+pub trait SpawnWindow {}
+
+/// A window that holds nothing back (a control with no signal handlers).
+struct NoSpawnWindow;
+
+impl SpawnWindow for NoSpawnWindow {}
+
 pub trait ProcessControl {
+    /// Opens the window [`SpawnWindow`] describes; the core opens it before
+    /// the spawn and drops it after [`Self::contain`].
+    fn open_spawn_window(&self) -> Box<dyn SpawnWindow> {
+        Box::new(NoSpawnWindow)
+    }
+
     /// Puts a child that was just started, in a process group of its own on
     /// Unix, under containment until the returned tree is dropped.
     ///
@@ -364,6 +381,9 @@ fn run_checked(
             0x0000_0004, // CREATE_SUSPENDED
         );
     }
+    // Held until the child is contained: a signal that would end the
+    // program meanwhile is acted on once the child's group can be reached.
+    let spawn_window = control.open_spawn_window();
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -388,6 +408,7 @@ fn run_checked(
             ));
         }
     };
+    drop(spawn_window);
     let capture_limit = policy.capture_limit;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();

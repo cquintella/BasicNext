@@ -9,7 +9,7 @@
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use super::unix::{ProcessTree, is_registered};
+use super::unix::{Deferred, ProcessTree, SpawnGate, is_registered};
 
 fn group_of(child: &Child) -> libc::pid_t {
     libc::pid_t::try_from(child.id()).expect("pid")
@@ -132,4 +132,53 @@ fn retired_group_waits_for_all_handler_pins() {
         assert_eq!(slot.load(Ordering::Acquire), 0);
     });
     child.wait().expect("reap child");
+}
+
+const NOTHING: Deferred = Deferred {
+    kill_groups: false,
+    signal: None,
+};
+
+/// B252: a signal that arrives while a child is being started is held for
+/// the window, which ends the new group and raises the signal again.
+#[test]
+fn a_signal_inside_a_spawn_window_is_held_for_the_last_window() {
+    let gate = SpawnGate::new();
+    assert!(!gate.defer(Some(libc::SIGHUP)), "no window: act at once");
+
+    assert!(gate.open());
+    assert!(gate.defer(Some(libc::SIGHUP)));
+    assert_eq!(
+        gate.close(),
+        Deferred {
+            kill_groups: true,
+            signal: Some(libc::SIGHUP),
+        }
+    );
+    assert!(!gate.defer(None), "the gate is closed again");
+
+    assert!(gate.open());
+    assert!(gate.open());
+    assert!(gate.defer(Some(libc::SIGTERM)));
+    assert!(gate.defer(None), "an interrupt keeps the ending signal");
+    assert_eq!(gate.close(), NOTHING, "another window is still open");
+    assert_eq!(
+        gate.close(),
+        Deferred {
+            kill_groups: true,
+            signal: Some(libc::SIGTERM),
+        }
+    );
+
+    assert!(gate.open());
+    assert!(gate.defer(None));
+    assert_eq!(
+        gate.close(),
+        Deferred {
+            kill_groups: true,
+            signal: None,
+        }
+    );
+    assert!(gate.open());
+    assert_eq!(gate.close(), NOTHING, "nothing arrived in this window");
 }
