@@ -376,14 +376,19 @@ pub(crate) fn emit_function(
                 let initial = function.parameters.contains(symbol) && !is_start;
                 emit_flag_slot(text, &live_flag_name(*symbol), T::I1, O::bool(initial));
             }
-            let mut owned_struct_results = analysis
-                .owned_struct_results
-                .iter()
-                .copied()
-                .collect::<Vec<_>>();
-            owned_struct_results.sort_by_key(|value| value.0);
-            for value in owned_struct_results {
-                emit_flag_slot(text, &format!("structowned{}", value.0), T::Ptr, O::null());
+            // Each call site receives a STRUCT result into storage of its own
+            // (`return_storage`): zeroed, and owned only once a call wrote it.
+            for (value, owner) in super::return_storage::struct_result_destinations(analysis) {
+                let storage = super::return_storage::struct_storage_type(module, &owner);
+                let slot = super::return_storage::struct_result_slot(value);
+                text.assign(&slot, I::alloca(storage.clone()));
+                text.emit(I::store(storage, O::zero_initializer(), O::reg(slot)));
+                emit_flag_slot(
+                    text,
+                    &super::return_storage::struct_result_owned(value),
+                    T::Ptr,
+                    O::null(),
+                );
             }
             let mut dynamic_vector_defaults = analysis
                 .dynamic_vector_defaults

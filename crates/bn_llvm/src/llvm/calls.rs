@@ -27,14 +27,24 @@ pub(crate) fn emit_user_signature(
     analysis: &LoweringAnalysis<'_>,
 ) {
     let ret = function_return_llvm(&function.return_type).expect("validated return type");
-    let params = (0..function.parameters.len())
-        .zip(&function.parameters)
-        .map(|(index, symbol)| {
-            (
-                parameter_type(function, *symbol, analysis),
-                format!("p{index}"),
-            )
-        })
+    let storage = super::return_storage::storage_of(analysis.module, function).map(|_| {
+        (
+            LlvmType::Ptr,
+            super::return_storage::RETURN_STORAGE_PARAM.to_owned(),
+        )
+    });
+    let params = storage
+        .into_iter()
+        .chain(
+            (0..function.parameters.len())
+                .zip(&function.parameters)
+                .map(|(index, symbol)| {
+                    (
+                        parameter_type(function, *symbol, analysis),
+                        format!("p{index}"),
+                    )
+                }),
+        )
         .collect();
     let mut signature =
         LlvmFunction::new_definition(llvm_function_symbol(&function.name), ret, params);
@@ -319,8 +329,10 @@ pub(crate) fn lower_user_call(
     if ret == Void {
         text.emit(call);
     } else {
-        // A vector result is copied out of the callee's buffer at once.
-        let relocated = vectors::returned_vector(&callee.return_type).is_some();
+        // A vector result of a body that does not write caller storage
+        // (`return_storage`) is copied out of it at once.
+        let relocated = vectors::returned_vector(&callee.return_type).is_some()
+            && super::return_storage::storage_of(module, callee).is_none();
         let raw = format!("v{}{}", if relocated { "raw" } else { "" }, destination.0);
         text.assign(raw.clone(), call);
         if relocated {
@@ -336,29 +348,6 @@ pub(crate) fn lower_user_call(
                 &buffer,
                 &out,
             );
-        }
-        if analysis.owned_struct_results.contains(&destination) {
-            // A loop makes a new STRUCT value each turn; the previous one was
-            // copied into its binding's storage, so nothing points to it.
-            let owned = LlvmOperand::reg(format!("structowned{}", destination.0));
-            let previous = format!("structprev{}", destination.0);
-            text.assign(&previous, LlvmInst::load(Ptr, owned.clone()));
-            if let Some(ty) = analysis.values.get(&destination)
-                && let Some(owner) = struct_owner(module, ty)
-            {
-                let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
-                text.emit(LlvmInst::call(
-                    Void,
-                    &destroy_witness,
-                    vec![(Ptr, LlvmOperand::reg(previous.clone()))],
-                ));
-            }
-            text.emit(LlvmInst::call(
-                Void,
-                "free",
-                vec![(Ptr, LlvmOperand::reg(previous))],
-            ));
-            text.emit(LlvmInst::store(Ptr, value_reg(destination), owned));
         }
     }
 }
@@ -484,7 +473,18 @@ fn prepare_user_args(
     analysis: &LoweringAnalysis<'_>,
     state: &mut EmissionState,
 ) -> Vec<Argument> {
-    let mut args = Vec::with_capacity(arguments.len());
+    let mut args = Vec::with_capacity(arguments.len() + 1);
+    // Every path that calls a BN body (direct, class table, override
+    // compare, interface) prepares its arguments here, so each one passes
+    // the storage of a STRUCT or vector result (`return_storage`).
+    if let Some(storage) = super::return_storage::storage_of(module, callee) {
+        args.push(super::return_storage::caller_storage_argument(
+            text,
+            module,
+            destination,
+            &storage,
+        ));
+    }
     for (index, (argument, param_symbol)) in arguments.iter().zip(&callee.parameters).enumerate() {
         let arg_ty = analysis
             .values

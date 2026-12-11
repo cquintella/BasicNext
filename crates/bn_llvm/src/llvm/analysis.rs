@@ -7,7 +7,6 @@
 // slot, and which runtime declarations, intrinsics, and traps the function needs.
 #![allow(clippy::wildcard_imports, clippy::match_same_arms)]
 use super::*;
-use crate::ir::LlvmType;
 
 fn contains_multidimensional_vector(ty: &Type) -> bool {
     match ty {
@@ -66,7 +65,7 @@ pub(crate) fn analyze_function<'a>(
     let mut intrinsics = BTreeSet::new();
     let mut def_counts = HashMap::<ValueId, usize>::new();
     let mut input_values = HashSet::new();
-    let mut owned_struct_results = HashSet::new();
+    let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
     let mut previous_field_vector_storage = HashSet::new();
     let mut dynamic_vector_defaults = HashSet::new();
@@ -230,11 +229,6 @@ pub(crate) fn analyze_function<'a>(
                         uses_heap = true;
                         dynamic_vector_defaults.insert(*destination);
                     }
-                    if function.kind == FunctionKind::Default
-                        && llvm_type(ty) == Some(LlvmType::Ptr)
-                    {
-                        uses_heap = true;
-                    }
                     values.insert(*destination, ty.clone());
                 }
                 Instruction::Phi {
@@ -329,17 +323,14 @@ pub(crate) fn analyze_function<'a>(
                     ty,
                     ..
                 } => {
-                    // A STRUCT default, or a STRUCT a user function returns, is a heap
-                    // block this frame owns: copied into its binding's storage,
-                    // freed when the next one replaces it and at the return.
-                    if functions.get(callee).is_some_and(|name| {
-                        module.kind_of(name) == Some(FunctionKind::Default)
-                            || module.functions.iter().any(|callee| {
-                                callee.name == *name && is_struct_type(module, &callee.return_type)
-                            })
-                    }) {
-                        uses_heap = true;
-                        owned_struct_results.insert(*destination);
+                    // A STRUCT a BN body returns (a default, directly, through a
+                    // class or interface, or from a FUNCTION value) is written into
+                    // storage of this frame (`return_storage`): copied into its
+                    // binding's storage, destroyed when the next one replaces it and
+                    // at the return.
+                    let named = functions.get(callee).copied();
+                    if returns_struct_to_caller(module, named, values.get(callee), ty) {
+                        caller_struct_results.insert(*destination);
                     }
                     if !matches!(ty, Type::Named(name) if name == "VOID") {
                         let value_ty = if functions.get(callee).is_some_and(|name| {
@@ -722,7 +713,7 @@ pub(crate) fn analyze_function<'a>(
         strings,
         input_count,
         released_symbols,
-        owned_struct_results,
+        caller_struct_results,
         previous_struct_storage,
         previous_field_vector_storage,
         dynamic_vector_defaults,
@@ -775,5 +766,29 @@ fn type_contains_string(module: &Module, ty: &Type) -> bool {
                 false
             }
         }
+    }
+}
+
+/// Whether a call of `ty` writes a STRUCT a BN body returns into storage of
+/// the calling frame: a named BN function or interface member (`named`), or
+/// a FUNCTION value (`callee_ty`).
+fn returns_struct_to_caller(
+    module: &Module,
+    named: Option<&str>,
+    callee_ty: Option<&Type>,
+    ty: &Type,
+) -> bool {
+    if !is_struct_type(module, ty) {
+        return false;
+    }
+    match named {
+        Some(name) => {
+            module
+                .functions
+                .iter()
+                .any(|function| function.name == name)
+                || crate::analysis_calls::interface_call_targets(module, name).is_some()
+        }
+        None => matches!(callee_ty, Some(Type::Function { .. })),
     }
 }

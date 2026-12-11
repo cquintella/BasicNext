@@ -200,11 +200,13 @@ fn struct_fields_have_distinct_layout_and_bounded_native_lifetime() {
     let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
     assert_success(&emitted, "emit struct layout");
     for fragment in [
-        b"call ptr @calloc(i64 1, i64 32)".as_slice(),
+        // The STRUCT default is built in 32 bytes of the caller's storage and
+        // destroyed at the return (BDFL decision, 2026-12-11).
+        b"%structret0 = alloca [32 x i8]".as_slice(),
         b"getelementptr i8, ptr %fieldobj".as_slice(),
         b"i32 16".as_slice(),
         b"i32 20".as_slice(),
-        b"call void @free(ptr %structfree".as_slice(),
+        b"call void @__bn_destroy_storage_Pair(ptr %structend".as_slice(),
     ] {
         assert!(
             emitted
@@ -224,8 +226,8 @@ fn struct_fields_have_distinct_layout_and_bounded_native_lifetime() {
 }
 
 /// A STRUCT made in a function other than `Start` and returned builds natively:
-/// the frame's storage ends at the return, so the returned
-/// value leaves in a heap block the caller owns.
+/// the frame's storage ends at the return, so the returned value is copied
+/// into storage of its caller.
 #[test]
 fn struct_returned_from_a_function_matches_interpreter() {
     let path = valid_fixture("struct-return-lifetime-deferred.bn");
@@ -1137,4 +1139,133 @@ fn hundred_thousand_string_concatenations_in_a_loop_releases_every_buffer() {
         "done\n",
         "output must be 'done'"
     );
+}
+
+/// A STRUCT or vector result reaches storage of its caller on every call
+/// path (direct, virtual, function value), so two results in one expression
+/// stay apart and nothing is left on the heap.
+const AGGREGATE_RETURN_PROGRAM: &str = r#"STRUCT Pair
+    a AS INTEGER
+    name AS STRING
+END STRUCT
+
+CLASS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Row(k AS INTEGER) AS INTEGER[3]
+        RETURN [k, k, k]
+    END FUNCTION
+    PUBLIC FUNCTION Make(k AS INTEGER) AS Pair
+        RETURN [k, "base"]
+    END FUNCTION
+END CLASS
+
+CLASS Child EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Row(k AS INTEGER) AS INTEGER[3]
+        RETURN [k * 10, k * 10, k * 10]
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Make(k AS INTEGER) AS Pair
+        RETURN [k * 10, "child"]
+    END FUNCTION
+END CLASS
+
+FUNCTION Make(k AS INTEGER) AS Pair
+    RETURN [k, "made"]
+END FUNCTION
+
+FUNCTION Row(k AS INTEGER) AS INTEGER[3]
+    RETURN [k, k + 1, k + 2]
+END FUNCTION
+
+FUNCTION Checked(k AS INTEGER) AS INTEGER[3] OR Error
+    RETURN [k, k, k]
+END FUNCTION
+
+FUNCTION Nested(k AS INTEGER) AS INTEGER[3]
+    IF k = 0 THEN
+        RETURN Row(0)
+    END IF
+    LET inner AS INTEGER[3] = Nested(k - 1)
+    RETURN [inner[0] + k, inner[1], Row(k)[2]]
+END FUNCTION
+
+FUNCTION Both(x AS INTEGER[3], y AS INTEGER[3]) AS INTEGER
+    RETURN x[0] * 100 + y[0]
+END FUNCTION
+
+FUNCTION Join(x AS Pair, y AS Pair) AS STRING
+    RETURN x.name + ":" + STR(x.a) + "/" + y.name + ":" + STR(y.a)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET b AS Base = NEW Child()
+    LET m AS FUNCTION(INTEGER) AS Pair = Make
+    LET w AS FUNCTION(INTEGER) AS INTEGER[3] = Row
+    PRINT Both(Row(1), Row(2)), Both(w(1), w(2)), Both(b.Row(1), b.Row(2))
+    PRINT Join(Make(1), Make(2)), Join(m(3), m(4)), Join(b.Make(5), b.Make(6))
+    LET total AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 3
+        LET p AS Pair = Make(i)
+        LET q AS Pair = m(i)
+        LET r AS Pair = b.Make(i)
+        total = total + p.a + q.a + r.a + LEN(p.name) + LEN(q.name) + LEN(r.name)
+    END FOR
+    PRINT total
+    LET c AS INTEGER[3] OR Error = Checked(4)
+    LET e AS INTEGER[3] OR Error = Checked(7)
+    IF c IS INTEGER[3] AND e IS INTEGER[3] THEN
+        PRINT "checked", c[0], e[2]
+    END IF
+    LET n AS INTEGER[3] = Nested(3)
+    PRINT n[0], n[1], n[2]
+END FUNCTION
+"#;
+
+const AGGREGATE_RETURN_OUTPUT: &[u8] = b"102 102 1020\n\
+made:1/made:2 made:3/made:4 child:50/child:60\n\
+111\n\
+checked 4 7\n\
+6 1 5\n";
+
+#[test]
+fn aggregate_results_stay_apart_on_every_call_path() {
+    let directory = TestDir::new("aggregate-return").expect("create aggregate directory");
+    let path = directory.join("main.bn");
+    fs::write(&path, AGGREGATE_RETURN_PROGRAM).expect("write the program");
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "interpret aggregate returns");
+    assert_eq!(interpreted.stdout, AGGREGATE_RETURN_OUTPUT);
+    let artifact = compile_native(&path, &directory);
+    let compiled = execute_artifact(&artifact, &[], None);
+    assert_success(&compiled, "run aggregate returns");
+    assert_eq!(
+        String::from_utf8_lossy(&compiled.stdout),
+        String::from_utf8_lossy(AGGREGATE_RETURN_OUTPUT)
+    );
+}
+
+/// A STRUCT result is written into its caller's storage, not a heap block,
+/// and a vector result is copied once, into its caller's storage, not
+/// through a thread-local buffer.
+#[test]
+fn aggregate_results_are_written_into_caller_storage() {
+    let directory = TestDir::new("aggregate-ir").expect("create aggregate directory");
+    let path = directory.join("main.bn");
+    fs::write(&path, AGGREGATE_RETURN_PROGRAM).expect("write the program");
+    let emitted = execute(bnc().args(["--emit", "llvm"]).arg(&path), None);
+    assert_success(&emitted, "emit aggregate returns");
+    let text = String::from_utf8_lossy(&emitted.stdout);
+    // `free` stays declared and called for objects (`bn_arc_destroy`).
+    for fragment in [
+        "call ptr @malloc(",
+        "call void @free(ptr %struct",
+        "@bn_vret_",
+    ] {
+        assert!(
+            !text.contains(fragment),
+            "the emitted IR still has {fragment}"
+        );
+    }
 }

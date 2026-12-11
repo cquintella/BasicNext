@@ -125,7 +125,7 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
         strings: Vec::new(),
         input_count: 0,
         released_symbols: HashSet::new(),
-        owned_struct_results: HashSet::new(),
+        caller_struct_results: HashSet::new(),
         previous_struct_storage: HashSet::new(),
         previous_field_vector_storage: HashSet::new(),
         dynamic_vector_defaults: HashSet::new(),

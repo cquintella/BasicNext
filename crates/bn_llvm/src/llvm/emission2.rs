@@ -164,47 +164,39 @@ pub(crate) fn lower_terminator(
                 } else {
                     LlvmOperand::reg(format!("v{}", value.0))
                 };
-                // A returned STRUCT leaves the dying frame in a heap block the caller
-                // owns (`owned_struct_results`): the frame's storage ends here.
-                let operand = match struct_owner(module, &function.return_type) {
-                    Some(owner) if function.kind != FunctionKind::Default => {
-                        let bytes = class_instance_bytes(module, &owner);
-                        let copy = format!("structret{}", value.0);
-                        text.assign(
-                            &copy,
-                            LlvmInst::call(
-                                LlvmType::Ptr,
-                                "malloc",
-                                vec![(LlvmType::I64, LlvmOperand::uint(bytes))],
-                            ),
-                        );
+                // A returned STRUCT or vector leaves the dying frame by one copy
+                // into storage its caller passed (`return_storage`).
+                let storage = LlvmOperand::reg(super::return_storage::RETURN_STORAGE_PARAM);
+                let operand = match super::return_storage::storage_of(module, function) {
+                    // A `Default` built its STRUCT in that storage already.
+                    Some(super::return_storage::ReturnStorage::Struct(_))
+                        if function.kind == FunctionKind::Default =>
+                    {
+                        storage
+                    }
+                    Some(super::return_storage::ReturnStorage::Struct(owner)) => {
                         let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
                         text.emit(LlvmInst::call(
                             LlvmType::Void,
                             &copy_witness,
-                            vec![
-                                (LlvmType::Ptr, LlvmOperand::reg(&copy)),
-                                (LlvmType::Ptr, operand.clone()),
-                            ],
+                            vec![(LlvmType::Ptr, storage.clone()), (LlvmType::Ptr, operand)],
                         ));
-                        LlvmOperand::reg(&copy)
+                        storage
                     }
-                    _ => operand,
+                    Some(super::return_storage::ReturnStorage::Vector) => {
+                        let out = format!("vrout{}", text.fresh_tag());
+                        vectors::emit_vector_relocate(
+                            text,
+                            module,
+                            &operand,
+                            &function.return_type,
+                            &storage,
+                            &out,
+                        )
+                        .map_or(operand, |()| LlvmOperand::reg(out))
+                    }
+                    None => operand,
                 };
-                // A returned vector leaves the dying frame through the function's
-                // thread-local buffer; the caller copies it right away.
-                let buffer =
-                    LlvmOperand::global(format!("bn_vret_{}", sanitize_symbol(&function.name)));
-                let out = format!("vrout{}", text.fresh_tag());
-                let operand = vectors::emit_vector_relocate(
-                    text,
-                    module,
-                    &operand,
-                    &function.return_type,
-                    &buffer,
-                    &out,
-                )
-                .map_or(operand, |()| LlvmOperand::reg(out));
                 cleanup_owned_memory(text, module, analysis, symbols, state);
                 let layout = state.return_llvm.clone();
                 text.emit(LlvmInst::Ret {
@@ -429,29 +421,18 @@ pub(crate) fn cleanup_owned_memory(
             vec![(LlvmType::Ptr, reg(format!("structslot{slot}")))],
         ));
     }
-    let mut struct_results = analysis
-        .owned_struct_results
-        .iter()
-        .copied()
-        .collect::<Vec<_>>();
-    struct_results.sort_by_key(|value| value.0);
-    for value in struct_results {
-        let pointer = format!("structfree{cleanup}_{}", value.0);
-        text.assign(
-            pointer.clone(),
-            LlvmInst::load(LlvmType::Ptr, reg(format!("structowned{}", value.0))),
-        );
-        if let Some(ty) = analysis.values.get(&value)
-            && let Some(owner) = struct_owner(module, ty)
-        {
-            let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
-            text.emit(LlvmInst::call(
-                LlvmType::Void,
-                &destroy_witness,
-                vec![(LlvmType::Ptr, reg(pointer.clone()))],
-            ));
-        }
-        free(text, pointer);
+    // A STRUCT result written into this frame's storage (`return_storage`)
+    // ends with the frame: its fields are released, the storage is the stack.
+    for (value, owner) in super::return_storage::struct_result_destinations(analysis) {
+        let pointer = format!("structend{cleanup}_{}", value.0);
+        let owned = reg(super::return_storage::struct_result_owned(value));
+        text.assign(pointer.clone(), LlvmInst::load(LlvmType::Ptr, owned));
+        let destroy_witness = arc_runtime::struct_destroy_storage_witness_name(&owner);
+        text.emit(LlvmInst::call(
+            LlvmType::Void,
+            &destroy_witness,
+            vec![(LlvmType::Ptr, reg(pointer))],
+        ));
     }
     let mut dynamic_vectors = analysis
         .dynamic_vector_defaults

@@ -480,17 +480,10 @@ pub(crate) fn lower_scalar_instruction(
                 } else if matches!(ty, Type::Named(name) if name == "TIMEZONE") {
                     crate::layout::string_payload_address(".bn_utc")
                 } else if function.kind == FunctionKind::Default {
-                    let owner = function
-                        .owner
-                        .as_deref()
-                        .expect("validated default constructor owner");
-                    let bytes = i64::try_from(class_instance_bytes(module, owner))
-                        .map_err(|error| error.to_string())?;
-                    I::call(
-                        T::Ptr,
-                        "calloc",
-                        vec![(T::I64, O::int(1)), (T::I64, O::int(bytes))],
-                    )
+                    // The STRUCT is built in the zeroed storage its caller
+                    // passed (`return_storage`), and returned in place.
+                    let storage = O::reg(super::return_storage::RETURN_STORAGE_PARAM);
+                    I::select(O::bool(true), T::Ptr, storage, O::null())
                 } else {
                     crate::layout::string_payload_address(".bn_empty")
                 };

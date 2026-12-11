@@ -8,8 +8,8 @@
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
 use crate::ir::{
-    CastOp, ICmpCond, InstSink as _, Linkage, LlvmGlobal, LlvmInst as I, LlvmOperand as O,
-    LlvmType as T, write_declarations,
+    CastOp, ICmpCond, InstSink as _, LlvmGlobal, LlvmInst as I, LlvmOperand as O, LlvmType as T,
+    write_declarations,
 };
 pub(crate) fn emit_preamble(
     text: &mut crate::ir::LlvmModule,
@@ -124,15 +124,6 @@ pub(crate) fn emit_preamble(
         // emitted for a STRING buffer release, still calls it.
         if !uses_input || uses_arc {
             write_declarations(text, &[&runtime_abi::FREE]);
-        }
-    }
-    for (function, _) in functions {
-        if let Some((array, _)) =
-            vectors::returned_vector(&function.return_type).and_then(vectors::fixed_vector_array)
-        {
-            let name = format!("bn_vret_{}", sanitize_symbol(&function.name));
-            let buffer = LlvmGlobal::variable(name, array, O::zero_initializer());
-            text.global(buffer.with_linkage(Linkage::Internal).thread_local());
         }
     }
     crate::native_call::emit_library_owners(text, module);

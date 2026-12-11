@@ -78,7 +78,9 @@ pub(crate) struct LoweringAnalysis<'a> {
     strings: Vec<(ValueId, String)>,
     input_count: usize,
     released_symbols: HashSet<SymbolId>,
-    owned_struct_results: HashSet<ValueId>,
+    /// Calls whose STRUCT result is written into storage of this frame
+    /// (`return_storage`), destroyed at the return.
+    caller_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
     previous_field_vector_storage: HashSet<ValueId>,
     dynamic_vector_defaults: HashSet<ValueId>,
@@ -599,6 +601,8 @@ mod loop_emission;
 use loop_emission::{lower_for_condition, lower_for_fits};
 #[path = "llvm/indirect_call.rs"]
 mod indirect_call;
+#[path = "llvm/return_storage.rs"]
+mod return_storage;
 use indirect_call::lower_indirect_call;
 #[path = "llvm/call_emission.rs"]
 mod call_emission;
