@@ -101,5 +101,7 @@ mod source_limits;
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]
 mod struct_vector_literals;
+#[path = "programs/task_parity.rs"]
+mod task_parity;
 #[path = "programs/use_version.rs"]
 mod use_version;

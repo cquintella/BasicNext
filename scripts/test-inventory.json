@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::task_parity::task_parity_1_stopping_tasks_lose_no_worker",
+    "bn::test/programs::task_parity::task_parity_1_a_failed_task_gives_one_error_on_every_await",
     "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_wait_1_an_await_that_times_out_leaves_the_running_task_to_finish",
     "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_wait_1_repeated_await_through_the_abi_returns_one_value",
     "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_wait_1_releasing_a_running_task_releases_its_result_once",
