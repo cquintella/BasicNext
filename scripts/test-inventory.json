@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_os_process::test/live_group_limit::adopting_with_no_free_slot_fails_closed",
+    "bn_os_process::test/live_group_limit::past_the_live_group_capacity_no_child_starts",
     "bn_os_process::test/interrupt_before_spawn::an_interrupt_before_a_spawn_window_refuses_the_start",
     "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_owner_1_a_failed_await_hands_out_no_result",
     "bn::test/programs::task_parity::task_parity_1_stopping_tasks_lose_no_worker",

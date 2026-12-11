@@ -58,15 +58,19 @@ impl ProcessControl for OsProcessControl {
     }
 
     #[cfg(unix)]
-    fn open_spawn_window(&self) -> Option<Box<dyn bn_host_exec::SpawnWindow>> {
+    fn open_spawn_window(
+        &self,
+    ) -> Result<Box<dyn bn_host_exec::SpawnWindow>, bn_host_exec::SpawnRefusal> {
         let window: Box<dyn bn_host_exec::SpawnWindow> = Box::new(unix::OpenSpawn::open()?);
-        Some(window)
+        Ok(window)
     }
 
     #[cfg(windows)]
-    fn open_spawn_window(&self) -> Option<Box<dyn bn_host_exec::SpawnWindow>> {
+    fn open_spawn_window(
+        &self,
+    ) -> Result<Box<dyn bn_host_exec::SpawnWindow>, bn_host_exec::SpawnRefusal> {
         let window: Box<dyn bn_host_exec::SpawnWindow> = Box::new(windows::OpenSpawn::open()?);
-        Some(window)
+        Ok(window)
     }
 }
 
@@ -106,6 +110,7 @@ mod unix {
     /// Rounds of one-by-one signals before a group that keeps refilling
     /// its listing is a failure (DEC-70: bounded).
     const MEMBER_ROUNDS: usize = 16;
+    use bn_host_exec::SpawnRefusal;
     use std::io;
     use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Once};
@@ -333,20 +338,40 @@ mod unix {
 
     static SPAWN_GATE: SpawnGate = SpawnGate::new();
 
-    /// [`bn_host_exec::SpawnWindow`] on Unix: installs the handlers before
-    /// the spawn and, on drop, does what a signal held back during it asked.
-    pub(crate) struct OpenSpawn;
+    /// Live groups plus open spawn windows. A window opens only below
+    /// [`LIVE_GROUPS_MAX`], so the child it starts always finds a slot of
+    /// [`LIVE_GROUPS`]: no child runs unnamed to the signal handlers.
+    static LIVE_RESERVED: AtomicUsize = AtomicUsize::new(0);
+
+    /// [`bn_host_exec::SpawnWindow`] on Unix: reserves a live-group slot and
+    /// installs the handlers before the spawn and, on drop, does what a
+    /// signal held back during it asked.
+    pub(crate) struct OpenSpawn {
+        /// Whether the gate counted this window (it is reserved either way).
+        counted: bool,
+    }
 
     impl OpenSpawn {
-        /// `None` when the program is ending on a signal, or the session was
-        /// interrupted in the running turn: no child starts.
-        pub(crate) fn open() -> Option<Self> {
+        /// Refused when the live groups are at capacity, the program is
+        /// ending on a signal, or the session was interrupted in the running
+        /// turn: no child starts.
+        pub(crate) fn open() -> Result<Self, SpawnRefusal> {
             INSTALL.call_once(install_handler);
-            let window = SPAWN_GATE.open().then_some(Self)?;
+            LIVE_RESERVED
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |reserved| {
+                    (reserved < LIVE_GROUPS_MAX).then_some(reserved + 1)
+                })
+                .map_err(|_| SpawnRefusal::AtCapacity)?;
+            let window = Self {
+                counted: SPAWN_GATE.open(),
+            };
             // Checked after the window is counted: an interrupt that the gate
             // saw with no window open set the flag before it, so it is seen
             // here; dropping the window closes it.
-            (!session_interrupted()).then_some(window)
+            if !window.counted || session_interrupted() {
+                return Err(SpawnRefusal::Stopping);
+            }
+            Ok(window)
         }
     }
 
@@ -355,6 +380,10 @@ mod unix {
     impl Drop for OpenSpawn {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
+            LIVE_RESERVED.fetch_sub(1, Ordering::AcqRel);
+            if !self.counted {
+                return;
+            }
             let deferred = SPAWN_GATE.close();
             if deferred.kill_groups {
                 kill_live_groups();
@@ -507,7 +536,10 @@ mod unix {
                     )
                     .is_ok()
                 })
-                .unwrap_or(NO_SLOT);
+                .ok_or_else(|| {
+                    io::Error::other(bn_catalog::text("exec", "run.live_groups_full"))
+                })?;
+            LIVE_RESERVED.fetch_add(1, Ordering::AcqRel);
             Ok(Self {
                 group,
                 slot: AtomicUsize::new(slot),
@@ -521,6 +553,7 @@ mod unix {
             let slot = self.slot.swap(NO_SLOT, Ordering::AcqRel);
             if let Some(entry) = LIVE_GROUPS.get(slot) {
                 retire_group(entry);
+                LIVE_RESERVED.fetch_sub(1, Ordering::AcqRel);
             }
         }
 
@@ -640,13 +673,16 @@ mod windows {
     pub(crate) struct OpenSpawn;
 
     impl OpenSpawn {
-        /// `None` when the session was interrupted in the running turn.
+        /// Refused while the session is interrupted in the running turn.
         #[allow(unsafe_code)]
-        pub(crate) fn open() -> Option<Self> {
+        pub(crate) fn open() -> Result<Self, bn_host_exec::SpawnRefusal> {
             let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
             // SAFETY: `flag` came from `Arc::into_raw` and is never released.
             let interrupted = !flag.is_null() && unsafe { &*flag }.load(Ordering::Acquire);
-            (!interrupted).then_some(Self)
+            if interrupted {
+                return Err(bn_host_exec::SpawnRefusal::Stopping);
+            }
+            Ok(Self)
         }
     }
 

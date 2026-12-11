@@ -365,6 +365,7 @@ dependencies = [
 name = "bn_os_process"
 version = "0.7.1"
 dependencies = [
+ "bn_catalog",
  "bn_host_exec",
  "libc",
  "windows-sys 0.61.2",

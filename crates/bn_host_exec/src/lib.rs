@@ -99,6 +99,15 @@ pub trait ContainedTree {
 /// second one, which acts at once.
 pub trait SpawnWindow {}
 
+/// Why a control starts no child.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpawnRefusal {
+    /// A signal is stopping the program or the running turn.
+    Stopping,
+    /// As many children are live as the signal handlers can end.
+    AtCapacity,
+}
+
 /// A window that holds nothing back (a control with no signal handlers).
 struct NoSpawnWindow;
 
@@ -111,9 +120,13 @@ impl SpawnWindow for NoSpawnWindow {}
 pub trait ProcessControl {
     /// Opens the window [`SpawnWindow`] describes; the core opens it before
     /// the spawn and drops it after [`Self::contain`].
-    /// `None` when the program is ending on a signal: no child may start.
-    fn open_spawn_window(&self) -> Option<Box<dyn SpawnWindow>> {
-        Some(Box::new(NoSpawnWindow))
+    /// Refused when no child may start now ([`SpawnRefusal`]).
+    ///
+    /// # Errors
+    ///
+    /// The reason no child may start.
+    fn open_spawn_window(&self) -> Result<Box<dyn SpawnWindow>, SpawnRefusal> {
+        Ok(Box::new(NoSpawnWindow))
     }
 
     /// Puts a child that was just started, in a process group of its own on
@@ -385,12 +398,13 @@ fn run_checked(
     }
     // Held until the child is contained: a signal that would end the
     // program meanwhile is acted on once the child's group can be reached.
-    let Some(spawn_window) = control.open_spawn_window() else {
-        return Err(Failure::new(
-            SPAWN_FAILED,
-            bn_catalog::text("exec", "run.program_ending"),
-        ));
-    };
+    let spawn_window = control.open_spawn_window().map_err(|refusal| {
+        let key = match refusal {
+            SpawnRefusal::Stopping => "run.program_ending",
+            SpawnRefusal::AtCapacity => "run.live_groups_full",
+        };
+        Failure::new(SPAWN_FAILED, bn_catalog::text("exec", key))
+    })?;
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

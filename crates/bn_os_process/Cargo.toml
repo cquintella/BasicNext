@@ -11,6 +11,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+bn_catalog = { path = "../bn_catalog" }
 bn_host_exec = { path = "../bn_host_exec" }
 
 [target.'cfg(unix)'.dependencies]

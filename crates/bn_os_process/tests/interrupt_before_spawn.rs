@@ -53,13 +53,13 @@ fn an_interrupt_before_a_spawn_window_refuses_the_start() {
     }
 
     assert!(
-        control.open_spawn_window().is_none(),
+        control.open_spawn_window().is_err(),
         "the interrupted turn starts no child"
     );
     // The session clears the flag when the turn ends; starts work again.
     flag.store(false, Ordering::Release);
     assert!(
-        control.open_spawn_window().is_some(),
+        control.open_spawn_window().is_ok(),
         "the next turn starts children"
     );
 }
@@ -73,12 +73,12 @@ fn an_interrupt_before_a_spawn_window_refuses_the_start() {
     let flag = Arc::new(AtomicBool::new(false));
     bn_os_process::cancel_on_interrupt(Arc::clone(&flag));
     let control = bn_os_process::OsProcessControl;
-    assert!(control.open_spawn_window().is_some());
+    assert!(control.open_spawn_window().is_ok());
     flag.store(true, Ordering::Release);
     assert!(
-        control.open_spawn_window().is_none(),
+        control.open_spawn_window().is_err(),
         "the interrupted turn starts no child"
     );
     flag.store(false, Ordering::Release);
-    assert!(control.open_spawn_window().is_some());
+    assert!(control.open_spawn_window().is_ok());
 }
