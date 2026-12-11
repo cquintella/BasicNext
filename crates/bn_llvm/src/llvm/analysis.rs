@@ -175,10 +175,7 @@ pub(crate) fn analyze_function<'a>(
                         if is_bn_rt_host_call(name) {
                             uses_bn_rt = true;
                         }
-                        if matches!(
-                            name.as_str(),
-                            "ASC" | "CHAR" | "TOLOWER" | "TOUPPER" | "VAL"
-                        ) {
+                        if matches!(name.as_str(), "ASC" | "CHAR" | "VAL") {
                             uses_bn_rt = true;
                             uses_heap |= name == "CHAR";
                         }

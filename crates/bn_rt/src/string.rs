@@ -752,30 +752,6 @@ pub extern "C" fn bn_rt_str_asc(text: *const c_char) -> i64 {
         .map_or(-1, |character| i64::from(u32::from(character)))
 }
 
-/// Unicode lowercase (full Unicode case mapping). Returns a freshly allocated
-/// NUL-terminated UTF-8 string buffer.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_str_to_lower(text: *const c_char) -> *mut c_char {
-    let Some(bytes) = slice_from_raw(text) else {
-        return c_string_from_bytes(b"");
-    };
-    let lowered = std::str::from_utf8(bytes).map_or_else(|_| String::new(), str::to_lowercase);
-    c_string_from_bytes(lowered.as_bytes())
-}
-
-/// Unicode uppercase (full Unicode case mapping). Returns a freshly allocated
-/// NUL-terminated UTF-8 string buffer.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_str_to_upper(text: *const c_char) -> *mut c_char {
-    let Some(bytes) = slice_from_raw(text) else {
-        return c_string_from_bytes(b"");
-    };
-    let uppered = std::str::from_utf8(bytes).map_or_else(|_| String::new(), str::to_uppercase);
-    c_string_from_bytes(uppered.as_bytes())
-}
-
 /// Classic BASIC numeric prefix conversion (`VAL(text AS STRING) AS FLOAT`).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

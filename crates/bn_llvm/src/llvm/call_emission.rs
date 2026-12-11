@@ -261,14 +261,6 @@ pub(crate) fn lower_call_instruction(
                 ]),
             );
         }
-        case @ ("TOLOWER" | "TOUPPER") => {
-            let symbol = format!("bn_rt_str_to_{}", case[2..].to_ascii_lowercase());
-            let args = vec![(T::Ptr, v(arguments[0]))];
-            text.assign(
-                format!("v{}", destination.0),
-                I::call(T::Ptr, &symbol, args),
-            );
-        }
         "VAL" => {
             text.declare_external(crate::ir::ExternalSignature {
                 name: crate::runtime_abi::STR_VAL.name.to_string(),

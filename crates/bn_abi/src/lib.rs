@@ -115,7 +115,6 @@ pub const SDK_PUBLIC_CORE_IMPORTS: &[&str] = &[
     "bn_rt_str_len",
     "bn_rt_str_live_count",
     "bn_rt_str_release",
-    "bn_rt_str_to_upper",
 ];
 
 /// `size` fields are `u32`. These records are a few words.

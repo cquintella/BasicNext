@@ -364,10 +364,7 @@ impl<'a> Builder<'a> {
         arguments: &[Expression],
     ) -> Result<(ValueId, Vec<ValueId>), Diagnostic> {
         if let ExpressionKind::Name { name } = &callee.kind
-            && matches!(
-                name.as_str(),
-                "ASC" | "CHAR" | "TOLOWER" | "TOUPPER" | "VAL"
-            )
+            && matches!(name.as_str(), "ASC" | "CHAR" | "VAL")
         {
             let values = arguments
                 .iter()

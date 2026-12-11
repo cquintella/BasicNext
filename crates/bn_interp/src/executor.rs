@@ -486,7 +486,7 @@ pub(crate) fn borrowed_intrinsic(
     }
 }
 
-/// Language globals (`ASC`, `CHAR`, `TOLOWER`, `TOUPPER`) and the
+/// Language globals (`ASC`, `CHAR`, `VAL`) and the
 /// `$for_condition` intrinsic. Library functions live behind the provider
 /// seam (the `bn` crate's `libraries`), never here.
 fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnostic> {
@@ -538,7 +538,7 @@ fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnos
                 |c| Value::String(shared_string(c.to_string())),
             ));
     }
-    if name == "TOLOWER" || name == "TOUPPER" || name == "VAL" {
+    if name == "VAL" {
         let Value::String(text) = &arguments[0] else {
             return Err(super::type_mismatch(
                 "STRING",
@@ -547,19 +547,10 @@ fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnos
                 span,
             ));
         };
-        if name == "VAL" {
-            return Ok(Value::Float(
-                bn_core_text::parse_val(text),
-                FloatType::Float64,
-            ));
-        }
-        // Unicode case mapping (same as bn_rt_str_to_lower / bn_rt_str_to_upper).
-        let mapped = if name == "TOLOWER" {
-            text.to_lowercase()
-        } else {
-            text.to_uppercase()
-        };
-        return Ok(Value::String(shared_string(mapped)));
+        return Ok(Value::Float(
+            bn_core_text::parse_val(text),
+            FloatType::Float64,
+        ));
     }
     Err(super::name_not_found(name, "builtin dispatch", span))
 }

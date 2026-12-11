@@ -90,6 +90,7 @@
     "bn::test/programs::core_val_and_str::core_val_matches_classic_basic_rule_on_both_backends",
     "bn::test/programs::core_val_and_str::core_str_formats_all_numeric_types_on_both_backends",
     "bn::test/programs::core_val_and_str::core_val_and_str_reject_invalid_argument_types",
+    "bn::test/programs::core_case_removed::str_case_2_core_case_builtins_are_unknown_in_every_mode",
     "bn_frontend::test/session_tests::malformed_turns_take_precedence_over_lexical_continuation",
     "bn_frontend::test/session_tests::unicode_in_strings_and_comments_has_valid_token_ranges",
     "bnr::test/integration::bnr_recovers_after_lexical_errors_in_piped_turns",

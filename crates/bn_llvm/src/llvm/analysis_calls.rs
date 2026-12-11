@@ -82,9 +82,7 @@ pub(crate) fn call_instruction_supported(
                     .is_some_and(|ty| matches!(ty, Type::Named(name) if name == "TIMEZONE"))
         }
         Some("ASC") => arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String),
-        Some("TOLOWER" | "TOUPPER" | "VAL") => {
-            arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String)
-        }
+        Some("VAL") => arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String),
         Some("CHAR") => {
             arguments.len() == 1
                 && values

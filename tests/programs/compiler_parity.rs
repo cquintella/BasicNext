@@ -1066,12 +1066,7 @@ fn nul_in_a_string_matches_on_both_backends() {
     };
     let mut cases = vec![
         case("char", "1 3\n", Vec::new(), None),
-        case(
-            "ops",
-            "3\neq\nne\nA\u{0}B\na\u{0}b\na\n97\na\u{0}b\n",
-            Vec::new(),
-            None,
-        ),
+        case("ops", "3\neq\nne\na\n97\na\u{0}b\n", Vec::new(), None),
         case("forged", "8 2\n", Vec::new(), None),
         case("forged_file", "8\n", magic_file, None),
         case("input", "3\n", Vec::new(), Some(b"a\0b\n")),

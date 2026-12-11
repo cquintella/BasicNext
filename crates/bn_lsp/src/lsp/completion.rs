@@ -123,8 +123,6 @@ fn add_builtins(items: &mut BTreeMap<String, CompletionItem>, prefix: &str) {
             "ASC",
             "CHAR",
             "STR",
-            "TOLOWER",
-            "TOUPPER",
             "VAL",
             "Date",
             "Error",

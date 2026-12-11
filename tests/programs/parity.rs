@@ -2067,7 +2067,7 @@ fn vectors_of_an_interface_or_base_class_hold_reaching_classes() {
     // of a base class or interface (`INVALID_IR` on both backends).
     native_and_interpreter_print(
         "tests/grammar/valid/interface-vector.bn",
-        "a got saved\nB GOT SAVED\nC GOT CLOSED\ne got opened\nD GOT OPENED\n",
+        "a got saved\nLOUD b got saved\nLOUD c got closed\ne got opened\nLOUD d got opened\n",
     );
 }
 
@@ -2102,15 +2102,15 @@ fn vector_literals_take_their_declared_destination() {
     // type, in every destination the specification names.
     native_and_interpreter_print(
         "tests/grammar/valid/vector-literal-declared-destination.bn",
-        "a got bound\nB GOT BOUND\nC GOT ASSIGNED\nd got assigned\ne got passed\n\
-         F GOT PASSED\nRETURNED GOT READ\nreturned got read\nFIELD GOT STORED\n\
+        "a got bound\nLOUD b got bound\nLOUD c got assigned\nd got assigned\ne got passed\n\
+         LOUD f got passed\nLOUD returned got read\nreturned got read\nLOUD field got stored\n\
          field got stored\n3000000001\n127\n3.75\n",
     );
     // Rows take the element type too; their objects are released once on
     // both backends.
     native_and_interpreter_print(
         "tests/grammar/valid/vector-literal-declared-destination-rows.bn",
-        "I GOT ROW\nH GOT ROW\nj got row\n",
+        "LOUD i got row\nLOUD h got row\nj got row\n",
     );
 }
 

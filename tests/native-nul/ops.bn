@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Comparisons, case, index, ASC and PRINT of a STRING that holds U+0000.
+// Comparisons, index, ASC and PRINT of a STRING that holds U+0000.
 FUNCTION Start() AS VOID
     LET z AS STRING OR Error = CHAR(0)
     IF z IS STRING THEN
@@ -15,8 +15,6 @@ FUNCTION Start() AS VOID
         IF text <> "ab" THEN
             PRINT "ne"
         END IF
-        PRINT TOUPPER(text)
-        PRINT TOLOWER(text)
         PRINT text[0]
         PRINT ASC(text)
         PRINT text

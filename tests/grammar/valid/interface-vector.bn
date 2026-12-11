@@ -24,7 +24,7 @@ CLASS LoudPrinter EXTENDS Printer
     END FUNCTION
 
     PUBLIC OVERRIDE FUNCTION Notify(event AS STRING) AS VOID
-        PRINT TOUPPER(SELF.name + " got " + event)
+        PRINT "LOUD " + SELF.name + " got " + event
     END FUNCTION
 END CLASS
 

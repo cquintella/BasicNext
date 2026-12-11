@@ -109,7 +109,7 @@ impl<'a> Executor<'a, '_> {
             let code = self.stop_code.take().or(self.unwinding).unwrap_or(0);
             return Ok(Value::Integer(code, IntegerType::Int32));
         }
-        if matches!(name, "ASC" | "CHAR" | "TOLOWER" | "TOUPPER" | "VAL")
+        if matches!(name, "ASC" | "CHAR" | "VAL")
             || name == bn_ir::names::FOR_CONDITION
             || name == bn_ir::names::FOR_FITS
         {

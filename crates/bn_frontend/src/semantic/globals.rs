@@ -28,17 +28,6 @@ impl Analyzer {
                 Span::unknown(),
             )?;
         }
-        for name in ["TOLOWER", "TOUPPER"] {
-            self.declare_global(
-                name,
-                Type::Function {
-                    parameters: vec![Type::String],
-                    return_type: Box::new(Type::String),
-                },
-                false,
-                Span::unknown(),
-            )?;
-        }
         self.declare_global(
             "VAL",
             Type::Function {

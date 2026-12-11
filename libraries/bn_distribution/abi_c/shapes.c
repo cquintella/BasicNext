@@ -8,7 +8,6 @@
 #include "bn_abi.h"
 
 /* Exported by the core (bn_rt); every bni and every compiled program links them. */
-char *bn_rt_str_to_upper(const char *text);
 char *bn_rt_cstr_copy(const char *text);
 uint32_t bn_rt_file_read_all(uint64_t handle, char **out);
 int32_t bn_rt_str_len(const char *text);
@@ -58,9 +57,21 @@ int32_t bn_abi_shapes_negate(const bn_ctx *ctx, int32_t flag) {
     return flag == 0 ? 1 : 0;
 }
 
+/* ASCII uppercase of a fresh runtime copy (the copy stops at the first NUL):
+ * the copy is owned by this call until it is returned, so its bytes may
+ * change in place. */
 char *bn_abi_shapes_shout(const bn_ctx *ctx, const char *text) {
     (void)ctx;
-    return bn_rt_str_to_upper(text);
+    char *copy = bn_rt_cstr_copy(text);
+    if (copy == NULL) {
+        return NULL;
+    }
+    for (char *cursor = copy; *cursor != '\0'; ++cursor) {
+        if (*cursor >= 'a' && *cursor <= 'z') {
+            *cursor = (char)(*cursor - ('a' - 'A'));
+        }
+    }
+    return copy;
 }
 
 void bn_abi_shapes_touch(const bn_ctx *ctx) {
