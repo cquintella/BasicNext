@@ -520,7 +520,8 @@ extern "C" fn interp_async_trampoline(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
-    bn_rt::ffi_boundary::guarded(CALLBACK_FAILED, || {
+    // A panic fails the task as a compiled task's panic does.
+    bn_rt::ffi_boundary::guarded(bn_rt::task_abi::STATUS_TASK_FAILED.cast_unsigned(), || {
         if context.is_null() {
             return CALLBACK_FAILED;
         }

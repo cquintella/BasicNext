@@ -32,7 +32,8 @@ const STATUS_OK: i32 = 0;
 const STATUS_INVALID_ARGUMENT: i32 = 1;
 const STATUS_TIMEOUT: i32 = 2;
 const STATUS_SATURATED: i32 = 4;
-const STATUS_TASK_FAILED: i32 = 6;
+/// A task failed: its body reported an error or panicked.
+pub const STATUS_TASK_FAILED: i32 = 6;
 const STATUS_INVALID_HANDLE: i32 = 7;
 
 /// `Error.Code` of an `AWAIT` whose task ran `STOP` (0.7.md, "`STOP`";

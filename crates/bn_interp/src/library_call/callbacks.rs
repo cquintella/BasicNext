@@ -141,6 +141,8 @@ pub(crate) fn callback_handle_params(module: &Module, task: &str) -> Vec<Option<
 pub(crate) fn run_async_task(
     task_ctx: &AsyncTaskContext,
 ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+    #[cfg(test)]
+    panic_test::fire(&task_ctx.task);
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
@@ -220,6 +222,32 @@ pub(crate) fn unpack_callback_result(
             let text = bn_rt::string::string_text(ptr.cast::<c_char>()).unwrap_or_default();
             let _ = bn_rt::string::bn_rt_str_release(ptr.cast::<c_char>());
             bn_value::Value::String(bn_value::shared_string(text))
+        }
+    }
+}
+
+/// A panic source for tests: no BN input makes the interpreter panic, so the
+/// task boundary is tested by arming a task name here.
+#[cfg(test)]
+pub(crate) mod panic_test {
+    use std::sync::{Mutex, PoisonError};
+
+    static ARMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub(crate) fn arm(task: &str) {
+        ARMED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(task.to_owned());
+    }
+
+    /// Panics when `task` was armed, once.
+    pub(crate) fn fire(task: &str) {
+        let mut armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = armed.iter().position(|name| name == task) {
+            drop(armed.remove(at));
+            drop(armed);
+            std::panic::resume_unwind(Box::new(task.to_owned()));
         }
     }
 }

@@ -305,3 +305,64 @@ fn library_call_console_write_and_flush_refuse_when_console_policy_is_denied() {
     drop(call);
     assert!(out.is_empty());
 }
+
+#[allow(
+    unsafe_code,
+    reason = "test helper releases a handle through the C ABI table"
+)]
+fn call_arc_release(ctx: &bn_abi::bn_ctx, handle: u64) -> i32 {
+    // SAFETY: `ctx.host` is the table `LibraryCall` published for this call.
+    let release = unsafe { (*ctx.host).arc_release };
+    release(ctx.host_context, handle)
+}
+
+#[test]
+fn a_task_panic_fails_the_task_and_await_returns_its_error() {
+    const TASK: &str = "a_task_panic_probe";
+    super::callbacks::panic_test::arm(TASK);
+    let callback = super::build_async_callback(
+        bn_ir::Module::default(),
+        TASK.to_owned(),
+        Vec::new(),
+        HostEnv::system(Vec::new()),
+        None,
+    );
+    let mut output = Vec::new();
+    let mut arc = bn_rt::arc::ArcCore::new();
+    let mut frame =
+        LibraryCall::with_lazy_clock(&mut output, HostEnv::system(Vec::new()).policy().clone());
+    frame.set_arc(&mut arc);
+    let mut task = 0_u64;
+    let submitted = frame.with_context(|ctx| {
+        bn_rt::task_abi::bn_rt_core_async_submit(
+            ctx,
+            callback.task,
+            callback.context,
+            callback.drop_context,
+            callback.arguments,
+            callback.argument_count,
+            &raw mut task,
+        )
+    });
+    assert_eq!(submitted, 0, "the task was accepted");
+    let mut result = bn_abi::callback::BnCallbackValue::null();
+    let mut error = bn_abi::callback::BnCallbackError::empty();
+    let status = frame.with_context(|ctx| {
+        bn_rt::task_abi::bn_rt_core_async_await(ctx, task, 10_000, &raw mut result, &raw mut error)
+    });
+    assert_eq!(
+        status,
+        bn_rt::task_abi::STATUS_TASK_FAILED,
+        "a panicked task fails"
+    );
+    let awaited = crate::native_provider::error_value(&frame.report_texts(), status);
+    let bn_value::Value::Error { code, message, .. } = awaited else {
+        panic!("AWAIT returns an Error");
+    };
+    assert_eq!(code, bn_rt::task_abi::STATUS_TASK_FAILED);
+    assert_eq!(
+        message.as_ref(),
+        bn_catalog::text("frontend", "msg.core_task_failed")
+    );
+    assert_eq!(frame.with_context(|ctx| call_arc_release(ctx, task)), 0);
+}
