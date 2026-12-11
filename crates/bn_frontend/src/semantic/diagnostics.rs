@@ -115,7 +115,7 @@ pub(crate) fn integer_out_of_range(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    let (minimum, maximum) = integer_range(kind);
+    let (minimum, maximum) = kind.range();
     let decimal = parse_integer(value).map_or_else(|| value.to_owned(), |value| value.to_string());
     let range = bn_catalog::fill(
         "frontend",

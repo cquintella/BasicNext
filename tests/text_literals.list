@@ -556,7 +556,6 @@ crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST
 crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST.
 crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST.NumProcs
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_BYTE
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_BYTE
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT32
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT64

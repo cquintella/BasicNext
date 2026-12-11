@@ -197,22 +197,36 @@ pub(crate) fn is_namespace_type(ty: &Type) -> bool {
     )
 }
 
+/// The `MIN_`/`MAX_` integer constants and the type whose range they read
+/// ([`bn_types::IntegerType::range`]).
+const INTEGER_LIMITS: &[(&str, &str, bn_types::IntegerType)] = &[
+    ("MIN_BYTE", "MAX_BYTE", bn_types::IntegerType::Byte),
+    ("MIN_INT8", "MAX_INT8", bn_types::IntegerType::Int8),
+    ("MIN_INT16", "MAX_INT16", bn_types::IntegerType::Int16),
+    ("MIN_INTEGER", "MAX_INTEGER", bn_types::IntegerType::Int32),
+    ("MIN_INT32", "MAX_INT32", bn_types::IntegerType::Int32),
+    ("MIN_INT64", "MAX_INT64", bn_types::IntegerType::Int64),
+    (
+        "MIN_TIMESTAMP",
+        "MAX_TIMESTAMP",
+        bn_types::IntegerType::Int64,
+    ),
+    ("MIN_UINT16", "MAX_UINT16", bn_types::IntegerType::UInt16),
+    ("MIN_UINT32", "MAX_UINT32", bn_types::IntegerType::UInt32),
+    ("MIN_UINT64", "MAX_UINT64", bn_types::IntegerType::UInt64),
+];
+
 pub(crate) fn math_constant(name: &str) -> Option<Constant> {
-    let value = match name {
-        "MAX_INT8" => Constant::Integer("127".into()),
-        "MIN_INT8" => Constant::Integer("-128".into()),
-        "MAX_INT16" => Constant::Integer("32767".into()),
-        "MIN_INT16" => Constant::Integer("-32768".into()),
-        "MAX_INTEGER" | "MAX_INT32" => Constant::Integer("2147483647".into()),
-        "MIN_INTEGER" | "MIN_INT32" => Constant::Integer("-2147483648".into()),
-        "MAX_INT64" | "MAX_TIMESTAMP" => Constant::Integer("9223372036854775807".into()),
-        "MIN_INT64" | "MIN_TIMESTAMP" => Constant::Integer("-9223372036854775808".into()),
-        "MAX_BYTE" | "MAX_UINT16" => {
-            Constant::Integer(if name == "MAX_BYTE" { "255" } else { "65535" }.into())
+    for (minimum, maximum, kind) in INTEGER_LIMITS {
+        let (low, high) = kind.range();
+        if name == *minimum {
+            return Some(Constant::Integer(low.to_string()));
         }
-        "MIN_BYTE" | "MIN_UINT16" | "MIN_UINT32" | "MIN_UINT64" => Constant::Integer("0".into()),
-        "MAX_UINT32" => Constant::Integer("4294967295".into()),
-        "MAX_UINT64" => Constant::Integer("18446744073709551615".into()),
+        if name == *maximum {
+            return Some(Constant::Integer(high.to_string()));
+        }
+    }
+    let value = match name {
         "MAX_FLOAT32" => Constant::Float("3.4028234663852886e38".into()),
         "MIN_FLOAT32" => Constant::Float("-3.4028234663852886e38".into()),
         "MIN_POSITIVE_FLOAT32" => Constant::Float("1.1754943508222875e-38".into()),

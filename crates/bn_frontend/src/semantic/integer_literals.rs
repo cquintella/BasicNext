@@ -41,38 +41,11 @@ pub(crate) fn float_type(name: &str) -> Option<FloatType> {
 pub(crate) fn integer_literal_fits(value: &str, target: IntegerType) -> bool {
     let parsed = parse_integer(value);
     let Some(value) = parsed else { return false };
-    let (minimum, maximum) = integer_range(target);
+    let (minimum, maximum) = target.range();
     (minimum..=maximum).contains(&value)
 }
 
-pub(crate) fn integer_range(target: IntegerType) -> (i128, i128) {
-    match target {
-        IntegerType::Byte => (0, 255),
-        IntegerType::Int8 => (-128, 127),
-        IntegerType::Int16 => (-32_768, 32_767),
-        IntegerType::Int32 => (-2_147_483_648, 2_147_483_647),
-        IntegerType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
-        IntegerType::UInt16 => (0, 65_535),
-        IntegerType::UInt32 => (0, 4_294_967_295),
-        IntegerType::UInt64 => (0, i128::from(u64::MAX)),
-    }
-}
-
-pub(crate) fn parse_integer(value: &str) -> Option<i128> {
-    let (negative, value) = if let Some(rest) = value.strip_prefix('-') {
-        (true, rest)
-    } else {
-        (false, value)
-    };
-    let parsed = if let Some(value) = value.strip_prefix("0b") {
-        i128::from_str_radix(value, 2).ok()
-    } else if let Some(value) = value.strip_prefix("0x") {
-        i128::from_str_radix(value, 16).ok()
-    } else {
-        value.parse().ok()
-    }?;
-    Some(if negative { -parsed } else { parsed })
-}
+pub(crate) use bn_types::literals::parse_signed_integer as parse_integer;
 
 pub(crate) fn integer_literal_type_name(value: &str) -> &'static str {
     if let Some(parsed) = parse_integer(value) {

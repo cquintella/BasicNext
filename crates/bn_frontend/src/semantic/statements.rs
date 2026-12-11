@@ -553,7 +553,7 @@ impl Analyzer {
                         ));
                     }
                     if let Some(value) = constant_integer(expression) {
-                        let (minimum, maximum) = integer_range(kind);
+                        let (minimum, maximum) = kind.range();
                         if !(minimum..=maximum).contains(&value) {
                             return Err(integer_out_of_range(
                                 kind,

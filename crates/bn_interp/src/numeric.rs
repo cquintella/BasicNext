@@ -97,19 +97,6 @@ pub(super) fn integer_width(kind: IntegerType) -> u8 {
     kind.width()
 }
 
-pub(super) fn integer_range(kind: IntegerType) -> (i128, i128) {
-    match kind {
-        IntegerType::Byte => (0, u8::MAX.into()),
-        IntegerType::Int8 => (i8::MIN.into(), i8::MAX.into()),
-        IntegerType::Int16 => (i16::MIN.into(), i16::MAX.into()),
-        IntegerType::Int32 => (i32::MIN.into(), i32::MAX.into()),
-        IntegerType::Int64 => (i64::MIN.into(), i64::MAX.into()),
-        IntegerType::UInt16 => (0, u16::MAX.into()),
-        IntegerType::UInt32 => (0, u32::MAX.into()),
-        IntegerType::UInt64 => (0, u64::MAX.into()),
-    }
-}
-
 pub(super) fn parse_integer(value: &str) -> Option<i128> {
     bn_types::literals::parse_integer(value)
 }

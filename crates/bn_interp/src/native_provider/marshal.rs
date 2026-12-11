@@ -665,7 +665,7 @@ fn integer_result(number: i64, entry: &EntryTarget, span: Span) -> Result<Value,
     } else {
         i128::from(number)
     };
-    let (low, high) = crate::numeric::integer_range(kind);
+    let (low, high) = kind.range();
     if value < low || value > high {
         return Err(crate::conversion_overflow(value, kind, span));
     }

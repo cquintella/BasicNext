@@ -131,6 +131,22 @@ impl IntegerType {
             Self::Int64 | Self::UInt64 => 64,
         }
     }
+
+    /// The smallest and largest value of the type: the one table the
+    /// frontend, both backends and the `MIN_`/`MAX_` constants read.
+    #[must_use]
+    pub fn range(self) -> (i128, i128) {
+        match self {
+            Self::Byte => (i128::from(u8::MIN), i128::from(u8::MAX)),
+            Self::Int8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
+            Self::Int16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
+            Self::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+            Self::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+            Self::UInt16 => (i128::from(u16::MIN), i128::from(u16::MAX)),
+            Self::UInt32 => (i128::from(u32::MIN), i128::from(u32::MAX)),
+            Self::UInt64 => (i128::from(u64::MIN), i128::from(u64::MAX)),
+        }
+    }
 }
 
 /// The scalar type an `IS` test name denotes (`x IS INTEGER`), for both

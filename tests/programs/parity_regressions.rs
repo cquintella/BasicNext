@@ -358,6 +358,69 @@ fn bnmath_limits_class_reads_the_range_constants() {
     }
 }
 
+/// Every integer range constant of `BNMath.Limits` folds to the range of its
+/// type on both backends, whatever the module declares (the declared values
+/// here are 0, so a constant that did not fold would print 0).
+#[test]
+fn bnmath_integer_limits_fold_to_the_range_of_their_type() {
+    use std::fmt::Write as _;
+    const TYPES: [(&str, &str); 10] = [
+        ("BYTE", "BYTE"),
+        ("INT8", "INT8"),
+        ("INT16", "INT16"),
+        ("INTEGER", "INTEGER"),
+        ("INT32", "INTEGER"),
+        ("INT64", "INT64"),
+        ("TIMESTAMP", "TIMESTAMP"),
+        ("UINT16", "UINT16"),
+        ("UINT32", "UINT32"),
+        ("UINT64", "UINT64"),
+    ];
+    let directory = TestDir::new("bnmath-integer-limits").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    let mut members = String::new();
+    let mut prints = String::new();
+    for (name, type_name) in TYPES {
+        writeln!(members, "    PUBLIC STATIC MIN_{name} AS {type_name} = 0")
+            .and_then(|()| writeln!(members, "    PUBLIC STATIC MAX_{name} AS {type_name} = 0"))
+            .and_then(|()| {
+                writeln!(
+                    prints,
+                    "    PRINT Math.Limits.MIN_{name}, Math.Limits.MAX_{name}"
+                )
+            })
+            .expect("write to a String");
+    }
+    let module = format!("EXPORT CLASS Limits\n{members}END CLASS\n");
+    let program =
+        format!("IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n{prints}END FUNCTION\n");
+    fs::write(modules_dir.join("BNMath.bn"), module).expect("write synthetic BNMath.bn");
+    fs::write(
+        modules_dir.join("BNMath.binding"),
+        "binding\t2\narchive\tbn_math\n",
+    )
+    .expect("write synthetic BNMath.binding");
+    let path = directory.join("limits.bn");
+    fs::write(&path, program).expect("write program");
+    let expected = "0 255\n-128 127\n-32768 32767\n-2147483648 2147483647\n\
+                    -2147483648 2147483647\n-9223372036854775808 9223372036854775807\n\
+                    -9223372036854775808 9223372036854775807\n0 65535\n0 4294967295\n\
+                    0 18446744073709551615\n";
+    let artifact = compile_native(&path, &directory);
+    for (backend, output) in [
+        ("bni", interpret(&path, None)),
+        ("native", execute_artifact(&artifact, &[], None)),
+    ] {
+        assert_success(&output, backend);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            expected,
+            "{backend}"
+        );
+    }
+}
+
 /// A STRUCT made outside `Start` builds natively: returned
 /// from a function, made on every turn of a loop, copied with value
 /// semantics, and holding an object that is released exactly once.

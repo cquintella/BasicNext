@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/parity_regressions::bnmath_integer_limits_fold_to_the_range_of_their_type",
+    "bn_types::lib/bn_types::literals::tests::a_signed_integer_literal_reads_its_sign_then_its_base",
+    "bn_types::lib/bn_types::spelling_tests::every_integer_type_has_the_range_of_its_width",
     "bn_os_process::test/live_group_limit::adopting_with_no_free_slot_fails_closed",
     "bn_os_process::test/live_group_limit::past_the_live_group_capacity_no_child_starts",
     "bn_os_process::test/interrupt_before_spawn::an_interrupt_before_a_spawn_window_refuses_the_start",

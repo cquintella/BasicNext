@@ -354,19 +354,6 @@ pub(crate) fn coerce_to_type(
     crate::ir::LlvmOperand::reg(format!("v{}", value.0))
 }
 
-pub(crate) fn integer_range(kind: IntegerType) -> (i128, i128) {
-    match kind {
-        IntegerType::Byte => (0, i128::from(u8::MAX)),
-        IntegerType::Int8 => (i128::from(i8::MIN), i128::from(i8::MAX)),
-        IntegerType::Int16 => (i128::from(i16::MIN), i128::from(i16::MAX)),
-        IntegerType::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
-        IntegerType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
-        IntegerType::UInt16 => (0, i128::from(u16::MAX)),
-        IntegerType::UInt32 => (0, i128::from(u32::MAX)),
-        IntegerType::UInt64 => (0, i128::from(u64::MAX)),
-    }
-}
-
 pub(crate) fn extend_to_i64(
     text: &mut crate::ir::LlvmModule,
     value: ValueId,

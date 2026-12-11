@@ -142,7 +142,7 @@ pub(crate) fn lower_for_fits(
         LlvmInst::binary(BinaryOp::Add, I128, current_wide, step_wide),
     );
     let kind = integer_kind(current_type);
-    let (minimum, maximum) = super::helpers::integer_range(kind);
+    let (minimum, maximum) = kind.range();
     let sum = LlvmOperand::reg(format!("for_sum{dest}"));
     text.assign(
         format!("for_below{dest}"),

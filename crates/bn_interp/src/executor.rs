@@ -423,7 +423,7 @@ fn checked_integer(value: Option<i128>, ty: &Type, span: Span) -> Result<Value, 
     // literal type into one `Constant`, so an operation always has a sized
     // type here (0.7.md, "Integer constants without a destination").
     let kind = integer_kind(ty).unwrap_or(IntegerType::Int32);
-    let (minimum, maximum) = integer_range(kind);
+    let (minimum, maximum) = kind.range();
     if !(minimum..=maximum).contains(&value) {
         return Err(conversion_overflow(value, kind, span));
     }
@@ -460,7 +460,7 @@ pub(crate) fn for_fits(current: &Value, step: &Value, span: Span) -> Result<Valu
     let (current, kind) = integer(current, span)?;
     let (step, _) = integer(step, span)?;
     let fits = current.checked_add(step).is_some_and(|sum| {
-        let (minimum, maximum) = integer_range(kind);
+        let (minimum, maximum) = kind.range();
         (minimum..=maximum).contains(&sum)
     });
     Ok(Value::Boolean(fits))

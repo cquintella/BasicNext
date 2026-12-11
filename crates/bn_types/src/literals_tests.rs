@@ -59,3 +59,17 @@ fn integer_literals_parse_in_every_radix() {
     assert_eq!(super::IntegerType::Byte.width(), 8);
     assert_eq!(super::IntegerType::UInt64.width(), 64);
 }
+
+#[test]
+fn a_signed_integer_literal_reads_its_sign_then_its_base() {
+    assert_eq!(parse_signed_integer("42"), Some(42));
+    assert_eq!(parse_signed_integer("-42"), Some(-42));
+    assert_eq!(parse_signed_integer("-0x10"), Some(-16));
+    assert_eq!(parse_signed_integer("0b101"), Some(5));
+    assert_eq!(
+        parse_signed_integer("-9223372036854775808"),
+        Some(i128::from(i64::MIN))
+    );
+    assert_eq!(parse_signed_integer("-"), None);
+    assert_eq!(parse_signed_integer("0xZZ"), None);
+}

@@ -230,7 +230,7 @@ pub(crate) fn integer_kind_for_range(minimum: i128, maximum: i128) -> Option<Int
     [IntegerType::Int32, IntegerType::Int64, IntegerType::UInt64]
         .into_iter()
         .find(|kind| {
-            let (low, high) = integer_range(*kind);
+            let (low, high) = kind.range();
             minimum >= low && maximum <= high
         })
 }

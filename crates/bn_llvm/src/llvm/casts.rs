@@ -552,6 +552,6 @@ pub(crate) fn emit_i128_fit_trunc(
 
 /// The inclusive range of an integer type as `i128` literals.
 pub(crate) fn i128_bounds(ty: &Type) -> (O, O) {
-    let (low, high) = crate::helpers::integer_range(integer_kind(ty));
+    let (low, high) = integer_kind(ty).range();
     (O::int128(low), O::int128(high))
 }

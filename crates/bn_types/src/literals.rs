@@ -23,6 +23,22 @@ pub fn parse_integer(text: &str) -> Option<i128> {
     }
 }
 
+/// The value of an integer literal with an optional leading `-`, read as
+/// [`parse_integer`] reads the digits. `None` when it does not fit `i128` or
+/// is malformed.
+#[must_use]
+pub fn parse_signed_integer(text: &str) -> Option<i128> {
+    let (negative, digits) = text
+        .strip_prefix('-')
+        .map_or((false, text), |digits| (true, digits));
+    let magnitude = parse_integer(digits)?;
+    if negative {
+        magnitude.checked_neg()
+    } else {
+        Some(magnitude)
+    }
+}
+
 /// Integer literal `text` (optionally negative) as the text of a
 /// floating-point literal of `kind`, when its value is exactly representable
 /// in `kind`. A literal takes the floating-point type it meets only when it
@@ -31,11 +47,7 @@ pub fn parse_integer(text: &str) -> Option<i128> {
 /// malformed.
 #[must_use]
 pub fn integer_literal_as_float(text: &str, kind: FloatType) -> Option<String> {
-    let (negative, digits) = text
-        .strip_prefix('-')
-        .map_or((false, text), |digits| (true, digits));
-    let magnitude = parse_integer(digits)?;
-    let value = if negative { -magnitude } else { magnitude };
+    let value = parse_signed_integer(text)?;
     // Round-trip through the target width: equal only when no bits were lost.
     #[allow(
         clippy::cast_precision_loss,

@@ -88,8 +88,8 @@ use helpers::{
     constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,
 };
 use numeric::{
-    boolean, exit_code, float_kind, float_value, integer, integer_kind, integer_range,
-    integer_width, is_float_value, number_as_float, ordered, parse_float, parse_integer,
+    boolean, exit_code, float_kind, float_value, integer, integer_kind, integer_width,
+    is_float_value, number_as_float, ordered, parse_float, parse_integer,
 };
 use render::render;
 use temporal_ops::{is_temporal_builtin, temporal_call};

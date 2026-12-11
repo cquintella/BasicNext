@@ -235,7 +235,7 @@ pub(crate) fn checked_integer_value(value: i128, ty: &Type) -> Option<i128> {
     let (minimum, maximum) = if matches!(ty, Type::IntegerLiteral(_)) {
         (i128::from(i64::MIN), i128::from(u64::MAX))
     } else {
-        crate::helpers::integer_range(integer_kind(ty))
+        integer_kind(ty).range()
     };
     (minimum..=maximum).contains(&value).then_some(value)
 }
