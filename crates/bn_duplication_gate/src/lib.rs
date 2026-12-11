@@ -588,6 +588,40 @@ struct Function<'a> {
     lines: Vec<&'a str>,
 }
 
+/// The token indices of the braces around the body of the function whose
+/// `fn` is at `fn_index`, or `None` for a signature without a body.
+fn body_span(tokens: &[Token], fn_index: usize) -> Option<(usize, usize)> {
+    let mut parens = 0_usize;
+    let mut open = None;
+    for (at, next) in tokens.iter().enumerate().skip(fn_index + 2) {
+        match next.normal.as_str() {
+            "(" => parens += 1,
+            ")" => parens = parens.saturating_sub(1),
+            "{" if parens == 0 => {
+                open = Some(at);
+                break;
+            }
+            ";" if parens == 0 => break,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let mut depth = 0_usize;
+    for (at, next) in tokens.iter().enumerate().skip(open) {
+        match next.normal.as_str() {
+            "{" => depth += 1,
+            "}" => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some((open, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The functions with a body in `file`, with their compared lines.
 fn bodies<'a>(file: &'a Scanned<'a>) -> Vec<Function<'a>> {
     let line_text: BTreeMap<usize, &str> = file
@@ -603,41 +637,14 @@ fn bodies<'a>(file: &'a Scanned<'a>) -> Vec<Function<'a>> {
         if name.word.is_empty() {
             continue;
         }
-        let mut parens = 0_usize;
-        let mut open = None;
-        for (at, next) in file.tokens.iter().enumerate().skip(index + 2) {
-            match next.normal.as_str() {
-                "(" => parens += 1,
-                ")" => parens = parens.saturating_sub(1),
-                "{" if parens == 0 => {
-                    open = Some(at);
-                    break;
-                }
-                ";" if parens == 0 => break,
-                _ => {}
-            }
-        }
-        let Some(open) = open else { continue };
-        let mut depth = 0_usize;
-        let mut close_line = None;
-        for next in file.tokens.iter().skip(open) {
-            match next.normal.as_str() {
-                "{" => depth += 1,
-                "}" => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        close_line = Some(next.line);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
+        let Some((open, close)) = body_span(&file.tokens, index) else {
+            continue;
+        };
         // The body only: the lines after the opening brace. A trait method's
         // signature is the same in every implementation.
         let (Some(first), Some(last)) = (
             file.tokens.get(open).map(|token| token.line + 1),
-            close_line,
+            file.tokens.get(close).map(|token| token.line),
         ) else {
             continue;
         };
@@ -654,6 +661,37 @@ fn bodies<'a>(file: &'a Scanned<'a>) -> Vec<Function<'a>> {
                 .map(|(_, text)| *text)
                 .collect(),
         });
+    }
+    found
+}
+
+/// The `extern "C"` (or `"system"`) functions with a body in `source` that
+/// never call `boundary` (`boundary(` in the body), as `path: name`.
+#[must_use]
+pub fn unguarded_extern_c(source: &Source, boundary: &str) -> Vec<String> {
+    let tokens = tokens(&without_comments(&source.text));
+    let mut found = Vec::new();
+    for (index, window) in tokens.windows(4).enumerate() {
+        let [extern_word, abi, fn_word, name] = window else {
+            continue;
+        };
+        if extern_word.word != "extern"
+            || !matches!(abi.literal.as_deref(), Some("C" | "system"))
+            || fn_word.word != "fn"
+            || name.word.is_empty()
+        {
+            continue;
+        }
+        let Some((open, close)) = body_span(&tokens, index + 2) else {
+            continue;
+        };
+        let body = tokens.get(open..close).unwrap_or_default();
+        let enters = body
+            .windows(2)
+            .any(|pair| pair[0].word == boundary && pair[1].normal == "(");
+        if !enters {
+            found.push(format!("{}: {}", source.path, name.word));
+        }
     }
     found
 }

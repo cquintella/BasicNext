@@ -106,86 +106,6 @@ impl HostServices for ProgramHost {
     }
 }
 
-/// Host-table `string_bytes` implementation shared by `bnc` and `bni`.
-#[allow(
-    unsafe_code,
-    clippy::not_unsafe_ptr_arg_deref,
-    reason = "reads a borrowed BN STRING header and writes byte view into caller-owned out slots"
-)]
-pub extern "C" fn host_string_bytes(
-    _host: *mut c_void,
-    text: *const c_char,
-    out_bytes: *mut *const u8,
-    out_len: *mut u64,
-) -> i32 {
-    if !out_bytes.is_null() {
-        // SAFETY: `out_bytes` was checked non-null and is owned by the caller.
-        unsafe { out_bytes.write(std::ptr::null()) };
-    }
-    if !out_len.is_null() {
-        // SAFETY: `out_len` was checked non-null and is owned by the caller.
-        unsafe { out_len.write(0) };
-    }
-    if out_bytes.is_null() || out_len.is_null() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    }
-    let Some(bytes) = crate::string::slice_from_raw(text) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    if std::str::from_utf8(bytes).is_err() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    }
-    let Ok(len) = u64::try_from(bytes.len()) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    // SAFETY: `out_bytes` was checked non-null and is owned by the caller.
-    unsafe { out_bytes.write(bytes.as_ptr()) };
-    // SAFETY: `out_len` was checked non-null and is owned by the caller.
-    unsafe { out_len.write(len) };
-    BN_OK
-}
-
-/// Host-table `string_new` implementation shared by `bnc` and `bni`.
-#[allow(
-    unsafe_code,
-    clippy::not_unsafe_ptr_arg_deref,
-    reason = "validates bounded UTF-8 bytes and writes a host-owned STRING pointer into caller-owned slot"
-)]
-pub extern "C" fn host_string_new(
-    _host: *mut c_void,
-    bytes: *const u8,
-    length: i64,
-    out: *mut *mut c_char,
-) -> i32 {
-    if out.is_null() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    }
-    // SAFETY: `out` was checked non-null and is owned by the caller.
-    unsafe { out.write(std::ptr::null_mut()) };
-    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::string_slice(bytes, length) }) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    if std::str::from_utf8(slice).is_err() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    }
-    let allocated = crate::string::c_string_from_bytes(slice);
-    if allocated.is_null() {
-        return bn_abi::HOST_ERR_OTHER;
-    }
-    // SAFETY: `out` was checked non-null and is owned by the caller.
-    unsafe { out.write(allocated) };
-    BN_OK
-}
-
-/// Host-table `string_release` implementation shared by `bnc` and `bni`.
-pub extern "C" fn host_string_release(_host: *mut c_void, text: *mut c_char) -> i32 {
-    if !text.is_null() {
-        let _ = crate::string::bn_rt_str_release(text);
-    }
-    BN_OK
-}
-
 static PROGRAM_HOST: bn_host_v1 = crate::host_table::table::<ProgramHost>();
 
 struct ProgramSlot {
@@ -216,19 +136,21 @@ thread_local! {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_report) {
-    if ctx.is_null() || report.is_null() {
-        return;
-    }
-    // SAFETY: `report` was checked non-null and is owned by the caller's frame.
-    unsafe { report.write(bn_report::empty()) };
-    // SAFETY: `ctx` was checked non-null and is owned by the caller's frame.
-    unsafe {
-        ctx.write(bn_ctx::new(
-            &raw const PROGRAM_HOST,
-            std::ptr::null_mut(),
-            report,
-        ));
-    }
+    crate::ffi_boundary::guarded((), || {
+        if ctx.is_null() || report.is_null() {
+            return;
+        }
+        // SAFETY: `report` was checked non-null and is owned by the caller's frame.
+        unsafe { report.write(bn_report::empty()) };
+        // SAFETY: `ctx` was checked non-null and is owned by the caller's frame.
+        unsafe {
+            ctx.write(bn_ctx::new(
+                &raw const PROGRAM_HOST,
+                std::ptr::null_mut(),
+                report,
+            ));
+        }
+    });
 }
 
 /// The context a compiled program passes into a library call.
@@ -238,11 +160,13 @@ pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
-    PROGRAM.with(|slot| {
-        let slot = &mut *slot.borrow_mut();
-        slot.ctx.host = &raw const PROGRAM_HOST;
-        slot.ctx.report = &raw mut slot.report;
-        &raw const slot.ctx
+    crate::ffi_boundary::guarded(std::ptr::null(), || {
+        PROGRAM.with(|slot| {
+            let slot = &mut *slot.borrow_mut();
+            slot.ctx.host = &raw const PROGRAM_HOST;
+            slot.ctx.report = &raw mut slot.report;
+            &raw const slot.ctx
+        })
     })
 }
 
@@ -254,11 +178,13 @@ pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
 #[allow(unsafe_code, reason = "C ABI export called by emitted Start")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
-    let status = crate::policy::install_artifact_policy(version, ceiling);
-    if status == crate::policy::POLICY_OK {
-        let _ = bn_abi_program_context();
-    }
-    status
+    crate::ffi_boundary::guarded(crate::policy::POLICY_INVALID, || {
+        let status = crate::policy::install_artifact_policy(version, ceiling);
+        if status == crate::policy::POLICY_OK {
+            let _ = bn_abi_program_context();
+        }
+        status
+    })
 }
 
 struct OwnedReport {
@@ -309,38 +235,40 @@ pub extern "C" fn bn_report_set(
     message: *const c_char,
     cause: *const c_char,
 ) -> i32 {
-    if ctx.is_null() || !ctx.is_aligned() {
-        return BN_NULL_ARGUMENT;
-    }
-    // SAFETY: `ctx` is non-null, aligned, and kept alive by the host for this call.
-    let report = unsafe { (*ctx).report };
-    if report.is_null() || !report.is_aligned() {
-        return BN_NULL_ARGUMENT;
-    }
-    // SAFETY: `operation`, `message`, and `cause` are null or bounded C strings.
-    let operation = match unsafe { copy_terminated(operation) } {
-        Ok(text) => text,
-        Err(status) => return status,
-    };
-    // SAFETY: `message` is null or a bounded C string.
-    let message = match unsafe { copy_terminated(message) } {
-        Ok(text) => text,
-        Err(status) => return status,
-    };
-    // SAFETY: `cause` is null or a bounded C string.
-    let cause = match unsafe { copy_terminated(cause) } {
-        Ok(text) => text,
-        Err(status) => return status,
-    };
-    let owned = OwnedReport {
-        operation,
-        message,
-        cause,
-    };
-    // Pointers are taken before the move. Moving a `CString` keeps its buffer.
-    store_report(report, code, &owned);
-    drop(report_texts().insert(report_key(report), owned));
-    BN_OK
+    crate::ffi_boundary::guarded(bn_abi::HOST_ERR_OTHER, || {
+        if ctx.is_null() || !ctx.is_aligned() {
+            return BN_NULL_ARGUMENT;
+        }
+        // SAFETY: `ctx` is non-null, aligned, and kept alive by the host for this call.
+        let report = unsafe { (*ctx).report };
+        if report.is_null() || !report.is_aligned() {
+            return BN_NULL_ARGUMENT;
+        }
+        // SAFETY: `operation`, `message`, and `cause` are null or bounded C strings.
+        let operation = match unsafe { copy_terminated(operation) } {
+            Ok(text) => text,
+            Err(status) => return status,
+        };
+        // SAFETY: `message` is null or a bounded C string.
+        let message = match unsafe { copy_terminated(message) } {
+            Ok(text) => text,
+            Err(status) => return status,
+        };
+        // SAFETY: `cause` is null or a bounded C string.
+        let cause = match unsafe { copy_terminated(cause) } {
+            Ok(text) => text,
+            Err(status) => return status,
+        };
+        let owned = OwnedReport {
+            operation,
+            message,
+            cause,
+        };
+        // Pointers are taken before the move. Moving a `CString` keeps its buffer.
+        store_report(report, code, &owned);
+        drop(report_texts().insert(report_key(report), owned));
+        BN_OK
+    })
 }
 
 /// Drops the texts of `report` and leaves it empty. A null pointer and a
@@ -392,23 +320,25 @@ pub extern "C" fn bn_abi_verify_layout(
     c_values: *const u32,
     count: u32,
 ) -> i32 {
-    if c_values.is_null() || !c_values.is_aligned() {
-        return BN_NULL_ARGUMENT;
-    }
-    let bounded = usize::try_from(count)
-        .unwrap_or(MAX_LAYOUT_METRICS)
-        .min(MAX_LAYOUT_METRICS);
-    // SAFETY: `c_values` is non-null, aligned, and the C caller supplies `count` `u32` slots.
-    let slice = unsafe { std::slice::from_raw_parts(c_values, bounded) };
-    if let Some(mismatch) = first_layout_mismatch(slice) {
-        return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
-    }
-    if usize::try_from(count).unwrap_or(usize::MAX) != ABI_LAYOUT_METRICS.len() {
-        let rust_len = ABI_LAYOUT_METRICS.len();
-        let mismatch = format!("bn_abi.layout_count:{count}!={rust_len}");
-        return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
-    }
-    BN_OK
+    crate::ffi_boundary::guarded(bn_abi::HOST_ERR_OTHER, || {
+        if c_values.is_null() || !c_values.is_aligned() {
+            return BN_NULL_ARGUMENT;
+        }
+        let bounded = usize::try_from(count)
+            .unwrap_or(MAX_LAYOUT_METRICS)
+            .min(MAX_LAYOUT_METRICS);
+        // SAFETY: `c_values` is non-null, aligned, and the C caller supplies `count` `u32` slots.
+        let slice = unsafe { std::slice::from_raw_parts(c_values, bounded) };
+        if let Some(mismatch) = first_layout_mismatch(slice) {
+            return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
+        }
+        if usize::try_from(count).unwrap_or(usize::MAX) != ABI_LAYOUT_METRICS.len() {
+            let rust_len = ABI_LAYOUT_METRICS.len();
+            let mismatch = format!("bn_abi.layout_count:{count}!={rust_len}");
+            return record_host_failure(ctx, BN_LAYOUT_MISMATCH, "bn_abi_verify_layout", &mismatch);
+        }
+        BN_OK
+    })
 }
 
 /// Copies this call's report into the thread-local the compiled `Error` reads,
@@ -420,25 +350,27 @@ pub extern "C" fn bn_abi_verify_layout(
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
-    if ctx.is_null() {
-        return;
-    }
-    let report = report_ptr(ctx);
-    if report.is_null() {
-        return;
-    }
-    let code = report_code(report);
-    if code == BN_OK {
+    crate::ffi_boundary::guarded((), || {
+        if ctx.is_null() {
+            return;
+        }
+        let report = report_ptr(ctx);
+        if report.is_null() {
+            return;
+        }
+        let code = report_code(report);
+        if code == BN_OK {
+            // SAFETY: `report` is non-null and owned by the caller's frame.
+            unsafe { bn_report_clear(report) };
+            return;
+        }
+        let operation = report_text(field_operation(report));
+        let message = report_text(field_message(report));
+        let cause = report_text(field_cause(report));
+        crate::set_error_report(code, &operation, message, cause);
         // SAFETY: `report` is non-null and owned by the caller's frame.
         unsafe { bn_report_clear(report) };
-        return;
-    }
-    let operation = report_text(field_operation(report));
-    let message = report_text(field_message(report));
-    let cause = report_text(field_cause(report));
-    crate::set_error_report(code, &operation, message, cause);
-    // SAFETY: `report` is non-null and owned by the caller's frame.
-    unsafe { bn_report_clear(report) };
+    });
 }
 
 #[allow(unsafe_code, reason = "reads the report pointer of a non-null context")]
@@ -481,6 +413,9 @@ fn report_text(text: *const c_char) -> String {
     unsafe { bn_abi::bounded_text(text) }.unwrap_or_default()
 }
 
+/// The exit status of a refused native provider load, before `Start` runs.
+const LOAD_REFUSED_EXIT: i32 = 2;
+
 /// Loads one dynamically-bound native provider at executable startup before
 /// `Start` executes, resolving all required symbols and populating every
 /// non-null function-pointer slot. Refusal prints `LIBRARY_LOAD_REFUSED` and
@@ -503,88 +438,95 @@ pub extern "C" fn bn_rt_native_load_provider(
     symbol_slots: *const *mut *const c_void,
     symbol_count: u64,
 ) {
-    const MAX_PROVIDER_SYMBOLS: usize = 4096;
-    if archive.is_null() || expected_hash.is_null() {
-        std::process::exit(2);
-    }
-    // SAFETY: `archive` is a bounded NUL-terminated C string emitted by `bnc`.
-    let Some(archive_str) = (unsafe { bn_abi::bounded_text(archive) }) else {
-        std::process::exit(2);
-    };
-    let mut hash = [0u8; 32];
-    // SAFETY: `expected_hash` points to a static 32-byte array emitted by `bnc`.
-    let hash_slice = unsafe { std::slice::from_raw_parts(expected_hash, 32) };
-    hash.copy_from_slice(hash_slice);
-
-    let Ok(count) = usize::try_from(symbol_count) else {
-        std::process::exit(2);
-    };
-    if count > MAX_PROVIDER_SYMBOLS {
-        std::process::exit(2);
-    }
-    if count > 0
-        && (symbol_names.is_null()
-            || symbol_slots.is_null()
-            || !symbol_names.is_aligned()
-            || !symbol_slots.is_aligned())
-    {
-        std::process::exit(2);
-    }
-    let name_ptrs: &[*const c_char] = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: `symbol_names` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` C string pointers emitted by `bnc`.
-        unsafe { std::slice::from_raw_parts(symbol_names, count) }
-    };
-    let slot_ptrs: &[*mut *const c_void] = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: `symbol_slots` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` slot pointers emitted by `bnc`.
-        unsafe { std::slice::from_raw_parts(symbol_slots, count) }
-    };
-
-    let mut owned_names: Vec<String> = Vec::with_capacity(count);
-    for &ptr in name_ptrs {
-        if ptr.is_null() {
-            std::process::exit(2);
+    // A panic while loading is a refusal: no user code runs with unfilled slots.
+    let loaded = crate::ffi_boundary::guarded(false, || {
+        const MAX_PROVIDER_SYMBOLS: usize = 4096;
+        if archive.is_null() || expected_hash.is_null() {
+            std::process::exit(LOAD_REFUSED_EXIT);
         }
-        // SAFETY: each entry of `symbol_names` is a bounded NUL-terminated C string emitted by `bnc`.
-        let Some(name) = (unsafe { bn_abi::bounded_text(ptr) }) else {
-            std::process::exit(2);
+        // SAFETY: `archive` is a bounded NUL-terminated C string emitted by `bnc`.
+        let Some(archive_str) = (unsafe { bn_abi::bounded_text(archive) }) else {
+            std::process::exit(LOAD_REFUSED_EXIT);
         };
-        owned_names.push(name);
-    }
-    let names: Vec<&str> = owned_names.iter().map(String::as_str).collect();
+        let mut hash = [0u8; 32];
+        // SAFETY: `expected_hash` points to a static 32-byte array emitted by `bnc`.
+        let hash_slice = unsafe { std::slice::from_raw_parts(expected_hash, 32) };
+        hash.copy_from_slice(hash_slice);
 
-    let request = bn_native_loader::ProviderRequest {
-        archive: &archive_str,
-        expected_abi,
-        expected_hash: hash,
-        required_symbols: &names,
-    };
-    let native_home = bn_native_loader::bnc_native_home();
-    let configured_roots = crate::policy::native_roots();
-    let loaded = match bn_native_loader::load_provider(
-        native_home.as_deref(),
-        &configured_roots,
-        &request,
-    ) {
-        Ok(loaded) => loaded,
-        Err(refusal) => {
-            eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
-            std::process::exit(2);
-        }
-    };
-
-    for (name, &slot) in names.iter().zip(slot_ptrs.iter()) {
-        if slot.is_null() || !slot.is_aligned() {
-            continue;
-        }
-        let Some(sym) = loaded.symbol(name) else {
-            std::process::exit(2);
+        let Ok(count) = usize::try_from(symbol_count) else {
+            std::process::exit(LOAD_REFUSED_EXIT);
         };
-        // SAFETY: `slot` is an aligned emitted internal `ptr` global in this executable, written before `Start`.
-        unsafe { slot.write(sym.as_ptr()) };
+        if count > MAX_PROVIDER_SYMBOLS {
+            std::process::exit(LOAD_REFUSED_EXIT);
+        }
+        if count > 0
+            && (symbol_names.is_null()
+                || symbol_slots.is_null()
+                || !symbol_names.is_aligned()
+                || !symbol_slots.is_aligned())
+        {
+            std::process::exit(LOAD_REFUSED_EXIT);
+        }
+        let name_ptrs: &[*const c_char] = if count == 0 {
+            &[]
+        } else {
+            // SAFETY: `symbol_names` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` C string pointers emitted by `bnc`.
+            unsafe { std::slice::from_raw_parts(symbol_names, count) }
+        };
+        let slot_ptrs: &[*mut *const c_void] = if count == 0 {
+            &[]
+        } else {
+            // SAFETY: `symbol_slots` is an aligned static array of `count <= MAX_PROVIDER_SYMBOLS` slot pointers emitted by `bnc`.
+            unsafe { std::slice::from_raw_parts(symbol_slots, count) }
+        };
+
+        let mut owned_names: Vec<String> = Vec::with_capacity(count);
+        for &ptr in name_ptrs {
+            if ptr.is_null() {
+                std::process::exit(LOAD_REFUSED_EXIT);
+            }
+            // SAFETY: each entry of `symbol_names` is a bounded NUL-terminated C string emitted by `bnc`.
+            let Some(name) = (unsafe { bn_abi::bounded_text(ptr) }) else {
+                std::process::exit(LOAD_REFUSED_EXIT);
+            };
+            owned_names.push(name);
+        }
+        let names: Vec<&str> = owned_names.iter().map(String::as_str).collect();
+
+        let request = bn_native_loader::ProviderRequest {
+            archive: &archive_str,
+            expected_abi,
+            expected_hash: hash,
+            required_symbols: &names,
+        };
+        let native_home = bn_native_loader::bnc_native_home();
+        let configured_roots = crate::policy::native_roots();
+        let loaded = match bn_native_loader::load_provider(
+            native_home.as_deref(),
+            &configured_roots,
+            &request,
+        ) {
+            Ok(loaded) => loaded,
+            Err(refusal) => {
+                eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
+                std::process::exit(LOAD_REFUSED_EXIT);
+            }
+        };
+
+        for (name, &slot) in names.iter().zip(slot_ptrs.iter()) {
+            if slot.is_null() || !slot.is_aligned() {
+                continue;
+            }
+            let Some(sym) = loaded.symbol(name) else {
+                std::process::exit(LOAD_REFUSED_EXIT);
+            };
+            // SAFETY: `slot` is an aligned emitted internal `ptr` global in this executable, written before `Start`.
+            unsafe { slot.write(sym.as_ptr()) };
+        }
+        true
+    });
+    if !loaded {
+        std::process::exit(LOAD_REFUSED_EXIT);
     }
 }
 

@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_duplication_gate::lib/bn_duplication_gate::tests::an_extern_c_entry_outside_the_boundary_is_found",
+    "bn::test/gates::panic_boundary::extern_c_entries_enter_the_panic_boundary",
     "bn_rt::lib/bn_rt::ffi_boundary::tests::a_body_that_returns_gives_its_own_value",
     "bn_rt::lib/bn_rt::ffi_boundary::tests::a_panic_inside_the_boundary_returns_the_failure_value",
     "bn_rt::lib/bn_rt::host_table::tests::host_files_refuse_a_handle_past_the_last",

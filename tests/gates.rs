@@ -30,6 +30,8 @@ mod dependency_gate;
 mod migration_ledger;
 #[path = "gates/no_python.rs"]
 mod no_python;
+#[path = "gates/panic_boundary.rs"]
+mod panic_boundary;
 #[path = "gates/pre_commit.rs"]
 mod pre_commit;
 #[path = "gates/public_references.rs"]

@@ -1,4 +1,4 @@
-use super::{OWNERS, Source, check_allow_list, findings, normalized_lines};
+use super::{OWNERS, Source, check_allow_list, findings, normalized_lines, unguarded_extern_c};
 
 /// A function body long enough to count, its names and literals given.
 fn body(name: &str, local: &str, text: &str) -> String {
@@ -232,4 +232,22 @@ fn a_table_of_one_shape_is_not_a_finding() {
         source("bn_right", "b.rs", &table("RIGHT")),
     ];
     assert_eq!(kinds(&sources), Vec::new());
+}
+
+#[test]
+fn an_extern_c_entry_outside_the_boundary_is_found() {
+    let text = concat!(
+        "type Callback = extern \"C\" fn(i32) -> i32;\n",
+        "unsafe extern \"C\" {\n    fn imported(value: i32) -> i32;\n}\n",
+        "extern \"C\" fn open(value: i32) -> i32 {\n    value\n}\n",
+        "extern \"C\" fn close(value: i32) -> i32 {\n    guarded(0, || value)\n}\n",
+        "extern \"C\" fn named(value: i32) -> i32 {\n    let guarded = value;\n    guarded\n}\n",
+    );
+    assert_eq!(
+        unguarded_extern_c(&source("bn_rt", "host.rs", text), "guarded"),
+        [
+            "crates/bn_rt/src/host.rs: open",
+            "crates/bn_rt/src/host.rs: named"
+        ]
+    );
 }

@@ -427,12 +427,14 @@ impl<'a> HostServices for Frame<'a> {
     reason = "drops heap-allocated AsyncTaskContext passed through C ABI"
 )]
 extern "C" fn drop_async_context(context: *mut c_void) {
-    if context.is_null() {
-        return;
-    }
-    // SAFETY: `context` was created by `Box::into_raw(Box::new(AsyncTaskContext { .. }))`
-    // and is dropped at most once when the task completes or is cancelled.
-    drop(unsafe { Box::from_raw(context.cast::<AsyncTaskContext>()) });
+    bn_rt::ffi_boundary::guarded((), || {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: `context` was created by `Box::into_raw(Box::new(AsyncTaskContext { .. }))`
+        // and is dropped at most once when the task completes or is cancelled.
+        drop(unsafe { Box::from_raw(context.cast::<AsyncTaskContext>()) });
+    });
 }
 
 #[allow(
@@ -440,11 +442,13 @@ extern "C" fn drop_async_context(context: *mut c_void) {
     reason = "drops a boxed CallbackContext when the library releases the callback"
 )]
 extern "C" fn drop_callback_context(context: *mut c_void) {
-    if context.is_null() {
-        return;
-    }
-    // SAFETY: `context` was created by `Box::into_raw(Box::new(CallbackContext { .. }))`.
-    drop(unsafe { Box::from_raw(context.cast::<CallbackContext>()) });
+    bn_rt::ffi_boundary::guarded((), || {
+        if context.is_null() {
+            return;
+        }
+        // SAFETY: `context` was created by `Box::into_raw(Box::new(CallbackContext { .. }))`.
+        drop(unsafe { Box::from_raw(context.cast::<CallbackContext>()) });
+    });
 }
 
 #[allow(
@@ -464,8 +468,11 @@ unsafe fn write_callback_error(out_error: *mut BnCallbackError, code: u32, messa
             message: text,
             message_length: len,
         };
-    }
+    };
 }
+
+/// A library callback or task failed (`BnCallback` status).
+const CALLBACK_FAILED: u32 = 1;
 
 #[allow(
     unsafe_code,
@@ -513,13 +520,15 @@ extern "C" fn interp_async_trampoline(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
-    if context.is_null() {
-        return 1;
-    }
-    // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
-    // until `drop_async_context` runs after this call returns.
-    let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
-    write_callback_outcome(run_async_task(task_ctx), out_result, out_error)
+    bn_rt::ffi_boundary::guarded(CALLBACK_FAILED, || {
+        if context.is_null() {
+            return CALLBACK_FAILED;
+        }
+        // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
+        // until `drop_async_context` runs after this call returns.
+        let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
+        write_callback_outcome(run_async_task(task_ctx), out_result, out_error)
+    })
 }
 
 #[allow(
@@ -559,44 +568,47 @@ extern "C" fn interp_callback_trampoline(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
-    if context.is_null() {
-        return 1;
-    }
-    // SAFETY: `context` is a live `CallbackContext` owned by the callback.
-    let task_ctx = unsafe { &*context.cast::<CallbackContext>() };
-    let slice = if arguments.is_null() || count == 0 {
-        &[]
-    } else {
-        // SAFETY: caller guarantees `arguments` points to `count` valid `BnCallbackValue`s.
-        unsafe { std::slice::from_raw_parts(arguments, count as usize) }
-    };
-    let mut resolved_args = Vec::with_capacity(slice.len());
-    for (index, item) in slice.iter().enumerate() {
-        if item.kind == BnCallbackValueKind::Handle {
-            let Some((provider, kind)) = task_ctx.handle_params.get(index).and_then(Option::as_ref)
-            else {
-                return 1;
-            };
-            // SAFETY: caller passes a handle payload when kind == Handle.
-            let handle_id = unsafe { item.payload.handle };
-            let qualified = format!("{provider}.{kind}");
-            let Some(address) = resolve_callback_handle(handle_id, &qualified) else {
-                return 1;
-            };
-            resolved_args.push(crate::CallbackArgument::LibraryHandle {
-                provider: provider.clone(),
-                kind: kind.clone(),
-                address,
-            });
-        } else {
-            resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
+    bn_rt::ffi_boundary::guarded(CALLBACK_FAILED, || {
+        if context.is_null() {
+            return CALLBACK_FAILED;
         }
-    }
-    write_callback_outcome(
-        run_library_callback(task_ctx, resolved_args),
-        out_result,
-        out_error,
-    )
+        // SAFETY: `context` is a live `CallbackContext` owned by the callback.
+        let task_ctx = unsafe { &*context.cast::<CallbackContext>() };
+        let slice = if arguments.is_null() || count == 0 {
+            &[]
+        } else {
+            // SAFETY: caller guarantees `arguments` points to `count` valid `BnCallbackValue`s.
+            unsafe { std::slice::from_raw_parts(arguments, count as usize) }
+        };
+        let mut resolved_args = Vec::with_capacity(slice.len());
+        for (index, item) in slice.iter().enumerate() {
+            if item.kind == BnCallbackValueKind::Handle {
+                let Some((provider, kind)) =
+                    task_ctx.handle_params.get(index).and_then(Option::as_ref)
+                else {
+                    return CALLBACK_FAILED;
+                };
+                // SAFETY: caller passes a handle payload when kind == Handle.
+                let handle_id = unsafe { item.payload.handle };
+                let qualified = format!("{provider}.{kind}");
+                let Some(address) = resolve_callback_handle(handle_id, &qualified) else {
+                    return CALLBACK_FAILED;
+                };
+                resolved_args.push(crate::CallbackArgument::LibraryHandle {
+                    provider: provider.clone(),
+                    kind: kind.clone(),
+                    address,
+                });
+            } else {
+                resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
+            }
+        }
+        write_callback_outcome(
+            run_library_callback(task_ctx, resolved_args),
+            out_result,
+            out_error,
+        )
+    })
 }
 
 /// Builds a [`BnCallback`] that executes `task` in an isolated interpreter on
