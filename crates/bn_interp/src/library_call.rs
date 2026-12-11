@@ -12,8 +12,7 @@
 
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
-use std::collections::HashMap;
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CString, c_void};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -22,11 +21,10 @@ use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackV
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
-use bn_rt::host_abi::{
-    host_string_bytes, host_string_new, host_string_release, open_mode_from_abi,
-    read_host_file_into,
+use bn_rt::host_table::{
+    ARC_FAILED, ARC_OK, ArcRelease, HostFiles, HostServices, NO_HANDLE as NO_OBJECT,
 };
-use bn_rt::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
+use bn_rt::secure_fs::OpenMode;
 
 mod callbacks;
 pub(crate) use callbacks::unpack_callback_result;
@@ -34,13 +32,6 @@ use callbacks::{
     AsyncTaskContext, CallbackContext, callback_handle_params, pack_callback_value, run_async_task,
     run_library_callback,
 };
-
-/// A host callback refused the operation.
-const HOST_REFUSED: i32 = 1;
-/// Capability a descriptor names with `uses Console`.
-const CAPABILITY_CONSOLE: &str = "Console";
-/// Capability a descriptor names with `uses FileSystem`.
-const CAPABILITY_FILESYSTEM: &str = "FileSystem";
 
 pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
 
@@ -57,8 +48,7 @@ struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
     timestamp_ms: Option<i64>,
-    files: HashMap<u64, File>,
-    next: u64,
+    files: HostFiles,
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
@@ -97,93 +87,43 @@ impl std::fmt::Debug for LibraryCall<'_> {
 }
 
 impl<'a> LibraryCall<'a> {
+    /// Creates a library call context whose host clock is `timestamp_ms`.
     #[must_use]
     pub fn new(output: &'a mut dyn Write, policy: bn_rt::Policy, timestamp_ms: i64) -> Self {
-        let host = bn_host_v1::new(
-            allows,
-            console_write,
-            console_flush,
-            file_open,
-            file_write,
-            file_close,
-            timestamp,
-            invoke,
-            arc_register,
-            arc_resolve,
-            arc_retain,
-            arc_release,
-            host_string_bytes,
-            host_string_new,
-            host_string_release,
-            file_open_mode,
-            file_read,
-        );
-        Self {
-            frame: Box::new(UnsafeCell::new(Frame {
-                output,
-                policy,
-                timestamp_ms: Some(timestamp_ms),
-                files: HashMap::new(),
-                next: 1,
-                last_error: None,
-                invoker: None,
-                arc: None,
-            })),
-            host,
-            report: bn_report::empty(),
-            ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
-        }
+        Self::with_clock(output, policy, Some(timestamp_ms))
     }
 
     /// Creates a library call context that reads `bn_rt::timestamp_ms()` on
     /// demand only if the library invokes the host timestamp callback.
     #[must_use]
     pub fn with_lazy_clock(output: &'a mut dyn Write, policy: bn_rt::Policy) -> Self {
-        let host = bn_host_v1::new(
-            allows,
-            console_write,
-            console_flush,
-            file_open,
-            file_write,
-            file_close,
-            timestamp,
-            invoke,
-            arc_register,
-            arc_resolve,
-            arc_retain,
-            arc_release,
-            host_string_bytes,
-            host_string_new,
-            host_string_release,
-            file_open_mode,
-            file_read,
-        );
+        Self::with_clock(output, policy, None)
+    }
+
+    fn with_clock(
+        output: &'a mut dyn Write,
+        policy: bn_rt::Policy,
+        timestamp_ms: Option<i64>,
+    ) -> Self {
         Self {
             frame: Box::new(UnsafeCell::new(Frame {
                 output,
                 policy,
-                timestamp_ms: None,
-                files: HashMap::new(),
-                next: 1,
+                timestamp_ms,
+                files: HostFiles::new(),
                 last_error: None,
                 invoker: None,
                 arc: None,
             })),
-            host,
+            host: bn_rt::host_table::table::<Frame<'a>>(),
             report: bn_report::empty(),
             ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
         }
     }
 
     /// Attaches the executor's ARC core for library object registration and lookup.
-    #[allow(
-        unsafe_code,
-        reason = "exclusive access to the owned frame via &mut self"
-    )]
     pub fn set_arc(&mut self, arc: &'a mut ArcCore) {
-        // SAFETY: `&mut self` guarantees exclusive access to `self.frame`.
-        let frame = unsafe { &mut *self.frame.get() };
-        frame.arc = Some(arc);
+        self.frame.get_mut().arc = Some(arc);
     }
 
     /// Writes exactly `bytes`. The caller adds a newline when it wants one.
@@ -287,8 +227,7 @@ impl<'a> LibraryCall<'a> {
     where
         F: FnMut(u64, &[u64]) -> i32 + 'a,
     {
-        let frame = frame(std::ptr::from_mut(self.frame.as_mut()).cast::<c_void>());
-        frame.invoker = Some(Box::new(f));
+        self.frame.get_mut().invoker = Some(Box::new(f));
     }
 
     /// Whether this call grants `name`. An unknown name is refused.
@@ -314,8 +253,8 @@ impl<'a> LibraryCall<'a> {
     }
 
     fn take_io_error(&mut self, fallback: io::ErrorKind) -> io::Error {
-        let frame = frame(std::ptr::from_mut(self.frame.as_mut()).cast::<c_void>());
-        frame
+        self.frame
+            .get_mut()
             .last_error
             .take()
             .unwrap_or_else(|| io::Error::from(fallback))
@@ -330,6 +269,19 @@ struct AppendFile<'a> {
     _call: std::marker::PhantomData<&'a mut ()>,
 }
 
+impl AppendFile<'_> {
+    /// The detail the host kept of this file's last failure.
+    #[allow(
+        unsafe_code,
+        reason = "the host context is the frame of the call this file borrows"
+    )]
+    fn last_error(&self) -> Option<io::Error> {
+        // SAFETY: `host_context` is the frame of the `LibraryCall` this file
+        // borrows (`_call`), alive while the file is; no host entry runs now.
+        unsafe { Frame::with_context(self.host_context, |frame| frame.last_error.take()) }
+    }
+}
+
 impl Write for AppendFile<'_> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         let Ok(length) = i64::try_from(buffer.len()) else {
@@ -339,12 +291,9 @@ impl Write for AppendFile<'_> {
         if status == BN_OK {
             Ok(buffer.len())
         } else {
-            Err(frame(self.host_context)
-                .last_error
-                .take()
-                .unwrap_or_else(|| {
-                    bn_abi::io_error_from_host_status(status, io::ErrorKind::BrokenPipe)
-                }))
+            Err(self.last_error().unwrap_or_else(|| {
+                bn_abi::io_error_from_host_status(status, io::ErrorKind::BrokenPipe)
+            }))
         }
     }
 
@@ -359,299 +308,118 @@ impl Drop for AppendFile<'_> {
     }
 }
 
-#[allow(unsafe_code, reason = "the host context is this call's frame")]
-fn frame<'a>(host: *mut c_void) -> &'a mut Frame<'a> {
-    let cell = host.cast::<UnsafeCell<Frame<'a>>>();
-    let value = UnsafeCell::raw_get(cell);
-    // SAFETY: `prepare` published this box, and the callback is the only
-    // reader of the frame until it returns. The `LibraryCall` stays alive.
-    unsafe { &mut *value }
-}
+impl<'a> HostServices for Frame<'a> {
+    type Invoker = InvokeCallback<'a>;
 
-#[allow(unsafe_code, reason = "interp capability CStr")]
-extern "C" fn allows(host: *mut c_void, capability: *const c_char) -> i32 {
-    // SAFETY: `capability` is a NUL-terminated C string from the library call.
-    let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
-        return HOST_REFUSED;
-    };
-    let frame = frame(host);
-    let granted = match name.as_str() {
-        CAPABILITY_CONSOLE => frame.policy.allows(POLICY_CONSOLE),
-        CAPABILITY_FILESYSTEM => frame.policy.allows_filesystem(),
-        _ => false,
-    };
-    if granted { BN_OK } else { HOST_REFUSED }
-}
-
-fn record_host_error(frame: &mut Frame<'_>, error: io::Error) -> i32 {
-    let status = bn_abi::host_status_from_io_error(&error);
-    frame.last_error = Some(error);
-    status
-}
-
-#[allow(unsafe_code, reason = "interp console slice")]
-extern "C" fn console_write(host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
-    let frame = frame(host);
-    if !frame.policy.allows(POLICY_CONSOLE) {
-        return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
+    #[allow(
+        unsafe_code,
+        reason = "the host context is the frame `LibraryCall::prepare` published"
+    )]
+    unsafe fn with_context<T>(host: *mut c_void, body: impl FnOnce(&mut Self) -> T) -> T {
+        let cell = host.cast::<UnsafeCell<Self>>();
+        // SAFETY: `prepare` published this boxed frame as the host context and
+        // the `LibraryCall` keeps it alive for the call; the caller holds no
+        // other borrow of it while `body` runs (`HostServices` contract).
+        body(unsafe { &mut *UnsafeCell::raw_get(cell) })
     }
-    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return record_host_error(frame, io::Error::from(io::ErrorKind::InvalidInput));
-    };
-    match frame.output.write_all(slice) {
-        Ok(()) => BN_OK,
-        Err(error) => record_host_error(frame, error),
+
+    fn allows(&self, capability: u64) -> bool {
+        self.policy.allows(capability)
     }
-}
 
-extern "C" fn console_flush(host: *mut c_void) -> i32 {
-    let frame = frame(host);
-    if !frame.policy.allows(POLICY_CONSOLE) {
-        return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
+    fn allows_filesystem(&self) -> bool {
+        self.policy.allows_filesystem()
     }
-    match frame.output.flush() {
-        Ok(()) => BN_OK,
-        Err(error) => record_host_error(frame, error),
+
+    fn console_write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.output.write_all(bytes)
     }
-}
 
-#[allow(
-    unsafe_code,
-    reason = "reads bounded path and writes this call's file handle into the caller's slot"
-)]
-extern "C" fn file_open_mode(
-    host: *mut c_void,
-    path: *const c_char,
-    mode: i32,
-    file: *mut u64,
-) -> i32 {
-    if file.is_null() {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+    fn console_flush(&mut self) -> io::Result<()> {
+        self.output.flush()
     }
-    // SAFETY: `file` was checked non-null and is owned by the caller.
-    unsafe { file.write(0) };
-    let Some(open_mode) = open_mode_from_abi(mode) else {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
-    };
-    // SAFETY: `path` is a NUL-terminated C string from the library call.
-    let Some(text) = (unsafe { bn_abi::bounded_non_empty_text(path) }) else {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
-    };
-    let handle = {
-        let frame = frame(host);
-        if !frame.policy.allows(POLICY_FILESYSTEM) {
-            return record_host_error(frame, io::Error::from(io::ErrorKind::PermissionDenied));
-        }
-        match frame.policy.fs().open(Path::new(&text), open_mode) {
-            Ok(opened) => {
-                let handle = frame.next;
-                frame.next = frame.next.saturating_add(1);
-                drop(frame.files.insert(handle, opened));
-                handle
-            }
-            Err(error) => {
-                return record_host_error(frame, error);
-            }
-        }
-    };
-    // SAFETY: `file` was checked non-null. The caller owns the slot.
-    unsafe { file.write(handle) };
-    BN_OK
-}
 
-extern "C" fn file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
-    file_open_mode(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
-}
-
-#[allow(unsafe_code, reason = "interp file read buffer and out_read slot")]
-extern "C" fn file_read(
-    host: *mut c_void,
-    file: u64,
-    buffer: *mut u8,
-    length: i64,
-    out_read: *mut i64,
-) -> i32 {
-    if out_read.is_null() {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
+    fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File> {
+        self.policy.fs().open(path, mode)
     }
-    // SAFETY: `out_read` was checked non-null and is owned by the caller.
-    unsafe { out_read.write(0) };
-    // SAFETY: `buffer` is valid for writes of `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice_mut(buffer, length) }) else {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
-    };
-    let frame = frame(host);
-    let Some(opened) = frame.files.get_mut(&file) else {
-        return record_host_error(frame, io::Error::from(io::ErrorKind::BrokenPipe));
-    };
-    match read_host_file_into(opened, slice) {
-        Ok(count) => {
-            // SAFETY: `out_read` was checked non-null and is owned by the caller.
-            unsafe { out_read.write(count) };
-            BN_OK
-        }
-        Err(error) => record_host_error(frame, error),
+
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T {
+        body(&mut self.files)
     }
-}
 
-#[allow(unsafe_code, reason = "interp file slice")]
-extern "C" fn file_write(host: *mut c_void, file: u64, bytes: *const u8, length: i64) -> i32 {
-    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return record_host_error(frame(host), io::Error::from(io::ErrorKind::InvalidInput));
-    };
-    let frame = frame(host);
-    let Some(opened) = frame.files.get_mut(&file) else {
-        return record_host_error(frame, io::Error::from(io::ErrorKind::BrokenPipe));
-    };
-    match opened.write_all(slice) {
-        Ok(()) => BN_OK,
-        Err(error) => record_host_error(frame, error),
+    fn timestamp_ms(&mut self) -> i64 {
+        self.timestamp_ms.unwrap_or_else(bn_rt::timestamp_ms)
     }
-}
 
-extern "C" fn file_close(host: *mut c_void, file: u64) -> i32 {
-    if frame(host).files.remove(&file).is_some() {
-        BN_OK
-    } else {
-        HOST_REFUSED
+    fn take_invoker(&mut self) -> Option<Self::Invoker> {
+        self.invoker.take()
     }
-}
 
-extern "C" fn timestamp(host: *mut c_void) -> i64 {
-    frame(host).timestamp_ms.unwrap_or_else(bn_rt::timestamp_ms)
-}
-
-struct RestoreInvoker<'a> {
-    host: *mut c_void,
-    invoker: Option<InvokeCallback<'a>>,
-}
-
-impl Drop for RestoreInvoker<'_> {
-    fn drop(&mut self) {
-        if let Some(invoker) = self.invoker.take() {
-            let f = frame(self.host);
-            if f.invoker.is_none() {
-                f.invoker = Some(invoker);
-            }
+    fn restore_invoker(&mut self, invoker: Self::Invoker) {
+        if self.invoker.is_none() {
+            self.invoker = Some(invoker);
         }
     }
-}
 
-#[allow(
-    unsafe_code,
-    reason = "reads argument slice from caller pointer and length"
-)]
-extern "C" fn invoke(host: *mut c_void, callback: u64, arguments: *const u64, count: i64) -> i32 {
-    // Move `invoker` out before calling it so `&mut Frame` is not held across
-    // any reentrant host callback (e.g. `console_write`, `allows`).
-    let invoker = frame(host).invoker.take();
-    let Some(invoker) = invoker else {
-        return HOST_REFUSED;
-    };
-    let args = if arguments.is_null() || count <= 0 {
-        &[][..]
-    } else {
-        let Ok(len) = usize::try_from(count) else {
-            frame(host).invoker = Some(invoker);
-            return HOST_REFUSED;
+    fn arc_register(
+        &mut self,
+        class: String,
+        address: u64,
+        destructor: Option<BnLibraryDestructor>,
+    ) -> u64 {
+        self.arc.as_deref_mut().map_or(NO_OBJECT, |arc| {
+            arc.register_library(Cow::Owned(class), address, destructor, Site::default())
+                .bits()
+        })
+    }
+
+    fn arc_resolve(&mut self, handle: u64, class: &str) -> Option<u64> {
+        self.arc
+            .as_deref()?
+            .resolve_library(ObjectId::from_bits(handle), class)
+    }
+
+    fn arc_retain(&mut self, handle: u64) -> i32 {
+        let Some(arc) = self.arc.as_deref_mut() else {
+            return ARC_FAILED;
         };
-        if len > 256 {
-            frame(host).invoker = Some(invoker);
-            return HOST_REFUSED;
-        }
-        // SAFETY: caller guarantees valid arguments buffer for count elements
-        unsafe { std::slice::from_raw_parts(arguments, len) }
-    };
-    let mut guard = RestoreInvoker {
-        host,
-        invoker: Some(invoker),
-    };
-    let Some(func) = guard.invoker.as_mut() else {
-        return HOST_REFUSED;
-    };
-    func(callback, args)
-}
-
-#[allow(
-    unsafe_code,
-    reason = "reads bounded class name pointer and converts payload pointer for ARC registration"
-)]
-extern "C" fn arc_register(
-    host: *mut c_void,
-    class: *const c_char,
-    payload: *mut c_void,
-    destructor: Option<BnLibraryDestructor>,
-) -> u64 {
-    // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
-        return 0;
-    };
-    let address = u64::try_from(payload.expose_provenance()).expect("addresses fit 64 bits");
-    let Some(arc) = frame(host).arc.as_deref_mut() else {
-        return 0;
-    };
-    arc.register_library(Cow::Owned(class), address, destructor, Site::default())
-        .bits()
-}
-
-#[allow(
-    unsafe_code,
-    reason = "reads bounded class name pointer and reconstructs registered payload pointer"
-)]
-extern "C" fn arc_resolve(host: *mut c_void, handle: u64, class: *const c_char) -> *mut c_void {
-    if handle == 0 {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: caller passes a NUL-terminated C string for `class`.
-    let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
-        return std::ptr::null_mut();
-    };
-    let Some(arc) = frame(host).arc.as_deref() else {
-        return std::ptr::null_mut();
-    };
-    let Some(address) = arc.resolve_library(ObjectId::from_bits(handle), &class) else {
-        return std::ptr::null_mut();
-    };
-    bn_abi::payload_ptr(address)
-}
-
-extern "C" fn arc_retain(host: *mut c_void, handle: u64) -> i32 {
-    let Some(arc) = frame(host).arc.as_deref_mut() else {
-        return -1;
-    };
-    match arc.retain(ObjectId::from_bits(handle), Site::default()) {
-        Ok(_) => 0,
-        Err(_) => -1,
-    }
-}
-
-extern "C" fn arc_release(host: *mut c_void, handle: u64) -> i32 {
-    let id = ObjectId::from_bits(handle);
-    let library = {
-        let Some(arc) = frame(host).arc.as_deref_mut() else {
-            return -1;
-        };
-        let Ok(last) = arc.release(id, Site::default()) else {
-            return -1;
-        };
-        if last {
-            arc.library_destructor(id)
-        } else {
-            None
-        }
-    };
-    if let Some((destructor, payload)) = library {
-        bn_abi::run_library_destructor(destructor, payload);
-        let Some(arc) = frame(host).arc.as_deref_mut() else {
-            return -1;
-        };
-        if arc.finish_destroy(id).is_err() {
-            return -1;
+        match arc.retain(ObjectId::from_bits(handle), Site::default()) {
+            Ok(_) => ARC_OK,
+            Err(_) => ARC_FAILED,
         }
     }
-    0
+
+    fn arc_release(&mut self, handle: u64) -> ArcRelease {
+        let id = ObjectId::from_bits(handle);
+        let Some(arc) = self.arc.as_deref_mut() else {
+            return ArcRelease::Done(ARC_FAILED);
+        };
+        match arc.release(id, Site::default()) {
+            Err(_) => ArcRelease::Done(ARC_FAILED),
+            Ok(false) => ArcRelease::Done(ARC_OK),
+            Ok(true) => match arc.library_destructor(id) {
+                Some((destructor, payload)) => ArcRelease::Destroy {
+                    destructor,
+                    payload,
+                },
+                None => ArcRelease::Done(ARC_OK),
+            },
+        }
+    }
+
+    fn arc_destroyed(&mut self, handle: u64) -> i32 {
+        let Some(arc) = self.arc.as_deref_mut() else {
+            return ARC_FAILED;
+        };
+        match arc.finish_destroy(ObjectId::from_bits(handle)) {
+            Ok(()) => ARC_OK,
+            Err(_) => ARC_FAILED,
+        }
+    }
+
+    fn keep_error(&mut self, error: io::Error) {
+        self.last_error = Some(error);
+    }
 }
 
 #[allow(

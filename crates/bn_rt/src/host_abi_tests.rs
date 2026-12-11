@@ -8,21 +8,15 @@ fn a_busy_file_does_not_hold_up_a_write_to_another() {
     std::fs::create_dir_all(&directory).expect("create directory");
     let open = |name: &str| {
         let file = std::fs::File::create(directory.join(name)).expect("create file");
-        let mut files = super::open_files();
-        let handle = files.next;
-        files.next += 1;
-        files
-            .files
-            .insert(handle, std::sync::Arc::new(std::sync::Mutex::new(file)));
-        handle
+        super::program_files().insert(file).expect("a file handle")
     };
     let (busy, other) = (open("busy.log"), open("other.log"));
-    let held = std::sync::Arc::clone(&super::open_files().files[&busy]);
+    let held = super::program_files().get(busy).expect("the busy file");
     let busy_guard = held.lock().expect("hold the busy file");
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let bytes = b"line\n";
-        let status = super::program_file_write(
+        let status = (super::PROGRAM_HOST.file_write)(
             std::ptr::null_mut(),
             other,
             bytes.as_ptr(),
@@ -35,8 +29,8 @@ fn a_busy_file_does_not_hold_up_a_write_to_another() {
         .expect("the other file's write went through");
     assert_eq!(status, BN_OK);
     drop(busy_guard);
-    super::program_file_close(std::ptr::null_mut(), busy);
-    super::program_file_close(std::ptr::null_mut(), other);
+    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), busy);
+    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), other);
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -112,13 +106,17 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
     );
     let mut handle = 0u64;
     assert_eq!(
-        super::program_file_open(std::ptr::null_mut(), text.as_ptr(), &raw mut handle),
+        (super::PROGRAM_HOST.file_open_append)(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            &raw mut handle
+        ),
         BN_OK,
         "the filesystem bit still opens"
     );
     assert!(path.exists(), "the granted open creates the file");
     assert_eq!(
-        super::program_file_close(std::ptr::null_mut(), handle),
+        (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), handle),
         BN_OK
     );
     std::fs::remove_file(&path).expect("remove the granted file");
@@ -130,7 +128,11 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
         ),
         crate::policy::POLICY_OK
     );
-    let status = super::program_file_open(std::ptr::null_mut(), text.as_ptr(), &raw mut handle);
+    let status = (super::PROGRAM_HOST.file_open_append)(
+        std::ptr::null_mut(),
+        text.as_ptr(),
+        &raw mut handle,
+    );
     let created = path.exists();
     if created {
         let _ = std::fs::remove_file(&path);
@@ -151,8 +153,11 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
         .join(format!("bn-abi-missing-dir-{}", std::process::id()))
         .join("missing.log");
     let missing_text = CString::new(missing_dir.to_string_lossy().as_bytes()).expect("path");
-    let missing_status =
-        super::program_file_open(std::ptr::null_mut(), missing_text.as_ptr(), &raw mut handle);
+    let missing_status = (super::PROGRAM_HOST.file_open_append)(
+        std::ptr::null_mut(),
+        missing_text.as_ptr(),
+        &raw mut handle,
+    );
     assert_ne!(missing_status, BN_OK);
     assert_eq!(
         bn_abi::io_error_from_host_status(missing_status, std::io::ErrorKind::PermissionDenied)
@@ -179,11 +184,11 @@ fn program_context_allows_console_and_refuses_an_unknown_name() {
     );
     assert_ne!(call_allows(ctx, &console), BN_OK);
     assert_eq!(
-        super::program_console_write(std::ptr::null_mut(), b"hi".as_ptr(), 2),
+        (super::PROGRAM_HOST.console_write)(std::ptr::null_mut(), b"hi".as_ptr(), 2),
         bn_abi::HOST_ERR_PERMISSION_DENIED
     );
     assert_eq!(
-        super::program_console_flush(std::ptr::null_mut()),
+        (super::PROGRAM_HOST.console_flush)(std::ptr::null_mut()),
         bn_abi::HOST_ERR_PERMISSION_DENIED
     );
 }
@@ -451,7 +456,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     let ctx = super::bn_abi_program_context();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::open_files().files.len();
+    let open_before = super::program_files().len();
 
     // Authorized read succeeds and closes cleanly.
     let mut handle = 0_u64;
@@ -474,7 +479,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     assert_eq!(read_count, 5);
     assert_eq!(&buf[..5], b"hello");
     assert_eq!((table.file_close)(context, handle), BN_OK);
-    assert_eq!(super::open_files().files.len(), open_before);
+    assert_eq!(super::program_files().len(), open_before);
 
     // Invalid mode clears handle and refuses without opening.
     handle = 777;
@@ -483,7 +488,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
         bn_abi::HOST_ERR_INVALID_INPUT
     );
     assert_eq!(handle, 0);
-    assert_eq!(super::open_files().files.len(), open_before);
+    assert_eq!(super::program_files().len(), open_before);
 
     // Deny ceiling refuses both read and write with zero handle and unchanged file.
     assert_eq!(
@@ -500,7 +505,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
             bn_abi::HOST_ERR_PERMISSION_DENIED
         );
         assert_eq!(handle, 0);
-        assert_eq!(super::open_files().files.len(), open_before);
+        assert_eq!(super::program_files().len(), open_before);
     }
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
     let _ = std::fs::remove_dir_all(&dir);

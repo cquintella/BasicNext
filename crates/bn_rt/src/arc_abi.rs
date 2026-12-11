@@ -382,21 +382,38 @@ pub extern "C" fn bn_rt_arc_register_library(
             report_core_unavailable();
             return 0;
         };
-        let Some(result) = try_with_core(|core| {
-            core.try_register_library(Cow::Owned(class), address, destructor, site(0, 0))
-        }) else {
-            report_core_unavailable();
-            return 0;
-        };
-        match result {
-            Ok(id) => id.bits(),
-            Err(error) => {
-                report_arc_failure(error);
-                0
-            }
-        }
+        register_library(class, address, destructor)
     })
     .unwrap_or(0)
+}
+
+/// Registers the payload at `address` of `class` in this thread's ARC core:
+/// its handle, or `0` after recording the failure. Shared by the exported
+/// entry and the program's host table.
+pub(crate) fn register_library(
+    class: String,
+    address: u64,
+    destructor: Option<LibraryDestructor>,
+) -> u64 {
+    let Some(result) = try_with_core(|core| {
+        core.try_register_library(Cow::Owned(class), address, destructor, site(0, 0))
+    }) else {
+        report_core_unavailable();
+        return 0;
+    };
+    match result {
+        Ok(id) => id.bits(),
+        Err(error) => {
+            report_arc_failure(error);
+            0
+        }
+    }
+}
+
+/// The payload address of `id` when it is a live library object of `class`
+/// in this thread's ARC core.
+pub(crate) fn resolve_library(id: u64, class: &str) -> Option<u64> {
+    try_with_core(|core| core.resolve_library(ObjectId::from_bits(id), class)).flatten()
 }
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
@@ -412,12 +429,7 @@ pub extern "C" fn bn_rt_arc_resolve_library(id: u64, class: *const c_char) -> *m
         let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
             return std::ptr::null_mut();
         };
-        let Some(Some(address)) =
-            try_with_core(|core| core.resolve_library(ObjectId::from_bits(id), &class))
-        else {
-            return std::ptr::null_mut();
-        };
-        bn_abi::payload_ptr(address)
+        resolve_library(id, &class).map_or(std::ptr::null_mut(), bn_abi::payload_ptr)
     })
     .unwrap_or(std::ptr::null_mut())
 }

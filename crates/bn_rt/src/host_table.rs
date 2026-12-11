@@ -1,0 +1,591 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The `bn_host_v1` table both backends serve.
+//!
+//! A native library reaches the host only through this table. The entries
+//! here check and convert the C arguments, run under the panic boundary and
+//! turn an `io::Error` into its `HOST_ERR_*` status. What stands behind them
+//! is the backend's, through [`HostServices`]: its policy, its console, where
+//! its file table lives, its callback invoker and its ARC core.
+//!
+//! Reentrancy: an entry borrows the services only for a step that calls
+//! nothing outside the host. `invoke` takes the invoker out before it runs BN
+//! code, and `arc_release` runs a library destructor between two borrows, so a
+//! library that calls this table again from there never meets a live borrow.
+
+use std::collections::HashMap;
+use std::ffi::{c_char, c_void};
+use std::fs::File;
+use std::io::{self, Read as _, Write as _};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_OTHER, bn_host_v1};
+
+use crate::ffi_boundary::guarded;
+use crate::host_abi::{host_string_bytes, host_string_new, host_string_release};
+use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
+use crate::secure_fs::OpenMode;
+
+/// A host callback refused the operation.
+pub const HOST_REFUSED: i32 = 1;
+/// An ARC service succeeded (`bn_host_v1` contract).
+pub const ARC_OK: i32 = 0;
+/// An ARC service failed (`bn_host_v1` contract).
+pub const ARC_FAILED: i32 = -1;
+/// Capability a descriptor names with `uses Console`.
+const CAPABILITY_CONSOLE: &str = "Console";
+/// Capability a descriptor names with `uses FileSystem`.
+const CAPABILITY_FILESYSTEM: &str = "FileSystem";
+/// Most arguments one `invoke` passes to a callback.
+const INVOKE_ARGUMENTS_MAX: usize = 256;
+/// The handle `arc_register` returns when it registers nothing, and that
+/// `arc_resolve` never resolves.
+pub const NO_HANDLE: u64 = 0;
+/// The file slot a failed open leaves; `0` is never a file handle.
+const NO_FILE: u64 = 0;
+/// The first file handle a table gives out.
+const FIRST_FILE: u64 = 1;
+/// The byte count a failed read leaves.
+const NOTHING_READ: i64 = 0;
+/// The clock a `timestamp_ms` that panicked returns.
+const NO_TIMESTAMP: i64 = 0;
+
+/// What dropping one strong reference left to do.
+#[derive(Debug)]
+pub enum ArcRelease {
+    /// Finished, with this `bn_host_v1` status.
+    Done(i32),
+    /// The last reference of a library object went: the table runs its
+    /// destructor outside the services, then calls
+    /// [`HostServices::arc_destroyed`].
+    Destroy {
+        destructor: Option<BnLibraryDestructor>,
+        payload: u64,
+    },
+}
+
+/// What a backend supplies behind the host table.
+pub trait HostServices {
+    /// The callback invoker of a library call (`invoke`).
+    type Invoker: FnMut(u64, &[u64]) -> i32;
+
+    /// Runs `body` with the services behind `host`.
+    ///
+    /// # Safety
+    ///
+    /// `host` is the host context published beside a table built by
+    /// [`table::<Self>`](table), and the backend keeps it alive for the call.
+    /// `body` calls nothing outside the host, so no other borrow of the
+    /// services exists while it runs.
+    #[allow(
+        unsafe_code,
+        reason = "the host context is a raw pointer the library passes back"
+    )]
+    unsafe fn with_context<T>(host: *mut c_void, body: impl FnOnce(&mut Self) -> T) -> T;
+
+    /// Whether the policy grants `capability` (a `POLICY_*` bit).
+    fn allows(&self, capability: u64) -> bool;
+    /// Whether the policy grants any file-system access.
+    fn allows_filesystem(&self) -> bool;
+    /// Writes exactly `bytes` to the console.
+    ///
+    /// # Errors
+    ///
+    /// The console write failed.
+    fn console_write(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Flushes the console.
+    ///
+    /// # Errors
+    ///
+    /// The flush failed.
+    fn console_flush(&mut self) -> io::Result<()>;
+    /// Opens `path` under the policy's file-system rules.
+    ///
+    /// # Errors
+    ///
+    /// The policy refuses the path, or the open failed.
+    fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File>;
+    /// Runs `body` with this host's file table.
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T;
+    /// The clock a library reads, in milliseconds since the Unix epoch.
+    fn timestamp_ms(&mut self) -> i64;
+    /// Takes the invoker out for one callback, or `None` without one.
+    fn take_invoker(&mut self) -> Option<Self::Invoker>;
+    /// Puts back the invoker `take_invoker` gave.
+    fn restore_invoker(&mut self, invoker: Self::Invoker);
+    /// Registers a library payload; its handle, or `0`.
+    fn arc_register(
+        &mut self,
+        class: String,
+        address: u64,
+        destructor: Option<BnLibraryDestructor>,
+    ) -> u64;
+    /// The payload address of `handle` when it is a live object of `class`.
+    fn arc_resolve(&mut self, handle: u64, class: &str) -> Option<u64>;
+    /// One more strong reference: [`ARC_OK`] or [`ARC_FAILED`].
+    fn arc_retain(&mut self, handle: u64) -> i32;
+    /// One strong reference fewer.
+    fn arc_release(&mut self, handle: u64) -> ArcRelease;
+    /// Ends an object whose library destructor ran: [`ARC_OK`] or [`ARC_FAILED`].
+    fn arc_destroyed(&mut self, handle: u64) -> i32;
+    /// Keeps the detail of a failure the table reports only as a status.
+    fn keep_error(&mut self, error: io::Error) {
+        drop(error);
+    }
+}
+
+/// The host table served by `S`.
+#[must_use]
+pub const fn table<S: HostServices>() -> bn_host_v1 {
+    bn_host_v1::new(
+        allows::<S>,
+        console_write::<S>,
+        console_flush::<S>,
+        file_open::<S>,
+        file_write::<S>,
+        file_close::<S>,
+        timestamp::<S>,
+        invoke::<S>,
+        arc_register::<S>,
+        arc_resolve::<S>,
+        arc_retain::<S>,
+        arc_release::<S>,
+        host_string_bytes,
+        host_string_new,
+        host_string_release,
+        file_open_mode::<S>,
+        file_read::<S>,
+    )
+}
+
+/// The files a host opened for libraries, by handle. Each file sits behind
+/// its own lock: a write holds that file only, never the table, so a slow
+/// write does not stall the other files.
+#[derive(Debug)]
+pub struct HostFiles {
+    next: u64,
+    files: HashMap<u64, Arc<Mutex<File>>>,
+}
+
+impl Default for HostFiles {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HostFiles {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            next: FIRST_FILE,
+            files: HashMap::new(),
+        }
+    }
+
+    /// Closes every file of the table.
+    pub fn clear(&mut self) {
+        self.files.clear();
+    }
+
+    pub(crate) fn insert(&mut self, file: File) -> io::Result<u64> {
+        let handle = self.next;
+        let Some(next) = handle.checked_add(1) else {
+            return Err(io::Error::from(io::ErrorKind::OutOfMemory));
+        };
+        self.next = next;
+        drop(self.files.insert(handle, Arc::new(Mutex::new(file))));
+        Ok(handle)
+    }
+
+    pub(crate) fn get(&self, handle: u64) -> Option<Arc<Mutex<File>>> {
+        self.files.get(&handle).map(Arc::clone)
+    }
+
+    fn remove(&mut self, handle: u64) -> bool {
+        self.files.remove(&handle).is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
+    }
+}
+
+/// Runs `body` with the services behind `host`.
+#[allow(
+    unsafe_code,
+    reason = "the host context a library passes back is the one published with this table"
+)]
+fn with_services<S: HostServices, T>(host: *mut c_void, body: impl FnOnce(&mut S) -> T) -> T {
+    // SAFETY: a library calls this table only with the host context of the
+    // `bn_ctx` it was given, which the backend keeps alive for the call. The
+    // entries below call nothing outside the host inside `body`.
+    unsafe { S::with_context(host, body) }
+}
+
+/// Reports `error` as its status, letting the backend keep the detail.
+fn fail<S: HostServices>(host: *mut c_void, error: io::Error) -> i32 {
+    let status = bn_abi::host_status_from_io_error(&error);
+    with_services::<S, _>(host, |services| services.keep_error(error));
+    status
+}
+
+fn finish<S: HostServices>(host: *mut c_void, outcome: io::Result<()>) -> i32 {
+    match outcome {
+        Ok(()) => BN_OK,
+        Err(error) => fail::<S>(host, error),
+    }
+}
+
+fn error(kind: io::ErrorKind) -> io::Error {
+    io::Error::from(kind)
+}
+
+/// Writes `value` into a caller-owned slot; `false` when the slot is null or
+/// misaligned.
+///
+/// # Safety
+///
+/// A non-null `slot` is valid for a write of `T` for the call.
+#[allow(
+    unsafe_code,
+    reason = "writes a caller-owned out slot after checking it"
+)]
+unsafe fn write_slot<T>(slot: *mut T, value: T) -> bool {
+    if slot.is_null() || !slot.is_aligned() {
+        return false;
+    }
+    // SAFETY: `slot` is non-null and aligned; the caller guarantees the rest.
+    unsafe { slot.write(value) };
+    true
+}
+
+/// Converts an ABI open mode into an [`OpenMode`].
+const fn open_mode_from_abi(mode: i32) -> Option<OpenMode> {
+    match mode {
+        bn_abi::BN_FILE_OPEN_READ => Some(OpenMode::Read),
+        bn_abi::BN_FILE_OPEN_WRITE => Some(OpenMode::Write),
+        bn_abi::BN_FILE_OPEN_APPEND => Some(OpenMode::Append),
+        _ => None,
+    }
+}
+
+#[allow(unsafe_code, reason = "reads the bounded capability name")]
+extern "C" fn allows<S: HostServices>(host: *mut c_void, capability: *const c_char) -> i32 {
+    guarded(HOST_REFUSED, || {
+        // SAFETY: `capability` is a NUL-terminated C string from the library call.
+        let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
+            return HOST_REFUSED;
+        };
+        let granted = with_services::<S, _>(host, |services| match name.as_str() {
+            CAPABILITY_CONSOLE => services.allows(POLICY_CONSOLE),
+            CAPABILITY_FILESYSTEM => services.allows_filesystem(),
+            _ => false,
+        });
+        if granted { BN_OK } else { HOST_REFUSED }
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the console bytes the library lends")]
+extern "C" fn console_write<S: HostServices>(
+    host: *mut c_void,
+    bytes: *const u8,
+    length: i64,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let outcome = with_services::<S, _>(host, |services| {
+            if !services.allows(POLICY_CONSOLE) {
+                return Err(error(io::ErrorKind::PermissionDenied));
+            }
+            // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+            let slice = unsafe { bn_abi::transfer_slice(bytes, length) }
+                .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+            services.console_write(slice)
+        });
+        finish::<S>(host, outcome)
+    })
+}
+
+extern "C" fn console_flush<S: HostServices>(host: *mut c_void) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let outcome = with_services::<S, _>(host, |services| {
+            if !services.allows(POLICY_CONSOLE) {
+                return Err(error(io::ErrorKind::PermissionDenied));
+            }
+            services.console_flush()
+        });
+        finish::<S>(host, outcome)
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the bounded path")]
+fn open_file<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    mode: i32,
+) -> io::Result<u64> {
+    let mode = open_mode_from_abi(mode).ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    // SAFETY: `path` is a NUL-terminated C string from the library call.
+    let text = unsafe { bn_abi::bounded_non_empty_text(path) }
+        .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    with_services::<S, _>(host, |services| {
+        if !services.allows(POLICY_FILESYSTEM) {
+            return Err(error(io::ErrorKind::PermissionDenied));
+        }
+        let opened = services.open_path(Path::new(&text), mode)?;
+        services.with_files(|files| files.insert(opened))
+    })
+}
+
+#[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
+extern "C" fn file_open_mode<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    mode: i32,
+    file: *mut u64,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        // SAFETY: `file` is the library's out slot for this call.
+        if !unsafe { write_slot(file, NO_FILE) } {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        }
+        match open_file::<S>(host, path, mode) {
+            Ok(handle) => {
+                // SAFETY: `file` was checked above; the library owns it for the call.
+                let _ = unsafe { write_slot(file, handle) };
+                BN_OK
+            }
+            Err(failure) => fail::<S>(host, failure),
+        }
+    })
+}
+
+extern "C" fn file_open<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    file: *mut u64,
+) -> i32 {
+    file_open_mode::<S>(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
+}
+
+fn read_into(opened: &mut File, buffer: &mut [u8]) -> io::Result<i64> {
+    if buffer.is_empty() {
+        return Ok(NOTHING_READ);
+    }
+    let count = opened.read(buffer)?;
+    i64::try_from(count).map_err(|_| error(io::ErrorKind::InvalidInput))
+}
+
+fn open_handle<S: HostServices>(host: *mut c_void, file: u64) -> io::Result<Arc<Mutex<File>>> {
+    with_services::<S, _>(host, |services| {
+        services.with_files(|files| files.get(file))
+    })
+    .ok_or_else(|| error(io::ErrorKind::BrokenPipe))
+}
+
+#[allow(
+    unsafe_code,
+    reason = "fills the library's read buffer and its out_read slot"
+)]
+extern "C" fn file_read<S: HostServices>(
+    host: *mut c_void,
+    file: u64,
+    buffer: *mut u8,
+    length: i64,
+    out_read: *mut i64,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        // SAFETY: `out_read` is the library's out slot for this call.
+        if !unsafe { write_slot(out_read, NOTHING_READ) } {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        }
+        // SAFETY: `buffer` is valid for writes of `length` bytes when non-null and positive.
+        let Some(slice) = (unsafe { bn_abi::transfer_slice_mut(buffer, length) }) else {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        };
+        let read = open_handle::<S>(host, file).and_then(|opened| {
+            let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
+            read_into(&mut opened, slice)
+        });
+        match read {
+            Ok(count) => {
+                // SAFETY: `out_read` was checked above; the library owns it for the call.
+                let _ = unsafe { write_slot(out_read, count) };
+                BN_OK
+            }
+            Err(failure) => fail::<S>(host, failure),
+        }
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the bytes the library lends")]
+extern "C" fn file_write<S: HostServices>(
+    host: *mut c_void,
+    file: u64,
+    bytes: *const u8,
+    length: i64,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
+        let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        };
+        let written = open_handle::<S>(host, file).and_then(|opened| {
+            let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
+            opened.write_all(slice)
+        });
+        finish::<S>(host, written)
+    })
+}
+
+extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        if with_services::<S, _>(host, |services| {
+            services.with_files(|files| files.remove(file))
+        }) {
+            BN_OK
+        } else {
+            HOST_REFUSED
+        }
+    })
+}
+
+extern "C" fn timestamp<S: HostServices>(host: *mut c_void) -> i64 {
+    guarded(NO_TIMESTAMP, || {
+        with_services::<S, _>(host, S::timestamp_ms)
+    })
+}
+
+/// Puts the invoker back when `invoke` returns or unwinds.
+struct RestoreInvoker<S: HostServices> {
+    host: *mut c_void,
+    invoker: Option<S::Invoker>,
+}
+
+impl<S: HostServices> Drop for RestoreInvoker<S> {
+    fn drop(&mut self) {
+        if let Some(invoker) = self.invoker.take() {
+            with_services::<S, _>(self.host, |services| services.restore_invoker(invoker));
+        }
+    }
+}
+
+/// The arguments of one `invoke`; `None` when there are too many or the
+/// pointer is misaligned.
+///
+/// # Safety
+///
+/// A non-null `arguments` with a positive `count` addresses `count`
+/// readable values for the call.
+#[allow(unsafe_code, reason = "reads the callback's argument slice")]
+unsafe fn invoke_arguments<'a>(arguments: *const u64, count: i64) -> Option<&'a [u64]> {
+    if arguments.is_null() || count <= 0 {
+        return Some(&[]);
+    }
+    let length = usize::try_from(count)
+        .ok()
+        .filter(|length| *length <= INVOKE_ARGUMENTS_MAX)?;
+    if !arguments.is_aligned() {
+        return None;
+    }
+    // SAFETY: `arguments` is non-null and aligned; the caller guarantees `length` values.
+    Some(unsafe { std::slice::from_raw_parts(arguments, length) })
+}
+
+#[allow(unsafe_code, reason = "reads the callback's argument slice")]
+extern "C" fn invoke<S: HostServices>(
+    host: *mut c_void,
+    callback: u64,
+    arguments: *const u64,
+    count: i64,
+) -> i32 {
+    guarded(HOST_REFUSED, || {
+        // The invoker runs BN code that may call this table again: take it
+        // out so no borrow of the services is held while it runs.
+        let Some(invoker) = with_services::<S, _>(host, S::take_invoker) else {
+            return HOST_REFUSED;
+        };
+        let mut restore = RestoreInvoker::<S> {
+            host,
+            invoker: Some(invoker),
+        };
+        // SAFETY: the library passes `count` arguments at `arguments`.
+        let Some(arguments) = (unsafe { invoke_arguments(arguments, count) }) else {
+            return HOST_REFUSED;
+        };
+        restore
+            .invoker
+            .as_mut()
+            .map_or(HOST_REFUSED, |invoker| invoker(callback, arguments))
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the bounded class name")]
+extern "C" fn arc_register<S: HostServices>(
+    host: *mut c_void,
+    class: *const c_char,
+    payload: *mut c_void,
+    destructor: Option<BnLibraryDestructor>,
+) -> u64 {
+    guarded(NO_HANDLE, || {
+        // SAFETY: `class` is a NUL-terminated C string from the library call.
+        let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+            return NO_HANDLE;
+        };
+        let Ok(address) = u64::try_from(payload.expose_provenance()) else {
+            return NO_HANDLE;
+        };
+        with_services::<S, _>(host, |services| {
+            services.arc_register(class, address, destructor)
+        })
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the bounded class name")]
+extern "C" fn arc_resolve<S: HostServices>(
+    host: *mut c_void,
+    handle: u64,
+    class: *const c_char,
+) -> *mut c_void {
+    guarded(std::ptr::null_mut(), || {
+        if handle == NO_HANDLE {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `class` is a NUL-terminated C string from the library call.
+        let Some(class) = (unsafe { bn_abi::bounded_non_empty_text(class) }) else {
+            return std::ptr::null_mut();
+        };
+        with_services::<S, _>(host, |services| services.arc_resolve(handle, &class))
+            .map_or(std::ptr::null_mut(), bn_abi::payload_ptr)
+    })
+}
+
+extern "C" fn arc_retain<S: HostServices>(host: *mut c_void, handle: u64) -> i32 {
+    guarded(ARC_FAILED, || {
+        with_services::<S, _>(host, |services| services.arc_retain(handle))
+    })
+}
+
+extern "C" fn arc_release<S: HostServices>(host: *mut c_void, handle: u64) -> i32 {
+    guarded(ARC_FAILED, || {
+        match with_services::<S, _>(host, |services| services.arc_release(handle)) {
+            ArcRelease::Done(status) => status,
+            ArcRelease::Destroy {
+                destructor,
+                payload,
+            } => {
+                // Outside the services: the destructor may call this table again.
+                bn_abi::run_library_destructor(destructor, payload);
+                with_services::<S, _>(host, |services| services.arc_destroyed(handle))
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "host_table_tests.rs"]
+mod tests;

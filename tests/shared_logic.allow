@@ -1,20 +1,6 @@
 # Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
 # accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
 # goes when its copy moves to the crate that owns it.
-extern-c	allows: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	arc_register: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	arc_release: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	arc_resolve: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	arc_retain: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	console_flush: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	console_write: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	file_close: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	file_open: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	file_open_mode: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	file_read: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	file_write: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	invoke: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
-extern-c	timestamp: bn_interp|bn_rt	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
 function	extract_elf64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 function	extract_macho64_symbol: crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 literal	HOST.FileSystem.DeleteFile	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
@@ -50,6 +36,5 @@ window	crates/bn_cli/src/native_archive.rs|crates/bn_compile_driver/src/toolchai
 window	crates/bn_cli/src/native_archive.rs|crates/bn_interpret_driver/src/dynamic_providers.rs (1)	native archive checks are written in bn_cli and again in a driver; to move to one place
 window	crates/bn_cli/src/native_archive.rs|crates/bn_native_loader/src/binary_info.rs (57)	bn_cli reads object files with its own copy of the bn_native_loader readers; one reader is planned
 window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
-window	crates/bn_interp/src/library_call.rs|crates/bn_rt/src/host_abi.rs (1)	the bn_host_v1 table is written once per backend; one table in bn_rt is planned
 window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
 window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule

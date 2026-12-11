@@ -12,242 +12,98 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_void};
 use std::fs::File;
-use std::io::{self, Read as _, Write};
+use std::io;
 use std::path::Path;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use bn_abi::{
     ABI_LAYOUT_METRICS, BN_LAYOUT_MISMATCH, BN_NULL_ARGUMENT, BN_OK, BnLibraryDestructor,
     MAX_LAYOUT_METRICS, bn_ctx, bn_host_v1, bn_report, copy_terminated, first_layout_mismatch,
 };
 
-use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM, allows};
+use crate::host_table::{ARC_FAILED, ArcRelease, HostFiles, HostServices};
+use crate::secure_fs::OpenMode;
 
-/// A host callback refused the operation.
-const HOST_REFUSED: i32 = 1;
-/// Capability a descriptor names with `uses Console`.
-const CAPABILITY_CONSOLE: &str = "Console";
-/// Capability a descriptor names with `uses FileSystem`.
-const CAPABILITY_FILESYSTEM: &str = "FileSystem";
+/// The services of a compiled program's host: process stdout, the live
+/// runtime policy, one file table for the process and the thread's ARC core.
+/// A compiled program installs no invoker, so `invoke` is refused.
+struct ProgramHost;
 
-struct OpenFiles {
-    next: u64,
-    /// Each file behind its own lock: a write holds that file only, never the
-    /// table, so a slow write does not stall the other files.
-    files: HashMap<u64, Arc<Mutex<File>>>,
-}
-
-fn open_files() -> std::sync::MutexGuard<'static, OpenFiles> {
-    static OPEN: LazyLock<Mutex<OpenFiles>> = LazyLock::new(|| {
-        Mutex::new(OpenFiles {
-            next: 1,
-            files: HashMap::new(),
-        })
-    });
+/// The program's open host files: they live until `file_close`.
+fn program_files() -> std::sync::MutexGuard<'static, HostFiles> {
+    static OPEN: LazyLock<Mutex<HostFiles>> = LazyLock::new(|| Mutex::new(HostFiles::new()));
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[allow(unsafe_code, reason = "runtime capability CStr")]
-extern "C" fn program_allows(_host: *mut c_void, capability: *const c_char) -> i32 {
-    // SAFETY: `capability` is a NUL-terminated C string from the library call.
-    let Some(name) = (unsafe { bn_abi::bounded_text(capability) }) else {
-        return HOST_REFUSED;
-    };
-    let granted = if name == CAPABILITY_CONSOLE {
-        allows(POLICY_CONSOLE)
-    } else if name == CAPABILITY_FILESYSTEM {
+impl HostServices for ProgramHost {
+    type Invoker = fn(u64, &[u64]) -> i32;
+
+    #[allow(unsafe_code, reason = "implements the HostServices contract")]
+    unsafe fn with_context<T>(_host: *mut c_void, body: impl FnOnce(&mut Self) -> T) -> T {
+        body(&mut Self)
+    }
+
+    fn allows(&self, capability: u64) -> bool {
+        crate::policy::allows(capability)
+    }
+
+    fn allows_filesystem(&self) -> bool {
         crate::policy::allows_filesystem()
-    } else {
-        false
-    };
-    if granted { BN_OK } else { HOST_REFUSED }
-}
-
-#[allow(unsafe_code, reason = "runtime console slice")]
-extern "C" fn program_console_write(_host: *mut c_void, bytes: *const u8, length: i64) -> i32 {
-    if !allows(POLICY_CONSOLE) {
-        return bn_abi::HOST_ERR_PERMISSION_DENIED;
     }
-    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    match crate::console::libc_write_stdout(slice) {
-        Ok(()) => BN_OK,
-        Err(error) => bn_abi::host_status_from_io_error(&error),
+
+    fn console_write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        crate::console::libc_write_stdout(bytes)
     }
-}
 
-extern "C" fn program_console_flush(_host: *mut c_void) -> i32 {
-    if !allows(POLICY_CONSOLE) {
-        return bn_abi::HOST_ERR_PERMISSION_DENIED;
+    fn console_flush(&mut self) -> io::Result<()> {
+        crate::libc_fflush()
     }
-    match crate::libc_fflush() {
-        Ok(()) => BN_OK,
-        Err(error) => bn_abi::host_status_from_io_error(&error),
+
+    fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File> {
+        crate::policy::open_path(path, mode)
     }
-}
 
-/// Converts an ABI open mode constant into a [`crate::secure_fs::OpenMode`].
-#[must_use]
-pub const fn open_mode_from_abi(mode: i32) -> Option<crate::secure_fs::OpenMode> {
-    match mode {
-        bn_abi::BN_FILE_OPEN_READ => Some(crate::secure_fs::OpenMode::Read),
-        bn_abi::BN_FILE_OPEN_WRITE => Some(crate::secure_fs::OpenMode::Write),
-        bn_abi::BN_FILE_OPEN_APPEND => Some(crate::secure_fs::OpenMode::Append),
-        _ => None,
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T {
+        body(&mut program_files())
     }
-}
 
-/// Reads up to `buffer.len()` bytes from `opened`, returning the count as `i64`.
-///
-/// # Errors
-///
-/// Propagates any underlying `io::Error` from `Read::read`.
-pub fn read_host_file_into(opened: &mut File, buffer: &mut [u8]) -> io::Result<i64> {
-    if buffer.is_empty() {
-        return Ok(0);
+    fn timestamp_ms(&mut self) -> i64 {
+        crate::timestamp_ms()
     }
-    let count = opened.read(buffer)?;
-    i64::try_from(count).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
-}
 
-#[allow(unsafe_code, reason = "runtime file open path and handle out slot")]
-extern "C" fn program_file_open_mode(
-    _host: *mut c_void,
-    path: *const c_char,
-    mode: i32,
-    file: *mut u64,
-) -> i32 {
-    if file.is_null() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
+    fn take_invoker(&mut self) -> Option<Self::Invoker> {
+        None
     }
-    // SAFETY: `file` was checked non-null and is owned by the caller.
-    unsafe { file.write(0) };
-    let Some(open_mode) = open_mode_from_abi(mode) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    // SAFETY: `path` is a NUL-terminated C string from the library call.
-    let Some(text) = (unsafe { bn_abi::bounded_non_empty_text(path) }) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    if !allows(POLICY_FILESYSTEM) {
-        return bn_abi::HOST_ERR_PERMISSION_DENIED;
+
+    fn restore_invoker(&mut self, _invoker: Self::Invoker) {}
+
+    fn arc_register(
+        &mut self,
+        class: String,
+        address: u64,
+        destructor: Option<BnLibraryDestructor>,
+    ) -> u64 {
+        crate::arc_abi::register_library(class, address, destructor)
     }
-    let opened = match crate::policy::open_path(Path::new(&text), open_mode) {
-        Ok(opened) => opened,
-        Err(error) => return bn_abi::host_status_from_io_error(&error),
-    };
-    let mut files = open_files();
-    let handle = files.next;
-    files.next = files.next.saturating_add(1);
-    drop(files.files.insert(handle, Arc::new(Mutex::new(opened))));
-    // SAFETY: `file` was checked non-null. The caller owns the slot.
-    unsafe { file.write(handle) };
-    BN_OK
-}
 
-extern "C" fn program_file_open(host: *mut c_void, path: *const c_char, file: *mut u64) -> i32 {
-    program_file_open_mode(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
-}
-
-#[allow(unsafe_code, reason = "runtime file read buffer and out_read slot")]
-extern "C" fn program_file_read(
-    _host: *mut c_void,
-    file: u64,
-    buffer: *mut u8,
-    length: i64,
-    out_read: *mut i64,
-) -> i32 {
-    if out_read.is_null() {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
+    fn arc_resolve(&mut self, handle: u64, class: &str) -> Option<u64> {
+        crate::arc_abi::resolve_library(handle, class)
     }
-    // SAFETY: `out_read` was checked non-null and is owned by the caller.
-    unsafe { out_read.write(0) };
-    // SAFETY: `buffer` is valid for writes of `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice_mut(buffer, length) }) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    let Some(opened) = open_files().files.get(&file).map(Arc::clone) else {
-        return bn_abi::HOST_ERR_BROKEN_PIPE;
-    };
-    let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
-    match read_host_file_into(&mut opened, slice) {
-        Ok(count) => {
-            // SAFETY: `out_read` was checked non-null and is owned by the caller.
-            unsafe { out_read.write(count) };
-            BN_OK
-        }
-        Err(error) => bn_abi::host_status_from_io_error(&error),
+
+    fn arc_retain(&mut self, handle: u64) -> i32 {
+        crate::arc_abi::bn_rt_arc_retain(handle, 0, 0)
     }
-}
 
-#[allow(unsafe_code, reason = "runtime file slice")]
-extern "C" fn program_file_write(
-    _host: *mut c_void,
-    file: u64,
-    bytes: *const u8,
-    length: i64,
-) -> i32 {
-    // SAFETY: `bytes` is valid for `length` bytes when non-null and positive.
-    let Some(slice) = (unsafe { bn_abi::transfer_slice(bytes, length) }) else {
-        return bn_abi::HOST_ERR_INVALID_INPUT;
-    };
-    let Some(opened) = open_files().files.get(&file).map(Arc::clone) else {
-        return bn_abi::HOST_ERR_BROKEN_PIPE;
-    };
-    let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
-    match opened.write_all(slice) {
-        Ok(()) => BN_OK,
-        Err(error) => bn_abi::host_status_from_io_error(&error),
+    fn arc_release(&mut self, handle: u64) -> ArcRelease {
+        // The runtime entry runs a library destructor outside its core and
+        // frees the object box itself.
+        ArcRelease::Done(crate::arc_abi::bn_rt_arc_release(handle, 0, 0))
     }
-}
 
-extern "C" fn program_file_close(_host: *mut c_void, file: u64) -> i32 {
-    let mut files = open_files();
-    if files.files.remove(&file).is_some() {
-        BN_OK
-    } else {
-        HOST_REFUSED
+    fn arc_destroyed(&mut self, _handle: u64) -> i32 {
+        // `arc_release` never asks the table to destroy.
+        ARC_FAILED
     }
-}
-
-extern "C" fn program_timestamp(_host: *mut c_void) -> i64 {
-    crate::timestamp_ms()
-}
-
-extern "C" fn program_invoke(
-    _host: *mut c_void,
-    _callback: u64,
-    _arguments: *const u64,
-    _count: i64,
-) -> i32 {
-    HOST_REFUSED
-}
-
-extern "C" fn program_arc_register(
-    _host: *mut c_void,
-    class: *const c_char,
-    payload: *mut c_void,
-    destructor: Option<BnLibraryDestructor>,
-) -> u64 {
-    crate::arc_abi::bn_rt_arc_register_library(class, payload, destructor)
-}
-
-extern "C" fn program_arc_resolve(
-    _host: *mut c_void,
-    handle: u64,
-    class: *const c_char,
-) -> *mut c_void {
-    crate::arc_abi::bn_rt_arc_resolve_library(handle, class)
-}
-
-extern "C" fn program_arc_retain(_host: *mut c_void, handle: u64) -> i32 {
-    crate::arc_abi::bn_rt_arc_retain(handle, 0, 0)
-}
-
-extern "C" fn program_arc_release(_host: *mut c_void, handle: u64) -> i32 {
-    crate::arc_abi::bn_rt_arc_release(handle, 0, 0)
 }
 
 /// Host-table `string_bytes` implementation shared by `bnc` and `bni`.
@@ -330,25 +186,7 @@ pub extern "C" fn host_string_release(_host: *mut c_void, text: *mut c_char) -> 
     BN_OK
 }
 
-static PROGRAM_HOST: bn_host_v1 = bn_host_v1::new(
-    program_allows,
-    program_console_write,
-    program_console_flush,
-    program_file_open,
-    program_file_write,
-    program_file_close,
-    program_timestamp,
-    program_invoke,
-    program_arc_register,
-    program_arc_resolve,
-    program_arc_retain,
-    program_arc_release,
-    host_string_bytes,
-    host_string_new,
-    host_string_release,
-    program_file_open_mode,
-    program_file_read,
-);
+static PROGRAM_HOST: bn_host_v1 = crate::host_table::table::<ProgramHost>();
 
 struct ProgramSlot {
     report: bn_report,
