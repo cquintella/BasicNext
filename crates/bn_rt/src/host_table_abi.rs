@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_OTHER, bn_host_v1};
 
-use crate::ffi_boundary::guarded;
+use crate::ffi_boundary_abi::guarded;
 use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 use crate::secure_fs::OpenMode;
 
@@ -672,5 +672,5 @@ extern "C" fn host_string_release(_host: *mut c_void, text: *mut c_char) -> i32 
 }
 
 #[cfg(test)]
-#[path = "host_table_tests.rs"]
+#[path = "host_table_abi_tests.rs"]
 mod tests;

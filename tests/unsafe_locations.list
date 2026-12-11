@@ -20,7 +20,7 @@ crates/bn_rt/src/error_abi.rs	bn_rt C ABI export or OS call with no safe API (20
 crates/bn_rt/src/exec.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)
 crates/bn_rt/src/file_abi.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)
 crates/bn_rt/src/host_abi.rs	compiled program's library context: callbacks read bounded spans and paths (2026-11-13)
-crates/bn_rt/src/host_table.rs	the bn_host_v1 table both backends serve: callbacks read bounded spans and paths, write caller slots (2026-12-11)
+crates/bn_rt/src/host_table_abi.rs	the bn_host_v1 table both backends serve: callbacks read bounded spans and paths, write caller slots (2026-12-11)
 crates/bn_rt/src/console.rs	bn_rt C ABI export or OS call with no safe API (2026-11-27)
 crates/bn_rt/src/lib.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)
 crates/bn_rt/src/library_stop_abi.rs	bn_rt C ABI export or OS call with no safe API (2026-10-09)

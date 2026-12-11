@@ -5,7 +5,7 @@
 
 //! Every `extern "C"` entry a native library or a runtime thread calls in the
 //! host files of `bn_rt` and in `bn_interp` runs its body inside the panic
-//! boundary (`bn_rt::ffi_boundary::guarded`): a panic that reaches an
+//! boundary (`bn_rt::ffi_boundary_abi::guarded`): a panic that reaches an
 //! `extern "C"` frame aborts the process instead of failing the call.
 
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use bn_duplication_gate::{Source, production_files, unguarded_extern_c};
 /// The files whose `extern "C"` entries must enter the boundary.
 const ENTRIES: &[&str] = &[
     "crates/bn_rt/src/host_abi.rs",
-    "crates/bn_rt/src/host_table.rs",
+    "crates/bn_rt/src/host_table_abi.rs",
     "crates/bn_interp/src",
 ];
 /// The boundary every entry calls.

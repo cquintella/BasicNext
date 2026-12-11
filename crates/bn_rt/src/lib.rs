@@ -42,13 +42,13 @@ pub mod cpu;
 pub mod env;
 pub mod error_abi;
 mod exec;
-pub mod ffi_boundary;
+pub mod ffi_boundary_abi;
 pub mod file;
 pub mod file_abi;
 mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
-pub mod host_table;
+pub mod host_table_abi;
 pub mod library_stop_abi;
 mod stack_abi;
 #[cfg(feature = "net")]

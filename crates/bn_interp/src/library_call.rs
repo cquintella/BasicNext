@@ -21,7 +21,7 @@ use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackV
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
 use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
-use bn_rt::host_table::{
+use bn_rt::host_table_abi::{
     ARC_FAILED, ARC_OK, ArcRelease, HostFiles, HostServices, NO_HANDLE as NO_OBJECT,
 };
 use bn_rt::secure_fs::OpenMode;
@@ -125,7 +125,7 @@ impl<'a> LibraryCall<'a> {
                 invoker: None,
                 arc: None,
             })),
-            host: bn_rt::host_table::table::<Frame<'a>>(),
+            host: bn_rt::host_table_abi::table::<Frame<'a>>(),
             report: bn_report::empty(),
             ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
         }
@@ -442,7 +442,7 @@ impl<'a> HostServices for Frame<'a> {
     reason = "drops heap-allocated AsyncTaskContext passed through C ABI"
 )]
 extern "C" fn drop_async_context(context: *mut c_void) {
-    bn_rt::ffi_boundary::guarded((), || {
+    bn_rt::ffi_boundary_abi::guarded((), || {
         if context.is_null() {
             return;
         }
@@ -457,7 +457,7 @@ extern "C" fn drop_async_context(context: *mut c_void) {
     reason = "drops a boxed CallbackContext when the library releases the callback"
 )]
 extern "C" fn drop_callback_context(context: *mut c_void) {
-    bn_rt::ffi_boundary::guarded((), || {
+    bn_rt::ffi_boundary_abi::guarded((), || {
         if context.is_null() {
             return;
         }
@@ -536,7 +536,7 @@ extern "C" fn interp_async_trampoline(
     out_error: *mut BnCallbackError,
 ) -> u32 {
     // A panic fails the task as a compiled task's panic does.
-    bn_rt::ffi_boundary::guarded(bn_rt::task_abi::STATUS_TASK_FAILED.cast_unsigned(), || {
+    bn_rt::ffi_boundary_abi::guarded(bn_rt::task_abi::STATUS_TASK_FAILED.cast_unsigned(), || {
         if context.is_null() {
             return CALLBACK_FAILED;
         }
@@ -584,7 +584,7 @@ extern "C" fn interp_callback_trampoline(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
-    bn_rt::ffi_boundary::guarded(CALLBACK_FAILED, || {
+    bn_rt::ffi_boundary_abi::guarded(CALLBACK_FAILED, || {
         if context.is_null() {
             return CALLBACK_FAILED;
         }

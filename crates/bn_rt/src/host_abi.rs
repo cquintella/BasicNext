@@ -21,7 +21,7 @@ use bn_abi::{
     MAX_LAYOUT_METRICS, bn_ctx, bn_host_v1, bn_report, copy_terminated, first_layout_mismatch,
 };
 
-use crate::host_table::{ARC_FAILED, ArcRelease, HostFiles, HostServices};
+use crate::host_table_abi::{ARC_FAILED, ArcRelease, HostFiles, HostServices};
 use crate::secure_fs::OpenMode;
 
 /// The services of a compiled program's host: process stdout, the live
@@ -106,7 +106,7 @@ impl HostServices for ProgramHost {
     }
 }
 
-static PROGRAM_HOST: bn_host_v1 = crate::host_table::table::<ProgramHost>();
+static PROGRAM_HOST: bn_host_v1 = crate::host_table_abi::table::<ProgramHost>();
 
 struct ProgramSlot {
     report: bn_report,
@@ -136,7 +136,7 @@ thread_local! {
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_report) {
-    crate::ffi_boundary::guarded((), || {
+    crate::ffi_boundary_abi::guarded((), || {
         if ctx.is_null() || report.is_null() {
             return;
         }
@@ -160,7 +160,7 @@ pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
-    crate::ffi_boundary::guarded(std::ptr::null(), || {
+    crate::ffi_boundary_abi::guarded(std::ptr::null(), || {
         PROGRAM.with(|slot| {
             let slot = &mut *slot.borrow_mut();
             slot.ctx.host = &raw const PROGRAM_HOST;
@@ -178,7 +178,7 @@ pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
 #[allow(unsafe_code, reason = "C ABI export called by emitted Start")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
-    crate::ffi_boundary::guarded(crate::policy::POLICY_INVALID, || {
+    crate::ffi_boundary_abi::guarded(crate::policy::POLICY_INVALID, || {
         let status = crate::policy::install_artifact_policy(version, ceiling);
         if status == crate::policy::POLICY_OK {
             let _ = bn_abi_program_context();
@@ -235,7 +235,7 @@ pub extern "C" fn bn_report_set(
     message: *const c_char,
     cause: *const c_char,
 ) -> i32 {
-    crate::ffi_boundary::guarded(bn_abi::HOST_ERR_OTHER, || {
+    crate::ffi_boundary_abi::guarded(bn_abi::HOST_ERR_OTHER, || {
         if ctx.is_null() || !ctx.is_aligned() {
             return BN_NULL_ARGUMENT;
         }
@@ -320,7 +320,7 @@ pub extern "C" fn bn_abi_verify_layout(
     c_values: *const u32,
     count: u32,
 ) -> i32 {
-    crate::ffi_boundary::guarded(bn_abi::HOST_ERR_OTHER, || {
+    crate::ffi_boundary_abi::guarded(bn_abi::HOST_ERR_OTHER, || {
         if c_values.is_null() || !c_values.is_aligned() {
             return BN_NULL_ARGUMENT;
         }
@@ -350,7 +350,7 @@ pub extern "C" fn bn_abi_verify_layout(
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
-    crate::ffi_boundary::guarded((), || {
+    crate::ffi_boundary_abi::guarded((), || {
         if ctx.is_null() {
             return;
         }
@@ -439,7 +439,7 @@ pub extern "C" fn bn_rt_native_load_provider(
     symbol_count: u64,
 ) {
     // A panic while loading is a refusal: no user code runs with unfilled slots.
-    let loaded = crate::ffi_boundary::guarded(false, || {
+    let loaded = crate::ffi_boundary_abi::guarded(false, || {
         const MAX_PROVIDER_SYMBOLS: usize = 4096;
         if archive.is_null() || expected_hash.is_null() {
             std::process::exit(LOAD_REFUSED_EXIT);

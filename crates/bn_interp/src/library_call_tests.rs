@@ -60,7 +60,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
         call.with_context(|ctx| {
             outcome = call_invoke(ctx, 101, &args);
         });
-        assert_eq!(outcome, bn_rt::host_table::HOST_REFUSED);
+        assert_eq!(outcome, bn_rt::host_table_abi::HOST_REFUSED);
 
         let received = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         let rec = std::sync::Arc::clone(&received);

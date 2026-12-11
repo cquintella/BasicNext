@@ -18,5 +18,5 @@ pub fn guarded<T>(failure: T, body: impl FnOnce() -> T + UnwindSafe) -> T {
 }
 
 #[cfg(test)]
-#[path = "ffi_boundary_tests.rs"]
+#[path = "ffi_boundary_abi_tests.rs"]
 mod tests;
