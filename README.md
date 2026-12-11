@@ -129,7 +129,7 @@ that release's source when `cargo` is installed), plus the standard-library
 modules, the diagnostics catalog, and the man pages. It uses `sudo` only when
 the prefix is not writable, and builds from source with `cargo` when the
 release has no binary for your platform. Skip the menu with `--prefix DIR`;
-pin a release with `BN_VERSION=v0.7.1`. The install writes
+pin a release with `BN_VERSION=v0.7.2`. The install writes
 `$HOME/.basicnext/uninstall.sh`.
 
 **Windows (PowerShell)**
@@ -149,7 +149,7 @@ SHA-256 against `SHA256SUMS`; without a `bnr.exe` asset, as in 0.6.9, it builds
 the REPL from source when `cargo` is installed), the standard-library modules,
 and the diagnostics catalog, updates the user `PATH`, and writes
 `%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
-`$env:BN_VERSION = 'v0.7.1'`.
+`$env:BN_VERSION = 'v0.7.2'`.
 
 Or from a local repository checkout:
 
@@ -198,6 +198,14 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/parallel-examples.md`](examples/parallel-examples.md) | `BNDispatch`, including a parallel computation of pi |
 
 ## Release notes
+
+### 0.7.2
+
+- **Case conversion moved to `BNString`**: the core `TOLOWER` and `TOUPPER` built-ins are removed; use `BNString` `ToLower` and `ToUpper`.
+- **Stricter `ASYNC` results**: an `ASYNC FUNCTION` returns `VOID`, `INTEGER`, `FLOAT`, `STRING` or `BOOLEAN`, optionally `OR Error` (`ASYNC_RETURN_TYPE`).
+- **ARC, task and `HOST.Exec` corrections**: ownership validated to a fixed point, independent `STATIC` struct storage, bounded ARC counts, one terminal state per core task, and safer `Exec` child starts under signals and interrupts.
+- **Native boundary**: one host table for `bni` and `bnc`, a panic boundary on every native entry, library host files that live until `file_close` and belong to the library that opened them, and at most 256 open library files per program.
+- **Faster compiled code**: `STRUCT` and vector results are written into the caller's storage with one copy, and ARC retain and release are cheaper; a wrong result when two vector results of `FUNCTION`-value or overridden-method calls met in one expression is fixed.
 
 ### 0.7.1
 
