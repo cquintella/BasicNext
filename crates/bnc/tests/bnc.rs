@@ -388,7 +388,10 @@ fn a_native_debugger_reads_the_arc_core() {
                 "-o",
                 "run",
                 "-o",
-                "expr (void)bn_rt_arc_dump()",
+                // Qualified from the global namespace: the breakpoint stops
+                // inside `bn_rt::arc_abi`, where LLDB finds the unqualified
+                // name twice in the Rust debug info and calls it ambiguous.
+                "expr (void)::bn_rt_arc_dump()",
                 "-o",
                 "kill",
             ])
