@@ -62,6 +62,12 @@ impl ProcessControl for OsProcessControl {
         let window: Box<dyn bn_host_exec::SpawnWindow> = Box::new(unix::OpenSpawn::open()?);
         Some(window)
     }
+
+    #[cfg(windows)]
+    fn open_spawn_window(&self) -> Option<Box<dyn bn_host_exec::SpawnWindow>> {
+        let window: Box<dyn bn_host_exec::SpawnWindow> = Box::new(windows::OpenSpawn::open()?);
+        Some(window)
+    }
 }
 
 impl ContainedTree for ProcessTree {
@@ -286,7 +292,13 @@ mod unix {
             let _ = self
                 .state
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    (state & OPEN_MASK != 0).then_some(state | PENDING_KILL)
+                    // Always a write, even with no window open: the next `open`
+                    // reads it, and so sees the session flag set before it.
+                    Some(if state & OPEN_MASK == 0 {
+                        state
+                    } else {
+                        state | PENDING_KILL
+                    })
                 });
         }
 
@@ -326,10 +338,15 @@ mod unix {
     pub(crate) struct OpenSpawn;
 
     impl OpenSpawn {
-        /// `None` when the program is ending on a signal: no child starts.
+        /// `None` when the program is ending on a signal, or the session was
+        /// interrupted in the running turn: no child starts.
         pub(crate) fn open() -> Option<Self> {
             INSTALL.call_once(install_handler);
-            SPAWN_GATE.open().then_some(Self)
+            let window = SPAWN_GATE.open().then_some(Self)?;
+            // Checked after the window is counted: an interrupt that the gate
+            // saw with no window open set the flag before it, so it is seen
+            // here; dropping the window closes it.
+            (!session_interrupted()).then_some(window)
         }
     }
 
@@ -376,16 +393,27 @@ mod unix {
     /// running work to stop, and the program goes on. Async-signal-safe.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_cancel(_signal: libc::c_int) {
-        // First the windows, then the scan: a child named after the scan
-        // passed its slot is ended by its window.
-        SPAWN_GATE.on_interrupt();
-        kill_live_groups();
+        // First the flag, then the windows, then the scan. A window that
+        // opens after the gate saw no window sees the flag and refuses; a
+        // window already open ends its child on close; a child named after
+        // the scan passed its slot is ended by its window.
         let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
         if !flag.is_null() {
             // SAFETY: `flag` came from `Arc::into_raw` and is never released,
             // so it points to a live `AtomicBool`; a store is lock-free.
             unsafe { &*flag }.store(true, Ordering::Release);
         }
+        SPAWN_GATE.on_interrupt();
+        kill_live_groups();
+    }
+
+    /// Whether the session's interrupt flag is set: the running turn is
+    /// being stopped, so it starts no child.
+    #[allow(unsafe_code)]
+    fn session_interrupted() -> bool {
+        let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+        // SAFETY: as in `end_groups_then_cancel`: a leaked, live `AtomicBool`.
+        !flag.is_null() && unsafe { &*flag }.load(Ordering::Acquire)
     }
 
     /// See [`super::cancel_on_interrupt`].
@@ -606,6 +634,23 @@ mod windows {
         unsafe { &*flag }.store(true, Ordering::Release);
         TRUE
     }
+
+    /// A spawn window on Windows: a Ctrl-C reaches the children that exist
+    /// when it is pressed, so a turn it interrupted starts no new child.
+    pub(crate) struct OpenSpawn;
+
+    impl OpenSpawn {
+        /// `None` when the session was interrupted in the running turn.
+        #[allow(unsafe_code)]
+        pub(crate) fn open() -> Option<Self> {
+            let flag = INTERRUPT_FLAG.load(Ordering::Acquire);
+            // SAFETY: `flag` came from `Arc::into_raw` and is never released.
+            let interrupted = !flag.is_null() && unsafe { &*flag }.load(Ordering::Acquire);
+            (!interrupted).then_some(Self)
+        }
+    }
+
+    impl bn_host_exec::SpawnWindow for OpenSpawn {}
 
     /// See [`super::cancel_on_interrupt`].
     #[allow(unsafe_code)]
