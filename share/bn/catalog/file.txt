@@ -37,3 +37,4 @@ entry.already_exists.cause = the path already exists, and an existing entry is n
 entry.not_regular_source.cause = the source is a symbolic link or not a regular file, and a link is not followed
 entry.cross_device.cause = the source and the destination are on different file systems, and a move does not copy
 entry.path_not_text.cause = the path of the current directory is not valid text
+library.open_files_bound.message = the program already holds the most open library files it may

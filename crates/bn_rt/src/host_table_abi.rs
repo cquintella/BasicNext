@@ -169,7 +169,14 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
 pub struct HostFiles {
     next: u64,
     files: HashMap<u64, OpenFile>,
+    /// Places held for files being opened: counted against the bound so two
+    /// concurrent opens cannot both pass it.
+    reserved: usize,
 }
+
+/// The most library files a program holds open at once, all libraries
+/// together (value-memory-abi.md).
+pub const MAX_OPEN_LIBRARY_FILES: usize = 256;
 
 /// A file of the table and the library that opened it.
 #[derive(Debug)]
@@ -190,6 +197,7 @@ impl HostFiles {
         Self {
             next: FIRST_FILE,
             files: HashMap::new(),
+            reserved: 0,
         }
     }
 
@@ -198,8 +206,35 @@ impl HostFiles {
         self.files.clear();
     }
 
+    /// Holds a place for one more file, before it is opened.
+    ///
+    /// # Errors
+    ///
+    /// The program already holds [`MAX_OPEN_LIBRARY_FILES`] (open or being opened).
+    pub(crate) fn reserve(&mut self) -> io::Result<()> {
+        if self.files.len().saturating_add(self.reserved) >= MAX_OPEN_LIBRARY_FILES {
+            return Err(io::Error::other(bn_catalog::text(
+                "file",
+                "library.open_files_bound.message",
+            )));
+        }
+        self.reserved += 1;
+        Ok(())
+    }
+
+    /// Gives back a place [`HostFiles::reserve`] held, when the open failed.
+    pub(crate) fn unreserve(&mut self) {
+        self.reserved = self.reserved.saturating_sub(1);
+    }
+
     /// Keeps `file` for `owner` and gives its handle.
     pub(crate) fn insert_for(&mut self, owner: &[u8], file: File) -> io::Result<u64> {
+        if self.files.len() >= MAX_OPEN_LIBRARY_FILES {
+            return Err(io::Error::other(bn_catalog::text(
+                "file",
+                "library.open_files_bound.message",
+            )));
+        }
         let handle = self.next;
         let Some(next) = handle.checked_add(1) else {
             return Err(io::Error::from(io::ErrorKind::OutOfMemory));
@@ -372,8 +407,17 @@ fn open_file<S: HostServices>(
         if !services.allows(POLICY_FILESYSTEM) {
             return Err(error(io::ErrorKind::PermissionDenied));
         }
-        let opened = services.open_path(Path::new(&text), mode)?;
-        services.with_files(|files, owner| files.insert_for(owner, opened))
+        services.with_files(|files, _| files.reserve())?;
+        match services.open_path(Path::new(&text), mode) {
+            Ok(opened) => services.with_files(|files, owner| {
+                files.unreserve();
+                files.insert_for(owner, opened)
+            }),
+            Err(failure) => {
+                services.with_files(|files, _| files.unreserve());
+                Err(failure)
+            }
+        }
     })
 }
 

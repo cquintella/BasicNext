@@ -3687,3 +3687,69 @@ fn host_file_owner_refuses_another_library_on_both_backends() {
         );
     }
 }
+
+const BOUND_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET first AS INT64 OR Error = S.Shapes.HostHandleOpen(\"bound.txt\")\n\
+    IF first IS Error THEN\n\
+        PRINT \"first err\", first.Code\n\
+        RETURN\n\
+    END IF\n\
+    LET opened AS INTEGER = 1\n\
+    FOR i AS INTEGER = 2 TO 256\n\
+        LET more AS INT64 OR Error = S.Shapes.HostHandleOpen(\"bound.txt\")\n\
+        IF more IS Error THEN\n\
+            PRINT \"open\", i, \"err\", more.Code\n\
+        ELSE\n\
+            opened = opened + 1\n\
+        END IF\n\
+    END FOR\n\
+    PRINT \"opened\", opened\n\
+    LET past AS INT64 OR Error = S.Shapes.HostHandleOpen(\"past.txt\")\n\
+    IF past IS Error THEN\n\
+        PRINT \"past err\", past.Code\n\
+    ELSE\n\
+        PRINT \"past ok\"\n\
+    END IF\n\
+    LET closed AS VOID OR Error = S.Shapes.HostHandleClose(first)\n\
+    IF closed IS Error THEN\n\
+        PRINT \"close err\", closed.Code\n\
+    END IF\n\
+    LET again AS INT64 OR Error = S.Shapes.HostHandleOpen(\"again.txt\")\n\
+    IF again IS Error THEN\n\
+        PRINT \"again err\", again.Code\n\
+    ELSE\n\
+        PRINT \"again ok\"\n\
+    END IF\n\
+END FUNCTION\n";
+
+const BOUND_OUTPUT: &str = "opened 256\npast err 7\nagain ok\n";
+
+/// A program holds at most 256 open library files: the next open is refused
+/// (`HOST_ERR_OTHER`, which the shapes probe reports as 7) before the file is
+/// created, and closing one lets the next open succeed, on both backends.
+#[test]
+fn host_file_bound_refuses_the_open_past_256_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), BOUND_PROGRAM).expect("write the program");
+    let config = directory.join("bnconfig-bound.toml");
+    fs::write(&config, "[host.filesystem]\nmode = 'allow'\n").expect("write policy config");
+    let artifact = compile_policy_binary(directory.path(), "bound", &[]);
+    for backend in ["bni", "bnc"] {
+        for name in ["bound.txt", "past.txt", "again.txt"] {
+            let _ = fs::remove_file(directory.join(name));
+        }
+        let stdout = run_policy_case(&directory, &artifact, backend, Some(&config), &[]);
+        assert_eq!(stdout, BOUND_OUTPUT, "{backend}");
+        assert!(
+            !directory.join("past.txt").exists(),
+            "{backend}: the refused open created no file"
+        );
+        assert!(
+            directory.join("again.txt").exists(),
+            "{backend}: the open after a close created its file"
+        );
+    }
+}

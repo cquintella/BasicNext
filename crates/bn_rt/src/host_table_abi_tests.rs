@@ -28,3 +28,27 @@ fn host_files_refuse_a_handle_past_the_last() {
     assert!(files.insert(scratch_file("last")).is_err());
     assert_eq!(files.len(), 0, "a refused file is not kept");
 }
+
+#[test]
+fn host_files_hold_at_most_the_bound_counting_opens_in_flight() {
+    let mut files = HostFiles::new();
+    for _ in 0..super::MAX_OPEN_LIBRARY_FILES - 1 {
+        files
+            .insert(scratch_file("bound"))
+            .expect("a file under the bound");
+    }
+    files.reserve().expect("the last place");
+    assert!(
+        files.reserve().is_err(),
+        "an open in flight holds its place"
+    );
+    files.unreserve();
+    files.reserve().expect("a released place is free again");
+    files.unreserve();
+    files.insert(scratch_file("last")).expect("the last file");
+    assert!(
+        files.insert(scratch_file("past")).is_err(),
+        "no file past the bound"
+    );
+    assert_eq!(files.len(), super::MAX_OPEN_LIBRARY_FILES);
+}
