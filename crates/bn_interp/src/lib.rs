@@ -52,7 +52,7 @@ pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
 pub mod task_output;
 mod temporal_ops;
 
-pub use library_call::LibraryCall;
+pub use library_call::{LibraryCall, LibraryFiles};
 pub use session::{ArcInspection, ExecutionResult, InteractiveSession};
 
 // Helpers a provider (the `bn` crate's `libraries`/`hosts`) may use. They are the
@@ -120,6 +120,8 @@ pub struct HostEnv {
     hosts: provider::Providers,
     /// Where `EPRINT` writes.
     error_stream: error_stream::ErrorStream,
+    /// Files libraries hold open until `file_close`; shared with the program's tasks.
+    library_files: LibraryFiles,
 }
 
 impl std::fmt::Debug for HostEnv {
@@ -144,6 +146,7 @@ impl Clone for HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            library_files: std::sync::Arc::clone(&self.library_files),
         }
     }
 }
@@ -160,31 +163,17 @@ enum ClockKind {
 impl HostEnv {
     #[must_use]
     pub fn system(arguments: Vec<String>) -> Self {
-        Self {
-            arguments,
-            clock: ClockKind::System,
-            random_state: AtomicU64::new(host_random_seed()),
-            policy: bn_rt::Policy::unrestricted(),
-            libraries: provider::Providers::default(),
-            hosts: provider::Providers::default(),
-            error_stream: error_stream::ErrorStream::standard(),
-        }
+        let policy = bn_rt::Policy::unrestricted();
+        Self::with(arguments, ClockKind::System, host_random_seed(), policy)
     }
 
     #[must_use]
     pub fn fixed(arguments: Vec<String>, timestamp_ms: i64, monotonic_ns: i64) -> Self {
-        Self {
-            arguments,
-            clock: ClockKind::Fixed {
-                timestamp_ms,
-                monotonic_ns,
-            },
-            random_state: AtomicU64::new(1),
-            policy: bn_rt::Policy::unrestricted(),
-            libraries: provider::Providers::default(),
-            hosts: provider::Providers::default(),
-            error_stream: error_stream::ErrorStream::standard(),
-        }
+        let clock = ClockKind::Fixed {
+            timestamp_ms,
+            monotonic_ns,
+        };
+        Self::with(arguments, clock, 1, bn_rt::Policy::unrestricted())
     }
 
     /// Creates an untrusted sandbox environment that is fail-closed by default:
@@ -194,14 +183,19 @@ impl HostEnv {
         let mut policy = bn_rt::Policy::unrestricted();
         policy.deny_filesystem();
         policy.deny_exec();
+        Self::with(arguments, ClockKind::System, host_random_seed(), policy)
+    }
+
+    fn with(arguments: Vec<String>, clock: ClockKind, seed: u64, policy: bn_rt::Policy) -> Self {
         Self {
             arguments,
-            clock: ClockKind::System,
-            random_state: AtomicU64::new(host_random_seed()),
+            clock,
+            random_state: AtomicU64::new(seed),
             policy,
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
             error_stream: error_stream::ErrorStream::standard(),
+            library_files: LibraryFiles::default(),
         }
     }
 
@@ -307,6 +301,12 @@ impl HostEnv {
         &self.policy
     }
 
+    /// The program's table of files native libraries hold open.
+    #[must_use]
+    pub fn library_files(&self) -> LibraryFiles {
+        std::sync::Arc::clone(&self.library_files)
+    }
+
     /// Applies the HOST runtime configuration to this environment.
     ///
     /// # Errors
@@ -387,6 +387,7 @@ impl HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            library_files: std::sync::Arc::clone(&self.library_files),
         }
     }
 }

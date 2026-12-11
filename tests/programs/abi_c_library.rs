@@ -3438,3 +3438,51 @@ fn shared_object_refusals_match_on_both_backends() {
         assert_refused_pair("group-writable-ancestor", &ancestor_cfg, None);
     }
 }
+
+const HANDLE_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+\n\
+FUNCTION Show(label AS STRING, outcome AS VOID OR Error) AS VOID\n\
+    IF outcome IS Error THEN\n\
+        PRINT label, \"err\", outcome.Code\n\
+    ELSE\n\
+        PRINT label, \"ok\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET file AS INT64 OR Error = S.Shapes.HostHandleOpen(\"kept.txt\")\n\
+    IF file IS Error THEN\n\
+        PRINT \"open err\", file.Code\n\
+        RETURN\n\
+    END IF\n\
+    Show(\"first\", S.Shapes.HostHandleWrite(file, \"one;\"))\n\
+    Show(\"second\", S.Shapes.HostHandleWrite(file, \"two\"))\n\
+    Show(\"close\", S.Shapes.HostHandleClose(file))\n\
+    Show(\"after\", S.Shapes.HostHandleWrite(file, \"three\"))\n\
+END FUNCTION\n";
+
+const HANDLE_OUTPUT: &str = "first ok\nsecond ok\nclose ok\nafter err 32\n";
+
+/// A file a library opens through the host table stays open until
+/// `file_close`, across library calls, on both backends; a closed handle is
+/// refused with `HOST_ERR_BROKEN_PIPE`.
+#[test]
+fn host_file_handle_lifetime_spans_library_calls_until_close() {
+    let directory = shapes_program();
+    fs::write(directory.join("main.bn"), HANDLE_PROGRAM).expect("write the program");
+    let config = directory.join("bnconfig-handle.toml");
+    fs::write(&config, "[host.filesystem]\nmode = 'allow'\n").expect("write policy config");
+    let artifact = compile_policy_binary(directory.path(), "handle", &[]);
+    let kept = directory.join("kept.txt");
+    for backend in ["bni", "bnc"] {
+        fs::write(&kept, "").expect("reset kept.txt");
+        let stdout = run_policy_case(&directory, &artifact, backend, Some(&config), &[]);
+        assert_eq!(stdout, HANDLE_OUTPUT, "{backend}");
+        assert_eq!(
+            fs::read_to_string(&kept).expect("read kept.txt"),
+            "one;two",
+            "{backend}: kept.txt contents"
+        );
+    }
+}

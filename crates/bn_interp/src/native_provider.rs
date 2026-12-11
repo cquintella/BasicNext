@@ -88,6 +88,8 @@ pub struct CallHost<'a> {
     pub arc: Option<&'a mut bn_rt::arc::ArcCore>,
     /// The policy ceiling of this call.
     pub policy: Policy,
+    /// The program's table of files the library holds open.
+    pub files: crate::LibraryFiles,
 }
 
 impl std::fmt::Debug for CallHost<'_> {
@@ -289,7 +291,7 @@ impl NativeProvider {
             callback_host,
             span,
         )?;
-        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy);
+        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy, host.files);
         if let Some(arc) = host.arc {
             frame.set_arc(arc);
         }
@@ -405,6 +407,7 @@ impl NativeProvider {
     ) -> Result<Value, Diagnostic> {
         self.refresh_pinned_regions(core.memory(), span)?;
         let policy = core.host().policy().clone();
+        let files = core.host().library_files();
         let has_callbacks = ready
             .entry
             .parameters()
@@ -438,6 +441,7 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
+                    files: std::sync::Arc::clone(&files),
                 },
                 ready,
                 arguments,
@@ -453,6 +457,7 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
+                    files: std::sync::Arc::clone(&files),
                 },
                 ready,
                 arguments,
@@ -474,6 +479,7 @@ impl NativeProvider {
                     output,
                     arc: Some(arc),
                     policy,
+                    files: std::sync::Arc::clone(&files),
                 },
                 ready,
                 &prepared,
@@ -533,7 +539,7 @@ impl NativeProvider {
         host: HookHost<'_>,
     ) -> Option<bool> {
         let entry = *self.hooks.get(symbol)?;
-        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy);
+        let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy, host.files);
         let outcome =
             frame.with_context(|ctx| entry.call(ctx, &[bn_abi::thunk::Argument::Handle(id)]));
         Some(outcome.is_ok())
@@ -571,8 +577,9 @@ impl NativeProvider {
             Some(output_sink),
         );
         let policy = core.host().policy().clone();
+        let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
-        let mut frame = LibraryCall::with_lazy_clock(output, policy);
+        let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             ready.entry.call(
@@ -608,8 +615,9 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let policy = core.host().policy().clone();
+        let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
-        let mut frame = LibraryCall::with_lazy_clock(output, policy);
+        let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             await_entry.call(

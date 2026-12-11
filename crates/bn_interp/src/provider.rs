@@ -118,6 +118,8 @@ pub struct HookHost<'a> {
     pub output: &'a mut dyn Write,
     /// The policy ceiling of the program.
     pub policy: bn_rt::Policy,
+    /// The program's table of files the library holds open.
+    pub files: crate::LibraryFiles,
 }
 
 impl std::fmt::Debug for HookHost<'_> {

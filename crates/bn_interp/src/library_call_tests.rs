@@ -329,8 +329,11 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
     );
     let mut output = Vec::new();
     let mut arc = bn_rt::arc::ArcCore::new();
-    let mut frame =
-        LibraryCall::with_lazy_clock(&mut output, HostEnv::system(Vec::new()).policy().clone());
+    let mut frame = LibraryCall::with_lazy_clock(
+        &mut output,
+        HostEnv::system(Vec::new()).policy().clone(),
+        crate::LibraryFiles::default(),
+    );
     frame.set_arc(&mut arc);
     let mut task = 0_u64;
     let submitted = frame.with_context(|ctx| {

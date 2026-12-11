@@ -35,6 +35,10 @@ use callbacks::{
 
 pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
 
+/// The program-wide table of files native libraries hold open until
+/// `file_close`; it closes what is left when the program ends.
+pub type LibraryFiles = std::sync::Arc<std::sync::Mutex<HostFiles>>;
+
 /// Copied texts from a [`bn_report`] so callers need no raw-pointer reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReportTexts {
@@ -48,16 +52,10 @@ struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
     timestamp_ms: Option<i64>,
-    files: HostFiles,
+    files: crate::LibraryFiles,
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
-}
-
-impl Drop for Frame<'_> {
-    fn drop(&mut self) {
-        self.files.clear();
-    }
 }
 
 /// The context of one interpreter library call. Pointers into it are refreshed
@@ -90,19 +88,31 @@ impl<'a> LibraryCall<'a> {
     /// Creates a library call context whose host clock is `timestamp_ms`.
     #[must_use]
     pub fn new(output: &'a mut dyn Write, policy: bn_rt::Policy, timestamp_ms: i64) -> Self {
-        Self::with_clock(output, policy, Some(timestamp_ms))
+        Self::with_clock(
+            output,
+            policy,
+            crate::LibraryFiles::default(),
+            Some(timestamp_ms),
+        )
     }
 
     /// Creates a library call context that reads `bn_rt::timestamp_ms()` on
-    /// demand only if the library invokes the host timestamp callback.
+    /// demand only if the library invokes the host timestamp callback. `files`
+    /// is the program's table: a file the library opens stays open there
+    /// until `file_close`.
     #[must_use]
-    pub fn with_lazy_clock(output: &'a mut dyn Write, policy: bn_rt::Policy) -> Self {
-        Self::with_clock(output, policy, None)
+    pub fn with_lazy_clock(
+        output: &'a mut dyn Write,
+        policy: bn_rt::Policy,
+        files: crate::LibraryFiles,
+    ) -> Self {
+        Self::with_clock(output, policy, files, None)
     }
 
     fn with_clock(
         output: &'a mut dyn Write,
         policy: bn_rt::Policy,
+        files: crate::LibraryFiles,
         timestamp_ms: Option<i64>,
     ) -> Self {
         Self {
@@ -110,7 +120,7 @@ impl<'a> LibraryCall<'a> {
                 output,
                 policy,
                 timestamp_ms,
-                files: HostFiles::new(),
+                files,
                 last_error: None,
                 invoker: None,
                 arc: None,
@@ -344,7 +354,12 @@ impl<'a> HostServices for Frame<'a> {
     }
 
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T {
-        body(&mut self.files)
+        body(
+            &mut self
+                .files
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     fn timestamp_ms(&mut self) -> i64 {

@@ -665,6 +665,7 @@ int32_t bn_abi_shapes_string_round_trip_or_na_or_error(const bn_ctx *ctx, const 
 
 /* Host-table policy-governed file operations (DEC-76). */
 #define HOST_FS_DENIED_CODE 13
+#define HOST_FS_CLOSED_CODE 32
 #define HOST_FS_HANDLE_LEAK_CODE 99
 
 static int32_t report_host_fs_error(const bn_ctx *ctx, const char *operation, int32_t status,
@@ -800,6 +801,54 @@ int32_t bn_abi_shapes_host_file_append(const bn_ctx *ctx, const char *path_str,
                                        const char *text_str) {
     return host_file_write_with_mode(ctx, path_str, text_str, BN_FILE_OPEN_APPEND,
                                      "BNAbiShapes.Shapes.HostFileAppend");
+}
+
+/* A host file handle lives until file_close, across library calls: one call
+ * opens it and hands it to the program, later calls write to and close it. */
+int32_t bn_abi_shapes_host_handle_open(const bn_ctx *ctx, const char *path_str, int64_t *out) {
+    const char *op = "BNAbiShapes.Shapes.HostHandleOpen";
+    char path_buf[1024];
+    if (out == NULL || !BN_HOST_HAS_SLOT(ctx, file_open) ||
+        !copy_bn_path(ctx, path_str, path_buf, sizeof(path_buf))) {
+        return fail(ctx, op);
+    }
+    uint64_t handle = 0;
+    int32_t status =
+        ctx->host->file_open(ctx->host_context, path_buf, BN_FILE_OPEN_APPEND, &handle);
+    if (status != 0) {
+        return report_host_fs_error(ctx, op, status, handle);
+    }
+    *out = (int64_t)handle;
+    return 0;
+}
+
+int32_t bn_abi_shapes_host_handle_write(const bn_ctx *ctx, int64_t file, const char *text_str) {
+    const char *op = "BNAbiShapes.Shapes.HostHandleWrite";
+    const uint8_t *bytes = NULL;
+    uint64_t len = 0;
+    if (!BN_HOST_HAS_SLOT(ctx, file_write) || !BN_HOST_HAS_SLOT(ctx, string_bytes) ||
+        ctx->host->string_bytes(ctx->host_context, text_str, &bytes, &len) != 0) {
+        return fail(ctx, op);
+    }
+    int32_t status = ctx->host->file_write(ctx->host_context, (uint64_t)file,
+                                           len > 0 ? bytes : NULL, (int64_t)len);
+    if (status == BN_HOST_ERR_BROKEN_PIPE) {
+        (void)bn_report_set(ctx, HOST_FS_CLOSED_CODE, op, "closed handle", "");
+        return HOST_FS_CLOSED_CODE;
+    }
+    if (status != 0) {
+        return fail(ctx, op);
+    }
+    return 0;
+}
+
+int32_t bn_abi_shapes_host_handle_close(const bn_ctx *ctx, int64_t file) {
+    const char *op = "BNAbiShapes.Shapes.HostHandleClose";
+    if (!BN_HOST_HAS_SLOT(ctx, file_close) ||
+        ctx->host->file_close(ctx->host_context, (uint64_t)file) != 0) {
+        return fail(ctx, op);
+    }
+    return 0;
 }
 
 /* Exercises BN_HOST_HAS_SLOT against the live host table, a legacy prefix-only

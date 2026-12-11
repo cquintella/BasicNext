@@ -176,6 +176,7 @@ Interpret and compile must agree on these observables for the support subset.
 - How **`RELEASE`** (and scope/reassignment) affects binding and handle validity.
 - When using a handle after delete / move is a **language trap** vs undefined/internal failure.
 - Interaction with HOST resources (files, sockets) if a handle wraps them — deny/use-after-close rules.
+- **Library host files** (BDFL decision, 2026-12-11). A file a native library opens through the host table (`file_open_append` or `file_open_mode` of `bn_host_v1`) stays open until the library closes it with `file_close`, across library calls and on both backends; the host closes every file still open when the program ends. A handle that is unknown or already closed is refused: `file_write` and `file_read` return `HOST_ERR_BROKEN_PIPE`, `file_close` returns a non-zero status.
 
 ### 3. Method dispatch, interfaces, and static initialization
 
