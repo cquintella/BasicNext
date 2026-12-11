@@ -4,8 +4,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Case mapping is not a core built-in: `TOLOWER` and `TOUPPER` are unknown
-//! names in every execution mode; case conversion is `BNString.LowCaps` and
-//! `BNString.HiCaps`.
+//! names in every execution mode; case conversion is `BNString.ToLower` and
+//! `BNString.ToUpper`.
 
 use super::support::{TestDir, bnc, bni};
 use std::fs;
