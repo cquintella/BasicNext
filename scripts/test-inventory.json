@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_a_pool_without_workers_refuses_and_fails_the_task",
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_a_terminal_state_is_published_once",
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_a_task_that_never_runs_publishes_failed",
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_an_unwinding_task_publishes_failed",
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_callback_error_is_failed",
+    "bn_rt::rlib/bn_rt::task_abi::task_abi_tests::task_state_1_success_moves_pending_running_completed_and_wakes_all",
     "bn_ir::lib/bn_ir::validate::kind_tests::asynchronous_results_are_limited_to_the_task_scalars",
     "bn::test/frontend::async_return_types::async_scalar_results_are_accepted_on_every_backend",
     "bn::test/frontend::async_return_types::async_native_handle_result_rejected_on_every_backend",

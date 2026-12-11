@@ -18,7 +18,7 @@ use bn_abi::{bn_ctx, report_failure};
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
@@ -114,9 +114,25 @@ impl Drop for ContextGuard {
     }
 }
 
+/// Where a core task is: Pending in the queue, Running on a worker, then one
+/// terminal state, Completed or Failed, published once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TaskState {
+    Pending,
+    Running,
+    Completed,
+    Failed,
+}
+
+impl TaskState {
+    const fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Failed)
+    }
+}
+
 #[derive(Debug)]
 struct TaskOutcome {
-    done: bool,
+    state: TaskState,
     owner_thread: std::thread::ThreadId,
     result: SendValue,
     error: SendError,
@@ -125,7 +141,7 @@ struct TaskOutcome {
 impl TaskOutcome {
     fn new() -> Self {
         Self {
-            done: false,
+            state: TaskState::Pending,
             owner_thread: std::thread::current().id(),
             result: SendValue(BnCallbackValue::null()),
             error: SendError(BnCallbackError::empty()),
@@ -164,21 +180,107 @@ impl Drop for TaskOutcome {
 
 #[derive(Debug)]
 pub struct CoreTask {
-    state: Arc<(Mutex<TaskOutcome>, Condvar)>,
+    state: TaskCell,
+}
+
+/// The state of one task, shared by its job and its `Task` handle.
+type TaskCell = Arc<(Mutex<TaskOutcome>, Condvar)>;
+
+fn new_task_cell() -> TaskCell {
+    Arc::new((Mutex::new(TaskOutcome::new()), Condvar::new()))
+}
+
+/// Held by a task's job: publishes exactly one terminal state and wakes every
+/// waiter. A job that unwinds, or is dropped before it runs, publishes Failed
+/// on drop, so no `AWAIT` waits for a state that never comes.
+struct TaskPublisher {
+    cell: TaskCell,
+    published: std::cell::Cell<bool>,
+}
+
+impl TaskPublisher {
+    const fn new(cell: TaskCell) -> Self {
+        Self {
+            cell,
+            published: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Pending to Running.
+    fn start(&self) {
+        let mut outcome = self
+            .cell
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if outcome.state == TaskState::Pending {
+            outcome.state = TaskState::Running;
+        }
+    }
+
+    /// Completed, or Failed when `error` holds a code.
+    fn publish(self, result: BnCallbackValue, error: BnCallbackError) {
+        self.finish(result, error);
+    }
+
+    fn finish(&self, result: BnCallbackValue, error: BnCallbackError) {
+        if self.published.replace(true) {
+            return;
+        }
+        let (lock, condvar) = &*self.cell;
+        let mut outcome = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        outcome.result = SendValue(result);
+        outcome.state = if error.code == 0 {
+            TaskState::Completed
+        } else {
+            TaskState::Failed
+        };
+        outcome.error = SendError(error);
+        condvar.notify_all();
+    }
+}
+
+impl Drop for TaskPublisher {
+    fn drop(&mut self) {
+        let mut error = BnCallbackError::empty();
+        error.code = STATUS_TASK_FAILED.cast_unsigned();
+        self.finish(BnCallbackValue::null(), error);
+    }
+}
+
+/// Waits up to `timeout` for a terminal state; `None` when it did not come.
+fn wait_terminal(cell: &TaskCell, timeout: Duration) -> Option<TaskState> {
+    let (lock, condvar) = &**cell;
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (guard, _) = condvar
+        .wait_timeout_while(guard, timeout, |outcome| !outcome.state.is_terminal())
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.state.is_terminal().then_some(guard.state)
 }
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
 struct CoreTaskPool {
     queue: Arc<(Mutex<VecDeque<Job>>, Condvar)>,
+    /// Workers that started; a pool with none refuses every task.
+    workers: usize,
 }
 
 impl CoreTaskPool {
     fn new() -> Self {
+        Self::with_workers(CORE_TASK_WORKERS)
+    }
+
+    fn with_workers(count: usize) -> Self {
         let queue = Arc::new((Mutex::new(VecDeque::<Job>::new()), Condvar::new()));
-        for index in 0..CORE_TASK_WORKERS {
+        let mut workers = 0;
+        for index in 0..count {
             let worker_queue = Arc::clone(&queue);
-            let _ = std::thread::Builder::new()
+            let started = std::thread::Builder::new()
                 .name(format!("bn-core-task-{index}"))
                 .spawn(move || {
                     for _ in 0..usize::MAX {
@@ -199,11 +301,17 @@ impl CoreTaskPool {
                         }
                     }
                 });
+            if started.is_ok() {
+                workers += 1;
+            }
         }
-        Self { queue }
+        Self { queue, workers }
     }
 
     fn try_submit(&self, job: Job) -> Result<(), i32> {
+        if self.workers == 0 {
+            return Err(STATUS_TASK_FAILED);
+        }
         let (lock, condvar) = &*self.queue;
         let mut guard = lock
             .lock()
@@ -380,10 +488,11 @@ pub extern "C" fn bn_rt_core_async_submit(
     retain_string_args(&args);
     let args_guard = ArgsGuard(args);
 
-    let state = Arc::new((Mutex::new(TaskOutcome::new()), Condvar::new()));
-    let task_state = Arc::clone(&state);
+    let state = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&state));
 
     let submit_res = core_pool().try_submit(Box::new(move || {
+        publisher.start();
         let context_guard = guard;
         let args_guard = args_guard;
         let mut result = BnCallbackValue::null();
@@ -408,23 +517,16 @@ pub extern "C" fn bn_rt_core_async_submit(
         if status != 0 && error.code == 0 {
             error.code = status;
         }
-        let (lock, condvar) = &*task_state;
-        let mut outcome = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        outcome.result = SendValue(result);
-        outcome.error = SendError(error);
-        outcome.done = true;
-        condvar.notify_all();
+        publisher.publish(result, error);
     }));
 
     if let Err(code) = submit_res {
-        return record_error(
-            ctx,
-            code,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.core_task_saturated"),
-        );
+        let key = if code == STATUS_SATURATED {
+            "msg.core_task_saturated"
+        } else {
+            "msg.core_task_no_workers"
+        };
+        return record_error(ctx, code, OPERATION, bn_catalog::text("frontend", key));
     }
 
     let boxed = Box::into_raw(Box::new(CoreTask { state })).cast::<c_void>();
@@ -510,37 +612,19 @@ pub extern "C" fn bn_rt_core_async_await(
     // SAFETY: `payload` is a live `CoreTask` owned by the ARC table for `task_handle`.
     let core_task = unsafe { &*payload.cast::<CoreTask>() };
     let state = Arc::clone(&core_task.state);
-    let (lock, condvar) = &*state;
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms.cast_unsigned());
-    let mut guard = lock
+    if wait_terminal(&state, Duration::from_millis(timeout_ms.cast_unsigned())).is_none() {
+        crate::console::forward_task_output();
+        return record_error(
+            ctx,
+            STATUS_TIMEOUT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.await_timed_out"),
+        );
+    }
+    let guard = state
+        .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while !guard.done {
-        let now = Instant::now();
-        if now >= deadline {
-            crate::console::forward_task_output();
-            return record_error(
-                ctx,
-                STATUS_TIMEOUT,
-                OPERATION,
-                bn_catalog::text("frontend", "msg.await_timed_out"),
-            );
-        }
-        let (next_guard, wait_res) = condvar
-            .wait_timeout(guard, deadline.saturating_duration_since(now))
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard = next_guard;
-        if wait_res.timed_out() && !guard.done {
-            drop(guard);
-            crate::console::forward_task_output();
-            return record_error(
-                ctx,
-                STATUS_TIMEOUT,
-                OPERATION,
-                bn_catalog::text("frontend", "msg.await_timed_out"),
-            );
-        }
-    }
     let result = guard.result.0;
     let error = guard.error.0;
     drop(guard);
@@ -576,3 +660,7 @@ pub extern "C" fn bn_rt_core_async_await(
     }
     STATUS_OK
 }
+
+#[cfg(test)]
+#[path = "task_abi_tests.rs"]
+mod task_abi_tests;

@@ -106,6 +106,7 @@ msg.await_timeout_integer = AWAIT timeout must be an INTEGER
 msg.await_timed_out = AWAIT timed out
 msg.await_timeout_range = AWAIT timeout must be between 1 and 60000 milliseconds
 msg.core_task_saturated = core task queue is saturated
+msg.core_task_no_workers = no worker thread could be started for core tasks
 msg.core_task_register_failed = failed to register core task handle
 msg.core_task_invalid_args = invalid async task arguments
 msg.core_task_invalid_handle = invalid or released Task handle
