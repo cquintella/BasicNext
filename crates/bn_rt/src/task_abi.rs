@@ -88,10 +88,11 @@ struct SendError(BnCallbackError);
 
 #[allow(
     unsafe_code,
-    reason = "BnCallbackError.message is null, a process-lifetime ErrorRecord pointer, or an atomic-refcounted BN string buffer"
+    reason = "BnCallbackError.message is null or a BN string or Error record, both atomically refcounted"
 )]
-// SAFETY: `BnCallbackError.message` is either null, a process-lifetime `ErrorRecord` pointer
-// (`bn_rt::error_abi`), or an immutable atomic-refcounted BN string buffer.
+// SAFETY: `BnCallbackError.message` is null, an `Error` record (`bn_rt::error_abi`) or an
+// immutable BN string buffer; both are atomically refcounted, and the record registry is a
+// global lock, so a reference may be released on any thread.
 unsafe impl Send for SendError {}
 
 struct ContextGuard {
@@ -622,7 +623,10 @@ fn retain_await_result(result: BnCallbackValue) {
 }
 
 /// Awaits a core `Task` handle up to `timeout_ms` (`1..=60000`) and writes the
-/// scalar `BnCallbackValue` result or `BnCallbackError`.
+/// scalar `BnCallbackValue` result or `BnCallbackError`. On success the caller
+/// owns one reference to a string result; on failure `out_result` is null and
+/// `out_error.message` is borrowed from the task (the caller must not release
+/// it).
 #[allow(
     unsafe_code,
     reason = "bn_rt C ABI export for core AWAIT task synchronization"
@@ -689,8 +693,14 @@ pub extern "C" fn bn_rt_core_async_await(
     }
 
     if !out_result.is_null() {
+        // A failed task hands out no result: the caller owns nothing to release.
+        let handed = if error.code == 0 {
+            result
+        } else {
+            BnCallbackValue::null()
+        };
         // SAFETY: `out_result` is non-null, aligned (checked at entry), and writable.
-        unsafe { *out_result = result };
+        unsafe { *out_result = handed };
     }
     if !out_error.is_null() {
         // SAFETY: `out_error` is non-null, aligned (checked at entry), and writable.
@@ -704,7 +714,11 @@ pub extern "C" fn bn_rt_core_async_await(
         } else {
             message
         };
-        let code = i32::try_from(record_code).unwrap_or(STATUS_TASK_FAILED);
+        // A failed task never reports success, even with a record whose code is 0.
+        let code = i32::try_from(record_code)
+            .ok()
+            .filter(|code| *code != STATUS_OK)
+            .unwrap_or(STATUS_TASK_FAILED);
         return record_error(ctx, code, OPERATION, &msg);
     }
     STATUS_OK

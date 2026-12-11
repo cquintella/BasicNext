@@ -495,3 +495,54 @@ fn task_wait_1_an_await_that_times_out_leaves_the_running_task_to_finish() {
     }
     assert_eq!(crate::arc_abi::bn_rt_arc_release(task, 0, 0), 0);
 }
+
+/// A task through the C ABI that writes a string result and then fails.
+#[allow(unsafe_code, reason = "a C ABI task callback writes its result slot")]
+extern "C" fn string_then_fail(
+    _context: *mut std::ffi::c_void,
+    _arguments: *const BnCallbackValue,
+    _count: u32,
+    result: *mut BnCallbackValue,
+    error: *mut BnCallbackError,
+) -> u32 {
+    // SAFETY: the core passes its live, aligned result and error slots.
+    unsafe {
+        *result = string_value(bn_string(b"half done"));
+    }
+    // SAFETY: as above.
+    unsafe {
+        (*error).code = 5;
+    }
+    1
+}
+
+/// On failure AWAIT hands the caller no result to own: `out_result` is
+/// null, so a caller that releases it cannot release the task's string.
+#[test]
+fn task_owner_1_a_failed_await_hands_out_no_result() {
+    let mut task = 0_u64;
+    let submitted = super::bn_rt_core_async_submit(
+        std::ptr::null(),
+        Some(string_then_fail),
+        std::ptr::null_mut(),
+        None,
+        std::ptr::null(),
+        0,
+        &raw mut task,
+    );
+    assert_eq!(submitted, 0);
+    for _ in 0..2 {
+        let mut result = integer_value(99);
+        let mut error = BnCallbackError::empty();
+        let status = super::bn_rt_core_async_await(
+            std::ptr::null(),
+            task,
+            10_000,
+            &raw mut result,
+            &raw mut error,
+        );
+        assert_ne!(status, 0, "the task failed");
+        assert_eq!(result.kind, bn_abi::callback::BnCallbackValueKind::Null);
+    }
+    assert_eq!(crate::arc_abi::bn_rt_arc_release(task, 0, 0), 0);
+}
