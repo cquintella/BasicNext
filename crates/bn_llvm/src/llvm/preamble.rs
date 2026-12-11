@@ -135,6 +135,7 @@ pub(crate) fn emit_preamble(
             text.global(buffer.with_linkage(Linkage::Internal).thread_local());
         }
     }
+    crate::native_call::emit_library_owners(text, module);
     let static_state = super::statics::StaticState::collect(module);
     static_state.emit(text, module);
     let resets_statics = !static_state.is_empty();

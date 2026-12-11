@@ -108,8 +108,9 @@ pub trait HostServices {
     ///
     /// The policy refuses the path, or the open failed.
     fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File>;
-    /// Runs `body` with this host's file table.
-    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T;
+    /// Runs `body` with this host's file table and the owner of the call:
+    /// the archive of the calling library (empty outside a library call).
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
     /// The clock a library reads, in milliseconds since the Unix epoch.
     fn timestamp_ms(&mut self) -> i64;
     /// Takes the invoker out for one callback, or `None` without one.
@@ -167,7 +168,14 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
 #[derive(Debug)]
 pub struct HostFiles {
     next: u64,
-    files: HashMap<u64, Arc<Mutex<File>>>,
+    files: HashMap<u64, OpenFile>,
+}
+
+/// A file of the table and the library that opened it.
+#[derive(Debug)]
+struct OpenFile {
+    owner: Box<[u8]>,
+    file: Arc<Mutex<File>>,
 }
 
 impl Default for HostFiles {
@@ -190,22 +198,51 @@ impl HostFiles {
         self.files.clear();
     }
 
-    pub(crate) fn insert(&mut self, file: File) -> io::Result<u64> {
+    /// Keeps `file` for `owner` and gives its handle.
+    pub(crate) fn insert_for(&mut self, owner: &[u8], file: File) -> io::Result<u64> {
         let handle = self.next;
         let Some(next) = handle.checked_add(1) else {
             return Err(io::Error::from(io::ErrorKind::OutOfMemory));
         };
         self.next = next;
-        drop(self.files.insert(handle, Arc::new(Mutex::new(file))));
+        let open = OpenFile {
+            owner: owner.into(),
+            file: Arc::new(Mutex::new(file)),
+        };
+        drop(self.files.insert(handle, open));
         Ok(handle)
     }
 
-    pub(crate) fn get(&self, handle: u64) -> Option<Arc<Mutex<File>>> {
-        self.files.get(&handle).map(Arc::clone)
+    /// The file behind `handle`, when `owner` opened it: another library's
+    /// handle is unknown to the caller.
+    pub(crate) fn get_for(&self, owner: &[u8], handle: u64) -> Option<Arc<Mutex<File>>> {
+        self.files
+            .get(&handle)
+            .filter(|open| *open.owner == *owner)
+            .map(|open| Arc::clone(&open.file))
     }
 
-    fn remove(&mut self, handle: u64) -> bool {
+    /// Closes `handle` when `owner` opened it.
+    fn remove_for(&mut self, owner: &[u8], handle: u64) -> bool {
+        if self.get_for(owner, handle).is_none() {
+            return false;
+        }
         self.files.remove(&handle).is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert(&mut self, file: File) -> io::Result<u64> {
+        self.insert_for(&[], file)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn get(&self, handle: u64) -> Option<Arc<Mutex<File>>> {
+        self.get_for(&[], handle)
+    }
+
+    #[cfg(test)]
+    fn remove(&mut self, handle: u64) -> bool {
+        self.remove_for(&[], handle)
     }
 
     #[cfg(test)]
@@ -336,7 +373,7 @@ fn open_file<S: HostServices>(
             return Err(error(io::ErrorKind::PermissionDenied));
         }
         let opened = services.open_path(Path::new(&text), mode)?;
-        services.with_files(|files| files.insert(opened))
+        services.with_files(|files, owner| files.insert_for(owner, opened))
     })
 }
 
@@ -383,7 +420,7 @@ fn read_into(opened: &mut File, buffer: &mut [u8]) -> io::Result<i64> {
 
 fn open_handle<S: HostServices>(host: *mut c_void, file: u64) -> io::Result<Arc<Mutex<File>>> {
     with_services::<S, _>(host, |services| {
-        services.with_files(|files| files.get(file))
+        services.with_files(|files, owner| files.get_for(owner, file))
     })
     .ok_or_else(|| error(io::ErrorKind::BrokenPipe))
 }
@@ -446,7 +483,7 @@ extern "C" fn file_write<S: HostServices>(
 extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
     guarded(HOST_ERR_OTHER, || {
         if with_services::<S, _>(host, |services| {
-            services.with_files(|files| files.remove(file))
+            services.with_files(|files, owner| files.remove_for(owner, file))
         }) {
             BN_OK
         } else {

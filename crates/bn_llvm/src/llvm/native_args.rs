@@ -17,6 +17,40 @@ use crate::layout::{handle_result_ty, llvm_type};
 const PROGRAM_CONTEXT_INIT: &str = "bn_abi_program_context_init";
 /// Copies that call's report into the thread-local the compiled `Error` reads.
 const ADOPT_REPORT: &str = "bn_abi_adopt_report";
+/// Names the library a context is made for, before its call (`bn_rt`).
+const CONTEXT_OWNER: &str = "bn_abi_program_context_owner";
+/// The prefix of the private global naming a library to the host.
+const LIBRARY_OWNER_PREFIX: &str = "bn.library.";
+
+/// The archive of the library whose native member `symbol` is: the owner
+/// the host records for the files that library opens.
+#[must_use]
+pub(crate) fn context_owner<'m>(module: &'m Module, symbol: &str) -> Option<&'m str> {
+    module
+        .library_bindings
+        .values()
+        .find(|table| table.passes_context(symbol))
+        .map(|table| table.archive.as_str())
+        .filter(|archive| !archive.is_empty())
+}
+
+/// One private NUL-terminated global per library archive of a version-0
+/// binding: the identity [`emit_program_context`] gives the host.
+pub(crate) fn emit_library_owners(text: &mut crate::ir::LlvmModule, module: &Module) {
+    let archives = module
+        .library_bindings
+        .values()
+        .filter(|table| table.abi == Some(0) && !table.archive.is_empty())
+        .map(|table| table.archive.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    for archive in archives {
+        text.global(crate::ir::LlvmGlobal::text(
+            format!("{LIBRARY_OWNER_PREFIX}{archive}"),
+            archive,
+            true,
+        ));
+    }
+}
 
 /// Whether `symbol` is a native or handle hook of a version-0 library ABI.
 #[must_use]
@@ -28,8 +62,14 @@ pub(crate) fn symbol_takes_context(module: &Module, symbol: &str) -> bool {
 }
 
 /// Stack-allocates a call-scoped `(bn_ctx, bn_report)` pair, initializes it via
-/// `bn_abi_program_context_init`, and returns the context pointer.
-pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) -> (T, O) {
+/// `bn_abi_program_context_init`, names `owner` (the called library's archive,
+/// `None` for a runtime call) as this thread's calling library, and returns
+/// the context pointer.
+pub(crate) fn emit_program_context(
+    text: &mut crate::ir::LlvmModule,
+    reg: &str,
+    owner: Option<&str>,
+) -> (T, O) {
     let report_reg = format!("{reg}_report");
     let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
     let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
@@ -46,6 +86,16 @@ pub(crate) fn emit_program_context(text: &mut crate::ir::LlvmModule, reg: &str) 
         PROGRAM_CONTEXT_INIT,
         vec![(T::Ptr, O::reg(reg)), (T::Ptr, O::reg(&report_reg))],
     ));
+    text.declare_external(ExternalSignature {
+        name: CONTEXT_OWNER.to_string(),
+        ret: T::Void,
+        params: vec![T::Ptr],
+        variadic: false,
+    });
+    let owner = owner.map_or_else(O::null, |archive| {
+        O::global(format!("{LIBRARY_OWNER_PREFIX}{archive}"))
+    });
+    text.emit(I::call(T::Void, CONTEXT_OWNER, vec![(T::Ptr, owner)]));
     (T::Ptr, O::reg(reg))
 }
 

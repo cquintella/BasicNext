@@ -26,8 +26,12 @@ use crate::secure_fs::OpenMode;
 
 /// The services of a compiled program's host: process stdout, the live
 /// runtime policy, one file table for the process and the thread's ARC core.
-/// A compiled program installs no invoker, so `invoke` is refused.
-struct ProgramHost;
+/// A compiled program installs no invoker, so `invoke` is refused. `owner` is
+/// the archive of the calling library, which the compiled call names in its
+/// context's `host_context`; empty outside a library call.
+struct ProgramHost {
+    owner: &'static [u8],
+}
 
 /// The program's open host files: they live until `file_close`.
 fn program_files() -> std::sync::MutexGuard<'static, HostFiles> {
@@ -40,7 +44,9 @@ impl HostServices for ProgramHost {
 
     #[allow(unsafe_code, reason = "implements the HostServices contract")]
     unsafe fn with_context<T>(_host: *mut c_void, body: impl FnOnce(&mut Self) -> T) -> T {
-        body(&mut Self)
+        body(&mut Self {
+            owner: CALLING_LIBRARY.get(),
+        })
     }
 
     fn allows(&self, capability: u64) -> bool {
@@ -63,8 +69,8 @@ impl HostServices for ProgramHost {
         crate::policy::open_path(path, mode)
     }
 
-    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T {
-        body(&mut program_files())
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
+        body(&mut program_files(), self.owner)
     }
 
     fn timestamp_ms(&mut self) -> i64 {
@@ -104,6 +110,34 @@ impl HostServices for ProgramHost {
         // `arc_release` never asks the table to destroy.
         ARC_FAILED
     }
+}
+
+thread_local! {
+    /// The archive of the library this thread's last library context was made
+    /// for: the owner of the files that library opens and uses.
+    static CALLING_LIBRARY: std::cell::Cell<&'static [u8]> = const { std::cell::Cell::new(&[]) };
+}
+
+/// Names the library the context just made by [`bn_abi_program_context_init`]
+/// is for: `owner` is the address of the private NUL-terminated archive name
+/// the compiled program holds, or null for a runtime call. Compiled code runs
+/// no BN code inside a library call, so the name stays right for the call.
+#[allow(
+    unsafe_code,
+    reason = "reads the archive name constant of the compiled program image"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_abi_program_context_owner(owner: *const std::ffi::c_char) {
+    crate::ffi_boundary_abi::guarded((), || {
+        let name: &'static [u8] = if owner.is_null() {
+            &[]
+        } else {
+            // SAFETY: the compiled program passes the address of one of its
+            // private NUL-terminated constants, alive for the whole program.
+            unsafe { std::ffi::CStr::from_ptr(owner) }.to_bytes()
+        };
+        CALLING_LIBRARY.set(name);
+    });
 }
 
 static PROGRAM_HOST: bn_host_v1 = crate::host_table_abi::table::<ProgramHost>();

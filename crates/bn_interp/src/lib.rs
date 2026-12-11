@@ -52,7 +52,7 @@ pub(crate) use stack::{stack_address, stack_budget, stack_overflow};
 pub mod task_output;
 mod temporal_ops;
 
-pub use library_call::{LibraryCall, LibraryFiles};
+pub use library_call::{LibraryCall, LibraryFiles, LibraryOwner};
 pub use session::{ArcInspection, ExecutionResult, InteractiveSession};
 
 // Helpers a provider (the `bn` crate's `libraries`/`hosts`) may use. They are the

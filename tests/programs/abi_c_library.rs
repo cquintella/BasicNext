@@ -3486,3 +3486,204 @@ fn host_file_handle_lifetime_spans_library_calls_until_close() {
         );
     }
 }
+
+const OWNER_PROGRAM: &str = "\
+IMPORT BNAbiShapes AS S\n\
+IMPORT BNAbiForeign AS Other\n\
+\n\
+FUNCTION Show(label AS STRING, outcome AS VOID OR Error) AS VOID\n\
+    IF outcome IS Error THEN\n\
+        PRINT label, \"err\", outcome.Code\n\
+    ELSE\n\
+        PRINT label, \"ok\"\n\
+    END IF\n\
+END FUNCTION\n\
+\n\
+FUNCTION Start() AS VOID\n\
+    LET file AS INT64 OR Error = S.Shapes.HostHandleOpen(\"owned.txt\")\n\
+    IF file IS Error THEN\n\
+        PRINT \"open err\", file.Code\n\
+        RETURN\n\
+    END IF\n\
+    Show(\"owner\", S.Shapes.HostHandleWrite(file, \"mine;\"))\n\
+    Show(\"other\", Other.Foreign.HandleWrite(file, \"theirs;\"))\n\
+    Show(\"owner again\", S.Shapes.HostHandleWrite(file, \"end\"))\n\
+    Show(\"close\", S.Shapes.HostHandleClose(file))\n\
+END FUNCTION\n";
+
+const OWNER_OUTPUT: &str = "owner ok\nother err 32\nowner again ok\nclose ok\n";
+
+const FOREIGN_MODULE: &str = "\
+EXPORT CLASS Foreign\n\
+    PUBLIC STATIC FUNCTION HandleWrite(file AS INT64, text AS STRING) AS VOID OR Error\n\
+END CLASS\n";
+
+const FOREIGN_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_abi_foreign\n\
+symbol\tForeign.HandleWrite\tbn_abi_foreign_handle_write\n";
+
+/// The C of the foreign library: its `library_info` and one member that
+/// writes to a host file handle it is given; a refused handle reports 32 (in
+/// the report its context carries: a provider links no runtime symbol).
+fn foreign_c_source(hash: &[u8; 32]) -> String {
+    let bytes = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "#include \"bn_abi.h\"\n\
+         const bn_library_info bn_abi_foreign_library_info = {{ 0u, {{{bytes}}} }};\n\
+         static int32_t refuse(const bn_ctx *ctx, int32_t code) {{\n\
+         \x20   if (ctx != 0 && ctx->report != 0) {{\n\
+         \x20       ctx->report->code = code;\n\
+         \x20   }}\n\
+         \x20   return code;\n\
+         }}\n\
+         int32_t bn_abi_foreign_handle_write(const bn_ctx *ctx, int64_t file, const char *text) {{\n\
+         \x20   const uint8_t *bytes = 0;\n\
+         \x20   uint64_t len = 0;\n\
+         \x20   if (!BN_HOST_HAS_SLOT(ctx, file_write) || !BN_HOST_HAS_SLOT(ctx, string_bytes) ||\n\
+         \x20       ctx->host->string_bytes(ctx->host_context, text, &bytes, &len) != 0) {{\n\
+         \x20       return refuse(ctx, 1);\n\
+         \x20   }}\n\
+         \x20   int32_t status = ctx->host->file_write(ctx->host_context, (uint64_t)file,\n\
+         \x20                                          len > 0 ? bytes : 0, (int64_t)len);\n\
+         \x20   if (status == BN_HOST_ERR_BROKEN_PIPE) {{\n\
+         \x20       return refuse(ctx, 32);\n\
+         \x20   }}\n\
+         \x20   if (status != 0) {{\n\
+         \x20       return refuse(ctx, 1);\n\
+         \x20   }}\n\
+         \x20   return 0;\n\
+         }}\n"
+    )
+}
+
+/// The interface hash `bni` and `bnc` compute for the library `archive` that
+/// `entry` imports.
+fn resolved_interface_hash(entry: &Path, archive: &str) -> [u8; 32] {
+    let mut session = bn_frontend::frontend_session::FrontendSession::default();
+    let module = bn_frontend::prepare::prepare(
+        entry,
+        &mut session,
+        &std::collections::BTreeMap::default(),
+        &[],
+    )
+    .unwrap_or_else(|error| panic!("the program lowers: {:?}", error.diagnostic()))
+    .validated
+    .into_module();
+    module
+        .library_bindings
+        .values()
+        .find(|table| table.archive == archive)
+        .and_then(|table| table.interface_hash)
+        .unwrap_or_else(|| panic!("a resolved interface hash for {archive}"))
+}
+
+/// A host file handle belongs to the library that opened it: another library
+/// that writes to it is refused as with a closed handle, on both backends, and
+/// the owner's file is left as it was.
+#[test]
+fn host_file_owner_refuses_another_library_on_both_backends() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = shapes_program();
+    let root = directory.path();
+    let modules = directory.join("modules/bn");
+    fs::write(modules.join("BNAbiForeign.bn"), FOREIGN_MODULE).expect("write BNAbiForeign.bn");
+    fs::write(modules.join("BNAbiForeign.binding"), FOREIGN_BINDING)
+        .expect("write BNAbiForeign.binding");
+    let main_bn = directory.join("main.bn");
+    fs::write(&main_bn, OWNER_PROGRAM).expect("write the program");
+    let source = foreign_c_source(&resolved_interface_hash(&main_bn, "bn_abi_foreign"));
+
+    // bnc links the foreign library's static archive.
+    let lib_dir = directory.join("foreign-lib");
+    fs::create_dir_all(&lib_dir).expect("create foreign-lib");
+    let c_path = directory.join("foreign.c");
+    fs::write(&c_path, &source).expect("write foreign.c");
+    let object = directory.join("foreign.o");
+    let cc_bin = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let compiled = Command::new(&cc_bin)
+        .args(["-Wall", "-Werror", "-c", "-I"])
+        .arg(header.parent().expect("header directory"))
+        .arg(&c_path)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .expect("compile foreign.c");
+    assert!(
+        compiled.status.success(),
+        "foreign.c: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let archive = lib_dir.join(if cfg!(windows) {
+        "bn_abi_foreign.lib"
+    } else {
+        "libbn_abi_foreign.a"
+    });
+    let archived = Command::new("llvm-ar")
+        .arg("crs")
+        .arg(&archive)
+        .arg(&object)
+        .output()
+        .expect("archive foreign.o");
+    assert!(archived.status.success(), "llvm-ar failed");
+
+    // bni loads the same library as a provider shared object.
+    set_owner_only_write_mode(root);
+    let provider_root = root.join("providers");
+    let arch_dir = provider_root.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+    set_owner_only_write_mode(&provider_root);
+    set_owner_only_write_mode(&arch_dir);
+    compile_shared_provider(
+        &header,
+        &directory.join("foreign_shared.c"),
+        &source,
+        &arch_dir.join(dyn_shared_lib_name("bn_abi_foreign")),
+    );
+
+    let config = directory.join("bnconfig-owner.toml");
+    fs::write(
+        &config,
+        "[host.filesystem]\nmode = 'allow'\n[host.libraries]\nnative_roots = [\"providers\"]\n",
+    )
+    .expect("write policy config");
+    let artifact = compile_policy_binary(
+        root,
+        "owner",
+        &["--library-path".to_owned(), lib_dir.display().to_string()],
+    );
+    let owned = directory.join("owned.txt");
+    for backend in ["bni", "bnc"] {
+        fs::write(&owned, "").expect("reset owned.txt");
+        let mut command = if backend == "bni" {
+            let mut command = bni();
+            command.arg("run").arg(&main_bn).env("BN_HOME", root);
+            command
+        } else {
+            Command::new(&artifact)
+        };
+        command
+            .current_dir(root)
+            .env("BN_HOST_CONFIG", &config)
+            .env_remove("BN_LIBRARY_PATH");
+        let output = run(&mut command, None, TOOL_TIMEOUT).expect("run the owner program");
+        assert!(
+            output.status.success(),
+            "{backend} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            OWNER_OUTPUT,
+            "{backend}"
+        );
+        assert_eq!(
+            fs::read_to_string(&owned).expect("read owned.txt"),
+            "mine;end",
+            "{backend}: owned.txt contents"
+        );
+    }
+}

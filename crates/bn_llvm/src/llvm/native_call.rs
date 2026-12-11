@@ -22,7 +22,8 @@ use crate::native_args::{
     extract_handle, extract_int32, extract_int64,
 };
 pub(crate) use crate::native_args::{
-    emit_adopt_report, emit_program_context, symbol_takes_context,
+    context_owner, emit_adopt_report, emit_library_owners, emit_program_context,
+    symbol_takes_context,
 };
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConvention};
 
@@ -318,7 +319,8 @@ pub(crate) fn lower_native_call_into(
 
     if takes_context {
         let reg = format!("abictx{dest}");
-        call_args.push(emit_program_context(text, &reg));
+        let owner = context_owner(analysis.module, &binding.symbol);
+        call_args.push(emit_program_context(text, &reg, owner));
     }
 
     if binding.receiver == Receiver::Instance && !arguments.is_empty() {

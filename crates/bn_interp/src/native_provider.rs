@@ -40,6 +40,8 @@ pub struct NativeProvider(std::sync::Arc<NativeProviderInner>);
 #[derive(Debug)]
 pub struct NativeProviderInner {
     library: String,
+    /// The archive the binding names: the owner of the host files it opens.
+    owner: crate::LibraryOwner,
     members: HashMap<String, Member>,
     thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
@@ -146,6 +148,7 @@ impl NativeProvider {
         }
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
+            owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks,
@@ -202,6 +205,7 @@ impl NativeProvider {
         }
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
+            owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks: HashMap::new(),
@@ -292,6 +296,7 @@ impl NativeProvider {
             span,
         )?;
         let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy, host.files);
+        frame.set_owner(std::sync::Arc::clone(&self.owner));
         if let Some(arc) = host.arc {
             frame.set_arc(arc);
         }
@@ -540,6 +545,7 @@ impl NativeProvider {
     ) -> Option<bool> {
         let entry = *self.hooks.get(symbol)?;
         let mut frame = LibraryCall::with_lazy_clock(host.output, host.policy, host.files);
+        frame.set_owner(std::sync::Arc::clone(&self.owner));
         let outcome =
             frame.with_context(|ctx| entry.call(ctx, &[bn_abi::thunk::Argument::Handle(id)]));
         Some(outcome.is_ok())
@@ -580,6 +586,7 @@ impl NativeProvider {
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
+        frame.set_owner(std::sync::Arc::clone(&self.owner));
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             ready.entry.call(
@@ -618,6 +625,7 @@ impl NativeProvider {
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
+        frame.set_owner(std::sync::Arc::clone(&self.owner));
         frame.set_arc(arc);
         let outcome = frame.with_context(|ctx| {
             await_entry.call(

@@ -133,7 +133,8 @@ pub(crate) fn lower_dispatch_emission(
                 }
                 (r("argbase"), arguments.len())
             };
-            let ctx_arg = crate::native_call::emit_program_context(text, &format!("abictx{d}"));
+            let ctx_arg =
+                crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
             let submit = if queue.is_some() {
                 let args = vec![
                     ctx_arg,
@@ -212,7 +213,8 @@ pub(crate) fn lower_dispatch_emission(
             let result = T::Array(32, Box::new(T::I8));
             text.entry_alloca(format!("dispatchresult{d}"), result);
             text.entry_alloca(format!("dispatcherror{d}"), T::Array(24, Box::new(T::I8)));
-            let ctx_arg = crate::native_call::emit_program_context(text, &format!("abictx{d}"));
+            let ctx_arg =
+                crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
             let args = vec![
                 ctx_arg,
                 (T::I64, r("ticket")),

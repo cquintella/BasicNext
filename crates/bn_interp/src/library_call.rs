@@ -39,6 +39,9 @@ pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
 /// `file_close`; it closes what is left when the program ends.
 pub type LibraryFiles = std::sync::Arc<std::sync::Mutex<HostFiles>>;
 
+/// The archive of a native library, the owner of the host files it opens.
+pub type LibraryOwner = std::sync::Arc<[u8]>;
+
 /// Copied texts from a [`bn_report`] so callers need no raw-pointer reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReportTexts {
@@ -53,6 +56,8 @@ struct Frame<'a> {
     policy: bn_rt::Policy,
     timestamp_ms: Option<i64>,
     files: crate::LibraryFiles,
+    /// The archive of the called library: the owner of the files it opens.
+    owner: LibraryOwner,
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
@@ -121,6 +126,7 @@ impl<'a> LibraryCall<'a> {
                 policy,
                 timestamp_ms,
                 files,
+                owner: LibraryOwner::default(),
                 last_error: None,
                 invoker: None,
                 arc: None,
@@ -129,6 +135,11 @@ impl<'a> LibraryCall<'a> {
             report: bn_report::empty(),
             ctx: bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut()),
         }
+    }
+
+    /// Names the called library: the files it opens are its own.
+    pub fn set_owner(&mut self, owner: LibraryOwner) {
+        self.frame.get_mut().owner = owner;
     }
 
     /// Attaches the executor's ARC core for library object registration and lookup.
@@ -353,13 +364,12 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().open(path, mode)
     }
 
-    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles) -> T) -> T {
-        body(
-            &mut self
-                .files
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+    fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
+        let mut files = self
+            .files
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        body(&mut files, &self.owner)
     }
 
     fn timestamp_ms(&mut self) -> i64 {
