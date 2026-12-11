@@ -133,3 +133,144 @@ fn task_state_1_a_pool_without_workers_refuses_and_fails_the_task() {
         "the refused task does not leave a waiter hanging"
     );
 }
+
+/// Runs the test `name` alone in a child process (live-string counts are
+/// process-wide); returns `true` in the child, where the test body runs.
+fn in_child(name: &str) -> bool {
+    const CHILD: &str = "BN_TASK_OWNER_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let output = crate::string::reexec::run_exact_child(name, CHILD);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the child ran no test named {name}"
+    );
+    false
+}
+
+fn bn_string(text: &[u8]) -> *mut std::ffi::c_char {
+    crate::string::bn_rt_str_from_bytes(text.as_ptr(), text.len())
+}
+
+fn string_value(ptr: *mut std::ffi::c_char) -> BnCallbackValue {
+    let mut value = BnCallbackValue::null();
+    value.kind = bn_abi::callback::BnCallbackValueKind::String;
+    value.payload.bytes.data = ptr.cast::<u8>().cast_const();
+    value
+}
+
+#[test]
+fn task_owner_1_a_string_result_outlives_repeated_awaits_and_is_released_once() {
+    if !in_child(
+        "task_abi::task_abi_tests::task_owner_1_a_string_result_outlives_repeated_awaits_and_is_released_once",
+    ) {
+        return;
+    }
+    let before = crate::string::live_string_count();
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    publisher.start();
+    publisher.publish(string_value(bn_string(b"done")), BnCallbackError::empty());
+    for _ in 0..3 {
+        // Each AWAIT hands the caller its own reference, which it releases.
+        let result = cell
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .result
+            .0;
+        super::retain_await_result(result);
+        let text = super::result_string(&result);
+        assert_eq!(crate::string::bn_rt_str_release(text), 0);
+    }
+    assert_eq!(
+        crate::string::live_string_count(),
+        before + 1,
+        "the task keeps one"
+    );
+    drop(cell);
+    assert_eq!(crate::string::live_string_count(), before, "released once");
+}
+
+#[test]
+fn task_owner_1_an_unwinding_task_releases_what_it_wrote() {
+    if !in_child("task_abi::task_abi_tests::task_owner_1_an_unwinding_task_releases_what_it_wrote")
+    {
+        return;
+    }
+    let before = crate::string::live_string_count();
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let mut slots = super::TaskSlots::new();
+        publisher.start();
+        slots.result = string_value(bn_string(b"partial"));
+        slots.error.message = bn_string(b"half an error");
+        panic!("simulated unwind after the task wrote its slots");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(super::wait_terminal(&cell, WAIT), Some(TaskState::Failed));
+    drop(cell);
+    assert_eq!(crate::string::live_string_count(), before);
+}
+
+#[test]
+fn task_owner_1_an_error_message_is_released_once() {
+    if !in_child("task_abi::task_abi_tests::task_owner_1_an_error_message_is_released_once") {
+        return;
+    }
+    let before = crate::string::live_string_count();
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    let mut error = error_with(5);
+    error.message = bn_string(b"task failed");
+    publisher.publish(BnCallbackValue::null(), error);
+    assert_eq!(state_of(&cell), TaskState::Failed);
+    drop(cell);
+    assert_eq!(crate::string::live_string_count(), before);
+}
+
+#[test]
+fn task_owner_1_a_refused_task_releases_its_arguments() {
+    if !in_child("task_abi::task_abi_tests::task_owner_1_a_refused_task_releases_its_arguments") {
+        return;
+    }
+    let before = crate::string::live_string_count();
+    let argument = bn_string(b"argument");
+    let arguments = vec![super::SendValue(string_value(argument))];
+    super::retain_string_args(&arguments);
+    let guard = super::ArgsGuard(arguments);
+    let pool = CoreTaskPool::with_workers(0);
+    assert!(pool.try_submit(Box::new(move || drop(guard))).is_err());
+    // The caller's own reference is all that is left.
+    assert_eq!(crate::string::live_string_count(), before + 1);
+    assert_eq!(crate::string::bn_rt_str_release(argument), 0);
+    assert_eq!(crate::string::live_string_count(), before);
+}
+
+/// A task result outside the task scalars breaks the contract: the task
+/// fails, and nothing is released on whatever thread drops it.
+#[test]
+fn task_owner_1_a_handle_result_fails_the_task() {
+    let cell = new_task_cell();
+    let publisher = TaskPublisher::new(Arc::clone(&cell));
+    let mut handle = BnCallbackValue::null();
+    handle.kind = bn_abi::callback::BnCallbackValueKind::Handle;
+    handle.payload.handle = 41;
+    publisher.publish(handle, BnCallbackError::empty());
+    let outcome = cell
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(outcome.state, TaskState::Failed);
+    assert_eq!(
+        outcome.result.0.kind,
+        bn_abi::callback::BnCallbackValueKind::Null
+    );
+}

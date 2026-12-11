@@ -130,10 +130,49 @@ impl TaskState {
     }
 }
 
+/// The BN string a task result holds, if any.
+#[allow(
+    unsafe_code,
+    reason = "reads the string pointer of a String callback value"
+)]
+fn result_string(value: &BnCallbackValue) -> *mut c_char {
+    if value.kind != BnCallbackValueKind::String {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: when kind is String, `payload.bytes.data` is a BN string pointer.
+    unsafe { value.payload.bytes.data }
+        .cast::<c_char>()
+        .cast_mut()
+}
+
+/// Releases the one reference a task holds on its string result and its
+/// error message (a BN string or an `Error` record; both are refcounted).
+fn release_owned(result: &BnCallbackValue, error: &BnCallbackError) {
+    let text = result_string(result);
+    if !text.is_null() {
+        bn_rt_str_release(text);
+    }
+    if !error.message.is_null() {
+        bn_rt_str_release(error.message);
+    }
+}
+
+/// Whether a task may hand `value` back: the task scalars only (`VOID`,
+/// `BOOLEAN`, `INTEGER`, `FLOAT`, `STRING`).
+fn is_task_scalar(value: &BnCallbackValue) -> bool {
+    matches!(
+        value.kind,
+        BnCallbackValueKind::Null
+            | BnCallbackValueKind::Boolean
+            | BnCallbackValueKind::Integer
+            | BnCallbackValueKind::Float
+            | BnCallbackValueKind::String
+    )
+}
+
 #[derive(Debug)]
 struct TaskOutcome {
     state: TaskState,
-    owner_thread: std::thread::ThreadId,
     result: SendValue,
     error: SendError,
 }
@@ -142,7 +181,6 @@ impl TaskOutcome {
     fn new() -> Self {
         Self {
             state: TaskState::Pending,
-            owner_thread: std::thread::current().id(),
             result: SendValue(BnCallbackValue::null()),
             error: SendError(BnCallbackError::empty()),
         }
@@ -150,30 +188,50 @@ impl TaskOutcome {
 }
 
 impl Drop for TaskOutcome {
-    #[allow(
-        unsafe_code,
-        reason = "releases owned BN string result and non-ErrorRecord error message when CoreTask is destroyed"
-    )]
     fn drop(&mut self) {
-        if self.result.0.kind == BnCallbackValueKind::String {
-            // SAFETY: when kind is String, `payload.bytes.data` is the task's owned BN string pointer.
-            let ptr = unsafe { self.result.0.payload.bytes.data.cast::<c_char>().cast_mut() };
-            if !ptr.is_null() {
-                bn_rt_str_release(ptr);
-            }
-        } else if self.result.0.kind == BnCallbackValueKind::Handle
-            && std::thread::current().id() == self.owner_thread
-        {
-            // SAFETY: when kind is Handle and running on the owning thread,
-            // `payload.handle` belongs to this thread's ARC core.
-            let handle = unsafe { self.result.0.payload.handle };
-            if handle != 0 {
-                let _ = crate::arc_abi::bn_rt_arc_release(handle, 0, 0);
-            }
+        release_owned(&self.result.0, &self.error.0);
+    }
+}
+
+/// The result and error slots a task writes. Until the job takes them for
+/// publication they own what the task wrote, so a job that unwinds releases
+/// it.
+struct TaskSlots {
+    result: BnCallbackValue,
+    error: BnCallbackError,
+}
+
+impl TaskSlots {
+    const fn new() -> Self {
+        Self {
+            result: BnCallbackValue::null(),
+            error: BnCallbackError::empty(),
         }
-        let msg = self.error.0.message;
-        if !msg.is_null() {
-            bn_rt_str_release(msg);
+    }
+
+    const fn result_ptr(&mut self) -> *mut BnCallbackValue {
+        &raw mut self.result
+    }
+
+    const fn error_ptr(&mut self) -> *mut BnCallbackError {
+        &raw mut self.error
+    }
+
+    /// Hands what the task wrote to the caller; the slots are left empty.
+    fn take(mut self) -> (BnCallbackValue, BnCallbackError) {
+        (
+            std::mem::replace(&mut self.result, BnCallbackValue::null()),
+            std::mem::replace(&mut self.error, BnCallbackError::empty()),
+        )
+    }
+}
+
+impl Drop for TaskSlots {
+    fn drop(&mut self) {
+        if is_task_scalar(&self.result) {
+            release_owned(&self.result, &self.error);
+        } else if !self.error.message.is_null() {
+            bn_rt_str_release(self.error.message);
         }
     }
 }
@@ -223,9 +281,16 @@ impl TaskPublisher {
         self.finish(result, error);
     }
 
-    fn finish(&self, result: BnCallbackValue, error: BnCallbackError) {
+    fn finish(&self, mut result: BnCallbackValue, mut error: BnCallbackError) {
         if self.published.replace(true) {
             return;
+        }
+        if !is_task_scalar(&result) {
+            // Outside the task contract: not adopted, never released here.
+            result = BnCallbackValue::null();
+            if error.code == 0 {
+                error.code = STATUS_TASK_FAILED.cast_unsigned();
+            }
         }
         let (lock, condvar) = &*self.cell;
         let mut outcome = lock
@@ -495,8 +560,9 @@ pub extern "C" fn bn_rt_core_async_submit(
         publisher.start();
         let context_guard = guard;
         let args_guard = args_guard;
-        let mut result = BnCallbackValue::null();
-        let mut error = BnCallbackError::empty();
+        let mut slots = TaskSlots::new();
+        let result = slots.result_ptr();
+        let error = slots.error_ptr();
         // The task's output is handed to its caller before it is marked
         // done, so the `AWAIT` that sees it done forwards that output.
         let mut status = 0;
@@ -507,13 +573,14 @@ pub extern "C" fn bn_rt_core_async_submit(
                         context_guard.context,
                         args_guard.0.as_ptr().cast::<BnCallbackValue>(),
                         u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
-                        &raw mut result,
-                        &raw mut error,
+                        result,
+                        error,
                     )
                 })
             });
         });
         drop(args_guard);
+        let (result, mut error) = slots.take();
         if status != 0 && error.code == 0 {
             error.code = status;
         }
@@ -546,25 +613,12 @@ pub extern "C" fn bn_rt_core_async_submit(
     STATUS_OK
 }
 
-#[allow(
-    unsafe_code,
-    reason = "retains an owned String or Handle callback result before handing it to AWAIT caller"
-)]
-fn retain_await_result(result: BnCallbackValue) -> bool {
-    if result.kind == BnCallbackValueKind::String {
-        // SAFETY: `payload.bytes.data` is a valid BN string pointer produced by the task.
-        let ptr = unsafe { result.payload.bytes.data.cast::<c_char>().cast_mut() };
-        if !ptr.is_null() {
-            bn_rt_str_retain(ptr);
-        }
-    } else if result.kind == BnCallbackValueKind::Handle {
-        // SAFETY: `payload.handle` is a valid ARC handle id when kind is Handle.
-        let handle = unsafe { result.payload.handle };
-        if handle != 0 && crate::arc_abi::bn_rt_arc_retain(handle, 0, 0) < 0 {
-            return false;
-        }
+/// Gives the `AWAIT` caller its own reference to a string result.
+fn retain_await_result(result: BnCallbackValue) {
+    let text = result_string(&result);
+    if !text.is_null() {
+        bn_rt_str_retain(text);
     }
-    true
 }
 
 /// Awaits a core `Task` handle up to `timeout_ms` (`1..=60000`) and writes the
@@ -630,13 +684,8 @@ pub extern "C" fn bn_rt_core_async_await(
     drop(guard);
     crate::console::forward_task_output();
 
-    if !out_result.is_null() && error.code == 0 && !retain_await_result(result) {
-        return record_error(
-            ctx,
-            STATUS_TASK_FAILED,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.core_task_failed"),
-        );
+    if !out_result.is_null() && error.code == 0 {
+        retain_await_result(result);
     }
 
     if !out_result.is_null() {
