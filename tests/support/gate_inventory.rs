@@ -18,6 +18,46 @@ pub enum RuleSite {
     Command(&'static str),
 }
 
+/// The six evidence cases every rule needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CaseId {
+    /// Accepts a conforming revision.
+    C1,
+    /// Rejects one known violation for the intended reason.
+    C2,
+    /// Names the offending component and rule, leaving an unrelated one clean.
+    C3,
+    /// A new workspace member is included or explicitly excluded.
+    C4,
+    /// Detects a stale path, exception or registration.
+    C5,
+    /// Fails when a required input, tool or result is unavailable.
+    C6,
+}
+
+/// Every case ID, in order.
+pub const CASE_IDS: [CaseId; 6] = [
+    CaseId::C1,
+    CaseId::C2,
+    CaseId::C3,
+    CaseId::C4,
+    CaseId::C5,
+    CaseId::C6,
+];
+
+/// The executable test that is the evidence of one case.
+#[derive(Clone, Copy, Debug)]
+pub enum Binding {
+    /// The row's own rule test: it runs the production check on the real,
+    /// conforming tree (only for a `RuleSite::RustTest` row).
+    RuleTest,
+    /// A `#[test]` function, named by its file and function.
+    Test {
+        file: &'static str,
+        test: &'static str,
+    },
+}
+
 /// One registered rule.
 #[derive(Clone, Copy, Debug)]
 pub struct GateRow {
@@ -29,7 +69,11 @@ pub struct GateRow {
     pub configuration: &'static str,
     /// Existing regression tests of this rule, by function name, in `owner`
     /// (or in the Rust file that drives `owner` for a shell rule: `driver`).
-    pub cases: &'static [&'static str],
+    pub regressions: &'static [&'static str],
+    /// The tests that are this rule's C1–C6 evidence. A missing case is
+    /// reported by `tests/gate_cases.rs`; it blocks once the matrix is
+    /// enforced.
+    pub evidence: &'static [(CaseId, Binding)],
     /// The Rust file whose tests exercise a shell rule; empty for Rust rules.
     pub driver: &'static str,
 }
@@ -75,7 +119,8 @@ const fn shell(
         invocation: REPOSITORY,
         scope,
         configuration,
-        cases,
+        regressions: cases,
+        evidence: &[],
         driver,
     }
 }
@@ -96,7 +141,8 @@ const fn rust(
         invocation,
         scope,
         configuration,
-        cases,
+        regressions: cases,
+        evidence: &[(CaseId::C1, Binding::RuleTest)],
         driver: "",
     }
 }
@@ -129,7 +175,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         invocation: BATTERY_GATES,
         scope: "every workspace package",
         configuration: "rustfmt defaults, edition from Cargo.toml",
-        cases: &[],
+        regressions: &[],
+        evidence: &[],
         driver: "",
     },
     GateRow {
@@ -139,7 +186,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         invocation: BATTERY_GATES,
         scope: "every workspace package and target",
         configuration: "workspace lints in Cargo.toml",
-        cases: &[],
+        regressions: &[],
+        evidence: &[],
         driver: "",
     },
     // tests/check-shared-cores.sh

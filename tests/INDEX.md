@@ -79,6 +79,14 @@ and the documentation targets), with every other test of those targets as a
 case of one row. `gate_index.rs` discovers the rules independently and
 fails with the rule ID of any unregistered, missing or duplicated one.
 
+### `gate_cases` — gate evidence
+
+Type: integration, in process. When: bucket close and CI. Status: wired.
+Each inventory row binds its cases C1–C6 to `#[test]` functions
+(`support/gate_evidence.rs` validates them). A binding that matches zero
+tests, a case mapped twice, or a rule-test binding on a row without one
+fails. Missing cases are listed by the ignored `report_missing_cases`.
+
 ### Core documentation gates
 
 These standalone targets run in the sprint gate and at bucket close.
