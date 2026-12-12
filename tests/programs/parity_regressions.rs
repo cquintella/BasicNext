@@ -311,7 +311,7 @@ fn objects_in_vector_rows_are_released_once() {
 }
 
 /// `BNMath` range constants read through the `Limits` class fold to the
-/// same values as the module members (bnstd/language/0.7/math.md: one storage location).
+/// same values as the module members (BNMath contract: one storage location).
 #[test]
 fn bnmath_limits_class_reads_the_range_constants() {
     let directory = TestDir::new("bnmath-limits").expect("create directory");

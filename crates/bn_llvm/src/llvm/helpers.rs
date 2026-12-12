@@ -477,7 +477,7 @@ pub(crate) fn parse_float_constant(value: &str) -> Option<f64> {
 /// The identity of floating-point addition, `-0.0`: `-0.0 + x` is `x` for
 /// every `x`, both zeros included, while `+0.0 + -0.0` is `+0.0`. A float
 /// constant or copy written as `fadd` with it, and a negation written as
-/// `fsub` from it, keep the sign of zero (bnstd/language/0.7/math.md, "Numeric model").
+/// `fsub` from it, keep the sign of zero (0.7.md, "Operators": IEEE 754).
 pub(crate) fn float_additive_identity() -> crate::ir::LlvmOperand {
     crate::ir::LlvmOperand::float(-0.0)
 }

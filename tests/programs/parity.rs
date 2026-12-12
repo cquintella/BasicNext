@@ -1073,7 +1073,7 @@ fn stale_net_handles_stay_closed_across_backends() {
 
 /// `BNDispatch` failures carry the shared `bn_rt::dispatch_error` report on
 /// both backends, and the synchronization classes are one implementation
-/// (`bn_rt::dispatch_sync`); bnstd/language/0.7/bndispatch.md "Synchronization" and "Errors".
+/// (`bn_rt::dispatch_sync`); BNDispatch contract "Synchronization" and "Errors".
 #[test]
 fn dispatch_errors_match_across_backends() {
     let path = "tests/host/dispatch_errors.bn";

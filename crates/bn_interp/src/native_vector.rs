@@ -440,7 +440,7 @@ pub(crate) struct Region {
 
 /// The arguments with each writable region replaced by the vector of its
 /// current elements, and the regions to write back, in parameter order. A
-/// region passed where the member takes a vector (bnstd/language/0.7/math.md: "a vector or
+/// region passed where the member takes a vector (its library contract: "a vector or
 /// region") is read the same way and not written back.
 ///
 /// # Errors

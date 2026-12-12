@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A signed zero is a value (bnstd/language/0.7/math.md, "Numeric model"): constants, unary
+//! A signed zero is a value (BNMath contract, "Numeric model"): constants, unary
 //! minus, copies and products keep its sign, the same on both backends.
 
 use super::support::{TestDir, bnc, bni, run};

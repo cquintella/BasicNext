@@ -12,7 +12,6 @@ Project code must not be placed there.
 `BNString` is distributed by `bnstd` as a source-only extras module:
 `CLASS String` + `CLASS Tokenizer`
 over the primary `STRING` (Carlos 2026-09-12). Import as `IMPORT BNString AS S`.
-See `bnstd/language/0.7/bnstring.md` (in the bnstd repository).
 Install it into the configured home's `share/bn/modules/bn` directory. It needs
 no binding descriptor or native archive.
 
