@@ -60,8 +60,7 @@ Decided (BDFL decision, 2026-10-10). `CIDR.Parse(text)` accepts
 
 Anything else is `Net.INVALID_ARGUMENT`. `10.0.0.0/08`, `10.0.0.0/+8` and
 `10.0.0.1/8` are refused; `10.0.0.0/8`, `2001:db8::/32` and `0.0.0.0/0`
-are accepted. Every CIDR the library reads follows the same rule (a
-`BNWeb` `EgressPolicy` list included).
+are accepted. Every CIDR that `HOST.Net` reads follows the same rule.
 
 ## TCP
 
