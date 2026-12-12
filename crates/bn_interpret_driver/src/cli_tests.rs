@@ -24,8 +24,8 @@ const TOOL_ERROR: u8 = 2;
     clippy::unnecessary_wraps,
     reason = "the signature is cli::Protocols::lsp"
 )]
-fn protocol_ok() -> Result<(), String> {
-    Ok(())
+fn protocol_ok() -> Result<ExitCode, String> {
+    Ok(ExitCode::SUCCESS)
 }
 
 fn protocol_failed() -> Result<(), String> {

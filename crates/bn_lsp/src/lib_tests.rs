@@ -828,8 +828,7 @@ fn queued_changes_use_the_latest_text_without_crossing_a_request() {
     }
     let (mut documents, mut paths) = (HashMap::new(), HashMap::new());
     let (latest, next) =
-        super::apply_queued_changes(&server, &mut documents, &mut paths, change(1))
-            .expect("apply edit batch");
+        super::apply_queued_changes(&server, &mut documents, &mut paths, change(1));
     assert_eq!(latest.expect("edited URI").as_str(), uri);
     assert!(documents[&uri].text.contains("PRINT 2"));
     assert!(matches!(next, Some(Message::Request(_))));

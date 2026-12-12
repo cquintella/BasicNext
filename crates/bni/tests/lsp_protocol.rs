@@ -239,7 +239,11 @@ fn file_uri(path: &std::path::Path) -> String {
 fn advertised_requests_and_full_sync_change() {
     let mut client = LspClient::spawn();
     let initialized = initialize(&mut client, 1);
-    assert!(initialized["result"].get("completionProvider").is_some());
+    assert!(
+        initialized["result"]["capabilities"]
+            .get("completionProvider")
+            .is_some()
+    );
 
     // An unsaved buffer in a real directory, as an editor names it (a
     // drive-less `file:///tmp/…` is not a Windows editor URI).
@@ -415,4 +419,150 @@ fn hostile_buffers_keep_the_server_up() {
     }));
     assert!(client.receive_id(3)["result"].is_array());
     client.shutdown(4);
+}
+
+impl LspClient {
+    /// Sends `exit` and returns the server's exit status (`None` when it is
+    /// still running after the deadline, which kills it).
+    fn exit_status(mut self) -> Option<i32> {
+        self.send(&json!({"jsonrpc": "2.0", "method": "exit", "params": null}));
+        self.stdin.take();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(status) = self.child.try_wait().expect("poll LSP exit") {
+                return status.code();
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn assert_running(&mut self) {
+        assert!(
+            self.child.try_wait().expect("poll LSP process").is_none(),
+            "the LSP server is still running"
+        );
+    }
+}
+
+/// The request methods the server advertises in its capabilities.
+const ADVERTISED_REQUESTS: [&str; 6] = [
+    "textDocument/completion",
+    "textDocument/definition",
+    "textDocument/references",
+    "textDocument/hover",
+    "textDocument/documentSymbol",
+    "textDocument/foldingRange",
+];
+
+#[test]
+fn initialize_result_holds_the_capabilities() {
+    let mut client = LspClient::spawn();
+    let initialized = initialize(&mut client, 1);
+    let result = initialized["result"]
+        .as_object()
+        .expect("initialize answers with an InitializeResult object");
+    for key in result.keys() {
+        assert!(
+            key == "capabilities" || key == "serverInfo",
+            "unexpected member {key} beside the capabilities: {initialized}"
+        );
+    }
+    let capabilities = &result["capabilities"];
+    for provider in [
+        "completionProvider",
+        "definitionProvider",
+        "referencesProvider",
+        "hoverProvider",
+        "documentSymbolProvider",
+        "foldingRangeProvider",
+        "textDocumentSync",
+    ] {
+        assert!(
+            capabilities.get(provider).is_some(),
+            "{provider} is not under result.capabilities: {initialized}"
+        );
+    }
+    client.shutdown(2);
+}
+
+#[test]
+fn invalid_params_answer_the_request_and_keep_the_session() {
+    let mut client = LspClient::spawn();
+    initialize(&mut client, 1);
+    // Malformed notifications are dropped; they do not end the session.
+    for method in [
+        "textDocument/didOpen",
+        "textDocument/didChange",
+        "textDocument/didClose",
+    ] {
+        client.send(&json!({"jsonrpc": "2.0", "method": method, "params": {}}));
+    }
+    let mut id = 10;
+    for method in ADVERTISED_REQUESTS {
+        client.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {}}));
+        let answer = client.receive_id(id);
+        assert_eq!(
+            answer["error"]["code"],
+            json!(-32602),
+            "{method} with invalid params answers InvalidParams: {answer}"
+        );
+        id += 1;
+    }
+    let directory = TestDirectory::new("basic next lsp");
+    let uri = &file_uri(&directory.join("after-invalid.bn"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "textDocument/foldingRange",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    assert!(
+        client.receive_id(id)["result"].is_array(),
+        "a valid request after the invalid ones is answered"
+    );
+    client.assert_running();
+    client.shutdown(id + 1);
+}
+
+#[test]
+fn requests_after_shutdown_are_rejected() {
+    let mut client = LspClient::spawn();
+    initialize(&mut client, 1);
+    client.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null}));
+    assert!(client.receive_id(2)["result"].is_null());
+    let directory = TestDirectory::new("basic next lsp");
+    let uri = &file_uri(&directory.join("after-shutdown.bn"));
+    client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "textDocument/foldingRange",
+        "params": {"textDocument": {"uri": uri}}
+    }));
+    let answer = client.receive_id(3);
+    assert_eq!(
+        answer["error"]["code"],
+        json!(-32600),
+        "a request after shutdown answers InvalidRequest: {answer}"
+    );
+    client.send(&json!({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": null}));
+    assert_eq!(client.receive_id(4)["error"]["code"], json!(-32600));
+    assert_eq!(
+        client.exit_status(),
+        Some(0),
+        "exit after shutdown ends with 0"
+    );
+}
+
+#[test]
+fn exit_without_shutdown_ends_with_status_1() {
+    let mut client = LspClient::spawn();
+    initialize(&mut client, 1);
+    assert_eq!(
+        client.exit_status(),
+        Some(1),
+        "exit without shutdown ends with 1"
+    );
 }

@@ -11,15 +11,15 @@
     reason = "DEC-55 tier 3"
 )]
 
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, process::ExitCode};
 
-use lsp_server::{Connection, Message, Notification, Request, Response};
+use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     CompletionItem, CompletionOptions, CompletionParams, CompletionResponse,
     Diagnostic as LspDiagnostic, DiagnosticSeverity, DidChangeTextDocumentParams,
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, GotoDefinitionParams,
-    GotoDefinitionResponse, InitializeParams, Position, ReferenceParams, ServerCapabilities,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    GotoDefinitionResponse, InitializeParams, InitializeResult, Position, ReferenceParams,
+    ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 
 use bn_frontend::{
@@ -151,14 +151,36 @@ fn write_bounded_message(output: &mut impl std::io::Write, msg: &Message) -> std
     output.flush()
 }
 
-/// Runs the bounded LSP service over standard input/output.
+/// Where the session stands in the LSP lifecycle: after `shutdown` every
+/// request is refused and only `exit` is acted on (LSP 3.17).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Running,
+    ShutDown,
+}
+
+impl Lifecycle {
+    /// The process status `exit` ends with: success after `shutdown`, failure
+    /// without it (LSP 3.17, `exit`).
+    fn exit_code(self) -> ExitCode {
+        match self {
+            Self::ShutDown => ExitCode::SUCCESS,
+            Self::Running => ExitCode::FAILURE,
+        }
+    }
+}
+
+/// Runs the bounded LSP service over standard input/output and returns the
+/// status the process ends with.
 ///
 /// # Errors
 ///
-/// Returns a protocol or I/O error when framing, initialization, or message
-/// processing fails.
+/// Returns a protocol or I/O error when framing, initialization, or the
+/// transport fails. Malformed params of a request or notification are not an
+/// error: the request is answered with `InvalidParams`, the notification is
+/// dropped, and the session goes on.
 #[allow(clippy::too_many_lines)]
-pub fn run_stdio() -> Result<(), String> {
+pub fn run_stdio() -> Result<ExitCode, String> {
     let (connection, reader_thread, writer_thread) = bounded_transport().map_err(|error| {
         bn_catalog::fill(
             "protocol",
@@ -185,10 +207,14 @@ pub fn run_stdio() -> Result<(), String> {
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
         ..ServerCapabilities::default()
     };
+    let initialize_result = InitializeResult {
+        capabilities,
+        server_info: None,
+    };
     connection
         .initialize_finish(
             initialize_id,
-            serde_json::to_value(capabilities).map_err(|error| error.to_string())?,
+            serde_json::to_value(initialize_result).map_err(|error| error.to_string())?,
         )
         .map_err(|error| format!("LSP initialize response failed: {error}"))?;
 
@@ -198,12 +224,21 @@ pub fn run_stdio() -> Result<(), String> {
     let mut cache = EditorCache::default();
     let mut navigation = NavigationSnapshot::default();
     let mut active: Option<Uri> = None;
-    let mut shutdown = false;
+    let mut lifecycle = Lifecycle::Running;
     let mut pending = None;
     while let Some(message) = pending.take().or_else(|| connection.receiver.recv().ok()) {
         match message {
+            Message::Notification(notification) if notification.method == "exit" => break,
+            Message::Request(request) if lifecycle == Lifecycle::ShutDown => respond_error(
+                &connection,
+                request.id,
+                ErrorCode::InvalidRequest,
+                bn_catalog::text("protocol", "language.after_shutdown").to_owned(),
+            )?,
+            Message::Notification(_) | Message::Response(_) if lifecycle == Lifecycle::ShutDown => {
+            }
             Message::Request(request) if request.method == "shutdown" => {
-                shutdown = true;
+                lifecycle = Lifecycle::ShutDown;
                 connection
                     .sender
                     .send(Message::Response(Response::new_ok(
@@ -231,12 +266,13 @@ pub fn run_stdio() -> Result<(), String> {
                 respond_folding_range(&connection, request, &documents)?;
             }
             Message::Request(request) => respond_unsupported(&connection, request)?,
-            Message::Notification(notification) if notification.method == "exit" => break,
             Message::Notification(notification) if notification.method == "initialized" => {}
             Message::Notification(notification)
                 if notification.method == "textDocument/didOpen" =>
             {
-                let params: DidOpenTextDocumentParams = decode(notification)?;
+                let Some(params) = decode::<DidOpenTextDocumentParams>(notification) else {
+                    continue;
+                };
                 let uri = params.text_document.uri;
                 if !navigation.contains_document(uri.as_str()) {
                     active = Some(uri.clone());
@@ -256,7 +292,7 @@ pub fn run_stdio() -> Result<(), String> {
                 if notification.method == "textDocument/didChange" =>
             {
                 let (latest, next) =
-                    apply_queued_changes(&connection, &mut documents, &mut paths, notification)?;
+                    apply_queued_changes(&connection, &mut documents, &mut paths, notification);
                 pending = next;
                 if let Some(uri) = latest {
                     if !navigation.contains_document(uri.as_str()) {
@@ -276,7 +312,9 @@ pub fn run_stdio() -> Result<(), String> {
             Message::Notification(notification)
                 if notification.method == "textDocument/didClose" =>
             {
-                let params: DidCloseTextDocumentParams = decode(notification)?;
+                let Some(params) = decode::<DidCloseTextDocumentParams>(notification) else {
+                    continue;
+                };
                 close_document(
                     &connection,
                     &params.text_document.uri,
@@ -290,21 +328,55 @@ pub fn run_stdio() -> Result<(), String> {
             }
             Message::Notification(_) | Message::Response(_) => {}
         }
-        if shutdown {
-            // LSP requires exit after shutdown; continue consuming until the client sends it.
-        }
     }
     drop(connection);
     let _ = reader_thread
         .join()
         .map_err(|error| format!("LSP I/O thread failed: {error:?}"))?;
     let _ = writer_thread.join().map_err(|error| format!("{error:?}"))?;
-    Ok(())
+    Ok(lifecycle.exit_code())
 }
 
-fn decode<T: serde::de::DeserializeOwned>(notification: Notification) -> Result<T, String> {
-    serde_json::from_value(notification.params)
-        .map_err(|error| format!("invalid LSP notification: {error}"))
+/// The params of a notification, or `None` when they do not decode: a
+/// notification has no answer, so a malformed one is dropped (DEC-70).
+fn decode<T: serde::de::DeserializeOwned>(notification: Notification) -> Option<T> {
+    serde_json::from_value(notification.params).ok()
+}
+
+/// The id and params of a request. Params that do not decode answer the
+/// request with `InvalidParams` and give `None`; the session goes on.
+fn request_params<T: serde::de::DeserializeOwned>(
+    connection: &Connection,
+    request: Request,
+) -> Result<Option<(RequestId, T)>, String> {
+    match serde_json::from_value(request.params) {
+        Ok(params) => Ok(Some((request.id, params))),
+        Err(error) => {
+            let message = bn_catalog::fill(
+                "protocol",
+                "language.invalid_params",
+                &[("method", &request.method), ("error", &error)],
+            );
+            respond_error(connection, request.id, ErrorCode::InvalidParams, message)?;
+            Ok(None)
+        }
+    }
+}
+
+fn respond_error(
+    connection: &Connection,
+    id: RequestId,
+    code: ErrorCode,
+    message: String,
+) -> Result<(), String> {
+    connection
+        .sender
+        .send(Message::Response(Response::new_err(
+            id,
+            code as i32,
+            message,
+        )))
+        .map_err(|error| error.to_string())
 }
 
 /// Applies only changes already queued when the batch started. A request or
@@ -314,35 +386,33 @@ fn apply_queued_changes(
     documents: &mut HashMap<String, SourceFile>,
     paths: &mut HashMap<String, PathBuf>,
     first: Notification,
-) -> Result<(Option<Uri>, Option<Message>), String> {
+) -> (Option<Uri>, Option<Message>) {
     let queued = connection.receiver.len();
-    let mut latest = apply_change(documents, paths, first)?;
+    let mut latest = apply_change(documents, paths, first);
     for _ in 0..queued {
         match connection.receiver.try_recv() {
             Ok(Message::Notification(change)) if change.method == "textDocument/didChange" => {
-                if let Some(uri) = apply_change(documents, paths, change)? {
+                if let Some(uri) = apply_change(documents, paths, change) {
                     latest = Some(uri);
                 }
             }
-            Ok(other) => return Ok((latest, Some(other))),
+            Ok(other) => return (latest, Some(other)),
             Err(_) => break,
         }
     }
-    Ok((latest, None))
+    (latest, None)
 }
 
 fn apply_change(
     documents: &mut HashMap<String, SourceFile>,
     paths: &mut HashMap<String, PathBuf>,
     notification: Notification,
-) -> Result<Option<Uri>, String> {
-    let params: DidChangeTextDocumentParams = decode(notification)?;
-    let Some(change) = params.content_changes.into_iter().last() else {
-        return Ok(None);
-    };
+) -> Option<Uri> {
+    let params = decode::<DidChangeTextDocumentParams>(notification)?;
+    let change = params.content_changes.into_iter().last()?;
     let uri = params.text_document.uri;
     apply_document(documents, paths, &uri, change.text);
-    Ok(Some(uri))
+    Some(uri)
 }
 
 fn apply_document(
@@ -361,14 +431,12 @@ fn apply_document(
 }
 
 fn respond_unsupported(connection: &Connection, request: Request) -> Result<(), String> {
-    connection
-        .sender
-        .send(Message::Response(Response::new_err(
-            request.id,
-            -32601,
-            "method not implemented".to_string(),
-        )))
-        .map_err(|error| error.to_string())
+    respond_error(
+        connection,
+        request.id,
+        ErrorCode::MethodNotFound,
+        bn_catalog::text("protocol", "language.not_implemented").to_owned(),
+    )
 }
 
 #[allow(deprecated)]
@@ -388,8 +456,9 @@ fn respond_completion(
     documents: &HashMap<String, SourceFile>,
     workspace_root: Option<&PathBuf>,
 ) -> Result<(), String> {
-    let params: CompletionParams = serde_json::from_value(request.params)
-        .map_err(|error| format!("invalid completion params: {error}"))?;
+    let Some((id, params)) = request_params::<CompletionParams>(connection, request)? else {
+        return Ok(());
+    };
     let items = documents
         .get(&params.text_document_position.text_document.uri.to_string())
         .map(|source| {
@@ -405,7 +474,7 @@ fn respond_completion(
         .map_err(|error| error.to_string())?;
     connection
         .sender
-        .send(Message::Response(Response::new_ok(request.id, result)))
+        .send(Message::Response(Response::new_ok(id, result)))
         .map_err(|error| error.to_string())
 }
 
@@ -414,8 +483,9 @@ fn respond_hover(
     request: Request,
     navigation: &NavigationSnapshot,
 ) -> Result<(), String> {
-    let params: lsp_types::HoverParams = serde_json::from_value(request.params)
-        .map_err(|error| format!("invalid hover params: {error}"))?;
+    let Some((id, params)) = request_params::<lsp_types::HoverParams>(connection, request)? else {
+        return Ok(());
+    };
     let uri = params
         .text_document_position_params
         .text_document
@@ -430,7 +500,7 @@ fn respond_hover(
     connection
         .sender
         .send(Message::Response(Response::new_ok(
-            request.id,
+            id,
             serde_json::to_value(result).map_err(|error| error.to_string())?,
         )))
         .map_err(|error| error.to_string())
@@ -441,15 +511,18 @@ fn respond_document_symbols(
     request: Request,
     documents: &HashMap<String, SourceFile>,
 ) -> Result<(), String> {
-    let params: lsp_types::DocumentSymbolParams = serde_json::from_value(request.params)
-        .map_err(|error| format!("invalid document symbol params: {error}"))?;
+    let Some((id, params)) =
+        request_params::<lsp_types::DocumentSymbolParams>(connection, request)?
+    else {
+        return Ok(());
+    };
     let symbols = documents
         .get(&params.text_document.uri.to_string())
         .map_or_else(Vec::new, document_symbols);
     connection
         .sender
         .send(Message::Response(Response::new_ok(
-            request.id,
+            id,
             serde_json::Value::Array(symbols),
         )))
         .map_err(|error| error.to_string())
@@ -486,8 +559,9 @@ fn respond_definition(
     request: Request,
     navigation: &NavigationSnapshot,
 ) -> Result<(), String> {
-    let params: GotoDefinitionParams = serde_json::from_value(request.params)
-        .map_err(|error| format!("invalid definition params: {error}"))?;
+    let Some((id, params)) = request_params::<GotoDefinitionParams>(connection, request)? else {
+        return Ok(());
+    };
     let uri = params
         .text_document_position_params
         .text_document
@@ -498,7 +572,7 @@ fn respond_definition(
     let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
     connection
         .sender
-        .send(Message::Response(Response::new_ok(request.id, value)))
+        .send(Message::Response(Response::new_ok(id, value)))
         .map_err(|error| error.to_string())
 }
 
@@ -507,8 +581,10 @@ fn respond_folding_range(
     request: Request,
     documents: &HashMap<String, SourceFile>,
 ) -> Result<(), String> {
-    let params: lsp_types::FoldingRangeParams =
-        serde_json::from_value(request.params).map_err(|error| error.to_string())?;
+    let Some((id, params)) = request_params::<lsp_types::FoldingRangeParams>(connection, request)?
+    else {
+        return Ok(());
+    };
     let ranges = if let Some(source) = documents.get(&params.text_document.uri.to_string()) {
         compute_folding_ranges(source)
     } else {
@@ -517,7 +593,7 @@ fn respond_folding_range(
     let value = serde_json::to_value(ranges).map_err(|error| error.to_string())?;
     connection
         .sender
-        .send(Message::Response(Response::new_ok(request.id, value)))
+        .send(Message::Response(Response::new_ok(id, value)))
         .map_err(|error| error.to_string())
 }
 
@@ -526,8 +602,9 @@ fn respond_references(
     request: Request,
     navigation: &NavigationSnapshot,
 ) -> Result<(), String> {
-    let params: ReferenceParams = serde_json::from_value(request.params)
-        .map_err(|error| format!("invalid reference params: {error}"))?;
+    let Some((id, params)) = request_params::<ReferenceParams>(connection, request)? else {
+        return Ok(());
+    };
     let uri = params.text_document_position.text_document.uri.to_string();
     let locations = navigation.references(
         &uri,
@@ -537,7 +614,7 @@ fn respond_references(
     let value = serde_json::to_value(locations).map_err(|error| error.to_string())?;
     connection
         .sender
-        .send(Message::Response(Response::new_ok(request.id, value)))
+        .send(Message::Response(Response::new_ok(id, value)))
         .map_err(|error| error.to_string())
 }
 

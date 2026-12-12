@@ -28,7 +28,9 @@ const USAGE: &str =
 /// here; the core knows none of them.
 #[derive(Clone, Copy, Debug)]
 pub struct Protocols {
-    pub lsp: fn() -> Result<(), String>,
+    /// Runs the language server; `Ok` carries the status `exit` ends the
+    /// process with (LSP 3.17: success after `shutdown`, failure without).
+    pub lsp: fn() -> Result<ExitCode, String>,
     pub dap: fn() -> Result<(), String>,
     pub libraries: fn(&mut bn_interp::provider::Providers),
     pub program_entry: fn(Option<&std::path::Path>),
@@ -76,9 +78,9 @@ fn help(version: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn protocol(name: &str, result: Result<(), String>) -> ExitCode {
+fn protocol(name: &str, result: Result<ExitCode, String>) -> ExitCode {
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => status,
         Err(message) => {
             eprintln!("error[{name}]: {message}");
             tool_error()
@@ -121,7 +123,7 @@ fn command(version: &str, mut raw_args: Vec<String>, protocols: Protocols) -> Ex
         }
         "eval" => return eval(raw_args[1..].to_vec()),
         "lsp" => return protocol("LSP", (protocols.lsp)()),
-        "dap" => return protocol("DAP", (protocols.dap)()),
+        "dap" => return protocol("DAP", (protocols.dap)().map(|()| ExitCode::SUCCESS)),
         "dap-console" => return crate::dap_console::command(&raw_args[1..]),
         _ => {}
     }
