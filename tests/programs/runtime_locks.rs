@@ -151,7 +151,7 @@ const LOCKS: &[Lock] = &[
     },
 ];
 
-/// `Gcd` / `Lcm` results that do not fit `INT64` (math.md, "Integer
+/// `Gcd` / `Lcm` results that do not fit `INT64` (bnstd/language/0.7/math.md, "Integer
 /// divisors"): `Gcd(MIN_INT64, 0)` is `2^63`, and `Lcm(2^62, 3)` is
 /// `3 * 2^62`.
 const BNMATH_LOCKS: &[Lock] = &[

@@ -37,7 +37,7 @@ pub const STATUS_TASK_FAILED: i32 = 6;
 const STATUS_INVALID_HANDLE: i32 = 7;
 
 /// `Error.Code` of an `AWAIT` whose task ran `STOP` (0.7.md, "`STOP`";
-/// bndispatch.md, "Errors").
+/// bnstd/language/0.7/bndispatch.md, "Errors").
 pub const STATUS_STOPPED: i32 = 9;
 
 /// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on

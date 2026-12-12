@@ -15,16 +15,16 @@
 | File | Scope |
 | --- | --- |
 | [`arc-conformance.md`](arc-conformance.md) | ARC / lifetime conformance checklist and test fixtures |
-| [`bncompress.md`](bncompress.md) | Standard library module: `BNCompress` data compression and archives contract |
-| [`bncrypto.md`](bncrypto.md) | Standard library module: `BNCrypto` cryptography contract |
-| [`bndata.md`](bndata.md) | Standard library module: `BNData` DataFrames and tabular data |
-| [`bndispatch.md`](bndispatch.md) | Standard library module: `BNDispatch` asynchronous synchronization |
-| [`bnffi.md`](bnffi.md) | Standard library module: `BNFfi` C foreign function interface contract |
-| [`bnjson.md`](bnjson.md) | Standard library module: `BNJson` JSON DOM contract |
-| [`bnlog.md`](bnlog.md) | Standard library module: `BNLog` structured logging contract |
-| [`bnsqlite.md`](bnsqlite.md) | Standard library module: `BNSqlite` embedded database contract |
-| [`bnstring.md`](bnstring.md) | Standard library module: `BNString` extended string operations |
-| [`bnweb.md`](bnweb.md) | Standard library module: `BNWeb` HTTP and URL contract |
+| `bnstd/language/0.7/bncompress.md` | Standard library module: `BNCompress` data compression and archives contract |
+| `bnstd/language/0.7/bncrypto.md` | Standard library module: `BNCrypto` cryptography contract |
+| `bnstd/language/0.7/bndata.md` | Standard library module: `BNData` DataFrames and tabular data |
+| `bnstd/language/0.7/bndispatch.md` | Standard library module: `BNDispatch` asynchronous synchronization |
+| `bnstd/language/0.7/bnffi.md` | Standard library module: `BNFfi` C foreign function interface contract |
+| `bnstd/language/0.7/bnjson.md` | Standard library module: `BNJson` JSON DOM contract |
+| `bnstd/language/0.7/bnlog.md` | Standard library module: `BNLog` structured logging contract |
+| `bnstd/language/0.7/bnsqlite.md` | Standard library module: `BNSqlite` embedded database contract |
+| `bnstd/language/0.7/bnstring.md` | Standard library module: `BNString` extended string operations |
+| `bnstd/language/0.7/bnweb.md` | Standard library module: `BNWeb` HTTP and URL contract |
 | [`console.md`](console.md) | Host capability: `HOST.Console` text I/O contract |
 | [`error.md`](error.md) | Language error model, diagnostic codes, and fatal error contract |
 | [`host-env.md`](host-env.md) | Host capability: `HOST.Env` environment capability contract |
@@ -32,7 +32,7 @@
 | [`host-net.md`](host-net.md) | Host capability: `HOST.Net` socket capability contract |
 | [`host.md`](host.md) | Host capability catalog, binding semantics, and provider rules |
 | [`ide-tooling.md`](ide-tooling.md) | LSP and DAP editor tooling protocol contracts |
-| [`math.md`](math.md) | Standard library module: `BNMath` functions and numeric limits |
+| `bnstd/language/0.7/math.md` | Standard library module: `BNMath` functions and numeric limits |
 | [`memory-migration.md`](memory-migration.md) | Memory model migration guide (legacy scopes to ARC) |
 | [`temporal.md`](temporal.md) | Scalar types `DATE`, `TIME`, and `TIMESTAMP` operations |
 | [`value-memory-abi.md`](value-memory-abi.md) | Native runtime ABI contract and symbol catalog |

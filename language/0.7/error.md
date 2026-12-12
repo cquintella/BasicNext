@@ -27,15 +27,15 @@ owner. An operating-system error number may appear in `Cause`, never in
 [host-net.md](host-net.md), `HOST.Exec` in [0.7.md](0.7.md#hostexec-051),
 `HOST.Env` in [host-env.md](host-env.md).
 
-Standard modules: `BNCrypto` in [bncrypto.md](bncrypto.md), `BNData` in
-[bndata.md](bndata.md), `BNDispatch` in [bndispatch.md](bndispatch.md),
-`BNJson` in [bnjson.md](bnjson.md), `BNLog` in [bnlog.md](bnlog.md),
-`BNSqlite` in [bnsqlite.md](bnsqlite.md) and `BNWeb` in [bnweb.md](bnweb.md),
+Standard modules: `BNCrypto` in `bnstd/language/0.7/bncrypto.md`, `BNData` in
+`bnstd/language/0.7/bndata.md`, `BNDispatch` in `bnstd/language/0.7/bndispatch.md`,
+`BNJson` in `bnstd/language/0.7/bnjson.md`, `BNLog` in `bnstd/language/0.7/bnlog.md`,
+`BNSqlite` in `bnstd/language/0.7/bnsqlite.md` and `BNWeb` in `bnstd/language/0.7/bnweb.md`,
 each in its "Errors" section; the values are the constants each module
 exports (`crates/bn_types/src/error_codes.rs` holds them once). `BNMath`
 and `BNString` return no `Error`: a `BNMath` misuse stops the program with a
 run-time diagnostic, and `BNString` answers `NULL` where an operation has no
-result (see [math.md](math.md), [bnstring.md](bnstring.md)).
+result (see `bnstd/language/0.7/math.md`, `bnstd/language/0.7/bnstring.md`).
 
 A library member whose contract stops the program reports the stop at the
 program's call, on both backends, with the run-time diagnostic its contract

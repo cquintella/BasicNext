@@ -1,7 +1,7 @@
-// BNLog external-module interface (language/0.7/bnlog.md, "API (0.6.5)").
+// BNLog external-module interface (bnstd/language/0.7/bnlog.md, "API (0.6.5)").
 IMPORT HOST.NativeHandle AS NativeHandle
 
-// Error codes (language/0.7/bnlog.md "Errors").
+// Error codes (bnstd/language/0.7/bnlog.md "Errors").
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST DUPLICATE AS INTEGER = 2
 EXPORT CONST LIMIT AS INTEGER = 3
