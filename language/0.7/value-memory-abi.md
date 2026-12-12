@@ -7,13 +7,15 @@
 
 Extracting **`bn_value`** fixes *Rust* coupling (e.g. dataframe ↔ runtime), but it does **not** by itself establish **equivalence** between objects in the interpreter and objects in a native image linked with **`bn_rt`**.
 
-Today the architecture largely treats `bn_rt` as “Keep” with an interface that looks like a bag of extern calls ([target-architecture.md](target-architecture.md) contracts table). That is necessary but insufficient: without an explicit **value / memory / ABI** contract, interpret and compile can drift on identity, lifetime, dispatch, layout, and error taxonomy while still “sharing IR.”
+`bn_rt` provides the native runtime interface. This contract specifies the
+identity, lifetime, dispatch, layout, and error rules that keep interpreted
+and compiled programs equivalent over their shared IR.
 
-## Hierarchy (same as conformance)
+## Hierarchy
 
 1. **Language specification** defines observable behaviour (including `Error`, traps, ARC lifetime, static init, and numeric rules).
 2. **Executable reference** (`bn_runtime` + interpreter `Value`/`bn_value`) implements that behaviour for tests.
-3. **Compiled path** (`bn_llvm` + **`bn_rt`** + layout) must match the specification on the [support-matrix.md](support-matrix.md) subset — see [conformance.md](conformance.md).
+3. **Compiled path** (`bn_llvm` + **`bn_rt`** + layout) must match the specification on the supported subset. The [compiler capability inventory](../../tests/compiler-capabilities.json) records that subset and its executable evidence.
 
 Internal representations **may differ** between interpret and native (tagged heap vs structs/pointers). **Observable** identity, aliasing, lifetime, dispatch, and ABI results must not.
 
@@ -28,10 +30,12 @@ There is already useful sharing of **`bn_rt`** helpers from the interpreter (e.g
 
 Sharing helpers ≠ claiming that interpreter `Value` bits equal native object bits.
 
-**Stdlib native modules** (BNData/DataFrame, …): direction locked in
-[native-stdlib-binding.md](native-stdlib-binding.md) — move Executor special-cases
-into `bn_rt` (or one-way modules exporting C ABI), catalog each symbol here
-(AQ-16), and stop shipping empty `.bn` stubs for claimed APIs.
+The 0.6.5 plan moved interpreter special cases behind `bn_rt` or modules
+exporting a C ABI. The current [native member contract](0.7.md#native-members-and-hostnativehandle-070)
+defines how a binding descriptor, a bodyless declaration, and a provider
+symbol form a native member. Modules that advertise native APIs must supply
+the corresponding provider implementations. Core ABI symbols exercised by
+compiled programs are catalogued below.
 
 ---
 
@@ -254,17 +258,22 @@ Poison, `undef`, and similar LLVM concepts are **toolchain hazards**; they are n
 
 ## Conformance expectation
 
-Per [conformance.md](conformance.md): fixtures for identity/aliasing, `DELETE`/handles, dispatch/static init, ABI round-trips, and numeric overflow must run on **interpret** and on **compile** (support-matrix filtered), plus cross-backend comparison where both apply.
+Fixtures for identity and aliasing, `DELETE` and handles, dispatch and static
+initialization, ABI round-trips, and numeric overflow must run on the
+interpreter and on the compiler's supported subset. Compare observable
+results across both backends where both apply. See the [ARC conformance checklist](arc-conformance.md)
+for ownership and lifetime fixtures.
 
-Policy denials (unauthorized HOST op) are **not** language `Error` values unless the language defines them that way; they are execution-policy failures — see [host-traits.md](host-traits.md).
+An unauthorized `HOST` operation is an [execution-policy](0.7.md#execution-policy)
+failure. It is a language `Error` value when the operation's contract defines
+that result.
 
 ## See also
 
-- [conformance.md](conformance.md)
-- [support-matrix.md](support-matrix.md)
-- [ir-contract.md](ir-contract.md)
-- [host-traits.md](host-traits.md)
-- [target-architecture.md](target-architecture.md) (contracts table)
+- [Integration test index](../../tests/INDEX.md)
+- [Compiler capability verification](../../tests/codegen/compiler_capabilities.rs)
+- [BN IR model, validation, and backend handoff](../../crates/bn_ir/src/lib.rs)
+- [Core contracts and their authority](README.md)
 - [LLVM LangRef — `add`](https://llvm.org/docs/LangRef.html#add-instruction)
 
 ## Json document handles (0.6.1c)
