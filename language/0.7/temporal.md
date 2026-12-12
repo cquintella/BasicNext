@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted API contract. Parsing, UTC conversion, and timezone conversion
-are implemented across both backends (`bni` and `bnc`).
+Accepted core API contract. Parsing, formatting, and explicit timezone
+conversion are implemented across both backends (`bni` and `bnc`).
 
 ## Construction and interchange
 
@@ -20,18 +20,10 @@ precise than milliseconds are valid only when all discarded digits are zero.
 `Timestamp.Format` always emits UTC with `Z` and exactly three fractional
 digits.
 
-## UTC conversion
+## UTC representation
 
-| Function | Result |
-| --- | --- |
-| `BNMath.TODATE(timestamp)` | UTC `DATE`. Outside the years 0001 through 9999: `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
-| `BNMath.TOTIME(timestamp)` | UTC `TIME`. Outside the years 0001 through 9999: `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
-| `BNMath.TOTIMESTAMP(date, time)` | UTC `TIMESTAMP`. |
-| `BNMath.TOHOUR(timestamp)` | UTC hour as `INTEGER` from `0` through `23`. |
-| `BNMath.TOWEEKDAY(timestamp)` | UTC ISO weekday as `INTEGER`, Monday `1` through Sunday `7`. |
-
-Time-zone conversion is a separate operation because it depends on a versioned
-IANA TZDB release. It is not silently performed by any UTC conversion.
+`TIMESTAMP` is a signed count of milliseconds from the Unix epoch in UTC.
+Timezone conversion is explicit and depends on a versioned IANA TZDB release.
 
 ## Timezone conversion
 
