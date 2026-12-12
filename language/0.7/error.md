@@ -1,6 +1,6 @@
 # Basic Next Error contract
 
-`Error` is a standard-library object, not a keyword. A program receives one
+`Error` is a core object type with an ordinary identifier. A program receives one
 from a fallible operation (`T OR Error`); it cannot construct one
 (`NEW Error` is not available). A user class must not `EXTENDS Error`.
 
@@ -25,15 +25,11 @@ A capability or module publishes its codes as `INTEGER` constants
 owner. An operating-system error number may appear in `Cause`, never in
 `Code`. Code tables: `HOST.FileSystem` in [host.md](host.md), `HOST.Net` in
 [host-net.md](host-net.md), `HOST.Exec` in [0.7.md](0.7.md#hostexec-051),
-`HOST.Env` in [host-env.md](host-env.md).
+`HOST.Env` in [host-env.md](host-env.md), and `HOST.Config` in
+[0.7.md](0.7.md#hostconfig-registry-reads).
 
-Standard modules (`BNCrypto`, `BNData`, `BNDispatch`, `BNJson`, `BNLog`,
-`BNSqlite`, `BNWeb`): each library contract lists its codes in its "Errors"
-section; the values are the constants each module
-exports (`crates/bn_types/src/error_codes.rs` holds them once). `BNMath`
-and `BNString` return no `Error`: a `BNMath` misuse stops the program with a
-run-time diagnostic, and `BNString` answers `NULL` where an operation has no
-result (their library contracts).
+Each external module's contract defines which outcomes its operations return,
+which conditions stop the program, and which error constants it exports.
 
 A library member whose contract stops the program reports the stop at the
 program's call, on both backends, with the run-time diagnostic its contract
@@ -81,12 +77,12 @@ In 0.1, `TryParse` operations return their documented value type or `Error`
 when failure is an expected result. `Parse` operations require success and
 raise the runtime error `PARSE_ERROR` when parsing fails.
 
-In 0.2, `Float.TryParse` is withdrawn. Numeric text conversion is core `VAL`
-(moved from `BNMath` by BDFL decision, 2026-12-07), which always returns
-`FLOAT` and does not use `Error`. Strict typed literal parsing is
-`BNString.ToNumber` (`INTEGER OR INT64 OR FLOAT OR NA`).
-Temporal `Parse` operations still raise `PARSE_ERROR`. File and CSV
-operations return `T OR Error`; they do not raise exceptions. Unterminated
-CSV quotes, `WriteCSV` I/O failure, and `WriteBytes` I/O failure are
-`Error` values, not runtime diagnostics. `ReadBytes` I/O, a closed file,
-and a text-family file are `Error` on `INTEGER OR EOF OR Error`.
+In 0.2, `Float.TryParse` is withdrawn. The core built-in `VAL` always returns
+`FLOAT` and does not use `Error` (BDFL decision, 2026-12-07). The
+[temporal contract](temporal.md#construction-and-interchange) names the
+diagnostic for each built-in parser.
+
+`WriteBytes` I/O failure is an `Error` value. `ReadBytes` returns `Error`
+on I/O failure, a closed file, or a text-family file. See
+[HOST.FileSystem](host.md#file-system-02) for file operation signatures and
+outcomes.
