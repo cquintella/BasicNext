@@ -7,9 +7,10 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
+source "$repo_root/tests/gate-rule.sh"
 
 if ! command -v cargo-deny >/dev/null 2>&1; then
   echo "check-advisories: cargo-deny is not installed (cargo install --locked cargo-deny)" >&2
   exit 1
 fi
-cargo deny --locked check advisories
+cargo deny --locked check advisories || { gate_reject DEPS-ADVISORIES "cargo-deny rejected the advisories policy"; exit 1; }

@@ -19,6 +19,7 @@ use std::{fs, path::Path, process::Command};
 use super::support::{TestDir, git};
 
 const HOOK: &str = "scripts/pre-commit";
+const GATE_RULE_HELPER: &str = "tests/gate-rule.sh";
 const FORMATTED: &str = "fn main() {}\n";
 const UNFORMATTED: &str = "fn   main( ) {   }\n";
 
@@ -31,6 +32,11 @@ fn scratch_repository(label: &str) -> TestDir {
         repository.join(HOOK),
     )
     .expect("copy the hook");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(GATE_RULE_HELPER),
+        repository.join(GATE_RULE_HELPER),
+    )
+    .expect("copy the gate report helper");
     fs::write(
         repository.join("tests/check-forbidden-deps.sh"),
         "#!/usr/bin/env bash\nexit 0\n",

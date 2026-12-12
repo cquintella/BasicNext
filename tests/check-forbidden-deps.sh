@@ -4,6 +4,7 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source "$repo_root/tests/gate-rule.sh"
 
 # --cached checks what a commit would hold: the index is exported to a
 # scratch tree and this gate, as staged, runs there against the staged
@@ -122,7 +123,7 @@ if [[ ! -f $ir_model ]]; then
   exit 1
 fi
 if rg -n 'bn_frontend|module_graph::ModuleId|semantic::' "$ir_model" >/dev/null; then
-  echo "IR model still depends on frontend identity definitions" >&2
+  gate_reject DEPS-IR-MODEL-FRONTEND "IR model still depends on frontend identity definitions"
   exit 1
 fi
 
@@ -140,16 +141,16 @@ bnc_dependencies=$(dependencies_of bnc) || { echo "cargo tree failed for bnc" >&
 runtime_dependencies=$(dependencies_of bn_rt) || { echo "cargo tree failed for bn_rt" >&2; exit 1; }
 for forbidden in tokio hyper rustls rusqlite libffi libloading bn_core_json bn_web; do
   if grep -qx "$forbidden" <<< "$bnc_dependencies"; then
-    echo "bnc unexpectedly depends on optional library crate: $forbidden" >&2
+    gate_reject DEPS-OPTIONAL-CRATE "bnc unexpectedly depends on optional library crate: $forbidden"
     exit 1
   fi
   if grep -qx "$forbidden" <<< "$runtime_dependencies"; then
-    echo "bn_rt unexpectedly depends on optional library crate: $forbidden" >&2
+    gate_reject DEPS-OPTIONAL-CRATE "bn_rt unexpectedly depends on optional library crate: $forbidden"
     exit 1
   fi
 done
 if grep -qx serde_json <<< "$runtime_dependencies"; then
-  echo "bn_rt unexpectedly depends on serde_json" >&2
+  gate_reject DEPS-RT-SERDE-JSON "bn_rt unexpectedly depends on serde_json"
   exit 1
 fi
 # Positive sanity check: the listing holds a real dependency.

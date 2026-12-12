@@ -35,9 +35,10 @@ if [[ -z "$allowlist" ]]; then
 fi
 [[ -f "$allowlist" ]] || { echo "missing allowlist: $allowlist" >&2; exit 2; }
 
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../tests" && pwd)/gate-rule.sh"
+
 # Rot detection: every allowlist record must still point at the exact line it
 # quarantines. A stale record would let the list grow while measuring nothing.
-found=0
 while IFS= read -r record; do
   [[ -n "$record" && "$record" != \#* ]] || continue
   rec_path=${record%%:*}
@@ -45,11 +46,9 @@ while IFS= read -r record; do
   rec_line=${rest%%:*}
   rec_text=${rest#*:}
   if [[ ! -f "$repo_root/$rec_path" ]]; then
-    printf 'stale allowlist record (file missing): %s\n' "$record" >&2
-    found=1
+    gate_reject DEPS-ALLOWLIST-STALE "stale allowlist record (file missing): $record"
   elif [[ "$(sed -n "${rec_line}p" "$repo_root/$rec_path")" != "$rec_text" ]]; then
-    printf 'stale allowlist record (line changed): %s\n' "$record" >&2
-    found=1
+    gate_reject DEPS-ALLOWLIST-STALE "stale allowlist record (line changed): $record"
   fi
 done < "$allowlist"
 
@@ -74,16 +73,13 @@ declare -a backend_paths=(
 )
 
 check_matches() {
-  local rule=$1
-  shift
   local path rel line text record
   while IFS=: read -r path line text; do
     [[ -n "$path" ]] || continue
     rel=${path#"$repo_root/"}
     record="$rel:$line:$text"
     if ! grep -Fqx -- "$record" "$allowlist"; then
-      printf 'forbidden dependency (%s): %s\n' "$rule" "$record" >&2
-      found=1
+      gate_reject DEPS-BACKEND-FRONTEND "forbidden dependency (backend→frontend): $record"
     fi
   # Unit-test files (`*_tests.rs`, `tests.rs`) compile only under cfg(test):
   # they may name bn_frontend through a dev-dependency, which shipped code
@@ -104,7 +100,7 @@ for path in "${backend_paths[@]}"; do
   [[ -e "$repo_root/$path" ]] && existing_paths+=("$repo_root/$path")
 done
 if ((${#existing_paths[@]} > 0)); then
-  check_matches "backend→frontend" "${existing_paths[@]}"
+  check_matches "${existing_paths[@]}"
 fi
 
 frontend_paths=()
@@ -119,8 +115,7 @@ if ((${#frontend_paths[@]} > 0)); then
     rel=${path#"$repo_root/"}
     record="$rel:$line:$text"
     if ! grep -Fqx -- "$record" "$allowlist"; then
-      printf 'forbidden dependency (frontend→runtime): %s\n' "$record" >&2
-      found=1
+      gate_reject DEPS-FRONTEND-RUNTIME "forbidden dependency (frontend→runtime): $record"
     fi
   done < <(rg -n --no-heading --glob '*.rs' 'execute_with_host' "${frontend_paths[@]}" || true)
 fi
@@ -134,8 +129,7 @@ if ((${#frontend_paths[@]} > 0)); then
     rel=${path#"$repo_root/"}
     record="$rel:$line:$text"
     if ! grep -Fqx -- "$record" "$allowlist"; then
-      printf 'forbidden dependency (frontend→host implementation): %s\n' "$record" >&2
-      found=1
+      gate_reject DEPS-FRONTEND-HOST "forbidden dependency (frontend→host implementation): $record"
     fi
   done < <(rg -n --no-heading --glob '*.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(net|http|web|web_state|tls|dispatch)::' \
@@ -153,8 +147,7 @@ if [[ -d "$interp_src" ]]; then
     rel=${path#"$repo_root/"}
     record="$rel:$line:$text"
     if ! grep -Fqx -- "$record" "$allowlist"; then
-      printf 'forbidden dependency (bn_interp→capability): %s\n' "$record" >&2
-      found=1
+      gate_reject DEPS-INTERP-CAPABILITY "forbidden dependency (bn_interp→capability): $record"
     fi
   done < <(rg -n --with-filename --no-heading --glob '*.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(net|http|web|web_state|tls|dispatch|json|log|config|dataframe|libraries|hosts)::' \
@@ -177,8 +170,7 @@ if ((${#ir_models[@]} > 0)); then
       rel=${path#"$repo_root/"}
       record="$rel:$line:$text"
       if ! grep -Fqx -- "$record" "$allowlist"; then
-        printf 'forbidden dependency (public IR model W5): %s\n' "$record" >&2
-        found=1
+        gate_reject DEPS-IR-MODEL-W5 "forbidden dependency (public IR model W5): $record"
       fi
     done < <(rg -n --with-filename --no-heading --glob '*.rs' \
       -e '(^|[^[:alnum:]_])semantic::' \
@@ -192,8 +184,7 @@ fi
 while IFS=: read -r file_path line_num match_text; do
   [[ -n "$file_path" ]] || continue
   rel=${file_path#"$repo_root/"}
-  printf 'forbidden path-shim from crates into src (Activity 6.5): %s:%s:%s\n' "$rel" "$line_num" "$match_text" >&2
-  found=1
+  gate_reject DEPS-PATH-SHIM "forbidden path-shim from crates into src (Activity 6.5): $rel:$line_num:$match_text"
 done < <(grep -rnE '#\[path\s*=\s*".*(\.\./)+src/' "$repo_root/crates" 2>/dev/null || true)
 
 # 2. Ensure banned orphan paths never return to src/
@@ -218,12 +209,11 @@ banned_orphans=(
 )
 for orphan in "${banned_orphans[@]}"; do
   if [[ -e "$repo_root/$orphan" ]]; then
-    printf 'banned orphan path returned to src/ (Activity 6.5): %s\n' "$orphan" >&2
-    found=1
+    gate_reject DEPS-ORPHAN-PATH "banned orphan path returned to src/ (Activity 6.5): $orphan"
   fi
 done
 
-if ((found != 0)); then
+if ((GATE_STATUS != 0)); then
   echo "forbidden dependency check failed" >&2
   exit 1
 fi

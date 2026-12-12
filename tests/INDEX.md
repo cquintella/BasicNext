@@ -23,7 +23,7 @@ migration record, not this index.
 | When | Command, from `basicnext/` |
 | --- | --- |
 | activity | `cargo test --locked -p bn --test <target> <module>` after `scripts/build-test-prereqs.sh` when the test runs `bni` or `bnc`. |
-| sprint gate | `bash scripts/test-battery.sh --gates` (format, clippy, `scripts/repository-gates.sh`, then `gates`, `codegen`, `frontend`, `ffi`, and two filters of `programs`). |
+| sprint gate | `bash scripts/test-battery.sh --gates` (format, clippy, `scripts/repository-gates.sh`, then `gates`, `codegen`, `frontend`, the four `doc_*` targets, and two filters of `programs`). |
 | bucket close | `bash scripts/test-battery.sh` (every test binary of the workspace). |
 | release | `bash scripts/test.sh --release --test gates -- --ignored bni_performance`. |
 | manual | Named in the row. Not part of either battery. |
@@ -66,7 +66,18 @@ Shell gates called by `scripts/repository-gates.sh`, so they run at the
 sprint gate: `check-advisories.sh`, `check-forbidden-deps.sh`,
 `check-licenses.sh`, `check-shared-cores.sh`, `check-value-layout.sh`.
 `check-forbidden-deps.sh` also runs from `scripts/pre-commit`.
-`windows-console-evidence.ps1` is manual, on the Windows host.
+`windows-console-evidence.ps1` is manual, on the Windows host. Each shell
+rule rejects through `gate_reject <RULE-ID>` from `gate-rule.sh`, so its
+output names the rule.
+
+### `gate_index` — gate inventory
+
+Type: integration, in process. When: bucket close and CI. Status: wired.
+`support/gate_inventory.rs` registers one row per mandatory rule (shell
+`gate_reject` sites, pre-tag commands, and the real-tree tests of `gates`
+and the documentation targets), with every other test of those targets as a
+case of one row. `gate_index.rs` discovers the rules independently and
+fails with the rule ID of any unregistered, missing or duplicated one.
 
 ### Core documentation gates
 

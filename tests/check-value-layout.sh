@@ -2,6 +2,7 @@
 # Construction gate: keep runtime records positional,
 # field references resolved, and LLVM layout metadata-driven. Fails closed.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-rule.sh"
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 if (($# == 2)) && [[ $1 == --root ]]; then
@@ -33,32 +34,32 @@ scan_root() {
 
   if rg -n 'HashMap[[:space:]]*<[[:space:]]*String[[:space:]]*,[[:space:]]*Value[[:space:]]*>' \
     "$value" "$runtime"; then
-    echo "check-value-layout: string-keyed runtime record storage returned" >&2
+    gate_reject VALUE-STRING-RECORD "check-value-layout: string-keyed runtime record storage returned"
     return 1
   fi
   rg -q 'fields:[[:space:]]*(Box<\[Value\]>|Arc<Vec<Value>>)' "$value" || {
-    echo "check-value-layout: RecordValue no longer owns positional fields" >&2
+    gate_reject VALUE-POSITIONAL-FIELDS "check-value-layout: RecordValue no longer owns positional fields"
     return 1
   }
   # Multiline: rustfmt splits the variant across lines.
   rg -qU 'Record[[:space:]]*\{[[:space:]]*record:[[:space:]]*RecordValue[[:space:]]*,?[[:space:]]*\}' "$value" || {
-    echo "check-value-layout: Value::Record no longer uses RecordValue" >&2
+    gate_reject VALUE-RECORD-VARIANT "check-value-layout: Value::Record no longer uses RecordValue"
     return 1
   }
   rg -q 'field:[[:space:]]*Option<FieldRef>' "$ir_model" || {
-    echo "check-value-layout: member instructions lost resolved FieldRef storage" >&2
+    gate_reject VALUE-MEMBER-FIELDREF "check-value-layout: member instructions lost resolved FieldRef storage"
     return 1
   }
   rg -q 'fields:[[:space:]]*Option<Vec<FieldRef>>' "$ir_model" || {
-    echo "check-value-layout: field-path instructions lost resolved FieldRefs" >&2
+    gate_reject VALUE-PATH-FIELDREFS "check-value-layout: field-path instructions lost resolved FieldRefs"
     return 1
   }
   if rg -n 'Instruction::(FieldInit|Default)' "$llvm_layout"; then
-    echo "check-value-layout: LLVM inferred layout by scanning initialization instructions" >&2
+    gate_reject VALUE-LLVM-LAYOUT "check-value-layout: LLVM inferred layout by scanning initialization instructions"
     return 1
   fi
   if rg -n 'bn_ir|bn_frontend' "$value_manifest" "$value"; then
-    echo "check-value-layout: bn_value depends on IR or frontend" >&2
+    gate_reject VALUE-IR-DEPENDENCY "check-value-layout: bn_value depends on IR or frontend"
     return 1
   fi
 }
