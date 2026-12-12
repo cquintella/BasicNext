@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_lsp::lib/bn_lsp::tests::invalid_params_do_not_echo_the_client_value",
     "bni::test/lsp_protocol::initialize_result_holds_the_capabilities",
     "bni::test/lsp_protocol::invalid_params_answer_the_request_and_keep_the_session",
     "bni::test/lsp_protocol::requests_after_shutdown_are_rejected",

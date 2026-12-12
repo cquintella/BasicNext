@@ -976,3 +976,24 @@ fn a_request_with_params_that_do_not_decode_answers_invalid_params() {
     assert_eq!(answer.response_result.expect_err("refused").code, -32602);
     assert_eq!(dispatcher.lifecycle(), super::dispatch::Lifecycle::Running);
 }
+
+/// The `InvalidParams` message names the method only: it never echoes the
+/// client's value back, whatever its size.
+#[test]
+fn invalid_params_do_not_echo_the_client_value() {
+    let echoed = "x".repeat(64 * 1024);
+    let mut dispatcher = super::Dispatcher::new(super::EditorSession::default());
+    let answer = dispatcher.request(lsp_server::Request::new(
+        8.into(),
+        "textDocument/hover".into(),
+        serde_json::json!({"textDocument": echoed, "position": {"line": 0, "character": 0}}),
+    ));
+    let error = answer.response_result.expect_err("refused");
+    assert_eq!(error.code, -32602);
+    assert!(
+        !error.message.contains("xxxx"),
+        "the message echoes the client's value: {} bytes",
+        error.message.len()
+    );
+    assert!(error.message.contains("textDocument/hover"));
+}

@@ -161,16 +161,15 @@ impl Dispatcher {
         request: Request,
         query: impl FnOnce(&EditorSession, &P) -> R,
     ) -> Response {
-        let params = match serde_json::from_value::<P>(request.params) {
-            Ok(params) => params,
-            Err(error) => {
-                let message = bn_catalog::fill(
-                    "protocol",
-                    "language.invalid_params",
-                    &[("method", &request.method), ("error", &error)],
-                );
-                return refusal(request.id, ErrorCode::InvalidParams, message);
-            }
+        // The serde error quotes the client's value, up to the transport
+        // ceiling: the answer names the method only.
+        let Ok(params) = serde_json::from_value::<P>(request.params) else {
+            let message = bn_catalog::fill(
+                "protocol",
+                "language.invalid_params",
+                &[("method", &request.method)],
+            );
+            return refusal(request.id, ErrorCode::InvalidParams, message);
         };
         match serde_json::to_value(query(&self.session, &params)) {
             Ok(result) => Response::new_ok(request.id, result),

@@ -30,8 +30,9 @@ debug.terminal_title = BN program
 debug.no_randomness = the system gives no randomness for the terminal channel
 
 # The language server's error responses (LSP 3.17): a request whose params do
-# not decode, a request after `shutdown`, and a method it does not serve.
-language.invalid_params = invalid {method} params: {error}
+# not decode (the method only: the decoder error would echo the client's
+# value), a request after `shutdown`, and a method it does not serve.
+language.invalid_params = invalid {method} params
 language.after_shutdown = the server is shut down; only exit is accepted
 language.not_implemented = method not implemented
 
