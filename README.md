@@ -298,6 +298,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 - [The Basic Next book](https://github.com/cquintella/basicnext-book): the
   tutorial.
 - [Runtime ABI contract](language/0.7/value-memory-abi.md).
+- [Module installation and discovery](modules/README.md).
 - Edit `.bn` files with the [VS Code extension](https://github.com/cquintella/basicnext-vscode).
   Download the latest `.vsix` from that repository's releases and install it with
   `code --install-extension basicnext-*.vsix`.
