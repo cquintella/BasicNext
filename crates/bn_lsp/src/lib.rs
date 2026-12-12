@@ -13,19 +13,15 @@
 
 use std::{collections::HashMap, path::PathBuf, process::ExitCode};
 
-use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
+use lsp_server::{Connection, Message, Notification};
 use lsp_types::{
-    CompletionItem, CompletionOptions, CompletionParams, CompletionResponse,
-    Diagnostic as LspDiagnostic, DiagnosticSeverity, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, GotoDefinitionParams,
-    GotoDefinitionResponse, InitializeParams, InitializeResult, Position, ReferenceParams,
-    ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    CompletionItem, CompletionOptions, InitializeParams, InitializeResult, Position,
+    ServerCapabilities, TextDocumentSyncCapability, TextDocumentSyncKind,
 };
+#[cfg(test)]
+use lsp_types::{DiagnosticSeverity, Uri};
 
-use bn_frontend::{
-    editor_cache::EditorCache, frontend_session::FrontendSession, lexer::lex, parser::parse_named,
-    semantic::analyze,
-};
+use bn_frontend::{lexer::lex, parser::parse_named, semantic::analyze};
 use bn_source::SourceFile;
 
 #[path = "lsp/completion.rs"]
@@ -51,11 +47,19 @@ use navigation::NavigationSnapshot;
 #[path = "lsp/diagnostics.rs"]
 mod diagnostics;
 pub use diagnostics::diagnostics_for_documents;
+use diagnostics::lsp_range;
 #[cfg(test)]
 pub(crate) use diagnostics::{graph_diagnostics, to_lsp};
-use diagnostics::{lsp_range, publish_diagnostics, uri_to_path};
 #[cfg(test)]
 pub(crate) use lsp_types::NumberOrString;
+
+mod dispatch;
+use dispatch::{Dispatcher, Handled};
+
+mod session;
+use session::EditorSession;
+
+use lsp_types::notification::{DidChangeTextDocument, Notification as _};
 
 const MAX_DOCUMENT_BYTES: usize = bn_limits::source::SOURCE_BYTES;
 
@@ -151,25 +155,6 @@ fn write_bounded_message(output: &mut impl std::io::Write, msg: &Message) -> std
     output.flush()
 }
 
-/// Where the session stands in the LSP lifecycle: after `shutdown` every
-/// request is refused and only `exit` is acted on (LSP 3.17).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lifecycle {
-    Running,
-    ShutDown,
-}
-
-impl Lifecycle {
-    /// The process status `exit` ends with: success after `shutdown`, failure
-    /// without it (LSP 3.17, `exit`).
-    fn exit_code(self) -> ExitCode {
-        match self {
-            Self::ShutDown => ExitCode::SUCCESS,
-            Self::Running => ExitCode::FAILURE,
-        }
-    }
-}
-
 /// Runs the bounded LSP service over standard input/output and returns the
 /// status the process ends with.
 ///
@@ -179,7 +164,6 @@ impl Lifecycle {
 /// transport fails. Malformed params of a request or notification are not an
 /// error: the request is answered with `InvalidParams`, the notification is
 /// dropped, and the session goes on.
-#[allow(clippy::too_many_lines)]
 pub fn run_stdio() -> Result<ExitCode, String> {
     let (connection, reader_thread, writer_thread) = bounded_transport().map_err(|error| {
         bn_catalog::fill(
@@ -193,8 +177,60 @@ pub fn run_stdio() -> Result<ExitCode, String> {
         .map_err(|error| format!("LSP initialize read failed: {error}"))?;
     let initialize: InitializeParams = serde_json::from_value(initialize_value)
         .map_err(|error| format!("invalid initialize params: {error}"))?;
-    let workspace_root = workspace_root(&initialize);
-    let capabilities = ServerCapabilities {
+    let initialize_result = InitializeResult {
+        capabilities: server_capabilities(),
+        server_info: None,
+    };
+    connection
+        .initialize_finish(
+            initialize_id,
+            serde_json::to_value(initialize_result).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| format!("LSP initialize response failed: {error}"))?;
+
+    let mut dispatcher = Dispatcher::new(EditorSession::new(workspace_root(&initialize)));
+    let mut status = None;
+    let mut pending = None;
+    while let Some(message) = pending.take().or_else(|| connection.receiver.recv().ok()) {
+        let handled = match message {
+            Message::Request(request) => {
+                send(&connection, Message::Response(dispatcher.request(request)))?;
+                continue;
+            }
+            Message::Notification(notification)
+                if notification.method == DidChangeTextDocument::METHOD =>
+            {
+                let (batch, next) = queued_changes(&connection, notification);
+                pending = next;
+                dispatcher.changes(batch)?
+            }
+            Message::Notification(notification) => dispatcher.notification(notification)?,
+            Message::Response(_) => continue,
+        };
+        match handled {
+            Handled::Publish(notifications) => {
+                for notification in notifications {
+                    send(&connection, Message::Notification(notification))?;
+                }
+            }
+            Handled::Exit(code) => {
+                status = Some(code);
+                break;
+            }
+        }
+    }
+    drop(connection);
+    let _ = reader_thread
+        .join()
+        .map_err(|error| format!("LSP I/O thread failed: {error:?}"))?;
+    let _ = writer_thread.join().map_err(|error| format!("{error:?}"))?;
+    // A client that closes the stream without `exit` ends as `exit` would.
+    Ok(status.unwrap_or_else(|| dispatcher.lifecycle().exit_code()))
+}
+
+/// The capabilities the server advertises in `initialize`.
+fn server_capabilities() -> ServerCapabilities {
+    ServerCapabilities {
         completion_provider: Some(CompletionOptions {
             trigger_characters: Some(vec![".".into()]),
             ..CompletionOptions::default()
@@ -206,237 +242,36 @@ pub fn run_stdio() -> Result<ExitCode, String> {
         folding_range_provider: Some(lsp_types::FoldingRangeProviderCapability::Simple(true)),
         text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
         ..ServerCapabilities::default()
-    };
-    let initialize_result = InitializeResult {
-        capabilities,
-        server_info: None,
-    };
-    connection
-        .initialize_finish(
-            initialize_id,
-            serde_json::to_value(initialize_result).map_err(|error| error.to_string())?,
-        )
-        .map_err(|error| format!("LSP initialize response failed: {error}"))?;
-
-    let mut documents = HashMap::<String, SourceFile>::new();
-    let mut paths = HashMap::<String, PathBuf>::new();
-    let mut session = FrontendSession::default();
-    let mut cache = EditorCache::default();
-    let mut navigation = NavigationSnapshot::default();
-    let mut active: Option<Uri> = None;
-    let mut lifecycle = Lifecycle::Running;
-    let mut pending = None;
-    while let Some(message) = pending.take().or_else(|| connection.receiver.recv().ok()) {
-        match message {
-            Message::Notification(notification) if notification.method == "exit" => break,
-            Message::Request(request) if lifecycle == Lifecycle::ShutDown => respond_error(
-                &connection,
-                request.id,
-                ErrorCode::InvalidRequest,
-                bn_catalog::text("protocol", "language.after_shutdown").to_owned(),
-            )?,
-            Message::Notification(_) | Message::Response(_) if lifecycle == Lifecycle::ShutDown => {
-            }
-            Message::Request(request) if request.method == "shutdown" => {
-                lifecycle = Lifecycle::ShutDown;
-                connection
-                    .sender
-                    .send(Message::Response(Response::new_ok(
-                        request.id,
-                        serde_json::Value::Null,
-                    )))
-                    .map_err(|error| error.to_string())?;
-            }
-            Message::Request(request) if request.method == "textDocument/completion" => {
-                respond_completion(&connection, request, &documents, workspace_root.as_ref())?;
-            }
-            Message::Request(request) if request.method == "textDocument/definition" => {
-                respond_definition(&connection, request, &navigation)?;
-            }
-            Message::Request(request) if request.method == "textDocument/references" => {
-                respond_references(&connection, request, &navigation)?;
-            }
-            Message::Request(request) if request.method == "textDocument/hover" => {
-                respond_hover(&connection, request, &navigation)?;
-            }
-            Message::Request(request) if request.method == "textDocument/documentSymbol" => {
-                respond_document_symbols(&connection, request, &documents)?;
-            }
-            Message::Request(request) if request.method == "textDocument/foldingRange" => {
-                respond_folding_range(&connection, request, &documents)?;
-            }
-            Message::Request(request) => respond_unsupported(&connection, request)?,
-            Message::Notification(notification) if notification.method == "initialized" => {}
-            Message::Notification(notification)
-                if notification.method == "textDocument/didOpen" =>
-            {
-                let Some(params) = decode::<DidOpenTextDocumentParams>(notification) else {
-                    continue;
-                };
-                let uri = params.text_document.uri;
-                if !navigation.contains_document(uri.as_str()) {
-                    active = Some(uri.clone());
-                }
-                apply_document(&mut documents, &mut paths, &uri, params.text_document.text);
-                publish(
-                    &connection,
-                    &documents,
-                    &paths,
-                    &mut session,
-                    &mut cache,
-                    &mut navigation,
-                    active.as_ref().unwrap_or(&uri),
-                )?;
-            }
-            Message::Notification(notification)
-                if notification.method == "textDocument/didChange" =>
-            {
-                let (latest, next) =
-                    apply_queued_changes(&connection, &mut documents, &mut paths, notification);
-                pending = next;
-                if let Some(uri) = latest {
-                    if !navigation.contains_document(uri.as_str()) {
-                        active = Some(uri.clone());
-                    }
-                    publish(
-                        &connection,
-                        &documents,
-                        &paths,
-                        &mut session,
-                        &mut cache,
-                        &mut navigation,
-                        active.as_ref().unwrap_or(&uri),
-                    )?;
-                }
-            }
-            Message::Notification(notification)
-                if notification.method == "textDocument/didClose" =>
-            {
-                let Some(params) = decode::<DidCloseTextDocumentParams>(notification) else {
-                    continue;
-                };
-                close_document(
-                    &connection,
-                    &params.text_document.uri,
-                    &mut documents,
-                    &mut paths,
-                    &mut session,
-                    &mut cache,
-                    &mut navigation,
-                    &mut active,
-                )?;
-            }
-            Message::Notification(_) | Message::Response(_) => {}
-        }
-    }
-    drop(connection);
-    let _ = reader_thread
-        .join()
-        .map_err(|error| format!("LSP I/O thread failed: {error:?}"))?;
-    let _ = writer_thread.join().map_err(|error| format!("{error:?}"))?;
-    Ok(lifecycle.exit_code())
-}
-
-/// The params of a notification, or `None` when they do not decode: a
-/// notification has no answer, so a malformed one is dropped (DEC-70).
-fn decode<T: serde::de::DeserializeOwned>(notification: Notification) -> Option<T> {
-    serde_json::from_value(notification.params).ok()
-}
-
-/// The id and params of a request. Params that do not decode answer the
-/// request with `InvalidParams` and give `None`; the session goes on.
-fn request_params<T: serde::de::DeserializeOwned>(
-    connection: &Connection,
-    request: Request,
-) -> Result<Option<(RequestId, T)>, String> {
-    match serde_json::from_value(request.params) {
-        Ok(params) => Ok(Some((request.id, params))),
-        Err(error) => {
-            let message = bn_catalog::fill(
-                "protocol",
-                "language.invalid_params",
-                &[("method", &request.method), ("error", &error)],
-            );
-            respond_error(connection, request.id, ErrorCode::InvalidParams, message)?;
-            Ok(None)
-        }
     }
 }
 
-fn respond_error(
-    connection: &Connection,
-    id: RequestId,
-    code: ErrorCode,
-    message: String,
-) -> Result<(), String> {
+fn send(connection: &Connection, message: Message) -> Result<(), String> {
     connection
         .sender
-        .send(Message::Response(Response::new_err(
-            id,
-            code as i32,
-            message,
-        )))
+        .send(message)
         .map_err(|error| error.to_string())
 }
 
-/// Applies only changes already queued when the batch started. A request or
-/// lifecycle notification is a barrier and remains next in protocol order.
-fn apply_queued_changes(
+/// `first` and the `textDocument/didChange` notifications already queued
+/// behind it, applied as one batch. A request or another notification is a
+/// barrier: it ends the batch and is returned to be handled next, in
+/// protocol order.
+fn queued_changes(
     connection: &Connection,
-    documents: &mut HashMap<String, SourceFile>,
-    paths: &mut HashMap<String, PathBuf>,
     first: Notification,
-) -> (Option<Uri>, Option<Message>) {
+) -> (Vec<Notification>, Option<Message>) {
     let queued = connection.receiver.len();
-    let mut latest = apply_change(documents, paths, first);
+    let mut batch = vec![first];
     for _ in 0..queued {
         match connection.receiver.try_recv() {
-            Ok(Message::Notification(change)) if change.method == "textDocument/didChange" => {
-                if let Some(uri) = apply_change(documents, paths, change) {
-                    latest = Some(uri);
-                }
+            Ok(Message::Notification(change)) if change.method == DidChangeTextDocument::METHOD => {
+                batch.push(change);
             }
-            Ok(other) => return (latest, Some(other)),
+            Ok(other) => return (batch, Some(other)),
             Err(_) => break,
         }
     }
-    (latest, None)
-}
-
-fn apply_change(
-    documents: &mut HashMap<String, SourceFile>,
-    paths: &mut HashMap<String, PathBuf>,
-    notification: Notification,
-) -> Option<Uri> {
-    let params = decode::<DidChangeTextDocumentParams>(notification)?;
-    let change = params.content_changes.into_iter().last()?;
-    let uri = params.text_document.uri;
-    apply_document(documents, paths, &uri, change.text);
-    Some(uri)
-}
-
-fn apply_document(
-    documents: &mut HashMap<String, SourceFile>,
-    paths: &mut HashMap<String, PathBuf>,
-    uri: &Uri,
-    text: String,
-) {
-    let key = uri.to_string();
-    if !paths.contains_key(&key)
-        && let Some(path) = uri_to_path(uri)
-    {
-        paths.insert(key.clone(), path.canonicalize().unwrap_or(path));
-    }
-    documents.insert(key.clone(), SourceFile::new(key, text));
-}
-
-fn respond_unsupported(connection: &Connection, request: Request) -> Result<(), String> {
-    respond_error(
-        connection,
-        request.id,
-        ErrorCode::MethodNotFound,
-        bn_catalog::text("protocol", "language.not_implemented").to_owned(),
-    )
+    (batch, None)
 }
 
 #[allow(deprecated)]
@@ -448,84 +283,6 @@ fn workspace_root(params: &InitializeParams) -> Option<PathBuf> {
         .map(|folder| folder.uri.as_str())
         .or_else(|| params.root_uri.as_ref().map(|uri| uri.as_str()))?;
     file_uri_to_path(uri)
-}
-
-fn respond_completion(
-    connection: &Connection,
-    request: Request,
-    documents: &HashMap<String, SourceFile>,
-    workspace_root: Option<&PathBuf>,
-) -> Result<(), String> {
-    let Some((id, params)) = request_params::<CompletionParams>(connection, request)? else {
-        return Ok(());
-    };
-    let items = documents
-        .get(&params.text_document_position.text_document.uri.to_string())
-        .map(|source| {
-            completion_items(
-                source,
-                params.text_document_position.position,
-                documents,
-                workspace_root.map(PathBuf::as_path),
-            )
-        })
-        .unwrap_or_default();
-    let result = serde_json::to_value(CompletionResponse::Array(items))
-        .map_err(|error| error.to_string())?;
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(id, result)))
-        .map_err(|error| error.to_string())
-}
-
-fn respond_hover(
-    connection: &Connection,
-    request: Request,
-    navigation: &NavigationSnapshot,
-) -> Result<(), String> {
-    let Some((id, params)) = request_params::<lsp_types::HoverParams>(connection, request)? else {
-        return Ok(());
-    };
-    let uri = params
-        .text_document_position_params
-        .text_document
-        .uri
-        .to_string();
-    let position = params.text_document_position_params.position;
-    let result = navigation.hover(&uri, position).map(|text| {
-        serde_json::json!({
-            "contents": {"kind": "markdown", "value": text}
-        })
-    });
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(
-            id,
-            serde_json::to_value(result).map_err(|error| error.to_string())?,
-        )))
-        .map_err(|error| error.to_string())
-}
-
-fn respond_document_symbols(
-    connection: &Connection,
-    request: Request,
-    documents: &HashMap<String, SourceFile>,
-) -> Result<(), String> {
-    let Some((id, params)) =
-        request_params::<lsp_types::DocumentSymbolParams>(connection, request)?
-    else {
-        return Ok(());
-    };
-    let symbols = documents
-        .get(&params.text_document.uri.to_string())
-        .map_or_else(Vec::new, document_symbols);
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(
-            id,
-            serde_json::Value::Array(symbols),
-        )))
-        .map_err(|error| error.to_string())
 }
 
 /// The top-level declarations of `source` as LSP document symbols. A buffer
@@ -554,70 +311,6 @@ fn document_symbols(source: &SourceFile) -> Vec<serde_json::Value> {
             }).collect::<Vec<_>>()
 }
 
-fn respond_definition(
-    connection: &Connection,
-    request: Request,
-    navigation: &NavigationSnapshot,
-) -> Result<(), String> {
-    let Some((id, params)) = request_params::<GotoDefinitionParams>(connection, request)? else {
-        return Ok(());
-    };
-    let uri = params
-        .text_document_position_params
-        .text_document
-        .uri
-        .to_string();
-    let locations = navigation.definition(&uri, params.text_document_position_params.position);
-    let result = GotoDefinitionResponse::Array(locations);
-    let value = serde_json::to_value(result).map_err(|error| error.to_string())?;
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(id, value)))
-        .map_err(|error| error.to_string())
-}
-
-fn respond_folding_range(
-    connection: &Connection,
-    request: Request,
-    documents: &HashMap<String, SourceFile>,
-) -> Result<(), String> {
-    let Some((id, params)) = request_params::<lsp_types::FoldingRangeParams>(connection, request)?
-    else {
-        return Ok(());
-    };
-    let ranges = if let Some(source) = documents.get(&params.text_document.uri.to_string()) {
-        compute_folding_ranges(source)
-    } else {
-        Vec::new()
-    };
-    let value = serde_json::to_value(ranges).map_err(|error| error.to_string())?;
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(id, value)))
-        .map_err(|error| error.to_string())
-}
-
-fn respond_references(
-    connection: &Connection,
-    request: Request,
-    navigation: &NavigationSnapshot,
-) -> Result<(), String> {
-    let Some((id, params)) = request_params::<ReferenceParams>(connection, request)? else {
-        return Ok(());
-    };
-    let uri = params.text_document_position.text_document.uri.to_string();
-    let locations = navigation.references(
-        &uri,
-        params.text_document_position.position,
-        params.context.include_declaration,
-    );
-    let value = serde_json::to_value(locations).map_err(|error| error.to_string())?;
-    connection
-        .sender
-        .send(Message::Response(Response::new_ok(id, value)))
-        .map_err(|error| error.to_string())
-}
-
 #[cfg(test)]
 pub(crate) fn word_prefix(source: &SourceFile, position: Position) -> String {
     source
@@ -644,87 +337,6 @@ pub(crate) fn word_prefix(source: &SourceFile, position: Position) -> String {
                 .to_string()
         })
         .unwrap_or_default()
-}
-
-/// `textDocument/didClose`: forgets the document, clears its diagnostics and
-/// analyzes again from the document that stays active; with none open the
-/// session starts afresh.
-#[allow(clippy::too_many_arguments)]
-fn close_document(
-    connection: &Connection,
-    uri: &Uri,
-    documents: &mut HashMap<String, SourceFile>,
-    paths: &mut HashMap<String, PathBuf>,
-    session: &mut FrontendSession,
-    cache: &mut EditorCache,
-    navigation: &mut NavigationSnapshot,
-    active: &mut Option<Uri>,
-) -> Result<(), String> {
-    let key = uri.to_string();
-    documents.remove(&key);
-    if let Some(path) = paths.remove(&key) {
-        let source = SourceFile::new(path.display().to_string(), "").source_id;
-        let _ = session.remove(source);
-    }
-    publish_diagnostics(connection, uri.clone(), Vec::new())?;
-    if active.as_ref().is_some_and(|open| open.as_str() == key) {
-        *active = paths.keys().min().and_then(|open| open.parse().ok());
-    }
-    if let Some(open) = active.as_ref() {
-        publish(
-            connection, documents, paths, session, cache, navigation, open,
-        )
-    } else {
-        *session = FrontendSession::default();
-        *cache = EditorCache::default();
-        *navigation = NavigationSnapshot::default();
-        Ok(())
-    }
-}
-
-fn publish(
-    connection: &Connection,
-    documents: &HashMap<String, SourceFile>,
-    paths: &HashMap<String, PathBuf>,
-    session: &mut FrontendSession,
-    cache: &mut EditorCache,
-    navigation: &mut NavigationSnapshot,
-    uri: &Uri,
-) -> Result<(), String> {
-    if documents
-        .get(uri.as_str())
-        .is_some_and(|source| source.text.len() > MAX_DOCUMENT_BYTES)
-    {
-        let diagnostics = vec![LspDiagnostic {
-            range: lsp_range(1, 1, 1, 1),
-            severity: Some(DiagnosticSeverity::ERROR),
-            code: None,
-            code_description: None,
-            source: Some("bn".into()),
-            message: "document exceeds 8 MiB".into(),
-            related_information: None,
-            tags: None,
-            data: None,
-        }];
-        *navigation = NavigationSnapshot::default();
-        return publish_diagnostics(connection, uri.clone(), diagnostics);
-    }
-    let Some(entry) = paths.get(uri.as_str()) else {
-        return Ok(());
-    };
-    let analyzed = diagnostics::analyze_open_documents(entry, documents, paths, session, cache);
-    *navigation = analyzed.navigation;
-    // In URI order, so the client receives the notifications in the same
-    // order on every run.
-    let mut published = analyzed.diagnostics.into_iter().collect::<Vec<_>>();
-    published.sort_by(|left, right| left.0.cmp(&right.0));
-    for (open_uri, diagnostics) in published {
-        let open_uri = open_uri
-            .parse::<Uri>()
-            .map_err(|error| format!("invalid open document URI: {error}"))?;
-        publish_diagnostics(connection, open_uri, diagnostics)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

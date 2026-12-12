@@ -34,3 +34,8 @@ debug.no_randomness = the system gives no randomness for the terminal channel
 language.invalid_params = invalid {method} params: {error}
 language.after_shutdown = the server is shut down; only exit is accepted
 language.not_implemented = method not implemented
+
+# The diagnostic of an open document past the source ceiling, and an open
+# document URI the frontend gave back that no longer parses.
+language.document_too_large = document exceeds 8 MiB
+language.invalid_document_uri = invalid open document URI: {error}

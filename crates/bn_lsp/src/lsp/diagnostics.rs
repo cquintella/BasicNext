@@ -4,10 +4,9 @@ use std::{
     path::PathBuf,
 };
 
-use lsp_server::{Connection, Message, Notification};
 use lsp_types::{
     Diagnostic as LspDiagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location,
-    NumberOrString, Position, PublishDiagnosticsParams, Uri,
+    NumberOrString, Position, Uri,
 };
 
 use bn_diag::{Catalog, Diagnostic, Severity};
@@ -285,23 +284,4 @@ pub(crate) fn lsp_range(
             u32::try_from(end_column.saturating_sub(1)).unwrap_or(u32::MAX),
         ),
     }
-}
-
-pub(crate) fn publish_diagnostics(
-    connection: &Connection,
-    uri: Uri,
-    diagnostics: Vec<LspDiagnostic>,
-) -> Result<(), String> {
-    let params = PublishDiagnosticsParams {
-        uri,
-        diagnostics,
-        version: None,
-    };
-    connection
-        .sender
-        .send(Message::Notification(Notification::new(
-            "textDocument/publishDiagnostics".to_string(),
-            params,
-        )))
-        .map_err(|error| error.to_string())
 }

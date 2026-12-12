@@ -683,19 +683,15 @@ fn lsp_folding_uses_ast_statement_and_declaration_spans() {
 
 #[test]
 fn unsupported_methods_respond_with_protocol_not_implemented() {
-    let (client, server) = lsp_server::Connection::memory();
     let request = lsp_server::Request::new(
         1.into(),
         "textDocument/formatting".into(),
         serde_json::Value::Null,
     );
-    super::respond_unsupported(&server, request).unwrap();
-    let response = client.receiver.recv().unwrap();
-    let lsp_server::Message::Response(res) = response else {
-        panic!()
-    };
+    let mut dispatcher = super::Dispatcher::new(super::EditorSession::default());
+    let res = dispatcher.request(request);
     assert_eq!(res.id, 1.into());
-    assert_eq!(res.response_result.unwrap_err().code, -32601);
+    assert_eq!(res.response_result.expect_err("refused").code, -32601);
 }
 
 #[test]
@@ -826,17 +822,40 @@ fn queued_changes_use_the_latest_text_without_crossing_a_request() {
     ] {
         client.sender.send(message).expect("queue message");
     }
-    let (mut documents, mut paths) = (HashMap::new(), HashMap::new());
-    let (latest, next) =
-        super::apply_queued_changes(&server, &mut documents, &mut paths, change(1));
-    assert_eq!(latest.expect("edited URI").as_str(), uri);
-    assert!(documents[&uri].text.contains("PRINT 2"));
+    let (batch, next) = super::queued_changes(&server, change(1));
+    assert_eq!(
+        batch.len(),
+        2,
+        "the change queued before the request joins the batch"
+    );
     assert!(matches!(next, Some(Message::Request(_))));
     assert!(matches!(
         server.receiver.try_recv(),
         Ok(Message::Notification(_))
     ));
-    assert_eq!(paths[&uri], path.canonicalize().expect("real fixture path"));
+    let mut dispatcher = super::Dispatcher::new(super::EditorSession::default());
+    let super::Handled::Publish(published) = dispatcher.changes(batch).expect("apply edit batch")
+    else {
+        panic!("a change batch publishes diagnostics");
+    };
+    assert!(
+        published
+            .iter()
+            .any(|notification| notification.params["uri"] == uri.as_str()),
+        "the edited document's diagnostics are published"
+    );
+    let session = dispatcher.session();
+    assert!(
+        session
+            .document(&uri)
+            .expect("edited document")
+            .text
+            .contains("PRINT 2")
+    );
+    assert_eq!(
+        session.path(&uri).expect("edited path"),
+        &path.canonicalize().expect("real fixture path")
+    );
 }
 
 /// Closing a document drops from the cache the modules no open document
@@ -844,8 +863,6 @@ fn queued_changes_use_the_latest_text_without_crossing_a_request() {
 /// when that document is not the one analyzed last.
 #[test]
 fn did_close_drops_unreachable_modules() {
-    use lsp_server::Connection;
-
     let fixture = Fixture::new("did-close");
     let shared = "EXPORT FUNCTION Value() AS INTEGER\n    RETURN 1\nEND FUNCTION\n";
     let importer = "IMPORT Shared AS Shared\n\nFUNCTION Start() AS INTEGER\n    RETURN Shared.Value()\nEND FUNCTION\n";
@@ -863,57 +880,99 @@ fn did_close_drops_unreachable_modules() {
             .parse()
             .expect("file URI")
     };
-    let (server, _client) = Connection::memory();
-    let (mut documents, mut paths) = (HashMap::new(), HashMap::new());
-    let mut session = bn_frontend::frontend_session::FrontendSession::default();
-    let mut cache = bn_frontend::editor_cache::EditorCache::default();
-    let mut navigation = super::NavigationSnapshot::default();
-    let mut active = None;
+    let mut session = super::EditorSession::default();
     // As `didOpen` does: each opened document is analyzed in turn.
     for (path, text) in [(&a, importer), (&e, importer), (&d, alone)] {
-        super::apply_document(&mut documents, &mut paths, &uri(path), text.to_owned());
-        active = Some(uri(path));
-        super::publish(
-            &server,
-            &documents,
-            &paths,
-            &mut session,
-            &mut cache,
-            &mut navigation,
-            active.as_ref().expect("active"),
-        )
-        .expect("publish");
+        session.open(uri(path), text.to_owned()).expect("open");
     }
-    let held = |session: &bn_frontend::frontend_session::FrontendSession| {
-        [&a, &b, &d, &e].map(|path| session.snapshot(source(path)).is_some())
-    };
+    let held =
+        |session: &super::EditorSession| [&a, &b, &d, &e].map(|path| session.holds(source(path)));
     assert_eq!(
         held(&session),
         [true; 4],
         "every open document and its import"
     );
-    let mut close =
-        |path: &std::path::Path,
-         documents: &mut HashMap<String, SourceFile>,
-         paths: &mut HashMap<String, std::path::PathBuf>,
-         session: &mut bn_frontend::frontend_session::FrontendSession| {
-            super::close_document(
-                &server,
-                &uri(path),
-                documents,
-                paths,
-                session,
-                &mut cache,
-                &mut navigation,
-                &mut active,
-            )
-            .expect("close");
-        };
-    close(&a, &mut documents, &mut paths, &mut session);
+    let published = session.close(&uri(&a)).expect("close");
+    assert_eq!(
+        published.first(),
+        Some(&(uri(&a), Vec::new())),
+        "closing a document first clears its diagnostics"
+    );
     // E is still open and imports the shared module: it stays, though D is
     // the document analyzed.
     assert_eq!(held(&session), [false, true, true, true]);
-    close(&e, &mut documents, &mut paths, &mut session);
+    session.close(&uri(&e)).expect("close");
     // Only D is open: neither the shared module nor E is held any more.
     assert_eq!(held(&session), [false, false, true, false]);
+    // Closing the last document resets the session.
+    let published = session.close(&uri(&d)).expect("close");
+    assert_eq!(published, vec![(uri(&d), Vec::new())]);
+    assert_eq!(held(&session), [false; 4]);
+    assert!(session.document(uri(&d).as_str()).is_none());
+}
+
+#[test]
+fn the_lifecycle_refuses_requests_after_shutdown_and_sets_the_exit_status() {
+    use lsp_server::{Notification, Request};
+
+    let request =
+        |id: i32, method: &str| Request::new(id.into(), method.into(), serde_json::Value::Null);
+    let exit = || Notification::new("exit".into(), serde_json::Value::Null);
+
+    let mut dispatcher = super::Dispatcher::new(super::EditorSession::default());
+    assert_eq!(dispatcher.lifecycle(), super::dispatch::Lifecycle::Running);
+    let Ok(super::Handled::Exit(code)) = dispatcher.notification(exit()) else {
+        panic!("exit ends the session");
+    };
+    assert_eq!(
+        code,
+        std::process::ExitCode::FAILURE,
+        "exit before shutdown"
+    );
+
+    let answer = dispatcher.request(request(1, "shutdown"));
+    assert_eq!(
+        answer.response_result.expect("shutdown answers"),
+        serde_json::Value::Null
+    );
+    assert_eq!(dispatcher.lifecycle(), super::dispatch::Lifecycle::ShutDown);
+    for (id, method) in [
+        (2, "textDocument/hover"),
+        (3, "shutdown"),
+        (4, "textDocument/formatting"),
+    ] {
+        let refused = dispatcher.request(request(id, method));
+        assert_eq!(refused.id, id.into());
+        assert_eq!(
+            refused.response_result.expect_err("refused").code,
+            -32600,
+            "{method} after shutdown"
+        );
+    }
+    let open = Notification::new(
+        "textDocument/didOpen".into(),
+        serde_json::json!({"textDocument": {"uri": "file:///late.bn", "languageId": "basicnext", "version": 1, "text": ""}}),
+    );
+    let Ok(super::Handled::Publish(published)) = dispatcher.notification(open) else {
+        panic!("a notification after shutdown is ignored");
+    };
+    assert!(published.is_empty());
+    assert!(dispatcher.session().document("file:///late.bn").is_none());
+    let Ok(super::Handled::Exit(code)) = dispatcher.notification(exit()) else {
+        panic!("exit ends the session");
+    };
+    assert_eq!(code, std::process::ExitCode::SUCCESS, "exit after shutdown");
+}
+
+#[test]
+fn a_request_with_params_that_do_not_decode_answers_invalid_params() {
+    let mut dispatcher = super::Dispatcher::new(super::EditorSession::default());
+    let answer = dispatcher.request(lsp_server::Request::new(
+        7.into(),
+        "textDocument/hover".into(),
+        serde_json::json!({}),
+    ));
+    assert_eq!(answer.id, 7.into());
+    assert_eq!(answer.response_result.expect_err("refused").code, -32602);
+    assert_eq!(dispatcher.lifecycle(), super::dispatch::Lifecycle::Running);
 }

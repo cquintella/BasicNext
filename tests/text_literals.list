@@ -1740,16 +1740,7 @@ crates/bn_llvm/src/llvm/vectors.rs	prose	validated vector type
 crates/bn_lsp/src/lib.rs	prose	LSP I/O thread failed: {error:?}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize read failed: {error}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize response failed: {error}
-crates/bn_lsp/src/lib.rs	prose	document exceeds 8 MiB
-crates/bn_lsp/src/lib.rs	prose	invalid LSP notification: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid completion params: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid definition params: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid document symbol params: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid hover params: {error}
 crates/bn_lsp/src/lib.rs	prose	invalid initialize params: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid open document URI: {error}
-crates/bn_lsp/src/lib.rs	prose	invalid reference params: {error}
-crates/bn_lsp/src/lib.rs	prose	method not implemented
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
 crates/bn_lsp/src/lsp/completion.rs	identifier	HOST
