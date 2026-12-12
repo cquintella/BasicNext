@@ -68,6 +68,17 @@ sprint gate: `check-advisories.sh`, `check-forbidden-deps.sh`,
 `check-forbidden-deps.sh` also runs from `scripts/pre-commit`.
 `windows-console-evidence.ps1` is manual, on the Windows host.
 
+### Core documentation gates
+
+These standalone targets run in the sprint gate and at bucket close.
+
+| Target | What it checks |
+| --- | --- |
+| `doc_isolation` | Required local targets resolve without sibling repositories. |
+| `doc_library_ownership` | Active core rules exclude library-owned admission policies and column-copy signatures. |
+| `doc_modules` | Core module installation and discovery instructions. |
+| `doc_ownership` | Active contract ownership, public paths, and missing-input detection. |
+
 ### `frontend` — shared frontend
 
 Type: unit and integration, in process. When: sprint gate and bucket close.

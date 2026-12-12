@@ -50,6 +50,7 @@ if [[ $GATES_ONLY == 1 ]]; then
   source scripts/build-test-prereqs.sh
   prepare_test_artifacts || exit "$?"
   cargo test --test gates --test codegen --test frontend || exit 1
+  cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership || exit 1
   cargo test --test programs -- cli_snapshots || exit 1
   cargo test --test programs -- help_and_man_page_document_the_same_options || exit 1
   echo "== pre-tag gates passed"
