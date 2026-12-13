@@ -197,7 +197,7 @@ const REPOSITORY: &str = "bash scripts/repository-gates.sh";
 const GATES_TARGET: &str = "cargo test --test gates";
 const DOC_TARGETS: &str = "cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership";
 /// The C1-C6 cases, the harness and the selection tests, run by the gate battery.
-const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact";
+const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations";
 
 /// A target of the gate battery that holds no rule: its tests are cases of the
 /// harness (inventory, evidence, runner, the C1-C6 benches, selection).
@@ -972,6 +972,16 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "policy_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
             "policy_c5_a_stale_exception_configuration_or_registration_is_detected",
             "policy_c6_an_unavailable_input_is_a_checker_failure",
+        ],
+    ),
+    harness(
+        "HARNESS-MUTATIONS",
+        "tests/gate_mutations.rs",
+        "mutants of the gate checkers against their C1-C6 cases",
+        &[
+            "every_mutated_checker_carries_every_required_kind",
+            "each_mutant_parses_and_fails_its_case_after_a_green_control",
+            "each_equivalent_mutant_leaves_its_case_green",
         ],
     ),
     harness(

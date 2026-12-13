@@ -22,8 +22,8 @@ use std::{
 use crate::{
     dependency_rules::{DependencyRejection, DependencyRules},
     gate_discovery::{GateDiscovery, InventoryCheck},
-    gate_inventory::{EXCLUDED_INVOCATIONS, GATE_INVENTORY, RuleSite},
-    gate_runner::{Checker, IsolatedTree, Rejection, Verdict},
+    gate_inventory::{CaseId, EXCLUDED_INVOCATIONS, GATE_INVENTORY, RuleSite},
+    gate_runner::{Change, Checker, IsolatedTree, Rejection, Verdict},
     support::{GATE_TREE_VARIABLE, TestDir, run, workspace_root},
 };
 
@@ -181,6 +181,9 @@ pub struct Workbench {
     /// Outside the tree: removed directories and the hook's repository.
     aside: TestDir,
     moved: Vec<(PathBuf, PathBuf)>,
+    /// Script owners run the tree's own copy of their script, so a mutant
+    /// of that copy is the checker.
+    tree_checkers: bool,
 }
 
 impl Workbench {
@@ -189,6 +192,15 @@ impl Workbench {
             tree: IsolatedTree::from_tracked("gate-bench", TREE).expect("copy the tracked tree"),
             aside: TestDir::new("gate-bench-aside").expect("bench scratch directory"),
             moved: Vec::new(),
+            tree_checkers: false,
+        }
+    }
+
+    /// A workbench whose script checkers are the copies in its tree.
+    pub fn with_tree_checkers() -> Self {
+        Self {
+            tree_checkers: true,
+            ..Self::new()
         }
     }
 
@@ -199,6 +211,9 @@ impl Workbench {
     /// The verdict of `owner` on `root`.
     fn verdict_on(&self, owner: Owner, root: &Path) -> Verdict {
         match owner {
+            Owner::Script(script) if self.tree_checkers => Checker::at(self.root().join(script))
+                .run(root)
+                .unwrap_or_else(failure),
             Owner::Script(script) => Checker::shell(script).run(root).unwrap_or_else(failure),
             Owner::InTree(script) => Checker::in_tree(script).run(root).unwrap_or_else(failure),
             Owner::Bnc => dependency_verdict(DependencyRules::new(root).bnc()),
@@ -223,6 +238,20 @@ impl Workbench {
             },
             Owner::Hook => self.hook(root).unwrap_or_else(failure),
         }
+    }
+
+    /// Replaces the one occurrence of `from` in the copy's `file` with `to`,
+    /// until the change is restored. A `from` found zero or several times
+    /// is an error: a mutation must change exactly what it names.
+    pub fn mutate(&self, file: &str, from: &str, to: &str) -> io::Result<Change> {
+        let text = fs::read_to_string(self.root().join(file))?;
+        let found = text.matches(from).count();
+        if found != 1 {
+            return Err(io::Error::other(format!(
+                "{file}: the mutated text occurs {found} times"
+            )));
+        }
+        self.tree.change(file, Some(&text.replacen(from, to, 1)))
     }
 
     pub fn verdict(&self, owner: Owner) -> Verdict {
@@ -672,52 +701,68 @@ fn needs_lock(owner: Owner) -> bool {
 }
 
 /// Runs one case for every row and fails once, naming each failed row.
-fn every_row(
-    specs: &[GateSpec],
-    case: &str,
-    check: impl Fn(&GateSpec, &mut Workbench) -> Result<(), String>,
-) {
+fn every_row(specs: &[GateSpec], id: CaseId) {
     let mut bench = Workbench::new();
     let failures: Vec<String> = specs
         .iter()
         .filter_map(|spec| {
-            check(spec, &mut bench)
+            case(spec, id, &mut bench)
                 .err()
-                .map(|problem| format!("{} {case}: {problem}", spec.id))
+                .map(|problem| format!("{} {id:?}: {problem}", spec.id))
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// One case of one row on `bench`: `Err` names what the case saw.
+pub fn case(spec: &GateSpec, id: CaseId, bench: &mut Workbench) -> Result<(), String> {
+    match id {
+        CaseId::C1 => c1(spec, bench),
+        CaseId::C2 => c2(spec, bench),
+        CaseId::C3 => c3(spec, bench),
+        CaseId::C4 => c4(spec, bench),
+        CaseId::C5 => c5(spec, bench),
+        CaseId::C6 => c6(spec, bench),
+    }
+}
+
 pub fn c1_the_tracked_tree_is_clean(specs: &[GateSpec]) {
-    every_row(specs, "C1", |spec, bench| match bench.verdict(spec.owner) {
+    every_row(specs, CaseId::C1);
+}
+
+fn c1(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    match bench.verdict(spec.owner) {
         Verdict::Clean => Ok(()),
         other => Err(format!("{other:?}")),
-    });
+    }
 }
 
 pub fn c2_a_seeded_violation_is_rejected_by_its_rule_alone(specs: &[GateSpec]) {
-    every_row(specs, "C2", |spec, bench| {
-        let verdict = bench.with(spec.owner, spec.violation);
-        let found = rules(&verdict);
-        if !found.is_empty() && found.iter().all(|rule| *rule == spec.id) {
-            Ok(())
-        } else {
-            Err(format!("{verdict:?}"))
-        }
-    });
+    every_row(specs, CaseId::C2);
+}
+
+fn c2(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    let verdict = bench.with(spec.owner, spec.violation);
+    let found = rules(&verdict);
+    if !found.is_empty() && found.iter().all(|rule| *rule == spec.id) {
+        Ok(())
+    } else {
+        Err(format!("{verdict:?}"))
+    }
 }
 
 pub fn c3_every_rejection_names_the_seeded_component(specs: &[GateSpec]) {
-    every_row(specs, "C3", |spec, bench| {
-        match bench.with(spec.owner, spec.violation) {
-            Verdict::Rejected(rejections) if names(&rejections, spec.id, spec.component) => Ok(()),
-            other => Err(format!(
-                "expected rejections naming {}: {other:?}",
-                spec.component
-            )),
-        }
-    });
+    every_row(specs, CaseId::C3);
+}
+
+fn c3(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    match bench.with(spec.owner, spec.violation) {
+        Verdict::Rejected(rejections) if names(&rejections, spec.id, spec.component) => Ok(()),
+        other => Err(format!(
+            "expected rejections naming {}: {other:?}",
+            spec.component
+        )),
+    }
 }
 
 /// A component is matched with `/` separators: cargo, rustfmt and paths a
@@ -729,48 +774,48 @@ fn names(rejections: &[Rejection], rule: &str, component: &str) -> bool {
 }
 
 pub fn c4_a_new_member_is_scanned_or_explicitly_out_of_scope(specs: &[GateSpec]) {
-    every_row(specs, "C4", |spec, bench| {
-        let (mut steps, expect_rejection, component) = match spec.member {
-            Member::Included(file, text) => {
-                (member_steps(PROBE_MEMBER, file, text), true, PROBE_MEMBER)
-            }
-            Member::IncludedAs(directory, file, text) => {
-                (member_steps(directory, file, text), true, directory)
-            }
-            Member::Scanned(extra, component) => {
-                let mut steps = member_frame(PROBE_MEMBER);
-                steps.extend_from_slice(extra);
-                (steps, true, component)
-            }
-            Member::FixedScope(file, text) => {
-                (member_steps(PROBE_MEMBER, file, text), false, PROBE_MEMBER)
-            }
-            Member::Named(directory) => (
-                member_steps(directory, MEMBER_LIBRARY, "pub fn probe() {}\n"),
-                true,
-                directory,
-            ),
-        };
-        if needs_lock(spec.owner) {
-            steps.push(Step::RefreshLock);
+    every_row(specs, CaseId::C4);
+}
+
+fn c4(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    let (mut steps, expect_rejection, component) = match spec.member {
+        Member::Included(file, text) => {
+            (member_steps(PROBE_MEMBER, file, text), true, PROBE_MEMBER)
         }
-        let verdict = bench.with(spec.owner, &steps);
-        remove_members(bench.root(), &steps).map_err(|error| error.to_string())?;
-        match (&verdict, expect_rejection) {
-            (Verdict::Rejected(rejections), true) if names(rejections, spec.id, component) => {
-                Ok(())
-            }
-            (verdict, false)
-                if !rules(verdict).contains(&spec.id)
-                    && !matches!(verdict, Verdict::CheckerFailure { .. }) =>
-            {
-                Ok(())
-            }
-            _ => Err(format!(
-                "member {component}, expected rejection: {expect_rejection}: {verdict:?}"
-            )),
+        Member::IncludedAs(directory, file, text) => {
+            (member_steps(directory, file, text), true, directory)
         }
-    });
+        Member::Scanned(extra, component) => {
+            let mut steps = member_frame(PROBE_MEMBER);
+            steps.extend_from_slice(extra);
+            (steps, true, component)
+        }
+        Member::FixedScope(file, text) => {
+            (member_steps(PROBE_MEMBER, file, text), false, PROBE_MEMBER)
+        }
+        Member::Named(directory) => (
+            member_steps(directory, MEMBER_LIBRARY, "pub fn probe() {}\n"),
+            true,
+            directory,
+        ),
+    };
+    if needs_lock(spec.owner) {
+        steps.push(Step::RefreshLock);
+    }
+    let verdict = bench.with(spec.owner, &steps);
+    remove_members(bench.root(), &steps).map_err(|error| error.to_string())?;
+    match (&verdict, expect_rejection) {
+        (Verdict::Rejected(rejections), true) if names(rejections, spec.id, component) => Ok(()),
+        (verdict, false)
+            if !rules(verdict).contains(&spec.id)
+                && !matches!(verdict, Verdict::CheckerFailure { .. }) =>
+        {
+            Ok(())
+        }
+        _ => Err(format!(
+            "member {component}, expected rejection: {expect_rejection}: {verdict:?}"
+        )),
+    }
 }
 
 /// Removes the member directories the steps created (their manifests).
@@ -787,12 +832,16 @@ fn remove_members(root: &Path, steps: &[Step]) -> io::Result<()> {
 }
 
 pub fn c5_a_stale_exception_configuration_or_registration_is_detected(specs: &[GateSpec]) {
-    every_row(specs, "C5", |spec, bench| match spec.stale {
+    every_row(specs, CaseId::C5);
+}
+
+fn c5(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    match spec.stale {
         Stale::Allowlisted => allowlisted_record_goes_stale(spec, bench),
         Stale::Configuration(steps) => reported_by(bench, spec.owner, spec.id, steps),
         Stale::ReportedBy(rule, steps) => reported_by(bench, spec.owner, rule, steps),
         Stale::Registration => registration_is_stale(spec.id),
-    });
+    }
 }
 
 fn reported_by(
@@ -810,19 +859,21 @@ fn reported_by(
 }
 
 pub fn c6_an_unavailable_input_is_a_checker_failure(specs: &[GateSpec]) {
-    every_row(specs, "C6", |spec, bench| {
-        let verdict = match spec.unavailable {
-            Unavailable::Steps(steps) => bench.with(spec.owner, steps),
-            Unavailable::EmptyTree => {
-                let empty = TestDir::new("gate-bench-empty").map_err(|error| error.to_string())?;
-                bench.verdict_on(spec.owner, empty.path())
-            }
-        };
-        match verdict {
-            Verdict::CheckerFailure { .. } => Ok(()),
-            other => Err(format!("{other:?}")),
+    every_row(specs, CaseId::C6);
+}
+
+fn c6(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    let verdict = match spec.unavailable {
+        Unavailable::Steps(steps) => bench.with(spec.owner, steps),
+        Unavailable::EmptyTree => {
+            let empty = TestDir::new("gate-bench-empty").map_err(|error| error.to_string())?;
+            bench.verdict_on(spec.owner, empty.path())
         }
-    });
+    };
+    match verdict {
+        Verdict::CheckerFailure { .. } => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
 }
 
 /// C5 for an allowlisted dependency rule.

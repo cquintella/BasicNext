@@ -68,7 +68,7 @@ impl Verdict {
 
 /// A production checker script that takes `--root <tree>`.
 pub struct Checker {
-    script: &'static str,
+    script: PathBuf,
     /// Run the tree's own copy of the script from inside the tree (a
     /// checker that takes no `--root`).
     inside: bool,
@@ -77,15 +77,24 @@ pub struct Checker {
 impl Checker {
     pub fn shell(script: &'static str) -> Self {
         Self {
-            script,
+            script: PathBuf::from(script),
             inside: false,
         }
     }
 
     pub fn in_tree(script: &'static str) -> Self {
         Self {
-            script,
+            script: PathBuf::from(script),
             inside: true,
+        }
+    }
+
+    /// A checker that takes `--root`, run from the script at `path` (a copy
+    /// in another tree) instead of the workspace's own.
+    pub fn at(path: PathBuf) -> Self {
+        Self {
+            script: path,
+            inside: false,
         }
     }
 
@@ -95,11 +104,11 @@ impl Checker {
         // `bash.exe` is the WSL launcher, not the Git Bash that runs CI.
         command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
         if self.inside {
-            command.current_dir(tree).arg(self.script);
+            command.current_dir(tree).arg(&self.script);
         } else {
             command
                 .current_dir(workspace_root())
-                .arg(self.script)
+                .arg(&self.script)
                 .arg("--root")
                 .arg(tree);
         }

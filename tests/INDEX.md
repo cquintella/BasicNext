@@ -116,6 +116,17 @@ A change to one crate selects its transitive workspace dependents (a member
 added later included) and the root package; a dependency graph that cannot be
 read fails the run instead of selecting nothing.
 
+### `gate_mutations` — mutation tests of the gate checkers
+
+Type: integration, mutates the checker copies of an isolated tree. When:
+bucket close and CI. Status: wired. Each mutant inverts a condition, omits a
+rejection, skips a scanned directory or always passes, in
+`scripts/check-forbidden-deps.sh` or `tests/check-shared-cores.sh`; every
+checker carries all four kinds. After a green control run of the intended
+C1–C6 case, the mutant must parse (`bash -n`) and fail that case with the
+predicted outcome. Equivalent mutants are listed apart, with the reason,
+and must leave their case green.
+
 ### `gate_runner` — isolated gate harness
 
 Type: integration, spawns the real checker. When: bucket close and CI.
