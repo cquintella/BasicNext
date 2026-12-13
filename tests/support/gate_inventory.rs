@@ -196,6 +196,29 @@ const BATTERY_GATES: &str = "bash scripts/test-battery.sh --gates";
 const REPOSITORY: &str = "bash scripts/repository-gates.sh";
 const GATES_TARGET: &str = "cargo test --test gates";
 const DOC_TARGETS: &str = "cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership";
+/// The C1-C6 cases, the harness and the selection tests, run by the gate battery.
+const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact";
+
+/// A target of the gate battery that holds no rule: its tests are cases of the
+/// harness (inventory, evidence, runner, the C1-C6 benches, selection).
+const fn harness(
+    id: &'static str,
+    owner: &'static str,
+    scope: &'static str,
+    regressions: &'static [&'static str],
+) -> GateRow {
+    GateRow {
+        id,
+        owner,
+        site: RuleSite::Harness,
+        invocation: CASE_TARGETS,
+        scope,
+        configuration: NONE,
+        evidence: &[],
+        driver: "",
+        regressions,
+    }
+}
 const HOOK: &str = "git commit (scripts/pre-commit, installed by scripts/install-hooks.sh)";
 const WHOLE_TREE: &str = "tracked workspace sources";
 const NONE: &str = "none";
@@ -884,6 +907,81 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "an_external_diff_tool_does_not_hide_an_edit",
             "an_edit_inside_an_untracked_nested_repository_counts",
             "a_failed_build_forgets_the_previous_stamp",
+        ],
+    ),
+    harness(
+        "HARNESS-INVENTORY",
+        "tests/gate_index.rs",
+        "the gate inventory against the discovered rules",
+        &[
+            "the_real_tree_matches_the_inventory",
+            "an_unregistered_rule_in_an_existing_runner_fails_with_its_id",
+            "a_removed_rule_with_a_surviving_row_fails_with_its_id",
+            "an_unregistered_rust_test_and_a_renamed_rule_test_each_fail_with_their_id",
+            "an_unregistered_pre_tag_command_fails_with_the_command",
+            "a_missing_gate_input_is_a_discovery_failure_not_a_pass",
+        ],
+    ),
+    harness(
+        "HARNESS-EVIDENCE",
+        "tests/gate_cases.rs",
+        "the C1-C6 evidence bindings of every row",
+        &[
+            "a_complete_row_passes_strict_validation",
+            "each_missing_case_fails_with_its_rule_and_case",
+            "a_duplicate_mapping_fails",
+            "a_binding_matching_zero_tests_fails",
+            "a_rule_test_binding_needs_a_rule_test",
+            "the_inventory_bindings_resolve",
+            "report_missing_cases",
+        ],
+    ),
+    harness(
+        "HARNESS-RUNNER",
+        "tests/gate_runner.rs",
+        "the isolated gate runner and its verdicts",
+        &[
+            "one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart",
+            "a_nonzero_exit_without_a_rule_and_a_rule_with_a_zero_exit_are_checker_failures",
+            "a_copy_without_git_lists_the_same_source_files",
+        ],
+    ),
+    harness(
+        "HARNESS-ARCH-CASES",
+        "tests/gate_arch.rs",
+        "C1-C6 of the dependency and placement rules",
+        &[
+            "every_architecture_row_has_a_specification",
+            "arch_c1_the_tracked_tree_is_clean",
+            "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            "arch_c3_every_rejection_names_the_seeded_component",
+            "arch_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
+            "arch_c5_a_stale_exception_configuration_or_registration_is_detected",
+            "arch_c6_an_unavailable_input_is_a_checker_failure",
+        ],
+    ),
+    harness(
+        "HARNESS-POLICY-CASES",
+        "tests/gate_policy.rs",
+        "C1-C6 of every other rule",
+        &[
+            "every_rule_row_has_one_specification",
+            "policy_c1_the_tracked_tree_is_clean",
+            "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            "policy_c3_every_rejection_names_the_seeded_component",
+            "policy_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
+            "policy_c5_a_stale_exception_configuration_or_registration_is_detected",
+            "policy_c6_an_unavailable_input_is_a_checker_failure",
+        ],
+    ),
+    harness(
+        "HARNESS-IMPACT",
+        "tests/gate_impact.rs",
+        "the changed-package selection of check-change.sh",
+        &[
+            "a_runtime_only_change_selects_the_root_package_and_every_dependent",
+            "a_dependent_added_later_is_selected",
+            "an_unreadable_dependency_graph_fails_the_run",
         ],
     ),
     GateRow {
