@@ -21,6 +21,13 @@
 #                       files (default: HEAD; untracked files count too)
 #   --package <name>    check this package too (repeatable); with no changed
 #                       file and no --package, only --test targets run
+#                       Every selected package brings its workspace dependents
+#                       (normal, dev and build, transitively) and the root
+#                       package, whose integration tests use the crates
+#                       together; the graph comes from `cargo metadata
+#                       --no-deps`, and a graph that cannot be read fails the
+#                       run rather than narrowing it
+#   --list-packages     print the selected packages, one per line, and exit
 #   --test <target>[:<filter>]
 #                       also run `cargo test --test <target> [<filter>]` in the
 #                       workspace root package (repeatable), e.g.
@@ -73,6 +80,7 @@ run_fmt=1
 run_clippy=1
 packages=""
 tests=""
+list_only=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -84,6 +92,7 @@ while [ $# -gt 0 ]; do
     --baseline) [ $# -ge 2 ] || die "--baseline needs a revision"; baseline=$2; shift 2 ;;
     --no-clippy) run_clippy=0; shift ;;
     --no-fmt) run_fmt=0; shift ;;
+    --list-packages) list_only=1; shift ;;
     *) die "unknown option '$1'" ;;
   esac
 done
@@ -117,6 +126,33 @@ for file in $changed; do
   [ -n "$name" ] && packages="$packages $name"
 done
 packages=$(printf '%s\n' $packages | sort -u | tr '\n' ' ')
+
+# A change breaks what depends on it: widen the selection to the workspace
+# dependents and the root package. An unreadable graph is a failed run, never
+# an empty or narrowed selection.
+if [ -n "$packages" ]; then
+  command -v jq >/dev/null 2>&1 || { echo "check-change: jq is required to read the dependency graph" >&2; exit 1; }
+  graph=$(cd "$workspace" && cargo metadata --no-deps --offline --format-version 1 2>&1) || {
+    echo "check-change: cannot read the workspace dependency graph:" >&2
+    printf '%s\n' "$graph" | tail -5 >&2
+    exit 1
+  }
+  widened=$(printf '%s\n' "$graph" | jq -r --arg seeds "$packages" '
+    [.packages[] | {name, deps: [.dependencies[] | select(.path != null) | .name]}] as $g
+    | def grow($s):
+        ([$g[] | select(any(.deps[]; . as $d | $s | index($d))) | .name] + $s | unique) as $n
+        | if ($n | length) == ($s | length) then $s else grow($n) end;
+    grow($seeds | split(" ") | map(select(. != "")) | unique) | .[]') || {
+    echo "check-change: cannot walk the workspace dependency graph" >&2
+    exit 1
+  }
+  root_package=$(package_of Cargo.toml)
+  packages=$(printf '%s\n' $widened $root_package | sort -u | tr '\n' ' ')
+fi
+if [ "$list_only" = 1 ]; then
+  for name in $packages; do printf '%s\n' "$name"; done
+  exit 0
+fi
 package_args=""
 for name in $packages; do package_args="$package_args -p $name"; done
 

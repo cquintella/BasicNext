@@ -108,6 +108,14 @@ A Rust rule reads the tree named by `BN_GATE_TREE` (`support::gate_root`)
 and prefixes its verdict with `gate rule <ID>: `, so a rejection is told
 apart from a checker failure. Six table-driven tests run C1–C6 for every row.
 
+### `gate_impact` — changed-package selection
+
+Type: integration, runs `scripts/check-change.sh --list-packages` on a
+committed copy of the tracked tree. When: bucket close and CI. Status: wired.
+A change to one crate selects its transitive workspace dependents (a member
+added later included) and the root package; a dependency graph that cannot be
+read fails the run instead of selecting nothing.
+
 ### `gate_runner` — isolated gate harness
 
 Type: integration, spawns the real checker. When: bucket close and CI.
