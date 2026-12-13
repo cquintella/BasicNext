@@ -129,9 +129,12 @@ fn outcome(verdict: &Verdict, root: &Path) -> Outcome {
                         .message
                         .lines()
                         .filter(|line| !cargo_status(line))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                        .replace('\\', "/");
+                        .collect::<Vec<_>>();
+                    // As lines in any order: cargo builds a crate's units in
+                    // parallel, so their reports and summaries interleave freely.
+                    let mut message = message;
+                    message.sort_unstable();
+                    let message = message.join("\n").replace('\\', "/");
                     let message = roots
                         .iter()
                         .fold(message, |text, root| text.replace(root.as_str(), "<tree>"));
@@ -173,8 +176,14 @@ fn rejected(outcome: &Outcome) -> &[(String, String)] {
 }
 
 /// No message names the tree it came from: a component is a tree path.
+/// The tree is found by its directory's unique name: Git Bash on Windows prints
+/// `C:\\...\\Temp\\x` as `/tmp/x`, so the full path may not appear verbatim.
 fn tree_free(verdict: &Verdict, root: &Path) -> Result<(), String> {
-    let root = root.to_string_lossy().replace('\\', "/");
+    let root = root
+        .file_name()
+        .expect("a tree directory has a name")
+        .to_string_lossy()
+        .into_owned();
     match verdict {
         Verdict::Rejected(rejections) => rejections
             .iter()

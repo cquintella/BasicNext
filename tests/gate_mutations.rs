@@ -110,18 +110,6 @@ const MUTANTS: &[Mutant] = &[
         outcome: "Clean",
     },
     Mutant {
-        // Not equivalent: under `set -e` a `while` loop whose input
-        // redirection fails does not stop the script, so it passes.
-        name: "the allowlist existence check is removed",
-        kind: Kind::Omit,
-        file: FORBIDDEN_DEPS,
-        from: "[[ -f \"$allowlist\" ]] || { echo \"missing allowlist: $allowlist\" >&2; exit 2; }\n",
-        to: "",
-        rule: "DEPS-BACKEND-FRONTEND",
-        case: CaseId::C6,
-        outcome: "Clean",
-    },
-    Mutant {
         name: "the backend-to-frontend rejection is dropped",
         kind: Kind::Omit,
         file: FORBIDDEN_DEPS,
@@ -224,6 +212,11 @@ struct Equivalent {
     reason: &'static str,
 }
 
+// Not listed: removing the allowlist existence check of check-forbidden-deps.sh.
+// Whether it is caught depends on the shell: bash 3.2 runs on past a `while`
+// loop whose input redirection fails, and the script passes (C6 fails);
+// bash 5 stops there with no rule line, a checker failure (C6 passes). A
+// mutant whose outcome depends on the host is no evidence either way.
 const EQUIVALENTS: &[Equivalent] = &[Equivalent {
     name: "the scan files are not removed on exit",
     file: SHARED_CORES,
