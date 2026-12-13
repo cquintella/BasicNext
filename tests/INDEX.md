@@ -87,6 +87,15 @@ Each inventory row binds its cases C1–C6 to `#[test]` functions
 tests, a case mapped twice, or a rule-test binding on a row without one
 fails. Missing cases are listed by the ignored `report_missing_cases`.
 
+### `gate_runner` — isolated gate harness
+
+Type: integration, spawns the real checker. When: bucket close and CI.
+Status: wired. `support/gate_runner.rs` copies tracked sources into a
+temporary tree, applies one reversible change, runs a production checker
+and classifies the run as clean, rejected (rule lines with exit 1) or a
+checker failure (anything else). The test proves the checkout is unchanged
+and the tree is removed.
+
 ### Core documentation gates
 
 These standalone targets run in the sprint gate and at bucket close.
