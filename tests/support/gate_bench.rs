@@ -253,6 +253,9 @@ impl Workbench {
         let git_dir = self.hook_repository(root)?;
         hook_git(root, &git_dir, &["add", "--all"])?;
         let output = Command::new("bash")
+            // An explicit PATH makes Windows search it before System32, whose
+            // `bash.exe` is the WSL launcher, not Git Bash.
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("GIT_DIR", &git_dir)
             .env("GIT_WORK_TREE", root)
             .current_dir(root)
@@ -376,7 +379,9 @@ impl Workbench {
             Step::RefreshLock => {
                 let output = Command::new(cargo())
                     .current_dir(&root)
-                    .args(["metadata", "--offline", "--format-version", "1"])
+                    // Re-resolves the lock without downloading: `metadata` would fetch
+                    // every target's crates, absent from a host's cache.
+                    .args(["update", "--workspace", "--offline", "--quiet"])
                     .output()
                     .expect("run cargo metadata");
                 assert!(
@@ -715,10 +720,12 @@ pub fn c3_every_rejection_names_the_seeded_component(specs: &[GateSpec]) {
     });
 }
 
+/// A component is matched with `/` separators: cargo, rustfmt and paths a
+/// checker joins print `\` on Windows.
 fn names(rejections: &[Rejection], rule: &str, component: &str) -> bool {
-    rejections
-        .iter()
-        .all(|rejection| rejection.rule == rule && rejection.message.contains(component))
+    rejections.iter().all(|rejection| {
+        rejection.rule == rule && rejection.message.replace('\\', "/").contains(component)
+    })
 }
 
 pub fn c4_a_new_member_is_scanned_or_explicitly_out_of_scope(specs: &[GateSpec]) {

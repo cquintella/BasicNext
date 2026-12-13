@@ -25,6 +25,8 @@ const RULE_SEPARATOR: &str = ": ";
 const CHECKER_TIMEOUT: Duration = Duration::from_secs(120);
 const REJECTED: i32 = 1;
 const BUILD_OUTPUT: &str = "target";
+/// Version-control metadata: not a source, in a checkout or a copy.
+const GIT_DIRECTORY: &str = ".git";
 
 /// One rule line of a checker's report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,8 +175,8 @@ impl Change {
 }
 
 /// The source files under some pathspecs: the tracked and the untracked, not
-/// ignored ones in a git checkout, or every file outside build output and hidden directories in a
-/// copy without git (the Windows and WSL test hosts).
+/// ignored ones in a git checkout, or every file outside build output and
+/// `.git` in a copy without git (the Windows and WSL test hosts).
 pub struct SourceFiles;
 
 impl SourceFiles {
@@ -236,7 +238,7 @@ impl SourceFiles {
                 for entry in fs::read_dir(&path)? {
                     let name = entry?.file_name();
                     let text = name.to_string_lossy();
-                    if text.starts_with('.') || text == BUILD_OUTPUT {
+                    if text == GIT_DIRECTORY || text == BUILD_OUTPUT {
                         continue;
                     }
                     pending.push(relative.join(&*name));

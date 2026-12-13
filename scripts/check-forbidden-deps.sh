@@ -37,6 +37,13 @@ fi
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../tests" && pwd)/gate-rule.sh"
 
+# Scan from the root with relative paths and `/` separators, so a finding
+# reads `crates/x/src/y.rs:LINE:TEXT` on every host: on Windows an absolute
+# path comes back as `C:/...\y.rs`, which no allowlist record matches and
+# whose drive colon splits the record.
+allowlist="$(cd "$(dirname "$allowlist")" && pwd -P)/$(basename "$allowlist")"
+cd "$repo_root"
+
 # Rot detection: every allowlist record must still point at the exact line it
 # quarantines. A stale record would let the list grow while measuring nothing.
 while IFS= read -r record; do
@@ -57,6 +64,24 @@ if ! command -v rg >/dev/null 2>&1; then
   echo "ripgrep (rg) is required for forbidden-dependency checks" >&2
   exit 2
 fi
+
+# A scan runs in a process substitution, whose exit status is lost: a scan
+# that fails (status above 1, as for a bad flag or an unreadable path) marks
+# this file, and the verdict is then a checker failure, never a clean tree.
+scan_failed=$(mktemp)
+rm -f "$scan_failed"
+trap 'rm -f "$scan_failed"' EXIT
+scan() {
+  local status=0
+  "$@" || status=$?
+  if ((status > 1)); then
+    echo "scan failed (status $status): $1" >&2
+    : >"$scan_failed"
+  fi
+}
+# The separator joined to its flag, and that flag kept from Git Bash's path
+# conversion, which would turn a lone `/` into the Git install directory.
+export MSYS2_ARG_CONV_EXCL="--path-separator="
 
 # Backend scope. A backend member never names the frontend. Every workspace
 # member is backend unless it is listed as frontend side below, so a new
@@ -113,22 +138,22 @@ if ((${#workspace_members[@]} > 0)); then
   done
   for member in "${backend_members[@]}"; do
     if [[ -d "$repo_root/$member/src" ]]; then
-      backend_scan+=("$repo_root/$member/src")
+      backend_scan+=("$member/src")
     else
       gate_reject DEPS-SCOPE-STALE "backend member has no source directory: $member/src"
     fi
   done
   for member in "${workspace_members[@]}"; do
     listed "$member" && continue
-    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$repo_root/$member/src")
+    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$member/src")
   done
 else
   for member in "${backend_members[@]}"; do
-    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$repo_root/$member/src")
+    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$member/src")
   done
 fi
 for path in "${backend_guard_paths[@]}"; do
-  [[ -e "$repo_root/$path" ]] && backend_scan+=("$repo_root/$path")
+  [[ -e "$repo_root/$path" ]] && backend_scan+=("$path")
 done
 
 check_matches() {
@@ -143,7 +168,7 @@ check_matches() {
   # Unit-test files (`*_tests.rs`, `tests.rs`) compile only under cfg(test):
   # they may name bn_frontend through a dev-dependency, which shipped code
   # cannot reach because Cargo does not link it into the library.
-  done < <(rg -n --with-filename --no-heading --glob '*.rs' \
+  done < <(scan rg --path-separator=/ -n --with-filename --no-heading --glob '*.rs' \
     --glob '!*_tests.rs' --glob '!tests.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \
     -e '(^|[^[:alnum:]_])(semantic|ast|module_graph|frontend_session|lowering|keyword_registry)::' \
@@ -151,7 +176,7 @@ check_matches() {
     -e 'use[[:space:]]+(crate|super)::\{[^}]*\b(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)\b' \
     -e '(^|[^[:alnum:]_])bn_frontend(::|[[:space:]]*;)' \
     -e '(^|[^[:alnum:]_])ir::lower(_graph|_validated|_graph_validated)?\b' \
-    "$@" || true)
+    "$@")
 }
 
 if ((${#backend_scan[@]} > 0)); then
@@ -163,7 +188,7 @@ fi
 frontend_paths=()
 if ((${#workspace_members[@]} > 0)); then
   if [[ -d "$repo_root/crates/bn_frontend/src" ]]; then
-    frontend_paths+=("$repo_root/crates/bn_frontend/src")
+    frontend_paths+=("crates/bn_frontend/src")
   else
     gate_reject DEPS-SCOPE-STALE "frontend scope has no source directory: crates/bn_frontend/src"
   fi
@@ -171,7 +196,7 @@ fi
 for path in src/lexer.rs src/token.rs src/parser.rs src/parser src/ast.rs src/source.rs \
   src/module_graph.rs src/semantic.rs src/semantic src/keyword_registry.rs src/ir/lowering.rs \
   src/ir/lowering_callable.rs src/ir/builder; do
-  [[ -e "$repo_root/$path" ]] && frontend_paths+=("$repo_root/$path")
+  [[ -e "$repo_root/$path" ]] && frontend_paths+=("$path")
 done
 if ((${#frontend_paths[@]} > 0)); then
   while IFS=: read -r path line text; do
@@ -181,7 +206,7 @@ if ((${#frontend_paths[@]} > 0)); then
     if ! grep -Fqx -- "$record" "$allowlist"; then
       gate_reject DEPS-FRONTEND-RUNTIME "forbidden dependency (frontend→runtime): $record"
     fi
-  done < <(rg -n --no-heading --glob '*.rs' 'execute_with_host' "${frontend_paths[@]}" || true)
+  done < <(scan rg --path-separator=/ -n --no-heading --glob '*.rs' 'execute_with_host' "${frontend_paths[@]}")
 fi
 
 # Frontend semantic analysis may consume the HOST specification, but never a
@@ -195,16 +220,16 @@ if ((${#frontend_paths[@]} > 0)); then
     if ! grep -Fqx -- "$record" "$allowlist"; then
       gate_reject DEPS-FRONTEND-HOST "forbidden dependency (frontend→host implementation): $record"
     fi
-  done < <(rg -n --no-heading --glob '*.rs' \
+  done < <(scan rg --path-separator=/ -n --no-heading --glob '*.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(net|http|web|web_state|tls|dispatch)::' \
     -e 'use[[:space:]]+(crate|super)::\{[^}]*\b(net|http|web|web_state|tls|dispatch)\b' \
-    "${frontend_paths[@]}" || true)
+    "${frontend_paths[@]}")
 fi
 
 # Interpreter core: `bn_interp` is the language alone. It
 # never names a HOST capability or `BN*` library implementation, nor the
 # god-crate modules that host them, nor a transport/crypto crate.
-interp_src="$repo_root/crates/bn_interp/src"
+interp_src="crates/bn_interp/src"
 if [[ -d "$interp_src" ]]; then
   while IFS=: read -r path line text; do
     [[ -n "$path" ]] || continue
@@ -213,18 +238,18 @@ if [[ -d "$interp_src" ]]; then
     if ! grep -Fqx -- "$record" "$allowlist"; then
       gate_reject DEPS-INTERP-CAPABILITY "forbidden dependency (bn_interp→capability): $record"
     fi
-  done < <(rg -n --with-filename --no-heading --glob '*.rs' \
+  done < <(scan rg --path-separator=/ -n --with-filename --no-heading --glob '*.rs' \
     -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(net|http|web|web_state|tls|dispatch|json|log|config|dataframe|libraries|hosts)::' \
     -e 'use[[:space:]]+(crate|super)::\{[^}]*\b(net|http|web|web_state|tls|dispatch|json|log|config|dataframe|libraries|hosts)\b' \
     -e '(^|[^[:alnum:]_])(tokio|hyper|rustls|ring|serde_json)(::|[[:space:]]*;)' \
-    "$interp_src" || true)
+    "$interp_src")
 fi
 
 # W5 freeze: inspect the current extracted public IR model (and retain the
 # legacy path while the compatibility facade is still present). Any semantic
 # or module-graph import in either model is a contract violation.
 ir_models=()
-for candidate in "$repo_root/crates/bn_ir/src/model.rs" "$repo_root/src/ir/model.rs"; do
+for candidate in crates/bn_ir/src/model.rs src/ir/model.rs; do
   [[ -f "$candidate" ]] && ir_models+=("$candidate")
 done
 if ((${#ir_models[@]} > 0)); then
@@ -236,10 +261,10 @@ if ((${#ir_models[@]} > 0)); then
       if ! grep -Fqx -- "$record" "$allowlist"; then
         gate_reject DEPS-IR-MODEL-W5 "forbidden dependency (public IR model W5): $record"
       fi
-    done < <(rg -n --with-filename --no-heading --glob '*.rs' \
+    done < <(scan rg --path-separator=/ -n --with-filename --no-heading --glob '*.rs' \
       -e '(^|[^[:alnum:]_])semantic::' \
       -e '(^|[^[:alnum:]_])module_graph::' \
-      "$ir_model" || true)
+      "$ir_model")
   done
 fi
 
@@ -249,7 +274,7 @@ while IFS=: read -r file_path line_num match_text; do
   [[ -n "$file_path" ]] || continue
   rel=${file_path#"$repo_root/"}
   gate_reject DEPS-PATH-SHIM "forbidden path-shim from crates into src (Activity 6.5): $rel:$line_num:$match_text"
-done < <(grep -rnE '#\[path\s*=\s*".*(\.\./)+src/' "$repo_root/crates" 2>/dev/null || true)
+done < <([[ ! -d crates ]] || scan grep -rnE '#\[path\s*=\s*".*(\.\./)+src/' crates)
 
 # 2. Ensure banned orphan paths never return to src/
 banned_orphans=(
@@ -277,6 +302,10 @@ for orphan in "${banned_orphans[@]}"; do
   fi
 done
 
+if [[ -e "$scan_failed" ]]; then
+  echo "forbidden dependency check could not scan the tree" >&2
+  exit 2
+fi
 if ((GATE_STATUS != 0)); then
   echo "forbidden dependency check failed" >&2
   exit 1

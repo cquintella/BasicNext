@@ -33,6 +33,14 @@ fi
 "$checker" --root "$repo_root"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/bn-forbidden-deps.XXXXXX")
+
+# A negative passes only on a rejection (exit 1): a checker failure (exit 2)
+# is not a rejection of the seeded edge.
+rejects() {
+  local status=0
+  "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1 || status=$?
+  ((status == 1))
+}
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/src/runtime"
 : > "$fixture/allowlist"
@@ -44,7 +52,7 @@ pub fn illegal() -> Type {
 }
 RS
 
-if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+if ! rejects; then
   echo "checker accepted a seeded illegal dependency" >&2
   exit 1
 fi
@@ -55,7 +63,7 @@ for probe in 'use bn_frontend::ast::Program;' 'use crate::ast::Program;' 'use cr
   cat > "$fixture/src/runtime/illegal.rs" <<RS
 $probe
 RS
-  if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+  if ! rejects; then
     echo "checker accepted a seeded frontend edge: $probe" >&2
     exit 1
   fi
@@ -79,7 +87,7 @@ for probe in 'use crate::libraries::web::execute_callback;' 'let s = crate::web:
   cat > "$fixture/crates/bn_interp/src/illegal.rs" <<RS
 $probe
 RS
-  if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+  if ! rejects; then
     echo "checker accepted a seeded bn_interp→capability edge: $probe" >&2
     exit 1
   fi
@@ -89,13 +97,13 @@ echo "bn_interp→capability negatives passed"
 
 rm -f "$fixture/src/runtime/illegal.rs"
 printf 'src/runtime/gone.rs:1:use crate::semantic::Type;\n' > "$fixture/allowlist"
-if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+if ! rejects; then
   echo "checker accepted a stale allowlist record (missing file)" >&2
   exit 1
 fi
 mkdir -p "$fixture/src/runtime" && printf 'fn drifted() {}\n' > "$fixture/src/runtime/drift.rs"
 printf 'src/runtime/drift.rs:1:use crate::semantic::Type;\n' > "$fixture/allowlist"
-if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+if ! rejects; then
   echo "checker accepted a stale allowlist record (line changed)" >&2
   exit 1
 fi
@@ -107,7 +115,7 @@ cat > "$fixture/src/semantic/illegal.rs" <<'RS'
 use crate::net::Endpoint;
 RS
 
-if "$checker" --root "$fixture" --allowlist "$fixture/allowlist" >/dev/null 2>&1; then
+if ! rejects; then
   echo "checker accepted a seeded semantic-to-host implementation edge" >&2
   exit 1
 fi
