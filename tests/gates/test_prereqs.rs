@@ -125,11 +125,11 @@ fn duplicate_builds(root: &Path) -> Vec<String> {
 
 #[test]
 fn test_prerequisites_are_built_by_one_script() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let duplicates = duplicate_builds(root);
     assert!(
         duplicates.is_empty(),
-        "build test prerequisites only through {BUILD_SOURCE}:\n{}",
+        "gate rule TEST-PREREQS: build test prerequisites only through {BUILD_SOURCE}:\n{}",
         duplicates.join("\n")
     );
 }

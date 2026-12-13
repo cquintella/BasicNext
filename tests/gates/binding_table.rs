@@ -478,7 +478,7 @@ fn binding_table_library_exports_outside_the_convention_are_listed() {
     let (unlisted, stale) = difference(&found, &allow_lines(&text));
     assert!(
         unlisted.is_empty() && stale.is_empty(),
-        "{ALLOW}: unlisted exports outside the convention:\n{}\nstale lines (remove them):\n{}",
+        "gate rule BINDING-TABLE-EXPORTS: {ALLOW}: unlisted exports outside the convention:\n{}\nstale lines (remove them):\n{}",
         unlisted.join("\n"),
         stale.join("\n")
     );

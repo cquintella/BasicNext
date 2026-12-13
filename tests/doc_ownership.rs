@@ -118,8 +118,12 @@ fn gate_findings(root: &Path) -> io::Result<Vec<String>> {
 
 #[test]
 fn current_core_documentation_respects_its_ownership_boundary() -> io::Result<()> {
-    let findings = gate_findings(Path::new(env!("CARGO_MANIFEST_DIR")))?;
-    assert!(findings.is_empty(), "{}", findings.join("\n"));
+    let findings = gate_findings(&support::gate_root())?;
+    assert!(
+        findings.is_empty(),
+        "gate rule DOC-OWNERSHIP: {}",
+        findings.join("\n")
+    );
     Ok(())
 }
 

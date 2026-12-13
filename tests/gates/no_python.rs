@@ -46,8 +46,13 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 fn files_under(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
+    // A directory the tree does not have holds no Python (the rule test
+    // requires the workspace's own directories); any other error is an
+    // input the scan cannot read.
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => panic!("read {}: {error}", directory.display()),
     };
     let mut entries = entries
         .map(|entry| entry.expect("directory entry").path())
@@ -102,13 +107,13 @@ fn candidate_files(root: &Path) -> Vec<PathBuf> {
     for directory in SOURCE_DIRECTORIES {
         files_under(root, &root.join(directory), &mut files);
     }
-    if let Ok(entries) = fs::read_dir(root) {
-        files.extend(
-            entries
-                .map(|entry| entry.expect("root entry").path())
-                .filter(|path| path.is_file()),
-        );
-    }
+    let entries =
+        fs::read_dir(root).unwrap_or_else(|error| panic!("read {}: {error}", root.display()));
+    files.extend(
+        entries
+            .map(|entry| entry.expect("root entry").path())
+            .filter(|path| path.is_file()),
+    );
     files.sort();
     files
 }
@@ -159,8 +164,20 @@ fn python_findings(root: &Path) -> Vec<String> {
             findings.push(format!("{name}: Python source"));
             continue;
         }
-        let Ok(text) = fs::read_to_string(&path) else {
-            continue;
+        // A file that is not UTF-8 text (an image, an archive) holds no
+        // command, nor does a tracked file deleted from the working tree;
+        // any other read error is an input failure.
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::InvalidData | std::io::ErrorKind::NotFound
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => panic!("read {name}: {error}"),
         };
         if text
             .lines()
@@ -190,10 +207,20 @@ fn python_findings(root: &Path) -> Vec<String> {
 
 #[test]
 fn the_tree_has_no_python() {
-    let findings = python_findings(Path::new(env!("CARGO_MANIFEST_DIR")));
+    let root = crate::support::gate_root();
+    // The workspace has every scanned directory: one missing is an input the
+    // gate cannot read, not a directory without Python.
+    for directory in SOURCE_DIRECTORIES {
+        assert!(
+            root.join(directory).is_dir(),
+            "{directory} is missing from {}",
+            root.display()
+        );
+    }
+    let findings = python_findings(&root);
     assert!(
         findings.is_empty(),
-        "Python is not a project language (Rust, Basic Next, shell):\n{}",
+        "gate rule NO-PYTHON: Python is not a project language (Rust, Basic Next, shell):\n{}",
         findings.join("\n")
     );
 }

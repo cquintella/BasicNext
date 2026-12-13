@@ -42,8 +42,11 @@ fn rust_sources(directory: &Path, files: &mut Vec<PathBuf>) {
 fn suppressions() -> BTreeMap<(String, String), usize> {
     let mut files = Vec::new();
     for root in ["crates", "libraries"] {
-        let Ok(crates) = fs::read_dir(root) else {
-            continue;
+        let crates = match fs::read_dir(root) {
+            Ok(crates) => crates,
+            // `libraries/` is optional; the core crates are not.
+            Err(_) if root == "libraries" => continue,
+            Err(error) => panic!("read {root}: {error}"),
         };
         for crate_dir in crates {
             rust_sources(&crate_dir.expect("crate").path().join("src"), &mut files);
@@ -74,11 +77,11 @@ fn every_suppression_is_listed_with_its_reason() {
         let mut parts = entry.splitn(3, '\t');
         let (Some(path), Some(lint), Some(reason)) = (parts.next(), parts.next(), parts.next())
         else {
-            panic!("{LIST}: `{entry}` is not `path<TAB>lint<TAB>reason`");
+            panic!("gate rule SUPPRESSIONS: {LIST}: `{entry}` is not `path<TAB>lint<TAB>reason`");
         };
         assert!(
             !reason.trim().is_empty(),
-            "{LIST}: `{entry}` needs a reason"
+            "gate rule SUPPRESSIONS: {LIST}: `{entry}` needs a reason"
         );
         *listed
             .entry((path.to_owned(), lint.to_owned()))
@@ -105,7 +108,11 @@ fn every_suppression_is_listed_with_its_reason() {
             ));
         }
     }
-    assert!(report.is_empty(), "{}", report.join("\n"));
+    assert!(
+        report.is_empty(),
+        "gate rule SUPPRESSIONS: {}",
+        report.join("\n")
+    );
 
     let mut prod_files = Vec::new();
     for root_dir in ["crates", "libraries"] {
@@ -144,7 +151,7 @@ fn every_suppression_is_listed_with_its_reason() {
     }
     assert!(
         poison_panics.is_empty(),
-        "production mutex lock must recover via PoisonError::into_inner instead of .lock().unwrap/expect:\n{}",
+        "gate rule SUPPRESSIONS: production mutex lock must recover via PoisonError::into_inner instead of .lock().unwrap/expect:\n{}",
         poison_panics.join("\n")
     );
 
@@ -156,7 +163,7 @@ fn every_suppression_is_listed_with_its_reason() {
             let trimmed = line.trim();
             assert!(
                 !trimmed.contains("cfg!(target_os") && !trimmed.contains("if std::mem::size_of::<"),
-                "{test_file}:{} contains a host-dependent test branch (`{trimmed}`); parameterize by OS/width so all branches execute on every host",
+                "gate rule SUPPRESSIONS: {test_file}:{} contains a host-dependent test branch (`{trimmed}`); parameterize by OS/width so all branches execute on every host",
                 line_no + 1
             );
         }

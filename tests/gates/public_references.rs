@@ -19,8 +19,10 @@ const SCANNER: &str = "tests/check-public-references.sh";
 fn findings_per_file(root: &Path) -> BTreeMap<String, usize> {
     let output = Command::new("bash")
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")))
-        .arg(SCANNER)
+        .current_dir(root)
+        // The scanner of the tree under check (`BN_GATE_TREE`, or this
+        // workspace), run on `root`.
+        .arg(crate::support::gate_root().join(SCANNER))
         .arg("--root")
         .arg(root)
         .output()
@@ -36,11 +38,11 @@ fn findings_per_file(root: &Path) -> BTreeMap<String, usize> {
 
 #[test]
 fn public_files_cite_no_private_material() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let found = findings_per_file(root);
     assert!(
         found.is_empty(),
-        "state the reason in place instead of citing a private path or ID \
+        "gate rule PUBLIC-REFERENCES: state the reason in place instead of citing a private path or ID \
          (`bash {SCANNER} --root .` lists them): {found:?}"
     );
 }
@@ -232,6 +234,9 @@ fn the_scanner_finds_the_audited_spellings_and_exempts_only_cited_ones() {
             "section.rs",
             "spelled.md",
             "sprint.rs",
+            // The `not_exempt.rs` entry exempts no finding (the always tier is
+            // never exempt), so the allow list itself reports it as stale.
+            "tests/public_references.allow",
             "wrapped.rs",
         ],
         "{found:?}"

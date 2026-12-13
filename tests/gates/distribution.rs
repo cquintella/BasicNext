@@ -1,12 +1,12 @@
 //! Build scripts and CI may only request packages that the workspace provides.
 
-use std::{collections::BTreeSet, fs, path::Path, process::Command, time::Duration};
+use std::{collections::BTreeSet, fs, process::Command, time::Duration};
 
 use super::support::run;
 
 #[test]
 fn distribution_builds_only_existing_workspace_packages() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let output = run(
         Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
             .current_dir(root)
@@ -47,7 +47,7 @@ fn distribution_builds_only_existing_workspace_packages() {
                 let package = pair[1].trim_end_matches(['"', ')', ';']);
                 assert!(
                     packages.contains(package),
-                    "{file}: unavailable package {package}: {line}"
+                    "gate rule DISTRIBUTION-PACKAGES: {file}: unavailable package {package}: {line}"
                 );
             }
         }

@@ -172,8 +172,8 @@ impl Change {
     }
 }
 
-/// The source files under some pathspecs: the tracked ones in a git
-/// checkout, or every file outside build output and hidden directories in a
+/// The source files under some pathspecs: the tracked and the untracked, not
+/// ignored ones in a git checkout, or every file outside build output and hidden directories in a
 /// copy without git (the Windows and WSL test hosts).
 pub struct SourceFiles;
 
@@ -200,7 +200,16 @@ impl SourceFiles {
         let listing = Command::new("git")
             .arg("-C")
             .arg(root)
-            .args(["ls-files", "-z", "--"])
+            // Untracked files that are not ignored belong to the tree too: a
+            // change is checked before it is committed.
+            .args([
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+            ])
             .args(pathspecs)
             .output()?;
         if !listing.status.success() {

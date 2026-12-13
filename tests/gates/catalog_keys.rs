@@ -163,7 +163,11 @@ fn every_named_text_exists_and_every_entry_is_used() {
             ));
         }
     }
-    assert!(report.is_empty(), "{}", report.join("\n"));
+    assert!(
+        report.is_empty(),
+        "gate rule CATALOG-KEYS: {}",
+        report.join("\n")
+    );
 }
 
 /// Every catalog file is embedded in `bn_catalog` (a file the build script
@@ -185,5 +189,8 @@ fn every_catalog_file_is_embedded() {
         .iter()
         .map(|(domain, _)| *domain)
         .collect();
-    assert_eq!(embedded, on_disk);
+    assert_eq!(
+        embedded, on_disk,
+        "gate rule CATALOG-EMBEDDED: share/bn/catalog files and bn_catalog::FILES differ"
+    );
 }

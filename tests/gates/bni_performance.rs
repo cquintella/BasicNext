@@ -127,12 +127,15 @@ fn instruction_loop(source: &str) -> Option<&str> {
 
 #[test]
 fn bni_performance_instruction_loop_reads_no_observer() {
-    let source = std::fs::read_to_string(workspace_root().join(INSTRUCTION_LOOP))
+    let source = std::fs::read_to_string(crate::support::gate_root().join(INSTRUCTION_LOOP))
         .expect("read the instruction loop");
     let body = instruction_loop(&source).expect("the instruction loop");
     let read = OBSERVERS
         .iter()
         .filter(|observer| body.contains(**observer))
         .collect::<Vec<_>>();
-    assert!(read.is_empty(), "the instruction loop reads {read:?}");
+    assert!(
+        read.is_empty(),
+        "gate rule BNI-PERF-OBSERVER: {INSTRUCTION_LOOP}: the instruction loop reads {read:?}"
+    );
 }

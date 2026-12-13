@@ -189,6 +189,15 @@ pub fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The environment variable that points a gate rule test at another tree.
+pub const GATE_TREE_VARIABLE: &str = "BN_GATE_TREE";
+
+/// The tree a gate rule test reads: the workspace, or the isolated copy the
+/// gate harness names in `BN_GATE_TREE` to run the same rule on a changed tree.
+pub fn gate_root() -> PathBuf {
+    std::env::var_os(GATE_TREE_VARIABLE).map_or_else(workspace_root, PathBuf::from)
+}
+
 /// `bni` or `bnc` (`prerequisites::executable`).
 pub fn executable_path(name: &str) -> PathBuf {
     prerequisites::executable(&workspace_root(), name)

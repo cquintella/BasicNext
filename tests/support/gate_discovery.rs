@@ -347,6 +347,7 @@ impl<'a> InventoryCheck<'a> {
                 }
                 row.owner
             }
+            RuleSite::Harness => row.owner,
             RuleSite::Command(command) => {
                 self.commands.insert(command);
                 if !self.found.commands.contains(command) {

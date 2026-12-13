@@ -5,11 +5,11 @@ allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "ISC",
-    "BSD-3-Clause",
     "Unicode-3.0",
     "Unlicense",
-    # Permissive (BDFL decision, 2026-11-06): foldhash and zlib-rs.
-    "Zlib",
+    # Permissive (BDFL decision, 2026-12-13): clipboard-win and error-code,
+    # which rustyline brings into bnr on Windows.
+    "BSL-1.0",
 ]
 confidence-threshold = 0.8
 
@@ -38,19 +38,6 @@ targets = [
 
 [advisories]
 version = 2
-ignore = [
-    # Multiple timing variability issues in constant-time operations in crypto-bigint 0.5.5,
-    # pulled in transitively by p256 0.13 via elliptic-curve 0.13. Upgrading p256 to 0.14
-    # requires pkcs8 0.11 which conflicts with ed25519-dalek.
-    "RUSTSEC-2026-0387",
-    # ZipArchive::extract() path traversal, symlink, and allocation abort issues in zip 2.6.1.
-    # Basic Next never calls ZipArchive::extract(); bn_core_compress implements its own secure,
-    # bounded, and zip-slip-protected entry-by-entry extraction (extract_all_within).
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-    "RUSTSEC-2026-0429",
-    # Local memory leak via crafted mismatched WAL page-size in bundled SQLite <3.54.0 (CVE-2026-119375).
-    # Upgrading requires rusqlite 0.41 / Rust 1.89.
-    "RUSTSEC-2026-0459",
-]
+# An ignore that no package matches is rejected (stale exception): add one
+# only for an advisory a package in Cargo.lock has, with its reason.
+ignore = []

@@ -25,7 +25,7 @@ fn fixture_paths(directory: &Path, paths: &mut BTreeSet<String>, root: &Path) {
 
 #[test]
 fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let ledger = fs::read_to_string(root.join(LEDGER)).expect("migration ledger");
     let mut old_ids = BTreeSet::new();
     let mut new_ids = BTreeSet::new();
@@ -35,13 +35,16 @@ fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
         // The first seven CSV columns are quoted. Cell names may contain
         // commas, so split only at quoted field boundaries.
         let fields = line.split("\",\"").collect::<Vec<_>>();
-        assert!(fields.len() >= 7, "malformed ledger row: {line}");
+        assert!(
+            fields.len() >= 7,
+            "gate rule LEDGER-GATES: malformed ledger row: {line}"
+        );
         let old_id = fields[0].trim_start_matches('"');
         let new_id = fields[5];
         let status = fields[6].trim_end_matches('"');
         assert!(
             old_ids.insert(old_id.to_owned()),
-            "duplicate old ID: {old_id}"
+            "gate rule LEDGER-GATES: duplicate old ID: {old_id}"
         );
         if old_id.starts_with("fixture::") {
             fixtures.insert(old_id.to_owned());
@@ -51,18 +54,23 @@ fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
         }
         assert_eq!(
             status, "migrated",
-            "unmigrated identity in ledger: {old_id}"
+            "gate rule LEDGER-GATES: unmigrated identity in ledger: {old_id}"
         );
-        assert!(!new_id.is_empty(), "missing destination: {old_id}");
+        assert!(
+            !new_id.is_empty(),
+            "gate rule LEDGER-GATES: missing destination: {old_id}"
+        );
         assert!(
             new_ids.insert(new_id.to_owned()),
-            "duplicate destination: {new_id}"
+            "gate rule LEDGER-GATES: duplicate destination: {new_id}"
         );
     }
     assert!(!cells.is_empty(), "matrix-cell inventory is empty");
-    let configuration: serde_json::Value =
-        serde_json::from_str(include_str!("../../scripts/test-inventory.json"))
-            .expect("inventory configuration");
+    let configuration: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root.join("scripts/test-inventory.json"))
+            .expect("read scripts/test-inventory.json"),
+    )
+    .expect("inventory configuration");
     let added = configuration["added_tests"]
         .as_array()
         .expect("added test identities")
@@ -71,7 +79,7 @@ fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
         .collect::<BTreeSet<_>>();
     assert!(
         added.is_subset(&old_ids),
-        "added-test list has stale identities"
+        "gate rule LEDGER-GATES: added-test list has stale identities"
     );
     let mut baseline_hash = Sha256::new();
     for old_id in old_ids.difference(&added) {
@@ -81,12 +89,15 @@ fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
     assert_eq!(
         format!("{:x}", baseline_hash.finalize()),
         S0_BASELINE_SHA256,
-        "S0 baseline identity set changed"
+        "gate rule LEDGER-GATES: S0 baseline identity set changed"
     );
     super::migration_target::assert_matches_ledger("gates");
     let mut live_fixtures = BTreeSet::new();
     fixture_paths(&root.join("tests/grammar"), &mut live_fixtures, root);
-    assert_eq!(fixtures, live_fixtures, "grammar fixture identity drift");
+    assert_eq!(
+        fixtures, live_fixtures,
+        "gate rule LEDGER-GATES: grammar fixture identity drift"
+    );
 }
 
 fn scan_crate_tests_in_dir(
@@ -163,19 +174,25 @@ fn scan_crate_tests_in_dir(
 
 #[test]
 fn crate_tests_match_the_ledger() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let ledger = fs::read_to_string(root.join(LEDGER)).expect("migration ledger");
     let mut ledger_crate_tests = BTreeSet::new();
     for line in ledger.lines().skip(1) {
         let fields = line.split("\",\"").collect::<Vec<_>>();
-        assert!(fields.len() >= 7, "malformed ledger row: {line}");
+        assert!(
+            fields.len() >= 7,
+            "gate rule LEDGER-CRATES: malformed ledger row: {line}"
+        );
         let harness = fields[2];
         if harness != "crate" || fields[4] == "external-crate" || fields[4] == "external-test" {
             continue;
         }
         let new_id = fields[5];
         let parts = new_id.split("::").collect::<Vec<_>>();
-        assert!(parts.len() >= 2, "malformed crate test new_id: {new_id}");
+        assert!(
+            parts.len() >= 2,
+            "gate rule LEDGER-CRATES: malformed crate test new_id: {new_id}"
+        );
         let package = parts[0];
         let fn_name = parts[parts.len() - 1].trim_end_matches('"');
         ledger_crate_tests.insert((package.to_owned(), fn_name.to_owned()));
@@ -183,13 +200,13 @@ fn crate_tests_match_the_ledger() {
 
     let mut source_crate_tests = BTreeSet::new();
     for root_dir in ["crates", "libraries"] {
-        let Ok(entries) = fs::read_dir(root.join(root_dir)) else {
-            continue;
+        let entries = match fs::read_dir(root.join(root_dir)) {
+            Ok(entries) => entries,
+            Err(_) if root_dir == "libraries" => continue,
+            Err(error) => panic!("read {root_dir}: {error}"),
         };
         for entry in entries {
-            let Ok(entry) = entry else {
-                continue;
-            };
+            let entry = entry.unwrap_or_else(|error| panic!("read {root_dir}: {error}"));
             let path = entry.path();
             if path.is_dir() {
                 let crate_name = path
@@ -207,7 +224,7 @@ fn crate_tests_match_the_ledger() {
         .collect::<Vec<_>>();
     assert!(
         unmapped.is_empty(),
-        "unmapped crate tests found in source: {unmapped:?}"
+        "gate rule LEDGER-CRATES: unmapped crate tests found in source: {unmapped:?}"
     );
 
     let stale = ledger_crate_tests
@@ -215,6 +232,6 @@ fn crate_tests_match_the_ledger() {
         .collect::<Vec<_>>();
     assert!(
         stale.is_empty(),
-        "stale crate test destinations in ledger not in source: {stale:?}"
+        "gate rule LEDGER-CRATES: stale crate test destinations in ledger not in source: {stale:?}"
     );
 }

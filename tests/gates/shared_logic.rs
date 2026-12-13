@@ -18,7 +18,7 @@ use std::{fs, path::PathBuf};
 const CRATE_ROOTS: &[&str] = &["crates", "libraries"];
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    crate::support::gate_root()
 }
 
 /// Library adapters live in `libraries/`, and no production crate depends on
@@ -33,7 +33,7 @@ fn assert_crate_placement() {
             .to_owned();
         assert!(
             !name.starts_with("bn_lib_"),
-            "library adapter crate `crates/{name}` must reside in `libraries/`, not `crates/`"
+            "gate rule SHARED-LOGIC: library adapter crate `crates/{name}` must reside in `libraries/`, not `crates/`"
         );
         let manifest = fs::read_to_string(path.join("Cargo.toml")).unwrap_or_default();
         let dependencies = manifest
@@ -45,7 +45,7 @@ fn assert_crate_placement() {
                 .split('=')
                 .next()
                 .is_some_and(|key| key.trim().ends_with("_gate"))),
-            "crates/{name} depends on gate tooling outside [dev-dependencies]"
+            "gate rule SHARED-LOGIC: crates/{name} depends on gate tooling outside [dev-dependencies]"
         );
     }
 }
@@ -57,8 +57,9 @@ fn no_code_is_written_twice_across_crates() {
         bn_duplication_gate::crate_sources(&root(), "", CRATE_ROOTS).expect("read the crates");
     assert!(sources.len() > 200, "scan found too few files");
     let found = bn_duplication_gate::findings(&sources);
-    let allow = fs::read_to_string(root().join("tests/shared_logic.allow")).unwrap_or_default();
+    let allow = fs::read_to_string(root().join("tests/shared_logic.allow"))
+        .expect("read tests/shared_logic.allow (a missing list is not an empty one)");
     if let Err(report) = bn_duplication_gate::check_allow_list(&found, &allow) {
-        panic!("{report}");
+        panic!("gate rule SHARED-LOGIC: {report}");
     }
 }

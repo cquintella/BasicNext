@@ -16,6 +16,10 @@ pub enum RuleSite {
     RustTest(&'static str),
     /// The exact command line in the pre-tag block of `scripts/test-battery.sh`.
     Command(&'static str),
+    /// Not a rule: tests of the gate harness itself (the support code every
+    /// rule runs on). They read no tree, so they have no C1–C6 evidence; the
+    /// row registers them, so no test of a gate target goes unlisted.
+    Harness,
 }
 
 /// The six evidence cases every rule needs.
@@ -133,6 +137,54 @@ const ARCH_EVIDENCE: &[(CaseId, Binding)] = &[
     ),
 ];
 
+const POLICY_CASES: &str = "tests/gate_policy.rs";
+
+/// Every other rule shares the six table-driven cases of the policy target.
+const POLICY_EVIDENCE: &[(CaseId, Binding)] = &[
+    (
+        CaseId::C1,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c1_the_tracked_tree_is_clean",
+        },
+    ),
+    (
+        CaseId::C2,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+        },
+    ),
+    (
+        CaseId::C3,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c3_every_rejection_names_the_seeded_component",
+        },
+    ),
+    (
+        CaseId::C4,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
+        },
+    ),
+    (
+        CaseId::C5,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c5_a_stale_exception_configuration_or_registration_is_detected",
+        },
+    ),
+    (
+        CaseId::C6,
+        Binding::Test {
+            file: POLICY_CASES,
+            test: "policy_c6_an_unavailable_input_is_a_checker_failure",
+        },
+    ),
+];
+
 /// A pre-tag invocation outside this inventory, with the reason.
 #[derive(Clone, Copy, Debug)]
 pub struct ExcludedInvocation {
@@ -197,7 +249,7 @@ const fn rust(
         scope,
         configuration,
         regressions: cases,
-        evidence: &[(CaseId::C1, Binding::RuleTest)],
+        evidence: POLICY_EVIDENCE,
         driver: "",
     }
 }
@@ -231,7 +283,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         scope: "every workspace package",
         configuration: "rustfmt defaults, edition from Cargo.toml",
         regressions: &[],
-        evidence: &[],
+        evidence: POLICY_EVIDENCE,
         driver: "",
     },
     GateRow {
@@ -242,7 +294,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         scope: "every workspace package and target",
         configuration: "workspace lints in Cargo.toml",
         regressions: &[],
-        evidence: &[],
+        evidence: POLICY_EVIDENCE,
         driver: "",
     },
     // tests/check-shared-cores.sh
@@ -490,7 +542,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-POSITIONAL-FIELDS",
         VALUE_LAYOUT,
@@ -498,7 +551,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-RECORD-VARIANT",
         VALUE_LAYOUT,
@@ -506,7 +560,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-MEMBER-FIELDREF",
         VALUE_LAYOUT,
@@ -514,7 +569,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-PATH-FIELDREFS",
         VALUE_LAYOUT,
@@ -522,7 +578,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-LLVM-LAYOUT",
         VALUE_LAYOUT,
@@ -530,7 +587,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "VALUE-IR-DEPENDENCY",
         VALUE_LAYOUT,
@@ -538,24 +596,27 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     // cargo-deny policies
     shell(
         "DEPS-ADVISORIES",
         "tests/check-advisories.sh",
-        "Cargo.lock",
+        "every workspace member and its dependencies (Cargo.lock)",
         "deny.toml [advisories]",
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     shell(
         "DEPS-LICENSES",
         "tests/check-licenses.sh",
-        "Cargo.lock",
+        "every workspace member and its dependencies (Cargo.lock)",
         "deny.toml [licenses]",
         "",
         &[],
-    ),
+    )
+    .with_evidence(POLICY_EVIDENCE),
     // scripts/pre-commit
     GateRow {
         invocation: HOOK,
@@ -567,6 +628,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             DEPS_DRIVER,
             HOOK_CASES,
         )
+        .with_evidence(POLICY_EVIDENCE)
     },
     GateRow {
         invocation: HOOK,
@@ -578,6 +640,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             DEPS_DRIVER,
             &[],
         )
+        .with_evidence(POLICY_EVIDENCE)
     },
     // Rust rules of the gates target.
     rust(
@@ -823,14 +886,17 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "a_failed_build_forgets_the_previous_stamp",
         ],
     ),
-    rust(
-        "TEST-SUPPORT",
-        "tests/gates/test_support.rs",
-        "every_ignored_child_fixture_is_selected_exactly_once",
-        GATES_TARGET,
-        "tests/support",
-        NONE,
-        &[
+    GateRow {
+        id: "HARNESS-SUPPORT",
+        owner: "tests/gates/test_support.rs",
+        site: RuleSite::Harness,
+        invocation: GATES_TARGET,
+        scope: "tests/support (the bounded process runner and scratch paths)",
+        configuration: NONE,
+        evidence: &[],
+        driver: "",
+        regressions: &[
+            "every_ignored_child_fixture_is_selected_exactly_once",
             "successful_child_fixture_runs",
             "support_success_child",
             "support_bytes_child",
@@ -842,7 +908,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "runner_kills_and_reaps_a_timeout",
             "temporary_paths_are_unique_and_removed_on_drop",
         ],
-    ),
+    },
     rust(
         "TEXT-LITERALS",
         "tests/gates/text_literals.rs",
@@ -853,16 +919,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "the_scanner_finds_production_literals_and_skips_test_code",
             "the_scan_reaches_library_sources",
+            "direct_expect_and_panic_messages_are_internal_invariants",
         ],
-    ),
-    rust(
-        "PANIC-MESSAGES",
-        "tests/gates/text_literals.rs",
-        "direct_expect_and_panic_messages_are_internal_invariants",
-        GATES_TARGET,
-        WHOLE_TREE,
-        NONE,
-        &[],
     ),
     rust(
         "UNSAFE-LOCATIONS",

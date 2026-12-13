@@ -90,7 +90,9 @@ list_files() {
 }
 
 errors=$(mktemp "${TMPDIR:-/tmp}/check-public-references.XXXXXX")
-trap 'rm -f "$errors"' EXIT
+# Allow entries that exempted a finding, to report the ones that no longer do.
+used=$(mktemp "${TMPDIR:-/tmp}/check-public-references-used.XXXXXX")
+trap 'rm -f "$errors" "$used"' EXIT
 
 scan() {
     local tier=$1 pattern=$2
@@ -126,6 +128,7 @@ drop_allowed() {
                 if [[ $entry_path == "$path" && $stripped == *"$literal"* ]]; then
                     stripped=${stripped//"$literal"/}
                     matched=1
+                    printf '%s\t%s\n' "$entry_path" "$literal" >> "$used"
                 fi
             done < "$allow"
             if ((matched)); then
@@ -144,6 +147,20 @@ drop_allowed() {
     for pattern in "${ALWAYS[@]}"; do scan always "$pattern"; done
     for pattern in "${CITED[@]}"; do scan cited "$pattern"; done
 } | LC_ALL=C sort -t $'\t' -k1,1 -k2,2n -u -s | drop_allowed
+
+# An allow entry that exempts no finding is stale: the list only shrinks, so
+# it is reported as a finding of the allow list itself.
+allow_list=tests/public_references.allow
+if [[ -f $root/$allow_list ]]; then
+    number=0
+    while IFS=$'\t' read -r entry_path literal reason; do
+        number=$((number + 1))
+        [[ $entry_path == \#* || -z $literal ]] && continue
+        if ! grep -qxF -- "$entry_path"$'\t'"$literal" "$used"; then
+            printf '%s\t%s\tstale\t%s\n' "$allow_list" "$number" "$entry_path: $literal exempts no finding; remove the entry"
+        fi
+    done < "$root/$allow_list"
+fi
 if [[ -s $errors ]]; then
     echo "check-public-references: ripgrep failed:" >&2
     cat "$errors" >&2

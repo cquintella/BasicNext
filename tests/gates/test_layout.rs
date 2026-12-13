@@ -22,7 +22,7 @@ fn inspect(directory: &Path, violations: &mut Vec<String>) {
 
 #[test]
 fn unit_tests_live_in_named_files_beside_their_modules() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let mut violations = Vec::new();
     for group in ["crates", "libraries"] {
         for entry in fs::read_dir(root.join(group)).expect("workspace group") {
@@ -35,6 +35,6 @@ fn unit_tests_live_in_named_files_beside_their_modules() {
     violations.sort();
     assert!(
         violations.is_empty(),
-        "move unit tests to <module>_tests.rs and retain their cfg(test) module: {violations:?}"
+        "gate rule TEST-LAYOUT: move unit tests to <module>_tests.rs and retain their cfg(test) module: {violations:?}"
     );
 }

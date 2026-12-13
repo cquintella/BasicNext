@@ -46,9 +46,6 @@ fn line_count(path: &Path) -> usize {
 /// The `src` folder of every crate under `group` (`crates`, `libraries`).
 fn group_sources(root: &Path, group: &str, files: &mut Vec<String>) {
     let directory = root.join(group);
-    if !directory.is_dir() {
-        return;
-    }
     let mut crates = fs::read_dir(&directory)
         .unwrap_or_else(|error| panic!("{}: {error}", directory.display()))
         .map(|entry| entry.expect("crate entry").path())
@@ -66,10 +63,9 @@ fn group_sources(root: &Path, group: &str, files: &mut Vec<String>) {
 /// of each crate of each group.
 fn scanned_sources(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
-    let workspace_src = root.join("src");
-    if workspace_src.is_dir() {
-        rust_sources(&workspace_src, &mut files);
-    }
+    // Every scanned folder exists in the tree; a missing one is an input the
+    // gate cannot read (`rust_sources` panics), not a folder within budget.
+    rust_sources(&root.join("src"), &mut files);
     for group in SCAN_GROUPS {
         group_sources(root, group, &mut files);
     }
@@ -95,17 +91,19 @@ fn violations(root: &Path, ceilings: &[(&str, usize)]) -> Vec<String> {
 
 #[test]
 fn source_files_stay_within_their_line_budget() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
+    // The scan reads every crate first, so a tree it cannot read fails as an
+    // input error before any ceiling is judged stale.
+    let found = violations(root, CEILINGS);
     for (path, _) in CEILINGS {
         assert!(
             root.join(path).is_file(),
-            "{path} is listed in CEILINGS but does not exist; drop the entry"
+            "gate rule SOURCE-SIZE: {path} is listed in CEILINGS but does not exist; drop the entry"
         );
     }
-    let found = violations(root, CEILINGS);
     assert!(
         found.is_empty(),
-        "split these files by function and domain:\n{}",
+        "gate rule SOURCE-SIZE: split these files by function and domain:\n{}",
         found.join("\n")
     );
 }
@@ -116,6 +114,8 @@ fn source_files_stay_within_their_line_budget() {
 fn a_planted_long_file_fails_in_every_group() {
     let root = std::env::temp_dir().join(format!("bn-source-size-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
+    // A tree has every scanned folder: the workspace `src` and each group.
+    fs::create_dir_all(root.join("src")).expect("create the workspace src");
     let long = "// line\n".repeat(MAX_LINES + 1);
     for group in SCAN_GROUPS {
         let source = root.join(group).join("planted").join("src");

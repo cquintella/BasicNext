@@ -9,24 +9,42 @@ cd "$root"
 source tests/gate-rule.sh
 
 edition=$(sed -n 's/^edition *= *"\([0-9]*\)".*/\1/p' Cargo.toml | head -n 1)
-[[ -n $edition ]] || { echo "pre-commit: no edition in Cargo.toml" >&2; exit 1; }
-command -v rustfmt > /dev/null 2>&1 || { echo "pre-commit: rustfmt is required" >&2; exit 1; }
+[[ -n $edition ]] || { echo "pre-commit: no edition in Cargo.toml" >&2; exit 2; }
+command -v rustfmt > /dev/null 2>&1 || { echo "pre-commit: rustfmt is required" >&2; exit 2; }
 
 # Read the staged list first, so a failing git command stops the hook
 # instead of leaving nothing to check.
-staged=$(git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' | tr '\0' '\n')
+staged=$(git diff --cached --name-only --diff-filter=ACMR -z -- '*.rs' | tr '\0' '\n') || exit 2
 
 while IFS= read -r path; do
     [[ -n $path ]] || continue
     # `rustfmt --check` exits 0 on standard input even when it prints a
     # diff, so the staged text is compared with its formatted form. A file
-    # that does not parse formats to nothing and is refused too.
-    if ! cmp -s <(git show ":$path") \
-        <(git show ":$path" | rustfmt --edition "$edition" --emit stdout 2> /dev/null); then
+    # that does not parse formats to nothing and is refused too. The staged
+    # text is read first: an index that cannot be read is not a verdict.
+    text=$(git show ":$path" && printf x) || exit 2
+    if ! cmp -s <(printf '%s' "${text%x}") \
+        <(printf '%s' "${text%x}" | rustfmt --edition "$edition" --emit stdout 2> /dev/null); then
         gate_reject HOOK-FORMAT "pre-commit: staged $path is not formatted or does not parse (cargo fmt, then git add)"
     fi
 done <<< "$staged"
 
-git diff --cached --check || gate_reject HOOK-WHITESPACE "pre-commit: staged changes have whitespace errors"
-bash tests/check-forbidden-deps.sh --cached > /dev/null || GATE_STATUS=1
+# `git diff --check` exits 2 when it finds whitespace errors; any other
+# failure means the index could not be checked.
+check_status=0
+problems=$(git diff --cached --check) || check_status=$?
+case $check_status in
+0) ;;
+2)
+    while IFS= read -r path; do
+        [[ -n $path ]] &&
+            gate_reject HOOK-WHITESPACE "pre-commit: staged $path has whitespace errors (git diff --cached --check)"
+    done <<< "$(printf '%s\n' "$problems" | sed -n 's/^\([^+-][^:]*\):[0-9][0-9]*: .*/\1/p' | sort -u)"
+    ;;
+*) exit 2 ;;
+esac
+deps_status=0
+bash tests/check-forbidden-deps.sh --cached > /dev/null || deps_status=$?
+((deps_status < 2)) || exit 2
+((deps_status == 0)) || GATE_STATUS=1
 exit "$GATE_STATUS"

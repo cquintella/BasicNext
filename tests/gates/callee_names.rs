@@ -40,14 +40,15 @@ fn callee_names_are_not_parsed_in_call_dispatch() {
     let found = CALL_DISPATCH
         .iter()
         .flat_map(|path| {
-            let text = fs::read_to_string(path).expect("read the call dispatch");
+            let text = fs::read_to_string(crate::support::gate_root().join(path))
+                .expect("read the call dispatch");
             name_parsing_in(path, &text)
         })
         .collect::<Vec<_>>();
     assert_eq!(
         found,
         Vec::<String>::new(),
-        "a callee name parsed at call time"
+        "gate rule CALLEE-NAMES: a callee name parsed at call time"
     );
 }
 

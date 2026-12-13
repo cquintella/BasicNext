@@ -93,8 +93,20 @@ Type: integration, spawns the real checkers and `cargo tree`. When: bucket
 close and CI. Status: wired. One specification per dependency or placement
 rule (`DEPS-*`, `SHARED-CORES-*`); six table-driven tests run C1–C6 for
 every row on isolated copies of the tracked sources.
+The cases run on `support/gate_bench.rs`, the engine `gate_policy` shares.
 `support/dependency_rules.rs` holds the `bnc` and `bn_rt` dependency rules
 shared with `gates/dependency_gate.rs`.
+
+### `gate_policy` — every other core rule
+
+Type: integration, spawns the real checkers, cargo (fmt, clippy, deny) and
+the pre-commit hook, and re-runs each Rust rule test on a changed copy.
+When: bucket close and CI. Status: wired. One specification per rule not
+covered by `gate_arch`: the battery commands, the hook, the value layout and
+cargo-deny scripts, the rule tests of `gates` and the four `doc_*` targets.
+A Rust rule reads the tree named by `BN_GATE_TREE` (`support::gate_root`)
+and prefixes its verdict with `gate rule <ID>: `, so a rejection is told
+apart from a checker failure. Six table-driven tests run C1–C6 for every row.
 
 ### `gate_runner` — isolated gate harness
 

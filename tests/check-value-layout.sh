@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Construction gate: keep runtime records positional,
-# field references resolved, and LLVM layout metadata-driven. Fails closed.
+# field references resolved, and LLVM layout metadata-driven. Fails closed:
+# exit 0 clean, 1 rejected (every rule reports, each naming its file), 2 when
+# a required source is missing or ripgrep fails.
+#   tests/check-value-layout.sh [--root ROOT]
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gate-rule.sh"
 
@@ -17,54 +20,68 @@ command -v rg >/dev/null 2>&1 || {
   exit 2
 }
 
-scan_root() {
-  local root=$1
-  local value="$root/crates/bn_value/src/lib.rs"
-  local value_manifest="$root/crates/bn_value/Cargo.toml"
-  local ir_model="$root/crates/bn_ir/src/model.rs"
-  local llvm_layout="$root/crates/bn_llvm/src/llvm/layout.rs"
-  local runtime="$root/crates/bn_interp/src"
+value=crates/bn_value/src/lib.rs
+value_manifest=crates/bn_value/Cargo.toml
+ir_model=crates/bn_ir/src/model.rs
+llvm_layout=crates/bn_llvm/src/llvm/layout.rs
+runtime=crates/bn_interp/src
 
-  for required in "$value" "$value_manifest" "$ir_model" "$llvm_layout" "$runtime"; do
-    [[ -e $required ]] || {
-      echo "check-value-layout: required source is missing: ${required#"$root/"}" >&2
-      return 1
-    }
-  done
-
-  if rg -n 'HashMap[[:space:]]*<[[:space:]]*String[[:space:]]*,[[:space:]]*Value[[:space:]]*>' \
-    "$value" "$runtime"; then
-    gate_reject VALUE-STRING-RECORD "check-value-layout: string-keyed runtime record storage returned"
-    return 1
-  fi
-  rg -q 'fields:[[:space:]]*(Box<\[Value\]>|Arc<Vec<Value>>)' "$value" || {
-    gate_reject VALUE-POSITIONAL-FIELDS "check-value-layout: RecordValue no longer owns positional fields"
-    return 1
-  }
-  # Multiline: rustfmt splits the variant across lines.
-  rg -qU 'Record[[:space:]]*\{[[:space:]]*record:[[:space:]]*RecordValue[[:space:]]*,?[[:space:]]*\}' "$value" || {
-    gate_reject VALUE-RECORD-VARIANT "check-value-layout: Value::Record no longer uses RecordValue"
-    return 1
-  }
-  rg -q 'field:[[:space:]]*Option<FieldRef>' "$ir_model" || {
-    gate_reject VALUE-MEMBER-FIELDREF "check-value-layout: member instructions lost resolved FieldRef storage"
-    return 1
-  }
-  rg -q 'fields:[[:space:]]*Option<Vec<FieldRef>>' "$ir_model" || {
-    gate_reject VALUE-PATH-FIELDREFS "check-value-layout: field-path instructions lost resolved FieldRefs"
-    return 1
-  }
-  if rg -n 'Instruction::(FieldInit|Default)' "$llvm_layout"; then
-    gate_reject VALUE-LLVM-LAYOUT "check-value-layout: LLVM inferred layout by scanning initialization instructions"
-    return 1
-  fi
-  if rg -n 'bn_ir|bn_frontend' "$value_manifest" "$value"; then
-    gate_reject VALUE-IR-DEPENDENCY "check-value-layout: bn_value depends on IR or frontend"
-    return 1
+# matching PATTERN PATH...: prints the paths that match (multiline). Returns
+# 2 when ripgrep fails, so a scan error is never read as "absent".
+matching() {
+  local pattern=$1 status=0
+  shift
+  rg -lU -- "$pattern" "$@" || status=$?
+  if ((status > 1)); then
+    echo "check-value-layout: ripgrep failed on $*" >&2
+    return 2
   fi
 }
 
-scan_root "$repo_root"
+# scan_root ROOT: 0 clean, 1 rejected, 2 not checked.
+scan_root() {
+  cd "$1" || return 2
+  local required found file
+  for required in "$value" "$value_manifest" "$ir_model" "$llvm_layout" "$runtime"; do
+    [[ -e $required ]] || {
+      echo "check-value-layout: required source is missing: $required" >&2
+      return 2
+    }
+  done
+  found=$(matching 'HashMap[[:space:]]*<[[:space:]]*String[[:space:]]*,[[:space:]]*Value[[:space:]]*>' \
+    "$value" "$runtime") || return 2
+  for file in $found; do
+    gate_reject VALUE-STRING-RECORD "$file: string-keyed runtime record storage returned"
+  done
+  found=$(matching 'fields:[[:space:]]*(Box<\[Value\]>|Arc<Vec<Value>>)' "$value") || return 2
+  [[ -n $found ]] ||
+    gate_reject VALUE-POSITIONAL-FIELDS "$value: RecordValue no longer owns positional fields"
+  # Multiline: rustfmt splits the variant across lines.
+  found=$(matching 'Record[[:space:]]*\{[[:space:]]*record:[[:space:]]*RecordValue[[:space:]]*,?[[:space:]]*\}' \
+    "$value") || return 2
+  [[ -n $found ]] || gate_reject VALUE-RECORD-VARIANT "$value: Value::Record no longer uses RecordValue"
+  found=$(matching 'field:[[:space:]]*Option<FieldRef>' "$ir_model") || return 2
+  [[ -n $found ]] ||
+    gate_reject VALUE-MEMBER-FIELDREF "$ir_model: member instructions lost resolved FieldRef storage"
+  found=$(matching 'fields:[[:space:]]*Option<Vec<FieldRef>>' "$ir_model") || return 2
+  [[ -n $found ]] ||
+    gate_reject VALUE-PATH-FIELDREFS "$ir_model: field-path instructions lost resolved FieldRefs"
+  found=$(matching 'Instruction::(FieldInit|Default)' "$llvm_layout") || return 2
+  for file in $found; do
+    gate_reject VALUE-LLVM-LAYOUT "$file: LLVM inferred layout by scanning initialization instructions"
+  done
+  found=$(matching 'bn_ir|bn_frontend' "$value_manifest" "$value") || return 2
+  for file in $found; do
+    gate_reject VALUE-IR-DEPENDENCY "$file: bn_value depends on IR or frontend"
+  done
+  return "$GATE_STATUS"
+}
+
+status=0
+(scan_root "$repo_root") || status=$?
+if ((status != 0)); then
+  exit "$status"
+fi
 
 # Prove the forbidden-shape scan is live using a disposable source snapshot.
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/bn-value-layout.XXXXXX")
@@ -72,16 +89,15 @@ trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/crates/bn_value/src" "$fixture/crates/bn_value" \
   "$fixture/crates/bn_ir/src" "$fixture/crates/bn_llvm/src/llvm" \
   "$fixture/crates/bn_interp/src"
-cp "$repo_root/crates/bn_value/src/lib.rs" "$fixture/crates/bn_value/src/lib.rs"
-cp "$repo_root/crates/bn_value/Cargo.toml" "$fixture/crates/bn_value/Cargo.toml"
-cp "$repo_root/crates/bn_ir/src/model.rs" "$fixture/crates/bn_ir/src/model.rs"
-cp "$repo_root/crates/bn_llvm/src/llvm/layout.rs" "$fixture/crates/bn_llvm/src/llvm/layout.rs"
-cp "$repo_root/crates/bn_interp/src/lib.rs" "$fixture/crates/bn_interp/src/lib.rs"
-printf '\ntype ForbiddenRecord = HashMap<String, Value>;\n' \
-  >> "$fixture/crates/bn_value/src/lib.rs"
-if scan_root "$fixture" >/dev/null 2>&1; then
-  echo "check-value-layout: accepted seeded string-keyed record storage" >&2
-  exit 1
+for file in "$value" "$value_manifest" "$ir_model" "$llvm_layout" "$runtime/lib.rs"; do
+  cp "$repo_root/$file" "$fixture/$file"
+done
+printf '\ntype ForbiddenRecord = HashMap<String, Value>;\n' >>"$fixture/$value"
+status=0
+(scan_root "$fixture") >/dev/null 2>&1 || status=$?
+if ((status != 1)); then
+  echo "check-value-layout: the seeded string-keyed record storage was not rejected (status $status)" >&2
+  exit 2
 fi
 
 echo "value/layout construction gate passed (including seeded negative fixture)"

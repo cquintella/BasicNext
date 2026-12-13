@@ -31,11 +31,12 @@ fn is_test_source(path: &Path) -> bool {
 }
 
 fn rust_sources(directory: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let entries = fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()));
+    for entry in entries {
+        let path = entry
+            .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
+            .path();
         if path.is_dir() {
             if path.file_name().is_some_and(|name| name == "target") {
                 continue;
@@ -75,13 +76,18 @@ fn listed(root: &Path) -> BTreeSet<String> {
 
 #[test]
 fn unsafe_code_lives_only_in_approved_files() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let mut sources = Vec::new();
     rust_sources(&root.join(SOURCE_ROOT), &mut sources);
     assert!(!sources.is_empty(), "the gate reads the workspace sources");
     let found: BTreeSet<String> = sources
         .iter()
-        .filter(|path| fs::read_to_string(path).is_ok_and(|source| allows_unsafe(&source)))
+        .filter(|path| {
+            allows_unsafe(
+                &fs::read_to_string(path)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
+            )
+        })
         .filter_map(|path| path.strip_prefix(root).ok())
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .collect();
@@ -90,7 +96,7 @@ fn unsafe_code_lives_only_in_approved_files() {
     let stale: Vec<_> = approved.difference(&found).collect();
     assert!(
         unapproved.is_empty() && stale.is_empty(),
-        "unsafe code outside the approved files (add a reasoned line to {LIST} only after approval): {unapproved:?}\n\
+        "gate rule UNSAFE-LOCATIONS: unsafe code outside the approved files (add a reasoned line to {LIST} only after approval): {unapproved:?}\n\
          listed files that no longer allow unsafe code (remove them; the list only shrinks): {stale:?}"
     );
 }

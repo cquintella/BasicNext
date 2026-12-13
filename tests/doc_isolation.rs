@@ -27,7 +27,7 @@ fn copy_file(from: &Path, to: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn core_copy(to: &Path) -> io::Result<()> {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let from = &support::gate_root();
     for entry in fs::read_dir(from.join(CONTRACTS))? {
         let entry = entry?;
         let name = Path::new(CONTRACTS).join(entry.file_name());
@@ -68,7 +68,11 @@ fn real_core_contracts_resolve_without_siblings() -> io::Result<()> {
     core_copy(core.path())?;
 
     let findings = inspect_core(core.path())?;
-    assert!(findings.is_empty(), "{}", findings.join("\n"));
+    assert!(
+        findings.is_empty(),
+        "gate rule DOC-ISOLATION: {}",
+        findings.join("\n")
+    );
     Ok(())
 }
 

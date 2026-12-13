@@ -296,7 +296,7 @@ fn compile_standalone_provider_archive(header: &Path, c_source: &Path, archive_o
 fn assert_standalone_dependency_closure(root: &Path, temp: &TestDir) {
     let abi_tree = cargo_normal_tree(root, "bn_abi");
     check_dependency_closure("bn_abi", &abi_tree, FORBIDDEN_IN_BN_ABI_CLOSURE)
-        .expect("bn_abi dependency closure must stay independent of the runtime and frontend");
+        .unwrap_or_else(|error| panic!("gate rule ABI-SDK-PUBLIC-SERVICES: {error}"));
 
     let standalone_crate = temp.join("standalone_provider");
     fs::create_dir_all(standalone_crate.join("src")).expect("create standalone crate src");
@@ -336,9 +336,7 @@ fn assert_standalone_dependency_closure(root: &Path, temp: &TestDir) {
         &provider_tree,
         FORBIDDEN_IN_PROVIDER_CLOSURE,
     )
-    .expect(
-        "standalone SDK provider normal dependency closure must not embed bn_rt or compiler crates",
-    );
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-PUBLIC-SERVICES: {error}"));
     assert!(
         check_dependency_closure(
             "planted",
@@ -406,7 +404,7 @@ fn assert_planted_symbol_violations(
 
 #[test]
 fn standalone_provider_uses_only_public_core_services() {
-    let root = workspace_root();
+    let root = crate::support::gate_root();
     let allowed_imports = sdk_public_core_imports(&root);
     assert!(
         allowed_imports.contains("bn_report_set")
@@ -437,7 +435,7 @@ fn standalone_provider_uses_only_public_core_services() {
         &probe_undef,
         &allowed_imports,
     )
-    .expect("standalone probe.c must pass the SDK boundary check");
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-PUBLIC-SERVICES: {error}"));
 
     let standalone_shapes_a = temp.join("libstandalone_shapes.a");
     compile_standalone_provider_archive(
@@ -453,7 +451,7 @@ fn standalone_provider_uses_only_public_core_services() {
         &shapes_undef,
         &allowed_imports,
     )
-    .expect("standalone shapes.c must pass the SDK boundary check");
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-PUBLIC-SERVICES: {error}"));
     assert_planted_symbol_violations(&header, &temp, &allowed_imports);
 }
 
@@ -520,7 +518,7 @@ fn build_standalone_rust_provider(
 
 #[test]
 fn rust_standalone_providers_embed_no_host_abi_symbols() {
-    let root = workspace_root();
+    let root = crate::support::gate_root();
     let allowed_imports = sdk_public_core_imports(&root);
     let temp = TestDir::new("abi-sdk-rust-provider").expect("create temporary directory");
 
@@ -561,10 +559,10 @@ pub extern "C" fn bn_rust_sdk_probe(ctx: *const bn_ctx) -> i32 {
         &zero_static_undef,
         &allowed_imports,
     )
-    .expect("rust staticlib ABI-0 provider must not define host-owned ABI symbols");
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-NO-HOST-SYMBOLS: {error}"));
     assert!(
         zero_static_undef.is_empty(),
-        "pure ABI-0 staticlib provider should not import host symbols, found: {zero_static_undef:?}"
+        "gate rule ABI-SDK-NO-HOST-SYMBOLS: pure ABI-0 staticlib provider should not import host symbols, found: {zero_static_undef:?}"
     );
 
     let abi_zero_shared = abi_zero_out.join(shared_artifact_name("bn_rust_sdk_zero"));
@@ -576,10 +574,10 @@ pub extern "C" fn bn_rust_sdk_probe(ctx: *const bn_ctx) -> i32 {
         &zero_shared_undef,
         &allowed_imports,
     )
-    .expect("rust cdylib ABI-0 provider must not define host-owned ABI symbols");
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-NO-HOST-SYMBOLS: {error}"));
     assert!(
         zero_shared_undef.is_empty(),
-        "pure ABI-0 cdylib provider should not import host symbols, found: {zero_shared_undef:?}"
+        "gate rule ABI-SDK-NO-HOST-SYMBOLS: pure ABI-0 cdylib provider should not import host symbols, found: {zero_shared_undef:?}"
     );
 
     let report_source = r#"
@@ -611,9 +609,9 @@ pub extern "C" fn bn_rust_rep_stop(ctx: *const bn_ctx) -> i32 {
         &rep_undef,
         &allowed_imports,
     )
-    .expect("rust staticlib provider calling report_failure must import bn_report_set without defining it");
+    .unwrap_or_else(|error| panic!("gate rule ABI-SDK-NO-HOST-SYMBOLS: {error}"));
     assert!(
         rep_undef.contains("bn_report_set"),
-        "rust staticlib reporting provider must import bn_report_set from the host, got: {rep_undef:?}"
+        "gate rule ABI-SDK-NO-HOST-SYMBOLS: rust staticlib reporting provider must import bn_report_set from the host, got: {rep_undef:?}"
     );
 }

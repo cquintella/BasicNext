@@ -43,7 +43,10 @@ impl<'root> EvidenceCheck<'root> {
 
     pub fn findings(mut self, rows: &[GateRow]) -> io::Result<Vec<String>> {
         let mut findings = Vec::new();
-        for row in rows {
+        for row in rows
+            .iter()
+            .filter(|row| !matches!(row.site, RuleSite::Harness))
+        {
             let mut bound = BTreeSet::new();
             for (case, binding) in row.evidence {
                 if !bound.insert(*case) {

@@ -22,7 +22,7 @@ const ENTRIES: &[&str] = &[
 const BOUNDARY: &str = "guarded";
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    crate::support::gate_root()
 }
 
 #[test]
@@ -35,6 +35,6 @@ fn extern_c_entries_enter_the_panic_boundary() {
         .collect();
     assert!(
         outside.is_empty(),
-        "extern \"C\" entries outside the panic boundary (call `{BOUNDARY}` around the body): {outside:#?}"
+        "gate rule PANIC-BOUNDARY: extern \"C\" entries outside the panic boundary (call `{BOUNDARY}` around the body): {outside:#?}"
     );
 }

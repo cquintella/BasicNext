@@ -9,7 +9,7 @@
 //! names every rule a reader may meet. Dates that predate the gate are a
 //! ratchet: they may only leave the list, when their History entry is written.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{collections::BTreeSet, fs};
 
 const SPEC_DIR: &str = "language/0.7";
 const LOG: &str = "language/0.7/0.7.md";
@@ -64,7 +64,7 @@ fn recorded_dates(log: &str) -> BTreeSet<String> {
 
 #[test]
 fn every_decision_the_specification_cites_is_in_its_change_log() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let mut cited = BTreeSet::new();
     for entry in fs::read_dir(root.join(SPEC_DIR)).expect("read the specification") {
         let path = entry.expect("specification entry").path();
@@ -89,7 +89,7 @@ fn every_decision_the_specification_cites_is_in_its_change_log() {
         .collect();
     assert!(
         unrecorded.is_empty() && stale.is_empty(),
-        "decision dates cited in {SPEC_DIR} with no version-table row or History entry in {LOG}: {unrecorded:?}\n\
+        "gate rule SPEC-DECISIONS: decision dates cited in {SPEC_DIR} with no version-table row or History entry in {LOG}: {unrecorded:?}\n\
          dates to remove from KNOWN_UNRECORDED (now recorded or no longer cited): {stale:?}"
     );
 }

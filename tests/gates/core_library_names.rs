@@ -10,6 +10,7 @@
 //! library to exercise the generic path.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The core crates.
@@ -89,16 +90,14 @@ const LIBRARIES: &[(&str, &[&str])] = &[
 
 /// Production sources: `.rs` files outside test files and test folders,
 /// and every `Cargo.toml`.
-fn production_files(directory: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
+fn production_files(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
             if name != "tests" && name != "target" {
-                production_files(&path, found);
+                production_files(&path, found)?;
             }
         } else if name == "Cargo.toml"
             || (path.extension().is_some_and(|extension| extension == "rs")
@@ -107,19 +106,18 @@ fn production_files(directory: &Path, found: &mut Vec<PathBuf>) {
             found.push(path);
         }
     }
+    Ok(())
 }
 
 #[test]
 fn the_core_names_no_library_that_left_it() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let mut files = Vec::new();
-    production_files(&root.join(CORE), &mut files);
+    production_files(&root.join(CORE), &mut files).expect("read the core sources");
     files.sort();
     let mut problems = Vec::new();
     for file in &files {
-        let Ok(text) = fs::read_to_string(file) else {
-            continue;
-        };
+        let text = fs::read_to_string(file).expect("read a core source");
         for (number, line) in text.lines().enumerate() {
             for (library, words) in LIBRARIES {
                 if let Some(word) = words.iter().find(|word| line.contains(**word)) {
@@ -134,7 +132,7 @@ fn the_core_names_no_library_that_left_it() {
     }
     assert!(
         problems.is_empty(),
-        "{} line(s) of the core name a library that left it:\n{}",
+        "gate rule CORE-LIBRARY-NAMES: {} line(s) of the core name a library that left it:\n{}",
         problems.len(),
         problems.join("\n")
     );
@@ -144,27 +142,25 @@ fn the_core_names_no_library_that_left_it() {
 const CORE_DATA: &str = "share/bn";
 
 /// Every file under `directory`.
-fn data_files(directory: &Path, found: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+fn data_files(directory: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
         if path.is_dir() {
-            data_files(&path, found);
+            data_files(&path, found)?;
         } else {
             found.push(path);
         }
     }
+    Ok(())
 }
 
 /// A library that left the core takes its data with it: no catalog,
 /// diagnostic or other file the core ships is named for it.
 #[test]
 fn the_core_ships_no_data_of_a_library_that_left_it() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = &crate::support::gate_root();
     let mut files = Vec::new();
-    data_files(&root.join(CORE_DATA), &mut files);
+    data_files(&root.join(CORE_DATA), &mut files).expect("read the core data");
     files.sort();
     let problems = files
         .iter()
@@ -182,7 +178,7 @@ fn the_core_ships_no_data_of_a_library_that_left_it() {
         .collect::<Vec<_>>();
     assert!(
         problems.is_empty(),
-        "{} file(s) of the core belong to a library that left it:\n{}",
+        "gate rule CORE-LIBRARY-DATA: {} file(s) of the core belong to a library that left it:\n{}",
         problems.len(),
         problems.join("\n")
     );

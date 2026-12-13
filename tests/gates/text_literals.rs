@@ -595,7 +595,11 @@ fn production_code_has_no_new_text_literal() {
             stale.join("\n  ")
         ));
     }
-    assert!(report.is_empty(), "{}", report.concat());
+    assert!(
+        report.is_empty(),
+        "gate rule TEXT-LITERALS: {}",
+        report.concat()
+    );
 }
 
 /// The lexer and the classification (the gate itself runs on the
