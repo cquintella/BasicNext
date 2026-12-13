@@ -353,6 +353,14 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[],
     ),
     shell(
+        "DEPS-SCOPE-STALE",
+        DEPS_CHECKER,
+        "workspace members, backend and frontend scope lists",
+        "backend_members and frontend_side_members in the checker",
+        DEPS_DRIVER,
+        &[],
+    ),
+    shell(
         "DEPS-PATH-SHIM",
         DEPS_CHECKER,
         "crates",

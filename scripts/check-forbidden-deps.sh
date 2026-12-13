@@ -58,19 +58,78 @@ if ! command -v rg >/dev/null 2>&1; then
   exit 2
 fi
 
-declare -a backend_paths=(
+# Backend scope. A backend member never names the frontend. Every workspace
+# member is backend unless it is listed as frontend side below, so a new
+# member is scanned by default. Legacy guard paths are scanned only if they
+# come back. In a workspace (a root Cargo.toml), a listed member that is not
+# a workspace member, or a backend member without its source, is stale.
+declare -a backend_members=(
+  crates/bn_rt crates/bn_runtime crates/bn_value crates/bn_llvm crates/bn_interp
+  crates/bn_host_exec crates/bn_host_fs crates/bn_host_net crates/bn_limits
+  libraries/bn_distribution
+)
+# Not scanned by this rule today; the list keeps the current policy and
+# only shrinks.
+declare -a frontend_side_members=(
+  crates/bn_abi crates/bn_duplication_gate crates/bn_capability crates/bn_catalog
+  crates/bn_catalog_build crates/bn_thunk_build crates/bn_copy_abi crates/bn_core_config
+  crates/bn_core_fs crates/bn_core_memory crates/bn_core_net crates/bn_core_text
+  crates/bn_native_loader crates/bn_source crates/bn_types crates/bn_diag crates/bn_ir
+  crates/bn_frontend crates/bn_runtime_instrumentation crates/bn_host_env
+  crates/bn_os_process crates/bn_cli crates/bn_interpret_driver crates/bn_lsp crates/bn_dap
+  crates/bn_compile_driver crates/bnc crates/bni crates/bnr
+)
+declare -a backend_guard_paths=(
   src/runtime_impl.rs src/runtime src/runtime.rs src/hosts.rs src/hosts
   src/libraries.rs src/libraries src/heap.rs src/dispatch.rs src/dispatch
   src/net.rs src/net src/http.rs src/web.rs src/web src/web_state.rs
-  src/dataframe.rs src/llvm.rs src/llvm crates/bn_rt/src crates/bn_runtime/src
-  crates/bn_value/src crates/bn_llvm/src crates/bn_interp/src
-  crates/bn_host_exec/src crates/bn_host_fs/src crates/bn_host_net/src
-  libraries/bn_distribution/src
+  src/dataframe.rs src/llvm.rs src/llvm
   libraries/bn_lib_math/src libraries/bn_lib_json/src
   libraries/bn_lib_data/src libraries/bn_lib_dispatch/src libraries/bn_lib_web/src
   libraries/bn_lib_crypto/src libraries/bn_lib_ffi/src
-  crates/bn_limits/src
 )
+
+workspace_members=()
+if [[ -f "$repo_root/Cargo.toml" ]]; then
+  members_line=$(sed -n 's/^members *= *\[\(.*\)\] *$/\1/p' "$repo_root/Cargo.toml")
+  [[ -n $members_line ]] || { echo "no single-line workspace members list in $repo_root/Cargo.toml" >&2; exit 2; }
+  IFS=',' read -r -a workspace_members <<< "${members_line//[\" ]/}"
+fi
+is_member() {
+  local wanted=$1 member
+  for member in "${workspace_members[@]}"; do [[ $member == "$wanted" ]] && return 0; done
+  return 1
+}
+listed() {
+  local wanted=$1 member
+  for member in "${backend_members[@]}" "${frontend_side_members[@]}"; do [[ $member == "$wanted" ]] && return 0; done
+  return 1
+}
+
+backend_scan=()
+if ((${#workspace_members[@]} > 0)); then
+  for member in "${backend_members[@]}" "${frontend_side_members[@]}"; do
+    is_member "$member" || gate_reject DEPS-SCOPE-STALE "backend scope lists a path that is not a workspace member: $member"
+  done
+  for member in "${backend_members[@]}"; do
+    if [[ -d "$repo_root/$member/src" ]]; then
+      backend_scan+=("$repo_root/$member/src")
+    else
+      gate_reject DEPS-SCOPE-STALE "backend member has no source directory: $member/src"
+    fi
+  done
+  for member in "${workspace_members[@]}"; do
+    listed "$member" && continue
+    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$repo_root/$member/src")
+  done
+else
+  for member in "${backend_members[@]}"; do
+    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$repo_root/$member/src")
+  done
+fi
+for path in "${backend_guard_paths[@]}"; do
+  [[ -e "$repo_root/$path" ]] && backend_scan+=("$repo_root/$path")
+done
 
 check_matches() {
   local path rel line text record
@@ -95,15 +154,20 @@ check_matches() {
     "$@" || true)
 }
 
-existing_paths=()
-for path in "${backend_paths[@]}"; do
-  [[ -e "$repo_root/$path" ]] && existing_paths+=("$repo_root/$path")
-done
-if ((${#existing_paths[@]} > 0)); then
-  check_matches "${existing_paths[@]}"
+if ((${#backend_scan[@]} > 0)); then
+  check_matches "${backend_scan[@]}"
 fi
 
+# Frontend scope: the frontend crate, plus the legacy src/ paths if they come
+# back. In a workspace the frontend crate's source must exist.
 frontend_paths=()
+if ((${#workspace_members[@]} > 0)); then
+  if [[ -d "$repo_root/crates/bn_frontend/src" ]]; then
+    frontend_paths+=("$repo_root/crates/bn_frontend/src")
+  else
+    gate_reject DEPS-SCOPE-STALE "frontend scope has no source directory: crates/bn_frontend/src"
+  fi
+fi
 for path in src/lexer.rs src/token.rs src/parser.rs src/parser src/ast.rs src/source.rs \
   src/module_graph.rs src/semantic.rs src/semantic src/keyword_registry.rs src/ir/lowering.rs \
   src/ir/lowering_callable.rs src/ir/builder; do
