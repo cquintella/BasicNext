@@ -127,6 +127,15 @@ C1–C6 case, the mutant must parse (`bash -n`) and fail that case with the
 predicted outcome. Equivalent mutants are listed apart, with the reason,
 and must leave their case green.
 
+### `gate_repeatability` — repeatable gate verdicts
+
+Type: integration, runs production checkers on isolated copies. When:
+bucket close and CI. Status: wired. The same seeded violations give the same
+rule IDs, components and verdicts when written in another order, when two
+fresh copies are checked serially or in parallel, and with a cold or a warm
+cargo target directory. No message names the tree it came from; a checker
+mutant that does is detected, which proves the comparison.
+
 ### `gate_runner` — isolated gate harness
 
 Type: integration, spawns the real checker. When: bucket close and CI.

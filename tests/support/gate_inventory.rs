@@ -197,7 +197,7 @@ const REPOSITORY: &str = "bash scripts/repository-gates.sh";
 const GATES_TARGET: &str = "cargo test --test gates";
 const DOC_TARGETS: &str = "cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership";
 /// The C1-C6 cases, the harness and the selection tests, run by the gate battery.
-const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations";
+const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability";
 
 /// A target of the gate battery that holds no rule: its tests are cases of the
 /// harness (inventory, evidence, runner, the C1-C6 benches, selection).
@@ -982,6 +982,17 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "every_mutated_checker_carries_every_required_kind",
             "each_mutant_parses_and_fails_its_case_after_a_green_control",
             "each_equivalent_mutant_leaves_its_case_green",
+        ],
+    ),
+    harness(
+        "HARNESS-REPEATABILITY",
+        "tests/gate_repeatability.rs",
+        "verdicts across reordered inputs, parallel and serial runs, fresh paths and caches",
+        &[
+            "reordered_inputs_give_the_same_rules_and_components",
+            "parallel_and_serial_runs_from_fresh_paths_agree",
+            "a_cold_and_a_warm_build_cache_agree",
+            "a_checker_that_names_its_tree_is_told_apart",
         ],
     ),
     harness(
