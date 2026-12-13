@@ -184,3 +184,11 @@ fn a_missing_gate_input_is_a_discovery_failure_not_a_pass() {
     let error = findings_in(copy.path()).expect_err("a missing registry must not pass");
     assert!(error.to_string().contains(GATES_REGISTRY), "{error}");
 }
+
+#[test]
+#[ignore = "report: prints every row's invocation, for the execution profiles"]
+fn report_invocations() {
+    for row in GATE_INVENTORY {
+        println!("{}\t{}", row.id, row.invocation);
+    }
+}

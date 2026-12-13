@@ -920,6 +920,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "an_unregistered_rust_test_and_a_renamed_rule_test_each_fail_with_their_id",
             "an_unregistered_pre_tag_command_fails_with_the_command",
             "a_missing_gate_input_is_a_discovery_failure_not_a_pass",
+            "report_invocations",
         ],
     ),
     harness(
