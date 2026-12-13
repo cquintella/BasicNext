@@ -108,6 +108,16 @@ A Rust rule reads the tree named by `BN_GATE_TREE` (`support::gate_root`)
 and prefixes its verdict with `gate rule <ID>: `, so a rejection is told
 apart from a checker failure. Six table-driven tests run C1–C6 for every row.
 
+### `gate_baselines` — integrity of the exception lists
+
+Type: integration, runs each list's production rule on an isolated copy.
+When: bucket close and CI. Status: wired. Every exception list (`*.allow`,
+`*.allowlist`, `*.list` under `tests/` and `scripts/`) has one row, or is
+named as no gate's list. With a seeded violation, its exact entry passes;
+the entry listed twice, an entry for nothing, a wider entry, and an entry
+without its reason are rejected; and a new violation beside the accepted one
+is still rejected.
+
 ### `gate_impact` — changed-package selection
 
 Type: integration, runs `scripts/check-change.sh --list-packages` on a

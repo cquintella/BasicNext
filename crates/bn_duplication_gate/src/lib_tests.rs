@@ -217,6 +217,9 @@ fn the_allow_list_accepts_exactly_its_findings() {
     let unexplained =
         check_allow_list(&found, "extern-c\tfile_read: bn_interp|bn_rt\n").unwrap_err();
     assert!(unexplained.contains("without a reason"), "{unexplained}");
+
+    let twice = check_allow_list(&found, &format!("{allowed}{allowed}")).unwrap_err();
+    assert!(twice.contains("duplicate allow entry"), "{twice}");
 }
 
 #[test]

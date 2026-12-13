@@ -52,7 +52,7 @@ if [[ $GATES_ONLY == 1 ]]; then
   cargo test --test gates --test codegen --test frontend || exit 1
   cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership || exit 1
   # The regression cases of every gate rule and of the gate harness.
-  cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability || exit 1
+  cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability --test gate_baselines || exit 1
   cargo test --test programs -- cli_snapshots || exit 1
   cargo test --test programs -- help_and_man_page_document_the_same_options || exit 1
   echo "== pre-tag gates passed"

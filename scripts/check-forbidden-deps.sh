@@ -46,8 +46,16 @@ cd "$repo_root"
 
 # Rot detection: every allowlist record must still point at the exact line it
 # quarantines. A stale record would let the list grow while measuring nothing.
+# A record listed twice is reported too: the copy would outlive the fix.
+seen_records=""
 while IFS= read -r record; do
   [[ -n "$record" && "$record" != \#* ]] || continue
+  case $seen_records in
+    *$'\n'"$record"$'\n'*)
+      gate_reject DEPS-ALLOWLIST-STALE "duplicate allowlist record: $record"
+      ;;
+  esac
+  seen_records+=$'\n'"$record"$'\n'
   rec_path=${record%%:*}
   rest=${record#*:}
   rec_line=${rest%%:*}

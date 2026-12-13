@@ -150,12 +150,23 @@ drop_allowed() {
 
 # An allow entry that exempts no finding is stale: the list only shrinks, so
 # it is reported as a finding of the allow list itself.
+# An entry listed twice or without its reason is reported the same way.
 allow_list=tests/public_references.allow
 if [[ -f $root/$allow_list ]]; then
     number=0
+    seen=""
     while IFS=$'\t' read -r entry_path literal reason; do
         number=$((number + 1))
         [[ $entry_path == \#* || -z $literal ]] && continue
+        if [[ -z ${reason//[[:space:]]/} ]]; then
+            printf '%s\t%s\tmalformed\t%s\n' "$allow_list" "$number" "$entry_path: $literal has no reason; state why it is public"
+        fi
+        case $seen in
+            *$'\n'"$entry_path"$'\t'"$literal"$'\n'*)
+                printf '%s\t%s\tmalformed\t%s\n' "$allow_list" "$number" "$entry_path: $literal is listed twice; remove the copy"
+                ;;
+        esac
+        seen+=$'\n'"$entry_path"$'\t'"$literal"$'\n'
         if ! grep -qxF -- "$entry_path"$'\t'"$literal" "$used"; then
             printf '%s\t%s\tstale\t%s\n' "$allow_list" "$number" "$entry_path: $literal exempts no finding; remove the entry"
         fi

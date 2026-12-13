@@ -104,6 +104,8 @@ pub enum Step {
     Remove(&'static str),
     /// Replace the first occurrence of a text in a file.
     Replace(&'static str, &'static str, &'static str),
+    /// Add a text at the end of a file.
+    Append(&'static str, &'static str),
     /// Replace every occurrence of a text in a file.
     ReplaceAll(&'static str, &'static str, &'static str),
     /// Let cargo record a manifest change in the copy's lock (offline).
@@ -329,6 +331,7 @@ impl Workbench {
                 | Step::Copy(_, file)
                 | Step::Remove(file)
                 | Step::Replace(file, _, _)
+                | Step::Append(file, _)
                 | Step::ReplaceAll(file, _, _) => *file,
                 Step::RefreshLock => LOCK,
             })
@@ -398,6 +401,14 @@ impl Workbench {
                 let text = fs::read_to_string(&path).expect("read file");
                 assert!(text.contains(from), "{file} does not contain {from:?}");
                 fs::write(&path, text.replacen(from, to, 1)).expect("write file");
+            }
+            Step::Append(file, text) => {
+                let path = root.join(file);
+                let mut kept = fs::read_to_string(&path).expect("read file");
+                if !kept.is_empty() && !kept.ends_with('\n') {
+                    kept.push('\n');
+                }
+                fs::write(&path, kept + text).expect("write file");
             }
             Step::ReplaceAll(file, from, to) => {
                 let path = root.join(file);

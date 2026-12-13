@@ -939,7 +939,9 @@ pub fn check_allow_list(found: &[Finding], allow: &str) -> Result<(), String> {
         if fields.next().is_none_or(|reason| reason.trim().is_empty()) {
             problems.push(format!("allow entry without a reason: {line}"));
         }
-        allowed.insert((kind.to_owned(), key.to_owned()));
+        if !allowed.insert((kind.to_owned(), key.to_owned())) {
+            problems.push(format!("duplicate allow entry: {line}"));
+        }
     }
     let named: BTreeSet<(String, String)> = found
         .iter()

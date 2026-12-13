@@ -64,14 +64,22 @@ fn allows_unsafe(source: &str) -> bool {
     })
 }
 
-fn listed(root: &Path) -> BTreeSet<String> {
-    fs::read_to_string(root.join(LIST))
-        .expect("read the unsafe locations list")
+/// The listed paths, and the lines that list a path twice or name no
+/// approved use (an entry is a path, a tab, then its use).
+fn listed(root: &Path) -> (BTreeSet<String>, Vec<String>) {
+    let text = fs::read_to_string(root.join(LIST)).expect("read the unsafe locations list");
+    let mut paths = BTreeSet::new();
+    let mut malformed = Vec::new();
+    for line in text
         .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| line.split('\t').next().unwrap_or(line).to_owned())
-        .collect()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+    {
+        let (path, approved_use) = line.split_once('\t').unwrap_or((line, ""));
+        if approved_use.trim().is_empty() || !paths.insert(path.trim().to_owned()) {
+            malformed.push(line.to_owned());
+        }
+    }
+    (paths, malformed)
 }
 
 #[test]
@@ -91,13 +99,14 @@ fn unsafe_code_lives_only_in_approved_files() {
         .filter_map(|path| path.strip_prefix(root).ok())
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .collect();
-    let approved = listed(root);
+    let (approved, malformed) = listed(root);
     let unapproved: Vec<_> = found.difference(&approved).collect();
     let stale: Vec<_> = approved.difference(&found).collect();
     assert!(
-        unapproved.is_empty() && stale.is_empty(),
+        unapproved.is_empty() && stale.is_empty() && malformed.is_empty(),
         "gate rule UNSAFE-LOCATIONS: unsafe code outside the approved files (add a reasoned line to {LIST} only after approval): {unapproved:?}\n\
-         listed files that no longer allow unsafe code (remove them; the list only shrinks): {stale:?}"
+         listed files that no longer allow unsafe code (remove them; the list only shrinks): {stale:?}\n\
+         lines listing a path twice or naming no approved use: {malformed:?}"
     );
 }
 

@@ -197,7 +197,7 @@ const REPOSITORY: &str = "bash scripts/repository-gates.sh";
 const GATES_TARGET: &str = "cargo test --test gates";
 const DOC_TARGETS: &str = "cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership";
 /// The C1-C6 cases, the harness and the selection tests, run by the gate battery.
-const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability";
+const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability --test gate_baselines";
 
 /// A target of the gate battery that holds no rule: its tests are cases of the
 /// harness (inventory, evidence, runner, the C1-C6 benches, selection).
@@ -994,6 +994,20 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "parallel_and_serial_runs_from_fresh_paths_agree",
             "a_cold_and_a_warm_build_cache_agree",
             "a_checker_that_names_its_tree_is_told_apart",
+        ],
+    ),
+    harness(
+        "HARNESS-BASELINES",
+        "tests/gate_baselines.rs",
+        "the exception lists: duplicate, stale, widened, unexplained entries and adjacent violations",
+        &[
+            "every_exception_list_is_read_by_one_baseline",
+            "the_exact_entry_accepts_its_violation",
+            "a_duplicate_entry_is_rejected",
+            "a_stale_entry_is_rejected",
+            "a_widened_entry_is_rejected",
+            "an_entry_without_its_reason_is_rejected",
+            "a_new_violation_beside_an_accepted_one_is_rejected",
         ],
     ),
     harness(
