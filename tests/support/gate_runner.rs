@@ -1,6 +1,7 @@
 //! Isolated execution of a production gate checker.
 //!
-//! A tree is a disposable copy of tracked sources (`git ls-files`), changed
+//! A tree is a disposable copy of the source files (`git ls-files`, or a walk
+//! outside build output in a copy without git), changed
 //! one reversible step at a time. A checker run is classified by exit status
 //! and its `gate rule <ID>: <message>` lines: a clean exit with no rule line
 //! is clean, a failing exit with rule lines is a rejection, and anything else
@@ -8,11 +9,14 @@
 //! timeout) is a checker failure, never a verdict about the tree.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
+
+use sha2::{Digest, Sha256};
 
 use crate::support::{TestDir, run, workspace_root};
 
@@ -20,6 +24,7 @@ const RULE_PREFIX: &str = "gate rule ";
 const RULE_SEPARATOR: &str = ": ";
 const CHECKER_TIMEOUT: Duration = Duration::from_secs(120);
 const REJECTED: i32 = 1;
+const BUILD_OUTPUT: &str = "target";
 
 /// One rule line of a checker's report.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,40 +106,12 @@ pub struct IsolatedTree {
 impl IsolatedTree {
     pub fn from_tracked(label: &str, pathspecs: &[&str]) -> io::Result<Self> {
         let source = workspace_root();
-        let listing = Command::new("git")
-            .arg("-C")
-            .arg(&source)
-            .args(["ls-files", "-z", "--"])
-            .args(pathspecs)
-            .output()?;
-        if !listing.status.success() {
-            return Err(io::Error::other(
-                String::from_utf8_lossy(&listing.stderr).into_owned(),
-            ));
-        }
         let directory = TestDir::new(label)?;
-        let mut copied = 0_usize;
-        for relative in listing
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|entry| !entry.is_empty())
-        {
-            let relative = String::from_utf8_lossy(relative).into_owned();
-            let from = source.join(&relative);
-            // A tracked file deleted in the working tree is not a source.
-            if !from.is_file() {
-                continue;
-            }
-            let to = directory.join(&relative);
+        let files = SourceFiles::list(&source, pathspecs)?;
+        for relative in &files {
+            let to = directory.join(relative);
             fs::create_dir_all(to.parent().unwrap_or(directory.path()))?;
-            fs::copy(&from, &to)?;
-            copied += 1;
-        }
-        if copied == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("no tracked file under {pathspecs:?}"),
-            ));
+            fs::copy(source.join(relative), &to)?;
         }
         Ok(Self { directory })
     }
@@ -178,33 +155,90 @@ impl Change {
     }
 }
 
-/// The checkout's committed revision and working-tree diff, to prove a run
-/// changed neither.
+/// The source files under some pathspecs: the tracked ones in a git
+/// checkout, or every file outside build output and hidden directories in a
+/// copy without git (the Windows and WSL test hosts).
+pub struct SourceFiles;
+
+impl SourceFiles {
+    pub fn list(root: &Path, pathspecs: &[&str]) -> io::Result<Vec<String>> {
+        let mut files = if root.join(".git").exists() {
+            Self::tracked(root, pathspecs)?
+        } else {
+            Self::walked(root, pathspecs)?
+        };
+        // A tracked file deleted in the working tree is not a source.
+        files.retain(|relative| root.join(relative).is_file());
+        files.sort();
+        if files.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no source file under {pathspecs:?}"),
+            ));
+        }
+        Ok(files)
+    }
+
+    fn tracked(root: &Path, pathspecs: &[&str]) -> io::Result<Vec<String>> {
+        let listing = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "--"])
+            .args(pathspecs)
+            .output()?;
+        if !listing.status.success() {
+            return Err(io::Error::other(
+                String::from_utf8_lossy(&listing.stderr).into_owned(),
+            ));
+        }
+        Ok(listing
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| String::from_utf8_lossy(entry).into_owned())
+            .collect())
+    }
+
+    fn walked(root: &Path, pathspecs: &[&str]) -> io::Result<Vec<String>> {
+        let mut files = Vec::new();
+        let mut pending: Vec<PathBuf> = pathspecs.iter().map(PathBuf::from).collect();
+        while let Some(relative) = pending.pop() {
+            let path = root.join(&relative);
+            if path.is_file() {
+                files.push(relative.to_string_lossy().replace('\\', "/"));
+            } else if path.is_dir() {
+                for entry in fs::read_dir(&path)? {
+                    let name = entry?.file_name();
+                    let text = name.to_string_lossy();
+                    if text.starts_with('.') || text == BUILD_OUTPUT {
+                        continue;
+                    }
+                    pending.push(relative.join(&*name));
+                }
+            }
+        }
+        Ok(files)
+    }
+}
+
+/// A fingerprint of the source files under some pathspecs, to prove a run
+/// changed none of them.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TrackedState {
-    head: Vec<u8>,
-    diff: Vec<u8>,
+    digest: Vec<u8>,
 }
 
 impl TrackedState {
-    pub fn capture(root: &Path) -> io::Result<Self> {
-        let git = |arguments: &[&str]| -> io::Result<Vec<u8>> {
-            let output = Command::new("git")
-                .arg("-C")
-                .arg(root)
-                .args(arguments)
-                .output()?;
-            if output.status.success() {
-                Ok(output.stdout)
-            } else {
-                Err(io::Error::other(
-                    String::from_utf8_lossy(&output.stderr).into_owned(),
-                ))
-            }
-        };
+    pub fn capture(root: &Path, pathspecs: &[&str]) -> io::Result<Self> {
+        let mut hasher = Sha256::new();
+        for relative in SourceFiles::list(root, pathspecs)? {
+            hasher.update(relative.as_bytes());
+            hasher.update([0]);
+            io::copy(&mut File::open(root.join(&relative))?, &mut hasher)?;
+            hasher.update([0]);
+        }
         Ok(Self {
-            head: git(&["rev-parse", "HEAD"])?,
-            diff: git(&["diff", "--binary", "HEAD"])?,
+            digest: hasher.finalize().to_vec(),
         })
     }
 }

@@ -16,7 +16,7 @@ mod support;
 #[path = "support/gate_runner.rs"]
 mod gate_runner;
 
-use gate_runner::{Checker, IsolatedTree, Rejection, TrackedState, Verdict};
+use gate_runner::{Checker, IsolatedTree, Rejection, SourceFiles, TrackedState, Verdict};
 use support::workspace_root;
 
 const SHARED_CORES: &str = "tests/check-shared-cores.sh";
@@ -27,7 +27,7 @@ const SECOND_ARC: &str = "struct Slot { strong_count: usize }\n";
 #[test]
 fn one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart() {
     let root = workspace_root();
-    let before = TrackedState::capture(&root).expect("capture the checkout");
+    let before = TrackedState::capture(&root, SHARED_CORES_INPUTS).expect("capture the checkout");
     let tree = IsolatedTree::from_tracked("gate-runner", SHARED_CORES_INPUTS)
         .expect("copy tracked sources");
     let checker = Checker::shell(SHARED_CORES);
@@ -70,7 +70,7 @@ fn one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart() {
         copy.display()
     );
     assert_eq!(
-        TrackedState::capture(&root).expect("capture the checkout again"),
+        TrackedState::capture(&root, SHARED_CORES_INPUTS).expect("capture the checkout again"),
         before
     );
 }
@@ -90,4 +90,20 @@ fn a_nonzero_exit_without_a_rule_and_a_rule_with_a_zero_exit_are_checker_failure
         Verdict::CheckerFailure { .. }
     ));
     assert_eq!(Verdict::classify(Some(0), "rg: note\n"), Verdict::Clean);
+}
+
+#[test]
+fn a_copy_without_git_lists_the_same_source_files() {
+    let root = workspace_root();
+    let tree = IsolatedTree::from_tracked("gate-runner-walk", SHARED_CORES_INPUTS)
+        .expect("copy tracked sources");
+    assert!(!tree.root().join(".git").exists(), "the copy has no git");
+    assert_eq!(
+        SourceFiles::list(tree.root(), SHARED_CORES_INPUTS).expect("walk the copy"),
+        SourceFiles::list(&root, SHARED_CORES_INPUTS).expect("list the checkout"),
+    );
+    assert_eq!(
+        TrackedState::capture(tree.root(), SHARED_CORES_INPUTS).expect("fingerprint the copy"),
+        TrackedState::capture(&root, SHARED_CORES_INPUTS).expect("fingerprint the checkout"),
+    );
 }
