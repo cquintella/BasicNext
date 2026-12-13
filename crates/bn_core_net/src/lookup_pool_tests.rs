@@ -138,7 +138,10 @@ fn an_answer_in_time_is_returned_and_gives_its_place_back() {
 #[test]
 fn a_panicking_lookup_neither_kills_the_worker_nor_keeps_its_place() {
     let pool = LookupPool::new(1, IN_FLIGHT_MAX).expect("start the pool");
-    let outcome = pool.run(Duration::from_millis(200), || -> u32 {
+    // A generous deadline: the job panics at once, but unwinding with
+    // RUST_BACKTRACE=1 on a loaded host can outlast a short one, which would
+    // turn the lost worker into a timeout.
+    let outcome = pool.run(Duration::from_secs(5), || -> u32 {
         panic!("a failing resolver");
     });
     assert_eq!(outcome, Err(Refusal::Lost));
