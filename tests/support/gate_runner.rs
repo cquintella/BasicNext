@@ -67,23 +67,40 @@ impl Verdict {
 /// A production checker script that takes `--root <tree>`.
 pub struct Checker {
     script: &'static str,
+    /// Run the tree's own copy of the script from inside the tree (a
+    /// checker that takes no `--root`).
+    inside: bool,
 }
 
 impl Checker {
     pub fn shell(script: &'static str) -> Self {
-        Self { script }
+        Self {
+            script,
+            inside: false,
+        }
+    }
+
+    pub fn in_tree(script: &'static str) -> Self {
+        Self {
+            script,
+            inside: true,
+        }
     }
 
     pub fn run(&self, tree: &Path) -> io::Result<Verdict> {
         let mut command = Command::new("bash");
         // An explicit PATH makes Windows search it before System32, whose
         // `bash.exe` is the WSL launcher, not the Git Bash that runs CI.
-        command
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .current_dir(workspace_root())
-            .arg(self.script)
-            .arg("--root")
-            .arg(tree);
+        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        if self.inside {
+            command.current_dir(tree).arg(self.script);
+        } else {
+            command
+                .current_dir(workspace_root())
+                .arg(self.script)
+                .arg("--root")
+                .arg(tree);
+        }
         let mut output = run(&mut command, None, CHECKER_TIMEOUT)?;
         output.accept_expected_status();
         let status = if output.timed_out {

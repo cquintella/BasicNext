@@ -78,6 +78,61 @@ pub struct GateRow {
     pub driver: &'static str,
 }
 
+impl GateRow {
+    /// This row with its C1–C6 evidence.
+    pub const fn with_evidence(self, evidence: &'static [(CaseId, Binding)]) -> Self {
+        Self { evidence, ..self }
+    }
+}
+
+const ARCH_CASES: &str = "tests/gate_arch.rs";
+
+/// The dependency and placement rules share six table-driven cases.
+const ARCH_EVIDENCE: &[(CaseId, Binding)] = &[
+    (
+        CaseId::C1,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c1_the_tracked_tree_is_clean",
+        },
+    ),
+    (
+        CaseId::C2,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+        },
+    ),
+    (
+        CaseId::C3,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c3_every_rejection_names_the_seeded_component",
+        },
+    ),
+    (
+        CaseId::C4,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
+        },
+    ),
+    (
+        CaseId::C5,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c5_a_stale_exception_configuration_or_registration_is_detected",
+        },
+    ),
+    (
+        CaseId::C6,
+        Binding::Test {
+            file: ARCH_CASES,
+            test: "arch_c6_an_unavailable_input_is_a_checker_failure",
+        },
+    ),
+];
+
 /// A pre-tag invocation outside this inventory, with the reason.
 #[derive(Clone, Copy, Debug)]
 pub struct ExcludedInvocation {
@@ -198,7 +253,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         SHARED_CORES_CASES,
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-NET",
         SHARED_CORES,
@@ -206,7 +262,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-POLICY-STATIC",
         SHARED_CORES,
@@ -214,7 +271,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-POLICY-ENV",
         SHARED_CORES,
@@ -222,7 +280,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-FS-POLICY",
         SHARED_CORES,
@@ -230,7 +289,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-ARC",
         SHARED_CORES,
@@ -238,7 +298,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-HOST-ENV",
         SHARED_CORES,
@@ -246,7 +307,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-DISPATCH",
         SHARED_CORES,
@@ -254,7 +316,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-CALENDAR",
         SHARED_CORES,
@@ -262,7 +325,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-STATISTICS",
         SHARED_CORES,
@@ -270,7 +334,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-LOG",
         SHARED_CORES,
@@ -278,7 +343,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-ADAPTER",
         SHARED_CORES,
@@ -286,7 +352,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-RT-UNLISTED",
         SHARED_CORES,
@@ -294,7 +361,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "tests/bn_rt_modules.list",
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-RT-STALE",
         SHARED_CORES,
@@ -302,7 +370,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "tests/bn_rt_modules.list",
         SHARED_CORES_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     // scripts/check-forbidden-deps.sh, run by tests/check-forbidden-deps.sh
     shell(
         "DEPS-BACKEND-FRONTEND",
@@ -311,7 +380,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-FRONTEND-RUNTIME",
         DEPS_CHECKER,
@@ -319,7 +389,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-FRONTEND-HOST",
         DEPS_CHECKER,
@@ -327,7 +398,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-INTERP-CAPABILITY",
         DEPS_CHECKER,
@@ -335,7 +407,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-IR-MODEL-W5",
         DEPS_CHECKER,
@@ -343,7 +416,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-ALLOWLIST-STALE",
         DEPS_CHECKER,
@@ -351,7 +425,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-SCOPE-STALE",
         DEPS_CHECKER,
@@ -359,7 +434,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "backend_members and frontend_side_members in the checker",
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-PATH-SHIM",
         DEPS_CHECKER,
@@ -367,7 +443,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-ORPHAN-PATH",
         DEPS_CHECKER,
@@ -375,7 +452,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     // tests/check-forbidden-deps.sh
     shell(
         "DEPS-IR-MODEL-FRONTEND",
@@ -384,7 +462,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         NONE,
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-OPTIONAL-CRATE",
         DEPS_GATE,
@@ -392,7 +471,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "Cargo.lock",
         DEPS_DRIVER,
         &["the_cached_dependency_gate_reads_the_staged_manifest_and_keeps_the_lock"],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     shell(
         "DEPS-RT-SERDE-JSON",
         DEPS_GATE,
@@ -400,7 +480,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "Cargo.lock",
         DEPS_DRIVER,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     // tests/check-value-layout.sh
     shell(
         "VALUE-STRING-RECORD",
@@ -605,7 +686,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "bnc executable",
         NONE,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     rust(
         "DEPS-RUNTIME-WEB",
         "tests/gates/dependency_gate.rs",
@@ -614,7 +696,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "default runtime archive",
         NONE,
         &[],
-    ),
+    )
+    .with_evidence(ARCH_EVIDENCE),
     rust(
         "DISTRIBUTION-PACKAGES",
         "tests/gates/distribution.rs",

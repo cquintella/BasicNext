@@ -10,6 +10,8 @@
     reason = "integration tests and test helpers"
 )]
 
+#[path = "support/dependency_rules.rs"]
+mod dependency_rules;
 #[path = "support/migration_target.rs"]
 mod migration_target;
 mod support;

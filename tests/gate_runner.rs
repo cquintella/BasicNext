@@ -13,6 +13,10 @@
 
 mod support;
 
+#[allow(
+    dead_code,
+    reason = "shared gate support; in_tree is used by tests/gate_arch.rs"
+)]
 #[path = "support/gate_runner.rs"]
 mod gate_runner;
 

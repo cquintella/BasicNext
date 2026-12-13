@@ -87,6 +87,15 @@ Each inventory row binds its cases C1–C6 to `#[test]` functions
 tests, a case mapped twice, or a rule-test binding on a row without one
 fails. Missing cases are listed by the ignored `report_missing_cases`.
 
+### `gate_arch` — dependency and placement rules
+
+Type: integration, spawns the real checkers and `cargo tree`. When: bucket
+close and CI. Status: wired. One specification per dependency or placement
+rule (`DEPS-*`, `SHARED-CORES-*`); six table-driven tests run C1–C6 for
+every row on isolated copies of the tracked sources.
+`support/dependency_rules.rs` holds the `bnc` and `bn_rt` dependency rules
+shared with `gates/dependency_gate.rs`.
+
 ### `gate_runner` — isolated gate harness
 
 Type: integration, spawns the real checker. When: bucket close and CI.
