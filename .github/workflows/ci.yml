@@ -123,6 +123,16 @@ jobs:
           # The ABI gate reads bn_rt with nm.
           command -v llvm-nm || command -v nm
 
+      - name: Gate tools and crates
+        shell: bash
+        # The C1-C6 benches (tests/gate_policy.rs) run cargo-deny for the
+        # advisory and license rules, and re-resolve a copied workspace
+        # offline, which needs every locked crate, for every target, local.
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-deny
+          cargo fetch --locked
+
       - name: Build runtime and executables
         shell: bash
         # Native bnc links the runtime archives; cargo test alone may not emit
