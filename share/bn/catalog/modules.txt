@@ -26,6 +26,18 @@ operation.fs_is_directory = HOST.FileSystem.IsDirectory
 operation.fs_open_new = HOST.FileSystem.OpenNew
 operation.fs_copy = HOST.FileSystem.Copy
 operation.fs_move = HOST.FileSystem.Move
+operation.fs_delete_file = HOST.FileSystem.DeleteFile
+operation.net_addresses_count = HOST.Net.Addresses.Count
+operation.net_tcp_listener_accept = HOST.Net.TCPListener.Accept
+operation.net_tcp_listener_local_endpoint = HOST.Net.TCPListener.LocalEndpoint
+operation.net_tcp_stream_local_endpoint = HOST.Net.TCPStream.LocalEndpoint
+operation.net_tcp_stream_remote_endpoint = HOST.Net.TCPStream.RemoteEndpoint
+operation.net_tcp_stream_write = HOST.Net.TCPStream.Write
+operation.net_udp_packet_copy_to = HOST.Net.UDPPacket.CopyTo
+operation.net_udp_packet_source = HOST.Net.UDPPacket.Source
+operation.net_udp_socket_local_endpoint = HOST.Net.UDPSocket.LocalEndpoint
+operation.net_udp_socket_receive = HOST.Net.UDPSocket.Receive
+operation.net_udp_socket_send_to = HOST.Net.UDPSocket.SendTo
 
 # IR validation (bn_ir callee).
 ir.callee_unresolved = callee `{name}` names no function or library member

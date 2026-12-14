@@ -132,7 +132,7 @@ pub extern "C" fn bn_rt_net_udp_send_to(
     length: i32,
     out_written: *mut i32,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.UDPSocket.SendTo";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_SOCKET_SEND_TO;
     write_out(out_written, 0);
     status(
         endpoint_argument(address, port, OPERATION, "send a datagram")
@@ -145,7 +145,7 @@ pub extern "C" fn bn_rt_net_udp_send_to(
 }
 
 fn receive(handle: i64, maximum: i32, timeout_ms: i32) -> Result<net::UdpPacket, NetError> {
-    const OPERATION: &str = "HOST.Net.UDPSocket.Receive";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE;
     authorized(OPERATION, "receive a datagram")?;
     with_socket(handle, |socket| {
         net::udp_receive(socket, maximum.into(), timeout_ms.into())
@@ -167,7 +167,7 @@ pub extern "C" fn bn_rt_net_udp_receive_handle(
             .and_then(|packet| {
                 store(
                     Handle::UdpPacket(packet),
-                    "HOST.Net.UDPSocket.Receive",
+                    bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE,
                     "keep the datagram",
                 )
             })
@@ -202,7 +202,7 @@ pub extern "C" fn bn_rt_net_udp_packet_copy_to(
     length: i32,
     out_copied: *mut i32,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.UDPPacket.CopyTo";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_PACKET_COPY_TO;
     write_out(out_copied, 0);
     let result = with_packet(handle, |packet| {
         let count = packet
@@ -231,7 +231,7 @@ pub extern "C" fn bn_rt_net_udp_packet_source(
 ) -> i32 {
     let result = with_packet(handle, net::UdpPacket::source).ok_or_else(|| {
         NetError::new(
-            "HOST.Net.UDPPacket.Source",
+            bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE,
             "read the datagram's source",
             Failure::Closed,
         )

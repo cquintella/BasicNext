@@ -103,15 +103,10 @@ crates/bn_core_net/src/socket.rs	prose	backlog overflow
 crates/bn_core_net/src/socket.rs	prose	multicast and broadcast datagrams are denied
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPConnect
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPListen
-crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPListener.Accept
-crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
-crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.Read
-crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.SetTimeouts
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.ShutdownRead
 crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.ShutdownWrite
-crates/bn_core_net/src/tcp.rs	identifier	HOST.Net.TCPStream.Write
 crates/bn_core_net/src/tcp.rs	prose	a listener set has 1..16 endpoints; got {}
 crates/bn_core_net/src/tcp.rs	prose	accept a connection
 crates/bn_core_net/src/tcp.rs	prose	connect to {endpoint}
@@ -134,9 +129,6 @@ crates/bn_core_net/src/tcp.rs	prose	write to the TCP stream
 crates/bn_core_net/src/tcp.rs	prose	write to the TCP stream
 crates/bn_core_net/src/tcp.rs	prose	write to {}
 crates/bn_core_net/src/udp.rs	identifier	HOST.Net.UDPBind
-crates/bn_core_net/src/udp.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_core_net/src/udp.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_core_net/src/udp.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_core_net/src/udp.rs	prose	a datagram holds 0..{maximum} bytes; got {length}
 crates/bn_core_net/src/udp.rs	prose	a receive takes at least 1 byte; got 0
 crates/bn_core_net/src/udp.rs	prose	read the socket's endpoint
@@ -1447,11 +1439,6 @@ crates/bn_llvm/src/lib.rs	prose	named type
 crates/bn_llvm/src/lib.rs	prose	unsupported type
 crates/bn_llvm/src/llvm/access_emission.rs	identifier	HOST.Exec.Result
 crates/bn_llvm/src/llvm/alternatives.rs	prose	validated narrowed type
-crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
-crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
-crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Random
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Seed
 crates/bn_llvm/src/llvm/analysis.rs	prose	INPUT result stored more than once
@@ -1484,9 +1471,6 @@ crates/bn_llvm/src/llvm/emission3.rs	prose	validated scalar constant type
 crates/bn_llvm/src/llvm/emission_tail.rs	prose	all instructions must be validated before emission: {}
 crates/bn_llvm/src/llvm/euclidean.rs	prose	validated euclidean operator
 crates/bn_llvm/src/llvm/euclidean.rs	prose	validated euclidean operator
-crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.DeleteFile
-crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.DeleteFile
-crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.DeleteFile
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Exists
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Exists
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Exists
@@ -1572,8 +1556,6 @@ crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Address.Parse
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Address.Parse
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Address.ToString
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Address.ToString
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Addresses.Count
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Addresses.Count
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Addresses.Get
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Addresses.Get
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.Endpoint.Address
@@ -1598,45 +1580,24 @@ crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPConnect
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPConnect
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListen
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListen
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.Accept
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.Accept
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.Close
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.Close
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Close
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Close
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Read
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Read
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Write
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.TCPStream.Write
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPBind
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPBind
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.CopyTo
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.CopyTo
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.Size
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.Size
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.Source
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.WasTruncated
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPPacket.WasTruncated
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.Close
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.Close
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.SendTo
-crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.NumProcs
 crates/bn_llvm/src/llvm/runtime.rs	identifier	HOST.NumProcs
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Address.Parse
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Address.ToString
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Addresses.Count
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Addresses.Get
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Endpoint.Address
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Endpoint.Create
@@ -1650,34 +1611,17 @@ crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Resolve
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.Reverse
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPConnect
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPListen
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPListener.Accept
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPListener.Close
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPListener.LocalEndpoint
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Close
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.LocalEndpoint
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Read
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Read
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Read
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Read
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.RemoteEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Write
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Write
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.TCPStream.Write
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPBind
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPBind
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPPacket.CopyTo
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPPacket.Size
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPPacket.Source
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPPacket.WasTruncated
 crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPSocket.Close
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPSocket.LocalEndpoint
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_llvm/src/llvm/runtime_net.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_llvm/src/llvm/runtime_net.rs	prose	copy exceeds the buffer
 crates/bn_llvm/src/llvm/runtime_net.rs	prose	datagram exceeds the buffer
 crates/bn_llvm/src/llvm/runtime_net.rs	prose	read exceeds the buffer
@@ -1781,7 +1725,6 @@ crates/bn_rt/src/env.rs	prose	out of memory
 crates/bn_rt/src/file_abi.rs	prose	HOST.FileSystem is denied by execution policy
 crates/bn_rt/src/file_abi.rs	prose	out of memory
 crates/bn_rt/src/file_abi.rs	prose	path is not valid UTF-8
-crates/bn_rt/src/file_error.rs	identifier	HOST.FileSystem.DeleteFile
 crates/bn_rt/src/file_error.rs	identifier	HOST.FileSystem.Exists
 crates/bn_rt/src/file_error.rs	identifier	HOST.FileSystem.File.Close
 crates/bn_rt/src/file_error.rs	identifier	HOST.FileSystem.File.ReadAll
@@ -1819,7 +1762,6 @@ crates/bn_rt/src/lib.rs	prose	text that is not UTF-8
 crates/bn_rt/src/lib.rs	prose	{capability} is denied by execution policy
 crates/bn_rt/src/library_stop_abi.rs	identifier	LIBRARY_CONTRACT_BROKEN
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Address.Parse
-crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Addresses.Count
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Addresses.Get
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Neighbor
 crates/bn_rt/src/net_abi/address.rs	identifier	HOST.Net.Ping
@@ -1842,20 +1784,13 @@ crates/bn_rt/src/net_abi/mod.rs	prose	the port must be within 0..65535; got {por
 crates/bn_rt/src/net_abi/mod.rs	prose	the text is not valid UTF-8
 crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPConnect
 crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPListen
-crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPListener.Accept
 crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPStream.Read
-crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPStream.Write
 crates/bn_rt/src/net_abi/tcp.rs	prose	accept a connection
 crates/bn_rt/src/net_abi/tcp.rs	prose	accept a connection
 crates/bn_rt/src/net_abi/tcp.rs	prose	read from the TCP stream
 crates/bn_rt/src/net_abi/tcp.rs	prose	the listener set is empty
 crates/bn_rt/src/net_abi/tcp.rs	prose	write to the TCP stream
 crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPBind
-crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPPacket.CopyTo
-crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPPacket.Source
-crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPSocket.Receive
-crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPSocket.SendTo
 crates/bn_rt/src/net_abi/udp.rs	prose	a datagram holds 0..{maximum} bytes; got {length}
 crates/bn_rt/src/net_abi/udp.rs	prose	copy the datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	keep the datagram

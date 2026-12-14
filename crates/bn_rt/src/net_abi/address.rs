@@ -178,7 +178,10 @@ pub extern "C" fn bn_rt_net_resolve(
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_addresses_count(handle: *const std::ffi::c_void) -> i32 {
-    if let Err(error) = authorized("HOST.Net.Addresses.Count", "count addresses") {
+    if let Err(error) = authorized(
+        bn_catalog::modules::OPERATION_NET_ADDRESSES_COUNT,
+        "count addresses",
+    ) {
         failed(&error);
         return -2;
     }

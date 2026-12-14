@@ -16,7 +16,7 @@ use crate::layout::{handle_result_ty, vector_ty};
 pub(crate) const FS_CALLS: [&str; 10] = [
     "HOST.FileSystem.Open",
     "HOST.FileSystem.Exists",
-    "HOST.FileSystem.DeleteFile",
+    bn_catalog::modules::OPERATION_FS_DELETE_FILE,
     "FS.File.Close",
     "FS.File.ReadAll",
     "FS.File.ReadLine",
@@ -46,7 +46,7 @@ pub(crate) fn fs_call_supported(
                     .is_some_and(|ty| ty.is_integer())
         }
         "FS.File.Close" | "FS.File.ReadAll" | "FS.File.ReadLine" => arguments.len() == 1,
-        "HOST.FileSystem.Exists" | "HOST.FileSystem.DeleteFile" => {
+        "HOST.FileSystem.Exists" | bn_catalog::modules::OPERATION_FS_DELETE_FILE => {
             arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String)
         }
         "FS.File.Write" | "FS.File.WriteLine" => {
@@ -149,7 +149,7 @@ pub(crate) fn lower_fs_call(
                 &O::reg(format!("fsexpay{dest}")),
             );
         }
-        "HOST.FileSystem.DeleteFile" => {
+        bn_catalog::modules::OPERATION_FS_DELETE_FILE => {
             let delete = call("bn_rt_fs_delete_file", vec![(T::Ptr, v(0))]);
             emit_void_call_result(text, destination, delete);
         }

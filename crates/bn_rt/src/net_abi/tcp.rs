@@ -153,7 +153,7 @@ pub extern "C" fn bn_rt_net_tcp_listen_with_backlog(
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_tcp_accept(handle: i64, timeout_ms: i32, out: *mut i64) -> i32 {
-    const OPERATION: &str = "HOST.Net.TCPListener.Accept";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT;
     status(
         authorized(OPERATION, "accept a connection")
             .and_then(|()| {
@@ -247,7 +247,7 @@ pub extern "C" fn bn_rt_net_tcp_write(
     length: i32,
     out_written: *mut i32,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.TCPStream.Write";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE;
     write_out(out_written, 0);
     status(
         authorized(OPERATION, "write to the TCP stream")

@@ -65,7 +65,7 @@ pub fn udp_send_to(
     endpoint: Endpoint,
     bytes: &[u8],
 ) -> Result<usize, NetError> {
-    const OPERATION: &str = "HOST.Net.UDPSocket.SendTo";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_SOCKET_SEND_TO;
     let action = format!("send a datagram to {endpoint}");
     let socket = socket.ok_or_else(|| closed(OPERATION))?;
     datagram_length(
@@ -91,7 +91,7 @@ pub fn udp_receive(
     maximum: i128,
     timeout_ms: i128,
 ) -> Result<UdpPacket, NetError> {
-    const OPERATION: &str = "HOST.Net.UDPSocket.Receive";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE;
     let action = "receive a datagram";
     let socket = socket.ok_or_else(|| closed(OPERATION))?;
     let maximum = datagram_length(OPERATION, action, maximum).and_then(|maximum| {
@@ -128,7 +128,7 @@ pub fn udp_receive(
 ///
 /// A closed socket or an operating-system failure.
 pub fn udp_local_endpoint(socket: Option<&UdpSocket>) -> Result<Endpoint, NetError> {
-    const OPERATION: &str = "HOST.Net.UDPSocket.LocalEndpoint";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT;
     socket
         .ok_or_else(|| closed(OPERATION))?
         .local_endpoint()

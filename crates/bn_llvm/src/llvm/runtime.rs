@@ -44,27 +44,27 @@ pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
                 | "HOST.Net.UDPBind"
                 | "HOST.Net.TCPConnect"
                 | "HOST.Net.TCPListen"
-                | "HOST.Net.TCPListener.Accept"
-                | "HOST.Net.TCPListener.LocalEndpoint"
-                | "HOST.Net.TCPStream.Write"
+                | bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT
+                | bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT
+                | bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE
                 | "HOST.Net.TCPStream.Read"
-                | "HOST.Net.TCPStream.LocalEndpoint"
-                | "HOST.Net.TCPStream.RemoteEndpoint"
+                | bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT
+                | bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT
                 | "HOST.Net.TCPStream.Close"
                 | "HOST.Net.TCPListener.Close"
                 | "HOST.Net.UDPSocket.Close"
-                | "HOST.Net.UDPSocket.LocalEndpoint"
-                | "HOST.Net.UDPSocket.SendTo"
-                | "HOST.Net.UDPSocket.Receive"
+                | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT
+                | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_SEND_TO
+                | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE
                 | "HOST.Net.UDPPacket.Size"
                 | "HOST.Net.UDPPacket.WasTruncated"
-                | "HOST.Net.UDPPacket.CopyTo"
-                | "HOST.Net.UDPPacket.Source"
+                | bn_catalog::modules::OPERATION_NET_UDP_PACKET_COPY_TO
+                | bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE
                 | "HOST.Net.Ping"
                 | "HOST.Net.Reverse"
                 | "HOST.Net.Neighbor"
                 | "HOST.Net.Resolve"
-                | "HOST.Net.Addresses.Count"
+                | bn_catalog::modules::OPERATION_NET_ADDRESSES_COUNT
                 | "HOST.Net.Addresses.Get"
                 | "HOST.Net.PingReply.RoundTripMicroseconds"
                 | "HOST.Net.PingReply.Address"
@@ -178,7 +178,7 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     .is_some_and(|ty| ty.is_integer())
         }
-        "HOST.Net.TCPListener.Accept" => {
+        bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT => {
             arguments.len() == 2
                 && arguments
                     .first()
@@ -191,7 +191,8 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     .is_some_and(|ty| ty.is_integer())
         }
-        "HOST.Net.TCPListener.LocalEndpoint" | "HOST.Net.UDPSocket.LocalEndpoint" => {
+        bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT => {
             arguments.len() == 1
                 && arguments
                     .first()
@@ -199,7 +200,7 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     == Some(crate::layout::handle_result_ty())
         }
-        "HOST.Net.TCPStream.Write" => {
+        bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE => {
             arguments.len() == 3
                 && arguments
                     .first()
@@ -235,7 +236,8 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     .is_some_and(|ty| ty.is_integer())
         }
-        "HOST.Net.TCPStream.LocalEndpoint" | "HOST.Net.TCPStream.RemoteEndpoint" => {
+        bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT => {
             arguments.len() == 1
                 && arguments
                     .first()
@@ -249,7 +251,7 @@ pub(crate) fn bn_rt_call_supported(
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
                 })
         }
-        "HOST.Net.UDPSocket.SendTo" => {
+        bn_catalog::modules::OPERATION_NET_UDP_SOCKET_SEND_TO => {
             arguments.len() == 4
                 && arguments.first().is_some_and(|value| {
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
@@ -264,7 +266,7 @@ pub(crate) fn bn_rt_call_supported(
                     matches!(values.get(value).and_then(llvm_type), Some(LlvmType::I32 | LlvmType::I64))
                 })
         }
-        "HOST.Net.UDPSocket.Receive" => {
+        bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE => {
             arguments.len() == 3
                 && arguments.first().is_some_and(|value| {
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
@@ -287,7 +289,7 @@ pub(crate) fn bn_rt_call_supported(
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
                 })
         }
-        "HOST.Net.UDPPacket.CopyTo" => {
+        bn_catalog::modules::OPERATION_NET_UDP_PACKET_COPY_TO => {
             arguments.len() == 3
                 && arguments.first().is_some_and(|value| {
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
@@ -301,7 +303,7 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     .is_some_and(|ty| ty.is_integer())
         }
-        "HOST.Net.UDPPacket.Source" => {
+        bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE => {
             arguments.len() == 1
                 && arguments.first().is_some_and(|value| {
                     values.get(value).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
@@ -332,7 +334,7 @@ pub(crate) fn bn_rt_call_supported(
                     .and_then(llvm_type)
                     .is_some_and(|ty| ty.is_integer())
         }
-        "HOST.Net.Addresses.Count" => {
+        bn_catalog::modules::OPERATION_NET_ADDRESSES_COUNT => {
             arguments.len() == 1
                 && arguments.first().is_some_and(|value| {
                     values.get(value).and_then(llvm_type) == Some(crate::layout::status_pointer_ty())

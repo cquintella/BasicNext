@@ -46,7 +46,7 @@ impl FsOperation {
         match self {
             Self::Open => "HOST.FileSystem.Open",
             Self::Exists => "HOST.FileSystem.Exists",
-            Self::DeleteFile => "HOST.FileSystem.DeleteFile",
+            Self::DeleteFile => bn_catalog::modules::OPERATION_FS_DELETE_FILE,
             Self::Close => "HOST.FileSystem.File.Close",
             Self::ReadLine => "HOST.FileSystem.File.ReadLine",
             Self::ReadAll => "HOST.FileSystem.File.ReadAll",

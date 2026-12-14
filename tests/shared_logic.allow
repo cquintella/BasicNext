@@ -1,18 +1,6 @@
 # Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
 # accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
 # goes when its copy moves to the crate that owns it.
-literal	HOST.FileSystem.DeleteFile	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.Addresses.Count	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.TCPListener.Accept	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.TCPListener.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.TCPStream.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.TCPStream.RemoteEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.TCPStream.Write	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.UDPPacket.CopyTo	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.UDPPacket.Source	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.UDPSocket.LocalEndpoint	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.UDPSocket.Receive	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	HOST.Net.UDPSocket.SendTo	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
 literal	HOST_CAPABILITY_UNAVAILABLE	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
 literal	a datagram holds 0..{maximum} bytes; got {length}	the same message text is written in more than one crate; to move to the catalog or one shared constant
 literal	bn_rt_policy_filesystem_root	an ABI symbol name the emitter and the link step both spell; to become one constant

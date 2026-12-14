@@ -50,9 +50,38 @@ fn literals_after(source: &str, start: usize, count: usize) -> Vec<String> {
     found
 }
 
-/// `(domain, key)` of every catalog call with literal arguments, and every
-/// string literal of production code.
-fn references() -> (BTreeSet<(String, String)>, BTreeSet<String>) {
+/// Extracts `(domain, CONST_NAME)` pairs from `<domain>::<CONST_NAME>` references.
+fn collect_const_refs(source: &str, const_refs: &mut BTreeSet<(String, String)>) {
+    for (index, _) in source.match_indices("::") {
+        let before = &source[..index];
+        let domain_start = before
+            .rfind(|ch: char| !(ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'))
+            .map_or(0, |pos| pos + 1);
+        let domain = &before[domain_start..];
+        if domain.is_empty() {
+            continue;
+        }
+        let after = &source[index + 2..];
+        let const_end = after
+            .find(|ch: char| !(ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_'))
+            .unwrap_or(after.len());
+        let name = &after[..const_end];
+        if name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+            const_refs.insert((domain.to_owned(), name.to_owned()));
+        }
+    }
+}
+
+struct References {
+    calls: BTreeSet<(String, String)>,
+    literals: BTreeSet<String>,
+    const_refs: BTreeSet<(String, String)>,
+}
+
+/// `(domain, key)` of every catalog call with literal arguments, every
+/// string literal of production code, and `(domain, CONST_NAME)` constant
+/// references.
+fn references() -> References {
     let mut files = Vec::new();
     for crate_dir in fs::read_dir("crates").expect("crates directory") {
         rust_sources(&crate_dir.expect("crate").path().join("src"), &mut files);
@@ -64,8 +93,10 @@ fn references() -> (BTreeSet<(String, String)>, BTreeSet<String>) {
     }
     let mut calls = BTreeSet::new();
     let mut literals = BTreeSet::new();
+    let mut const_refs = BTreeSet::new();
     for path in files {
         let source = fs::read_to_string(&path).expect("read source");
+        collect_const_refs(&source, &mut const_refs);
         for call in [
             "bn_catalog::text(",
             "bn_catalog::fill(",
@@ -101,7 +132,11 @@ fn references() -> (BTreeSet<(String, String)>, BTreeSet<String>) {
             rest = &body[close + 1..];
         }
     }
-    (calls, literals)
+    References {
+        calls,
+        literals,
+        const_refs,
+    }
 }
 
 /// The catalog folders: the core's and each library crate's own `catalog/`.
@@ -146,7 +181,11 @@ fn catalog() -> BTreeSet<(String, String)> {
 
 #[test]
 fn every_named_text_exists_and_every_entry_is_used() {
-    let (calls, literals) = references();
+    let References {
+        calls,
+        literals,
+        const_refs,
+    } = references();
     let entries = catalog();
     let mut report = Vec::new();
     for (domain, key) in &calls {
@@ -157,7 +196,11 @@ fn every_named_text_exists_and_every_entry_is_used() {
         }
     }
     for (domain, key) in &entries {
-        if !calls.contains(&(domain.clone(), key.clone())) && !literals.contains(key) {
+        let const_key = bn_catalog::const_name(key);
+        if !calls.contains(&(domain.clone(), key.clone()))
+            && !literals.contains(key)
+            && !const_refs.contains(&(domain.clone(), const_key))
+        {
             report.push(format!(
                 "{domain}:{key} is in share/bn/catalog/{domain}.txt but no code names it; remove it"
             ));

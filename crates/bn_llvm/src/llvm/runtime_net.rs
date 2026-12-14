@@ -61,7 +61,7 @@ pub(crate) fn lower_net_call(
         reg(format!("nethandle{dest}"))
     };
     match name {
-        "HOST.Net.UDPSocket.SendTo" => {
+        bn_catalog::modules::OPERATION_NET_UDP_SOCKET_SEND_TO => {
             let handle = net_handle(text);
             let (address, port) = endpoint_parts(text, arguments[1], analysis);
             // `bn_rt_call_supported` admits only a `{ ptr, i32 }` buffer.
@@ -111,7 +111,9 @@ pub(crate) fn lower_net_call(
                 &LlvmOperand::reg(format!("netwritten64{dest}")),
             );
         }
-        "HOST.Net.TCPStream.Read" | "HOST.Net.TCPStream.Write" | "HOST.Net.UDPPacket.CopyTo" => {
+        "HOST.Net.TCPStream.Read"
+        | bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE
+        | bn_catalog::modules::OPERATION_NET_UDP_PACKET_COPY_TO => {
             let handle = net_handle(text);
             text.assign(
                 format!("netbuffer{dest}"),
@@ -121,7 +123,7 @@ pub(crate) fn lower_net_call(
                 "HOST.Net.TCPStream.Read" => {
                     ("validated length", "netout", "read exceeds the buffer")
                 }
-                "HOST.Net.TCPStream.Write" => {
+                bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE => {
                     ("validated length", "netout", "write exceeds the buffer")
                 }
                 _ => ("validated maximum", "netcopied", "copy exceeds the buffer"),
@@ -145,7 +147,7 @@ pub(crate) fn lower_net_call(
             ];
             let call = match name {
                 "HOST.Net.TCPStream.Read" => NET_TCP_READ.call(operands),
-                "HOST.Net.TCPStream.Write" => NET_TCP_WRITE.call(operands),
+                bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE => NET_TCP_WRITE.call(operands),
                 _ => NET_UDP_PACKET_COPY_TO.call(operands),
             };
             text.assign(format!("netrc{dest}"), call);
@@ -178,13 +180,13 @@ pub(crate) fn lower_net_call(
                 );
             }
         }
-        "HOST.Net.TCPStream.LocalEndpoint"
-        | "HOST.Net.TCPStream.RemoteEndpoint"
-        | "HOST.Net.TCPListener.LocalEndpoint"
-        | "HOST.Net.UDPSocket.LocalEndpoint"
-        | "HOST.Net.UDPPacket.Source" => {
+        bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT
+        | bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE => {
             let handle = net_handle(text);
-            let address = if name == "HOST.Net.UDPPacket.Source" {
+            let address = if name == bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE {
                 "netaddr"
             } else {
                 "netaddress"
@@ -197,14 +199,18 @@ pub(crate) fn lower_net_call(
                 reg(format!("netport{dest}")),
             ];
             let call = match name {
-                "HOST.Net.TCPStream.LocalEndpoint" => NET_TCP_STREAM_LOCAL_ENDPOINT.call(operands),
-                "HOST.Net.TCPStream.RemoteEndpoint" => {
+                bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT => {
+                    NET_TCP_STREAM_LOCAL_ENDPOINT.call(operands)
+                }
+                bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT => {
                     NET_TCP_STREAM_REMOTE_ENDPOINT.call(operands)
                 }
-                "HOST.Net.TCPListener.LocalEndpoint" => {
+                bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT => {
                     NET_TCP_LISTENER_LOCAL_ENDPOINT.call(operands)
                 }
-                "HOST.Net.UDPSocket.LocalEndpoint" => NET_UDP_LOCAL_ENDPOINT.call(operands),
+                bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT => {
+                    NET_UDP_LOCAL_ENDPOINT.call(operands)
+                }
                 _ => NET_UDP_PACKET_SOURCE.call(operands),
             };
             text.assign(format!("netrc{dest}"), call);
@@ -224,7 +230,7 @@ pub(crate) fn lower_net_call(
                 &LlvmOperand::reg(format!("netportv{dest}")),
             );
         }
-        "HOST.Net.UDPSocket.Receive" => {
+        bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE => {
             let handle = net_handle(text);
             let maximum = i32_argument(text, 1, "validated maximum");
             let timeout = i32_argument(text, 2, "validated timeout");
@@ -377,7 +383,7 @@ pub(crate) fn lower_net_call(
             );
             load_handle_result(text, destination);
         }
-        "HOST.Net.TCPListener.Accept" => {
+        bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT => {
             let handle = net_handle(text);
             let timeout = i32_argument(text, 1, "validated timeout");
             text.assign(format!("netout{dest}"), LlvmInst::alloca(I64));
@@ -474,7 +480,7 @@ pub(crate) fn lower_net_call(
             let timeout = i32_argument(text, 1, "validated timeout");
             lower_resolve(text, dest, value_reg(arguments[0]), timeout);
         }
-        "HOST.Net.Addresses.Count" => {
+        bn_catalog::modules::OPERATION_NET_ADDRESSES_COUNT => {
             text.assign(
                 format!("netaddr{dest}"),
                 LlvmInst::extract(LlvmType::struct_of([I1, Ptr]), value_reg(arguments[0]), 1),

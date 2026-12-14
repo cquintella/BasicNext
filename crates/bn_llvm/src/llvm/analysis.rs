@@ -336,11 +336,11 @@ pub(crate) fn analyze_function<'a>(
                         let value_ty = if functions.get(callee).is_some_and(|name| {
                             matches!(
                                 *name,
-                                "HOST.Net.TCPListener.LocalEndpoint"
-                                    | "HOST.Net.UDPSocket.LocalEndpoint"
-                                    | "HOST.Net.TCPStream.LocalEndpoint"
-                                    | "HOST.Net.TCPStream.RemoteEndpoint"
-                                    | "HOST.Net.UDPPacket.Source"
+                                bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT
+                                    | bn_catalog::modules::OPERATION_NET_UDP_SOCKET_LOCAL_ENDPOINT
+                                    | bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT
+                                    | bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT
+                                    | bn_catalog::modules::OPERATION_NET_UDP_PACKET_SOURCE
                             )
                         }) && !matches!(ty, Type::Alternative(_))
                         {

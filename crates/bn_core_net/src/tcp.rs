@@ -119,7 +119,7 @@ pub fn tcp_accept(
     listeners: Option<&[TcpListener]>,
     timeout_ms: i128,
 ) -> Result<TcpStream, NetError> {
-    const OPERATION: &str = "HOST.Net.TCPListener.Accept";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT;
     let action = "accept a connection";
     let listeners = listeners.ok_or_else(|| closed(OPERATION, action))?;
     let timeout = checked_timeout(OPERATION, action, timeout_ms)?;
@@ -150,7 +150,7 @@ pub fn tcp_accept(
 ///
 /// A closed listener or an operating-system failure.
 pub fn listener_endpoint(listeners: Option<&[TcpListener]>) -> Result<Endpoint, NetError> {
-    const OPERATION: &str = "HOST.Net.TCPListener.LocalEndpoint";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_LISTENER_LOCAL_ENDPOINT;
     let action = "read the listener's endpoint";
     let listener = listeners
         .and_then(<[TcpListener]>::first)
@@ -190,7 +190,7 @@ pub fn tcp_read(stream: Option<&mut TcpStream>, buffer: &mut [u8]) -> Result<usi
 /// A closed stream, no progress in time, a reset connection, or another
 /// operating-system failure.
 pub fn tcp_write(stream: Option<&mut TcpStream>, bytes: &[u8]) -> Result<usize, NetError> {
-    const OPERATION: &str = "HOST.Net.TCPStream.Write";
+    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE;
     within_transfer(bytes.len(), OPERATION, "write to the TCP stream")?;
     let stream = stream.ok_or_else(|| closed(OPERATION, "write to the TCP stream"))?;
     let action = format!("write to {}", peer(stream));
@@ -253,12 +253,12 @@ pub fn tcp_shutdown(stream: Option<&TcpStream>, reading: bool) -> Result<(), Net
 pub fn tcp_endpoint(stream: Option<&TcpStream>, remote: bool) -> Result<Endpoint, NetError> {
     let (operation, action) = if remote {
         (
-            "HOST.Net.TCPStream.RemoteEndpoint",
+            bn_catalog::modules::OPERATION_NET_TCP_STREAM_REMOTE_ENDPOINT,
             "read the TCP stream's remote endpoint",
         )
     } else {
         (
-            "HOST.Net.TCPStream.LocalEndpoint",
+            bn_catalog::modules::OPERATION_NET_TCP_STREAM_LOCAL_ENDPOINT,
             "read the TCP stream's local endpoint",
         )
     };
