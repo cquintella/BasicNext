@@ -78,6 +78,15 @@ pub fn take_error_report() -> (i32, String, String, String) {
         .unwrap_or_default()
 }
 
+/// Clears any stale report recorded on this thread before a fresh native call.
+pub fn clear_error_report() {
+    let _ = LAST_ERROR.try_with(|slot| {
+        if let Ok(mut guard) = slot.try_borrow_mut() {
+            *guard = Report::default();
+        }
+    });
+}
+
 /// Sets the recorded report for the next `bn_rt_error_take` from C ABI. The
 /// callers are external libraries, which pass plain NUL-terminated strings,
 /// not STRING payloads: they are read as bounded C strings. Reading them

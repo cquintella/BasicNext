@@ -402,3 +402,6 @@ pub fn run_library_destructor(destructor: Option<BnLibraryDestructor>, address: 
         destroy(payload_ptr(address));
     }
 }
+
+#[cfg(test)]
+mod lib_tests;

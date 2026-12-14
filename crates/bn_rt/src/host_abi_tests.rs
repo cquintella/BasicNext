@@ -96,6 +96,42 @@ fn adopt_report_reads_this_context_and_ignores_another() {
 }
 
 #[test]
+fn adopt_report_preserves_texts_when_code_is_zero() {
+    let _ = crate::take_error_report();
+    let mut report = bn_report::empty();
+    let ctx = bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), &raw mut report);
+    let op = CString::new("Zero.Op").expect("operation");
+    let msg = CString::new("zero-message").expect("message");
+    let cause = CString::new("zero-cause").expect("cause");
+    assert_eq!(
+        bn_report_set(&raw const ctx, 0, op.as_ptr(), msg.as_ptr(), cause.as_ptr(),),
+        BN_OK
+    );
+    super::bn_abi_adopt_report(&raw const ctx);
+    let (code, operation, message, adopted_cause) = crate::take_error_report();
+    assert_eq!(code, 0);
+    assert_eq!(bn_abi::error_code(code), bn_abi::REPORT_FALLBACK_CODE);
+    assert_eq!(operation, "Zero.Op");
+    assert_eq!(message, "zero-message");
+    assert_eq!(adopted_cause, "zero-cause");
+    assert_eq!(report.code, BN_OK);
+}
+
+#[test]
+fn program_context_init_clears_stale_error_report() {
+    crate::set_error_report(9, "stale", "stale-msg", "stale-cause");
+    let mut report = bn_report::empty();
+    let mut ctx = bn_ctx::new(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut());
+    super::bn_abi_program_context_init(&raw mut ctx, &raw mut report);
+    assert_eq!(
+        crate::take_error_report(),
+        (0, String::new(), String::new(), String::new())
+    );
+    assert_eq!(report.code, BN_OK);
+    assert_eq!(ctx.report, &raw mut report);
+}
+
+#[test]
 fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
     let guard = crate::policy::reset_for_tests();
     let path = std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));

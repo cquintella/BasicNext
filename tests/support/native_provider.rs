@@ -9,15 +9,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
-use super::workspace_root;
+use super::{run, workspace_root};
 
 const HEADER_MARK: &str = "/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */";
+const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn header_path() -> PathBuf {
     workspace_root().join("target/debug/bn_abi.h")
 }
 
+#[track_caller]
 pub fn assert_generated_header(header: &Path) {
     assert!(
         header.is_file(),
@@ -78,6 +81,7 @@ pub fn format_hash_initializer(hash: &[u8; 32]) -> String {
 }
 
 /// Compiles `source_text` into a standalone ABI-0 shared object at `output_path`.
+#[track_caller]
 pub fn compile_shared_provider(
     header: &Path,
     source_path: &Path,
@@ -97,7 +101,7 @@ pub fn compile_shared_provider(
         .arg(source_path)
         .arg("-o")
         .arg(output_path);
-    let out = cmd.output().expect("compile shared provider");
+    let out = run(&mut cmd, None, TOOL_TIMEOUT).expect("compile shared provider");
     assert!(
         out.status.success(),
         "failed to compile shared provider {}: {}",
@@ -107,7 +111,8 @@ pub fn compile_shared_provider(
     set_owner_only_write_mode(output_path);
 }
 
-/// Compiles `source_text` into a static archive at `archive_path` using `llvm-ar`.
+/// Compiles `source_text` into a static archive at `archive_path` using `AR` or `llvm-ar`.
+#[track_caller]
 pub fn compile_static_provider(
     header: &Path,
     source_path: &Path,
@@ -117,29 +122,32 @@ pub fn compile_static_provider(
 ) {
     fs::write(source_path, source_text).expect("write static provider C source");
     let cc_bin = std::env::var("CC").unwrap_or_else(|_| "clang".to_string());
+    let ar_bin = std::env::var("AR").unwrap_or_else(|_| "llvm-ar".to_string());
     let include = header.parent().expect("header directory");
-    let object = work_dir.join("provider.o");
-    let compiled = Command::new(&cc_bin)
+    let stem = archive_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("provider");
+    let object = work_dir.join(format!("{stem}.o"));
+    let mut compile_cmd = Command::new(&cc_bin);
+    compile_cmd
         .args(["-Wall", "-Werror", "-c"])
         .arg("-I")
         .arg(include)
         .arg(source_path)
         .arg("-o")
-        .arg(&object)
-        .output()
-        .expect("compile static provider object");
+        .arg(&object);
+    let compiled =
+        run(&mut compile_cmd, None, TOOL_TIMEOUT).expect("compile static provider object");
     assert!(
         compiled.status.success(),
         "failed to compile static provider {}: {}",
         source_path.display(),
         String::from_utf8_lossy(&compiled.stderr)
     );
-    let archived = Command::new("llvm-ar")
-        .arg("crs")
-        .arg(archive_path)
-        .arg(&object)
-        .output()
-        .expect("archive static provider");
+    let mut ar_cmd = Command::new(&ar_bin);
+    ar_cmd.arg("crs").arg(archive_path).arg(&object);
+    let archived = run(&mut ar_cmd, None, TOOL_TIMEOUT).expect("archive static provider");
     assert!(
         archived.status.success(),
         "failed to archive static provider {}: {}",

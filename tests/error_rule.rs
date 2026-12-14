@@ -39,14 +39,26 @@ FUNCTION Show(label AS STRING, outcome AS VOID OR Error) AS VOID
     END IF
 END FUNCTION
 
+FUNCTION ShowInt(label AS STRING, outcome AS INTEGER OR Error) AS VOID
+    IF outcome IS Error THEN
+        PRINT label, outcome.Code
+    ELSE
+        PRINT label, \"no error\"
+    END IF
+END FUNCTION
+
 FUNCTION Start() AS VOID
     Show(\"positive\", S.Shapes.ReportCode(5, TRUE))
     Show(\"largest\", S.Shapes.ReportCode(2147483647, TRUE))
     Show(\"zero\", S.Shapes.ReportCode(0, TRUE))
     Show(\"negative\", S.Shapes.ReportCode(-6, TRUE))
-    Show(\"smallest\", S.Shapes.ReportCode(-2147483648, TRUE))
+    Show(\"smallest\", S.Shapes.ReportCode(-2147483647 - 1, TRUE))
     Show(\"absent, negative status\", S.Shapes.ReportCode(-6, FALSE))
     Show(\"absent, positive status\", S.Shapes.ReportCode(5, FALSE))
+    ShowInt(\"int positive\", S.Shapes.ReportInt(5, TRUE))
+    ShowInt(\"int zero\", S.Shapes.ReportInt(0, TRUE))
+    ShowInt(\"int negative\", S.Shapes.ReportInt(-6, TRUE))
+    ShowInt(\"int absent\", S.Shapes.ReportInt(5, FALSE))
 END FUNCTION
 ";
 
@@ -58,6 +70,10 @@ negative 1
 smallest 1
 absent, negative status 1
 absent, positive status 1
+int positive 5
+int zero 1
+int negative 1
+int absent 1
 ";
 
 /// A positive report keeps the operation, message and cause it named.
@@ -138,11 +154,13 @@ fn outcome_of(directory: &TestDir, backend: &str) -> (Option<i32>, String, Strin
     )
 }
 
+#[track_caller]
 fn assert_prints_on_both_backends(label: &str, program: &str, expected: &str) {
     let directory = shapes_program(label, program);
     for backend in ["bni", "bnc"] {
         let (status, stdout, stderr) = outcome_of(&directory, backend);
         assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert!(stderr.is_empty(), "{backend} unexpected stderr: {stderr}");
         assert_eq!(stdout, expected, "{backend}");
     }
 }

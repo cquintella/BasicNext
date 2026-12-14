@@ -358,7 +358,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
         bn_rt::task_abi::STATUS_TASK_FAILED,
         "a panicked task fails"
     );
-    let awaited = crate::native_provider::core_task_error_value(&frame.report_texts(), status);
+    let awaited = crate::library_call::core_task_error_value(&frame.report_texts(), status);
     let bn_value::Value::Error { code, message, .. } = awaited else {
         panic!("AWAIT returns an Error");
     };

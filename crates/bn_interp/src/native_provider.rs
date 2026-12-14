@@ -24,8 +24,9 @@ use crate::provider::{CoreContext, HookHost, Provider};
 mod dynamic;
 mod marshal;
 use dynamic::{EntryTarget, dynamic_entry};
-pub(crate) use marshal::{core_task_error_value, error_value};
-use marshal::{finish, handle_argument, int_argument, library_call, marshal_with_pins};
+use marshal::{
+    error_value, finish, handle_argument, int_argument, library_call, marshal_with_pins,
+};
 
 /// Finds the thunk of one native symbol.
 pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;

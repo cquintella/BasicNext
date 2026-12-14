@@ -171,12 +171,13 @@ thread_local! {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_report) {
     crate::ffi_boundary_abi::guarded((), || {
-        if ctx.is_null() || report.is_null() {
+        if ctx.is_null() || !ctx.is_aligned() || report.is_null() || !report.is_aligned() {
             return;
         }
-        // SAFETY: `report` was checked non-null and is owned by the caller's frame.
+        crate::error_abi::clear_error_report();
+        // SAFETY: `report` was checked non-null and aligned, and is owned by the caller's frame.
         unsafe { report.write(bn_report::empty()) };
-        // SAFETY: `ctx` was checked non-null and is owned by the caller's frame.
+        // SAFETY: `ctx` was checked non-null and aligned, and is owned by the caller's frame.
         unsafe {
             ctx.write(bn_ctx::new(
                 &raw const PROGRAM_HOST,
@@ -386,21 +387,30 @@ pub extern "C" fn bn_abi_verify_layout(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
     crate::ffi_boundary_abi::guarded((), || {
-        if ctx.is_null() {
+        if ctx.is_null() || !ctx.is_aligned() {
             return;
         }
         let report = report_ptr(ctx);
-        if report.is_null() {
+        if report.is_null() || !report.is_aligned() {
             return;
         }
         let code = report_code(report);
-        let operation = report_text(field_operation(report));
-        let message = report_text(field_message(report));
-        let cause = report_text(field_cause(report));
+        let operation_ptr = field_operation(report);
+        let message_ptr = field_message(report);
+        let cause_ptr = field_cause(report);
+        if code == BN_OK && operation_ptr.is_null() && message_ptr.is_null() && cause_ptr.is_null()
+        {
+            // SAFETY: `report` is non-null, aligned, and owned by the caller's frame.
+            unsafe { bn_report_clear(report) };
+            return;
+        }
+        let operation = report_text(operation_ptr);
+        let message = report_text(message_ptr);
+        let cause = report_text(cause_ptr);
         if code != BN_OK || !operation.is_empty() || !message.is_empty() || !cause.is_empty() {
             crate::set_error_report(code, &operation, message, cause);
         }
-        // SAFETY: `report` is non-null and owned by the caller's frame.
+        // SAFETY: `report` is non-null, aligned, and owned by the caller's frame.
         unsafe { bn_report_clear(report) };
     });
 }

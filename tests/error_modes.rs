@@ -48,7 +48,9 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const MODULE_SOURCE: &str = "\
 EXPORT CLASS Probe
     PUBLIC STATIC FUNCTION WriteClosed(path AS STRING) AS VOID OR Error
-    PUBLIC STATIC FUNCTION ReportCode(code AS INT64, withReport AS BOOLEAN) AS VOID OR Error
+    PUBLIC STATIC FUNCTION ReportCode(code AS INTEGER, withReport AS BOOLEAN) AS VOID OR Error
+    PUBLIC STATIC FUNCTION ReportValue(code AS INTEGER, withReport AS BOOLEAN) AS INTEGER OR Error
+    PUBLIC STATIC FUNCTION DirtySuccess() AS VOID OR Error
 END CLASS
 ";
 
@@ -59,6 +61,8 @@ archive\tbn_error_modes
 uses\tFileSystem
 symbol\tProbe.WriteClosed\tbn_error_modes_write_closed
 symbol\tProbe.ReportCode\tbn_error_modes_report_code
+symbol\tProbe.ReportValue\tbn_error_modes_report_value
+symbol\tProbe.DirtySuccess\tbn_error_modes_dirty_success
 ";
 
 const PROGRAM_SOURCE: &str = "\
@@ -72,13 +76,25 @@ FUNCTION Show(label AS STRING, outcome AS VOID OR Error) AS VOID
     END IF
 END FUNCTION
 
+FUNCTION ShowValue(label AS STRING, outcome AS INTEGER OR Error) AS VOID
+    IF outcome IS Error THEN
+        PRINT label, outcome.Code, outcome.Operation, outcome.Message, outcome.Cause
+    ELSE
+        PRINT label, \"value\", outcome
+    END IF
+END FUNCTION
+
 FUNCTION Start() AS VOID
     Show(\"b269-closed\", Modes.Probe.WriteClosed(\"probe.txt\"))
     Show(\"positive\", Modes.Probe.ReportCode(32, TRUE))
     Show(\"negative\", Modes.Probe.ReportCode(-6, TRUE))
     Show(\"zero\", Modes.Probe.ReportCode(0, TRUE))
+    Show(\"dirty-ok\", Modes.Probe.DirtySuccess())
     Show(\"absent-neg\", Modes.Probe.ReportCode(-6, FALSE))
     Show(\"absent-pos\", Modes.Probe.ReportCode(5, FALSE))
+    ShowValue(\"val-positive\", Modes.Probe.ReportValue(32, TRUE))
+    ShowValue(\"val-negative\", Modes.Probe.ReportValue(-6, TRUE))
+    ShowValue(\"val-absent\", Modes.Probe.ReportValue(-6, FALSE))
 END FUNCTION
 ";
 
@@ -87,8 +103,12 @@ const EXPECTED_OUTPUT: &str = concat!(
     "positive 32 BNErrorModes.Probe.ReportCode reported code chosen by the caller\n",
     "negative 1 BNErrorModes.Probe.ReportCode reported code chosen by the caller\n",
     "zero 1 BNErrorModes.Probe.ReportCode reported code chosen by the caller\n",
+    "dirty-ok no-error\n",
     "absent-neg 1   \n",
     "absent-pos 1   \n",
+    "val-positive 32 BNErrorModes.Probe.ReportValue reported code chosen by the caller\n",
+    "val-negative 1 BNErrorModes.Probe.ReportValue reported code chosen by the caller\n",
+    "val-absent 1   \n",
 );
 
 fn provider_table() -> BindingTable {
@@ -113,7 +133,29 @@ fn provider_table() -> BindingTable {
         "Probe.ReportCode".to_owned(),
         MemberBinding::Native(NativeBinding {
             symbol: "bn_error_modes_report_code".to_owned(),
-            parameters: vec![AbiType::Int64, AbiType::Boolean],
+            parameters: vec![AbiType::Int32, AbiType::Boolean],
+            result: ResultConvention::VoidOrError,
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+            declared_result: String::new(),
+        }),
+    );
+    table.members.insert(
+        "Probe.ReportValue".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_error_modes_report_value".to_owned(),
+            parameters: vec![AbiType::Int32, AbiType::Boolean],
+            result: ResultConvention::ValueOrError(AbiType::Int64),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+            declared_result: "INTEGER".to_owned(),
+        }),
+    );
+    table.members.insert(
+        "Probe.DirtySuccess".to_owned(),
+        MemberBinding::Native(NativeBinding {
+            symbol: "bn_error_modes_dirty_success".to_owned(),
+            parameters: Vec::new(),
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
@@ -145,6 +187,10 @@ static char MSG_UNEXPECTED[] = "unexpected host status";
 static char CAUSE_UNEXPECTED[] = "expected broken pipe";
 
 static char OP_REPORT_CODE[] = "BNErrorModes.Probe.ReportCode";
+static char OP_REPORT_VALUE[] = "BNErrorModes.Probe.ReportValue";
+static char OP_STALE[] = "stale.op";
+static char MSG_STALE[] = "stale message";
+static char CAUSE_STALE[] = "stale cause";
 static char MSG_REPORTED[] = "reported code";
 static char CAUSE_CALLER[] = "chosen by the caller";
 
@@ -201,12 +247,29 @@ BN_EXPORT int32_t bn_error_modes_write_closed(const bn_ctx *ctx, const char *pat
     return status;
 }}
 
-BN_EXPORT int32_t bn_error_modes_report_code(const bn_ctx *ctx, int64_t code, int32_t with_report) {{
-    int32_t reported = (int32_t)code;
+BN_EXPORT int32_t bn_error_modes_report_code(const bn_ctx *ctx, int32_t code, int32_t with_report) {{
     if (with_report != 0) {{
-        write_report(ctx, reported, OP_REPORT_CODE, MSG_REPORTED, CAUSE_CALLER);
+        write_report(ctx, code, OP_REPORT_CODE, MSG_REPORTED, CAUSE_CALLER);
     }}
-    return reported != 0 ? reported : 7;
+    return code != 0 ? code : 7;
+}}
+
+BN_EXPORT int32_t bn_error_modes_report_value(const bn_ctx *ctx, int32_t code, int32_t with_report, int64_t *out) {{
+    if (out != NULL) {{
+        *out = 0;
+    }}
+    if (with_report != 0) {{
+        write_report(ctx, code, OP_REPORT_VALUE, MSG_REPORTED, CAUSE_CALLER);
+    }}
+    return code != 0 ? code : 7;
+}}
+
+/* Writes a report into ctx->report while returning 0 (success), so bnc adopts
+ * it into LAST_ERROR even though the call succeeded. The next failing call
+ * without a report must not inherit this stale report. */
+BN_EXPORT int32_t bn_error_modes_dirty_success(const bn_ctx *ctx) {{
+    write_report(ctx, 99, OP_STALE, MSG_STALE, CAUSE_STALE);
+    return 0;
 }}
 
 BN_EXPORT const bn_library_info bn_error_modes_library_info = {{ 0u, {{{hash_init}}} }};
@@ -214,6 +277,7 @@ BN_EXPORT const bn_library_info bn_error_modes_library_info = {{ 0u, {{{hash_ini
     )
 }
 
+#[track_caller]
 fn run_bni_mode(
     root: &std::path::Path,
     config_path: &std::path::Path,
@@ -237,9 +301,15 @@ fn run_bni_mode(
         "bni failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(
+        out.stderr.is_empty(),
+        "bni unexpected stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[track_caller]
 fn run_static_bnc_mode(
     root: &std::path::Path,
     static_lib_dir: &std::path::Path,
@@ -272,9 +342,15 @@ fn run_static_bnc_mode(
         "static bnc binary failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    assert!(
+        out.stderr.is_empty(),
+        "static bnc unexpected stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[track_caller]
 fn run_dynamic_bnc_mode(
     root: &std::path::Path,
     config_path: &std::path::Path,
@@ -312,6 +388,11 @@ fn run_dynamic_bnc_mode(
         out.status.code(),
         Some(0),
         "dynamic bnc binary failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "dynamic bnc unexpected stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()

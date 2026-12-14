@@ -51,6 +51,23 @@ pub struct ReportTexts {
     pub cause: String,
 }
 
+/// The `Error` of a failed core `ASYNC` submit or `AWAIT`: the runtime's
+/// recorded code, else the status it returned (`TIMEOUT`, `TASK_FAILED`,
+/// `STOPPED`; 0.7.md, "AWAIT"), as `bn_rt::task_abi` gives compiled code.
+pub(crate) fn core_task_error_value(report: &ReportTexts, status: i32) -> bn_value::Value {
+    let code = if report.code == 0 {
+        status
+    } else {
+        report.code
+    };
+    bn_value::Value::error_report(
+        code,
+        &report.operation,
+        report.message.clone(),
+        report.cause.clone(),
+    )
+}
+
 struct Frame<'a> {
     output: &'a mut dyn Write,
     policy: bn_rt::Policy,
