@@ -214,23 +214,5 @@ fn out_of_range(span: Span) -> Diagnostic {
 }
 
 fn temporal_error(id: bn_diag::DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let message = message.into();
-    let arguments = match id.argument_schema() {
-        [only] => vec![(only.name.into(), bn_diag::DiagnosticValue::Text(message))],
-        schema => unreachable!(
-            "{} needs an explicit argument mapping ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        arguments,
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
+    Diagnostic::single_text(id, message, span)
 }

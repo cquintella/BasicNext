@@ -223,12 +223,15 @@ fn build_inner(
             LogLevel::Error,
             "validate_for",
             "fail",
-            format!(
-                "code={} source={} line={} column={}",
-                error.code,
-                error.span.start.source_id.0,
-                error.span.start.line,
-                error.span.start.column
+            bn_catalog::fill(
+                "cli",
+                "log.diagnostic_position",
+                &[
+                    ("code", &error.code),
+                    ("source", &error.span.start.source_id.0),
+                    ("line", &error.span.start.line),
+                    ("column", &error.span.start.column),
+                ],
             ),
         );
         eprintln!(

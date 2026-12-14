@@ -46,7 +46,7 @@ impl<'a> Parser<'a> {
         } else {
             Err(Diagnostic::parse_error(
                 word,
-                "the current declaration or statement",
+                bn_catalog::text("frontend", "msg.current_declaration_or_statement"),
                 self.peek().span,
             ))
         }

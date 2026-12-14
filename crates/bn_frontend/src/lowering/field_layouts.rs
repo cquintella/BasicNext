@@ -20,10 +20,12 @@ pub(super) fn resolve_member_fields(module: &mut Module) -> Result<(), Diagnosti
         for entry in &layout.fields {
             let index = usize::try_from(entry.id.value())
                 .map_err(|_| ir_error("field ID does not fit", entry.span))?;
-            let name = module
-                .field_names
-                .get(index)
-                .ok_or_else(|| ir_error("field ID is absent from the name table", entry.span))?;
+            let name = module.field_names.get(index).ok_or_else(|| {
+                ir_error(
+                    bn_catalog::text("frontend", "msg.field_id_absent"),
+                    entry.span,
+                )
+            })?;
             references.insert(
                 (owner.clone(), name.clone()),
                 (

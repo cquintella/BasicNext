@@ -16,7 +16,7 @@ const REPORT_PREFIX: &str = "bn_report_";
 const LAYOUT_VERIFIER_SYMBOL: &str = "bn_abi_verify_layout";
 const STRING_OWNER_SYMBOL: &str = "bn_rt_str_release";
 const ARC_OWNER_SYMBOL: &str = "bn_rt_arc_release";
-const POLICY_OWNER_SYMBOL: &str = "bn_rt_policy_filesystem_root";
+const POLICY_OWNER_SYMBOL: &str = bn_llvm::POLICY_FILESYSTEM_ROOT_SYMBOL;
 const REPORT_OWNER_SYMBOL: &str = "bn_report_set";
 
 /// Checks that `bn_rt` owns the STRING, ARC, policy and report runtime

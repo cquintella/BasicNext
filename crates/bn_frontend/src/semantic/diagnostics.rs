@@ -43,7 +43,7 @@ pub(crate) fn require_integer_fit(value: Option<u64>, span: Span) -> Result<(), 
         Some(value) if value <= 2_147_483_647 => Ok(()),
         None | Some(_) => Err(error(
             DiagId::NUMERIC_OVERFLOW,
-            "result does not fit INTEGER",
+            bn_catalog::text("frontend", "msg.result_overflows_integer"),
             span,
         )),
     }
@@ -55,42 +55,13 @@ pub(crate) fn name_not_found(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        DiagId::NAME_NOT_FOUND,
-        vec![
-            ("name".into(), DiagnosticValue::Text(name.into())),
-            ("context".into(), DiagnosticValue::Text(context.into())),
-        ],
-        vec![Label {
-            span,
-            style: LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("name-not-found diagnostic schema")
+    Diagnostic::name_not_found(name, context, span)
 }
 
 /// A diagnostic whose identity takes one free-text fact (`LEGACY_MESSAGE`
 /// or `DETAIL`); identities with typed facts have their own constructor.
 pub(crate) fn error(id: DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let argument_name = match id.argument_schema() {
-        [only] => only.name,
-        schema => unreachable!(
-            "{} needs an explicit argument mapping ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        vec![(argument_name.into(), DiagnosticValue::Text(message.into()))],
-        vec![Label {
-            span,
-            style: LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("single-argument schema for registered diagnostics")
+    Diagnostic::single_text(id, message, span)
 }
 
 /// `TYPE_MISMATCH` for a value of type `actual` where `expected` is required.
@@ -135,20 +106,7 @@ pub(crate) fn type_mismatch(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        DiagId::TYPE_MISMATCH,
-        vec![
-            ("expected".into(), DiagnosticValue::Text(expected.into())),
-            ("actual".into(), DiagnosticValue::Text(actual.into())),
-            ("context".into(), DiagnosticValue::Text(context.into())),
-        ],
-        vec![Label {
-            span,
-            style: LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("type-mismatch diagnostic schema")
+    Diagnostic::type_mismatch(expected.into(), actual.into(), context.into(), span)
 }
 
 pub(crate) fn unreachable_code(context: impl Into<String>, span: Span) -> Diagnostic {
@@ -182,17 +140,5 @@ pub(crate) fn undefined_name(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        DiagId::NAME_NOT_FOUND,
-        vec![
-            ("name".into(), DiagnosticValue::Text(name.into())),
-            ("context".into(), DiagnosticValue::Text(context.into())),
-        ],
-        vec![Label {
-            span,
-            style: LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("name-not-found diagnostic schema")
+    Diagnostic::name_not_found(name, context, span)
 }

@@ -51,7 +51,7 @@ pub(super) fn validate_field_layouts(module: &Module) -> Result<(), Diagnostic> 
                 .map_err(|_| invalid_ir("field ID does not fit", field.span))?;
             if module.field_names.get(field_index).is_none() {
                 return Err(invalid_ir(
-                    "field ID is absent from the name table",
+                    bn_catalog::text("frontend", "msg.field_id_absent"),
                     field.span,
                 ));
             }

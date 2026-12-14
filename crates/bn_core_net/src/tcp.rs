@@ -175,8 +175,9 @@ fn peer(stream: &TcpStream) -> String {
 /// operating-system failure.
 pub fn tcp_read(stream: Option<&mut TcpStream>, buffer: &mut [u8]) -> Result<usize, NetError> {
     const OPERATION: &str = "HOST.Net.TCPStream.Read";
-    within_transfer(buffer.len(), OPERATION, "read from the TCP stream")?;
-    let stream = stream.ok_or_else(|| closed(OPERATION, "read from the TCP stream"))?;
+    let read_action = bn_catalog::text("net", "action.tcp_read");
+    within_transfer(buffer.len(), OPERATION, read_action)?;
+    let stream = stream.ok_or_else(|| closed(OPERATION, read_action))?;
     let action = format!("read from {}", peer(stream));
     stream
         .read_bounded(buffer)

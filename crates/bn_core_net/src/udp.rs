@@ -29,8 +29,10 @@ fn datagram_length(operation: &'static str, action: &str, length: i128) -> Resul
             NetError::new(
                 operation,
                 action,
-                Failure::InvalidArgument(format!(
-                    "a datagram holds 0..{maximum} bytes; got {length}"
+                Failure::InvalidArgument(bn_catalog::fill(
+                    "net",
+                    "msg.datagram_size_range",
+                    &[("maximum", &maximum), ("length", &length)],
                 )),
             )
         })

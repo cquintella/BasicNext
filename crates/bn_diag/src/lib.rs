@@ -640,8 +640,123 @@ impl Diagnostic {
     pub fn parse_message(message: &str, span: Span) -> Result<Self, String> {
         message.strip_prefix("expected ").map_or_else(
             || Self::parse_rule_facts(message, span),
-            |expected| Self::parse_facts(expected, "the current declaration or statement", span),
+            |expected| {
+                Self::parse_facts(
+                    expected,
+                    bn_catalog::text("frontend", "msg.current_declaration_or_statement"),
+                    span,
+                )
+            },
         )
+    }
+
+    /// Builds a structured diagnostic for an identity with a single free-text fact.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` does not expect a single argument or its registered schema changes.
+    #[must_use]
+    pub fn single_text(id: DiagId, message: impl Into<String>, span: Span) -> Self {
+        let message = message.into();
+        let arguments = match id.argument_schema() {
+            [only] => vec![(only.name.into(), DiagnosticValue::Text(message))],
+            schema => panic!(
+                "{} needs an explicit argument mapping ({} arguments)",
+                id.code(),
+                schema.len()
+            ),
+        };
+        Self::structured(
+            id,
+            arguments,
+            vec![Label {
+                span,
+                style: LabelStyle::Primary,
+                text: None,
+            }],
+        )
+        .expect("runtime compatibility diagnostic schema")
+    }
+
+    /// Builds a `NAME_NOT_FOUND` diagnostic with `name`, `context`, and primary `span`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `NAME_NOT_FOUND` registry schema changes.
+    #[must_use]
+    pub fn name_not_found(name: impl Into<String>, context: impl Into<String>, span: Span) -> Self {
+        Self::structured(
+            DiagId::NAME_NOT_FOUND,
+            vec![
+                ("name".into(), DiagnosticValue::Text(name.into())),
+                ("context".into(), DiagnosticValue::Text(context.into())),
+            ],
+            vec![Label {
+                span,
+                style: LabelStyle::Primary,
+                text: None,
+            }],
+        )
+        .expect("name-not-found diagnostic schema")
+    }
+
+    /// Builds an `INDEX_OUT_OF_BOUNDS` diagnostic with `index`, `bound`, `context`, and primary `span`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `INDEX_OUT_OF_BOUNDS` registry schema changes.
+    #[must_use]
+    pub fn index_out_of_bounds(
+        index: impl fmt::Display,
+        bound: impl fmt::Display,
+        context: impl fmt::Display,
+        span: Span,
+    ) -> Self {
+        Self::structured(
+            DiagId::INDEX_OUT_OF_BOUNDS,
+            vec![
+                ("index".into(), DiagnosticValue::Text(index.to_string())),
+                ("bound".into(), DiagnosticValue::Text(bound.to_string())),
+                ("context".into(), DiagnosticValue::Text(context.to_string())),
+            ],
+            vec![Label {
+                span,
+                style: LabelStyle::Primary,
+                text: None,
+            }],
+        )
+        .expect("index-out-of-bounds diagnostic schema")
+    }
+
+    /// Builds a `TYPE_MISMATCH` diagnostic with `expected`, `actual`, `context`, and primary `span`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `TYPE_MISMATCH` registry schema changes.
+    #[must_use]
+    pub fn type_mismatch(
+        expected: impl fmt::Display,
+        actual: impl fmt::Display,
+        context: impl fmt::Display,
+        span: Span,
+    ) -> Self {
+        Self::structured(
+            DiagId::TYPE_MISMATCH,
+            vec![
+                (
+                    "expected".into(),
+                    DiagnosticValue::Text(expected.to_string()),
+                ),
+                ("actual".into(), DiagnosticValue::Text(actual.to_string())),
+                ("context".into(), DiagnosticValue::Text(context.to_string())),
+            ],
+            vec![Label {
+                span,
+                style: LabelStyle::Primary,
+                text: None,
+            }],
+        )
+        .expect("type-mismatch diagnostic schema")
     }
 
     /// Creates a diagnostic from facts that are independent of presentation.
@@ -688,7 +803,7 @@ impl Diagnostic {
                     ),
                     (
                         "context".into(),
-                        "the current declaration or statement".into(),
+                        bn_catalog::text("frontend", "msg.current_declaration_or_statement").into(),
                     ),
                 ],
                 labels: vec![Label {

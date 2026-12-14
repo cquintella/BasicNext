@@ -121,3 +121,4 @@ loader.error.missing_library_info = native provider `{archive}` does not export 
 loader.error.unserved_abi = native provider `{archive}` `{symbol}` reports ABI {found}; expected {expected} (host serves ABI {host})
 loader.error.interface_hash_mismatch = native provider `{archive}` `{symbol}` interface hash does not match ({found} != {expected})
 loader.error.missing_symbol = native provider `{archive}` does not export required symbol `{symbol}`
+msg.host_function_unavailable = host function '{name}' is not available

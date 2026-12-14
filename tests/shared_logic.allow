@@ -1,22 +1,6 @@
 # Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
 # accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
 # goes when its copy moves to the crate that owns it.
-literal	HOST_CAPABILITY_UNAVAILABLE	HOST operation and diagnostic names are spelled in each crate that reports them; one table is planned
-literal	a datagram holds 0..{maximum} bytes; got {length}	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	bn_rt_policy_filesystem_root	an ABI symbol name the emitter and the link step both spell; to become one constant
-literal	code={} source={} line={} column={}	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	converting a value to INTEGER	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	error[CONFIG_INVALID]: {message}	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	field ID is absent from the name table	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	host function '{name}' is not available	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	index-out-of-bounds diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	name-not-found diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	read from the TCP stream	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	result does not fit INTEGER	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	runtime compatibility diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	the current declaration or statement	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	type-mismatch diagnostic schema	the same message text is written in more than one crate; to move to the catalog or one shared constant
-literal	{} needs an explicit argument mapping ({} arguments)	the same message text is written in more than one crate; to move to the catalog or one shared constant
 window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
 window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
 window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule

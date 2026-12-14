@@ -268,7 +268,10 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
                     })
                 );
             } else {
-                eprintln!("error[CONFIG_INVALID]: {message}");
+                eprintln!(
+                    "{}",
+                    bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
+                );
             }
             return tool_error();
         }
@@ -342,7 +345,10 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
                     })
                 );
             } else {
-                eprintln!("error[CONFIG_INVALID]: {message}");
+                eprintln!(
+                    "{}",
+                    bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
+                );
             }
             return tool_error();
         }

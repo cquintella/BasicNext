@@ -33,7 +33,7 @@ impl ConsoleError {
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Unavailable(_) => "HOST_CAPABILITY_UNAVAILABLE",
+            Self::Unavailable(_) => bn_catalog::console::CODE_HOST_CAPABILITY_UNAVAILABLE,
             Self::OutOfBounds { .. } => "INDEX_OUT_OF_BOUNDS",
             Self::Output(_) => "OUTPUT_ERROR",
             Self::Overflow => "NUMERIC_OVERFLOW",
@@ -46,7 +46,7 @@ impl ConsoleError {
             Self::Unavailable(message) => (*message).into(),
             Self::OutOfBounds { .. } => "console coordinate is outside the window".into(),
             Self::Output(error) => error.to_string(),
-            Self::Overflow => "result does not fit INTEGER".into(),
+            Self::Overflow => bn_catalog::text("frontend", "msg.result_overflows_integer").into(),
         }
     }
 }

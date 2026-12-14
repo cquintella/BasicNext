@@ -48,7 +48,10 @@ pub fn usage(line: &str) -> ExitCode {
 #[must_use]
 pub fn option_error(message: &str, help: &str) -> ExitCode {
     if let Some(message) = message.strip_prefix("CONFIG_INVALID: ") {
-        eprintln!("error[CONFIG_INVALID]: {message}");
+        eprintln!(
+            "{}",
+            bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
+        );
     } else {
         eprintln!("error: {message}");
     }

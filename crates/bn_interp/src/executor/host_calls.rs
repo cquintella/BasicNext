@@ -157,7 +157,11 @@ impl Executor<'_, '_> {
             }
             _ => Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                format!("host function '{name}' is not available"),
+                bn_catalog::fill(
+                    "modules",
+                    "msg.host_function_unavailable",
+                    &[("name", &name)],
+                ),
                 span,
             )),
         }

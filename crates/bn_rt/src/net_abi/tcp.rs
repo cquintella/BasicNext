@@ -220,7 +220,7 @@ pub extern "C" fn bn_rt_net_tcp_read(
     const OPERATION: &str = "HOST.Net.TCPStream.Read";
     write_out(out_read, 0);
     status(
-        authorized(OPERATION, "read from the TCP stream")
+        authorized(OPERATION, bn_catalog::text("net", "action.tcp_read"))
             .and_then(|()| {
                 // The emitted code checked `length` against the buffer; the
                 // core checks the per-call bound.

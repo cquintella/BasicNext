@@ -47,6 +47,18 @@ use bn_types::IntegerType;
 
 pub const NAME: &str = "Net";
 
+fn unavailable_host_function(name: &str, span: Span) -> Diagnostic {
+    runtime_error(
+        bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
+        bn_catalog::fill(
+            "modules",
+            "msg.host_function_unavailable",
+            &[("name", &name)],
+        ),
+        span,
+    )
+}
+
 fn record<'a>(
     value: &'a Value,
     expected: &str,
@@ -437,11 +449,7 @@ impl NetProvider {
                 ))
             }
 
-            _ => Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                format!("host function '{name}' is not available"),
-                span,
-            )),
+            _ => Err(unavailable_host_function(name, span)),
         }
     }
 
@@ -727,11 +735,7 @@ impl NetProvider {
                 )
             }
 
-            _ => Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                format!("host function '{name}' is not available"),
-                span,
-            )),
+            _ => Err(unavailable_host_function(name, span)),
         }
     }
 
@@ -985,11 +989,7 @@ impl NetProvider {
                 self.tcp_listeners.remove(&id);
                 Ok(Value::Null)
             }
-            _ => Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                format!("host function '{name}' is not available"),
-                span,
-            )),
+            _ => Err(unavailable_host_function(name, span)),
         }
     }
 }

@@ -72,7 +72,7 @@ pub(crate) fn parse_expression_at(
         };
         return Err(Diagnostic::parse_error(
             "an expression",
-            "the current declaration or statement",
+            bn_catalog::text("frontend", "msg.current_declaration_or_statement"),
             Span {
                 start: unknown,
                 end: unknown,

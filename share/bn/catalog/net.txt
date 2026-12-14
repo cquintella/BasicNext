@@ -92,3 +92,4 @@ action.tcp_connect = connect
 action.tcp_read = read from the TCP stream
 action.tcp_write = write to the TCP stream
 action.tcp_accept = accept a connection
+msg.datagram_size_range = a datagram holds 0..{maximum} bytes; got {length}

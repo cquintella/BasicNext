@@ -23,7 +23,6 @@ crates/bn_cli/src/frontend.rs	prose	semantic analysis
 crates/bn_cli/src/frontend.rs	prose	syntax analysis (module graph root reused)
 crates/bn_cli/src/help.rs	prose	  -v, --verbose              show pipeline stages (repeat for tokens: -v -v)\n  -vv                        show stages and tokens\n  --module-path <dir>        add an ordered import search directory (repeatable)\n  --sandbox                  opt into filesystem root restrictions\n  --read-root <dir>          allow reads below a sandbox root (repeatable)\n  --write-root <dir>         allow writes below a sandbox root (repeatable)\n  --warnings errors          promote all warning diagnostics to errors\n  --allow <CODE>             suppress one warning diagnostic (repeatable)\n  --warn <CODE>              keep one warning diagnostic at warning level\n  --deny <CODE>              promote one warning diagnostic to an error\n  --color auto|always|never  control ANSI color on status messages\n  --log-level error|warn|info|debug\n                             process log verbosity (build)\n  --log-file <file>          companion process log path (build)\n  --no-log                   disable the companion process log\n  --config <file>            load warning/logging configuration\n  -V, --version              print version\n  -h, --help                 print this help\n
 crates/bn_cli/src/help.rs	prose	CONFIG_INVALID: 
-crates/bn_cli/src/help.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_cli/src/options.rs	prose	--color expects auto, always, or never
 crates/bn_cli/src/options.rs	prose	--config expects a file path
 crates/bn_cli/src/options.rs	prose	--log-file expects a file path
@@ -46,7 +45,6 @@ crates/bn_cli/src/options.rs	prose	{option} expects a diagnostic code
 crates/bn_cli/src/output.rs	prose	error: cannot write {path}: {error}
 crates/bn_cli/src/process_log.rs	prose	--log-level expects error, warn, info, or debug (got {value})
 crates/bn_cli/src/process_log.rs	prose	cannot write process log {}: {error}
-crates/bn_cli/src/process_log.rs	prose	code={} source={} line={} column={}
 crates/bn_cli/src/process_log.rs	prose	level={} phase={} event={} detail={}
 crates/bn_cli/src/process_log.rs	prose	the log path is not a regular file
 crates/bn_compile_driver/src/artifact.rs	prose	cannot execute {failed_tool}: {error}
@@ -112,8 +110,6 @@ crates/bn_core_net/src/tcp.rs	prose	accept a connection
 crates/bn_core_net/src/tcp.rs	prose	connect to {endpoint}
 crates/bn_core_net/src/tcp.rs	prose	listen on {endpoint}
 crates/bn_core_net/src/tcp.rs	prose	listen on {}
-crates/bn_core_net/src/tcp.rs	prose	read from the TCP stream
-crates/bn_core_net/src/tcp.rs	prose	read from the TCP stream
 crates/bn_core_net/src/tcp.rs	prose	read from {}
 crates/bn_core_net/src/tcp.rs	prose	read the TCP stream's local endpoint
 crates/bn_core_net/src/tcp.rs	prose	read the TCP stream's remote endpoint
@@ -129,7 +125,6 @@ crates/bn_core_net/src/tcp.rs	prose	write to the TCP stream
 crates/bn_core_net/src/tcp.rs	prose	write to the TCP stream
 crates/bn_core_net/src/tcp.rs	prose	write to {}
 crates/bn_core_net/src/udp.rs	identifier	HOST.Net.UDPBind
-crates/bn_core_net/src/udp.rs	prose	a datagram holds 0..{maximum} bytes; got {length}
 crates/bn_core_net/src/udp.rs	prose	a receive takes at least 1 byte; got 0
 crates/bn_core_net/src/udp.rs	prose	read the socket's endpoint
 crates/bn_core_net/src/udp.rs	prose	receive a datagram
@@ -385,8 +380,6 @@ crates/bn_diag/src/lib.rs	prose	allowed diagnostics return before storage
 crates/bn_diag/src/lib.rs	prose	an incompatible value
 crates/bn_diag/src/lib.rs	prose	diagnostic {} has no primary label
 crates/bn_diag/src/lib.rs	prose	hard diagnostics cannot be allowed
-crates/bn_diag/src/lib.rs	prose	the current declaration or statement
-crates/bn_diag/src/lib.rs	prose	the current declaration or statement
 crates/bn_diag/src/lib.rs	prose	the operation's expected type
 crates/bn_diag/src/policy.rs	prose	cannot allow hard diagnostic {}
 crates/bn_diag/src/policy.rs	prose	configuration value must be a quoted string: {value}
@@ -534,7 +527,6 @@ crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is no
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	loop target is missing
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	ambiguous imported record field access {owner}.{name}
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	field ID does not fit
-crates/bn_frontend/src/lowering/field_layouts.rs	prose	field ID is absent from the name table
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	missing record layout declaration
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	nested field is not a record type
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	record field path must have an owner and a field
@@ -590,7 +582,6 @@ crates/bn_frontend/src/module_graph.rs	prose	module graph error
 crates/bn_frontend/src/module_graph.rs	prose	module graph exceeds the portable module limit
 crates/bn_frontend/src/parser.rs	prose	an expression
 crates/bn_frontend/src/parser.rs	prose	host capability names after HOST. must start with a capital letter
-crates/bn_frontend/src/parser.rs	prose	the current declaration or statement
 crates/bn_frontend/src/parser.rs	prose	unexpected token after expression
 crates/bn_frontend/src/parser/blocks.rs	prose	UNTIL requires an expression
 crates/bn_frontend/src/parser/blocks.rs	prose	expected = in FOR
@@ -613,7 +604,6 @@ crates/bn_frontend/src/parser/cursor.rs	prose	expected expression
 crates/bn_frontend/src/parser/cursor.rs	prose	expected identifier
 crates/bn_frontend/src/parser/cursor.rs	prose	expected punctuation
 crates/bn_frontend/src/parser/cursor.rs	prose	parser error
-crates/bn_frontend/src/parser/cursor.rs	prose	the current declaration or statement
 crates/bn_frontend/src/parser/declarations.rs	prose	ASYNC can only modify FUNCTION declarations
 crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires AS before an explicit type
 crates/bn_frontend/src/parser/declarations.rs	prose	CONST requires a type and initializer
@@ -719,8 +709,6 @@ crates/bn_frontend/src/semantic/calls.rs	prose	{} is not an alternative of {}
 crates/bn_frontend/src/semantic/calls.rs	prose	{} is not callable
 crates/bn_frontend/src/semantic/calls.rs	prose	{} worker argument(s)
 crates/bn_frontend/src/semantic/diagnostics.rs	prose	numeric, STRING, vector or pointer
-crates/bn_frontend/src/semantic/diagnostics.rs	prose	result does not fit INTEGER
-crates/bn_frontend/src/semantic/diagnostics.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_frontend/src/semantic/expressions.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
 crates/bn_frontend/src/semantic/expressions.rs	prose	CLASS '{type_name}' has only an implicit PRIVATE constructor
 crates/bn_frontend/src/semantic/expressions.rs	prose	HOST.Args is valid only in LEN(HOST.Args) or HOST.Args[index]
@@ -911,7 +899,6 @@ crates/bn_host_fs/src/lib.rs	prose	HOST.FileSystem.Open path
 crates/bn_host_fs/src/lib.rs	prose	file handle was already deleted
 crates/bn_host_fs/src/lib.rs	prose	file operation
 crates/bn_host_fs/src/lib.rs	prose	file operation receiver
-crates/bn_host_fs/src/lib.rs	prose	host function '{name}' is not available
 crates/bn_host_fs/src/lib.rs	prose	missing receiver
 crates/bn_host_fs/src/lib.rs	prose	non-BYTE value
 crates/bn_host_fs/src/lib.rs	prose	non-FS.File value
@@ -988,9 +975,6 @@ crates/bn_host_net/src/lib.rs	prose	UDPPacket.bytes vector
 crates/bn_host_net/src/lib.rs	prose	UDPPacket.source field
 crates/bn_host_net/src/lib.rs	prose	UDPPacket.truncated field
 crates/bn_host_net/src/lib.rs	prose	copy exceeds the buffer
-crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
-crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
-crates/bn_host_net/src/lib.rs	prose	host function '{name}' is not available
 crates/bn_host_net/src/lib.rs	prose	invalid Address value
 crates/bn_host_net/src/lib.rs	prose	malformed record shape
 crates/bn_host_net/src/lib.rs	prose	matched address predicate
@@ -1096,8 +1080,6 @@ crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.UDPSocket
 crates/bn_interp/src/compare.rs	identifier	HOST.Net.UDPSocket
-crates/bn_interp/src/diagnostics.rs	prose	converting a value to INTEGER
-crates/bn_interp/src/diagnostics.rs	prose	{} needs its typed constructor ({} arguments)
 crates/bn_interp/src/executor.rs	prose	AND, OR or XOR
 crates/bn_interp/src/executor.rs	prose	BOOLEAN operation
 crates/bn_interp/src/executor.rs	prose	IR coercion
@@ -1170,7 +1152,6 @@ crates/bn_interp/src/executor/host_calls.rs	prose	HOST.{capability} is not provi
 crates/bn_interp/src/executor/host_calls.rs	prose	available processor count exceeds INTEGER range
 crates/bn_interp/src/executor/host_calls.rs	prose	available processor count is unavailable: {error}
 crates/bn_interp/src/executor/host_calls.rs	prose	console operation
-crates/bn_interp/src/executor/host_calls.rs	prose	host function '{name}' is not available
 crates/bn_interp/src/executor/host_calls.rs	prose	non-console value
 crates/bn_interp/src/executor/indexing.rs	prose	assignment index operation
 crates/bn_interp/src/executor/indexing.rs	prose	index operation
@@ -1256,7 +1237,6 @@ crates/bn_interp/src/temporal.rs	prose	TIME must be HH:MM:SS.mmm
 crates/bn_interp/src/temporal.rs	prose	TIME must be in 00:00:00.000..23:59:59.999
 crates/bn_interp/src/temporal.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
 crates/bn_interp/src/temporal.rs	prose	{text} is not a valid DATE
-crates/bn_interp/src/temporal.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_interp/src/temporal_ops.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value
@@ -1278,19 +1258,14 @@ crates/bn_interpret_driver/src/eval.rs	prose	Invalid eval options
 crates/bn_interpret_driver/src/eval.rs	prose	bni eval requires exactly one source form: SOURCE or --stdin
 crates/bn_interpret_driver/src/eval.rs	prose	cannot read eval source: {error}
 crates/bn_interpret_driver/src/eval.rs	prose	duplicate --stdin
-crates/bn_interpret_driver/src/eval.rs	prose	error[CONFIG_INVALID]: {message}
-crates/bn_interpret_driver/src/eval.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_interpret_driver/src/eval.rs	prose	option expects a value
 crates/bn_interpret_driver/src/eval.rs	prose	top-level FUNCTION Start was detected; evaluating as a complete program
-crates/bn_interpret_driver/src/hosts/clock.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/hosts/console.rs	prose	HOST.Console.PrintAt text
-crates/bn_interpret_driver/src/hosts/console.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/hosts/console.rs	prose	non-STRING value
 crates/bn_interpret_driver/src/hosts/env.rs	identifier	HOST.Env.Get
 crates/bn_interpret_driver/src/hosts/env.rs	identifier	HOST.Env.Has
 crates/bn_interpret_driver/src/hosts/env.rs	prose	HOST.Env.Get name
 crates/bn_interpret_driver/src/hosts/env.rs	prose	HOST.Env.Has name
-crates/bn_interpret_driver/src/hosts/env.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/hosts/env.rs	prose	non-STRING value
 crates/bn_interpret_driver/src/hosts/env.rs	prose	non-STRING value
 crates/bn_interpret_driver/src/hosts/exec.rs	identifier	HOST.Exec.Result
@@ -1298,15 +1273,12 @@ crates/bn_interpret_driver/src/hosts/exec.rs	identifier	HOST.Exec.Run
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	HOST.Exec.Run args
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	HOST.Exec.Run args
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	HOST.Exec.Run program
-crates/bn_interpret_driver/src/hosts/exec.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	non-STRING value
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	non-STRING vector element
 crates/bn_interpret_driver/src/hosts/exec.rs	prose	non-vector value
-crates/bn_interpret_driver/src/hosts/random.rs	prose	host function '{name}' is not available
 crates/bn_interpret_driver/src/options.rs	prose	--ffi-path expects a directory
 crates/bn_interpret_driver/src/run.rs	identifier	CONFIG_INVALID
 crates/bn_interpret_driver/src/run.rs	prose	Invalid eval configuration
-crates/bn_interpret_driver/src/run.rs	prose	error[CONFIG_INVALID]: {message}
 crates/bn_interpret_driver/src/run.rs	prose	executing IR entry point Start
 crates/bn_interpret_driver/src/run.rs	prose	lowering typed BN IR
 crates/bn_ir/src/validate.rs	prose	Phi in block {} has invalid incoming predecessor {} and value %{}
@@ -1379,7 +1351,6 @@ crates/bn_ir/src/validate/fields.rs	prose	class inheritance metadata must be acy
 crates/bn_ir/src/validate/fields.rs	prose	class layout metadata references missing class '{identity}'
 crates/bn_ir/src/validate/fields.rs	prose	derived field layout must preserve the base layout prefix
 crates/bn_ir/src/validate/fields.rs	prose	field ID does not fit
-crates/bn_ir/src/validate/fields.rs	prose	field ID is absent from the name table
 crates/bn_ir/src/validate/fields.rs	prose	field declaring owner is not in the layout hierarchy
 crates/bn_ir/src/validate/fields.rs	prose	field layout contains a duplicate field ID
 crates/bn_ir/src/validate/fields.rs	prose	field layout has too many fields
@@ -1700,7 +1671,6 @@ crates/bn_rt/src/arc_abi.rs	identifier	USE_AFTER_RELEASE
 crates/bn_rt/src/arc_abi.rs	prose	allocation handle refers to released memory
 crates/bn_rt/src/arc_abi.rs	prose	arc: {id} is not alive
 crates/bn_rt/src/arc_abi.rs	prose	arc: {} live object(s)
-crates/bn_rt/src/console.rs	identifier	HOST_CAPABILITY_UNAVAILABLE
 crates/bn_rt/src/console.rs	identifier	INDEX_OUT_OF_BOUNDS
 crates/bn_rt/src/console.rs	identifier	NUMERIC_OVERFLOW
 crates/bn_rt/src/console.rs	identifier	OUTPUT_ERROR
@@ -1708,7 +1678,6 @@ crates/bn_rt/src/console.rs	prose	PrintAt requires a TTY
 crates/bn_rt/src/console.rs	prose	cannot write output: {error}
 crates/bn_rt/src/console.rs	prose	console coordinate is outside the window
 crates/bn_rt/src/console.rs	prose	converting the window size to INTEGER
-crates/bn_rt/src/console.rs	prose	result does not fit INTEGER
 crates/bn_rt/src/console.rs	prose	terminal dimensions are unavailable
 crates/bn_rt/src/console.rs	prose	the console window
 crates/bn_rt/src/console.rs	prose	window size requires a TTY
@@ -1787,11 +1756,9 @@ crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPListen
 crates/bn_rt/src/net_abi/tcp.rs	identifier	HOST.Net.TCPStream.Read
 crates/bn_rt/src/net_abi/tcp.rs	prose	accept a connection
 crates/bn_rt/src/net_abi/tcp.rs	prose	accept a connection
-crates/bn_rt/src/net_abi/tcp.rs	prose	read from the TCP stream
 crates/bn_rt/src/net_abi/tcp.rs	prose	the listener set is empty
 crates/bn_rt/src/net_abi/tcp.rs	prose	write to the TCP stream
 crates/bn_rt/src/net_abi/udp.rs	identifier	HOST.Net.UDPBind
-crates/bn_rt/src/net_abi/udp.rs	prose	a datagram holds 0..{maximum} bytes; got {length}
 crates/bn_rt/src/net_abi/udp.rs	prose	copy the datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	keep the datagram
 crates/bn_rt/src/net_abi/udp.rs	prose	read the datagram's source
@@ -1821,7 +1788,6 @@ crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path traverses a symlink
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem target is not a regular file
 crates/bn_runtime/src/heap.rs	prose	allocation handle refers to released memory
 crates/bn_runtime/src/heap.rs	prose	the ARC core issued a handle whose slot is still in use
-crates/bn_runtime/src/heap.rs	prose	{} needs an explicit argument mapping ({} arguments)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Total (ms)
 crates/bn_types/src/error_codes.rs	identifier	ADDRESS_IN_USE

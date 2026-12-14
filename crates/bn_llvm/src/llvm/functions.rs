@@ -250,7 +250,7 @@ pub(crate) fn emit_function(
                             let root_status = format!("bn_root_status{index}");
                             text.assign(
                                 &root_status,
-                                I::call(T::I32, "bn_rt_policy_filesystem_root", args),
+                                I::call(T::I32, crate::POLICY_FILESYSTEM_ROOT_SYMBOL, args),
                             );
                             text.emit(I::call(
                                 T::Void,

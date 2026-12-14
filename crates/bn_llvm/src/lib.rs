@@ -35,6 +35,9 @@ use bn_types::{FloatType, IntegerType, Type};
 
 pub mod ir;
 
+/// Runtime ABI symbol enforcing filesystem roots during compiled `Start` policy setup.
+pub const POLICY_FILESYSTEM_ROOT_SYMBOL: &str = runtime_abi::POLICY_FILESYSTEM_ROOT.name;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     Native,

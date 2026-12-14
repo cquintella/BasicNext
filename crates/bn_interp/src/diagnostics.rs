@@ -22,28 +22,7 @@ pub fn integer_from_i128_count(count: i128, span: Span) -> Result<Value, Diagnos
 ///
 /// Only if the diagnostic registry schema for this identity is inconsistent (a build error, never a runtime state).
 pub fn runtime_error(id: bn_diag::DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let message = message.into();
-    // Only identities with one free-text fact (`message`, `detail`,
-    // `operation`, …); typed identities have their own constructors
-    // (`name_not_found`, `index_out_of_bounds`, `type_mismatch`).
-    let arguments = match id.argument_schema() {
-        [only] => vec![(only.name.into(), message.into())],
-        schema => unreachable!(
-            "{} needs its typed constructor ({} arguments)",
-            id.code(),
-            schema.len()
-        ),
-    };
-    Diagnostic::structured(
-        id,
-        arguments,
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
+    Diagnostic::single_text(id, message, span)
 }
 
 /// # Panics
@@ -54,19 +33,7 @@ pub fn name_not_found(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::NAME_NOT_FOUND,
-        vec![
-            ("name".into(), name.into().into()),
-            ("context".into(), context.into().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("name-not-found diagnostic schema")
+    Diagnostic::name_not_found(name, context, span)
 }
 
 /// # Panics
@@ -78,20 +45,7 @@ pub fn index_out_of_bounds(
     context: impl std::fmt::Display,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::INDEX_OUT_OF_BOUNDS,
-        vec![
-            ("index".into(), index.to_string().into()),
-            ("bound".into(), bound.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("index-out-of-bounds diagnostic schema")
+    Diagnostic::index_out_of_bounds(index, bound, context, span)
 }
 
 /// # Panics
@@ -103,26 +57,16 @@ pub fn type_mismatch(
     context: impl std::fmt::Display,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::TYPE_MISMATCH,
-        vec![
-            ("expected".into(), expected.to_string().into()),
-            ("actual".into(), actual.to_string().into()),
-            ("context".into(), context.to_string().into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("type-mismatch diagnostic schema")
+    Diagnostic::type_mismatch(expected, actual, context, span)
 }
 
 pub(crate) fn integer_overflow(span: Span) -> Diagnostic {
     Diagnostic::structured(
         bn_diag::DiagId::NUMERIC_OVERFLOW,
-        vec![("operation".into(), "converting a value to INTEGER".into())],
+        vec![(
+            "operation".into(),
+            bn_diag::trap_texts::CONVERTING_TO_INTEGER.into(),
+        )],
         vec![bn_diag::Label {
             span,
             style: bn_diag::LabelStyle::Primary,

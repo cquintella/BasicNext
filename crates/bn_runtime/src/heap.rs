@@ -167,42 +167,9 @@ pub fn allocation_payload<T: Clone>(
 /// `INDEX_OUT_OF_BOUNDS` for a region access, with its typed facts (the
 /// native trap builds the same arguments).
 fn region_index_error(index: usize, length: usize, span: Span) -> Diagnostic {
-    Diagnostic::structured(
-        bn_diag::DiagId::INDEX_OUT_OF_BOUNDS,
-        vec![
-            ("index".into(), index.to_string().into()),
-            ("bound".into(), length.to_string().into()),
-            ("context".into(), "region".into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("index-out-of-bounds diagnostic schema")
+    Diagnostic::index_out_of_bounds(index, length, "region", span)
 }
 
 fn heap_error(id: bn_diag::DiagId, message: impl Into<String>, span: Span) -> Diagnostic {
-    let message = message.into();
-    let arguments = {
-        match id.argument_schema() {
-            [only] => vec![(only.name.into(), bn_diag::DiagnosticValue::Text(message))],
-            schema => unreachable!(
-                "{} needs an explicit argument mapping ({} arguments)",
-                id.code(),
-                schema.len()
-            ),
-        }
-    };
-    Diagnostic::structured(
-        id,
-        arguments,
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    )
-    .expect("runtime compatibility diagnostic schema")
+    Diagnostic::single_text(id, message, span)
 }

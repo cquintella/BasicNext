@@ -95,3 +95,4 @@ config.module_path.quoted = {key} entries must be quoted strings
 msg.dap_console_usage = usage: bni dap-console <channel>
 msg.dap_console_malformed = the channel file is not a port line then a secret line
 msg.dap_console_failed = cannot reach the debug session through {channel}: {error}
+log.diagnostic_position = code={code} source={source} line={line} column={column}

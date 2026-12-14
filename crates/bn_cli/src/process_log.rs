@@ -134,12 +134,15 @@ impl ProcessLog {
                 LogLevel::Warn,
                 "diagnostic",
                 "emit",
-                format!(
-                    "code={} source={} line={} column={}",
-                    diagnostic.diagnostic.code,
-                    diagnostic.module.0,
-                    diagnostic.diagnostic.span.start.line,
-                    diagnostic.diagnostic.span.start.column
+                bn_catalog::fill(
+                    "cli",
+                    "log.diagnostic_position",
+                    &[
+                        ("code", &diagnostic.diagnostic.code),
+                        ("source", &diagnostic.module.0),
+                        ("line", &diagnostic.diagnostic.span.start.line),
+                        ("column", &diagnostic.diagnostic.span.start.column),
+                    ],
                 ),
             );
         }
