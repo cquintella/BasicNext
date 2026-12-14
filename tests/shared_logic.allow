@@ -1,6 +1,5 @@
 # Code the duplication gate (tests/gates/shared_logic.rs, bn_duplication_gate)
 # accepts for now: kind<TAB>key<TAB>reason. The list only shrinks; each line
 # goes when its copy moves to the crate that owns it.
-window	crates/bn_frontend/src/module_binding_resolve.rs|crates/bn_thunk_build/src/resolve.rs (1)	bn_thunk_build repeats the frontend binding resolution; to share
 window	crates/bn_interpret_driver/src/session_server.rs|crates/bnr/src/session.rs (1)	bnr and the session server compute the same session figures; to share
 window	crates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)	shape only: span accessors over different enums, no shared rule

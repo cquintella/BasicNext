@@ -195,15 +195,13 @@ fn derive_result(
         AbiType::Handle => module.qualified(payload[0]),
         _ => String::new(),
     };
-    if has_stops {
-        return Ok((ResultConvention::ValueOrStop(abi), declared));
-    }
-    let convention = match (has_na, has_error) {
-        (false, false) => ResultConvention::Value(abi),
-        (false, true) => ResultConvention::ValueOrError(abi),
-        (true, false) => ResultConvention::ValueOrNa(abi),
-        (true, true) => ResultConvention::ValueOrNaOrError(abi),
-    };
+    let convention =
+        ResultConvention::from_flags(abi, has_na, has_error, has_stops).ok_or_else(|| {
+            format!(
+                "stop convention cannot combine with Error or NA `{}`",
+                sig.full_result
+            )
+        })?;
     Ok((convention, declared))
 }
 

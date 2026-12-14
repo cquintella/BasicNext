@@ -183,6 +183,24 @@ impl ResultConvention {
             Self::Void | Self::VoidOrError | Self::ErrorOrNa => None,
         }
     }
+
+    /// Resolves `(has_na, has_error, has_stops)` flags into a [`ResultConvention`].
+    #[must_use]
+    pub const fn from_flags(
+        abi: AbiType,
+        has_na: bool,
+        has_error: bool,
+        has_stops: bool,
+    ) -> Option<Self> {
+        match (has_stops, has_na, has_error) {
+            (true, false, false) => Some(Self::ValueOrStop(abi)),
+            (true, _, _) => None,
+            (false, false, false) => Some(Self::Value(abi)),
+            (false, false, true) => Some(Self::ValueOrError(abi)),
+            (false, true, false) => Some(Self::ValueOrNa(abi)),
+            (false, true, true) => Some(Self::ValueOrNaOrError(abi)),
+        }
+    }
 }
 
 /// Whether a member is called on an instance or on its class.

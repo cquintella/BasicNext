@@ -567,18 +567,8 @@ fn derive_result_convention(
         AbiType::Handle => context.qualify_type(&atom_qualified_name(atom)),
         _ => String::new(),
     };
-    if has_stops {
-        if has_error || has_na {
-            return Err(bn_catalog::text("modules", "binding.detail.stop_alt").to_owned());
-        }
-        return Ok((ResultConvention::ValueOrStop(abi), declared));
-    }
-    let convention = match (has_na, has_error) {
-        (false, false) => ResultConvention::Value(abi),
-        (false, true) => ResultConvention::ValueOrError(abi),
-        (true, false) => ResultConvention::ValueOrNa(abi),
-        (true, true) => ResultConvention::ValueOrNaOrError(abi),
-    };
+    let convention = ResultConvention::from_flags(abi, has_na, has_error, has_stops)
+        .ok_or_else(|| bn_catalog::text("modules", "binding.detail.stop_alt").to_owned())?;
     Ok((convention, declared))
 }
 
