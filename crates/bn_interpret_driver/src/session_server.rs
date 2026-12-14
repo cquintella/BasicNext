@@ -27,6 +27,35 @@ use serde_json::{Value as JsonValue, json};
 
 use crate::interactive::{InteractiveCoordinator, TurnOutcome};
 
+/// Summary statistics over a slice of benchmark duration samples.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SampleSummary {
+    pub total: u128,
+    pub min: u128,
+    pub median: u128,
+    pub mean: u128,
+}
+
+/// Sorts `samples` in place and returns its total, minimum, median, and mean.
+/// An empty slice yields all zeroes.
+#[must_use]
+pub fn summarize_samples(samples: &mut [u128]) -> SampleSummary {
+    if samples.is_empty() {
+        return SampleSummary::default();
+    }
+    samples.sort_unstable();
+    let total: u128 = samples.iter().sum();
+    let min = samples[0];
+    let median = samples[samples.len() / 2];
+    let mean = total / (samples.len() as u128);
+    SampleSummary {
+        total,
+        min,
+        median,
+        mean,
+    }
+}
+
 fn classified_kind_str(kind: ClassifiedTokenKind) -> &'static str {
     match kind {
         ClassifiedTokenKind::Keyword => "keyword",
@@ -442,23 +471,15 @@ fn handle_bench(
     }
 
     let final_arc = session.arc_inspection();
-    times.sort_unstable();
-    let total_ns: u128 = times.iter().sum();
-    let min_ns = times.first().copied().unwrap_or(0);
-    let median_ns = times.get(times.len() / 2).copied().unwrap_or(0);
-    let mean_ns = if times.is_empty() {
-        0
-    } else {
-        total_ns / (times.len() as u128)
-    };
+    let summary = summarize_samples(&mut times);
 
     json!({
         "ok": true,
         "iterations": iterations,
-        "min_ns": min_ns,
-        "median_ns": median_ns,
-        "mean_ns": mean_ns,
-        "total_ns": total_ns,
+        "min_ns": summary.min,
+        "median_ns": summary.median,
+        "mean_ns": summary.mean,
+        "total_ns": summary.total,
         "arc_allocations_delta": final_arc.live_memory_allocations.saturating_sub(initial_arc.live_memory_allocations),
         "live_objects_delta": final_arc.total_live_objects.saturating_sub(initial_arc.total_live_objects),
     })

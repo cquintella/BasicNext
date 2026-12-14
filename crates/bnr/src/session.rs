@@ -403,24 +403,16 @@ impl ReplSession {
         }
 
         let final_arc = self.session.arc_inspection();
-        times.sort_unstable();
-        let total_us: u128 = times.iter().sum();
-        let min_us = times.first().copied().unwrap_or(0);
-        let median_us = times.get(times.len() / 2).copied().unwrap_or(0);
-        let mean_us = if times.is_empty() {
-            0
-        } else {
-            total_us / (times.len() as u128)
-        };
+        let summary = bn_interpret_driver::summarize_samples(&mut times);
         let alloc_delta = final_arc
             .live_memory_allocations
             .saturating_sub(initial_arc.live_memory_allocations);
 
         Ok(BenchStats {
             iterations,
-            min_us,
-            median_us,
-            mean_us,
+            min_us: summary.min,
+            median_us: summary.median,
+            mean_us: summary.mean,
             alloc_delta,
         })
     }
