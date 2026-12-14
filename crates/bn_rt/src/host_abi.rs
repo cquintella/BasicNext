@@ -377,7 +377,8 @@ pub extern "C" fn bn_abi_verify_layout(
 
 /// Copies this call's report into the thread-local the compiled `Error` reads,
 /// then clears the report so its code is reset and its strings are freed.
-/// A null context, a null report, or a success code (`0`) leaves that local alone.
+/// A null context, a null report, or an empty report (`code == 0` with no
+/// texts) leaves that local alone.
 #[allow(
     unsafe_code,
     reason = "reads and clears the report pointer of the context the caller passed"
@@ -393,15 +394,12 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
             return;
         }
         let code = report_code(report);
-        if code == BN_OK {
-            // SAFETY: `report` is non-null and owned by the caller's frame.
-            unsafe { bn_report_clear(report) };
-            return;
-        }
         let operation = report_text(field_operation(report));
         let message = report_text(field_message(report));
         let cause = report_text(field_cause(report));
-        crate::set_error_report(code, &operation, message, cause);
+        if code != BN_OK || !operation.is_empty() || !message.is_empty() || !cause.is_empty() {
+            crate::set_error_report(code, &operation, message, cause);
+        }
         // SAFETY: `report` is non-null and owned by the caller's frame.
         unsafe { bn_report_clear(report) };
     });

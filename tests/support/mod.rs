@@ -17,6 +17,7 @@ use serde_json::json;
 use wait_timeout::ChildExt;
 
 pub mod matrix;
+pub mod native_provider;
 pub mod prerequisites;
 
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
