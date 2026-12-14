@@ -24,7 +24,7 @@ use crate::provider::{CoreContext, HookHost, Provider};
 mod dynamic;
 mod marshal;
 use dynamic::{EntryTarget, dynamic_entry};
-pub(crate) use marshal::error_value;
+pub(crate) use marshal::{core_task_error_value, error_value};
 use marshal::{finish, handle_argument, int_argument, library_call, marshal_with_pins};
 
 /// Finds the thunk of one native symbol.
@@ -643,7 +643,7 @@ impl NativeProvider {
                 coerce_await_result(raw, ty)
             }
             Ok(_) => Value::Null,
-            Err(failure) => error_value(&report, failure.status),
+            Err(_) => error_value(&report),
         };
         Some(Ok(value))
     }

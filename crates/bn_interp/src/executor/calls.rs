@@ -274,7 +274,7 @@ impl<'a> Executor<'a, '_> {
                 id: out_handle,
             }
         } else {
-            crate::native_provider::error_value(&report, status)
+            crate::native_provider::core_task_error_value(&report, status)
         }
     }
 
@@ -331,7 +331,9 @@ impl<'a> Executor<'a, '_> {
             let raw = crate::library_call::unpack_callback_value(&result);
             Ok(crate::native_provider::coerce_await_result(raw, ty))
         } else {
-            Ok(crate::native_provider::error_value(&report, status))
+            Ok(crate::native_provider::core_task_error_value(
+                &report, status,
+            ))
         }
     }
 }

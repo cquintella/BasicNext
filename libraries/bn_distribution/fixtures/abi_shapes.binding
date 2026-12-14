@@ -67,3 +67,4 @@ symbol	Shapes.HostHandleOpen	bn_abi_shapes_host_handle_open
 symbol	Shapes.HostHandleWrite	bn_abi_shapes_host_handle_write
 symbol	Shapes.HostHandleClose	bn_abi_shapes_host_handle_close
 symbol	Shapes.CheckSlotGuard	bn_abi_shapes_check_slot_guard
+symbol	Shapes.ReportCode	bn_abi_shapes_report_code

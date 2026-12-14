@@ -569,7 +569,7 @@ pub(super) fn finish(
             crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
         Err(_) if !member.stops.is_empty() => return Err(stop(report, member, span)),
-        Err(failure) => error_value(report, failure.status),
+        Err(_) => error_value(report),
     })
 }
 
@@ -680,7 +680,24 @@ fn float_result(number: f64, entry: &EntryTarget) -> Value {
     }
 }
 
-pub(crate) fn error_value(report: &crate::library_call::ReportTexts, status: i32) -> Value {
+/// The `Error` of a failed library call: its report's texts and the code
+/// [`bn_abi::error_code`] gives, never the status the member returned.
+pub(crate) fn error_value(report: &crate::library_call::ReportTexts) -> Value {
+    Value::error_report(
+        bn_abi::error_code(report.code),
+        &report.operation,
+        report.message.clone(),
+        report.cause.clone(),
+    )
+}
+
+/// The `Error` of a failed core `ASYNC` submit or `AWAIT`: the runtime's
+/// recorded code, else the status it returned (`TIMEOUT`, `TASK_FAILED`,
+/// `STOPPED`; 0.7.md, "AWAIT"), as `bn_rt::task_abi` gives compiled code.
+pub(crate) fn core_task_error_value(
+    report: &crate::library_call::ReportTexts,
+    status: i32,
+) -> Value {
     let code = if report.code == 0 {
         status
     } else {

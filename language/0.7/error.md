@@ -28,6 +28,15 @@ owner. An operating-system error number may appear in `Cause`, never in
 `HOST.Env` in [host-env.md](host-env.md), and `HOST.Config` in
 [0.7.md](0.7.md#hostconfig-registry-reads).
 
+A natively implemented library member reports a failure through its call's
+report (`bn_report_set`: a code, the operation, the message and the cause).
+The `Error` the call returns takes the reported code as its `Code` only when
+that code is positive; a call that reports no code, or reports zero or a
+negative code, gives `Code` 1. The status the member returns says only that
+the call failed; it is never the `Code`. The rule is the same on every backend
+(BDFL decision, 2026-12-13), so a module publishes positive codes. A member
+with the stop convention reports a stop, not an `Error`, and is not affected.
+
 Each external module's contract defines which outcomes its operations return,
 which conditions stop the program, and which error constants it exports.
 

@@ -38,10 +38,10 @@ thread_local! {
         std::cell::RefCell::new(Report::default());
 }
 
-/// Records the failure of the current ABI call with only a message (code 1);
-/// the emitted code reads it back into the `Error` it builds.
+/// Records the failure of the current ABI call with only a message (the
+/// fallback code); the emitted code reads it back into the `Error` it builds.
 pub fn set_error(message: impl Into<String>) {
-    set_error_report(1, "", message, "");
+    set_error_report(bn_abi::REPORT_FALLBACK_CODE, "", message, "");
 }
 
 /// Records the full `Error` of the current ABI call.
@@ -155,7 +155,7 @@ fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_
 
 /// The `Error` pointer for a HOST call: null when `failed` is 0, else a
 /// record of the call's recorded report. The recorded operation wins over
-/// `operation`; an unrecorded code is 1.
+/// `operation`; the code follows [`bn_abi::error_code`].
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_take(failed: i32, operation: *const c_char) -> *mut c_char {
@@ -177,7 +177,7 @@ pub extern "C" fn bn_rt_error_take(failed: i32, operation: *const c_char) -> *mu
             &report.operation
         };
         new_record(
-            i64::from(report.code.max(1)),
+            i64::from(bn_abi::error_code(report.code)),
             &report.message,
             operation,
             &report.cause,

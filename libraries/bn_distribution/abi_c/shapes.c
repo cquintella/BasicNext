@@ -953,3 +953,16 @@ int32_t bn_abi_shapes_check_slot_guard(const bn_ctx *ctx, int64_t mode) {
     }
     return fail(ctx, op);
 }
+
+/* Fails with a chosen report: when `report` is set, reports `code` (any
+ * int32_t, zero and negative included); otherwise reports nothing. The status
+ * is `code` when it is nonzero, else SHAPES_ERROR, so the tests can tell the
+ * reported code from the returned status (language/0.7/error.md). */
+int32_t bn_abi_shapes_report_code(const bn_ctx *ctx, int64_t code, int32_t report) {
+    int32_t reported = (int32_t)code;
+    if (report != 0) {
+        (void)bn_report_set(ctx, reported, "BNAbiShapes.Shapes.ReportCode", "reported code",
+                            "chosen by the caller");
+    }
+    return reported != 0 ? reported : SHAPES_ERROR;
+}

@@ -103,6 +103,23 @@ pub const BN_TEXT_UNTERMINATED: i32 = 2;
 /// program; the call's report names the run-time diagnostic in `message`.
 pub const BN_STOP: i32 = 3;
 
+/// The `Error.Code` of a failed call whose report carries no positive code
+/// (language/0.7/error.md).
+pub const REPORT_FALLBACK_CODE: i32 = 1;
+
+/// The `Error.Code` of a failed library call whose report carries `reported`:
+/// the code when positive, else [`REPORT_FALLBACK_CODE`]. The status the
+/// member returned is never the code. One rule for `bni` and `bnc`
+/// (language/0.7/error.md).
+#[must_use]
+pub const fn error_code(reported: i32) -> i32 {
+    if reported > 0 {
+        reported
+    } else {
+        REPORT_FALLBACK_CODE
+    }
+}
+
 /// The longest report text `bn_report_set` will copy, excluding the terminator.
 pub const MAX_REPORT_TEXT_BYTES: usize = 4096;
 
