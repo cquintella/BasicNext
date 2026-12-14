@@ -61,7 +61,8 @@ pub fn set_owner_only_write_mode(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .expect("set owner-only write permissions");
     }
     #[cfg(not(unix))]
     {

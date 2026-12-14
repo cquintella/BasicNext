@@ -214,6 +214,109 @@ BN_EXPORT const bn_library_info bn_error_modes_library_info = {{ 0u, {{{hash_ini
     )
 }
 
+fn run_bni_mode(
+    root: &std::path::Path,
+    config_path: &std::path::Path,
+    main_bn: &std::path::Path,
+) -> String {
+    let out = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", config_path)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "bni failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn run_static_bnc_mode(
+    root: &std::path::Path,
+    static_lib_dir: &std::path::Path,
+    main_bn: &std::path::Path,
+) -> String {
+    let binary = root.join(format!("app_static{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .arg("--library-path")
+            .arg(static_lib_dir)
+            .arg(main_bn)
+            .arg("-o")
+            .arg(&binary),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile static bnc");
+    assert!(
+        compiled.status.success(),
+        "static bnc failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let out = run(Command::new(&binary).current_dir(root), None, TOOL_TIMEOUT)
+        .expect("run static bnc binary");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "static bnc binary failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn run_dynamic_bnc_mode(
+    root: &std::path::Path,
+    config_path: &std::path::Path,
+    main_bn: &std::path::Path,
+) -> String {
+    let binary = root.join(format!("app_dynamic{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .arg("--dynamic-libraries")
+            .arg(main_bn)
+            .arg("-o")
+            .arg(&binary),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile dynamic bnc");
+    assert!(
+        compiled.status.success(),
+        "dynamic bnc failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let out = run(
+        Command::new(&binary)
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", config_path)
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run dynamic bnc binary");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "dynamic bnc binary failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 #[test]
 fn b269_and_report_codes_match_across_bni_static_bnc_and_dynamic_bnc() {
     let header = header_path();
@@ -262,97 +365,9 @@ fn b269_and_report_codes_match_across_bni_static_bnc_and_dynamic_bnc() {
     )
     .expect("write bnconfig.toml");
 
-    // 1. Interpreter (`bni`) loading the shared provider.
-    let bni_out = run(
-        bni()
-            .current_dir(root)
-            .env("BN_HOME", root)
-            .env("BN_HOST_CONFIG", &config_path)
-            .env_remove("BN_LIBRARY_PATH")
-            .arg("run")
-            .arg(&main_bn),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("run bni");
-    assert_eq!(
-        bni_out.status.code(),
-        Some(0),
-        "bni failed: {}",
-        String::from_utf8_lossy(&bni_out.stderr)
-    );
-    let bni_stdout = String::from_utf8_lossy(&bni_out.stdout).into_owned();
-
-    // 2. Static native binary (`bnc --library-path`).
-    let static_bin = root.join(format!("app_static{}", std::env::consts::EXE_SUFFIX));
-    let static_compile = run(
-        bnc()
-            .current_dir(root)
-            .env("BN_HOME", root)
-            .arg("--library-path")
-            .arg(&static_lib_dir)
-            .arg(&main_bn)
-            .arg("-o")
-            .arg(&static_bin),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("compile static bnc");
-    assert!(
-        static_compile.status.success(),
-        "static bnc failed: {}",
-        String::from_utf8_lossy(&static_compile.stderr)
-    );
-    let static_out = run(
-        Command::new(&static_bin).current_dir(root),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("run static bnc binary");
-    assert_eq!(
-        static_out.status.code(),
-        Some(0),
-        "static bnc binary failed: {}",
-        String::from_utf8_lossy(&static_out.stderr)
-    );
-    let static_stdout = String::from_utf8_lossy(&static_out.stdout).into_owned();
-
-    // 3. Dynamic native binary (`bnc --dynamic-libraries`).
-    let dynamic_bin = root.join(format!("app_dynamic{}", std::env::consts::EXE_SUFFIX));
-    let dynamic_compile = run(
-        bnc()
-            .current_dir(root)
-            .env("BN_HOME", root)
-            .arg("--dynamic-libraries")
-            .arg(&main_bn)
-            .arg("-o")
-            .arg(&dynamic_bin),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("compile dynamic bnc");
-    assert!(
-        dynamic_compile.status.success(),
-        "dynamic bnc failed: {}",
-        String::from_utf8_lossy(&dynamic_compile.stderr)
-    );
-    let dynamic_out = run(
-        Command::new(&dynamic_bin)
-            .current_dir(root)
-            .env("BN_HOME", root)
-            .env("BN_HOST_CONFIG", &config_path)
-            .env_remove("BN_LIBRARY_PATH"),
-        None,
-        TOOL_TIMEOUT,
-    )
-    .expect("run dynamic bnc binary");
-    assert_eq!(
-        dynamic_out.status.code(),
-        Some(0),
-        "dynamic bnc binary failed: {}",
-        String::from_utf8_lossy(&dynamic_out.stderr)
-    );
-    let dynamic_stdout = String::from_utf8_lossy(&dynamic_out.stdout).into_owned();
+    let bni_stdout = run_bni_mode(root, &config_path, &main_bn);
+    let static_stdout = run_static_bnc_mode(root, &static_lib_dir, &main_bn);
+    let dynamic_stdout = run_dynamic_bnc_mode(root, &config_path, &main_bn);
 
     assert_eq!(bni_stdout, EXPECTED_OUTPUT, "bni stdout mismatch");
     assert_eq!(static_stdout, EXPECTED_OUTPUT, "static bnc stdout mismatch");
