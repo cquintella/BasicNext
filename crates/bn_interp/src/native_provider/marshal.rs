@@ -24,8 +24,8 @@ pub(super) struct Marshalled {
     pub(super) arguments: Vec<Argument>,
     records: Vec<Vec<u64>>,
     vectors: Vec<crate::native_vector::Packed>,
-    /// Writable regions: the index of their buffer in `vectors` and its layout.
-    regions: Vec<(usize, crate::native_vector::Layout)>,
+    /// Writable regions: indices of their buffers in `vectors`, in parameter order.
+    regions: Vec<usize>,
     held: Vec<*mut std::ffi::c_char>,
 }
 
@@ -34,7 +34,7 @@ impl Marshalled {
     pub(super) fn written_regions(&self) -> Vec<Vec<Value>> {
         self.regions
             .iter()
-            .filter_map(|(index, _layout)| {
+            .filter_map(|index| {
                 self.vectors
                     .get(*index)
                     .map(crate::native_vector::Packed::values)
@@ -210,6 +210,17 @@ fn region_argument(
     marshalled: &mut Marshalled,
     span: Span,
 ) -> Result<Argument, Diagnostic> {
+    if matches!(
+        crate::native_vector::Layout::of(element),
+        Some(crate::native_vector::Layout::String)
+    ) {
+        return Err(crate::type_mismatch(
+            element,
+            "region",
+            library_call(),
+            span,
+        ));
+    }
     let Argument::Vector(argument) = vector_argument(element, value, marshalled, span)? else {
         return Err(crate::type_mismatch(
             element,
@@ -218,11 +229,9 @@ fn region_argument(
             span,
         ));
     };
-    if let Some(layout) = crate::native_vector::Layout::of(element) {
-        marshalled
-            .regions
-            .push((marshalled.vectors.len().saturating_sub(1), layout));
-    }
+    marshalled
+        .regions
+        .push(marshalled.vectors.len().saturating_sub(1));
     Ok(Argument::Region(argument))
 }
 

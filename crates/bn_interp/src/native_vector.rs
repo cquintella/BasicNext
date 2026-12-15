@@ -490,7 +490,11 @@ pub(crate) fn write_regions(
     written: Vec<Vec<Value>>,
     span: Span,
 ) -> Result<(), Diagnostic> {
+    if regions.len() != written.len() {
+        return Err(mismatch("region", span));
+    }
     for (region, values) in regions.iter().zip(written) {
+        let _length = memory.len(region.handle, span)?;
         for (index, value) in values.into_iter().enumerate() {
             *memory.get_mut(region.handle, index, span)? = value;
         }
