@@ -159,6 +159,7 @@ pub struct HostUses {
     pub clock: Option<Span>,
     pub random: Option<Span>,
     pub console: Option<Span>,
+    pub keyboard: Option<Span>,
     pub filesystem: Option<Span>,
     pub net: Option<Span>,
     pub exec: Option<Span>,

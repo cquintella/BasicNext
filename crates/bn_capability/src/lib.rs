@@ -22,6 +22,7 @@ pub enum Capability {
     Random = 5,
     Exec = 6,
     Env = 7,
+    Keyboard = 8,
 }
 
 impl Capability {
@@ -36,6 +37,7 @@ impl Capability {
             Self::Random => "HOST.Random",
             Self::Exec => "HOST.Exec",
             Self::Env => "HOST.Env",
+            Self::Keyboard => "HOST.Keyboard",
         }
     }
 
@@ -53,6 +55,7 @@ pub const POLICY_DISPATCH: u64 = Capability::LibraryDispatch.bit();
 pub const POLICY_RANDOM: u64 = Capability::Random.bit();
 pub const POLICY_EXEC: u64 = Capability::Exec.bit();
 pub const POLICY_ENV: u64 = Capability::Env.bit();
+pub const POLICY_KEYBOARD: u64 = Capability::Keyboard.bit();
 
 /// A set containing only capabilities supported by this policy version.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,7 +71,8 @@ impl CapabilitySet {
             | POLICY_DISPATCH
             | POLICY_RANDOM
             | POLICY_EXEC
-            | POLICY_ENV,
+            | POLICY_ENV
+            | POLICY_KEYBOARD,
     );
 
     /// Rejects any bit the runtime does not recognize.

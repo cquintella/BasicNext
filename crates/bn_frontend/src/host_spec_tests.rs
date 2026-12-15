@@ -5,6 +5,7 @@ fn catalog_contains_every_public_host_capability() {
     for name in [
         "Args",
         "Console",
+        "Keyboard",
         "Clock",
         "Random",
         "FileSystem",
@@ -31,6 +32,7 @@ fn member_catalog_loads_the_host_and_filesystem_namespaces() {
         "HOST.Random",
         "HOST.FileSystem",
         "HOST.Console",
+        "HOST.Keyboard",
         "HOST.Net",
         "HOST.Exec",
         "FS.File",
@@ -67,5 +69,25 @@ fn member_catalog_loads_the_host_and_filesystem_namespaces() {
         1
     );
     assert_eq!(super::host_member_names("HOST.Console").len(), 11);
+    assert_eq!(catalog.members["HOST.Keyboard"].len(), 40);
+    for member in [
+        "KeyAvailable",
+        "PollKey",
+        "IsDown",
+        "Flush",
+        "KEY_NONE",
+        "KEY_UP",
+        "KEY_F12",
+        "KEY_QUIT",
+        "NOT_A_TTY",
+        "UNSUPPORTED",
+        "IO_ERROR",
+        "POLICY_DENIED",
+    ] {
+        assert!(
+            catalog.members["HOST.Keyboard"].contains_key(member),
+            "missing HOST.Keyboard.{member}"
+        );
+    }
     assert!(catalog.members["HOST.Exec"].contains_key("Run"));
 }

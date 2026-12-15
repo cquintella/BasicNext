@@ -233,6 +233,7 @@ pub fn display(ty: &Type) -> String {
         Type::HostClock => "HOST.Clock".into(),
         Type::HostRandom => "HOST.Random".into(),
         Type::HostConsole => "HOST.Console".into(),
+        Type::HostKeyboard => bn_types::HOST_KEYBOARD.into(),
         Type::HostFileSystem => "HOST.FileSystem".into(),
         Type::HostNet => "HOST.Net".into(),
         Type::HostExec => "HOST.Exec".into(),

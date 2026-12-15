@@ -7,6 +7,7 @@ pub(crate) fn host_capability_type(name: &str, span: Span) -> Result<Type, Diagn
     match crate::host_spec::capability(name) {
         Some(crate::host_spec::Capability::Args) => Ok(Type::HostArgs),
         Some(crate::host_spec::Capability::Console) => Ok(Type::HostConsole),
+        Some(crate::host_spec::Capability::Keyboard) => Ok(Type::HostKeyboard),
         Some(crate::host_spec::Capability::Clock) => Ok(Type::HostClock),
         Some(crate::host_spec::Capability::Random) => Ok(Type::HostRandom),
         Some(crate::host_spec::Capability::FileSystem) => Ok(Type::HostFileSystem),
@@ -66,6 +67,7 @@ fn member_target_unguarded(object: &Type, name: &str) -> Option<MemberTarget> {
         Type::HostConfig => Some(crate::host_spec::Capability::Config),
         Type::HostNativeHandle => Some(crate::host_spec::Capability::NativeHandle),
         Type::HostConsole => Some(crate::host_spec::Capability::Console),
+        Type::HostKeyboard => Some(crate::host_spec::Capability::Keyboard),
         _ => None,
     };
     if let Some(capability) = host_capability {

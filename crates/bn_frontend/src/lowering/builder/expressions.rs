@@ -182,6 +182,13 @@ impl Builder<'_> {
                         ty,
                         span: expression.span,
                     }
+                } else if ty == Type::HostKeyboard {
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Type(bn_types::HOST_KEYBOARD.into()),
+                        ty,
+                        span: expression.span,
+                    }
                 } else if ty == Type::HostNativeHandle {
                     Instruction::Constant {
                         destination,

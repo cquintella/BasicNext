@@ -35,6 +35,7 @@ pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constan
         }
         "NativeHandle" => Ok(Constant::Type(bn_types::HOST_NATIVE_HANDLE.into())),
         "Config" => Ok(Constant::Type(bn_types::HOST_CONFIG.into())),
+        "Keyboard" => Ok(Constant::Type(bn_types::HOST_KEYBOARD.into())),
         "NumProcs" => Ok(Constant::Function("HOST.NumProcs".into())),
         _ => Err(ir_error(format!("HOST.{name} cannot be lowered"), span)),
     }
@@ -187,6 +188,7 @@ pub(crate) fn is_namespace_type(ty: &Type) -> bool {
             | Type::HostClock
             | Type::HostRandom
             | Type::HostConsole
+            | Type::HostKeyboard
             | Type::HostFileSystem
             | Type::HostNet
             | Type::HostExec
@@ -277,6 +279,7 @@ pub(crate) fn host_uses(model: &SemanticModel) -> bn_ir::HostUses {
             Type::HostClock => &mut uses.clock,
             Type::HostRandom => &mut uses.random,
             Type::HostConsole => &mut uses.console,
+            Type::HostKeyboard => &mut uses.keyboard,
             Type::HostFileSystem => &mut uses.filesystem,
             Type::HostNet => &mut uses.net,
             Type::HostExec => &mut uses.exec,
@@ -294,6 +297,7 @@ pub(crate) fn merged_uses(first: &bn_ir::HostUses, other: &bn_ir::HostUses) -> b
         clock: first.clock.or(other.clock),
         random: first.random.or(other.random),
         console: first.console.or(other.console),
+        keyboard: first.keyboard.or(other.keyboard),
         filesystem: first.filesystem.or(other.filesystem),
         net: first.net.or(other.net),
         exec: first.exec.or(other.exec),
@@ -351,6 +355,12 @@ pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Cons
                 .find(|(code, _)| *code == name)?
                 .1
         }
+        Type::HostKeyboard => {
+            bn_types::error_codes::keyboard::ALL
+                .iter()
+                .find(|(code, _)| *code == name)?
+                .1
+        }
         _ => return None,
     };
     Some(Constant::Integer(value.to_string()))
@@ -375,6 +385,7 @@ pub(crate) fn namespace_function(object_type: &Type, name: &str, prefix: &str) -
         Type::HostExec => Some(format!("HOST.Exec.{name}")),
         Type::HostEnv => Some(format!("HOST.Env.{name}")),
         Type::HostConfig => Some(format!("HOST.Config.{name}")),
+        Type::HostKeyboard => Some(format!("{}.{name}", bn_types::HOST_KEYBOARD)),
         _ => None,
     }
 }

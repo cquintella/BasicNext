@@ -788,6 +788,7 @@ fn constant_matches_type(value: &super::Constant, ty: &Type) -> bool {
                 | Type::HostExec
                 | Type::HostEnv
                 | Type::HostConfig
+                | Type::HostKeyboard
                 | Type::HostNativeHandle
         ),
         super::Constant::HostConsole => matches!(ty, Type::HostConsole),

@@ -104,6 +104,7 @@ impl Catalog {
 pub(crate) enum Capability {
     Args,
     Console,
+    Keyboard,
     Clock,
     Random,
     FileSystem,
@@ -126,6 +127,7 @@ impl Capability {
         match self {
             Self::Args => "HOST.Args",
             Self::Console => bn_capability::Capability::Console.name(),
+            Self::Keyboard => bn_capability::Capability::Keyboard.name(),
             Self::Clock => bn_capability::Capability::Clock.name(),
             Self::Random => bn_capability::Capability::Random.name(),
             Self::FileSystem => bn_capability::Capability::FileSystem.name(),
@@ -139,9 +141,10 @@ impl Capability {
     }
 }
 
-const CAPABILITIES: [Capability; 11] = [
+const CAPABILITIES: [Capability; 12] = [
     Capability::Args,
     Capability::Console,
+    Capability::Keyboard,
     Capability::Clock,
     Capability::Random,
     Capability::FileSystem,
@@ -211,6 +214,10 @@ fn declare_error_codes(catalog: &mut Catalog) {
             bn_types::HOST_CONFIG,
             &bn_types::error_codes::config::ALL[..],
         ),
+        (
+            bn_types::HOST_KEYBOARD,
+            &bn_types::error_codes::keyboard::ALL[..],
+        ),
     ] {
         let members = catalog
             .members
@@ -253,6 +260,7 @@ pub(crate) fn catalog() -> Catalog {
     members5::declare_exec(&mut catalog);
     members6::declare_env(&mut catalog);
     members6::declare_config(&mut catalog);
+    members6::declare_keyboard(&mut catalog);
     declare_error_codes(&mut catalog);
     catalog
 }
