@@ -129,7 +129,7 @@ that release's source when `cargo` is installed), plus the standard-library
 modules, the diagnostics catalog, and the man pages. It uses `sudo` only when
 the prefix is not writable, and builds from source with `cargo` when the
 release has no binary for your platform. Skip the menu with `--prefix DIR`;
-pin a release with `BN_VERSION=v0.7.2`. The install writes
+pin a release with `BN_VERSION=v0.7.4`. The install writes
 `$HOME/.basicnext/uninstall.sh`.
 
 **Windows (PowerShell)**
@@ -149,7 +149,7 @@ SHA-256 against `SHA256SUMS`; without a `bnr.exe` asset, as in 0.6.9, it builds
 the REPL from source when `cargo` is installed), the standard-library modules,
 and the diagnostics catalog, updates the user `PATH`, and writes
 `%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
-`$env:BN_VERSION = 'v0.7.2'`.
+`$env:BN_VERSION = 'v0.7.4'`.
 
 Or from a local repository checkout:
 
@@ -198,6 +198,12 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/parallel-examples.md`](examples/parallel-examples.md) | `BNDispatch`, including a parallel computation of pi |
 
 ## Release notes
+
+### 0.7.4
+
+- **Unified native error codes**: a native report code becomes `Error.Code` only when positive; absent, zero, or negative report codes normalize to fallback `1` identically across `bni`, static `bnc`, and `bnc --dynamic-libraries`, while preserving `Operation`, `Message`, and `Cause` and clearing stale thread-local reports before each call.
+- **Generic ABI and linker boundaries**: core frontend, IR, LLVM emission, and static/dynamic archive verification resolve declared native providers and custom C symbols independently of `bn_*` prefixes (including Mach-O archives and objects) and diagnose invalid descriptors or missing providers cleanly.
+- **Consolidated core rules and gates**: shared `HOST` operation names, diagnostic constructors, result-convention flag resolution, and duration statistics remove duplicated core logic, backed by full gate regression tests and a stricter catalog constant lexer.
 
 ### 0.7.2
 
