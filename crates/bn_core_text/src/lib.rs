@@ -24,6 +24,7 @@
 pub mod builtin;
 pub mod civil;
 pub mod console_buffer;
+pub mod keyboard;
 pub mod output_tail;
 pub mod temporal;
 pub mod timezone;

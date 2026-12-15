@@ -134,3 +134,94 @@ pub mod config {
         ("POLICY_DENIED", POLICY_DENIED),
     ];
 }
+
+/// `HOST.Keyboard` portable error codes and key code constants (language/0.7/keyboard.md).
+pub mod keyboard {
+    // Portable Error.Code constants (positive).
+    pub const NOT_A_TTY: i32 = 1;
+    pub const UNSUPPORTED: i32 = 2;
+    pub const IO_ERROR: i32 = 3;
+    pub const POLICY_DENIED: i32 = 4;
+
+    // Reserved empty-queue sentinel and standard ASCII control keys.
+    pub const KEY_NONE: i32 = 0;
+    pub const KEY_BACKSPACE: i32 = 8;
+    pub const KEY_TAB: i32 = 9;
+    pub const KEY_ENTER: i32 = 13;
+    pub const KEY_ESC: i32 = 27;
+    pub const KEY_SPACE: i32 = 32;
+
+    // Navigation and editing keys (1000+).
+    pub const KEY_UP: i32 = 1001;
+    pub const KEY_DOWN: i32 = 1002;
+    pub const KEY_LEFT: i32 = 1003;
+    pub const KEY_RIGHT: i32 = 1004;
+    pub const KEY_HOME: i32 = 1005;
+    pub const KEY_END: i32 = 1006;
+    pub const KEY_PAGE_UP: i32 = 1007;
+    pub const KEY_PAGE_DOWN: i32 = 1008;
+    pub const KEY_INSERT: i32 = 1009;
+    pub const KEY_DELETE: i32 = 1010;
+
+    // Function keys F1..F12.
+    pub const KEY_F1: i32 = 1011;
+    pub const KEY_F2: i32 = 1012;
+    pub const KEY_F3: i32 = 1013;
+    pub const KEY_F4: i32 = 1014;
+    pub const KEY_F5: i32 = 1015;
+    pub const KEY_F6: i32 = 1016;
+    pub const KEY_F7: i32 = 1017;
+    pub const KEY_F8: i32 = 1018;
+    pub const KEY_F9: i32 = 1019;
+    pub const KEY_F10: i32 = 1020;
+    pub const KEY_F11: i32 = 1021;
+    pub const KEY_F12: i32 = 1022;
+
+    // Modifiers (for IsDown).
+    pub const KEY_SHIFT: i32 = 1031;
+    pub const KEY_CTRL: i32 = 1032;
+    pub const KEY_ALT: i32 = 1033;
+
+    // Host window-close event code.
+    pub const KEY_QUIT: i32 = 1099;
+
+    /// Member name and value of every `HOST.Keyboard` constant (error codes and key codes).
+    pub const ALL: [(&str, i32); 36] = [
+        ("NOT_A_TTY", NOT_A_TTY),
+        ("UNSUPPORTED", UNSUPPORTED),
+        ("IO_ERROR", IO_ERROR),
+        ("POLICY_DENIED", POLICY_DENIED),
+        ("KEY_NONE", KEY_NONE),
+        ("KEY_BACKSPACE", KEY_BACKSPACE),
+        ("KEY_TAB", KEY_TAB),
+        ("KEY_ENTER", KEY_ENTER),
+        ("KEY_ESC", KEY_ESC),
+        ("KEY_SPACE", KEY_SPACE),
+        ("KEY_UP", KEY_UP),
+        ("KEY_DOWN", KEY_DOWN),
+        ("KEY_LEFT", KEY_LEFT),
+        ("KEY_RIGHT", KEY_RIGHT),
+        ("KEY_HOME", KEY_HOME),
+        ("KEY_END", KEY_END),
+        ("KEY_PAGE_UP", KEY_PAGE_UP),
+        ("KEY_PAGE_DOWN", KEY_PAGE_DOWN),
+        ("KEY_INSERT", KEY_INSERT),
+        ("KEY_DELETE", KEY_DELETE),
+        ("KEY_F1", KEY_F1),
+        ("KEY_F2", KEY_F2),
+        ("KEY_F3", KEY_F3),
+        ("KEY_F4", KEY_F4),
+        ("KEY_F5", KEY_F5),
+        ("KEY_F6", KEY_F6),
+        ("KEY_F7", KEY_F7),
+        ("KEY_F8", KEY_F8),
+        ("KEY_F9", KEY_F9),
+        ("KEY_F10", KEY_F10),
+        ("KEY_F11", KEY_F11),
+        ("KEY_F12", KEY_F12),
+        ("KEY_SHIFT", KEY_SHIFT),
+        ("KEY_CTRL", KEY_CTRL),
+        ("KEY_ALT", KEY_ALT),
+        ("KEY_QUIT", KEY_QUIT),
+    ];
+}

@@ -208,3 +208,93 @@ fn bni_run_with_invalid_host_config_prints_catalog_config_invalid_line() {
         "expected CONFIG_INVALID prefix, got: {stderr}"
     );
 }
+
+#[test]
+fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
+    use bn_core_text::keyboard::{KeyboardState, MAX_KEYBOARD_QUEUE};
+    use bn_types::error_codes::keyboard as kb;
+
+    let mut state = KeyboardState::new(false);
+    assert!(!state.key_available());
+    assert_eq!(state.poll_key(), kb::KEY_NONE);
+    assert_eq!(state.is_down(i32::from(b'a')), None);
+
+    // Printable ASCII (case-sensitive), controls, arrows, nav, F1..F12, standalone ESC.
+    state.feed_bytes(
+        b"AaW 0\r\n\t\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1bOP\x1bOQ\x1b[24~\x1b[5~\x1b[3~\x1b",
+    );
+    state.finish_pending_escape();
+    assert!(state.key_available());
+
+    let expected = [
+        i32::from(b'A'),
+        i32::from(b'a'),
+        i32::from(b'W'),
+        kb::KEY_SPACE,
+        i32::from(b'0'),
+        kb::KEY_ENTER,
+        kb::KEY_ENTER,
+        kb::KEY_TAB,
+        kb::KEY_BACKSPACE,
+        kb::KEY_UP,
+        kb::KEY_DOWN,
+        kb::KEY_LEFT,
+        kb::KEY_RIGHT,
+        kb::KEY_F1,
+        kb::KEY_F2,
+        kb::KEY_F12,
+        kb::KEY_PAGE_UP,
+        kb::KEY_DELETE,
+        kb::KEY_ESC,
+    ];
+    for code in expected {
+        assert_eq!(state.poll_key(), code);
+    }
+    assert_eq!(state.poll_key(), kb::KEY_NONE);
+    assert!(!state.key_available());
+
+    // Kitty CSI-u press, shifted uppercase, repeat, release, and IsDown tracking.
+    let mut kitty = KeyboardState::new(true);
+    kitty.feed_bytes(b"\x1b[97;1:1u\x1b[97:65;2:1u\x1b[1;1:1A");
+    assert_eq!(kitty.is_down(i32::from(b'a')), Some(true));
+    assert_eq!(kitty.is_down(i32::from(b'A')), Some(true));
+    assert_eq!(kitty.is_down(kb::KEY_UP), Some(true));
+    assert_eq!(kitty.poll_key(), i32::from(b'a'));
+    assert_eq!(kitty.poll_key(), i32::from(b'A'));
+    assert_eq!(kitty.poll_key(), kb::KEY_UP);
+    // Flush clears pending queue without clearing live held-key state.
+    kitty.feed_bytes(b"\x1b[98;1:1u");
+    assert!(kitty.key_available());
+    kitty.flush();
+    assert!(!kitty.key_available());
+    assert_eq!(kitty.is_down(i32::from(b'b')), Some(true));
+    // Release clears held-key state and does not enqueue a key.
+    kitty.feed_bytes(b"\x1b[97;1:3u\x1b[1;1:3A");
+    assert_eq!(kitty.is_down(i32::from(b'a')), Some(false));
+    assert_eq!(kitty.is_down(kb::KEY_UP), Some(false));
+    assert!(!kitty.key_available());
+
+    // Win32 key events translate identically and track press/release.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_key(0x26, 0, true); // VK_UP down
+    win.feed_win32_key(0x10, 0, true); // VK_SHIFT down
+    win.feed_win32_key(0x41, u16::from(b'A'), true);
+    assert_eq!(win.is_down(kb::KEY_UP), Some(true));
+    assert_eq!(win.is_down(kb::KEY_SHIFT), Some(true));
+    assert_eq!(win.poll_key(), kb::KEY_UP);
+    assert_eq!(win.poll_key(), kb::KEY_SHIFT);
+    assert_eq!(win.poll_key(), i32::from(b'A'));
+    win.feed_win32_key(0x26, 0, false); // VK_UP up
+    assert_eq!(win.is_down(kb::KEY_UP), Some(false));
+    assert!(!win.key_available());
+
+    // Bounded 1024-key queue (DEC-70): excess bytes are dropped cleanly.
+    let mut bounded = KeyboardState::new(false);
+    let flood = vec![b'x'; MAX_KEYBOARD_QUEUE + 256];
+    bounded.feed_bytes(&flood);
+    let mut drained = 0;
+    while bounded.poll_key() != kb::KEY_NONE {
+        drained += 1;
+    }
+    assert_eq!(drained, MAX_KEYBOARD_QUEUE);
+}
