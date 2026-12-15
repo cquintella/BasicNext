@@ -129,7 +129,7 @@ that release's source when `cargo` is installed), plus the standard-library
 modules, the diagnostics catalog, and the man pages. It uses `sudo` only when
 the prefix is not writable, and builds from source with `cargo` when the
 release has no binary for your platform. Skip the menu with `--prefix DIR`;
-pin a release with `BN_VERSION=v0.7.4`. The install writes
+pin a release with `BN_VERSION=v0.7.5`. The install writes
 `$HOME/.basicnext/uninstall.sh`.
 
 **Windows (PowerShell)**
@@ -149,7 +149,7 @@ SHA-256 against `SHA256SUMS`; without a `bnr.exe` asset, as in 0.6.9, it builds
 the REPL from source when `cargo` is installed), the standard-library modules,
 and the diagnostics catalog, updates the user `PATH`, and writes
 `%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
-`$env:BN_VERSION = 'v0.7.4'`.
+`$env:BN_VERSION = 'v0.7.5'`.
 
 Or from a local repository checkout:
 
@@ -198,6 +198,12 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/parallel-examples.md`](examples/parallel-examples.md) | `BNDispatch`, including a parallel computation of pi |
 
 ## Release notes
+
+### 0.7.5
+
+- **`HOST.Console` extensions and hardening**: added `HideCursor()`, `ShowCursor()`, `Flush()`, `ReadAt(column, row)` (in-memory shadow screen buffer), `NumColors()`, `SetForeground(color)`, `Cls(color)`, and 4-argument `PrintAt(column, row, text, color)` using 24-bit sRGB `UINT32` (`0x00RRGGBB`) colors with `OUT_OF_RANGE` validation above `0x00FFFFFF`, automatic 256/16/`NO_COLOR` quantization, bounded 64 KiB frame buffering, Win32 VT enablement, and automatic cursor/SGR restoration on exit, trap, and `bnr` REPL termination.
+- **Core ABI 0 dynamic provider hardening**: added `AbiType::Region` marshalling preserving vector element types, load-time `DispatchPlan` validation in `bn_native_loader`, unified `binding 2` descriptor resolution onto `bn_frontend`, and 3-mode (`bni`, static `bnc`, `bnc --dynamic-libraries`) end-to-end ABI 0 parity verification.
+- **Re-export lint and tooling**: `EXPORT IMPORT` no longer emits spurious `UNUSED_IMPORT` warnings when the re-exporting module has no local references to the alias; updated `logo.png` and console examples (`console_tour.bn`, `game_of_life.bn`, `language-tour.bn`).
 
 ### 0.7.4
 
