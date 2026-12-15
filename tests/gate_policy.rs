@@ -547,8 +547,8 @@ const TREE_RULES: &[GateSpec] = &[
         member: Member::Named("crates/bn_lib_gate_probe"),
         stale: Stale::Configuration(&[Step::Replace(
             "tests/shared_logic.allow",
-            "literal\tHOST.FileSystem.DeleteFile\t",
-            "literal\tgate probe stale literal of no crate\tgone\nliteral\tHOST.FileSystem.DeleteFile\t",
+            "window\tcrates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)\t",
+            "literal\tgate probe stale literal of no crate\tgone\nwindow\tcrates/bn_ir/src/model.rs|crates/bn_runtime_instrumentation/src/events.rs (2)\t",
         )]),
         unavailable: Unavailable::Steps(&[Step::Remove("tests/shared_logic.allow")]),
     },
