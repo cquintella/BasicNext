@@ -49,21 +49,28 @@ stream macros and do not require the import.
 IMPORT HOST.Console AS CON
 
 CON.Cls()
-CON.Beep()
+CON.HideCursor()
+CON.SetForeground(0x00FF00)
 CON.PrintAt(1, 1, "ready")
+CON.Flush()
 LET cols AS INTEGER = CON.NumCols()
 LET rows AS INTEGER = CON.NumRows()
+LET colors AS INTEGER = CON.NumColors()
+LET ch AS STRING = CON.ReadAt(1, 1)
+CON.ShowCursor()
 ```
 
 `HOST.Console.Cls()` and `HOST.Console.Beep()` are also valid without an
-alias. `Cls` writes the portable ANSI erase-display-and-home sequence;
-`Beep` writes ASCII BEL. Both remain available when standard output is
-piped.
+alias. `Cls` writes the portable ANSI erase-display-and-home sequence
+(optionally filling with a `UINT32` `0x00RRGGBB` background color);
+`Beep`, `HideCursor`, `ShowCursor`, `Flush`, and `SetForeground` remain
+available when standard output is piped.
 
-`PrintAt`, `NumCols`, and `NumRows` require a TTY. If a call executes and
-stdout is not a TTY, that call raises `HOST_CAPABILITY_UNAVAILABLE`. A
-call that does not run does not fail. The method contract is
-[console.md](console.md).
+`PrintAt`, `ReadAt`, `NumCols`, `NumRows`, and `NumColors` require a TTY.
+If a call executes and stdout is not a TTY, that call raises
+`HOST_CAPABILITY_UNAVAILABLE`. A call that does not run does not fail. The
+method contract is [console.md](console.md) (including 0.7.4 additions,
+BDFL decision, 2026-12-15).
 
 The reference `bni run` command provides `HOST.Console`.
 

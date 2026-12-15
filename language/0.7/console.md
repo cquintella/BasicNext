@@ -56,11 +56,19 @@ LET rows AS INTEGER = CON.NumRows()
 
 | Method | Meaning |
 | --- | --- |
-| `Cls() AS VOID` | Clear the display and home the cursor. ANSI erase + home. Available when piped. |
-| `Beep() AS VOID` | ASCII BEL. Available when piped. |
-| `PrintAt(column AS INTEGER, row AS INTEGER, text AS STRING) AS VOID` | Write `text` at 1-based `(column, row)`. No newline. Cursor ends after the last character. ANSI CUP. |
+| `Cls() AS VOID` | Clear the display, reset any active colors, and home the cursor. ANSI erase + home. Available when piped. |
+| `Cls(color AS UINT32) AS VOID` | Validate `color <= 0x00FFFFFF` (`OUT_OF_RANGE` otherwise), set the active background color, clear the display with that background, and home the cursor. Available when piped (BDFL decision, 2026-12-15). |
+| `Beep() AS VOID` | ASCII BEL. Flushes any buffered console output first. Available when piped. |
+| `HideCursor() AS VOID` | Hide the terminal cursor (ANSI `ESC[?25l`). Safe no-op when piped; restored automatically on program exit (BDFL decision, 2026-12-15). |
+| `ShowCursor() AS VOID` | Show the terminal cursor (ANSI `ESC[?25h`). Safe no-op when piped (BDFL decision, 2026-12-15). |
+| `Flush() AS VOID` | Flush buffered `HOST.Console` output to standard output at once so complete frames render without tearing (BDFL decision, 2026-12-15). |
+| `SetForeground(color AS UINT32) AS VOID` | Validate `color <= 0x00FFFFFF` (`OUT_OF_RANGE` otherwise) and set the persistent foreground color (BDFL decision, 2026-12-15). |
+| `PrintAt(column AS INTEGER, row AS INTEGER, text AS STRING) AS VOID` | Write `text` at 1-based `(column, row)` and update the shadow screen buffer. No newline. Cursor ends after the last character. ANSI CUP. |
+| `PrintAt(column AS INTEGER, row AS INTEGER, text AS STRING, color AS UINT32) AS VOID` | Same as `PrintAt`, applying `color` (`<= 0x00FFFFFF`, else `OUT_OF_RANGE`) only for this call and restoring the active foreground afterward (BDFL decision, 2026-12-15). |
+| `ReadAt(column AS INTEGER, row AS INTEGER) AS STRING` | Return the 1-character string at 1-based `(column, row)` from the process shadow buffer (`" "` if unwritten; resize preserves intersection). Raises `INDEX_OUT_OF_BOUNDS` outside the window and `HOST_CAPABILITY_UNAVAILABLE` if not a TTY (BDFL decision, 2026-12-15). |
 | `NumCols() AS INTEGER` | Current window width in terminal cells. Not cached at `Start`. TTY required. |
 | `NumRows() AS INTEGER` | Current window height in terminal cells. Not cached at `Start`. TTY required. |
+| `NumColors() AS INTEGER` | Supported terminal color count (`0`, `16`, `256`, or `16777216`). TTY required (BDFL decision, 2026-12-15). |
 
 `PrintAt` does not concatenate like `PRINT`. A coordinate outside the current
 window, or a string that would extend past `NumCols` on that row, raises
@@ -68,17 +76,35 @@ window, or a string that would extend past `NumCols` on that row, raises
 cells: one Unicode scalar per cell. Combining marks and East Asian wide
 glyphs are outside 0.2 (they still occupy one cell in this check).
 
-String and vector indices are 0-based. `PrintAt` cells are 1-based. `(1, 1)`
+`ReadAt(column, row)` uses the same 1-based coordinate check (`INDEX_OUT_OF_BOUNDS`
+when `column < 1`, `row < 1`, `column > NumCols`, or `row > NumRows`).
+Because POSIX terminals provide no portable read-back escape sequence, the
+process maintains an in-memory shadow buffer updated by `PrintAt` and cleared
+by `Cls` (BDFL decision, 2026-12-15).
+
+Colors are 24-bit sRGB `UINT32` values encoded as `0x00RRGGBB`. Any value above
+`0x00FFFFFF` raises `OUT_OF_RANGE`. When `NumColors()` is less than
+`16777216`, colors quantize automatically to 256-color (`ESC[38;5;Nm`) or
+16-color ANSI SGR, or are omitted when `0`. On normal exit or trap, the
+runtime flushes buffered console output and restores cursor visibility and
+default terminal SGR attributes if modified (BDFL decision, 2026-12-15).
+
+Buffered `HOST.Console` output is also flushed automatically before `PRINT`,
+`EPRINT`, `INPUT()`, and `Beep()` so output order stays preserved.
+
+String and vector indices are 0-based. `PrintAt` and `ReadAt` cells are 1-based. `(1, 1)`
 is the top-left cell.
 
-If `PrintAt`, `NumCols`, or `NumRows` **runs** and stdout is not a TTY, that
-call raises `HOST_CAPABILITY_UNAVAILABLE`. Piped `PRINT`, `INPUT()`, `Cls`,
-and `Beep` still run.
+If `PrintAt`, `ReadAt`, `NumCols`, `NumRows`, or `NumColors` **runs** and stdout
+is not a TTY, that call raises `HOST_CAPABILITY_UNAVAILABLE`. Piped `PRINT`,
+`INPUT()`, `Cls`, `Beep`, `HideCursor`, `ShowCursor`, `Flush`, and `SetForeground`
+still run.
 
-The Jupyter 0.2 kernel is not a TTY: `PrintAt` / `NumCols` / `NumRows` are
-unavailable there. Stream I/O and `Cls` / `Beep` ANSI sequences go to the
+The Jupyter 0.2 kernel is not a TTY: `PrintAt` / `ReadAt` / `NumCols` / `NumRows` /
+`NumColors` are unavailable there. Stream I/O and `Cls` / `Beep` ANSI sequences go to the
 cell output; `INPUT()` uses Jupyter stdin.
 
 Reference implementation: CSI CUP for `PrintAt`, ANSI erase+home for `Cls`,
+`ESC[?25l`/`ESC[?25h` for cursor visibility, SGR 24-bit/256/16 for colors,
 `ioctl` or Win32 console buffer size for `NumCols`/`NumRows`. No ncurses
 crate and no extra dependency.
