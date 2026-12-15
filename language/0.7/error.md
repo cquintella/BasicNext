@@ -25,7 +25,8 @@ A capability or module publishes its codes as `INTEGER` constants
 owner. An operating-system error number may appear in `Cause`, never in
 `Code`. Code tables: `HOST.FileSystem` in [host.md](host.md), `HOST.Net` in
 [host-net.md](host-net.md), `HOST.Exec` in [0.7.md](0.7.md#hostexec-051),
-`HOST.Env` in [host-env.md](host-env.md), and `HOST.Config` in
+`HOST.Env` in [host-env.md](host-env.md), `HOST.Keyboard` in
+[keyboard.md](keyboard.md), and `HOST.Config` in
 [0.7.md](0.7.md#hostconfig-registry-reads).
 
 A natively implemented library member reports a failure through its call's

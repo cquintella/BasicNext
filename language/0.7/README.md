@@ -21,6 +21,7 @@
 | [`host-exec.md`](host-exec.md) | Host capability: `HOST.Exec` process execution contract |
 | [`host-net.md`](host-net.md) | Host capability: `HOST.Net` socket capability contract |
 | [`host.md`](host.md) | Host capability catalog, binding semantics, and provider rules |
+| [`keyboard.md`](keyboard.md) | Host capability: `HOST.Keyboard` non-blocking keyboard input contract |
 | [`ide-tooling.md`](ide-tooling.md) | LSP and DAP editor tooling protocol contracts |
 | [`memory-migration.md`](memory-migration.md) | Memory model migration guide (legacy scopes to ARC) |
 | [`temporal.md`](temporal.md) | Scalar types `DATE`, `TIME`, and `TIMESTAMP` operations |

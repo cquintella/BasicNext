@@ -74,6 +74,28 @@ BDFL decision, 2026-12-15).
 
 The reference `bni run` command provides `HOST.Console`.
 
+## Keyboard
+
+`HOST.Keyboard` is the named non-blocking keyboard capability (BDFL decision,
+2026-12-15). An optional `IMPORT HOST.Keyboard AS KB` alias has the same type
+as `HOST.Keyboard`.
+
+```basic
+IMPORT HOST.Keyboard AS KB
+
+LET avail AS BOOLEAN OR Error = KB.KeyAvailable()
+LET key AS INTEGER OR Error = KB.PollKey()
+LET held AS BOOLEAN OR Error = KB.IsDown(KB.KEY_UP)
+LET cleared AS VOID OR Error = KB.Flush()
+```
+
+All operations are non-blocking and return `T OR Error`. `PollKey()` returns `0`
+(`KEY_NONE`) when the queue is empty and never returns `Error` for an empty
+queue. Key constants (`KEY_NONE`, ASCII controls, `KEY_UP`..`KEY_F12`,
+`KEY_SHIFT`/`KEY_CTRL`/`KEY_ALT`, `KEY_QUIT`) and portable error codes
+(`NOT_A_TTY`, `UNSUPPORTED`, `IO_ERROR`, `POLICY_DENIED`) are defined in
+[keyboard.md](keyboard.md).
+
 ## Clocks
 
 `HOST.Clock` separates nondeterministic clock acquisition from pure timestamp
