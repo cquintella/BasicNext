@@ -1718,11 +1718,6 @@ crates/bn_rt/src/file_error.rs	prose	write to
 crates/bn_rt/src/lib.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_rt/src/lib.rs	identifier	HOST.Clock
 crates/bn_rt/src/lib.rs	identifier	HOST.Clock
-crates/bn_rt/src/lib.rs	identifier	HOST.Console
-crates/bn_rt/src/lib.rs	identifier	HOST.Console
-crates/bn_rt/src/lib.rs	identifier	HOST.Console
-crates/bn_rt/src/lib.rs	identifier	HOST.Console
-crates/bn_rt/src/lib.rs	identifier	HOST.Console
 crates/bn_rt/src/lib.rs	identifier	HOST.Console.PrintAt
 crates/bn_rt/src/lib.rs	identifier	HOST.Random
 crates/bn_rt/src/lib.rs	identifier	HOST.Random

@@ -80,8 +80,8 @@ pub use vector_abi::{Row, bn_rt_vector_nest};
 
 pub use bn_core_fs::FsEntryPolicy;
 pub use console::{
-    ConsoleError, ConsoleSession, MAX_RGB_COLOR, beep, cls, flush_process_console, num_cols,
-    num_rows, print_at, restore_process_console,
+    ConsoleError, ConsoleSession, MAX_PENDING_CONSOLE_BYTES, MAX_RGB_COLOR, beep, cls,
+    flush_process_console, num_cols, num_rows, print_at, restore_process_console,
 };
 pub use error_abi::{
     bn_rt_error_code, bn_rt_error_field, bn_rt_error_print, bn_rt_error_take, bn_rt_error_wrap,
@@ -231,7 +231,7 @@ fn console_status(result: Result<(), ConsoleError>) -> i32 {
 
 fn console_print_at_abi(column: i32, row: i32, text: *const c_char, color: Option<u32>) -> i32 {
     if !policy::allows(policy::POLICY_CONSOLE) {
-        denied("HOST.Console");
+        denied(bn_catalog::console::CAPABILITY_CONSOLE);
         return 2;
     }
     let Some(text) = c_str(text) else {
@@ -254,14 +254,7 @@ fn console_print_at_abi(column: i32, row: i32, text: *const c_char, color: Optio
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.Cls.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_cls() -> i32 {
-    crate::ffi_boundary_abi::guarded(1, || {
-        if !policy::allows(policy::POLICY_CONSOLE) {
-            denied("HOST.Console");
-            return 2;
-        }
-        let result = console::with_process_console_bounded(|session, pending| session.cls(pending));
-        console_status(result)
-    })
+    console_status_call(|session, pending| session.cls(pending))
 }
 
 fn console_status_call(
@@ -278,6 +271,24 @@ fn console_status_call(
     })
 }
 
+fn console_i32_call(
+    action: impl FnOnce() -> Result<i32, ConsoleError> + std::panic::UnwindSafe,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(-1, || {
+        if !policy::allows(policy::POLICY_CONSOLE) {
+            denied(bn_catalog::console::CAPABILITY_CONSOLE);
+            return -2;
+        }
+        match action() {
+            Ok(value) => value,
+            Err(error) => {
+                emit_console_error(&error);
+                -1
+            }
+        }
+    })
+}
+
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.Cls(color).
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_cls_color(color: u32) -> i32 {
@@ -289,7 +300,7 @@ pub extern "C" fn bn_rt_console_cls_color(color: u32) -> i32 {
 pub extern "C" fn bn_rt_console_beep() -> i32 {
     crate::ffi_boundary_abi::guarded(1, || {
         if !policy::allows(policy::POLICY_CONSOLE) {
-            denied("HOST.Console");
+            denied(bn_catalog::console::CAPABILITY_CONSOLE);
             return 2;
         }
         let queued = console::with_process_console(|session, pending| session.beep(pending));
@@ -350,20 +361,7 @@ pub extern "C" fn bn_rt_console_set_foreground(color: u32) -> i32 {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.NumColors.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_num_colors() -> i32 {
-    crate::ffi_boundary_abi::guarded(-1, || {
-        if !policy::allows(policy::POLICY_CONSOLE) {
-            denied(bn_catalog::console::CAPABILITY_CONSOLE);
-            return -2;
-        }
-        let result = console::with_process_console(|session, _| session.num_colors());
-        match result {
-            Ok(value) => value,
-            Err(error) => {
-                emit_console_error(&error);
-                -1
-            }
-        }
-    })
+    console_i32_call(|| console::with_process_console(|session, _| session.num_colors()))
 }
 
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.ReadAt.
@@ -371,6 +369,9 @@ pub extern "C" fn bn_rt_console_num_colors() -> i32 {
 pub extern "C" fn bn_rt_console_read_at(column: i32, row: i32, out: *mut *mut c_char) -> i32 {
     crate::ffi_boundary_abi::guarded(1, || {
         if out.is_null() || !out.is_aligned() {
+            emit_console_error(&ConsoleError::Unavailable(
+                bn_catalog::console::ERR_INVALID_OUT_SLOT,
+            ));
             return 1;
         }
         // SAFETY: `out` is checked non-null and aligned, pointing at caller-allocated slot.
@@ -406,17 +407,7 @@ pub extern "C" fn bn_rt_console_read_at(column: i32, row: i32, out: *mut *mut c_
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.NumCols.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_num_cols() -> i32 {
-    if !policy::allows(policy::POLICY_CONSOLE) {
-        denied("HOST.Console");
-        return -2;
-    }
-    match num_cols() {
-        Ok(value) => value,
-        Err(error) => {
-            emit_console_error(&error);
-            -1
-        }
-    }
+    console_i32_call(num_cols)
 }
 
 #[allow(unsafe_code)]
@@ -434,17 +425,7 @@ pub extern "C" fn bn_rt_print_time(millis: i32) {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.NumRows.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_num_rows() -> i32 {
-    if !policy::allows(policy::POLICY_CONSOLE) {
-        denied("HOST.Console");
-        return -2;
-    }
-    match num_rows() {
-        Ok(value) => value,
-        Err(error) => {
-            emit_console_error(&error);
-            -1
-        }
-    }
+    console_i32_call(num_rows)
 }
 
 /// Reads a regular file under the process filesystem policy across FFI boundaries.

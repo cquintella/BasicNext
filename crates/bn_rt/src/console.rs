@@ -8,7 +8,9 @@ use std::ffi::{CStr, c_char};
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, PoisonError};
 
-use crate::terminal::{terminal_dimensions, terminal_num_colors};
+use crate::terminal::{ensure_vt_enabled, terminal_dimensions, terminal_num_colors};
+pub use bn_core_text::console_buffer::MAX_RGB_COLOR;
+use bn_core_text::console_buffer::{ShadowScreen, TRUECOLOR_COUNT, write_sgr_color};
 use bn_core_text::output_tail::OutputTail;
 
 const CLS: &str = "\x1b[2J\x1b[H";
@@ -17,9 +19,7 @@ const HIDE_CURSOR: &str = "\x1b[?25l";
 const SHOW_CURSOR: &str = "\x1b[?25h";
 const SGR_RESET: &str = "\x1b[0m";
 const SGR_DEFAULT_FG: &str = "\x1b[39m";
-pub const MAX_RGB_COLOR: u32 = 0x00FF_FFFF;
-const TRUECOLOR_COUNT: i32 = 16_777_216;
-const MAX_SHADOW_CELLS: usize = 1_000_000;
+pub const MAX_PENDING_CONSOLE_BYTES: usize = 64 * 1024;
 
 /// Console provider failure, with the same codes/messages as `bni run`.
 #[derive(Debug)]
@@ -32,7 +32,7 @@ pub enum ConsoleError {
         columns: i128,
         rows: i128,
     },
-    OutOfRange,
+    OutOfRange(u32),
     Output(io::Error),
     Overflow,
 }
@@ -43,7 +43,7 @@ impl ConsoleError {
         match self {
             Self::Unavailable(_) => bn_catalog::console::CODE_HOST_CAPABILITY_UNAVAILABLE,
             Self::OutOfBounds { .. } => "INDEX_OUT_OF_BOUNDS",
-            Self::OutOfRange => bn_catalog::console::CODE_OUT_OF_RANGE,
+            Self::OutOfRange(_) => bn_catalog::console::CODE_OUT_OF_RANGE,
             Self::Output(_) => "OUTPUT_ERROR",
             Self::Overflow => "NUMERIC_OVERFLOW",
         }
@@ -54,11 +54,16 @@ impl ConsoleError {
         match self {
             Self::Unavailable(message) => (*message).into(),
             Self::OutOfBounds { .. } => "console coordinate is outside the window".into(),
-            Self::OutOfRange => bn_catalog::console::ERR_COLOR_OUT_OF_RANGE.into(),
+            Self::OutOfRange(value) => format_color_out_of_range(*value),
             Self::Output(error) => error.to_string(),
             Self::Overflow => bn_catalog::text("frontend", "msg.result_overflows_integer").into(),
         }
     }
+}
+
+fn format_color_out_of_range(value: u32) -> String {
+    let hex = format!("0x{value:08X}");
+    bn_catalog::fill("console", "err.color_out_of_range", &[("value", &hex)])
 }
 
 impl ConsoleError {
@@ -78,10 +83,7 @@ impl ConsoleError {
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
             ],
-            Self::OutOfRange => vec![(
-                "detail",
-                bn_catalog::console::ERR_COLOR_OUT_OF_RANGE.to_owned(),
-            )],
+            Self::OutOfRange(value) => vec![("detail", format_color_out_of_range(*value))],
             Self::Output(error) => vec![("message", cannot_write_output(error))],
             Self::Overflow => vec![(
                 "operation",
@@ -109,173 +111,9 @@ pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
 
 fn validate_color(color: u32) -> Result<(), ConsoleError> {
     if color > MAX_RGB_COLOR {
-        Err(ConsoleError::OutOfRange)
+        Err(ConsoleError::OutOfRange(color))
     } else {
         Ok(())
-    }
-}
-
-fn rgb_distance(a: (u8, u8, u8), b: (u8, u8, u8)) -> u32 {
-    let dr = i32::from(a.0) - i32::from(b.0);
-    let dg = i32::from(a.1) - i32::from(b.1);
-    let db = i32::from(a.2) - i32::from(b.2);
-    u32::try_from(dr * dr + dg * dg + db * db).unwrap_or(u32::MAX)
-}
-
-fn nearest_ansi16(r: u8, g: u8, b: u8, foreground: bool) -> u8 {
-    const PALETTE: [(u8, u8, u8); 16] = [
-        (0, 0, 0),
-        (128, 0, 0),
-        (0, 128, 0),
-        (128, 128, 0),
-        (0, 0, 128),
-        (128, 0, 128),
-        (0, 128, 128),
-        (192, 192, 192),
-        (128, 128, 128),
-        (255, 0, 0),
-        (0, 255, 0),
-        (255, 255, 0),
-        (0, 0, 255),
-        (255, 0, 255),
-        (0, 255, 255),
-        (255, 255, 255),
-    ];
-    let mut best_idx = 0_usize;
-    let mut best_dist = u32::MAX;
-    for (idx, entry) in PALETTE.iter().enumerate() {
-        let dist = rgb_distance((r, g, b), *entry);
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = idx;
-        }
-    }
-    let base = if best_idx < 8 {
-        if foreground { 30 } else { 40 }
-    } else if foreground {
-        90
-    } else {
-        100
-    };
-    base + u8::try_from(best_idx % 8).unwrap_or(0)
-}
-
-fn nearest_ansi256(r: u8, g: u8, b: u8) -> u8 {
-    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
-    let mut best_idx = 16_u8;
-    let mut best_dist = u32::MAX;
-    for (ri, &rv) in CUBE.iter().enumerate() {
-        for (gi, &gv) in CUBE.iter().enumerate() {
-            for (bi, &bv) in CUBE.iter().enumerate() {
-                let dist = rgb_distance((r, g, b), (rv, gv, bv));
-                if dist < best_dist {
-                    best_dist = dist;
-                    best_idx = u8::try_from(16 + ri * 36 + gi * 6 + bi).unwrap_or(16);
-                }
-            }
-        }
-    }
-    for gray in 0..24_u8 {
-        let v = 8 + gray * 10;
-        let dist = rgb_distance((r, g, b), (v, v, v));
-        if dist < best_dist {
-            best_dist = dist;
-            best_idx = 232 + gray;
-        }
-    }
-    best_idx
-}
-
-/// Formats an ANSI SGR foreground or background sequence for `rgb` (`0x00RRGGBB`),
-/// quantizing automatically when `max_colors < 16_777_216`.
-#[must_use]
-pub(crate) fn format_sgr_color(rgb: u32, foreground: bool, max_colors: i32) -> String {
-    if max_colors <= 0 {
-        return String::new();
-    }
-    let r = u8::try_from((rgb >> 16) & 0xFF).unwrap_or(0);
-    let g = u8::try_from((rgb >> 8) & 0xFF).unwrap_or(0);
-    let b = u8::try_from(rgb & 0xFF).unwrap_or(0);
-    let layer = if foreground { 38 } else { 48 };
-    if max_colors >= TRUECOLOR_COUNT {
-        format!("\x1b[{layer};2;{r};{g};{b}m")
-    } else if max_colors >= 256 {
-        let idx = nearest_ansi256(r, g, b);
-        format!("\x1b[{layer};5;{idx}m")
-    } else {
-        let code = nearest_ansi16(r, g, b, foreground);
-        format!("\x1b[{code}m")
-    }
-}
-
-/// Process-local shadow screen grid preserving written characters across `PrintAt`
-/// and clearing them on `Cls` so `ReadAt` works deterministically across TTYs.
-#[derive(Debug, Default)]
-pub(crate) struct ShadowScreen {
-    cols: usize,
-    rows: usize,
-    cells: Vec<char>,
-}
-
-impl ShadowScreen {
-    pub(crate) fn resize_preserving(&mut self, cols: usize, rows: usize) {
-        if cols == 0 || rows == 0 {
-            self.cols = 0;
-            self.rows = 0;
-            self.cells.clear();
-            return;
-        }
-        let rows = rows.min((MAX_SHADOW_CELLS / cols).max(1));
-        let cols = cols.min(MAX_SHADOW_CELLS);
-        if self.cols == cols && self.rows == rows {
-            return;
-        }
-        let mut next = vec![' '; cols.saturating_mul(rows)];
-        let copy_rows = self.rows.min(rows);
-        let copy_cols = self.cols.min(cols);
-        for row in 0..copy_rows {
-            let src_start = row * self.cols;
-            let dst_start = row * cols;
-            next[dst_start..dst_start + copy_cols]
-                .copy_from_slice(&self.cells[src_start..src_start + copy_cols]);
-        }
-        self.cols = cols;
-        self.rows = rows;
-        self.cells = next;
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.cells.fill(' ');
-    }
-
-    pub(crate) fn write_at(&mut self, column: usize, row: usize, text: &str) {
-        if column == 0 || row == 0 {
-            return;
-        }
-        let row_idx = row - 1;
-        if row_idx >= self.rows {
-            return;
-        }
-        for (col_idx, ch) in (column - 1..).zip(text.chars()) {
-            if col_idx >= self.cols {
-                break;
-            }
-            self.cells[row_idx * self.cols + col_idx] = ch;
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn read_at(&self, column: usize, row: usize) -> char {
-        if column == 0 || row == 0 {
-            return ' ';
-        }
-        let row_idx = row - 1;
-        let col_idx = column - 1;
-        if row_idx < self.rows && col_idx < self.cols {
-            self.cells[row_idx * self.cols + col_idx]
-        } else {
-            ' '
-        }
     }
 }
 
@@ -309,14 +147,17 @@ impl ConsoleSession {
     ///
     /// Returns [`ConsoleError::Output`] when writing fails.
     pub fn cls(&mut self, out: &mut dyn Write) -> Result<(), ConsoleError> {
-        self.shadow.clear();
+        ensure_vt_enabled();
         if self.sgr_dirty {
-            write!(out, "{SGR_RESET}").map_err(ConsoleError::Output)?;
+            write!(out, "{SGR_RESET}{CLS}").map_err(ConsoleError::Output)?;
             self.sgr_dirty = false;
             self.active_fg = None;
             self.active_bg = None;
+        } else {
+            write!(out, "{CLS}").map_err(ConsoleError::Output)?;
         }
-        write!(out, "{CLS}").map_err(ConsoleError::Output)
+        self.shadow.clear();
+        Ok(())
     }
 
     /// Clear display with background `color` (`0x00RRGGBB`).
@@ -326,11 +167,13 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::OutOfRange`] or [`ConsoleError::Output`].
     pub fn cls_color(&mut self, out: &mut dyn Write, color: u32) -> Result<(), ConsoleError> {
         validate_color(color)?;
-        let sgr = format_sgr_color(color, false, Self::effective_colors());
-        write!(out, "{sgr}{CLS}").map_err(ConsoleError::Output)?;
+        ensure_vt_enabled();
+        let emitted = write_sgr_color(out, color, false, Self::effective_colors())
+            .map_err(ConsoleError::Output)?;
+        write!(out, "{CLS}").map_err(ConsoleError::Output)?;
         self.shadow.clear();
         self.active_bg = Some(color);
-        if !sgr.is_empty() {
+        if emitted {
             self.sgr_dirty = true;
         }
         Ok(())
@@ -353,6 +196,7 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::Output`] when writing fails.
     pub fn hide_cursor(&mut self, out: &mut dyn Write) -> Result<(), ConsoleError> {
         if io::stdout().is_terminal() {
+            ensure_vt_enabled();
             write!(out, "{HIDE_CURSOR}").map_err(ConsoleError::Output)?;
             self.cursor_hidden = true;
         }
@@ -366,6 +210,7 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::Output`] when writing fails.
     pub fn show_cursor(&mut self, out: &mut dyn Write) -> Result<(), ConsoleError> {
         if io::stdout().is_terminal() {
+            ensure_vt_enabled();
             write!(out, "{SHOW_CURSOR}").map_err(ConsoleError::Output)?;
             self.cursor_hidden = false;
         }
@@ -388,10 +233,11 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::OutOfRange`] or [`ConsoleError::Output`].
     pub fn set_foreground(&mut self, out: &mut dyn Write, color: u32) -> Result<(), ConsoleError> {
         validate_color(color)?;
-        let sgr = format_sgr_color(color, true, Self::effective_colors());
-        write!(out, "{sgr}").map_err(ConsoleError::Output)?;
+        ensure_vt_enabled();
+        let emitted = write_sgr_color(out, color, true, Self::effective_colors())
+            .map_err(ConsoleError::Output)?;
         self.active_fg = Some(color);
-        if !sgr.is_empty() {
+        if emitted {
             self.sgr_dirty = true;
         }
         Ok(())
@@ -415,6 +261,7 @@ impl ConsoleSession {
             validate_color(rgb)?;
         }
         require_tty("PrintAt requires a TTY")?;
+        ensure_vt_enabled();
         let (cols, rows) = dimensions()?;
         let width = i128::try_from(text.chars().count()).unwrap_or(i128::MAX);
         if column < 1 || row < 1 || row > rows || column > cols || width > cols - column + 1 {
@@ -425,23 +272,26 @@ impl ConsoleSession {
                 rows,
             });
         }
+        let cols_usize = usize::try_from(cols).unwrap_or(usize::MAX);
+        let rows_usize = usize::try_from(rows).unwrap_or(usize::MAX);
+        self.shadow
+            .resize_preserving(cols_usize, rows_usize)
+            .map_err(|_| ConsoleError::Unavailable(bn_catalog::console::ERR_SHADOW_TOO_LARGE))?;
         let max_colors = terminal_num_colors();
         if let Some(rgb) = color
             && max_colors > 0
         {
-            let temp_sgr = format_sgr_color(rgb, true, max_colors);
-            let restore_sgr = match self.active_fg {
-                Some(active) => format_sgr_color(active, true, max_colors),
-                None => SGR_DEFAULT_FG.to_owned(),
-            };
-            write!(out, "{temp_sgr}\x1b[{row};{column}H{text}{restore_sgr}")
-                .map_err(ConsoleError::Output)?;
+            write_sgr_color(out, rgb, true, max_colors).map_err(ConsoleError::Output)?;
+            write!(out, "\x1b[{row};{column}H{text}").map_err(ConsoleError::Output)?;
+            match self.active_fg {
+                Some(active) => {
+                    write_sgr_color(out, active, true, max_colors).map_err(ConsoleError::Output)?;
+                }
+                None => write!(out, "{SGR_DEFAULT_FG}").map_err(ConsoleError::Output)?,
+            }
         } else {
             write!(out, "\x1b[{row};{column}H{text}").map_err(ConsoleError::Output)?;
         }
-        let cols_usize = usize::try_from(cols).unwrap_or(usize::MAX);
-        let rows_usize = usize::try_from(rows).unwrap_or(usize::MAX);
-        self.shadow.resize_preserving(cols_usize, rows_usize);
         self.shadow.write_at(
             usize::try_from(column).unwrap_or(1),
             usize::try_from(row).unwrap_or(1),
@@ -468,7 +318,9 @@ impl ConsoleSession {
         }
         let cols_usize = usize::try_from(cols).unwrap_or(usize::MAX);
         let rows_usize = usize::try_from(rows).unwrap_or(usize::MAX);
-        self.shadow.resize_preserving(cols_usize, rows_usize);
+        self.shadow
+            .resize_preserving(cols_usize, rows_usize)
+            .map_err(|_| ConsoleError::Unavailable(bn_catalog::console::ERR_SHADOW_TOO_LARGE))?;
         let ch = self.shadow.read_at(
             usize::try_from(column).unwrap_or(1),
             usize::try_from(row).unwrap_or(1),
@@ -506,8 +358,6 @@ impl ConsoleSession {
     }
 }
 
-const MAX_PENDING_CONSOLE_BYTES: usize = 64 * 1024;
-
 #[derive(Default)]
 struct ProcessConsole {
     session: ConsoleSession,
@@ -520,11 +370,7 @@ static PROCESS_CONSOLE: Mutex<ProcessConsole> = Mutex::new(ProcessConsole {
         sgr_dirty: false,
         active_fg: None,
         active_bg: None,
-        shadow: ShadowScreen {
-            cols: 0,
-            rows: 0,
-            cells: Vec::new(),
-        },
+        shadow: ShadowScreen::new(),
     },
     pending: Vec::new(),
 });
@@ -613,29 +459,20 @@ pub fn flush_process_console() -> Result<(), ConsoleError> {
 
 /// Flushes buffered console output and restores cursor visibility / SGR on TTY exit.
 pub fn restore_process_console() {
-    let (pending, restore_bytes) = {
+    let bytes = {
         let mut guard = match PROCESS_CONSOLE.try_lock() {
             Ok(guard) => guard,
             Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        let pending = std::mem::take(&mut guard.pending);
-        let restore = if io::stdout().is_terminal() && guard.session.needs_restore() {
-            let mut out = Vec::new();
-            let _ = guard.session.restore(&mut out);
-            out
-        } else {
-            Vec::new()
-        };
-        (pending, restore)
+        let mut combined = std::mem::take(&mut guard.pending);
+        if io::stdout().is_terminal() && guard.session.needs_restore() {
+            let _ = guard.session.restore(&mut combined);
+        }
+        combined
     };
-    if !pending.is_empty() {
-        let _ = libc_write_stdout(&pending);
-    }
-    if !restore_bytes.is_empty() {
-        let _ = libc_write_stdout(&restore_bytes);
-    }
-    if !pending.is_empty() || !restore_bytes.is_empty() {
+    if !bytes.is_empty() {
+        let _ = libc_write_stdout(&bytes);
         let _ = libc_fflush();
     }
 }
