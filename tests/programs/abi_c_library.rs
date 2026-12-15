@@ -2376,92 +2376,83 @@ fn dyn_probe_table() -> bn_ir::binding::BindingTable {
             destructor: "bn_dyn_probe_box_handle_destroy".to_owned(),
         },
     );
+    let native =
+        |symbol: &str, parameters: Vec<AbiType>, result: ResultConvention, receiver: Receiver| {
+            MemberBinding::Native(NativeBinding {
+                symbol: symbol.to_owned(),
+                parameters,
+                result,
+                receiver,
+                stops: Vec::new(),
+                declared_parameters: Vec::new(),
+                declared_result: String::new(),
+            })
+        };
     table.members.insert(
         "BoxHandle.CONSTRUCTOR".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_box_handle_new".to_owned(),
-            parameters: vec![AbiType::Int64],
-            result: ResultConvention::Value(AbiType::Handle),
-            receiver: Receiver::Static,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_box_handle_new",
+            vec![AbiType::Int64],
+            ResultConvention::Value(AbiType::Handle),
+            Receiver::Static,
+        ),
     );
     table.members.insert(
         "BoxHandle.Value".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_box_handle_value".to_owned(),
-            parameters: Vec::new(),
-            result: ResultConvention::Value(AbiType::Int64),
-            receiver: Receiver::Instance,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_box_handle_value",
+            Vec::new(),
+            ResultConvention::Value(AbiType::Int64),
+            Receiver::Instance,
+        ),
     );
     table.members.insert(
         "BoxHandle.Bump".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_box_handle_bump".to_owned(),
-            parameters: vec![AbiType::Int64],
-            result: ResultConvention::Value(AbiType::Int64),
-            receiver: Receiver::Instance,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_box_handle_bump",
+            vec![AbiType::Int64],
+            ResultConvention::Value(AbiType::Int64),
+            Receiver::Instance,
+        ),
     );
     table
         .members
         .insert("BoxHandle.Doubled".to_owned(), MemberBinding::Body);
     table.members.insert(
         "WriteLine".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_write_line".to_owned(),
-            parameters: vec![AbiType::String],
-            result: ResultConvention::VoidOrError,
-            receiver: Receiver::Static,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_write_line",
+            vec![AbiType::String],
+            ResultConvention::VoidOrError,
+            Receiver::Static,
+        ),
     );
     table.members.insert(
         "Echo".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_echo".to_owned(),
-            parameters: vec![AbiType::String],
-            result: ResultConvention::ValueOrError(AbiType::String),
-            receiver: Receiver::Static,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_echo",
+            vec![AbiType::String],
+            ResultConvention::ValueOrError(AbiType::String),
+            Receiver::Static,
+        ),
     );
     table.members.insert(
         "DestroyCount".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_destroy_count".to_owned(),
-            parameters: Vec::new(),
-            result: ResultConvention::Value(AbiType::Int64),
-            receiver: Receiver::Static,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_destroy_count",
+            Vec::new(),
+            ResultConvention::Value(AbiType::Int64),
+            Receiver::Static,
+        ),
     );
     table.members.insert(
         "ReadFile".to_owned(),
-        MemberBinding::Native(NativeBinding {
-            symbol: "bn_dyn_probe_read_file".to_owned(),
-            parameters: vec![AbiType::String],
-            result: ResultConvention::ValueOrError(AbiType::String),
-            receiver: Receiver::Static,
-            stops: Vec::new(),
-            declared_parameters: Vec::new(),
-            declared_result: String::new(),
-        }),
+        native(
+            "bn_dyn_probe_read_file",
+            vec![AbiType::String],
+            ResultConvention::ValueOrError(AbiType::String),
+            Receiver::Static,
+        ),
     );
     table
 }

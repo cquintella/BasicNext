@@ -326,12 +326,22 @@ pub fn supports_signature(params: &[Word], result: ResultShape) -> bool {
     plan_for(&kinds).is_some()
 }
 
+fn addr_to_u64(addr: usize) -> u64 {
+    const {
+        assert!(
+            std::mem::size_of::<usize>() == std::mem::size_of::<u64>(),
+            "u64_ptr_slot"
+        );
+    }
+    u64::try_from(addr).unwrap_or(0)
+}
+
 fn ptr_to_u64<T>(ptr: *const T) -> u64 {
-    u64::try_from(ptr.expose_provenance()).unwrap_or(0)
+    addr_to_u64(ptr.expose_provenance())
 }
 
 fn mut_ptr_to_u64<T>(ptr: *mut T) -> u64 {
-    u64::try_from(ptr.expose_provenance()).unwrap_or(0)
+    addr_to_u64(ptr.expose_provenance())
 }
 
 fn flatten_args(args: &[Argument]) -> Result<Vec<FlatArg>, Failure> {
@@ -347,7 +357,6 @@ fn flatten_args(args: &[Argument]) -> Result<Vec<FlatArg>, Failure> {
                 flat.push(FlatArg::U64(ptr_to_u64(ptr)));
             }
             Argument::Handle(value) => flat.push(FlatArg::U64(value)),
-            Argument::Struct(ptr) => flat.push(FlatArg::U64(ptr_to_u64(ptr))),
             Argument::Endpoint(endpoint) => {
                 flat.push(FlatArg::U64(ptr_to_u64(endpoint.address)));
                 flat.push(FlatArg::I32(endpoint.port));
@@ -361,7 +370,7 @@ fn flatten_args(args: &[Argument]) -> Result<Vec<FlatArg>, Failure> {
                 flat.push(FlatArg::I32(vec_arg.length));
                 flat.push(FlatArg::I32(vec_arg.element));
             }
-            Argument::Callback(_) => {
+            Argument::Struct(_) | Argument::Callback(_) => {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });

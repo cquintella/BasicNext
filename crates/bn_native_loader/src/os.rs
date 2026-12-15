@@ -90,6 +90,10 @@ mod platform {
     fn check_ancestors(root: &Path, euid: u32, archive: &str) -> Result<(), LoadRefusal> {
         let mut cursor = root.parent();
         while let Some(dir) = cursor {
+            let lmeta = std::fs::symlink_metadata(dir).map_err(|_| unsafe_perm(archive, dir))?;
+            if lmeta.uid() != euid && lmeta.uid() != 0 {
+                return Err(unsafe_perm(archive, dir));
+            }
             let meta = std::fs::metadata(dir).map_err(|_| unsafe_perm(archive, dir))?;
             let owner = meta.uid();
             let mode = meta.mode();
@@ -226,10 +230,10 @@ mod platform {
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LocalFree};
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
     use windows_sys::Win32::Security::{
-        ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, CreateWellKnownSid,
-        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation, GetTokenInformation,
-        LookupAccountNameW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY,
-        TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+        CreateWellKnownSid, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation,
+        GetTokenInformation, LookupAccountNameW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        PSID, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_APPEND_DATA, FILE_DELETE_CHILD,
@@ -523,7 +527,7 @@ mod platform {
                 return Err(unsafe_perm(archive, path));
             }
             // SAFETY: `ace_ptr` points to a valid `ACE_HEADER` within `dacl`.
-            let ace_type = unsafe { (*(ace_ptr.cast::<ACCESS_ALLOWED_ACE>())).Header.AceType };
+            let ace_type = unsafe { (*ace_ptr.cast::<ACE_HEADER>()).AceType };
             match ace_type {
                 ACCESS_ALLOWED_ACE_TYPE | ACCESS_ALLOWED_CALLBACK_ACE_TYPE => {}
                 1..=3 | 6..=8 | 10 | 12..=21 => continue,
