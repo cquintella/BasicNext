@@ -113,6 +113,7 @@ fn vendor_table() -> BindingTable {
             result: ResultConvention::Value(AbiType::Handle),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -124,6 +125,7 @@ fn vendor_table() -> BindingTable {
             result: ResultConvention::Value(AbiType::Int32),
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: "INTEGER".to_owned(),
         }),
     );
@@ -135,6 +137,7 @@ fn vendor_table() -> BindingTable {
             result: ResultConvention::Value(AbiType::Int32),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: "INTEGER".to_owned(),
         }),
     );
@@ -146,6 +149,7 @@ fn vendor_table() -> BindingTable {
             result: ResultConvention::ValueOrError(AbiType::Int64),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: "INTEGER".to_owned(),
         }),
     );

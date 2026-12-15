@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
     ResultFlags, compute_interface_hash, default_destroy_symbol, default_member_symbol,
-    typed_overload_declared_result,
+    typed_overload_declared_parameters, typed_overload_declared_result,
 };
 
 use crate::module::{ModuleSource, Signature};
@@ -88,16 +88,26 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
             .collect::<Vec<_>>();
         let (result, declared_result) = derive_result(module, sig, !stops.is_empty())
             .map_err(|e| format!("{member_key}: {e}"))?;
+        let declared_parameters = sig
+            .parameters
+            .iter()
+            .zip(&parameters)
+            .map(|(ty, abi)| derive_declared_param_text(ty, *abi))
+            .collect();
         let derived = NativeBinding {
             symbol,
             parameters,
             result,
             receiver,
             stops,
+            declared_parameters,
             declared_result,
         };
         let binding =
             if let Some(MemberBinding::Native(mut explicit)) = raw.members.remove(member_key) {
+                if explicit.declared_parameters.is_empty() {
+                    explicit.declared_parameters = derived.declared_parameters;
+                }
                 if explicit.declared_result.is_empty() {
                     explicit.declared_result = derived.declared_result;
                 }
@@ -133,6 +143,10 @@ pub fn resolve_table(module: &ModuleSource, mut raw: BindingTable) -> Result<Bin
 fn attach_typed_overload_declared(member: &str, binding: MemberBinding) -> MemberBinding {
     match binding {
         MemberBinding::Native(mut native) => {
+            if native.declared_parameters.is_empty() {
+                native.declared_parameters =
+                    typed_overload_declared_parameters(member, &native.parameters);
+            }
             if native.declared_result.is_empty() {
                 native.declared_result = typed_overload_declared_result(member, native.result);
             }
@@ -212,8 +226,30 @@ fn derive_result(
     Ok((convention, declared))
 }
 
+fn derive_declared_param_text(ty: &str, abi: AbiType) -> String {
+    let ty = ty.trim();
+    match abi {
+        AbiType::Vector => ty
+            .split('[')
+            .next()
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned(),
+        AbiType::Region => ty
+            .strip_prefix("POINTER TO ")
+            .and_then(|rest| rest.strip_suffix("[]"))
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned(),
+        _ => String::new(),
+    }
+}
+
 fn derive_single_type(module: &ModuleSource, ty: &str, widen_int: bool) -> AbiType {
-    if ty.starts_with("POINTER TO ") || ty.contains('[') {
+    if ty.starts_with("POINTER TO ") {
+        return AbiType::Region;
+    }
+    if ty.contains('[') {
         return AbiType::Vector;
     }
     if ty.starts_with("FUNCTION(") {

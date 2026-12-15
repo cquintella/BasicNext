@@ -126,6 +126,7 @@ fn provider_table() -> BindingTable {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -137,6 +138,7 @@ fn provider_table() -> BindingTable {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -148,6 +150,7 @@ fn provider_table() -> BindingTable {
             result: ResultConvention::ValueOrError(AbiType::Int64),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: "INTEGER".to_owned(),
         }),
     );
@@ -159,6 +162,7 @@ fn provider_table() -> BindingTable {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );

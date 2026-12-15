@@ -103,6 +103,7 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
                 | AbiType::Cidr
                 | AbiType::Struct
                 | AbiType::Vector
+                | AbiType::Region
         )
     });
     let result = match binding.result {
@@ -158,7 +159,8 @@ fn return_type(binding: &NativeBinding) -> T {
             | AbiType::Callback
             | AbiType::Bytes
             | AbiType::Struct
-            | AbiType::Vector => T::Ptr,
+            | AbiType::Vector
+            | AbiType::Region => T::Ptr,
             AbiType::Endpoint | AbiType::Cidr => T::struct_of([T::Ptr, T::I32]),
         },
     }
@@ -396,7 +398,7 @@ pub(crate) fn lower_native_call_into(
                 let fields = struct_fields(text, dest, p_idx, val_id, analysis);
                 call_args.extend(fields);
             }
-            AbiType::Vector => {
+            AbiType::Vector | AbiType::Region => {
                 let reg = O::reg(format!("v{}", val_id.0));
                 let ptr_reg = format!("nbvptr{dest}_{p_idx}");
                 let len_reg = format!("nbvlen{dest}_{p_idx}");
@@ -568,7 +570,8 @@ pub(crate) fn lower_native_call_into(
             | AbiType::Callback
             | AbiType::Bytes
             | AbiType::Struct
-            | AbiType::Vector => {
+            | AbiType::Vector
+            | AbiType::Region => {
                 text.assign(
                     format!("v{dest}"),
                     I::call(T::Ptr, &binding.symbol, call_args),
@@ -596,7 +599,8 @@ pub(crate) fn lower_native_call_into(
                 | AbiType::Callback
                 | AbiType::Bytes
                 | AbiType::Struct
-                | AbiType::Vector => (T::Ptr, O::null()),
+                | AbiType::Vector
+                | AbiType::Region => (T::Ptr, O::null()),
                 AbiType::Endpoint | AbiType::Cidr => (T::I64, O::int(0)),
             };
             let slot = format!("nbout{dest}");

@@ -234,3 +234,20 @@ pub fn typed_overload_declared_result(member: &str, result: ResultConvention) ->
         String::new()
     }
 }
+
+/// Derives declared element-type words for vector/region parameters of a typed
+/// overload member (`Dot_BYTE`, `MIN_INT32_VECTOR`).
+#[must_use]
+pub fn typed_overload_declared_parameters(member: &str, parameters: &[AbiType]) -> Vec<String> {
+    let name = member.split_once('.').map_or(member, |(_, m)| m);
+    let Some(word) = bn_types::typed_member_type_word(name) else {
+        return Vec::new();
+    };
+    parameters
+        .iter()
+        .map(|abi| match abi {
+            AbiType::Vector | AbiType::Region => word.to_owned(),
+            _ => String::new(),
+        })
+        .collect()
+}

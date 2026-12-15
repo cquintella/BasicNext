@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
     ResultFlags, compute_interface_hash, default_destroy_symbol, default_member_symbol,
-    typed_overload_declared_result,
+    typed_overload_declared_parameters, typed_overload_declared_result,
 };
 
 use crate::ast::{
@@ -116,6 +116,10 @@ pub(crate) fn resolve_module_binding(
         if is_declared_typed_overload(program, &member) {
             let binding = match binding {
                 MemberBinding::Native(mut native) => {
+                    if native.declared_parameters.is_empty() {
+                        native.declared_parameters =
+                            typed_overload_declared_parameters(&member, &native.parameters);
+                    }
                     if native.declared_result.is_empty() {
                         native.declared_result =
                             typed_overload_declared_result(&member, native.result);
@@ -266,6 +270,11 @@ fn derive_member_binding(
                 &[("member", &member_key), ("detail", &detail)],
             )
         })?;
+    let declared_parameters = parameters
+        .iter()
+        .zip(&derived_params)
+        .map(|(param, abi)| derive_declared_param(&param.type_ref, *abi))
+        .collect();
     let (derived_result, declared_result) =
         derive_result_convention(context, return_type, !stops.is_empty()).map_err(|detail| {
             bn_catalog::fill(
@@ -280,10 +289,14 @@ fn derive_member_binding(
         result: derived_result,
         receiver,
         stops,
+        declared_parameters,
         declared_result,
     };
     if let Some(MemberBinding::Native(mut explicit)) = raw.members.remove(member_key) {
         verify_override_compatibility(member_key, &derived, &explicit)?;
+        if explicit.declared_parameters.is_empty() {
+            explicit.declared_parameters = derived.declared_parameters;
+        }
         if explicit.declared_result.is_empty() {
             explicit.declared_result = derived.declared_result;
         }
@@ -559,7 +572,7 @@ fn derive_result_convention(
     // ABI 0 fallible/NA integer results cross as i64.
     let widen_int_for_out = has_error || has_na || has_stops;
     let abi = derive_atom_type(context, atom, widen_int_for_out);
-    if matches!(abi, AbiType::Struct | AbiType::Vector) {
+    if matches!(abi, AbiType::Struct | AbiType::Vector | AbiType::Region) {
         return Err(bn_catalog::text("modules", "binding.detail.non_returnable").to_owned());
     }
     let declared = match abi {
@@ -579,9 +592,26 @@ fn derive_result_convention(
     Ok((convention, declared))
 }
 
+fn derive_declared_param(type_ref: &TypeReference, abi: AbiType) -> String {
+    let Some(atom) = type_ref.alternatives.first() else {
+        return String::new();
+    };
+    match abi {
+        AbiType::Vector => atom.name.clone(),
+        AbiType::Region if atom.name == "POINTER" => {
+            if atom.parts.first().is_some_and(|part| part == "TO") {
+                atom.parts.get(1).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    }
+}
+
 fn derive_atom_type(context: &ModuleContext, atom: &TypeAtom, widen_int: bool) -> AbiType {
     if atom.name == "POINTER" {
-        return AbiType::Vector;
+        return AbiType::Region;
     }
     if atom.name == "FUNCTION" {
         return AbiType::Callback;

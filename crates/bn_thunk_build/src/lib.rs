@@ -242,6 +242,7 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                 result,
                 receiver,
                 stops,
+                declared_parameters,
                 declared_result,
             }) => {
                 let params = parameters
@@ -260,6 +261,16 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                     .map(|id| format!("::bn_diag::DiagId::{}", id.code()))
                     .collect::<Vec<_>>()
                     .join(", ");
+                let declared_params_expr = if declared_parameters.is_empty() {
+                    "Vec::new()".to_owned()
+                } else {
+                    let items = declared_parameters
+                        .iter()
+                        .map(|word| format!("{word:?}.to_owned()"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("vec![{items}]")
+                };
                 let declared_expr = if declared_result.is_empty() {
                     "String::new()".to_owned()
                 } else {
@@ -268,7 +279,7 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                 render::emit(
                     code,
                     format_args!(
-                        "    table.members.insert({member:?}.to_owned(), ::bn_ir::binding::MemberBinding::Native(::bn_ir::binding::NativeBinding {{ symbol: {symbol:?}.to_owned(), parameters: vec![{params}], result: {res}, receiver: {recv}, stops: vec![{stop_exprs}], declared_result: {declared_expr} }}));\n"
+                        "    table.members.insert({member:?}.to_owned(), ::bn_ir::binding::MemberBinding::Native(::bn_ir::binding::NativeBinding {{ symbol: {symbol:?}.to_owned(), parameters: vec![{params}], result: {res}, receiver: {recv}, stops: vec![{stop_exprs}], declared_parameters: {declared_params_expr}, declared_result: {declared_expr} }}));\n"
                     ),
                 );
             }
@@ -292,6 +303,7 @@ fn render_abi_type(ty: AbiType) -> &'static str {
         AbiType::Address => "::bn_ir::binding::AbiType::Address",
         AbiType::Struct => "::bn_ir::binding::AbiType::Struct",
         AbiType::Vector => "::bn_ir::binding::AbiType::Vector",
+        AbiType::Region => "::bn_ir::binding::AbiType::Region",
     }
 }
 

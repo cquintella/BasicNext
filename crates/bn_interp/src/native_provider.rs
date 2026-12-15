@@ -826,8 +826,10 @@ fn word_matches(word: &Word, abi: AbiType, fields: FieldLookup) -> bool {
         (Word::Vector(element), AbiType::Vector) => {
             crate::native_vector::Layout::of(element).is_some()
         }
-        (Word::Region(element), AbiType::Vector) => crate::native_vector::Layout::of(element)
-            .is_some_and(crate::native_vector::Layout::is_number),
+        (Word::Region(element), AbiType::Region | AbiType::Vector) => {
+            crate::native_vector::Layout::of(element)
+                .is_some_and(crate::native_vector::Layout::is_number)
+        }
         _ => false,
     }
 }

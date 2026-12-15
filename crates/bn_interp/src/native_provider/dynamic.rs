@@ -70,14 +70,7 @@ pub(super) fn dynamic_entry(
     declared: String,
 ) -> Option<EntryTarget> {
     let ptr = loaded.symbol(&native.symbol)?;
-    let mut parameters = Vec::with_capacity(native.argument_count());
-    if native.receiver == Receiver::Instance {
-        parameters.push(Word::Handle);
-    }
-    for param in &native.parameters {
-        parameters.push(word_for_abi(*param)?);
-    }
-    let result = result_shape_for_convention(native.result)?;
+    let (parameters, result) = dynamic_shape(native)?;
     Some(EntryTarget::Dynamic {
         symbol: native.symbol.clone(),
         ptr,
@@ -87,7 +80,23 @@ pub(super) fn dynamic_entry(
     })
 }
 
-fn word_for_abi(abi: AbiType) -> Option<Word> {
+pub(super) fn dynamic_shape(native: &NativeBinding) -> Option<(Vec<Word>, ResultShape)> {
+    let mut parameters = Vec::with_capacity(native.argument_count());
+    if native.receiver == Receiver::Instance {
+        parameters.push(Word::Handle);
+    }
+    for (index, param) in native.parameters.iter().enumerate() {
+        let declared = native
+            .declared_parameters
+            .get(index)
+            .map_or("", String::as_str);
+        parameters.push(word_for_abi(*param, declared)?);
+    }
+    let result = result_shape_for_convention(native.result)?;
+    Some((parameters, result))
+}
+
+fn word_for_abi(abi: AbiType, declared: &str) -> Option<Word> {
     Some(match abi {
         AbiType::Int32 => Word::Int32,
         AbiType::Int64 => Word::Int64,
@@ -98,9 +107,35 @@ fn word_for_abi(abi: AbiType) -> Option<Word> {
         AbiType::Handle => Word::Handle,
         AbiType::Endpoint => Word::Endpoint,
         AbiType::Cidr => Word::Cidr,
-        AbiType::Callback => Word::Callback,
-        AbiType::Vector => Word::Vector("INTEGER"),
-        AbiType::Bytes | AbiType::Struct => return None,
+        AbiType::Vector => Word::Vector(canonical_vector_element(declared)?),
+        AbiType::Region => {
+            let element = canonical_vector_element(declared)?;
+            if !crate::native_vector::Layout::of(element)
+                .is_some_and(crate::native_vector::Layout::is_number)
+            {
+                return None;
+            }
+            Word::Region(element)
+        }
+        AbiType::Callback | AbiType::Bytes | AbiType::Struct => return None,
+    })
+}
+
+fn canonical_vector_element(declared: &str) -> Option<&'static str> {
+    Some(match declared {
+        "" | "INTEGER" | "INT32" => "INTEGER",
+        "BYTE" => "BYTE",
+        "INT8" => "INT8",
+        "INT16" => "INT16",
+        "INT64" => "INT64",
+        "UINT16" => "UINT16",
+        "UINT32" => "UINT32",
+        "UINT64" => "UINT64",
+        "FLOAT" | "FLOAT64" => "FLOAT",
+        "FLOAT32" => "FLOAT32",
+        "BOOLEAN" => "BOOLEAN",
+        "STRING" => "STRING",
+        _ => return None,
     })
 }
 
@@ -135,4 +170,71 @@ fn result_shape_for_convention(convention: ResultConvention) -> Option<ResultSha
         ResultConvention::ValueOrNaOrError(AbiType::String) => ResultShape::StringOrNaOrError,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupported() {
+        let region = NativeBinding {
+            symbol: "bn_data_copy_float".to_owned(),
+            parameters: vec![AbiType::Region],
+            declared_parameters: vec!["FLOAT".to_owned()],
+            result: ResultConvention::VoidOrError,
+            receiver: Receiver::Instance,
+            stops: Vec::new(),
+            declared_result: String::new(),
+        };
+        let (params, result) = dynamic_shape(&region).expect("region shape supported");
+        assert_eq!(params, vec![Word::Handle, Word::Region("FLOAT")]);
+        assert_eq!(result, ResultShape::VoidOrError);
+
+        let vector = NativeBinding {
+            symbol: "bn_math_mean".to_owned(),
+            parameters: vec![AbiType::Vector],
+            declared_parameters: vec!["FLOAT".to_owned()],
+            result: ResultConvention::Value(AbiType::Float64),
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+            declared_result: String::new(),
+        };
+        let (params, _) = dynamic_shape(&vector).expect("vector shape supported");
+        assert_eq!(params, vec![Word::Vector("FLOAT")]);
+
+        // Verify an empty FLOAT[] packed via Layout::of("FLOAT") yields elem_code == 9 (FLOAT64), not 3 (INT32).
+        let layout = crate::native_vector::Layout::of("FLOAT").expect("FLOAT layout");
+        let mut held = Vec::new();
+        let span = crate::native_provider::call_span();
+        let packed = layout
+            .pack(&[], &mut held, span)
+            .expect("pack empty FLOAT[]");
+        let vec_arg = packed.argument(layout, span).expect("empty argument");
+        assert_eq!(vec_arg.element, 9);
+        assert_eq!(vec_arg.length, 0);
+        assert!(vec_arg.pointer.is_null());
+
+        let non_numeric_region = NativeBinding {
+            symbol: "bn_bad_region".to_owned(),
+            parameters: vec![AbiType::Region],
+            declared_parameters: vec!["STRING".to_owned()],
+            result: ResultConvention::Void,
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+            declared_result: String::new(),
+        };
+        assert!(dynamic_shape(&non_numeric_region).is_none());
+
+        let callback = NativeBinding {
+            symbol: "bn_cb".to_owned(),
+            parameters: vec![AbiType::Callback],
+            declared_parameters: vec![String::new()],
+            result: ResultConvention::Void,
+            receiver: Receiver::Static,
+            stops: Vec::new(),
+            declared_result: String::new(),
+        };
+        assert!(dynamic_shape(&callback).is_none());
+    }
 }

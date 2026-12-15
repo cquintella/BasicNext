@@ -66,6 +66,7 @@ fn native(
         result,
         receiver,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     })
 }
@@ -554,6 +555,7 @@ fn native_binding_argument_count_adds_the_receiver_of_an_instance_member() {
         result: ResultConvention::Void,
         receiver,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
     assert_eq!(binding(Receiver::Instance).argument_count(), 3);
@@ -727,6 +729,54 @@ fn binding_refuses_a_stop_that_names_no_run_time_error() {
                 category: WordCategory::Diagnostic,
             },
             "{id}"
+        );
+    }
+}
+
+#[test]
+fn binding_reads_region_parameter_refuses_region_result_and_hashes_region_distinctly() {
+    assert_eq!(AbiType::from_word("region"), Some(AbiType::Region));
+    assert_eq!(AbiType::Region.word(), "region");
+
+    let region_desc =
+        "binding\t2\narchive\tbn_data\nnative\tFill\tbn_data_fill\tstatic\tregion\tvoid|error\n";
+    let vector_desc =
+        "binding\t2\narchive\tbn_data\nnative\tFill\tbn_data_fill\tstatic\tvector\tvoid|error\n";
+    let region_table = BindingTable::parse(region_desc).expect("region parameter accepted");
+    let vector_table = BindingTable::parse(vector_desc).expect("vector parameter accepted");
+
+    let region_text = super::canonical_interface_text(&region_table, &[]);
+    let vector_text = super::canonical_interface_text(&vector_table, &[]);
+    assert!(
+        region_text.contains("\tregion\tvoid|error"),
+        "{region_text}"
+    );
+    assert!(
+        vector_text.contains("\tvector\tvoid|error"),
+        "{vector_text}"
+    );
+    assert_ne!(
+        super::compute_interface_hash(&region_table, &[]),
+        super::compute_interface_hash(&vector_table, &[])
+    );
+
+    for result in [
+        "region",
+        "region|error",
+        "region|na",
+        "region|stop:NUMERIC_OVERFLOW",
+    ] {
+        let err = parse_error(&format!(
+            "binding\t2\narchive\tbn_data\nnative\tFill\tbn_data_fill\tstatic\tregion\t{result}\n"
+        ));
+        assert_eq!(err.line, 3, "{result}");
+        assert_eq!(
+            err.reason,
+            BindingErrorReason::UnknownWord {
+                word: result.to_owned(),
+                category: WordCategory::Result,
+            },
+            "{result}"
         );
     }
 }

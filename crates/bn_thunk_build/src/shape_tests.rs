@@ -67,9 +67,10 @@ fn a_stop_member_crosses_as_a_status_and_an_out_value() {
 
 #[test]
 fn a_numeric_region_is_a_writable_region() {
-    let thunk = thunk_of("native\tShapes.Fill\tfill\tself\tvector\tvoid|error").expect("thunk");
+    let thunk = thunk_of("native\tShapes.Fill\tfill\tself\tregion\tvoid|error").expect("thunk");
     assert_eq!(
         thunk.params,
         [Param::Handle, Param::Region("INTEGER".to_owned())]
     );
+    assert!(thunk_of("native\tShapes.Fill\tfill\tself\tvector\tvoid|error").is_err());
 }

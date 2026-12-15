@@ -240,10 +240,8 @@ fn param(
         AbiType::Struct => {
             Param::Struct(module.struct_def(declared).cloned().ok_or_else(mismatch)?)
         }
-        AbiType::Vector => match region_element(declared) {
-            Some(element) => Param::Region(element),
-            None => Param::Vector(vector_element(declared).ok_or_else(mismatch)?),
-        },
+        AbiType::Vector => Param::Vector(vector_element(declared).ok_or_else(mismatch)?),
+        AbiType::Region => Param::Region(region_element(declared).ok_or_else(mismatch)?),
         AbiType::Callback if declared.starts_with("FUNCTION(") => Param::Callback,
         _ => return Err(mismatch()),
     })

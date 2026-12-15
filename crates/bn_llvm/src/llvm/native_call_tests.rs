@@ -33,6 +33,7 @@ fn static_binding(parameters: Vec<AbiType>) -> NativeBinding {
         result: ResultConvention::Value(AbiType::Handle),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     }
 }
@@ -56,6 +57,7 @@ fn str_construct_1_stop_constructor_rejects_zero_handle_after_success() {
         result: ResultConvention::ValueOrStop(AbiType::Handle),
         receiver: Receiver::Static,
         stops: vec![bn_diag::DiagId::ALLOCATION_TOO_LARGE],
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
     lower_in_test(&mut text, ValueId(71), &binding, &[], &analysis);
@@ -78,6 +80,7 @@ fn native_lowering_refuses_the_forms_it_has_no_marshaling_for() {
         result,
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
     for value in [AbiType::Endpoint, AbiType::Cidr] {
@@ -158,6 +161,7 @@ fn native_binding_resolves_from_module_descriptors() {
             result: ResultConvention::Void,
             receiver: Receiver::Instance,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -200,6 +204,7 @@ fn lower_native_call_void_infallible() {
         result: ResultConvention::Void,
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -231,6 +236,7 @@ fn lower_native_call_instance_receiver() {
         result: ResultConvention::VoidOrError,
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -263,6 +269,7 @@ fn lower_native_call_value_or_error_handle() {
         result: ResultConvention::ValueOrError(AbiType::Handle),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -290,6 +297,7 @@ fn lower_native_call_value_or_error_string() {
         result: ResultConvention::ValueOrError(AbiType::String),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -315,6 +323,7 @@ fn lower_native_call_value_or_error_boolean() {
         result: ResultConvention::ValueOrError(AbiType::Boolean),
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -343,6 +352,7 @@ fn lower_native_call_infallible_scalar_and_boolean() {
         result: ResultConvention::Value(AbiType::Boolean),
         receiver: Receiver::Instance,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
 
@@ -369,6 +379,7 @@ fn lower_native_call_no_branch_on_library_or_member_name() {
             result: ResultConvention::Value(AbiType::Int64),
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -421,6 +432,7 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Static,
             stops: Vec::new(),
+            declared_parameters: Vec::new(),
             declared_result: String::new(),
         }),
     );
@@ -442,6 +454,7 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
         result: ResultConvention::VoidOrError,
         receiver: Receiver::Static,
         stops: Vec::new(),
+        declared_parameters: Vec::new(),
         declared_result: String::new(),
     };
     lower_in_test(&mut text, ValueId(3), &binding, &[], &analysis);

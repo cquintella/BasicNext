@@ -22,7 +22,7 @@ pub use interface::{
     INTERFACE_HASH_PREFIX, canonical_interface_text, compute_interface_hash,
     default_destroy_symbol, default_member_symbol, format_interface_hash, library_info_symbol,
     library_symbol_prefix, params_word, receiver_word, result_word, to_snake_case,
-    typed_overload_declared_result,
+    typed_overload_declared_parameters, typed_overload_declared_result,
 };
 
 /// The descriptor format this toolchain reads.
@@ -91,13 +91,16 @@ pub enum AbiType {
     /// own type (`STRING` as a borrowed string, an integer as `i64`). A
     /// parameter only: no result is a `STRUCT`.
     Struct,
-    /// A vector or region argument: `(ptr, i32 len, i32 element_code)`.
+    /// A vector argument: `(ptr, i32 len, i32 element_code)`.
     /// A parameter only.
     Vector,
+    /// A writable `POINTER TO T[]` region argument: `(ptr, i32 len, i32 element_code)`.
+    /// A parameter only.
+    Region,
 }
 
 impl AbiType {
-    const WORDS: [(&'static str, Self); 13] = [
+    const WORDS: [(&'static str, Self); 14] = [
         ("i32", Self::Int32),
         ("i64", Self::Int64),
         ("f64", Self::Float64),
@@ -111,6 +114,7 @@ impl AbiType {
         ("address", Self::Address),
         ("struct", Self::Struct),
         ("vector", Self::Vector),
+        ("region", Self::Region),
     ];
 
     /// The type a descriptor word names.
@@ -139,6 +143,7 @@ impl AbiType {
             Self::Address => Self::WORDS[10].0,
             Self::Struct => Self::WORDS[11].0,
             Self::Vector => Self::WORDS[12].0,
+            Self::Region => Self::WORDS[13].0,
         }
     }
 }
@@ -238,6 +243,10 @@ pub struct NativeBinding {
     /// The run-time diagnostics a `ValueOrStop` member may stop with, in
     /// descriptor order; empty for every other convention.
     pub stops: Vec<bn_diag::DiagId>,
+    /// The declared Basic Next parameter element types for `Vector` and
+    /// `Region` parameters (empty for scalar/handle/string parameters);
+    /// excluded from the `bn-interface-1` hash.
+    pub declared_parameters: Vec<String>,
     /// The declared Basic Next result type for numeric/temporal narrowing or
     /// qualified handle class (`Tokenizer`, `OtherLib.Box`). Empty for
     /// constructors, `VOID`, and non-narrowed scalars; excluded from the
@@ -798,13 +807,17 @@ impl Reader {
         if constructor && result != ResultConvention::Value(AbiType::Handle) {
             return Err(unknown_word(fields[5], WordCategory::Result));
         }
-        // A `STRUCT` or `vector` crosses as decomposed fields: there is no value to return.
+        // A `STRUCT`, `vector`, or `region` has no return value convention.
         if matches!(
             result,
-            ResultConvention::Value(AbiType::Struct | AbiType::Vector)
-                | ResultConvention::ValueOrError(AbiType::Struct | AbiType::Vector)
-                | ResultConvention::ValueOrNa(AbiType::Struct | AbiType::Vector)
-                | ResultConvention::ValueOrNaOrError(AbiType::Struct | AbiType::Vector)
+            ResultConvention::Value(AbiType::Struct | AbiType::Vector | AbiType::Region)
+                | ResultConvention::ValueOrError(
+                    AbiType::Struct | AbiType::Vector | AbiType::Region
+                )
+                | ResultConvention::ValueOrNa(AbiType::Struct | AbiType::Vector | AbiType::Region)
+                | ResultConvention::ValueOrNaOrError(
+                    AbiType::Struct | AbiType::Vector | AbiType::Region
+                )
         ) {
             return Err(unknown_word(fields[5], WordCategory::Result));
         }
@@ -816,6 +829,7 @@ impl Reader {
                 result,
                 receiver,
                 stops,
+                declared_parameters: Vec::new(),
                 declared_result: String::new(),
             }),
         )
@@ -943,13 +957,13 @@ fn parse_stop_ids(ids: &str) -> Result<Vec<bn_diag::DiagId>, BindingErrorReason>
     Ok(stops)
 }
 
-/// `base|stop:ids`: a value type (no `STRUCT` or `vector`: they return no
-/// value), then one or more distinct run-time errors whose facts a host can
-/// fill (`bn_diag::library_stop`).
+/// `base|stop:ids`: a value type (no `STRUCT`, `vector`, or `region`: they
+/// return no value), then one or more distinct run-time errors whose facts a
+/// host can fill (`bn_diag::library_stop`).
 fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, BindingErrorReason> {
     let malformed = || unknown_word(field, WordCategory::Result);
     let value = AbiType::from_word(base)
-        .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector))
+        .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector | AbiType::Region))
         .ok_or_else(malformed)?;
     let stops = parse_stop_ids(ids).map_err(|err| match err {
         BindingErrorReason::UnknownWord {
