@@ -434,3 +434,258 @@ END FUNCTION
         );
     }
 }
+
+#[test]
+fn piped_print_console_order_hex_oor_multi_arity_and_export_import_lint() {
+    let dir = TestDir::new("console-ext-order-lint").expect("temp dir");
+
+    // 1. PRINT followed by Console.Cls(color) + Flush + PRINT preserves exact stream order.
+    let order_program = "\
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    PRINT \"BEFORE\"
+    Console.Cls(0x001122)
+    Console.Flush()
+    PRINT \"AFTER\"
+END FUNCTION
+";
+    let (src, bin) = compile_program(&dir, "order", order_program);
+    let (interp, native) = run_piped(&src, &bin);
+    assert!(interp.status.success());
+    assert!(native.status.success());
+    let interp_out = String::from_utf8_lossy(&interp.stdout).replace("\r\n", "\n");
+    let native_out = String::from_utf8_lossy(&native.stdout).replace("\r\n", "\n");
+    assert_eq!(interp_out, native_out, "PRINT/Console order diverged");
+    let before = interp_out.find("BEFORE\n").expect("BEFORE");
+    let cls = interp_out
+        .find("\x1b[48;2;0;17;34m\x1b[2J\x1b[H")
+        .expect("Cls(color)");
+    let after = interp_out.find("AFTER\n").expect("AFTER");
+    assert!(before < cls && cls < after, "order broken: {interp_out:?}");
+
+    // 2. OUT_OF_RANGE includes the offending hex value on both backends.
+    let oor_program = "\
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    Console.SetForeground(0x01000000)
+END FUNCTION
+";
+    let (src, bin) = compile_program(&dir, "oor_hex", oor_program);
+    let (interp, native) = run_piped(&src, &bin);
+    assert!(String::from_utf8_lossy(&interp.stderr).contains("0x01000000"));
+    assert!(String::from_utf8_lossy(&native.stderr).contains("0x01000000"));
+
+    // 3. Multi-arity diagnostic lists both valid arities for overloaded Cls.
+    let bad_arity = dir.join("bad_arity.bn");
+    fs::write(
+        &bad_arity,
+        "IMPORT HOST.Console AS Console\nFUNCTION Start() AS VOID\n    Console.Cls(1, 2)\nEND FUNCTION\n",
+    )
+    .expect("write bad_arity");
+    let checked = bni()
+        .args(["check"])
+        .arg(&bad_arity)
+        .output()
+        .expect("bni check");
+    assert!(!checked.status.success());
+    let err = String::from_utf8_lossy(&checked.stderr);
+    assert!(
+        err.contains("0 or 1 argument(s)"),
+        "expected multi-arity diagnostic, got: {err}"
+    );
+
+    // 4. B312 regression: EXPORT IMPORT emits zero UNUSED_IMPORT warnings.
+    fs::write(
+        dir.join("Palette.bn"),
+        "EXPORT CONST RED AS UINT32 = 0xFF0000\n",
+    )
+    .expect("write Palette");
+    fs::write(dir.join("Graphics.bn"), "EXPORT IMPORT Palette AS Color\n").expect("write Graphics");
+    let user_mod = dir.join("use_gfx.bn");
+    fs::write(
+        &user_mod,
+        "IMPORT Graphics AS G\nFUNCTION Start() AS VOID\n    PRINT G.Color.RED\nEND FUNCTION\n",
+    )
+    .expect("write use_gfx");
+    let out = bni()
+        .args(["run"])
+        .arg(&user_mod)
+        .output()
+        .expect("run use_gfx");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "16711680");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("UNUSED_IMPORT"),
+        "unexpected UNUSED_IMPORT warning: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_quantization_tiers_no_color_and_cls_shadow_clear_match_with_parity() {
+    let dir = TestDir::new("console-ext-quantize").expect("temp dir");
+    let color_program = "\
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    Console.SetForeground(0xFF0000)
+    Console.Flush()
+    PRINT \"Q\"
+END FUNCTION
+";
+    let (src, bin) = compile_program(&dir, "quantize", color_program);
+    let bni_path = Path::new(bni().get_program()).to_path_buf();
+    let src_str = src.to_string_lossy().into_owned();
+
+    let tiers: &[(&[EnvSpec<'_>], Option<&str>, bool)] = &[
+        (
+            &[
+                ("NO_COLOR", None),
+                ("COLORTERM", None),
+                ("TERM", Some("xterm-256color")),
+            ],
+            Some("\x1b[38;5;196m"),
+            true,
+        ),
+        (
+            &[
+                ("NO_COLOR", None),
+                ("COLORTERM", None),
+                ("TERM", Some("xterm")),
+            ],
+            Some("\x1b[91m"),
+            true,
+        ),
+        (
+            &[
+                ("NO_COLOR", Some("1")),
+                ("COLORTERM", Some("truecolor")),
+                ("TERM", Some("xterm-256color")),
+            ],
+            None,
+            false,
+        ),
+    ];
+
+    for (envs, expected_sgr, expect_reset) in tiers {
+        let interp = run_in_pty(&bni_path, &["run", &src_str], envs);
+        let native = run_in_pty(&bin, &[], envs);
+        assert!(interp.status.success());
+        assert!(native.status.success());
+        let interp_out = clean_pty_output(&interp.stdout);
+        let native_out = clean_pty_output(&native.stdout);
+        assert_eq!(interp_out, native_out, "tier mismatch for {envs:?}");
+        if let Some(seq) = expected_sgr {
+            assert!(
+                interp_out.contains(seq),
+                "missing {seq:?} in {interp_out:?}"
+            );
+        } else {
+            assert!(
+                !interp_out.contains("\x1b[38;"),
+                "unexpected SGR under NO_COLOR: {interp_out:?}"
+            );
+        }
+        assert_eq!(
+            interp_out.contains("\x1b[0m"),
+            *expect_reset,
+            "SGR reset mismatch for {envs:?}: {interp_out:?}"
+        );
+    }
+
+    // Cls() clears shadow screen cells previously written by PrintAt.
+    let clear_program = "\
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    Console.PrintAt(2, 2, \"X\")
+    Console.Cls()
+    Console.Flush()
+    IF Console.ReadAt(2, 2) = \" \" THEN
+        PRINT \"CLEARED_OK\"
+    ELSE
+        PRINT \"CLEARED_BAD\"
+    END IF
+END FUNCTION
+";
+    let (csrc, cbin) = compile_program(&dir, "cls_read_at", clear_program);
+    let csrc_str = csrc.to_string_lossy().into_owned();
+    let env_true = [
+        ("NO_COLOR", None),
+        ("COLORTERM", Some("truecolor")),
+        ("TERM", Some("xterm-256color")),
+    ];
+    let interp = run_in_pty(&bni_path, &["run", &csrc_str], &env_true);
+    let native = run_in_pty(&cbin, &[], &env_true);
+    assert!(interp.status.success());
+    assert!(native.status.success());
+    let interp_out = clean_pty_output(&interp.stdout);
+    let native_out = clean_pty_output(&native.stdout);
+    assert_eq!(interp_out, native_out);
+    assert!(interp_out.contains("CLEARED_OK"));
+}
+
+#[cfg(unix)]
+#[test]
+fn pty_json_format_has_no_ansi_leak_and_large_frame_autoflushes_with_parity() {
+    let dir = TestDir::new("console-ext-json-large").expect("temp dir");
+    let bni_path = Path::new(bni().get_program()).to_path_buf();
+    let envs = [
+        ("NO_COLOR", None),
+        ("COLORTERM", Some("truecolor")),
+        ("TERM", Some("xterm-256color")),
+    ];
+
+    // 1. JSON mode under a live PTY must never leak ANSI restore escapes outside the JSON envelope.
+    let json_run = run_in_pty(
+        &bni_path,
+        &[
+            "eval",
+            "--format",
+            "json",
+            "HOST.Console.HideCursor()\nHOST.Console.SetForeground(0xFF0000)\nPRINT \"hi\"",
+        ],
+        &envs,
+    );
+    assert!(
+        json_run.status.success(),
+        "bni eval --format json failed: {}",
+        String::from_utf8_lossy(&json_run.stdout)
+    );
+    let json_out = clean_pty_output(&json_run.stdout);
+    let trimmed = json_out.trim();
+    assert!(
+        trimmed.starts_with('{'),
+        "JSON output corrupted by ANSI prefix: {trimmed:?}"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(trimmed).expect("valid JSON envelope");
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(true));
+
+    // 2. Large frame (> 64 KiB) without explicit Flush() auto-flushes with parity.
+    let large_prog = "\
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    LET i AS INTEGER = 0
+    WHILE i < 4500
+        Console.SetForeground(0x112233)
+        i = i + 1
+    END WHILE
+    PRINT \"LARGE_OK\"
+END FUNCTION
+";
+    let (lsrc, lbin) = compile_program(&dir, "large_frame", large_prog);
+    let (interp, native) = run_piped(&lsrc, &lbin);
+    assert!(interp.status.success());
+    assert!(native.status.success());
+    assert!(interp.stdout.len() > 64 * 1024);
+    assert_eq!(interp.stdout, native.stdout, "large frame output diverged");
+    assert!(String::from_utf8_lossy(&interp.stdout).ends_with("LARGE_OK\n"));
+}

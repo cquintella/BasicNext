@@ -171,10 +171,12 @@ mod win32 {
         }
         // SAFETY: GetConsoleScreenBufferInfo succeeded and initialized `info`.
         let info = unsafe { info.assume_init() };
-        Some((
-            i128::from(info.window.right) - i128::from(info.window.left) + 1,
-            i128::from(info.window.bottom) - i128::from(info.window.top) + 1,
-        ))
+        let cols = i128::from(info.window.right) - i128::from(info.window.left) + 1;
+        let rows = i128::from(info.window.bottom) - i128::from(info.window.top) + 1;
+        if cols <= 0 || rows <= 0 {
+            return None;
+        }
+        Some((cols, rows))
     }
 }
 

@@ -77,6 +77,13 @@ pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
         )
 }
 
+fn is_console_color_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Integer(IntegerType::UInt32) | Type::IntegerLiteral(_)
+    )
+}
+
 pub(crate) fn bn_rt_call_supported(
     name: &str,
     arguments: &[ValueId],
@@ -102,15 +109,17 @@ pub(crate) fn bn_rt_call_supported(
         "HOST.Console.Cls" => {
             arguments.is_empty()
                 || (arguments.len() == 1
-                    && arguments.first().is_some_and(|value| {
-                        values.get(value) == Some(&Type::Integer(IntegerType::UInt32))
-                    }))
+                    && arguments
+                        .first()
+                        .and_then(|value| values.get(value))
+                        .is_some_and(is_console_color_type))
         }
         bn_catalog::console::OPERATION_SET_FOREGROUND => {
             arguments.len() == 1
-                && arguments.first().is_some_and(|value| {
-                    values.get(value) == Some(&Type::Integer(IntegerType::UInt32))
-                })
+                && arguments
+                    .first()
+                    .and_then(|value| values.get(value))
+                    .is_some_and(is_console_color_type)
         }
         bn_catalog::console::OPERATION_READ_AT => {
             arguments.len() == 2
@@ -156,7 +165,7 @@ pub(crate) fn bn_rt_call_supported(
                     .is_some_and(|value| values.get(value) == Some(&Type::String))
                 && arguments
                     .get(3)
-                    .is_none_or(|value| values.get(value) == Some(&Type::Integer(IntegerType::UInt32)))
+                    .is_none_or(|value| values.get(value).is_some_and(is_console_color_type))
         }
         "HOST.Net.Address.Parse" => {
             arguments.len() == 1
