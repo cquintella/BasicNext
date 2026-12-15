@@ -47,11 +47,18 @@ shortest portable decimal representation that round-trips to their BN type.
 ```basic
 IMPORT HOST.Console AS CON
 
-CON.Cls()
-CON.Beep()
-CON.PrintAt(column, row, text)
+CON.HideCursor()
+CON.Cls(0x000080)
+CON.SetForeground(0xFFD700)
+CON.PrintAt(1, 1, "ready")
+CON.PrintAt(1, 2, "accent", 0x00FF00)
+CON.Flush()
 LET cols AS INTEGER = CON.NumCols()
 LET rows AS INTEGER = CON.NumRows()
+LET colors AS INTEGER = CON.NumColors()
+LET cell AS STRING = CON.ReadAt(1, 1)
+CON.ShowCursor()
+CON.Beep()
 ```
 
 | Method | Meaning |
@@ -83,14 +90,17 @@ process maintains an in-memory shadow buffer updated by `PrintAt` and cleared
 by `Cls` (BDFL decision, 2026-12-15).
 
 Colors are 24-bit sRGB `UINT32` values encoded as `0x00RRGGBB`. Any value above
-`0x00FFFFFF` raises `OUT_OF_RANGE`. When `NumColors()` is less than
-`16777216`, colors quantize automatically to 256-color (`ESC[38;5;Nm`) or
-16-color ANSI SGR, or are omitted when `0`. On normal exit or trap, the
-runtime flushes buffered console output and restores cursor visibility and
-default terminal SGR attributes if modified (BDFL decision, 2026-12-15).
+`0x00FFFFFF` raises `OUT_OF_RANGE`. When `NO_COLOR` is set and non-empty,
+`NumColors()` returns `0` and color SGR sequences are suppressed. When
+`NumColors()` is less than `16777216`, colors quantize automatically to
+256-color (`ESC[38;5;Nm`) or 16-color ANSI SGR, or are omitted when `0`. On
+normal exit or trap, the runtime flushes buffered console output and restores
+cursor visibility and default terminal SGR attributes if modified (BDFL
+decision, 2026-12-15).
 
-Buffered `HOST.Console` output is also flushed automatically before `PRINT`,
-`EPRINT`, `INPUT()`, and `Beep()` so output order stays preserved.
+Buffered `HOST.Console` output is bounded at 64 KiB (flushing automatically if
+the buffer would exceed that limit) and is also flushed automatically before
+`PRINT`, `EPRINT`, `INPUT()`, and `Beep()` so output order stays preserved.
 
 String and vector indices are 0-based. `PrintAt` and `ReadAt` cells are 1-based. `(1, 1)`
 is the top-left cell.

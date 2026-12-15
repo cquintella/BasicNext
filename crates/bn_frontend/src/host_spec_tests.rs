@@ -66,5 +66,6 @@ fn member_catalog_loads_the_host_and_filesystem_namespaces() {
         catalog.overloads[&("HOST.Console".into(), "PrintAt".into())].len(),
         1
     );
+    assert_eq!(super::host_member_names("HOST.Console").len(), 11);
     assert!(catalog.members["HOST.Exec"].contains_key("Run"));
 }
