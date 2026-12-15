@@ -33,33 +33,16 @@ pub enum ImageSymbol<'a> {
     UnrecognizedFormat,
 }
 
-/// How a symbol name in the file is compared with the one asked for.
-#[derive(Clone, Copy)]
-enum Naming {
-    /// As written.
-    Exact,
-    /// After [`normalize_symbol`].
-    Normalized,
-}
-
-impl Naming {
-    fn matches(self, raw: &str, symbol: &str) -> bool {
-        match self {
-            Self::Exact => raw == symbol,
-            Self::Normalized => normalize_symbol(raw) == symbol,
-        }
-    }
-}
-
 /// The `len` bytes at `symbol` in a linked image (`.dylib`, `.so`, `.dll`).
 /// Names compare as the platform's linker writes them: Mach-O drops the
-/// leading `_` of a `bn_` name; ELF and PE keep the name as it is.
+/// leading `_` via [`normalize_macho_symbol`]; ELF and PE keep the name as it
+/// is.
 #[must_use]
 pub fn image_symbol<'a>(bytes: &'a [u8], symbol: &str, len: usize) -> ImageSymbol<'a> {
     let raw = if is_macho64(bytes) {
         extract_macho64_symbol(bytes, symbol, len)
     } else if is_elf64(bytes) {
-        extract_elf64_symbol(bytes, symbol, len, Naming::Exact)
+        extract_elf64_symbol(bytes, symbol, len)
     } else if bytes.get(0..2) == Some(b"MZ") {
         extract_pe64_symbol(bytes, symbol, len)
     } else {
@@ -70,13 +53,14 @@ pub fn image_symbol<'a>(bytes: &'a [u8], symbol: &str, len: usize) -> ImageSymbo
 
 /// The `len` bytes at `symbol` in a relocatable object (`.o`, `.obj`), a
 /// member of a static archive: Mach-O 64, ELF 64, and COFF for anything else.
-/// Names compare after [`normalize_symbol`], as in the archive's index.
+/// Mach-O drops the leading `_` via [`normalize_macho_symbol`]; ELF 64 and
+/// 64-bit COFF compare symbol names directly.
 #[must_use]
 pub fn relocatable_symbol<'a>(bytes: &'a [u8], symbol: &str, len: usize) -> Option<&'a [u8]> {
     if is_macho64(bytes) {
         extract_macho64_symbol(bytes, symbol, len)
     } else if is_elf64(bytes) {
-        extract_elf64_symbol(bytes, symbol, len, Naming::Normalized)
+        extract_elf64_symbol(bytes, symbol, len)
     } else {
         extract_coff_symbol(bytes, symbol, len)
     }
@@ -166,7 +150,7 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
             continue;
         }
         let raw_name = read_c_string(strtab.get(strx..)?)?;
-        if normalize_symbol(raw_name) != symbol {
+        if normalize_macho_symbol(raw_name) != symbol {
             continue;
         }
         let &(sect_addr, sect_file_off) = sections.get(n_sect.checked_sub(1)?)?;
@@ -180,12 +164,7 @@ fn extract_macho64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option
 /// An ELF image or relocatable object. `PT_LOAD` segments map an image's
 /// addresses; a relocatable object has none, and the section fallback reads
 /// it (its section addresses are 0). `.dynsym` is searched before `.symtab`.
-fn extract_elf64_symbol<'a>(
-    obj: &'a [u8],
-    symbol: &str,
-    len: usize,
-    naming: Naming,
-) -> Option<&'a [u8]> {
+fn extract_elf64_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&'a [u8]> {
     let phoff = usize::try_from(read_u64_le(obj, 32)?).ok()?;
     let phentsize = usize::from(read_u16_le(obj, 54)?);
     let phnum = usize::from(read_u16_le(obj, 56)?);
@@ -244,7 +223,7 @@ fn extract_elf64_symbol<'a>(
                     continue;
                 }
                 let raw_name = read_c_string(strtab.get(st_name..)?)?;
-                if !naming.matches(raw_name, symbol) {
+                if raw_name != symbol {
                     continue;
                 }
                 let need = u64::try_from(len).ok()?;
@@ -368,7 +347,7 @@ fn extract_coff_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&'
         ]);
         let aux_count = usize::from(*obj.get(entry.checked_add(17)?)?);
         index = index.checked_add(1)?.checked_add(aux_count)?;
-        if sect_num <= 0 || normalize_symbol(raw_name) != symbol {
+        if sect_num <= 0 || raw_name != symbol {
             continue;
         }
         let sect_idx = usize::try_from(sect_num - 1).ok()?;
@@ -383,16 +362,12 @@ fn extract_coff_symbol<'a>(obj: &'a [u8], symbol: &str, len: usize) -> Option<&'
     None
 }
 
-/// A symbol name without the leading `_` that Mach-O (and a Mach-O archive's
-/// index) puts before a `bn_` name.
+/// Strips the single leading `_` that the Mach-O C ABI places before
+/// every exported C symbol (in both Mach-O objects and BSD `__.SYMDEF`
+/// archive indices), independent of symbol prefix.
 #[must_use]
-pub fn normalize_symbol(raw: &str) -> &str {
-    if let Some(stripped) = raw.strip_prefix('_')
-        && stripped.starts_with("bn_")
-    {
-        return stripped;
-    }
-    raw
+pub fn normalize_macho_symbol(raw: &str) -> &str {
+    raw.strip_prefix('_').unwrap_or(raw)
 }
 
 fn read_c_string(bytes: &[u8]) -> Option<&str> {

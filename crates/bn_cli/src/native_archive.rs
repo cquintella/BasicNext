@@ -17,7 +17,7 @@ use bn_ir::binding::{
 };
 use bn_ir::callee::{Callee, CalleeTable};
 use bn_ir::{Constant, Instruction};
-use bn_native_loader::object_file::{normalize_symbol, read_u32_le, relocatable_symbol};
+use bn_native_loader::object_file::{normalize_macho_symbol, read_u32_le, relocatable_symbol};
 use bn_source::{Position, Revision, SourceId, Span};
 
 use crate::frontend::Frontend;
@@ -430,7 +430,7 @@ fn parse_bsd_symdef(
         let member_offset = usize::try_from(read_u32_le(entries, cursor.checked_add(4)?)?).ok()?;
         let raw_symbol = read_c_string_bounded(strtab.get(strx..)?, MAX_ARCHIVE_SYMBOL_NAME_BYTES)?;
         let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
-        let normalized = normalize_symbol(raw_symbol).to_owned();
+        let normalized = normalize_macho_symbol(raw_symbol).to_owned();
         total_bytes = total_bytes
             .checked_add(normalized.len())?
             .checked_add(object.len())?;
@@ -480,7 +480,7 @@ fn parse_gnu_or_coff_symtab(
         let skip = raw_symbol.len().checked_add(1)?;
         strings = strings.get(skip..)?;
         let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
-        let normalized = normalize_symbol(raw_symbol).to_owned();
+        let normalized = raw_symbol.to_owned();
         total_bytes = total_bytes
             .checked_add(normalized.len())?
             .checked_add(object.len())?;
