@@ -138,7 +138,9 @@ fn resolve_history_path() -> Option<PathBuf> {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &str) -> ExitCode {
-    let mut session = match ReplSession::new(options, interpreter) {
+    let interactive_tty = io::stdin().is_terminal();
+    let mut session = match ReplSession::with_console_restore(options, interpreter, interactive_tty)
+    {
         Ok(s) => s,
         Err(err) => {
             let help = bn_catalog::fill(

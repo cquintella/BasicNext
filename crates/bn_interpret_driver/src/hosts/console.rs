@@ -5,12 +5,6 @@
 
 //! `HOST.Console` — terminal control on the program's output stream, through
 //! `bn_rt`'s console primitives (shared with native binaries).
-#![allow(
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)] // Moved verbatim from the core.
 
 use std::io::{IsTerminal, Write};
 
@@ -40,17 +34,102 @@ impl ConsoleProvider {
             restore_stdout,
         }
     }
+
+    fn call_cls(
+        &mut self,
+        core: &mut dyn CoreContext,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if arguments.is_empty() {
+            self.session
+                .cls(core.output())
+                .map_err(|error| console_runtime_error(&error, span))?;
+        } else {
+            require_arity_member("Cls", arguments, 1, span)?;
+            let color = color_arg(&arguments[0], span)?;
+            self.session
+                .cls_color(core.output(), color)
+                .map_err(|error| console_runtime_error(&error, span))?;
+        }
+        Ok(Value::Null)
+    }
+
+    fn call_print_at(
+        &mut self,
+        core: &mut dyn CoreContext,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if arguments.len() != 3 && arguments.len() != 4 {
+            require_arity_member("PrintAt", arguments, 3, span)?;
+        }
+        let (column, _) = integer(&arguments[0], span)?;
+        let (row, _) = integer(&arguments[1], span)?;
+        let Value::String(text) = &arguments[2] else {
+            return Err(type_mismatch(
+                "STRING",
+                "non-STRING value",
+                "HOST.Console.PrintAt text",
+                span,
+            ));
+        };
+        let color = if arguments.len() == 4 {
+            Some(color_arg(&arguments[3], span)?)
+        } else {
+            None
+        };
+        self.session
+            .print_at(core.output(), column, row, text, color)
+            .map_err(|error| console_runtime_error(&error, span))?;
+        Ok(Value::Null)
+    }
+
+    fn call_read_at(&mut self, arguments: &[Value], span: Span) -> Result<Value, Diagnostic> {
+        require_arity_member("ReadAt", arguments, 2, span)?;
+        let (column, _) = integer(&arguments[0], span)?;
+        let (row, _) = integer(&arguments[1], span)?;
+        let ch = self
+            .session
+            .read_at(column, row)
+            .map_err(|error| console_runtime_error(&error, span))?;
+        Ok(Value::String(shared_string(ch)))
+    }
+}
+
+fn require_arity_member(
+    member: &str,
+    arguments: &[Value],
+    expected: usize,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    if arguments.len() == expected {
+        return Ok(());
+    }
+    let name = format!("HOST.Console.{member}");
+    require_arity(&name, arguments, expected, span)
 }
 
 fn color_arg(value: &Value, span: Span) -> Result<u32, Diagnostic> {
     let (raw, _) = integer(value, span)?;
-    if raw < 0 || raw > i128::from(bn_rt::MAX_RGB_COLOR) {
-        return Err(console_runtime_error(
-            &bn_rt::ConsoleError::OutOfRange,
+    match u32::try_from(raw) {
+        Ok(color) if color <= bn_rt::MAX_RGB_COLOR => Ok(color),
+        Ok(color) => Err(console_runtime_error(
+            &bn_rt::ConsoleError::OutOfRange(color),
             span,
-        ));
+        )),
+        Err(_) => Err(console_runtime_error(
+            &bn_rt::ConsoleError::OutOfRange(u32::MAX),
+            span,
+        )),
     }
-    Ok(raw as u32)
+}
+
+fn int_result(result: Result<i32, bn_rt::ConsoleError>, span: Span) -> Result<Value, Diagnostic> {
+    match result {
+        Ok(value) => Ok(Value::Integer(i128::from(value), IntegerType::Int32)),
+        Err(error) => Err(console_runtime_error(&error, span)),
+    }
 }
 
 impl Provider for ConsoleProvider {
@@ -61,26 +140,11 @@ impl Provider for ConsoleProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let name = format!("HOST.Console.{member}");
         let arguments = &arguments;
-        let name = name.as_str();
         match member {
-            "Cls" => {
-                if arguments.is_empty() {
-                    self.session
-                        .cls(core.output())
-                        .map_err(|error| console_runtime_error(&error, span))?;
-                } else {
-                    require_arity(name, arguments, 1, span)?;
-                    let color = color_arg(&arguments[0], span)?;
-                    self.session
-                        .cls_color(core.output(), color)
-                        .map_err(|error| console_runtime_error(&error, span))?;
-                }
-                Ok(Value::Null)
-            }
+            "Cls" => self.call_cls(core, arguments, span),
             "Beep" => {
-                require_arity(name, arguments, 0, span)?;
+                require_arity_member(member, arguments, 0, span)?;
                 let _ = core.output().flush();
                 self.session
                     .beep(core.output())
@@ -88,98 +152,60 @@ impl Provider for ConsoleProvider {
                 Ok(Value::Null)
             }
             "HideCursor" => {
-                require_arity(name, arguments, 0, span)?;
+                require_arity_member(member, arguments, 0, span)?;
                 self.session
                     .hide_cursor(core.output())
                     .map_err(|error| console_runtime_error(&error, span))?;
                 Ok(Value::Null)
             }
             "ShowCursor" => {
-                require_arity(name, arguments, 0, span)?;
+                require_arity_member(member, arguments, 0, span)?;
                 self.session
                     .show_cursor(core.output())
                     .map_err(|error| console_runtime_error(&error, span))?;
                 Ok(Value::Null)
             }
             "Flush" => {
-                require_arity(name, arguments, 0, span)?;
+                require_arity_member(member, arguments, 0, span)?;
                 core.output().flush().map_err(|error| {
                     console_runtime_error(&bn_rt::ConsoleError::Output(error), span)
                 })?;
                 Ok(Value::Null)
             }
             "SetForeground" => {
-                require_arity(name, arguments, 1, span)?;
+                require_arity_member(member, arguments, 1, span)?;
                 let color = color_arg(&arguments[0], span)?;
                 self.session
                     .set_foreground(core.output(), color)
                     .map_err(|error| console_runtime_error(&error, span))?;
                 Ok(Value::Null)
             }
-            "PrintAt" => {
-                if arguments.len() != 3 && arguments.len() != 4 {
-                    require_arity(name, arguments, 3, span)?;
-                }
-                let (column, _) = integer(&arguments[0], span)?;
-                let (row, _) = integer(&arguments[1], span)?;
-                let Value::String(text) = &arguments[2] else {
-                    return Err(type_mismatch(
-                        "STRING",
-                        "non-STRING value",
-                        "HOST.Console.PrintAt text",
-                        span,
-                    ));
-                };
-                let color = if arguments.len() == 4 {
-                    Some(color_arg(&arguments[3], span)?)
-                } else {
-                    None
-                };
-                self.session
-                    .print_at(core.output(), column, row, text, color)
-                    .map_err(|error| console_runtime_error(&error, span))?;
-                Ok(Value::Null)
-            }
-            "ReadAt" => {
-                require_arity(name, arguments, 2, span)?;
-                let (column, _) = integer(&arguments[0], span)?;
-                let (row, _) = integer(&arguments[1], span)?;
-                let ch = self
-                    .session
-                    .read_at(column, row)
-                    .map_err(|error| console_runtime_error(&error, span))?;
-                Ok(Value::String(shared_string(ch)))
-            }
+            "PrintAt" => self.call_print_at(core, arguments, span),
+            "ReadAt" => self.call_read_at(arguments, span),
             "NumCols" => {
-                require_arity(name, arguments, 0, span)?;
-                match bn_rt::num_cols() {
-                    Ok(value) => Ok(Value::Integer(i128::from(value), IntegerType::Int32)),
-                    Err(error) => Err(console_runtime_error(&error, span)),
-                }
+                require_arity_member(member, arguments, 0, span)?;
+                int_result(bn_rt::num_cols(), span)
             }
             "NumRows" => {
-                require_arity(name, arguments, 0, span)?;
-                match bn_rt::num_rows() {
-                    Ok(value) => Ok(Value::Integer(i128::from(value), IntegerType::Int32)),
-                    Err(error) => Err(console_runtime_error(&error, span)),
-                }
+                require_arity_member(member, arguments, 0, span)?;
+                int_result(bn_rt::num_rows(), span)
             }
             "NumColors" => {
-                require_arity(name, arguments, 0, span)?;
-                match self.session.num_colors() {
-                    Ok(value) => Ok(Value::Integer(i128::from(value), IntegerType::Int32)),
-                    Err(error) => Err(console_runtime_error(&error, span)),
-                }
+                require_arity_member(member, arguments, 0, span)?;
+                int_result(self.session.num_colors(), span)
             }
-            _ => Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                bn_catalog::fill(
-                    "modules",
-                    "msg.host_function_unavailable",
-                    &[("name", &name)],
-                ),
-                span,
-            )),
+            _ => {
+                let name = format!("HOST.Console.{member}");
+                Err(runtime_error(
+                    bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
+                    bn_catalog::fill(
+                        "modules",
+                        "msg.host_function_unavailable",
+                        &[("name", &name)],
+                    ),
+                    span,
+                ))
+            }
         }
     }
 

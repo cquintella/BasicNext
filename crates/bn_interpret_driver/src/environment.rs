@@ -14,6 +14,8 @@ pub trait HostEnvDefaults {
     fn with_default_providers(self) -> Self;
     #[must_use]
     fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self;
+    #[must_use]
+    fn with_live_stdout_hosts(self) -> Self;
 }
 
 impl HostEnvDefaults for HostEnv {
@@ -24,6 +26,10 @@ impl HostEnvDefaults for HostEnv {
     fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self {
         self.with_libraries(crate::libraries::default_libraries(ffi_paths))
             .with_hosts(crate::hosts::default_hosts())
+    }
+
+    fn with_live_stdout_hosts(self) -> Self {
+        self.with_hosts(crate::hosts::live_stdout_hosts())
     }
 }
 

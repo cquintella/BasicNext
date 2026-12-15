@@ -16,7 +16,7 @@ fn every_console_failure_builds_its_registry_diagnostic() {
         },
         bn_rt::ConsoleError::Output(std::io::Error::other("closed")),
         bn_rt::ConsoleError::Overflow,
-        bn_rt::ConsoleError::OutOfRange,
+        bn_rt::ConsoleError::OutOfRange(0x0100_0000),
     ] {
         let diagnostic = console_runtime_error(&error, span);
         assert_eq!(diagnostic.code, error.code());

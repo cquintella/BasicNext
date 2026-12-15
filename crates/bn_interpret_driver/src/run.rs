@@ -276,7 +276,8 @@ pub fn run_loaded(
         ExitCode::from(exit_code)
     } else {
         let host = host.with_hosts(crate::hosts::live_stdout_hosts());
-        let mut stdout = io::BufWriter::new(io::stdout());
+        let mut stdout =
+            io::BufWriter::with_capacity(bn_rt::MAX_PENDING_CONSOLE_BYTES, io::stdout());
         let mut input = JupyterInput {
             input: stdin.lock(),
             notify: interpreter.jupyter_stdin,

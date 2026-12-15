@@ -65,6 +65,8 @@ pub struct ReplSession {
     cancel_token: Arc<AtomicBool>,
     /// Turns read INPUT from the terminal and write their output as it comes.
     live: bool,
+    /// Restore live stdout TTY cursor/SGR on session teardown or reset.
+    restore_console_stdout: bool,
 }
 
 impl ReplSession {
@@ -74,7 +76,24 @@ impl ReplSession {
     ///
     /// Returns configuration error string if host environment fails to initialize.
     pub fn new(options: &Options, interpreter: &InterpreterOptions) -> Result<Self, String> {
-        let host = host_env(options, interpreter, Vec::new())?;
+        Self::with_console_restore(options, interpreter, false)
+    }
+
+    /// Creates a REPL session that restores live TTY console state on exit when
+    /// `restore_console_stdout` is true.
+    ///
+    /// # Errors
+    ///
+    /// Returns configuration error string if host environment fails to initialize.
+    pub fn with_console_restore(
+        options: &Options,
+        interpreter: &InterpreterOptions,
+        restore_console_stdout: bool,
+    ) -> Result<Self, String> {
+        let mut host = host_env(options, interpreter, Vec::new())?;
+        if restore_console_stdout {
+            host = bn_interpret_driver::environment::HostEnvDefaults::with_live_stdout_hosts(host);
+        }
         let session = InteractiveSession::new(host);
         let cancel_token = session.cancel_flag();
         let mut accumulator = SessionAccumulator::new();
@@ -84,6 +103,7 @@ impl ReplSession {
             session,
             cancel_token,
             live: false,
+            restore_console_stdout,
         })
     }
 
@@ -321,7 +341,10 @@ impl ReplSession {
         interpreter: &InterpreterOptions,
     ) -> Result<(), String> {
         self.accumulator.reset();
-        let host = host_env(options, interpreter, Vec::new())?;
+        let mut host = host_env(options, interpreter, Vec::new())?;
+        if self.restore_console_stdout {
+            host = bn_interpret_driver::environment::HostEnvDefaults::with_live_stdout_hosts(host);
+        }
         self.session = InteractiveSession::new(host);
         self.cancel_token = self.session.cancel_flag();
         Ok(())

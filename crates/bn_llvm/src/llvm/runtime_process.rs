@@ -302,23 +302,37 @@ pub(crate) fn lower_process_call(
             };
             emit_checked_i32_eq_zero(text, block_id, destination, call, CONSOLE_FAILURES, state);
         }
-        "HOST.Console.NumCols"
-        | "HOST.Console.NumRows"
-        | bn_catalog::console::OPERATION_NUM_COLORS => {
-            let call = if name.ends_with("NumCols") {
-                CONSOLE_NUM_COLS.call([])
-            } else if name.ends_with("NumRows") {
-                CONSOLE_NUM_ROWS.call([])
-            } else {
-                declare_runtime_fn(text, &CONSOLE_NUM_COLORS);
-                CONSOLE_NUM_COLORS.call([])
-            };
-            // The count is the value itself; a negative one is the failure.
+        "HOST.Console.NumCols" => {
             emit_checked_i32(
                 text,
                 block_id,
                 destination,
-                call,
+                CONSOLE_NUM_COLS.call([]),
+                &format!("v{dest}"),
+                ICmpCond::Slt,
+                CONSOLE_FAILURES,
+                state,
+            );
+        }
+        "HOST.Console.NumRows" => {
+            emit_checked_i32(
+                text,
+                block_id,
+                destination,
+                CONSOLE_NUM_ROWS.call([]),
+                &format!("v{dest}"),
+                ICmpCond::Slt,
+                CONSOLE_FAILURES,
+                state,
+            );
+        }
+        bn_catalog::console::OPERATION_NUM_COLORS => {
+            declare_runtime_fn(text, &CONSOLE_NUM_COLORS);
+            emit_checked_i32(
+                text,
+                block_id,
+                destination,
+                CONSOLE_NUM_COLORS.call([]),
                 &format!("v{dest}"),
                 ICmpCond::Slt,
                 CONSOLE_FAILURES,

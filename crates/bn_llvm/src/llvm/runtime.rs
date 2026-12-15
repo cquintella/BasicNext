@@ -103,19 +103,13 @@ pub(crate) fn bn_rt_call_supported(
             arguments.is_empty()
                 || (arguments.len() == 1
                     && arguments.first().is_some_and(|value| {
-                        values
-                            .get(value)
-                            .and_then(llvm_type)
-                            .is_some_and(|ty| ty.is_integer())
+                        values.get(value) == Some(&Type::Integer(IntegerType::UInt32))
                     }))
         }
         bn_catalog::console::OPERATION_SET_FOREGROUND => {
             arguments.len() == 1
                 && arguments.first().is_some_and(|value| {
-                    values
-                        .get(value)
-                        .and_then(llvm_type)
-                        .is_some_and(|ty| ty.is_integer())
+                    values.get(value) == Some(&Type::Integer(IntegerType::UInt32))
                 })
         }
         bn_catalog::console::OPERATION_READ_AT => {
@@ -160,12 +154,9 @@ pub(crate) fn bn_rt_call_supported(
                 && arguments
                     .get(2)
                     .is_some_and(|value| values.get(value) == Some(&Type::String))
-                && arguments.get(3).is_none_or(|value| {
-                    values
-                        .get(value)
-                        .and_then(llvm_type)
-                        .is_some_and(|ty| ty.is_integer())
-                })
+                && arguments
+                    .get(3)
+                    .is_none_or(|value| values.get(value) == Some(&Type::Integer(IntegerType::UInt32)))
         }
         "HOST.Net.Address.Parse" => {
             arguments.len() == 1
