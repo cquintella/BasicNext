@@ -59,7 +59,10 @@ FUNCTION Double(value AS INTEGER) AS INTEGER
 END FUNCTION
 
 FUNCTION Start() AS INTEGER
+    CON.HideCursor()
     CON.Cls()
+    CON.ShowCursor()
+    CON.Flush()
     CON.Beep()
     CONST limit AS INTEGER = 4
     LET signedByte AS INT8 = -8
@@ -143,11 +146,16 @@ FUNCTION Start() AS INTEGER
     Random.Seed(1)
     LET randomValue AS FLOAT = Random.Random()
 
-    // Positioned console operations require a TTY, so they are demonstrated
-    // without making the tour depend on one.
+    // Positioned and TTY-only console operations require a TTY, so they are
+    // demonstrated without making the tour depend on one.
     IF FALSE THEN
+        CON.Cls(0x000080)
+        CON.SetForeground(0xFFD700)
         CON.PrintAt(1, 1, "Basic Next")
-        PRINT CON.NumCols(), CON.NumRows()
+        CON.PrintAt(1, 2, "Color", 0x00FF00)
+        CON.Flush()
+        LET cell AS STRING = CON.ReadAt(1, 1)
+        PRINT CON.NumCols(), CON.NumRows(), CON.NumColors(), cell
     END IF
 
     IF optionalText IS NULL THEN

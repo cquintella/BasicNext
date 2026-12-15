@@ -1,0 +1,43 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// HOST.Console tour: cursor visibility, 24-bit sRGB colors (0x00RRGGBB),
+// buffered frame flushes, positioned text, shadow-screen read-back, and
+// terminal capability queries. Run in an interactive terminal (TTY):
+//   bni run examples/console_tour.bn
+
+IMPORT HOST.Console AS Console
+
+CONST BG_NAVY AS UINT32 = 0x000080
+CONST FG_WHITE AS UINT32 = 0xFFFFFF
+CONST FG_GOLD AS UINT32 = 0xFFD700
+CONST FG_LIME AS UINT32 = 0x00FF00
+
+FUNCTION Start() AS VOID
+    Console.HideCursor()
+    Console.Cls(BG_NAVY)
+    Console.SetForeground(FG_WHITE)
+
+    LET cols AS INTEGER = Console.NumCols()
+    LET rows AS INTEGER = Console.NumRows()
+    LET colors AS INTEGER = Console.NumColors()
+
+    LET title AS STRING = "Basic Next Console Tour"
+    LET titleCol AS INTEGER = (cols - LEN(title)) DIV 2 + 1
+    IF titleCol < 1 THEN
+        titleCol = 1
+    END IF
+
+    Console.PrintAt(titleCol, 2, title, FG_GOLD)
+    Console.PrintAt(2, 4, "Window: " + STR(cols) + "x" + STR(rows))
+    Console.PrintAt(2, 5, "Colors: " + STR(colors), FG_LIME)
+    Console.Flush()
+
+    LET marker AS STRING = Console.ReadAt(titleCol, 2)
+    Console.PrintAt(2, 7, "ReadAt(" + STR(titleCol) + ", 2) = " + marker)
+    Console.ShowCursor()
+    Console.Flush()
+    PRINT
+END FUNCTION

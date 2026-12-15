@@ -35,6 +35,7 @@ This document provides a comprehensive catalog of all example programs in the `e
 - [bnstring_tour.bn](bnstring_tour.bn): String manipulation, `ToNumber` strict decimal literal parsing, and tokenization provided by the standard `BNString` library module.
 - [filesystem_tour.bn](filesystem_tour.bn): File system I/O via `HOST.FileSystem` covering open modes, reading, writing, seeking, and path handling.
 - [clock.bn](clock.bn): High-resolution timestamps and monotonic execution benchmarking using `HOST.Clock`.
+- [console_tour.bn](console_tour.bn): Screen control, 24-bit sRGB colors, cursor visibility, buffered `Flush()`, `ReadAt()`, and `NumColors()` via `HOST.Console`.
 - [host_start.bn](host_start.bn): Read arguments and the environment in `Start` and write diagnostics with `EPRINT`.
 - [sqlite.bn](sqlite.bn): Relational database operations with `BNSqlite`, including table creation, parameterized queries, and row iteration.
 
@@ -64,6 +65,7 @@ This document provides a comprehensive catalog of all example programs in the `e
 - [dispatch_game_tournament.bn](dispatch_game_tournament.bn): Concurrent player tournament scheduling and state management via task dispatchers.
 - [dispatch_reliability_simulation.bn](dispatch_reliability_simulation.bn): System resilience testing and fault injection under concurrent worker load.
 - [dispatch_net_echo.bn](dispatch_net_echo.bn): Asynchronous network echo server using task dispatching.
+- [game_of_life.bn](game_of_life.bn): Conway's Game of Life (32x32) rendered with `HOST.Console` colors, hidden cursor, and flushed frames.
 
 ## Networking, Web & Systems
 

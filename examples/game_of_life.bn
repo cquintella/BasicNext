@@ -1,7 +1,7 @@
 // Conway's Game of Life (32x32) in BasicNext
-// Tabuleiro 32x32 em ASCII, limpando a tela a cada rodada e aguardando 2 segundos.
+// 32x32 board rendered with HOST.Console colors, hidden cursor, and flushed frames.
 //
-// Execucao:
+// Usage:
 //   bni run examples/game_of_life.bn
 //   bni run examples/game_of_life.bn -- 30 2
 //   bni run examples/game_of_life.bn -- --pattern acorn --delay 2 --rounds 40
@@ -9,7 +9,11 @@
 IMPORT HOST.Console AS Console
 IMPORT HOST.Clock AS Clock
 IMPORT HOST.Random AS Random
-IMPORT BNMath AS Math
+
+CONST BG_BOARD AS UINT32 = 0x0B132B
+CONST FG_TITLE AS UINT32 = 0xFFD700
+CONST FG_BORDER AS UINT32 = 0x5BC0BE
+CONST FG_INFO AS UINT32 = 0xE0FBFC
 
 FUNCTION SleepSeconds(seconds AS INTEGER) AS VOID
     IF seconds <= 0 THEN
@@ -182,7 +186,9 @@ FUNCTION CountLive(grid AS POINTER TO INTEGER[]) AS INTEGER
 END FUNCTION
 
 FUNCTION RenderBoard(grid AS POINTER TO INTEGER[], round AS INTEGER, liveCount AS INTEGER, maxRounds AS INTEGER, delaySeconds AS INTEGER, preset AS STRING) AS VOID
-    Console.Cls()
+    Console.Cls(BG_BOARD)
+    Console.SetForeground(FG_TITLE)
+    Console.Flush()
     PRINT "================ JOGO DA VIDA DE CONWAY (32x32) ================"
     LET info AS STRING = "Rodada: " + (round AS STRING)
     IF maxRounds > 0 THEN
@@ -191,7 +197,11 @@ FUNCTION RenderBoard(grid AS POINTER TO INTEGER[], round AS INTEGER, liveCount A
         info = info + " (infinito)"
     END IF
     info = info + " | Celulas vivas: " + (liveCount AS STRING) + " | Padrao: " + preset + " | Espera: " + (delaySeconds AS STRING) + "s"
+    Console.SetForeground(FG_INFO)
+    Console.Flush()
     PRINT info
+    Console.SetForeground(FG_BORDER)
+    Console.Flush()
     PRINT "+----------------------------------------------------------------+"
     FOR y AS INTEGER = 0 TO 31
         LET line AS STRING = "|"
@@ -206,6 +216,8 @@ FUNCTION RenderBoard(grid AS POINTER TO INTEGER[], round AS INTEGER, liveCount A
         PRINT line
     END FOR
     PRINT "+----------------------------------------------------------------+"
+    Console.SetForeground(FG_INFO)
+    Console.Flush()
     PRINT "Pressione Ctrl+C para encerrar a simulacao."
 END FUNCTION
 
@@ -253,6 +265,7 @@ FUNCTION Start() AS VOID
     InitPreset(currentGrid, preset)
     LET liveCount AS INTEGER = CountLive(currentGrid)
 
+    Console.HideCursor()
     LET round AS INTEGER = 0
     RenderBoard(currentGrid, round, liveCount, rounds, delaySeconds, preset)
     SleepSeconds(delaySeconds)
@@ -263,6 +276,8 @@ FUNCTION Start() AS VOID
 
         IF IsEqual(currentGrid, nextGrid) THEN
             RenderBoard(nextGrid, round, liveCount, rounds, delaySeconds, preset)
+            Console.ShowCursor()
+            Console.Flush()
             PRINT "Simulacao estabilizada (sem alteracoes na geracao " + (round AS STRING) + ")."
             RETURN
         END IF
@@ -271,6 +286,8 @@ FUNCTION Start() AS VOID
         RenderBoard(currentGrid, round, liveCount, rounds, delaySeconds, preset)
 
         IF liveCount = 0 THEN
+            Console.ShowCursor()
+            Console.Flush()
             PRINT "Populacao extinta na geracao " + (round AS STRING) + "."
             RETURN
         END IF
@@ -278,5 +295,7 @@ FUNCTION Start() AS VOID
         SleepSeconds(delaySeconds)
     END WHILE
 
+    Console.ShowCursor()
+    Console.Flush()
     PRINT "Fim da simulacao apos " + (round AS STRING) + " rodadas."
 END FUNCTION
