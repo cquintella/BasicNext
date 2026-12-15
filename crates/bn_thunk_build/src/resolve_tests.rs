@@ -57,7 +57,9 @@ archive\tbn_test
 stop\tFrame.Sum\tVECTOR_LENGTH_MISMATCH
 ";
     let dir = std::env::temp_dir().join(format!("bn-thunk-resolve-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).expect("clean stale scratch dir");
+    }
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     let bn_path = dir.join("Test.bn");
     let binding_path = dir.join("Test.binding");
@@ -69,7 +71,7 @@ stop\tFrame.Sum\tVECTOR_LENGTH_MISMATCH
     let from_frontend = bn_frontend::binding_resolve::resolve_binding_source(source, raw)
         .expect("frontend resolved");
 
-    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::remove_dir_all(&dir).expect("remove scratch dir");
 
     assert_eq!(from_thunk, from_frontend);
     assert!(from_thunk.interface_hash.is_some());

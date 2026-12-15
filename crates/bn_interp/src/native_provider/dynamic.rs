@@ -93,6 +93,9 @@ pub(super) fn dynamic_shape(native: &NativeBinding) -> Option<(Vec<Word>, Result
         parameters.push(word_for_abi(*param, declared)?);
     }
     let result = result_shape_for_convention(native.result)?;
+    if !bn_native_loader::supports_signature(&parameters, result) {
+        return None;
+    }
     Some((parameters, result))
 }
 

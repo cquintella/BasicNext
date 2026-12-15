@@ -9,20 +9,12 @@
 //! This is the sole file in `bn_native_loader` permitted to use `unsafe`.
 
 use std::ffi::{c_char, c_void};
-use std::fs::{File, Metadata};
-use std::io::Read as _;
-use std::path::Path;
 
 use bn_abi::thunk::Failure;
 use bn_abi::{bn_ctx, bn_library_info};
 
-use crate::LoadRefusal;
+use crate::dispatch::{DispatchPlan, ERR_UNSUPPORTED_SIGNATURE, FlatArg, FlatRet, FlatRetValue};
 
-const MAX_SHARED_OBJECT_BYTES: u64 = 128 * 1024 * 1024;
-pub(crate) const ERR_UNSUPPORTED_SIGNATURE: i32 = -100;
-
-/// Address of a resolved native symbol inside a loaded shared object that is
-/// never unloaded for the lifetime of the process.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SymbolPtr(*const c_void);
 
@@ -47,74 +39,11 @@ impl SymbolPtr {
     pub const fn as_ptr(self) -> *const c_void {
         self.0
     }
-}
 
-/// Verified file bytes and OS handles pinned across the shared-object load.
-pub(crate) struct PreparedFile {
-    bytes: Vec<u8>,
-    _held: Vec<File>,
-}
-
-impl PreparedFile {
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.bytes
+    #[cfg(test)]
+    pub(crate) const fn from_test_ptr(ptr: *const c_void) -> Self {
+        Self(ptr)
     }
-}
-
-pub(crate) fn is_symlink_or_reparse(metadata: &Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        return (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
-fn unsafe_perm(archive: &str, path: &Path) -> LoadRefusal {
-    LoadRefusal::UnsafePermissions {
-        archive: archive.to_owned(),
-        path: path.to_owned(),
-    }
-}
-
-fn not_regular(archive: &str, path: &Path) -> LoadRefusal {
-    LoadRefusal::NotRegularFile {
-        archive: archive.to_owned(),
-        path: path.to_owned(),
-    }
-}
-
-fn symlink_refusal(archive: &str, path: &Path) -> LoadRefusal {
-    LoadRefusal::Symlink {
-        archive: archive.to_owned(),
-        path: path.to_owned(),
-    }
-}
-
-fn read_bounded(file: &mut File, archive: &str, path: &Path) -> Result<Vec<u8>, LoadRefusal> {
-    let mut bytes = Vec::new();
-    file.take(MAX_SHARED_OBJECT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| LoadRefusal::OpenFailed {
-            archive: archive.to_owned(),
-            path: path.to_owned(),
-            detail: error.to_string(),
-        })?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_SHARED_OBJECT_BYTES {
-        return Err(LoadRefusal::OpenFailed {
-            archive: archive.to_owned(),
-            path: path.to_owned(),
-            detail: format!("{MAX_SHARED_OBJECT_BYTES}"),
-        });
-    }
-    Ok(bytes)
 }
 
 #[cfg(unix)]
@@ -125,8 +54,11 @@ mod platform {
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     use std::path::Path;
 
-    use super::{PreparedFile, SymbolPtr, not_regular, read_bounded, symlink_refusal, unsafe_perm};
+    use super::SymbolPtr;
     use crate::LoadRefusal;
+    use crate::file_checks::{
+        PreparedFile, not_regular, read_bounded, symlink_refusal, unsafe_perm,
+    };
 
     const GROUP_OR_OTHER_WRITE: u32 = 0o022;
     const STICKY_BIT: u32 = 0o1000;
@@ -311,8 +243,11 @@ mod platform {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    use super::{PreparedFile, SymbolPtr, not_regular, read_bounded, symlink_refusal, unsafe_perm};
+    use super::SymbolPtr;
     use crate::LoadRefusal;
+    use crate::file_checks::{
+        PreparedFile, not_regular, read_bounded, symlink_refusal, unsafe_perm,
+    };
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
@@ -752,36 +687,10 @@ pub unsafe fn call_symbol(
     result: bn_abi::thunk::ResultShape,
 ) -> Result<bn_abi::thunk::Value, Failure> {
     let ctx_ptr = std::ptr::from_ref(ctx);
-    crate::dispatch::invoke_thunk(args, result, |flat, ret| {
+    crate::dispatch::invoke_thunk(args, result, |plan, flat, ret| {
         // SAFETY: caller upholds `call_symbol`'s signature and pointer validity contract.
-        unsafe { dispatch_flat(ptr, ctx_ptr, flat, ret) }
+        unsafe { invoke_plan(plan, ptr, ctx_ptr, flat, ret) }
     })
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum FlatArg {
-    I32(i32),
-    U64(u64),
-    F64(f64),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum FlatRet {
-    Void,
-    I32,
-    I64,
-    U64,
-    F64,
-    Ptr,
-}
-
-pub(crate) enum FlatRetValue {
-    Void,
-    I32(i32),
-    I64(i64),
-    U64(u64),
-    F64(f64),
-    Ptr(*mut c_char),
 }
 
 macro_rules! invoke_exact {
@@ -840,142 +749,221 @@ macro_rules! invoke_exact {
     }};
 }
 
+fn flat_i32(args: &[FlatArg], idx: usize) -> Result<i32, Failure> {
+    match args.get(idx) {
+        Some(FlatArg::I32(v)) => Ok(*v),
+        _ => Err(Failure {
+            status: ERR_UNSUPPORTED_SIGNATURE,
+        }),
+    }
+}
+
+fn flat_u64(args: &[FlatArg], idx: usize) -> Result<u64, Failure> {
+    match args.get(idx) {
+        Some(FlatArg::U64(v)) => Ok(*v),
+        _ => Err(Failure {
+            status: ERR_UNSUPPORTED_SIGNATURE,
+        }),
+    }
+}
+
+fn flat_f64(args: &[FlatArg], idx: usize) -> Result<f64, Failure> {
+    match args.get(idx) {
+        Some(FlatArg::F64(v)) => Ok(*v),
+        _ => Err(Failure {
+            status: ERR_UNSUPPORTED_SIGNATURE,
+        }),
+    }
+}
+
+macro_rules! dispatch_arm {
+    (@ty i) => { i32 };
+    (@ty u) => { u64 };
+    (@ty f) => { f64 };
+    (@val i, $args:expr, $idx:expr) => { flat_i32($args, $idx)? };
+    (@val u, $args:expr, $idx:expr) => { flat_u64($args, $idx)? };
+    (@val f, $args:expr, $idx:expr) => { flat_f64($args, $idx)? };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, []) => {
+        invoke_exact!($ptr, $ctx, $ret, ())
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, ((dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0))))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt, $t5:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4)),
+            (dispatch_arm!(@ty $t5), dispatch_arm!(@val $t5, $args, 5))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt, $t5:tt, $t6:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4)),
+            (dispatch_arm!(@ty $t5), dispatch_arm!(@val $t5, $args, 5)),
+            (dispatch_arm!(@ty $t6), dispatch_arm!(@val $t6, $args, 6))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt, $t5:tt, $t6:tt, $t7:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4)),
+            (dispatch_arm!(@ty $t5), dispatch_arm!(@val $t5, $args, 5)),
+            (dispatch_arm!(@ty $t6), dispatch_arm!(@val $t6, $args, 6)),
+            (dispatch_arm!(@ty $t7), dispatch_arm!(@val $t7, $args, 7))
+        ))
+    };
+}
+
 #[allow(
     unsafe_code,
     clippy::too_many_lines,
-    reason = "exact-signature C ABI dispatch for dynamically resolved symbols"
+    reason = "exhaustive exact-signature C ABI dispatch over DispatchPlan"
 )]
-unsafe fn dispatch_flat(
+unsafe fn invoke_plan(
+    plan: DispatchPlan,
     ptr: SymbolPtr,
     ctx: *const bn_ctx,
     args: &[FlatArg],
     ret: FlatRet,
 ) -> Result<FlatRetValue, Failure> {
-    match args {
-        [] => invoke_exact!(ptr, ctx, ret, ()),
-        [FlatArg::I32(a)] => invoke_exact!(ptr, ctx, ret, ((i32, *a))),
-        [FlatArg::U64(a)] => invoke_exact!(ptr, ctx, ret, ((u64, *a))),
-        [FlatArg::F64(a)] => invoke_exact!(ptr, ctx, ret, ((f64, *a))),
+    use DispatchPlan as P;
+    match plan {
+        P::A0 => dispatch_arm!(ptr, ctx, ret, args, []),
+        P::A1I => dispatch_arm!(ptr, ctx, ret, args, [i]),
+        P::A1U => dispatch_arm!(ptr, ctx, ret, args, [u]),
+        P::A1F => dispatch_arm!(ptr, ctx, ret, args, [f]),
 
-        [FlatArg::I32(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b))),
-        [FlatArg::I32(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b))),
-        [FlatArg::I32(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((i32, *a), (f64, *b))),
-        [FlatArg::U64(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b))),
-        [FlatArg::U64(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b))),
-        [FlatArg::U64(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b))),
-        [FlatArg::F64(a), FlatArg::I32(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (i32, *b))),
-        [FlatArg::F64(a), FlatArg::U64(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (u64, *b))),
-        [FlatArg::F64(a), FlatArg::F64(b)] => invoke_exact!(ptr, ctx, ret, ((f64, *a), (f64, *b))),
+        P::A2II => dispatch_arm!(ptr, ctx, ret, args, [i, i]),
+        P::A2IU => dispatch_arm!(ptr, ctx, ret, args, [i, u]),
+        P::A2IF => dispatch_arm!(ptr, ctx, ret, args, [i, f]),
+        P::A2UI => dispatch_arm!(ptr, ctx, ret, args, [u, i]),
+        P::A2UU => dispatch_arm!(ptr, ctx, ret, args, [u, u]),
+        P::A2UF => dispatch_arm!(ptr, ctx, ret, args, [u, f]),
+        P::A2FI => dispatch_arm!(ptr, ctx, ret, args, [f, i]),
+        P::A2FU => dispatch_arm!(ptr, ctx, ret, args, [f, u]),
+        P::A2FF => dispatch_arm!(ptr, ctx, ret, args, [f, f]),
 
-        [FlatArg::I32(a), FlatArg::I32(b), FlatArg::I32(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b), (i32, *c)))
-        }
-        [FlatArg::I32(a), FlatArg::I32(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((i32, *a), (i32, *b), (u64, *c)))
-        }
-        [FlatArg::I32(a), FlatArg::U64(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b), (u64, *c)))
-        }
-        [FlatArg::U64(a), FlatArg::I32(b), FlatArg::I32(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (i32, *c)))
-        }
-        [FlatArg::U64(a), FlatArg::I32(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (u64, *c)))
-        }
-        [FlatArg::U64(a), FlatArg::U64(b), FlatArg::I32(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (i32, *c)))
-        }
-        [FlatArg::U64(a), FlatArg::U64(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (u64, *c)))
-        }
-        [FlatArg::U64(a), FlatArg::F64(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b), (u64, *c)))
-        }
-        [FlatArg::F64(a), FlatArg::U64(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((f64, *a), (u64, *b), (u64, *c)))
-        }
-        [FlatArg::F64(a), FlatArg::F64(b), FlatArg::U64(c)] => {
-            invoke_exact!(ptr, ctx, ret, ((f64, *a), (f64, *b), (u64, *c)))
-        }
+        P::A3III => dispatch_arm!(ptr, ctx, ret, args, [i, i, i]),
+        P::A3IIU => dispatch_arm!(ptr, ctx, ret, args, [i, i, u]),
+        P::A3IIF => dispatch_arm!(ptr, ctx, ret, args, [i, i, f]),
+        P::A3IUI => dispatch_arm!(ptr, ctx, ret, args, [i, u, i]),
+        P::A3IUU => dispatch_arm!(ptr, ctx, ret, args, [i, u, u]),
+        P::A3IUF => dispatch_arm!(ptr, ctx, ret, args, [i, u, f]),
+        P::A3IFI => dispatch_arm!(ptr, ctx, ret, args, [i, f, i]),
+        P::A3IFU => dispatch_arm!(ptr, ctx, ret, args, [i, f, u]),
+        P::A3IFF => dispatch_arm!(ptr, ctx, ret, args, [i, f, f]),
+        P::A3UII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i]),
+        P::A3UIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, u]),
+        P::A3UIF => dispatch_arm!(ptr, ctx, ret, args, [u, i, f]),
+        P::A3UUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, i]),
+        P::A3UUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u]),
+        P::A3UUF => dispatch_arm!(ptr, ctx, ret, args, [u, u, f]),
+        P::A3UFI => dispatch_arm!(ptr, ctx, ret, args, [u, f, i]),
+        P::A3UFU => dispatch_arm!(ptr, ctx, ret, args, [u, f, u]),
+        P::A3UFF => dispatch_arm!(ptr, ctx, ret, args, [u, f, f]),
+        P::A3FII => dispatch_arm!(ptr, ctx, ret, args, [f, i, i]),
+        P::A3FIU => dispatch_arm!(ptr, ctx, ret, args, [f, i, u]),
+        P::A3FIF => dispatch_arm!(ptr, ctx, ret, args, [f, i, f]),
+        P::A3FUI => dispatch_arm!(ptr, ctx, ret, args, [f, u, i]),
+        P::A3FUU => dispatch_arm!(ptr, ctx, ret, args, [f, u, u]),
+        P::A3FUF => dispatch_arm!(ptr, ctx, ret, args, [f, u, f]),
+        P::A3FFI => dispatch_arm!(ptr, ctx, ret, args, [f, f, i]),
+        P::A3FFU => dispatch_arm!(ptr, ctx, ret, args, [f, f, u]),
+        P::A3FFF => dispatch_arm!(ptr, ctx, ret, args, [f, f, f]),
 
-        [
-            FlatArg::U64(a),
-            FlatArg::I32(b),
-            FlatArg::I32(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (i32, *c), (u64, *d)))
-        }
-        [
-            FlatArg::U64(a),
-            FlatArg::I32(b),
-            FlatArg::U64(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (i32, *b), (u64, *c), (u64, *d)))
-        }
-        [
-            FlatArg::U64(a),
-            FlatArg::U64(b),
-            FlatArg::U64(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (u64, *c), (u64, *d)))
-        }
-        [
-            FlatArg::U64(a),
-            FlatArg::U64(b),
-            FlatArg::I32(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (u64, *b), (i32, *c), (u64, *d)))
-        }
-        [
-            FlatArg::U64(a),
-            FlatArg::F64(b),
-            FlatArg::U64(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((u64, *a), (f64, *b), (u64, *c), (u64, *d)))
-        }
-        [
-            FlatArg::I32(a),
-            FlatArg::U64(b),
-            FlatArg::U64(c),
-            FlatArg::U64(d),
-        ] => {
-            invoke_exact!(ptr, ctx, ret, ((i32, *a), (u64, *b), (u64, *c), (u64, *d)))
-        }
-        [
-            FlatArg::U64(a0),
-            FlatArg::I32(a1),
-            FlatArg::I32(a2),
-            FlatArg::U64(a3),
-            FlatArg::U64(a4),
-        ] => {
-            invoke_exact!(
-                ptr,
-                ctx,
-                ret,
-                ((u64, *a0), (i32, *a1), (i32, *a2), (u64, *a3), (u64, *a4))
-            )
-        }
-        [
-            FlatArg::U64(a0),
-            FlatArg::U64(a1),
-            FlatArg::U64(a2),
-            FlatArg::U64(a3),
-            FlatArg::U64(a4),
-        ] => {
-            invoke_exact!(
-                ptr,
-                ctx,
-                ret,
-                ((u64, *a0), (u64, *a1), (u64, *a2), (u64, *a3), (u64, *a4))
-            )
-        }
-        _ => Err(Failure {
-            status: ERR_UNSUPPORTED_SIGNATURE,
-        }),
+        P::A4UIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u]),
+        P::A4UIIF => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, f]),
+        P::A4UIII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, i]),
+        P::A4UUII => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i]),
+        P::A4UIUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, u, u]),
+        P::A4UUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u]),
+        P::A4UUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, u]),
+        P::A4UUFU => dispatch_arm!(ptr, ctx, ret, args, [u, u, f, u]),
+        P::A4UFUU => dispatch_arm!(ptr, ctx, ret, args, [u, f, u, u]),
+        P::A4IUUU => dispatch_arm!(ptr, ctx, ret, args, [i, u, u, u]),
+        P::A4FFFU => dispatch_arm!(ptr, ctx, ret, args, [f, f, f, u]),
+        P::A4UIFU => dispatch_arm!(ptr, ctx, ret, args, [u, i, f, u]),
+        P::A4FUUU => dispatch_arm!(ptr, ctx, ret, args, [f, u, u, u]),
+        P::A4UIUI => dispatch_arm!(ptr, ctx, ret, args, [u, i, u, i]),
+        P::A4IIUU => dispatch_arm!(ptr, ctx, ret, args, [i, i, u, u]),
+
+        P::A5UUUII => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i]),
+        P::A5UIUUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, u, u, u]),
+        P::A5UUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u]),
+        P::A5UIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, u]),
+        P::A5UUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, u]),
+        P::A5UUUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, u]),
+        P::A5UUIUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, u, u]),
+        P::A5UIIFU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, f, u]),
+        P::A5UUFUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, f, u, u]),
+        P::A5IUIUU => dispatch_arm!(ptr, ctx, ret, args, [i, u, i, u, u]),
+        P::A5UUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, i]),
+        P::A5FFUUU => dispatch_arm!(ptr, ctx, ret, args, [f, f, u, u, u]),
+        P::A5IUUUU => dispatch_arm!(ptr, ctx, ret, args, [i, u, u, u, u]),
+        P::A5FUUUU => dispatch_arm!(ptr, ctx, ret, args, [f, u, u, u, u]),
+        P::A5UIIUI => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i]),
+
+        P::A6UIIIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, i, i, u]),
+        P::A6UUUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u]),
+        P::A6UIIUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i]),
+        P::A6UUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u]),
+        P::A6UUUUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, i, u]),
+        P::A6UUUIUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, u, u]),
+        P::A6UUFIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, f, i, i, u]),
+        P::A6UUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, u, u]),
+        P::A6UUIFUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, f, u, u]),
+        P::A6UIIFUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, f, u, u]),
+
+        P::A7UIIUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i, u]),
+        P::A7UUUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u]),
+        P::A7UUUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u, u]),
+        P::A7UUIUUII => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, u, u, i, i]),
+        P::A7UUUUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, i, i, u]),
+        P::A7UIIUUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, u, i, i]),
+
+        P::A8UUIIUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, u, i, i, u]),
+        P::A8UUUUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u, u]),
+        P::A8UIIUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i, u, u]),
+        P::A8UUUIIUII => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u, i, i]),
     }
 }

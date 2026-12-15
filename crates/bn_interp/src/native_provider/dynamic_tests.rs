@@ -64,4 +64,18 @@ fn dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupport
         declared_result: String::new(),
     };
     assert!(dynamic_shape(&callback).is_none());
+
+    let unsupported_arity = NativeBinding {
+        symbol: "bn_too_many_args".to_owned(),
+        parameters: vec![AbiType::Int32; 9],
+        declared_parameters: Vec::new(),
+        result: ResultConvention::Void,
+        receiver: Receiver::Static,
+        stops: Vec::new(),
+        declared_result: String::new(),
+    };
+    assert!(
+        dynamic_shape(&unsupported_arity).is_none(),
+        "unsupported arity must fail at load_dynamic, not runtime"
+    );
 }

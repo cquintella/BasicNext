@@ -112,37 +112,44 @@ pub(crate) fn resolve_module_binding(
             &[("name", extra)],
         ));
     }
-    for (member, binding) in raw.members {
-        if is_declared_typed_overload(program, &member) {
-            let binding = match binding {
-                MemberBinding::Native(mut native) => {
-                    if native.declared_parameters.is_empty() {
-                        native.declared_parameters =
-                            typed_overload_declared_parameters(&member, &native.parameters);
-                    }
-                    if native.declared_result.is_empty() {
-                        native.declared_result =
-                            typed_overload_declared_result(&member, native.result);
-                    }
-                    MemberBinding::Native(native)
-                }
-                MemberBinding::Body => MemberBinding::Body,
-            };
-            resolved.members.insert(member, binding);
-        } else {
-            return Err(bn_catalog::fill(
-                "modules",
-                "binding.error.extra_member",
-                &[("name", &member)],
-            ));
-        }
-    }
+    populate_typed_overloads(program, raw.members, &mut resolved.members)?;
 
     resolved.interface_hash = Some(compute_interface_hash(
         &resolved,
         &context.exported_constants,
     ));
     Ok(resolved)
+}
+
+fn populate_typed_overloads(
+    program: &Program,
+    members: BTreeMap<String, MemberBinding>,
+    resolved_members: &mut BTreeMap<String, MemberBinding>,
+) -> Result<(), String> {
+    for (member, binding) in members {
+        if !is_declared_typed_overload(program, &member) {
+            return Err(bn_catalog::fill(
+                "modules",
+                "binding.error.extra_member",
+                &[("name", &member)],
+            ));
+        }
+        let binding = match binding {
+            MemberBinding::Native(mut native) => {
+                if native.declared_parameters.is_empty() {
+                    native.declared_parameters =
+                        typed_overload_declared_parameters(&member, &native.parameters);
+                }
+                if native.declared_result.is_empty() {
+                    native.declared_result = typed_overload_declared_result(&member, native.result);
+                }
+                MemberBinding::Native(native)
+            }
+            MemberBinding::Body => MemberBinding::Body,
+        };
+        resolved_members.insert(member, binding);
+    }
+    Ok(())
 }
 
 fn resolve_free_function(

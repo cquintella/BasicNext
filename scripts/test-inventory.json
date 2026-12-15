@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_native_loader::lib/bn_native_loader::dispatch::tests::call_symbol_dispatches_arities_zero_through_eight",
+    "bn_native_loader::lib/bn_native_loader::dispatch::tests::supports_signature_accepts_abi0_shapes_and_refuses_unhandled_combinations",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_region_parameter_refuses_region_result_and_hashes_region_distinctly",
     "bn_frontend::lib/bn_frontend::module_binding::resolve::str_construct_1_tests::region_and_vector_parameters_preserve_abi_kind_and_declared_elements",
     "bn_interp::lib/bn_interp::native_provider::dynamic::tests::dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupported",

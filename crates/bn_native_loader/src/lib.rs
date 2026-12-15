@@ -7,6 +7,7 @@
 //! startup.
 
 mod dispatch;
+mod file_checks;
 pub mod object_file;
 mod os;
 
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use dispatch::supports_signature;
 pub use os::{SymbolPtr, call_symbol};
 
 /// Request to resolve, verify, and load one native provider shared object.
@@ -296,7 +298,7 @@ pub fn load_provider(
     let mut roots: Vec<PathBuf> = Vec::with_capacity(configured_roots.len() + 1);
     if let Some(home) = native_home
         && let Ok(meta) = std::fs::symlink_metadata(home)
-        && !os::is_symlink_or_reparse(&meta)
+        && !file_checks::is_symlink_or_reparse(&meta)
         && meta.is_dir()
         && let Ok(canonical) = std::fs::canonicalize(home)
     {
@@ -375,7 +377,7 @@ fn find_candidate(
         let Ok(root_meta) = std::fs::symlink_metadata(root) else {
             continue;
         };
-        if os::is_symlink_or_reparse(&root_meta) {
+        if file_checks::is_symlink_or_reparse(&root_meta) {
             return Err(LoadRefusal::Symlink {
                 archive: archive.to_owned(),
                 path: root.clone(),
@@ -395,7 +397,7 @@ fn find_candidate(
                 });
             }
         };
-        if os::is_symlink_or_reparse(&arch_meta) {
+        if file_checks::is_symlink_or_reparse(&arch_meta) {
             return Err(LoadRefusal::Symlink {
                 archive: archive.to_owned(),
                 path: arch_dir,
@@ -418,7 +420,7 @@ fn find_candidate(
                 });
             }
         };
-        if os::is_symlink_or_reparse(&file_meta) {
+        if file_checks::is_symlink_or_reparse(&file_meta) {
             return Err(LoadRefusal::Symlink {
                 archive: archive.to_owned(),
                 path: candidate,
