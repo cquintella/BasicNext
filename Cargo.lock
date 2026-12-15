@@ -425,6 +425,7 @@ version = "0.7.4"
 name = "bn_thunk_build"
 version = "0.7.4"
 dependencies = [
+ "bn_frontend",
  "bn_ir",
  "bn_types",
 ]

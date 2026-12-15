@@ -13,6 +13,7 @@ pub use bn_source as source;
 pub use bn_types as types;
 
 pub mod ast;
+pub mod binding_resolve;
 pub mod editor_cache;
 pub mod frontend_session;
 mod host_spec;

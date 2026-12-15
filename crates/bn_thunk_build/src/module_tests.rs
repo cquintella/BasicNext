@@ -52,3 +52,21 @@ fn an_unclosed_struct_or_parameter_list_is_refused() {
         ModuleSource::parse("EXPORT STRUCT A\n    x AS FLOAT\nEND STRUCT\n").expect("parse");
     assert!(skipped.struct_def("A").is_none());
 }
+
+#[test]
+fn string_literals_with_double_slashes_are_not_split_as_comments() {
+    let source = "\
+EXPORT CONST URL AS STRING = \"http://example.com//path\"
+EXPORT FUNCTION Ping(label AS STRING) AS STRING
+";
+    let module = ModuleSource::parse(source).expect("parse");
+    assert_eq!(
+        module.exported_constants(),
+        &[(
+            "URL".to_owned(),
+            "STRING".to_owned(),
+            "http://example.com//path".to_owned()
+        )]
+    );
+    assert!(module.signature("Ping").is_some());
+}

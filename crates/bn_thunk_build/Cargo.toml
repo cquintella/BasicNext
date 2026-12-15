@@ -11,6 +11,7 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+bn_frontend = { path = "../bn_frontend", default-features = false }
 bn_ir = { path = "../bn_ir" }
 bn_types = { path = "../bn_types" }
 
