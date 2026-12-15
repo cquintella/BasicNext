@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Verifies that consolidated `HOST` operation names in `bn_types::host_ops`
+//! Verifies that consolidated `HOST` operation names in `bn_catalog::modules`
 //! preserve their exact published names across `bni` and `bnc`, and that no
 //! `HOST.FileSystem.` or `HOST.Net.` operation exemptions remain in
 //! `tests/shared_logic.allow`.

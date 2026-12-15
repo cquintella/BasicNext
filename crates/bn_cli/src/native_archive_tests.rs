@@ -212,12 +212,16 @@ fn macho64_archive_reads_symbols_and_library_info() {
     obj[symoff as usize + 8..symoff as usize + 16].copy_from_slice(&0x100u64.to_le_bytes());
     obj[stroff as usize..stroff as usize + strtab.len()].copy_from_slice(&strtab);
 
-    let archive = make_bsd_archive("info.o", &obj, &[raw_sym]);
+    let archive = make_bsd_archive("info.o", &obj, &[raw_sym, "_vendor_xyz_sum_pair"]);
     let path = std::env::temp_dir().join("bn-test-macho64-info.a");
     fs::write(&path, archive).expect("write macho archive");
     let syms = archive_defined_symbols(&path).expect("read macho symbols");
     assert_eq!(
         syms.get("bn_demo_library_info").map(String::as_str),
+        Some("info.o")
+    );
+    assert_eq!(
+        syms.get("vendor_xyz_sum_pair").map(String::as_str),
         Some("info.o")
     );
     assert_eq!(

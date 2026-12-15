@@ -9,9 +9,12 @@ const SYMBOL: &str = "bn_demo_library_info";
 
 /// A Mach-O 64 relocatable object with one section at address 0x100 holding
 /// `data`, and one 16-byte symbol entry per `(n_type, value)`, all named
-/// `_bn_demo_library_info`.
-fn macho_object(data: &[u8], entries: &[(u8, u64)]) -> Vec<u8> {
-    let name = b"\0_bn_demo_library_info\0";
+/// `raw_symbol` (typically prefixed with `_` in Mach-O C ABI).
+fn macho_object(raw_symbol: &str, data: &[u8], entries: &[(u8, u64)]) -> Vec<u8> {
+    let mut name = Vec::with_capacity(raw_symbol.len() + 2);
+    name.push(0);
+    name.extend_from_slice(raw_symbol.as_bytes());
+    name.push(0);
     // Header (32) + LC_SEGMENT_64 with one section (152) + LC_SYMTAB (24).
     let data_off = 208usize;
     let symoff = data_off + data.len();
@@ -41,7 +44,7 @@ fn macho_object(data: &[u8], entries: &[(u8, u64)]) -> Vec<u8> {
         obj[entry + 5] = 1;
         obj[entry + 8..entry + 16].copy_from_slice(&value.to_le_bytes());
     }
-    obj[stroff..].copy_from_slice(name);
+    obj[stroff..].copy_from_slice(&name);
     obj
 }
 
@@ -50,10 +53,25 @@ fn a_mach_o_debugging_entry_is_not_the_symbol() {
     // N_BNSYM (0x2E) carries the N_SECT bits; the real N_SECT | N_EXT entry
     // follows it and names the second half of the section.
     let data = [[0xAAu8; 4], [0xBBu8; 4]].concat();
-    let obj = macho_object(&data, &[(0x2E, 0x100), (0x0F, 0x104)]);
+    let obj = macho_object(
+        "_bn_demo_library_info",
+        &data,
+        &[(0x2E, 0x100), (0x0F, 0x104)],
+    );
     assert_eq!(relocatable_symbol(&obj, SYMBOL, 4), Some(&[0xBB; 4][..]));
     assert_eq!(
         image_symbol(&obj, SYMBOL, 4),
+        ImageSymbol::Found(&[0xBB; 4])
+    );
+
+    // Custom symbols without a `bn_` prefix also resolve across Mach-O tables.
+    let custom_obj = macho_object("_vendor_xyz_sum_pair", &data, &[(0x0F, 0x104)]);
+    assert_eq!(
+        relocatable_symbol(&custom_obj, "vendor_xyz_sum_pair", 4),
+        Some(&[0xBB; 4][..])
+    );
+    assert_eq!(
+        image_symbol(&custom_obj, "vendor_xyz_sum_pair", 4),
         ImageSymbol::Found(&[0xBB; 4])
     );
 }

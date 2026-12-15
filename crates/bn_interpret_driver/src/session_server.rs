@@ -11,6 +11,7 @@ use std::{
     collections::HashMap,
     io::{self, BufRead, Write},
     process::ExitCode,
+    time::Duration,
 };
 
 use bn_cli::{diagnostics::diagnostic_json, options::Options, output::tool_error};
@@ -27,28 +28,34 @@ use serde_json::{Value as JsonValue, json};
 
 use crate::interactive::{InteractiveCoordinator, TurnOutcome};
 
-/// Summary statistics over a slice of benchmark duration samples.
+/// Summary statistics over a slice of benchmark durations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct SampleSummary {
-    pub total: u128,
-    pub min: u128,
-    pub median: u128,
-    pub mean: u128,
+pub struct DurationSummary {
+    pub total: Duration,
+    pub min: Duration,
+    pub median: Duration,
+    pub mean: Duration,
 }
 
 /// Sorts `samples` in place and returns its total, minimum, median, and mean.
-/// An empty slice yields all zeroes.
+/// An empty slice yields all zeroes. For even-length slices, `median` is the
+/// upper-middle element (`samples[samples.len() / 2]`). Accumulation saturates
+/// at [`Duration::MAX`] rather than overflowing.
 #[must_use]
-pub fn summarize_samples(samples: &mut [u128]) -> SampleSummary {
+pub fn summarize_durations(samples: &mut [Duration]) -> DurationSummary {
     if samples.is_empty() {
-        return SampleSummary::default();
+        return DurationSummary::default();
     }
     samples.sort_unstable();
-    let total: u128 = samples.iter().sum();
+    let total = samples
+        .iter()
+        .copied()
+        .fold(Duration::ZERO, Duration::saturating_add);
     let min = samples[0];
     let median = samples[samples.len() / 2];
-    let mean = total / (samples.len() as u128);
-    SampleSummary {
+    let count = u32::try_from(samples.len()).unwrap_or(u32::MAX);
+    let mean = total.checked_div(count).unwrap_or(Duration::ZERO);
+    DurationSummary {
         total,
         min,
         median,
@@ -467,19 +474,19 @@ fn handle_bench(
             &mut io::BufReader::new(input),
             &mut output,
         );
-        times.push(start.elapsed().as_nanos());
+        times.push(start.elapsed());
     }
 
     let final_arc = session.arc_inspection();
-    let summary = summarize_samples(&mut times);
+    let summary = summarize_durations(&mut times);
 
     json!({
         "ok": true,
         "iterations": iterations,
-        "min_ns": summary.min,
-        "median_ns": summary.median,
-        "mean_ns": summary.mean,
-        "total_ns": summary.total,
+        "min_ns": summary.min.as_nanos(),
+        "median_ns": summary.median.as_nanos(),
+        "mean_ns": summary.mean.as_nanos(),
+        "total_ns": summary.total.as_nanos(),
         "arc_allocations_delta": final_arc.live_memory_allocations.saturating_sub(initial_arc.live_memory_allocations),
         "live_objects_delta": final_arc.total_live_objects.saturating_sub(initial_arc.total_live_objects),
     })

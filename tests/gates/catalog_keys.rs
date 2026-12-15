@@ -50,24 +50,251 @@ fn literals_after(source: &str, start: usize, count: usize) -> Vec<String> {
     found
 }
 
-/// Extracts `(domain, CONST_NAME)` pairs from `<domain>::<CONST_NAME>` references.
+#[derive(Debug, Eq, PartialEq)]
+enum LexToken {
+    Ident(String),
+    ColonColon,
+    LBrace,
+    RBrace,
+    Comma,
+    Other,
+}
+
+fn is_ident_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn is_ident_continue(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn is_domain_ident(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn is_const_ident(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    let mut depth = 1usize;
+    while pos < bytes.len() && depth > 0 {
+        if bytes.get(pos..pos + 2) == Some(b"/*") {
+            depth += 1;
+            pos += 2;
+        } else if bytes.get(pos..pos + 2) == Some(b"*/") {
+            depth -= 1;
+            pos += 2;
+        } else {
+            pos += 1;
+        }
+    }
+    pos
+}
+
+fn skip_quoted(bytes: &[u8], open_quote: usize) -> usize {
+    let mut pos = open_quote + 1;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'\\' {
+            pos = pos.saturating_add(2);
+        } else if byte == b'"' {
+            return pos + 1;
+        } else {
+            pos += 1;
+        }
+    }
+    bytes.len()
+}
+
+fn raw_string_start(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
+    if pos
+        .checked_sub(1)
+        .and_then(|prev| bytes.get(prev).copied())
+        .is_some_and(is_ident_continue)
+    {
+        return None;
+    }
+    let body_start = match bytes.get(pos) {
+        Some(b'r') => pos + 1,
+        Some(b'b' | b'c') if bytes.get(pos + 1) == Some(&b'r') => pos + 2,
+        _ => return None,
+    };
+    let mut hashes = 0usize;
+    while bytes.get(body_start + hashes) == Some(&b'#') {
+        hashes += 1;
+    }
+    (bytes.get(body_start + hashes) == Some(&b'"')).then_some((body_start + hashes + 1, hashes))
+}
+
+fn skip_raw_string(bytes: &[u8], content_start: usize, hashes: usize) -> usize {
+    let mut pos = content_start;
+    while let Some(&byte) = bytes.get(pos) {
+        pos += 1;
+        if byte == b'"'
+            && let Some(tail) = bytes.get(pos..pos.saturating_add(hashes))
+            && tail.iter().all(|&b| b == b'#')
+        {
+            return pos + hashes;
+        }
+    }
+    bytes.len()
+}
+
+fn utf8_char_width(leading: u8) -> Option<usize> {
+    if leading < 0x80 {
+        Some(1)
+    } else if (0xC2..=0xDF).contains(&leading) {
+        Some(2)
+    } else if (0xE0..=0xEF).contains(&leading) {
+        Some(3)
+    } else if (0xF0..=0xF4).contains(&leading) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+fn skip_char_literal(bytes: &[u8], open_quote: usize) -> Option<usize> {
+    let first = *bytes.get(open_quote + 1)?;
+    if first == b'\\' {
+        let mut pos = open_quote + 3;
+        while let Some(&byte) = bytes.get(pos) {
+            if byte == b'\'' {
+                return Some(pos + 1);
+            }
+            if byte == b'\n' || byte == b';' || byte == b'{' || byte == b'}' {
+                return None;
+            }
+            pos += 1;
+        }
+        return None;
+    }
+    if first == b'\n' || first == b'\r' || first == b'\'' {
+        return None;
+    }
+    let width = utf8_char_width(first)?;
+    let close = open_quote + 1 + width;
+    (bytes.get(close) == Some(&b'\'')).then_some(close + 1)
+}
+
+fn tokenize_rust(source: &str) -> Vec<LexToken> {
+    let bytes = source.as_bytes();
+    let mut tokens = Vec::new();
+    let mut pos = 0usize;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte.is_ascii_whitespace() {
+            pos += 1;
+        } else if bytes.get(pos..pos + 2) == Some(b"//") {
+            pos += 2;
+            while bytes.get(pos).is_some_and(|&b| b != b'\n') {
+                pos += 1;
+            }
+        } else if bytes.get(pos..pos + 2) == Some(b"/*") {
+            pos = skip_block_comment(bytes, pos + 2);
+        } else if let Some((content_start, hashes)) = raw_string_start(bytes, pos) {
+            pos = skip_raw_string(bytes, content_start, hashes);
+            tokens.push(LexToken::Other);
+        } else if byte == b'"' {
+            pos = skip_quoted(bytes, pos);
+            tokens.push(LexToken::Other);
+        } else if matches!(byte, b'b' | b'c') && bytes.get(pos + 1) == Some(&b'"') {
+            pos = skip_quoted(bytes, pos + 1);
+            tokens.push(LexToken::Other);
+        } else if byte == b'\''
+            && let Some(next_pos) = skip_char_literal(bytes, pos)
+        {
+            pos = next_pos;
+            tokens.push(LexToken::Other);
+        } else if byte == b'b'
+            && bytes.get(pos + 1) == Some(&b'\'')
+            && let Some(next_pos) = skip_char_literal(bytes, pos + 1)
+        {
+            pos = next_pos;
+            tokens.push(LexToken::Other);
+        } else if bytes.get(pos..pos + 2) == Some(b"::") {
+            pos += 2;
+            tokens.push(LexToken::ColonColon);
+        } else if is_ident_start(byte) {
+            let start = pos;
+            pos += 1;
+            while bytes.get(pos).copied().is_some_and(is_ident_continue) {
+                pos += 1;
+            }
+            if let Some(word) = bytes
+                .get(start..pos)
+                .and_then(|s| std::str::from_utf8(s).ok())
+            {
+                tokens.push(LexToken::Ident(word.to_owned()));
+            }
+        } else {
+            pos += 1;
+            tokens.push(match byte {
+                b'{' => LexToken::LBrace,
+                b'}' => LexToken::RBrace,
+                b',' => LexToken::Comma,
+                _ => LexToken::Other,
+            });
+        }
+    }
+    tokens
+}
+
+/// Extracts `(domain, CONST_NAME)` pairs from real `bn_catalog::<domain>::<CONST_NAME>`
+/// (and `use bn_catalog::<domain>::{...}`) Rust paths, ignoring comments and literals.
 fn collect_const_refs(source: &str, const_refs: &mut BTreeSet<(String, String)>) {
-    for (index, _) in source.match_indices("::") {
-        let before = &source[..index];
-        let domain_start = before
-            .rfind(|ch: char| !(ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'))
-            .map_or(0, |pos| pos + 1);
-        let domain = &before[domain_start..];
-        if domain.is_empty() {
+    let tokens = tokenize_rust(source);
+    let mut index = 0usize;
+    while index < tokens.len() {
+        let [
+            LexToken::Ident(crate_name),
+            LexToken::ColonColon,
+            LexToken::Ident(domain),
+            LexToken::ColonColon,
+            tail @ ..,
+        ] = tokens.get(index..).unwrap_or(&[])
+        else {
+            index += 1;
+            continue;
+        };
+        if crate_name != "bn_catalog" || !is_domain_ident(domain) {
+            index += 1;
             continue;
         }
-        let after = &source[index + 2..];
-        let const_end = after
-            .find(|ch: char| !(ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_'))
-            .unwrap_or(after.len());
-        let name = &after[..const_end];
-        if name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-            const_refs.insert((domain.to_owned(), name.to_owned()));
+        match tail.first() {
+            Some(LexToken::Ident(name)) if is_const_ident(name) => {
+                const_refs.insert((domain.clone(), name.clone()));
+                index += 5;
+            }
+            Some(LexToken::LBrace) => {
+                let mut cursor = index + 5;
+                let mut expect_item = true;
+                while let Some(token) = tokens.get(cursor) {
+                    match token {
+                        LexToken::RBrace => {
+                            cursor += 1;
+                            break;
+                        }
+                        LexToken::Comma => expect_item = true,
+                        LexToken::Ident(name) if expect_item => {
+                            if is_const_ident(name) {
+                                const_refs.insert((domain.clone(), name.clone()));
+                            }
+                            expect_item = false;
+                        }
+                        _ => expect_item = false,
+                    }
+                    cursor += 1;
+                }
+                index = cursor;
+            }
+            _ => index += 1,
         }
     }
 }
@@ -181,6 +408,29 @@ fn catalog() -> BTreeSet<(String, String)> {
 
 #[test]
 fn every_named_text_exists_and_every_entry_is_used() {
+    let mut probe_refs = BTreeSet::new();
+    collect_const_refs(
+        concat!(
+            "// bn_catalog::modules::COMMENT_ONLY\n",
+            "/* nested /* ignore */ bn_catalog::modules::BLOCK_ONLY */\n",
+            "let s = \"bn_catalog::modules::STRING_ONLY\";\n",
+            "let r = r#\"bn_catalog::modules::RAW_STRING_ONLY\"#;\n",
+            "let c = '\\''; let lf: &'static str = other::modules::OTHER_CRATE;\n",
+            "use bn_catalog::net::{MEMBER_ADDRESS_PARSE, ALPHA_BETA as IGNORED_ALIAS};\n",
+            "let ok = bn_catalog /* gap */ ::modules::OPERATION_FS_DELETE_FILE;\n",
+        ),
+        &mut probe_refs,
+    );
+    assert_eq!(
+        probe_refs,
+        BTreeSet::from([
+            ("modules".to_owned(), "OPERATION_FS_DELETE_FILE".to_owned()),
+            ("net".to_owned(), "MEMBER_ADDRESS_PARSE".to_owned()),
+            ("net".to_owned(), "ALPHA_BETA".to_owned()),
+        ]),
+        "catalog constant lexer must ignore comments/literals and require bn_catalog:: prefix"
+    );
+
     let References {
         calls,
         literals,

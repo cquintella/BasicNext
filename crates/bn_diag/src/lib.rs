@@ -650,32 +650,53 @@ impl Diagnostic {
         )
     }
 
-    /// Builds a structured diagnostic for an identity with a single free-text fact.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `id` does not expect a single argument or its registered schema changes.
-    #[must_use]
-    pub fn single_text(id: DiagId, message: impl Into<String>, span: Span) -> Self {
-        let message = message.into();
-        let arguments = match id.argument_schema() {
-            [only] => vec![(only.name.into(), DiagnosticValue::Text(message))],
-            schema => panic!(
-                "{} needs an explicit argument mapping ({} arguments)",
-                id.code(),
-                schema.len()
-            ),
+    fn build_single_text(id: DiagId, message: String, span: Span) -> Result<Self, String> {
+        let [only] = id.argument_schema() else {
+            return Err(message);
         };
+        if only.kind != ArgumentKind::Text {
+            return Err(message);
+        }
         Self::structured(
             id,
-            arguments,
+            vec![(only.name.into(), DiagnosticValue::Text(message.clone()))],
             vec![Label {
                 span,
                 style: LabelStyle::Primary,
                 text: None,
             }],
         )
-        .expect("runtime compatibility diagnostic schema")
+        .map_err(|_| message)
+    }
+
+    /// Builds a structured diagnostic for an identity expecting one [`ArgumentKind::Text`].
+    #[must_use]
+    pub fn try_single_text(id: DiagId, message: impl Into<String>, span: Span) -> Option<Self> {
+        Self::build_single_text(id, message.into(), span).ok()
+    }
+
+    /// Builds a structured diagnostic for a single free-text identity (`debug`
+    /// panics; `release` falls back to an unstructured diagnostic).
+    ///
+    /// # Panics
+    ///
+    /// Panics in debug builds if `id` does not accept one [`ArgumentKind::Text`].
+    #[must_use]
+    pub fn single_text(id: DiagId, message: impl Into<String>, span: Span) -> Self {
+        Self::build_single_text(id, message.into(), span).unwrap_or_else(|message| {
+            #[cfg(debug_assertions)]
+            {
+                let _ = (&message, span, id);
+                panic!("Diagnostic::single_text expects a single Text argument");
+            }
+            #[cfg(not(debug_assertions))]
+            Self {
+                code: id.code(),
+                message: message.into(),
+                span,
+                structured: None,
+            }
+        })
     }
 
     /// Builds a `NAME_NOT_FOUND` diagnostic with `name`, `context`, and primary `span`.
@@ -735,20 +756,17 @@ impl Diagnostic {
     /// Panics if the `TYPE_MISMATCH` registry schema changes.
     #[must_use]
     pub fn type_mismatch(
-        expected: impl fmt::Display,
-        actual: impl fmt::Display,
-        context: impl fmt::Display,
+        expected: impl Into<String>,
+        actual: impl Into<String>,
+        context: impl Into<String>,
         span: Span,
     ) -> Self {
         Self::structured(
             DiagId::TYPE_MISMATCH,
             vec![
-                (
-                    "expected".into(),
-                    DiagnosticValue::Text(expected.to_string()),
-                ),
-                ("actual".into(), DiagnosticValue::Text(actual.to_string())),
-                ("context".into(), DiagnosticValue::Text(context.to_string())),
+                ("expected".into(), DiagnosticValue::Text(expected.into())),
+                ("actual".into(), DiagnosticValue::Text(actual.into())),
+                ("context".into(), DiagnosticValue::Text(context.into())),
             ],
             vec![Label {
                 span,

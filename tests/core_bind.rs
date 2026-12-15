@@ -19,35 +19,100 @@ mod support;
 
 use std::fs;
 
-use bn_ir::binding::{AbiType, ResultConvention};
+use bn_ir::binding::{AbiType, ResultConvention, ResultFlags};
 use support::workspace_root;
 
 #[test]
 fn result_convention_from_flags_covers_all_eight_boolean_combinations() {
     for abi in [AbiType::Int64, AbiType::String, AbiType::Handle] {
         assert_eq!(
-            ResultConvention::from_flags(abi, false, false, false),
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: false,
+                    has_error: false,
+                    has_stops: false,
+                }
+            ),
             Some(ResultConvention::Value(abi))
         );
         assert_eq!(
-            ResultConvention::from_flags(abi, false, true, false),
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: false,
+                    has_error: true,
+                    has_stops: false,
+                }
+            ),
             Some(ResultConvention::ValueOrError(abi))
         );
         assert_eq!(
-            ResultConvention::from_flags(abi, true, false, false),
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: true,
+                    has_error: false,
+                    has_stops: false,
+                }
+            ),
             Some(ResultConvention::ValueOrNa(abi))
         );
         assert_eq!(
-            ResultConvention::from_flags(abi, true, true, false),
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: true,
+                    has_error: true,
+                    has_stops: false,
+                }
+            ),
             Some(ResultConvention::ValueOrNaOrError(abi))
         );
         assert_eq!(
-            ResultConvention::from_flags(abi, false, false, true),
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: false,
+                    has_error: false,
+                    has_stops: true,
+                }
+            ),
             Some(ResultConvention::ValueOrStop(abi))
         );
-        assert_eq!(ResultConvention::from_flags(abi, false, true, true), None);
-        assert_eq!(ResultConvention::from_flags(abi, true, false, true), None);
-        assert_eq!(ResultConvention::from_flags(abi, true, true, true), None);
+        assert_eq!(
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: false,
+                    has_error: true,
+                    has_stops: true,
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: true,
+                    has_error: false,
+                    has_stops: true,
+                }
+            ),
+            None
+        );
+        assert_eq!(
+            ResultConvention::from_flags(
+                abi,
+                ResultFlags {
+                    has_na: true,
+                    has_error: true,
+                    has_stops: true,
+                }
+            ),
+            None
+        );
     }
 }
 

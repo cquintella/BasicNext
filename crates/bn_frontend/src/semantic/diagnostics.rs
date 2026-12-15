@@ -106,7 +106,7 @@ pub(crate) fn type_mismatch(
     context: impl Into<String>,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::type_mismatch(expected.into(), actual.into(), context.into(), span)
+    Diagnostic::type_mismatch(expected, actual, context, span)
 }
 
 pub(crate) fn unreachable_code(context: impl Into<String>, span: Span) -> Diagnostic {

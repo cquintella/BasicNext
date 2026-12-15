@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
-    compute_interface_hash, default_destroy_symbol, default_member_symbol,
+    ResultFlags, compute_interface_hash, default_destroy_symbol, default_member_symbol,
     typed_overload_declared_result,
 };
 
@@ -195,13 +195,20 @@ fn derive_result(
         AbiType::Handle => module.qualified(payload[0]),
         _ => String::new(),
     };
-    let convention =
-        ResultConvention::from_flags(abi, has_na, has_error, has_stops).ok_or_else(|| {
-            format!(
-                "stop convention cannot combine with Error or NA `{}`",
-                sig.full_result
-            )
-        })?;
+    let convention = ResultConvention::from_flags(
+        abi,
+        ResultFlags {
+            has_na,
+            has_error,
+            has_stops,
+        },
+    )
+    .ok_or_else(|| {
+        format!(
+            "stop convention cannot combine with Error or NA `{}`",
+            sig.full_result
+        )
+    })?;
     Ok((convention, declared))
 }
 

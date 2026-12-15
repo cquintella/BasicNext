@@ -170,6 +170,15 @@ pub enum ResultConvention {
     ErrorOrNa,
 }
 
+/// Boolean result modifiers declared on a native member signature.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ResultFlags {
+    pub has_na: bool,
+    pub has_error: bool,
+    pub has_stops: bool,
+}
+
 impl ResultConvention {
     /// The payload ABI type carried by this result convention, if any.
     #[must_use]
@@ -184,15 +193,10 @@ impl ResultConvention {
         }
     }
 
-    /// Resolves `(has_na, has_error, has_stops)` flags into a [`ResultConvention`].
+    /// Resolves `flags` into a [`ResultConvention`].
     #[must_use]
-    pub const fn from_flags(
-        abi: AbiType,
-        has_na: bool,
-        has_error: bool,
-        has_stops: bool,
-    ) -> Option<Self> {
-        match (has_stops, has_na, has_error) {
+    pub const fn from_flags(abi: AbiType, flags: ResultFlags) -> Option<Self> {
+        match (flags.has_stops, flags.has_na, flags.has_error) {
             (true, false, false) => Some(Self::ValueOrStop(abi)),
             (true, _, _) => None,
             (false, false, false) => Some(Self::Value(abi)),

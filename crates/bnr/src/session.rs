@@ -399,20 +399,20 @@ impl ReplSession {
                 &mut io::BufReader::new(input),
                 &mut output,
             );
-            times.push(start.elapsed().as_micros());
+            times.push(start.elapsed());
         }
 
         let final_arc = self.session.arc_inspection();
-        let summary = bn_interpret_driver::summarize_samples(&mut times);
+        let summary = bn_interpret_driver::summarize_durations(&mut times);
         let alloc_delta = final_arc
             .live_memory_allocations
             .saturating_sub(initial_arc.live_memory_allocations);
 
         Ok(BenchStats {
             iterations,
-            min_us: summary.min,
-            median_us: summary.median,
-            mean_us: summary.mean,
+            min_us: summary.min.as_micros(),
+            median_us: summary.median.as_micros(),
+            mean_us: summary.mean.as_micros(),
             alloc_delta,
         })
     }

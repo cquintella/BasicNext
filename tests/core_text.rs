@@ -137,6 +137,19 @@ fn shared_diagnostic_constructors_match_registered_schemas() {
         "unexpected single_text message: {}",
         single.message
     );
+    assert!(
+        Diagnostic::try_single_text(
+            DiagId::HOST_CAPABILITY_UNAVAILABLE,
+            "host function 'HOST.Env.Nope' is not available",
+            span,
+        )
+        .is_some(),
+        "try_single_text must accept single-Text schemas"
+    );
+    assert!(
+        Diagnostic::try_single_text(DiagId::TYPE_MISMATCH, "mismatch", span).is_none(),
+        "try_single_text must reject multi-argument schemas without panicking"
+    );
 
     let missing = Diagnostic::name_not_found("Foo", "expression", span);
     assert_eq!(missing.code, DiagId::NAME_NOT_FOUND.code());

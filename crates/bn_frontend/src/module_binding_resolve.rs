@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bn_ir::binding::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
-    compute_interface_hash, default_destroy_symbol, default_member_symbol,
+    ResultFlags, compute_interface_hash, default_destroy_symbol, default_member_symbol,
     typed_overload_declared_result,
 };
 
@@ -567,8 +567,15 @@ fn derive_result_convention(
         AbiType::Handle => context.qualify_type(&atom_qualified_name(atom)),
         _ => String::new(),
     };
-    let convention = ResultConvention::from_flags(abi, has_na, has_error, has_stops)
-        .ok_or_else(|| bn_catalog::text("modules", "binding.detail.stop_alt").to_owned())?;
+    let convention = ResultConvention::from_flags(
+        abi,
+        ResultFlags {
+            has_na,
+            has_error,
+            has_stops,
+        },
+    )
+    .ok_or_else(|| bn_catalog::text("modules", "binding.detail.stop_alt").to_owned())?;
     Ok((convention, declared))
 }
 

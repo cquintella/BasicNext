@@ -57,7 +57,12 @@ pub fn type_mismatch(
     context: impl std::fmt::Display,
     span: Span,
 ) -> Diagnostic {
-    Diagnostic::type_mismatch(expected, actual, context, span)
+    Diagnostic::type_mismatch(
+        expected.to_string(),
+        actual.to_string(),
+        context.to_string(),
+        span,
+    )
 }
 
 pub(crate) fn integer_overflow(span: Span) -> Diagnostic {

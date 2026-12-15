@@ -29,7 +29,7 @@ pub mod libraries;
 pub mod options;
 pub mod run;
 pub(crate) mod session_server;
-pub use session_server::{SampleSummary, summarize_samples};
+pub use session_server::{DurationSummary, summarize_durations};
 
 /// Interpreter version line for binaries assembled against this driver.
 pub const BNI_VERSION: &str = concat!("bni ", env!("CARGO_PKG_VERSION"));
