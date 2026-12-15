@@ -110,7 +110,36 @@ mod win32 {
     }
 
     const STD_OUTPUT_HANDLE: u32 = u32::MAX - 10;
+    const STD_INPUT_HANDLE: u32 = u32::MAX - 9;
     pub(super) const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+    const ENABLE_LINE_INPUT: u32 = 0x0002;
+    const ENABLE_ECHO_INPUT: u32 = 0x0004;
+    const KEY_EVENT_TYPE: u16 = 0x0001;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct KeyEventRecord {
+        key_down: i32,
+        repeat_count: u16,
+        virtual_key_code: u16,
+        virtual_scan_code: u16,
+        unicode_char: u16,
+        control_key_state: u32,
+    }
+
+    #[repr(C)]
+    union EventUnion {
+        key_event: KeyEventRecord,
+        _padding: [u32; 4],
+    }
+
+    #[repr(C)]
+    struct InputRecord {
+        event_type: u16,
+        _reserved: u16,
+        event: EventUnion,
+    }
 
     // SAFETY: foreign signatures match the Win32 Kernel32 ABI.
     unsafe extern "system" {
@@ -121,6 +150,97 @@ mod win32 {
             console_output: *mut c_void,
             console_screen_buffer_info: *mut ConsoleScreenBufferInfo,
         ) -> i32;
+        fn GetNumberOfConsoleInputEvents(console_input: *mut c_void, count: *mut u32) -> i32;
+        fn ReadConsoleInputW(
+            console_input: *mut c_void,
+            buffer: *mut InputRecord,
+            length: u32,
+            events_read: *mut u32,
+        ) -> i32;
+    }
+
+    fn stdin_handle() -> Option<*mut c_void> {
+        let invalid = std::ptr::without_provenance_mut::<c_void>(usize::MAX);
+        // SAFETY: GetStdHandle expects STD_INPUT_HANDLE constant.
+        let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+        if handle.is_null() || handle == invalid {
+            None
+        } else {
+            Some(handle)
+        }
+    }
+
+    pub(super) fn enable_keyboard_raw() -> std::io::Result<u32> {
+        let Some(handle) = stdin_handle() else {
+            return Err(std::io::Error::other("stdin handle unavailable"));
+        };
+        let mut original = 0_u32;
+        // SAFETY: `original` is a stack-local u32 out slot.
+        if unsafe { GetConsoleMode(handle, &raw mut original) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let raw = (original & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_PROCESSED_INPUT;
+        // SAFETY: updates console input mode on this process's stdin handle.
+        if unsafe { SetConsoleMode(handle, raw) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(original)
+    }
+
+    pub(super) fn restore_keyboard_raw(original: u32) {
+        if let Some(handle) = stdin_handle() {
+            // SAFETY: best-effort restore of previously captured stdin console mode.
+            let _ = unsafe { SetConsoleMode(handle, original) };
+        }
+    }
+
+    pub(super) fn drain_keyboard_events(
+        state: &mut bn_core_text::keyboard::KeyboardState,
+    ) -> std::io::Result<()> {
+        let Some(handle) = stdin_handle() else {
+            return Err(std::io::Error::other("stdin handle unavailable"));
+        };
+        let mut available = 0_u32;
+        // SAFETY: `available` is a stack-local u32 out slot.
+        if unsafe { GetNumberOfConsoleInputEvents(handle, &raw mut available) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut remaining = available.min(256);
+        while remaining > 0 {
+            let chunk = remaining.min(64);
+            let mut records = std::mem::MaybeUninit::<[InputRecord; 64]>::uninit();
+            let mut read = 0_u32;
+            // SAFETY: `records` has capacity 64 >= `chunk`, and `read` is stack-local.
+            if unsafe {
+                ReadConsoleInputW(handle, records.as_mut_ptr().cast(), chunk, &raw mut read)
+            } == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            if read == 0 {
+                break;
+            }
+            let count = usize::try_from(read).unwrap_or(0).min(64);
+            let base = records.as_ptr().cast::<InputRecord>();
+            for idx in 0..count {
+                // SAFETY: `idx < count <= read`, so `base.add(idx)` was initialized by ReadConsoleInputW.
+                let record = unsafe { base.add(idx).read() };
+                if record.event_type == KEY_EVENT_TYPE {
+                    // SAFETY: `event_type == KEY_EVENT_TYPE` guarantees `key_event` is active.
+                    let key = unsafe { record.event.key_event };
+                    let repeats = key.repeat_count.clamp(1, 16);
+                    for _ in 0..repeats {
+                        state.feed_win32_key(
+                            key.virtual_key_code,
+                            key.unicode_char,
+                            key.key_down != 0,
+                        );
+                    }
+                }
+            }
+            remaining = remaining.saturating_sub(read);
+        }
+        Ok(())
     }
 
     fn stdout_handle() -> Option<*mut c_void> {
@@ -271,4 +391,200 @@ pub(crate) fn terminal_num_colors() -> i32 {
 #[must_use]
 pub(crate) fn terminal_num_colors() -> i32 {
     0
+}
+
+const KITTY_PUSH_EVENTS: &[u8] = b"\x1b[>2u";
+const KITTY_POP_EVENTS: &[u8] = b"\x1b[<u";
+
+/// Whether standard input is attached to an interactive terminal.
+#[must_use]
+pub(crate) fn is_stdin_tty() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal()
+}
+
+/// Active OS keyboard raw/cbreak state saved for automatic restoration.
+pub(crate) struct RawKeyboardMode {
+    #[cfg(unix)]
+    original: libc::termios,
+    #[cfg(unix)]
+    kitty_enabled: bool,
+    #[cfg(windows)]
+    original: u32,
+}
+
+impl RawKeyboardMode {
+    #[must_use]
+    pub(crate) const fn supports_key_up(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.kitty_enabled
+        }
+        #[cfg(windows)]
+        {
+            true
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            false
+        }
+    }
+}
+
+#[cfg(unix)]
+fn kitty_protocol_supported() -> bool {
+    let policy = bn_host_env::Policy { allowed: true };
+    if let Ok(override_val) = bn_host_env::get(bn_catalog::console::ENV_BN_KEYBOARD_KITTY, &policy)
+    {
+        if override_val == "1" {
+            return true;
+        }
+        if override_val == "0" {
+            return false;
+        }
+    }
+    if bn_host_env::get(bn_catalog::console::ENV_KITTY_WINDOW_ID, &policy)
+        .is_ok_and(|v| !v.is_empty())
+    {
+        return true;
+    }
+    if bn_host_env::get(bn_catalog::console::ENV_TERM_PROGRAM, &policy).is_ok_and(|program| {
+        program.eq_ignore_ascii_case("wezterm")
+            || program.eq_ignore_ascii_case("ghostty")
+            || program.eq_ignore_ascii_case("iterm.app")
+    }) {
+        return true;
+    }
+    bn_host_env::get(bn_catalog::console::ENV_TERM, &policy).is_ok_and(|term| {
+        let lower = term.to_ascii_lowercase();
+        lower.contains("kitty") || lower.contains("foot") || lower.contains("alacritty")
+    })
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)] // Narrow POSIX termios cbreak setup on fd 0; no Rust memory retained.
+pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
+    use std::io::{IsTerminal, Write};
+
+    let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: queries termios of stdin (fd 0) into stack-local `original`.
+    if unsafe { libc::tcgetattr(libc::STDIN_FILENO, original.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `tcgetattr` succeeded and initialized `original`.
+    let original = unsafe { original.assume_init() };
+    let mut raw = original;
+    raw.c_lflag &= !(libc::ICANON | libc::ECHO);
+    raw.c_cc[libc::VMIN] = 0;
+    raw.c_cc[libc::VTIME] = 0;
+    // SAFETY: applies non-canonical no-echo mode (keeping ISIG) on stdin (fd 0).
+    if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const raw) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let kitty_enabled = kitty_protocol_supported();
+    if kitty_enabled && std::io::stdout().is_terminal() {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(KITTY_PUSH_EVENTS);
+        let _ = stdout.flush();
+    }
+    Ok(RawKeyboardMode {
+        original,
+        kitty_enabled,
+    })
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)] // Narrow POSIX termios restore on fd 0.
+pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
+    use std::io::{IsTerminal, Write};
+
+    if mode.kitty_enabled && std::io::stdout().is_terminal() {
+        let mut stdout = std::io::stdout().lock();
+        let _ = stdout.write_all(KITTY_POP_EVENTS);
+        let _ = stdout.flush();
+    }
+    // SAFETY: best-effort restore of original stdin termios captured before raw entry.
+    let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const mode.original) };
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)] // Non-blocking POSIX poll(2) + read(2) on fd 0 with fixed 64-byte buffer.
+pub(crate) fn drain_keyboard_input(
+    state: &mut bn_core_text::keyboard::KeyboardState,
+) -> std::io::Result<()> {
+    const MAX_CHUNKS: usize = 16;
+    let mut buf = [0_u8; 64];
+    for _ in 0..MAX_CHUNKS {
+        let mut pfd = libc::pollfd {
+            fd: libc::STDIN_FILENO,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `pfd` is a valid single-element pollfd; timeout 0 never blocks.
+        let ready = unsafe { libc::poll(&raw mut pfd, 1, 0) };
+        if ready < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                break;
+            }
+            return Err(err);
+        }
+        if ready == 0 || (pfd.revents & libc::POLLIN) == 0 {
+            break;
+        }
+        // SAFETY: `buf` is a valid writable 64-byte stack buffer.
+        let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
+        if n < 0 {
+            let err = std::io::Error::last_os_error();
+            if matches!(
+                err.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            ) {
+                break;
+            }
+            return Err(err);
+        }
+        let Ok(count) = usize::try_from(n) else {
+            break;
+        };
+        if count == 0 {
+            break;
+        }
+        state.feed_bytes(&buf[..count]);
+    }
+    state.finish_pending_escape();
+    Ok(())
+}
+
+#[cfg(windows)]
+pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
+    let original = win32::enable_keyboard_raw()?;
+    Ok(RawKeyboardMode { original })
+}
+
+#[cfg(windows)]
+pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
+    win32::restore_keyboard_raw(mode.original);
+}
+
+#[cfg(windows)]
+pub(crate) fn drain_keyboard_input(
+    state: &mut bn_core_text::keyboard::KeyboardState,
+) -> std::io::Result<()> {
+    win32::drain_keyboard_events(state)
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
+    Err(std::io::Error::other("keyboard unsupported on this target"))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn restore_keyboard_raw(_mode: &RawKeyboardMode) {}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn drain_keyboard_input(
+    _state: &mut bn_core_text::keyboard::KeyboardState,
+) -> std::io::Result<()> {
+    Ok(())
 }

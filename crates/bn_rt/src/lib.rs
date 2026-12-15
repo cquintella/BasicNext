@@ -49,6 +49,7 @@ mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
 pub mod host_table_abi;
+pub mod keyboard_abi;
 pub mod library_stop_abi;
 mod stack_abi;
 #[cfg(feature = "net")]
@@ -502,6 +503,102 @@ pub extern "C" fn bn_rt_static_file_free(ptr: *mut u8, len: usize) {
         // `bn_rt_static_file_read_under_policy` and has not yet been freed.
         drop(unsafe { Box::from_raw(slice) });
     }
+}
+
+#[allow(unsafe_code)] // Validated out-slot write inside guarded C ABI helper.
+fn keyboard_i32_call(
+    operation: &str,
+    out: *mut i32,
+    call: impl FnOnce() -> Result<i32, keyboard_abi::KeyboardError> + std::panic::UnwindSafe,
+) -> i32 {
+    ffi_boundary_abi::guarded(1, || {
+        if out.is_null() || !out.is_aligned() {
+            set_error_report(
+                bn_types::error_codes::keyboard::IO_ERROR,
+                operation,
+                bn_catalog::console::ERR_INVALID_OUT_SLOT,
+                "",
+            );
+            return 1;
+        }
+        // SAFETY: `out` is validated non-null and aligned for `i32`.
+        unsafe { out.write(0) };
+        if !policy::allows(policy::POLICY_KEYBOARD) {
+            let err = keyboard_abi::KeyboardError::policy_denied();
+            set_error_report(err.code, operation, &err.message, &err.cause);
+            return 1;
+        }
+        match call() {
+            Ok(value) => {
+                // SAFETY: `out` is validated non-null and aligned for `i32`.
+                unsafe { out.write(value) };
+                0
+            }
+            Err(err) => {
+                set_error_report(err.code, operation, &err.message, &err.cause);
+                1
+            }
+        }
+    })
+}
+
+/// Checks whether at least one key is pending in the `HOST.Keyboard` queue.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_keyboard_key_available(out: *mut i32) -> i32 {
+    keyboard_i32_call(bn_types::HOST_KEYBOARD_KEY_AVAILABLE, out, || {
+        keyboard_abi::keyboard_key_available().map(i32::from)
+    })
+}
+
+/// Removes and returns the next key code from the `HOST.Keyboard` queue (`0` if empty).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_keyboard_poll_key(out: *mut i32) -> i32 {
+    keyboard_i32_call(
+        bn_types::HOST_KEYBOARD_POLL_KEY,
+        out,
+        keyboard_abi::keyboard_poll_key,
+    )
+}
+
+/// Queries whether key `code` is currently held down (`Error(UNSUPPORTED)` if key-up unavailable).
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_keyboard_is_down(code: i32, out: *mut i32) -> i32 {
+    keyboard_i32_call(bn_types::HOST_KEYBOARD_IS_DOWN, out, || {
+        keyboard_abi::keyboard_is_down(code).map(i32::from)
+    })
+}
+
+/// Discards all pending unread keys from the `HOST.Keyboard` queue.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
+    ffi_boundary_abi::guarded(1, || {
+        if !policy::allows(policy::POLICY_KEYBOARD) {
+            let err = keyboard_abi::KeyboardError::policy_denied();
+            set_error_report(
+                err.code,
+                bn_types::HOST_KEYBOARD_FLUSH,
+                &err.message,
+                &err.cause,
+            );
+            return 1;
+        }
+        match keyboard_abi::keyboard_flush() {
+            Ok(()) => 0,
+            Err(err) => {
+                set_error_report(
+                    err.code,
+                    bn_types::HOST_KEYBOARD_FLUSH,
+                    &err.message,
+                    &err.cause,
+                );
+                1
+            }
+        }
+    })
 }
 
 /// Reserves one slot against `max_sockets` in `bn_rt`'s `bn_core_net` quota counter.

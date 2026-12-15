@@ -1,0 +1,161 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Safe process-wide `HOST.Keyboard` runtime shared by `bn_rt` C ABI exports
+//! and `bn_interpret_driver` (`language/0.7/keyboard.md`).
+
+#![forbid(unsafe_code)]
+
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use bn_core_text::keyboard::KeyboardState;
+use bn_types::error_codes::keyboard as kb;
+
+use crate::terminal::{
+    RawKeyboardMode, drain_keyboard_input, enable_keyboard_raw, is_stdin_tty, restore_keyboard_raw,
+};
+
+/// Structured keyboard operation error matching `HOST.Keyboard` portable codes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KeyboardError {
+    pub code: i32,
+    pub message: String,
+    pub cause: String,
+}
+
+impl KeyboardError {
+    #[must_use]
+    pub fn policy_denied() -> Self {
+        Self {
+            code: kb::POLICY_DENIED,
+            message: bn_catalog::console::ERR_KEYBOARD_POLICY_DENIED.into(),
+            cause: String::new(),
+        }
+    }
+
+    fn not_a_tty() -> Self {
+        Self {
+            code: kb::NOT_A_TTY,
+            message: bn_catalog::console::ERR_KEYBOARD_NOT_A_TTY.into(),
+            cause: String::new(),
+        }
+    }
+
+    fn unsupported() -> Self {
+        Self {
+            code: kb::UNSUPPORTED,
+            message: bn_catalog::console::ERR_KEYBOARD_IS_DOWN_UNSUPPORTED.into(),
+            cause: String::new(),
+        }
+    }
+
+    fn io(error: &std::io::Error) -> Self {
+        Self {
+            code: kb::IO_ERROR,
+            message: bn_catalog::console::ERR_KEYBOARD_IO.into(),
+            cause: error.to_string(),
+        }
+    }
+}
+
+struct KeyboardRuntime {
+    raw_mode: Option<RawKeyboardMode>,
+    state: KeyboardState,
+}
+
+impl KeyboardRuntime {
+    fn new() -> Self {
+        Self {
+            raw_mode: None,
+            state: KeyboardState::new(false),
+        }
+    }
+
+    fn ensure_active(&mut self) -> Result<(), KeyboardError> {
+        if self.raw_mode.is_some() {
+            return Ok(());
+        }
+        if !is_stdin_tty() {
+            return Err(KeyboardError::not_a_tty());
+        }
+        crate::console::register_console_exit_hook();
+        let mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
+        self.state.set_key_up_supported(mode.supports_key_up());
+        self.raw_mode = Some(mode);
+        Ok(())
+    }
+
+    fn drain(&mut self) -> Result<(), KeyboardError> {
+        self.ensure_active()?;
+        drain_keyboard_input(&mut self.state).map_err(|err| KeyboardError::io(&err))
+    }
+
+    fn restore(&mut self) {
+        if let Some(mode) = self.raw_mode.take() {
+            restore_keyboard_raw(&mode);
+        }
+        self.state.flush();
+        self.state.set_key_up_supported(false);
+    }
+}
+
+fn process_keyboard() -> &'static Mutex<KeyboardRuntime> {
+    static KEYBOARD: OnceLock<Mutex<KeyboardRuntime>> = OnceLock::new();
+    KEYBOARD.get_or_init(|| Mutex::new(KeyboardRuntime::new()))
+}
+
+fn with_keyboard<T>(
+    operation: impl FnOnce(&mut KeyboardRuntime) -> Result<T, KeyboardError>,
+) -> Result<T, KeyboardError> {
+    let mut guard = process_keyboard()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    operation(&mut guard)
+}
+
+/// Returns `Ok(true)` if at least one key is pending in the keyboard queue.
+pub fn keyboard_key_available() -> Result<bool, KeyboardError> {
+    with_keyboard(|rt| {
+        rt.drain()?;
+        Ok(rt.state.key_available())
+    })
+}
+
+/// Removes and returns the next key code from the queue, or `0` (`KEY_NONE`) when empty.
+pub fn keyboard_poll_key() -> Result<i32, KeyboardError> {
+    with_keyboard(|rt| {
+        rt.drain()?;
+        Ok(rt.state.poll_key())
+    })
+}
+
+/// Returns `Ok(true)` while `code` is held down, or `Err(UNSUPPORTED)` when key-up is unavailable.
+pub fn keyboard_is_down(code: i32) -> Result<bool, KeyboardError> {
+    with_keyboard(|rt| {
+        rt.drain()?;
+        rt.state
+            .is_down(code)
+            .ok_or_else(KeyboardError::unsupported)
+    })
+}
+
+/// Discards all pending unread keys from the queue.
+pub fn keyboard_flush() -> Result<(), KeyboardError> {
+    with_keyboard(|rt| {
+        rt.drain()?;
+        rt.state.flush();
+        Ok(())
+    })
+}
+
+/// Restores original terminal keyboard mode and disables Kitty protocol if active.
+pub fn restore_process_keyboard() {
+    let mut guard = match process_keyboard().try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    guard.restore();
+}

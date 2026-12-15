@@ -15,6 +15,7 @@ mod config;
 pub mod console;
 pub mod env;
 pub(crate) mod exec;
+pub mod keyboard;
 pub mod random;
 
 use std::sync::Arc;
@@ -43,6 +44,10 @@ pub(crate) fn default_hosts() -> Providers {
     hosts.register(
         console::NAME,
         Arc::new(|| Box::new(console::ConsoleProvider::with_restore_stdout(false))),
+    );
+    hosts.register(
+        keyboard::NAME,
+        Arc::new(|| Box::new(keyboard::KeyboardProvider::default())),
     );
     hosts
 }

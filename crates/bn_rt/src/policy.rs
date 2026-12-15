@@ -25,7 +25,9 @@ use bn_capability::CapabilitySet;
 pub(crate) use bn_capability::{
     POLICY_CLOCK, POLICY_ENV, POLICY_EXEC, POLICY_RANDOM, POLICY_VERSION,
 };
-pub use bn_capability::{POLICY_CONSOLE, POLICY_DISPATCH, POLICY_FILESYSTEM, POLICY_NET};
+pub use bn_capability::{
+    POLICY_CONSOLE, POLICY_DISPATCH, POLICY_FILESYSTEM, POLICY_KEYBOARD, POLICY_NET,
+};
 use bn_core_config::{
     ConfigDocument, ConfigErrorKind, ENV_MODE, EXEC_CAPTURE, EXEC_MODE, EXEC_TIMEOUT,
     FILESYSTEM_MODE, FilesystemMode, HostConfig, NATIVE_ROOTS, NET_MODE, RegistryWrite,

@@ -476,6 +476,7 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
         (uses.exec, Capability::Exec),
         (uses.env, Capability::Env),
         (uses.console.or(module.console_import), Capability::Console),
+        (uses.keyboard, Capability::Keyboard),
         (
             uses.filesystem.or(module.filesystem_import),
             Capability::FileSystem,
@@ -493,6 +494,7 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
             match capability.as_str() {
                 "Clock" => ceiling = ceiling.with(Capability::Clock),
                 "Console" => ceiling = ceiling.with(Capability::Console),
+                "Keyboard" => ceiling = ceiling.with(Capability::Keyboard),
                 "FileSystem" => ceiling = ceiling.with(Capability::FileSystem),
                 "Net" => ceiling = ceiling.with(Capability::Net),
                 "Random" => ceiling = ceiling.with(Capability::Random),

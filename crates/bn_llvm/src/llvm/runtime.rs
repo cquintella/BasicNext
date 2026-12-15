@@ -37,6 +37,10 @@ pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
                 | "HOST.Env.Get"
                 | bn_types::HOST_CONFIG_GET
                 | bn_types::HOST_CONFIG_SET
+                | bn_types::HOST_KEYBOARD_KEY_AVAILABLE
+                | bn_types::HOST_KEYBOARD_POLL_KEY
+                | bn_types::HOST_KEYBOARD_IS_DOWN
+                | bn_types::HOST_KEYBOARD_FLUSH
                 | "HOST.Env.Has"
                 | "HOST.Exec.Run"
                 | "HOST.Exec.Result.ReturnCode"
@@ -105,7 +109,18 @@ pub(crate) fn bn_rt_call_supported(
         | bn_catalog::console::OPERATION_HIDE_CURSOR
         | bn_catalog::console::OPERATION_SHOW_CURSOR
         | bn_catalog::console::OPERATION_FLUSH
-        | bn_catalog::console::OPERATION_NUM_COLORS => arguments.is_empty(),
+        | bn_catalog::console::OPERATION_NUM_COLORS
+        | bn_types::HOST_KEYBOARD_KEY_AVAILABLE
+        | bn_types::HOST_KEYBOARD_POLL_KEY
+        | bn_types::HOST_KEYBOARD_FLUSH => arguments.is_empty(),
+        bn_types::HOST_KEYBOARD_IS_DOWN => {
+            arguments.len() == 1
+                && arguments
+                    .first()
+                    .and_then(|value| values.get(value))
+                    .and_then(llvm_type)
+                    .is_some_and(|ty| ty.is_integer())
+        }
         "HOST.Console.Cls" => {
             arguments.is_empty()
                 || (arguments.len() == 1

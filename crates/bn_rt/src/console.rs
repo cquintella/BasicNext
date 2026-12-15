@@ -376,7 +376,7 @@ static PROCESS_CONSOLE: Mutex<ProcessConsole> = Mutex::new(ProcessConsole {
 });
 
 #[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
-fn register_console_exit_hook() {
+pub(crate) fn register_console_exit_hook() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
         // SAFETY: plain extern "C" fn with no arguments alive for the whole process.
@@ -457,8 +457,9 @@ pub fn flush_process_console() -> Result<(), ConsoleError> {
     libc_fflush().map_err(ConsoleError::Output)
 }
 
-/// Flushes buffered console output and restores cursor visibility / SGR on TTY exit.
+/// Flushes buffered console output and restores cursor visibility / SGR and keyboard mode on TTY exit.
 pub fn restore_process_console() {
+    crate::keyboard_abi::restore_process_keyboard();
     let bytes = {
         let mut guard = match PROCESS_CONSOLE.try_lock() {
             Ok(guard) => guard,

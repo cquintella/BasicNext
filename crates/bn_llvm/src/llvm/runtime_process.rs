@@ -22,7 +22,8 @@ use runtime_abi::{
     CONSOLE_FLUSH, CONSOLE_HIDE_CURSOR, CONSOLE_NUM_COLORS, CONSOLE_NUM_COLS, CONSOLE_NUM_ROWS,
     CONSOLE_PRINT_AT, CONSOLE_PRINT_AT_COLOR, CONSOLE_READ_AT, CONSOLE_SET_FOREGROUND,
     CONSOLE_SHOW_CURSOR, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE, EXEC_RESULT_STDERR,
-    EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
+    EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS, KEYBOARD_FLUSH, KEYBOARD_IS_DOWN,
+    KEYBOARD_KEY_AVAILABLE, KEYBOARD_POLL_KEY,
 };
 
 fn declare_runtime_fn<const N: usize>(text: &mut crate::ir::LlvmModule, decl: &RuntimeFn<N>) {
@@ -115,6 +116,88 @@ pub(crate) fn lower_process_call(
                 &status,
                 CONFIG_SET.call([value_reg(arguments[0]), value_reg(arguments[1])]),
             );
+            emit_status_result(
+                text,
+                destination,
+                &reg(status),
+                None,
+                &LlvmOperand::null(),
+                &LlvmOperand::int(0),
+            );
+        }
+        bn_types::HOST_KEYBOARD_KEY_AVAILABLE => {
+            text.assign(format!("kbavailout{dest}"), LlvmInst::alloca(I32));
+            text.assign(
+                format!("kbavailrc{dest}"),
+                KEYBOARD_KEY_AVAILABLE.call([reg(format!("kbavailout{dest}"))]),
+            );
+            text.assign(
+                format!("kbavailval{dest}"),
+                LlvmInst::load(I32, reg(format!("kbavailout{dest}"))),
+            );
+            text.assign(
+                format!("kbavailext{dest}"),
+                LlvmInst::cast(CastOp::ZExt, I32, reg(format!("kbavailval{dest}")), I64),
+            );
+            emit_status_result(
+                text,
+                destination,
+                &LlvmOperand::reg(format!("kbavailrc{dest}")),
+                None,
+                &LlvmOperand::null(),
+                &LlvmOperand::reg(format!("kbavailext{dest}")),
+            );
+        }
+        bn_types::HOST_KEYBOARD_POLL_KEY => {
+            text.assign(format!("kbpollout{dest}"), LlvmInst::alloca(I32));
+            text.assign(
+                format!("kbpollrc{dest}"),
+                KEYBOARD_POLL_KEY.call([reg(format!("kbpollout{dest}"))]),
+            );
+            text.assign(
+                format!("kbpollval{dest}"),
+                LlvmInst::load(I32, reg(format!("kbpollout{dest}"))),
+            );
+            text.assign(
+                format!("kbpollext{dest}"),
+                LlvmInst::cast(CastOp::SExt, I32, reg(format!("kbpollval{dest}")), I64),
+            );
+            emit_status_result(
+                text,
+                destination,
+                &LlvmOperand::reg(format!("kbpollrc{dest}")),
+                None,
+                &LlvmOperand::null(),
+                &LlvmOperand::reg(format!("kbpollext{dest}")),
+            );
+        }
+        bn_types::HOST_KEYBOARD_IS_DOWN => {
+            let code_arg = console_i32_arg(text, analysis, arguments[0]);
+            text.assign(format!("kbdownout{dest}"), LlvmInst::alloca(I32));
+            text.assign(
+                format!("kbdownrc{dest}"),
+                KEYBOARD_IS_DOWN.call([code_arg, reg(format!("kbdownout{dest}"))]),
+            );
+            text.assign(
+                format!("kbdownval{dest}"),
+                LlvmInst::load(I32, reg(format!("kbdownout{dest}"))),
+            );
+            text.assign(
+                format!("kbdownext{dest}"),
+                LlvmInst::cast(CastOp::ZExt, I32, reg(format!("kbdownval{dest}")), I64),
+            );
+            emit_status_result(
+                text,
+                destination,
+                &LlvmOperand::reg(format!("kbdownrc{dest}")),
+                None,
+                &LlvmOperand::null(),
+                &LlvmOperand::reg(format!("kbdownext{dest}")),
+            );
+        }
+        bn_types::HOST_KEYBOARD_FLUSH => {
+            let status = format!("kbflushrc{dest}");
+            text.assign(&status, KEYBOARD_FLUSH.call([]));
             emit_status_result(
                 text,
                 destination,

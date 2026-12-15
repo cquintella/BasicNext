@@ -102,6 +102,10 @@ signatures! {
     FS_SET_CURRENT_DIRECTORY = "bn_rt_fs_set_current_directory"(Ptr) -> I32;
     FUNLOCKFILE = "funlockfile"(Ptr) -> Void;
     HOST_NUM_PROCS = "bn_rt_host_num_procs"(Ptr) -> I32;
+    KEYBOARD_FLUSH = "bn_rt_keyboard_flush"() -> I32;
+    KEYBOARD_IS_DOWN = "bn_rt_keyboard_is_down"(I32, Ptr) -> I32;
+    KEYBOARD_KEY_AVAILABLE = "bn_rt_keyboard_key_available"(Ptr) -> I32;
+    KEYBOARD_POLL_KEY = "bn_rt_keyboard_poll_key"(Ptr) -> I32;
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
@@ -226,6 +230,7 @@ declarations! {
     NET_TCP_WRITE NET_TCP_READ NET_TCP_SET_TIMEOUTS NET_TCP_SHUTDOWN_READ NET_TCP_SHUTDOWN_WRITE
     NET_HANDLE_CLOSE NET_UDP_SEND_TO NET_UDP_RECEIVE_HANDLE NET_UDP_PACKET_SIZE
     NET_UDP_PACKET_TRUNCATED NET_UDP_PACKET_COPY_TO NET_UDP_PACKET_SOURCE HOST_NUM_PROCS
+    KEYBOARD_KEY_AVAILABLE KEYBOARD_POLL_KEY KEYBOARD_IS_DOWN KEYBOARD_FLUSH
     ;
     TEMPORAL_DECLARATIONS =
     TEMPORAL_DATE_PARSE TEMPORAL_TIME_PARSE TEMPORAL_TIMESTAMP_PARSE TEMPORAL_TIMESTAMP_FORMAT
