@@ -58,5 +58,13 @@ fn member_catalog_loads_the_host_and_filesystem_namespaces() {
             "missing HOST.Console.{method}"
         );
     }
+    assert_eq!(
+        catalog.overloads[&("HOST.Console".into(), "Cls".into())].len(),
+        1
+    );
+    assert_eq!(
+        catalog.overloads[&("HOST.Console".into(), "PrintAt".into())].len(),
+        1
+    );
     assert!(catalog.members["HOST.Exec"].contains_key("Run"));
 }

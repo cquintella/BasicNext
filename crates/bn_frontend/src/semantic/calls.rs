@@ -4,30 +4,25 @@
 use super::*;
 use crate::diagnostic::DiagId;
 
-/// Returns the effective parameter list for overloaded `HOST.Console` methods
-/// (`Cls(UINT32)` and `PrintAt(INTEGER, INTEGER, STRING, UINT32)`).
-fn console_overload_parameters(
-    on_console: bool,
-    kind: &ExpressionKind,
-    arity: usize,
-    default: Vec<Type>,
-) -> Vec<Type> {
-    if !on_console {
-        return default;
+/// Formats expected parameter counts when a member supports overloads.
+fn format_expected_arities(base_arity: usize, overloads: &[Vec<Type>]) -> String {
+    if overloads.is_empty() {
+        return format!("{base_arity} argument(s)");
     }
-    let ExpressionKind::Member { name, .. } = kind else {
-        return default;
-    };
-    match (name.as_str(), arity) {
-        ("Cls", 1) => vec![Type::Integer(IntegerType::UInt32)],
-        ("PrintAt", 4) => vec![
-            Type::Integer(IntegerType::Int32),
-            Type::Integer(IntegerType::Int32),
-            Type::String,
-            Type::Integer(IntegerType::UInt32),
-        ],
-        _ => default,
+    let mut counts = Vec::with_capacity(1 + overloads.len());
+    counts.push(base_arity);
+    for candidate in overloads {
+        if !counts.contains(&candidate.len()) {
+            counts.push(candidate.len());
+        }
     }
+    counts.sort_unstable();
+    let list = counts
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" or ");
+    format!("{list} argument(s)")
 }
 
 /// The type word a typed member names a numeric type by (`INT64`): the
@@ -298,12 +293,6 @@ impl Analyzer {
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
-        let on_console = match &callee.kind {
-            ExpressionKind::Member { object, .. } => self
-                .resolved(object.id)
-                .is_some_and(|expression| expression.ty == Type::HostConsole),
-            _ => false,
-        };
         if let ExpressionKind::Member { name, .. } = &callee.kind {
             if name == "Async" && on_queue {
                 let Some((target, rest)) = arguments.split_first() else {
@@ -343,19 +332,37 @@ impl Analyzer {
                 span,
             ));
         };
-        let parameters =
-            console_overload_parameters(on_console, &callee.kind, arguments.len(), parameters);
-        if on_console && let Some(existing) = self.resolved_mut(callee.id) {
-            let overloaded = Type::Function {
-                parameters: parameters.clone(),
-                return_type: return_type.clone(),
-            };
-            existing.type_name = display(&overloaded);
-            existing.ty = overloaded;
+        let member_overloads = self
+            .resolved(callee.id)
+            .and_then(|resolved| resolved.member_target.as_ref())
+            .and_then(|target| {
+                target
+                    .owner
+                    .as_ref()
+                    .map(|owner| (owner.clone(), target.name.clone()))
+            })
+            .and_then(|key| self.member_overloads.get(&key).cloned())
+            .unwrap_or_default();
+        let base_arity = parameters.len();
+        let mut parameters = parameters;
+        if arguments.len() != base_arity
+            && let Some(matched) = member_overloads
+                .iter()
+                .find(|candidate| candidate.len() == arguments.len())
+        {
+            parameters.clone_from(matched);
+            if let Some(existing) = self.resolved_mut(callee.id) {
+                let overloaded = Type::Function {
+                    parameters: parameters.clone(),
+                    return_type: return_type.clone(),
+                };
+                existing.type_name = display(&overloaded);
+                existing.ty = overloaded;
+            }
         }
         if arguments.len() != parameters.len() {
             return Err(type_mismatch(
-                format!("{} argument(s)", parameters.len()),
+                format_expected_arities(base_arity, &member_overloads),
                 format!("{} argument(s)", arguments.len()),
                 "function call",
                 span,

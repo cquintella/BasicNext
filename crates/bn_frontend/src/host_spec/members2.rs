@@ -14,11 +14,12 @@ fn console_fn(parameters: Vec<SpecType>, return_type: SpecType) -> SpecMember {
 }
 
 pub(super) fn declare_7(catalog: &mut Catalog) {
+    let owner = "HOST.Console";
     let void_ty = SpecType::Named("VOID".into());
     let i32_ty = SpecType::Integer(SpecIntegerType::Int32);
     let u32_ty = SpecType::Integer(SpecIntegerType::UInt32);
     catalog.members.insert(
-        "HOST.Console".into(),
+        owner.into(),
         BTreeMap::from([
             ("Cls".into(), console_fn(Vec::new(), void_ty.clone())),
             ("Beep".into(), console_fn(Vec::new(), void_ty.clone())),
@@ -37,10 +38,19 @@ pub(super) fn declare_7(catalog: &mut Catalog) {
             ("Flush".into(), console_fn(Vec::new(), void_ty.clone())),
             (
                 "ReadAt".into(),
-                console_fn(vec![i32_ty.clone(), i32_ty], SpecType::String),
+                console_fn(vec![i32_ty.clone(), i32_ty.clone()], SpecType::String),
             ),
-            ("SetForeground".into(), console_fn(vec![u32_ty], void_ty)),
+            (
+                "SetForeground".into(),
+                console_fn(vec![u32_ty.clone()], void_ty),
+            ),
         ]),
+    );
+    catalog.add_overload(owner, "Cls", vec![u32_ty.clone()]);
+    catalog.add_overload(
+        owner,
+        "PrintAt",
+        vec![i32_ty.clone(), i32_ty, SpecType::String, u32_ty],
     );
 }
 

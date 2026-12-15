@@ -127,12 +127,22 @@ impl Analyzer {
                     mutable: false,
                 },
             );
-        for (owner, members) in crate::host_spec::catalog().members {
+        let catalog = crate::host_spec::catalog();
+        for (owner, members) in catalog.members {
             self.members.insert(
                 owner,
                 members
                     .into_iter()
                     .map(|(name, member)| (name, member.into()))
+                    .collect(),
+            );
+        }
+        for (key, overloads) in catalog.overloads {
+            self.member_overloads.insert(
+                key,
+                overloads
+                    .into_iter()
+                    .map(|params| params.into_iter().map(Into::into).collect())
                     .collect(),
             );
         }

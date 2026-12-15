@@ -365,6 +365,7 @@ struct Analyzer {
     type_alias_uses: std::cell::RefCell<HashSet<String>>,
     globals: HashMap<String, Symbol>,
     members: HashMap<String, HashMap<String, Member>>,
+    member_overloads: HashMap<(String, String), Vec<Vec<Type>>>,
     /// The typed members (`ABS_INT64`) each library module's descriptor
     /// serves.
     typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,

@@ -88,6 +88,16 @@ pub(crate) struct SpecMember {
 #[derive(Default)]
 pub(crate) struct Catalog {
     pub(crate) members: BTreeMap<String, BTreeMap<String, SpecMember>>,
+    pub(crate) overloads: BTreeMap<(String, String), Vec<Vec<SpecType>>>,
+}
+
+impl Catalog {
+    pub(crate) fn add_overload(&mut self, owner: &str, member: &str, parameters: Vec<SpecType>) {
+        self.overloads
+            .entry((owner.to_owned(), member.to_owned()))
+            .or_default()
+            .push(parameters);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

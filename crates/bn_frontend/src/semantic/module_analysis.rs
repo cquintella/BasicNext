@@ -77,6 +77,7 @@ pub(crate) fn analyze_with_modules_mode(
     let mut analyzer = Analyzer {
         globals: HashMap::new(),
         members: HashMap::new(),
+        member_overloads: HashMap::new(),
         module_exports,
         module_imports,
         export_selectors,
@@ -132,25 +133,7 @@ pub(crate) fn analyze_with_modules_mode(
         library_capabilities,
         standard_modules: analyzer.standard_modules,
         module_constants,
-        record_members: analyzer
-            .members
-            .iter()
-            .map(|(owner, members)| {
-                let mut fields = members
-                    .iter()
-                    .filter(|(_, member)| {
-                        !member.is_static && !matches!(member.ty, Type::Function { .. })
-                    })
-                    .map(|(name, member)| RecordMember {
-                        name: name.clone(),
-                        ty: member.ty.clone(),
-                        span: member.span,
-                    })
-                    .collect::<Vec<_>>();
-                fields.sort_by(|left, right| left.name.cmp(&right.name));
-                (owner.clone(), fields)
-            })
-            .collect(),
+        record_members: collect_record_members(&analyzer.members),
         struct_fields: {
             let mut fields = analyzer.struct_fields;
             #[expect(
@@ -174,6 +157,29 @@ pub(crate) fn analyze_with_modules_mode(
         warnings.extend(unused_import_warnings(program, &model, &type_alias_uses));
     }
     Ok(SemanticAnalysis { model, warnings })
+}
+
+fn collect_record_members(
+    all_members: &HashMap<String, HashMap<String, Member>>,
+) -> HashMap<String, Vec<RecordMember>> {
+    all_members
+        .iter()
+        .map(|(owner, members)| {
+            let mut fields = members
+                .iter()
+                .filter(|(_, member)| {
+                    !member.is_static && !matches!(member.ty, Type::Function { .. })
+                })
+                .map(|(name, member)| RecordMember {
+                    name: name.clone(),
+                    ty: member.ty.clone(),
+                    span: member.span,
+                })
+                .collect::<Vec<_>>();
+            fields.sort_by(|left, right| left.name.cmp(&right.name));
+            (owner.clone(), fields)
+        })
+        .collect()
 }
 
 fn unused_import_warnings(
@@ -203,13 +209,16 @@ fn unused_import_warnings(
         .iter()
         .filter_map(|item| {
             let Item::Import {
-                path, alias, span, ..
+                exported,
+                path,
+                alias,
+                span,
             } = item
             else {
                 return None;
             };
             let grants_capability = grants_library_capability(path, &library_uses);
-            if type_alias_uses.contains(alias) || grants_capability {
+            if *exported || type_alias_uses.contains(alias) || grants_capability {
                 return None;
             }
             let symbol = model
