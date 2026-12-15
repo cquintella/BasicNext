@@ -9,3 +9,10 @@ input.error_code = INPUT_ERROR
 # were dropped before it was forwarded.
 output.tail_dropped = {bytes} earlier bytes of output were dropped; the last {limit} bytes were kept
 code.host_capability_unavailable = HOST_CAPABILITY_UNAVAILABLE
+code.out_of_range = OUT_OF_RANGE
+err.color_out_of_range = color value exceeds 0x00FFFFFF
+err.read_at_tty = ReadAt requires a TTY
+err.num_colors_tty = NumColors requires a TTY
+err.console_out_of_memory = out of memory allocating console read buffer
+capability.console = HOST.Console
+env.no_color = NO_COLOR

@@ -62,6 +62,7 @@ pub(crate) fn write_failure(failure: &RuntimeFailure) {
 /// What the program printed, and what finished tasks wrote, comes before a
 /// report, as under `bni`: the report follows it and the stop loses nothing.
 fn before_report() {
+    crate::console::restore_process_console();
     let _ = crate::console::libc_fflush();
     crate::console::forward_task_output();
     let _ = crate::console::libc_fflush();

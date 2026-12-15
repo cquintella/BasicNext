@@ -136,3 +136,73 @@ pub(crate) fn terminal_dimensions() -> Option<(i128, i128)> {
 pub(crate) fn terminal_dimensions() -> Option<(i128, i128)> {
     None
 }
+
+/// Supported color count from standard environment variables (`NO_COLOR`,
+/// `COLORTERM`, `TERM`): `0`, `16`, `256`, or `16777216`.
+#[must_use]
+pub(crate) fn num_colors_from_env(
+    no_color: Option<&str>,
+    colorterm: Option<&str>,
+    term: Option<&str>,
+) -> i32 {
+    if no_color.is_some_and(|value| !value.is_empty()) {
+        return 0;
+    }
+    if colorterm.is_some_and(|value| {
+        value.eq_ignore_ascii_case("truecolor") || value.eq_ignore_ascii_case("24bit")
+    }) {
+        return 16_777_216;
+    }
+    if term.is_some_and(|value| value.to_ascii_lowercase().contains("256color")) {
+        return 256;
+    }
+    if term.is_none_or(|value| value.is_empty() || value.eq_ignore_ascii_case("dumb")) {
+        return 0;
+    }
+    16
+}
+
+/// Queries the terminal's supported color count (`0`, `16`, `256`, or `16777216`).
+#[cfg(unix)]
+#[must_use]
+pub(crate) fn terminal_num_colors() -> i32 {
+    let policy = bn_host_env::Policy { allowed: true };
+    let no_color = bn_host_env::get(bn_catalog::console::ENV_NO_COLOR, &policy).ok();
+    let colorterm = bn_host_env::get("COLORTERM", &policy).ok();
+    let term = bn_host_env::get("TERM", &policy).ok();
+    num_colors_from_env(no_color.as_deref(), colorterm.as_deref(), term.as_deref())
+}
+
+#[cfg(windows)]
+#[must_use]
+#[allow(unsafe_code)] // Narrow Win32 console mode query; no Rust memory is retained.
+pub(crate) fn terminal_num_colors() -> i32 {
+    // SAFETY: GetStdHandle and GetConsoleMode query the process stdout handle.
+    unsafe extern "system" {
+        fn GetStdHandle(standard_handle: u32) -> *mut std::ffi::c_void;
+        fn GetConsoleMode(console_handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
+    }
+    const STD_OUTPUT_HANDLE: u32 = u32::MAX - 10;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    // SAFETY: GetStdHandle expects STD_OUTPUT_HANDLE constant.
+    let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
+    if handle.is_null() || handle as isize == -1 {
+        return 16;
+    }
+    let mut mode = 0_u32;
+    // SAFETY: `mode` is a stack-local u32 out slot.
+    if unsafe { GetConsoleMode(handle, &raw mut mode) } == 0 {
+        return 16;
+    }
+    if (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 {
+        16_777_216
+    } else {
+        16
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+#[must_use]
+pub(crate) fn terminal_num_colors() -> i32 {
+    0
+}

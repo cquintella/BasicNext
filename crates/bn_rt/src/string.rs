@@ -820,6 +820,7 @@ thread_local! {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_input_line(_reusable: *mut c_char) -> *mut c_char {
+    let _ = crate::console::flush_process_console();
     let mut line = String::new();
     let read = std::io::stdin().read_line(&mut line);
     INPUT_FAILED.with(|failed| failed.set(read.is_err()));
