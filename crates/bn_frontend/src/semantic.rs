@@ -238,6 +238,7 @@ impl From<crate::host_spec::SpecIntegerType> for IntegerType {
             crate::host_spec::SpecIntegerType::Int32 => Self::Int32,
             crate::host_spec::SpecIntegerType::Int64 => Self::Int64,
             crate::host_spec::SpecIntegerType::UInt16 => Self::UInt16,
+            crate::host_spec::SpecIntegerType::UInt32 => Self::UInt32,
         }
     }
 }

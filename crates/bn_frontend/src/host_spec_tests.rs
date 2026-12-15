@@ -39,6 +39,24 @@ fn member_catalog_loads_the_host_and_filesystem_namespaces() {
     }
     assert_eq!(catalog.members["HOST.Clock"].len(), 2);
     assert_eq!(catalog.members["HOST.Random"].len(), 2);
-    assert_eq!(catalog.members["HOST.Console"].len(), 5);
+    assert_eq!(catalog.members["HOST.Console"].len(), 11);
+    for method in [
+        "Cls",
+        "Beep",
+        "PrintAt",
+        "NumCols",
+        "NumRows",
+        "NumColors",
+        "HideCursor",
+        "ShowCursor",
+        "Flush",
+        "ReadAt",
+        "SetForeground",
+    ] {
+        assert!(
+            catalog.members["HOST.Console"].contains_key(method),
+            "missing HOST.Console.{method}"
+        );
+    }
     assert!(catalog.members["HOST.Exec"].contains_key("Run"));
 }

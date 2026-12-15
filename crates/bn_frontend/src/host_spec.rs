@@ -40,6 +40,7 @@ pub(crate) enum SpecIntegerType {
     Int32,
     Int64,
     UInt16,
+    UInt32,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

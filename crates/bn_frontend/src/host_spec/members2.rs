@@ -1,74 +1,45 @@
 use super::{Catalog, SpecIntegerType, SpecMember, SpecType};
 use std::collections::BTreeMap;
 
+fn console_fn(parameters: Vec<SpecType>, return_type: SpecType) -> SpecMember {
+    SpecMember {
+        ty: SpecType::Function {
+            parameters,
+            return_type: Box::new(return_type),
+        },
+        is_static: false,
+        private: false,
+        mutable: false,
+    }
+}
+
 pub(super) fn declare_7(catalog: &mut Catalog) {
+    let void_ty = SpecType::Named("VOID".into());
+    let i32_ty = SpecType::Integer(SpecIntegerType::Int32);
+    let u32_ty = SpecType::Integer(SpecIntegerType::UInt32);
     catalog.members.insert(
         "HOST.Console".into(),
         BTreeMap::from([
-            (
-                "Cls".into(),
-                SpecMember {
-                    ty: SpecType::Function {
-                        parameters: Vec::new(),
-                        return_type: Box::new(SpecType::Named("VOID".into())),
-                    },
-                    is_static: false,
-                    private: false,
-                    mutable: false,
-                },
-            ),
-            (
-                "Beep".into(),
-                SpecMember {
-                    ty: SpecType::Function {
-                        parameters: Vec::new(),
-                        return_type: Box::new(SpecType::Named("VOID".into())),
-                    },
-                    is_static: false,
-                    private: false,
-                    mutable: false,
-                },
-            ),
+            ("Cls".into(), console_fn(Vec::new(), void_ty.clone())),
+            ("Beep".into(), console_fn(Vec::new(), void_ty.clone())),
             (
                 "PrintAt".into(),
-                SpecMember {
-                    ty: SpecType::Function {
-                        parameters: vec![
-                            SpecType::Integer(SpecIntegerType::Int32),
-                            SpecType::Integer(SpecIntegerType::Int32),
-                            SpecType::String,
-                        ],
-                        return_type: Box::new(SpecType::Named("VOID".into())),
-                    },
-                    is_static: false,
-                    private: false,
-                    mutable: false,
-                },
+                console_fn(
+                    vec![i32_ty.clone(), i32_ty.clone(), SpecType::String],
+                    void_ty.clone(),
+                ),
             ),
+            ("NumCols".into(), console_fn(Vec::new(), i32_ty.clone())),
+            ("NumRows".into(), console_fn(Vec::new(), i32_ty.clone())),
+            ("NumColors".into(), console_fn(Vec::new(), i32_ty.clone())),
+            ("HideCursor".into(), console_fn(Vec::new(), void_ty.clone())),
+            ("ShowCursor".into(), console_fn(Vec::new(), void_ty.clone())),
+            ("Flush".into(), console_fn(Vec::new(), void_ty.clone())),
             (
-                "NumCols".into(),
-                SpecMember {
-                    ty: SpecType::Function {
-                        parameters: Vec::new(),
-                        return_type: Box::new(SpecType::Integer(SpecIntegerType::Int32)),
-                    },
-                    is_static: false,
-                    private: false,
-                    mutable: false,
-                },
+                "ReadAt".into(),
+                console_fn(vec![i32_ty.clone(), i32_ty], SpecType::String),
             ),
-            (
-                "NumRows".into(),
-                SpecMember {
-                    ty: SpecType::Function {
-                        parameters: Vec::new(),
-                        return_type: Box::new(SpecType::Integer(SpecIntegerType::Int32)),
-                    },
-                    is_static: false,
-                    private: false,
-                    mutable: false,
-                },
-            ),
+            ("SetForeground".into(), console_fn(vec![u32_ty], void_ty)),
         ]),
     );
 }

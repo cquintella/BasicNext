@@ -4,6 +4,32 @@
 use super::*;
 use crate::diagnostic::DiagId;
 
+/// Returns the effective parameter list for overloaded `HOST.Console` methods
+/// (`Cls(UINT32)` and `PrintAt(INTEGER, INTEGER, STRING, UINT32)`).
+fn console_overload_parameters(
+    on_console: bool,
+    kind: &ExpressionKind,
+    arity: usize,
+    default: Vec<Type>,
+) -> Vec<Type> {
+    if !on_console {
+        return default;
+    }
+    let ExpressionKind::Member { name, .. } = kind else {
+        return default;
+    };
+    match (name.as_str(), arity) {
+        ("Cls", 1) => vec![Type::Integer(IntegerType::UInt32)],
+        ("PrintAt", 4) => vec![
+            Type::Integer(IntegerType::Int32),
+            Type::Integer(IntegerType::Int32),
+            Type::String,
+            Type::Integer(IntegerType::UInt32),
+        ],
+        _ => default,
+    }
+}
+
 /// The type word a typed member names a numeric type by (`INT64`): the
 /// canonical spelling, never an alias.
 fn typed_member_word(ty: &Type) -> Option<&'static str> {
@@ -272,6 +298,12 @@ impl Analyzer {
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
+        let on_console = match &callee.kind {
+            ExpressionKind::Member { object, .. } => self
+                .resolved(object.id)
+                .is_some_and(|expression| expression.ty == Type::HostConsole),
+            _ => false,
+        };
         if let ExpressionKind::Member { name, .. } = &callee.kind {
             if name == "Async" && on_queue {
                 let Some((target, rest)) = arguments.split_first() else {
@@ -311,6 +343,8 @@ impl Analyzer {
                 span,
             ));
         };
+        let parameters =
+            console_overload_parameters(on_console, &callee.kind, arguments.len(), parameters);
         if arguments.len() != parameters.len() {
             return Err(type_mismatch(
                 format!("{} argument(s)", parameters.len()),

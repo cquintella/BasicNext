@@ -206,6 +206,7 @@ diagnostic_registry! {
     OVERRIDE_REQUIRED { code: "OVERRIDE_REQUIRED", fluent: "OVERRIDE_REQUIRED", severity: Error, schema: LEGACY_MESSAGE },
     OVERRIDE_WITHOUT_BASE { code: "OVERRIDE_WITHOUT_BASE", fluent: "OVERRIDE_WITHOUT_BASE", severity: Error, schema: LEGACY_MESSAGE },
     OUTPUT_ERROR { code: "OUTPUT_ERROR", fluent: "OUTPUT_ERROR", severity: Error, schema: LEGACY_MESSAGE },
+    OUT_OF_RANGE { fluent: "out-of-range", severity: Error, schema: DETAIL },
     PARSE_ERROR { code: "PARSE_ERROR", fluent: "PARSE_ERROR", severity: Error, schema: LEGACY_MESSAGE },
     POINTER_LENGTH_MISMATCH { code: "POINTER_LENGTH_MISMATCH", fluent: "POINTER_LENGTH_MISMATCH", severity: Error, schema: LEGACY_MESSAGE },
     POINTER_TYPE_MISMATCH { code: "POINTER_TYPE_MISMATCH", fluent: "POINTER_TYPE_MISMATCH", severity: Error, schema: LEGACY_MESSAGE },
