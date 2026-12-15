@@ -92,7 +92,7 @@ impl Analyzer {
             Type::HostClock => ("HOST.Clock", false),
             Type::HostRandom => ("HOST.Random", false),
             Type::HostConsole => ("HOST.Console", false),
-            Type::HostKeyboard => (bn_types::HOST_KEYBOARD, false),
+            Type::HostKeyboard => (bn_catalog::keyboard::CAPABILITY, false),
             Type::HostFileSystem => ("HOST.FileSystem", false),
             Type::HostNet => ("HOST.Net", false),
             Type::HostExec => ("HOST.Exec", false),

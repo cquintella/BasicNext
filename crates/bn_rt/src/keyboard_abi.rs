@@ -30,7 +30,7 @@ impl KeyboardError {
     pub fn policy_denied() -> Self {
         Self {
             code: kb::POLICY_DENIED,
-            message: bn_catalog::console::ERR_KEYBOARD_POLICY_DENIED.into(),
+            message: bn_catalog::keyboard::ERR_POLICY_DENIED.into(),
             cause: String::new(),
         }
     }
@@ -38,7 +38,7 @@ impl KeyboardError {
     fn not_a_tty() -> Self {
         Self {
             code: kb::NOT_A_TTY,
-            message: bn_catalog::console::ERR_KEYBOARD_NOT_A_TTY.into(),
+            message: bn_catalog::keyboard::ERR_NOT_A_TTY.into(),
             cause: String::new(),
         }
     }
@@ -46,7 +46,7 @@ impl KeyboardError {
     fn unsupported() -> Self {
         Self {
             code: kb::UNSUPPORTED,
-            message: bn_catalog::console::ERR_KEYBOARD_IS_DOWN_UNSUPPORTED.into(),
+            message: bn_catalog::keyboard::ERR_IS_DOWN_UNSUPPORTED.into(),
             cause: String::new(),
         }
     }
@@ -54,7 +54,7 @@ impl KeyboardError {
     fn io(error: &std::io::Error) -> Self {
         Self {
             code: kb::IO_ERROR,
-            message: bn_catalog::console::ERR_KEYBOARD_IO.into(),
+            message: bn_catalog::keyboard::ERR_IO.into(),
             cause: error.to_string(),
         }
     }

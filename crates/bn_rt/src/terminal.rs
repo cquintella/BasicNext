@@ -172,7 +172,7 @@ mod win32 {
 
     pub(super) fn enable_keyboard_raw() -> std::io::Result<u32> {
         let Some(handle) = stdin_handle() else {
-            return Err(std::io::Error::other("stdin handle unavailable"));
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
         };
         let mut original = 0_u32;
         // SAFETY: `original` is a stack-local u32 out slot.
@@ -198,7 +198,7 @@ mod win32 {
         state: &mut bn_core_text::keyboard::KeyboardState,
     ) -> std::io::Result<()> {
         let Some(handle) = stdin_handle() else {
-            return Err(std::io::Error::other("stdin handle unavailable"));
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
         };
         let mut available = 0_u32;
         // SAFETY: `available` is a stack-local u32 out slot.
@@ -576,7 +576,7 @@ pub(crate) fn drain_keyboard_input(
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
-    Err(std::io::Error::other("keyboard unsupported on this target"))
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 #[cfg(not(any(unix, windows)))]

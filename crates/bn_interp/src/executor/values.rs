@@ -175,7 +175,7 @@ impl Executor<'_, '_> {
             Type::HostExec => Ok(Value::Type("HOST.Exec".into())),
             Type::HostEnv => Ok(Value::Type("HOST.Env".into())),
             Type::HostConfig => Ok(Value::Type(bn_types::HOST_CONFIG.into())),
-            Type::HostKeyboard => Ok(Value::Type(bn_types::HOST_KEYBOARD.into())),
+            Type::HostKeyboard => Ok(Value::Type(bn_catalog::keyboard::CAPABILITY.into())),
             Type::HostNativeHandle => Ok(Value::Type(bn_types::HOST_NATIVE_HANDLE.into())),
             _ => Err(runtime_error(
                 bn_diag::DiagId::UNINITIALIZED_VALUE,

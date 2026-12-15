@@ -125,7 +125,8 @@ pub(crate) fn lower_process_call(
                 &LlvmOperand::int(0),
             );
         }
-        bn_types::HOST_KEYBOARD_KEY_AVAILABLE => {
+        bn_catalog::keyboard::OP_KEY_AVAILABLE => {
+            declare_runtime_fn(text, &KEYBOARD_KEY_AVAILABLE);
             text.assign(format!("kbavailout{dest}"), LlvmInst::alloca(I32));
             text.assign(
                 format!("kbavailrc{dest}"),
@@ -148,7 +149,8 @@ pub(crate) fn lower_process_call(
                 &LlvmOperand::reg(format!("kbavailext{dest}")),
             );
         }
-        bn_types::HOST_KEYBOARD_POLL_KEY => {
+        bn_catalog::keyboard::OP_POLL_KEY => {
+            declare_runtime_fn(text, &KEYBOARD_POLL_KEY);
             text.assign(format!("kbpollout{dest}"), LlvmInst::alloca(I32));
             text.assign(
                 format!("kbpollrc{dest}"),
@@ -171,7 +173,8 @@ pub(crate) fn lower_process_call(
                 &LlvmOperand::reg(format!("kbpollext{dest}")),
             );
         }
-        bn_types::HOST_KEYBOARD_IS_DOWN => {
+        bn_catalog::keyboard::OP_IS_DOWN => {
+            declare_runtime_fn(text, &KEYBOARD_IS_DOWN);
             let code_arg = console_i32_arg(text, analysis, arguments[0]);
             text.assign(format!("kbdownout{dest}"), LlvmInst::alloca(I32));
             text.assign(
@@ -195,7 +198,8 @@ pub(crate) fn lower_process_call(
                 &LlvmOperand::reg(format!("kbdownext{dest}")),
             );
         }
-        bn_types::HOST_KEYBOARD_FLUSH => {
+        bn_catalog::keyboard::OP_FLUSH => {
+            declare_runtime_fn(text, &KEYBOARD_FLUSH);
             let status = format!("kbflushrc{dest}");
             text.assign(&status, KEYBOARD_FLUSH.call([]));
             emit_status_result(

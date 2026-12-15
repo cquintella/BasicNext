@@ -17,10 +17,7 @@ use bn_rt::keyboard_abi::{
 };
 use bn_rt::policy::POLICY_KEYBOARD;
 use bn_source::Span;
-use bn_types::{
-    HOST_KEYBOARD, HOST_KEYBOARD_FLUSH, HOST_KEYBOARD_IS_DOWN, HOST_KEYBOARD_KEY_AVAILABLE,
-    HOST_KEYBOARD_POLL_KEY, IntegerType,
-};
+use bn_types::IntegerType;
 use bn_value::Value;
 
 pub(crate) const NAME: &str = "Keyboard";
@@ -51,14 +48,14 @@ impl Provider for KeyboardProvider {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         let (operation, arity) = match member {
-            "KeyAvailable" => (HOST_KEYBOARD_KEY_AVAILABLE, 0),
-            "PollKey" => (HOST_KEYBOARD_POLL_KEY, 0),
-            "IsDown" => (HOST_KEYBOARD_IS_DOWN, 1),
-            "Flush" => (HOST_KEYBOARD_FLUSH, 0),
+            "KeyAvailable" => (bn_catalog::keyboard::OP_KEY_AVAILABLE, 0),
+            "PollKey" => (bn_catalog::keyboard::OP_POLL_KEY, 0),
+            "IsDown" => (bn_catalog::keyboard::OP_IS_DOWN, 1),
+            "Flush" => (bn_catalog::keyboard::OP_FLUSH, 0),
             _ => {
                 return Err(runtime_error(
                     DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                    format!("{HOST_KEYBOARD}.{member}"),
+                    format!("{}.{member}", bn_catalog::keyboard::CAPABILITY),
                     span,
                 ));
             }
@@ -80,7 +77,12 @@ impl Provider for KeyboardProvider {
                     [Value::Integer(value, _)] => i32::try_from(*value).ok(),
                     _ => None,
                 }) else {
-                    return Err(type_mismatch("INTEGER", "runtime value", operation, span));
+                    return Err(type_mismatch(
+                        "INTEGER",
+                        bn_catalog::keyboard::ERR_INVALID_KEY_CODE,
+                        operation,
+                        span,
+                    ));
                 };
                 Ok(keyboard_is_down(key_code)
                     .map_or_else(|err| error_value(operation, err), Value::Boolean))
@@ -89,7 +91,11 @@ impl Provider for KeyboardProvider {
                 Ok(keyboard_flush()
                     .map_or_else(|err| error_value(operation, err), |()| Value::Null))
             }
-            _ => unreachable!("checked above"),
+            _ => Err(runtime_error(
+                DiagId::HOST_CAPABILITY_UNAVAILABLE,
+                format!("{}.{member}", bn_catalog::keyboard::CAPABILITY),
+                span,
+            )),
         }
     }
 

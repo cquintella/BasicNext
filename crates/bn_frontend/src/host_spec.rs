@@ -127,7 +127,7 @@ impl Capability {
         match self {
             Self::Args => "HOST.Args",
             Self::Console => bn_capability::Capability::Console.name(),
-            Self::Keyboard => bn_capability::Capability::Keyboard.name(),
+            Self::Keyboard => bn_catalog::keyboard::CAPABILITY,
             Self::Clock => bn_capability::Capability::Clock.name(),
             Self::Random => bn_capability::Capability::Random.name(),
             Self::FileSystem => bn_capability::Capability::FileSystem.name(),
@@ -215,8 +215,8 @@ fn declare_error_codes(catalog: &mut Catalog) {
             &bn_types::error_codes::config::ALL[..],
         ),
         (
-            bn_types::HOST_KEYBOARD,
-            &bn_types::error_codes::keyboard::ALL[..],
+            bn_catalog::keyboard::CAPABILITY,
+            &members6::KEYBOARD_CONSTANTS[..],
         ),
     ] {
         let members = catalog
@@ -263,6 +263,11 @@ pub(crate) fn catalog() -> Catalog {
     members6::declare_keyboard(&mut catalog);
     declare_error_codes(&mut catalog);
     catalog
+}
+
+/// Member name and integer value of every `HOST.Keyboard` constant.
+pub(crate) const fn keyboard_constants() -> &'static [(&'static str, i32)] {
+    &members6::KEYBOARD_CONSTANTS
 }
 
 #[cfg(test)]

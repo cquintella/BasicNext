@@ -35,7 +35,7 @@ pub(crate) fn host_capability_constant(name: &str, span: Span) -> Result<Constan
         }
         "NativeHandle" => Ok(Constant::Type(bn_types::HOST_NATIVE_HANDLE.into())),
         "Config" => Ok(Constant::Type(bn_types::HOST_CONFIG.into())),
-        "Keyboard" => Ok(Constant::Type(bn_types::HOST_KEYBOARD.into())),
+        "Keyboard" => Ok(Constant::Type(bn_catalog::keyboard::CAPABILITY.into())),
         "NumProcs" => Ok(Constant::Function("HOST.NumProcs".into())),
         _ => Err(ir_error(format!("HOST.{name} cannot be lowered"), span)),
     }
@@ -356,7 +356,7 @@ pub(crate) fn capability_constant(object_type: &Type, name: &str) -> Option<Cons
                 .1
         }
         Type::HostKeyboard => {
-            bn_types::error_codes::keyboard::ALL
+            crate::host_spec::keyboard_constants()
                 .iter()
                 .find(|(code, _)| *code == name)?
                 .1
@@ -385,7 +385,7 @@ pub(crate) fn namespace_function(object_type: &Type, name: &str, prefix: &str) -
         Type::HostExec => Some(format!("HOST.Exec.{name}")),
         Type::HostEnv => Some(format!("HOST.Env.{name}")),
         Type::HostConfig => Some(format!("HOST.Config.{name}")),
-        Type::HostKeyboard => Some(format!("{}.{name}", bn_types::HOST_KEYBOARD)),
+        Type::HostKeyboard => Some(format!("{}.{name}", bn_catalog::keyboard::CAPABILITY)),
         _ => None,
     }
 }

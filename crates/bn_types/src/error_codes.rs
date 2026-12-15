@@ -184,44 +184,4 @@ pub mod keyboard {
 
     // Host window-close event code.
     pub const KEY_QUIT: i32 = 1099;
-
-    /// Member name and value of every `HOST.Keyboard` constant (error codes and key codes).
-    pub const ALL: [(&str, i32); 36] = [
-        ("NOT_A_TTY", NOT_A_TTY),
-        ("UNSUPPORTED", UNSUPPORTED),
-        ("IO_ERROR", IO_ERROR),
-        ("POLICY_DENIED", POLICY_DENIED),
-        ("KEY_NONE", KEY_NONE),
-        ("KEY_BACKSPACE", KEY_BACKSPACE),
-        ("KEY_TAB", KEY_TAB),
-        ("KEY_ENTER", KEY_ENTER),
-        ("KEY_ESC", KEY_ESC),
-        ("KEY_SPACE", KEY_SPACE),
-        ("KEY_UP", KEY_UP),
-        ("KEY_DOWN", KEY_DOWN),
-        ("KEY_LEFT", KEY_LEFT),
-        ("KEY_RIGHT", KEY_RIGHT),
-        ("KEY_HOME", KEY_HOME),
-        ("KEY_END", KEY_END),
-        ("KEY_PAGE_UP", KEY_PAGE_UP),
-        ("KEY_PAGE_DOWN", KEY_PAGE_DOWN),
-        ("KEY_INSERT", KEY_INSERT),
-        ("KEY_DELETE", KEY_DELETE),
-        ("KEY_F1", KEY_F1),
-        ("KEY_F2", KEY_F2),
-        ("KEY_F3", KEY_F3),
-        ("KEY_F4", KEY_F4),
-        ("KEY_F5", KEY_F5),
-        ("KEY_F6", KEY_F6),
-        ("KEY_F7", KEY_F7),
-        ("KEY_F8", KEY_F8),
-        ("KEY_F9", KEY_F9),
-        ("KEY_F10", KEY_F10),
-        ("KEY_F11", KEY_F11),
-        ("KEY_F12", KEY_F12),
-        ("KEY_SHIFT", KEY_SHIFT),
-        ("KEY_CTRL", KEY_CTRL),
-        ("KEY_ALT", KEY_ALT),
-        ("KEY_QUIT", KEY_QUIT),
-    ];
 }

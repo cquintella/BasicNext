@@ -546,7 +546,7 @@ fn keyboard_i32_call(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_keyboard_key_available(out: *mut i32) -> i32 {
-    keyboard_i32_call(bn_types::HOST_KEYBOARD_KEY_AVAILABLE, out, || {
+    keyboard_i32_call(bn_catalog::keyboard::OP_KEY_AVAILABLE, out, || {
         keyboard_abi::keyboard_key_available().map(i32::from)
     })
 }
@@ -556,7 +556,7 @@ pub extern "C" fn bn_rt_keyboard_key_available(out: *mut i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_keyboard_poll_key(out: *mut i32) -> i32 {
     keyboard_i32_call(
-        bn_types::HOST_KEYBOARD_POLL_KEY,
+        bn_catalog::keyboard::OP_POLL_KEY,
         out,
         keyboard_abi::keyboard_poll_key,
     )
@@ -566,7 +566,7 @@ pub extern "C" fn bn_rt_keyboard_poll_key(out: *mut i32) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_keyboard_is_down(code: i32, out: *mut i32) -> i32 {
-    keyboard_i32_call(bn_types::HOST_KEYBOARD_IS_DOWN, out, || {
+    keyboard_i32_call(bn_catalog::keyboard::OP_IS_DOWN, out, || {
         keyboard_abi::keyboard_is_down(code).map(i32::from)
     })
 }
@@ -580,7 +580,7 @@ pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
             let err = keyboard_abi::KeyboardError::policy_denied();
             set_error_report(
                 err.code,
-                bn_types::HOST_KEYBOARD_FLUSH,
+                bn_catalog::keyboard::OP_FLUSH,
                 &err.message,
                 &err.cause,
             );
@@ -591,7 +591,7 @@ pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
             Err(err) => {
                 set_error_report(
                     err.code,
-                    bn_types::HOST_KEYBOARD_FLUSH,
+                    bn_catalog::keyboard::OP_FLUSH,
                     &err.message,
                     &err.cause,
                 );

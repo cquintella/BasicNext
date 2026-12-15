@@ -37,7 +37,7 @@ impl Capability {
             Self::Random => "HOST.Random",
             Self::Exec => "HOST.Exec",
             Self::Env => "HOST.Env",
-            Self::Keyboard => "HOST.Keyboard",
+            Self::Keyboard => "keyboard",
         }
     }
 

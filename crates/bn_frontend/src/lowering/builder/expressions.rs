@@ -185,7 +185,7 @@ impl Builder<'_> {
                 } else if ty == Type::HostKeyboard {
                     Instruction::Constant {
                         destination,
-                        value: Constant::Type(bn_types::HOST_KEYBOARD.into()),
+                        value: Constant::Type(bn_catalog::keyboard::CAPABILITY.into()),
                         ty,
                         span: expression.span,
                     }

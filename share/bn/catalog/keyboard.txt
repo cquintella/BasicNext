@@ -1,0 +1,51 @@
+# HOST.Keyboard contract names, constants, and error texts (`language/0.7/keyboard.md`).
+# One `key = value` per line; code refers to the key, never to the value.
+
+capability = HOST.Keyboard
+op.key_available = HOST.Keyboard.KeyAvailable
+op.poll_key = HOST.Keyboard.PollKey
+op.is_down = HOST.Keyboard.IsDown
+op.flush = HOST.Keyboard.Flush
+
+err.not_a_tty = keyboard input requires a TTY
+err.is_down_unsupported = IsDown requires key-release support from the active terminal
+err.policy_denied = HOST.Keyboard denied by execution policy
+err.io = keyboard I/O failed
+err.invalid_key_code = non-INTEGER key code
+
+const.not_a_tty = NOT_A_TTY
+const.unsupported = UNSUPPORTED
+const.io_error = IO_ERROR
+const.policy_denied = POLICY_DENIED
+const.key_none = KEY_NONE
+const.key_backspace = KEY_BACKSPACE
+const.key_tab = KEY_TAB
+const.key_enter = KEY_ENTER
+const.key_esc = KEY_ESC
+const.key_space = KEY_SPACE
+const.key_up = KEY_UP
+const.key_down = KEY_DOWN
+const.key_left = KEY_LEFT
+const.key_right = KEY_RIGHT
+const.key_home = KEY_HOME
+const.key_end = KEY_END
+const.key_page_up = KEY_PAGE_UP
+const.key_page_down = KEY_PAGE_DOWN
+const.key_insert = KEY_INSERT
+const.key_delete = KEY_DELETE
+const.key_f1 = KEY_F1
+const.key_f2 = KEY_F2
+const.key_f3 = KEY_F3
+const.key_f4 = KEY_F4
+const.key_f5 = KEY_F5
+const.key_f6 = KEY_F6
+const.key_f7 = KEY_F7
+const.key_f8 = KEY_F8
+const.key_f9 = KEY_F9
+const.key_f10 = KEY_F10
+const.key_f11 = KEY_F11
+const.key_f12 = KEY_F12
+const.key_shift = KEY_SHIFT
+const.key_ctrl = KEY_CTRL
+const.key_alt = KEY_ALT
+const.key_quit = KEY_QUIT

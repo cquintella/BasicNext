@@ -214,4 +214,10 @@ fn console_session_validates_color_range_and_restores_dirty_state() {
         max_colors > 0,
         "reset sequence mismatch in {rendered:?}"
     );
+
+    // Keyboard C ABI out-slots reject null and unaligned pointers fail-closed.
+    let unaligned = std::ptr::without_provenance_mut::<i32>(1);
+    assert_eq!(crate::bn_rt_keyboard_key_available(std::ptr::null_mut()), 1);
+    assert_eq!(crate::bn_rt_keyboard_poll_key(unaligned), 1);
+    assert_eq!(crate::bn_rt_keyboard_is_down(65, std::ptr::null_mut()), 1);
 }

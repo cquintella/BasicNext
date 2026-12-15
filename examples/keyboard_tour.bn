@@ -1,0 +1,77 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// HOST.Keyboard + HOST.Console interactive non-blocking loop tour.
+// Move the marker with WASD or arrow keys; press ESC (or Q) to quit.
+// Run in an interactive terminal (TTY):
+//   bni run examples/keyboard_tour.bn
+
+IMPORT HOST.Console AS Console
+IMPORT HOST.Keyboard AS KB
+
+CONST BG_BOARD AS UINT32 = 0x0B132B
+CONST FG_TEXT AS UINT32 = 0xE0FBFC
+CONST FG_PLAYER AS UINT32 = 0xFFD700
+
+FUNCTION Start() AS VOID
+    LET check AS BOOLEAN OR Error = KB.KeyAvailable()
+    IF check IS Error THEN
+        PRINT "Keyboard unavailable:", check.Message
+        RETURN
+    END IF
+
+    LET cols AS INTEGER = Console.NumCols()
+    LET rows AS INTEGER = Console.NumRows()
+    LET x AS INTEGER = cols DIV 2
+    LET y AS INTEGER = rows DIV 2
+    IF x < 2 THEN x = 2
+    IF y < 4 THEN y = 4
+
+    Console.HideCursor()
+    Console.Cls(BG_BOARD)
+    Console.SetForeground(FG_TEXT)
+    Console.PrintAt(2, 1, "HOST.Keyboard Tour — Move: WASD / Arrows | Clear queue: Space | Quit: ESC or Q")
+    Console.PrintAt(x, y, "@", FG_PLAYER)
+    Console.Flush()
+
+    LET running AS BOOLEAN = TRUE
+    WHILE running
+        LET key AS INTEGER OR Error = KB.PollKey()
+        IF key IS Error THEN
+            running = FALSE
+        ELSE IF key <> KB.KEY_NONE THEN
+            LET nextX AS INTEGER = x
+            LET nextY AS INTEGER = y
+            IF key = KB.KEY_ESC OR key = KB.KEY_QUIT OR key = 81 OR key = 113 THEN
+                running = FALSE
+            ELSE IF key = KB.KEY_UP OR key = 87 OR key = 119 THEN
+                IF nextY > 3 THEN nextY -= 1
+            ELSE IF key = KB.KEY_DOWN OR key = 83 OR key = 115 THEN
+                IF nextY < rows - 1 THEN nextY += 1
+            ELSE IF key = KB.KEY_LEFT OR key = 65 OR key = 97 THEN
+                IF nextX > 2 THEN nextX -= 1
+            ELSE IF key = KB.KEY_RIGHT OR key = 68 OR key = 100 THEN
+                IF nextX < cols - 1 THEN nextX += 1
+            ELSE IF key = KB.KEY_SPACE THEN
+                LET flushed AS VOID OR Error = KB.Flush()
+                IF flushed IS Error THEN
+                    running = FALSE
+                END IF
+            END IF
+
+            IF nextX <> x OR nextY <> y THEN
+                Console.PrintAt(x, y, " ")
+                x = nextX
+                y = nextY
+                Console.PrintAt(x, y, "@", FG_PLAYER)
+                Console.PrintAt(2, 2, "Pos: " + STR(x) + "," + STR(y) + " Last key: " + STR(key) + "   ")
+                Console.Flush()
+            END IF
+        END IF
+    END WHILE
+
+    Console.ShowCursor()
+    Console.Flush()
+END FUNCTION
