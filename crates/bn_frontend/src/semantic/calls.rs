@@ -345,6 +345,14 @@ impl Analyzer {
         };
         let parameters =
             console_overload_parameters(on_console, &callee.kind, arguments.len(), parameters);
+        if on_console && let Some(existing) = self.resolved_mut(callee.id) {
+            let overloaded = Type::Function {
+                parameters: parameters.clone(),
+                return_type: return_type.clone(),
+            };
+            existing.type_name = display(&overloaded);
+            existing.ty = overloaded;
+        }
         if arguments.len() != parameters.len() {
             return Err(type_mismatch(
                 format!("{} argument(s)", parameters.len()),

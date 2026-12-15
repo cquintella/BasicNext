@@ -275,6 +275,7 @@ pub fn run_loaded(
         }
         ExitCode::from(exit_code)
     } else {
+        let host = host.with_hosts(crate::hosts::live_stdout_hosts());
         let mut stdout = io::BufWriter::new(io::stdout());
         let mut input = JupyterInput {
             input: stdin.lock(),

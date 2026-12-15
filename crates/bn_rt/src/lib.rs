@@ -245,7 +245,7 @@ fn console_print_at_abi(column: i32, row: i32, text: *const c_char, color: Optio
         });
         return 1;
     };
-    let result = console::with_process_console(|session, pending| {
+    let result = console::with_process_console_bounded(|session, pending| {
         session.print_at(pending, i128::from(column), i128::from(row), text, color)
     });
     console_status(result)
@@ -259,7 +259,7 @@ pub extern "C" fn bn_rt_console_cls() -> i32 {
             denied("HOST.Console");
             return 2;
         }
-        let result = console::with_process_console(|session, pending| session.cls(pending));
+        let result = console::with_process_console_bounded(|session, pending| session.cls(pending));
         console_status(result)
     })
 }
@@ -273,7 +273,7 @@ fn console_status_call(
             denied(bn_catalog::console::CAPABILITY_CONSOLE);
             return 2;
         }
-        let result = console::with_process_console(action);
+        let result = console::with_process_console_bounded(action);
         console_status(result)
     })
 }
@@ -292,11 +292,11 @@ pub extern "C" fn bn_rt_console_beep() -> i32 {
             denied("HOST.Console");
             return 2;
         }
-        if let Err(error) = flush_process_console() {
+        let queued = console::with_process_console(|session, pending| session.beep(pending));
+        if let Err(error) = queued {
             return console_status(Err(error));
         }
-        let result = console::with_process_console(|session, _| session.beep(&mut LibcStdout));
-        console_status(result)
+        console_status(flush_process_console())
     })
 }
 
@@ -370,15 +370,15 @@ pub extern "C" fn bn_rt_console_num_colors() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_console_read_at(column: i32, row: i32, out: *mut *mut c_char) -> i32 {
     crate::ffi_boundary_abi::guarded(1, || {
+        if out.is_null() || !out.is_aligned() {
+            return 1;
+        }
+        // SAFETY: `out` is checked non-null and aligned, pointing at caller-allocated slot.
+        unsafe { *out = std::ptr::null_mut() };
         if !policy::allows(policy::POLICY_CONSOLE) {
             denied(bn_catalog::console::CAPABILITY_CONSOLE);
             return 2;
         }
-        if out.is_null() {
-            return 1;
-        }
-        // SAFETY: `out` is checked non-null and points at caller-allocated slot.
-        unsafe { *out = std::ptr::null_mut() };
         let result = console::with_process_console(|session, _| {
             session.read_at(i128::from(column), i128::from(row))
         });

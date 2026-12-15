@@ -132,12 +132,12 @@ fn console_session_validates_color_range_and_restores_dirty_state() {
     session
         .set_foreground(&mut out, 0x00FF_0000)
         .expect("fg red");
-    assert!(session.needs_restore());
-    session.restore(&mut out).expect("restore");
-    assert!(!session.needs_restore());
     let max_colors = super::ConsoleSession::effective_colors();
     let bg_seq = super::format_sgr_color(0x0000_0000, false, max_colors);
     let fg_seq = super::format_sgr_color(0x00FF_0000, true, max_colors);
+    assert_eq!(session.needs_restore(), max_colors > 0);
+    session.restore(&mut out).expect("restore");
+    assert!(!session.needs_restore());
     let rendered = String::from_utf8_lossy(&out);
     assert!(
         rendered.contains(&format!("{bg_seq}\x1b[2J\x1b[H")),
@@ -147,8 +147,9 @@ fn console_session_validates_color_range_and_restores_dirty_state() {
         rendered.contains(&fg_seq),
         "missing fg sequence in {rendered:?}"
     );
-    assert!(
+    assert_eq!(
         rendered.ends_with("\x1b[0m"),
-        "missing reset sequence in {rendered:?}"
+        max_colors > 0,
+        "reset sequence mismatch in {rendered:?}"
     );
 }

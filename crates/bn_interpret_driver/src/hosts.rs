@@ -42,7 +42,16 @@ pub(crate) fn default_hosts() -> Providers {
     hosts.register(random::NAME, Arc::new(|| Box::new(random::RandomProvider)));
     hosts.register(
         console::NAME,
-        Arc::new(|| Box::new(console::ConsoleProvider::default())),
+        Arc::new(|| Box::new(console::ConsoleProvider::with_restore_stdout(false))),
+    );
+    hosts
+}
+
+pub(crate) fn live_stdout_hosts() -> Providers {
+    let mut hosts = default_hosts();
+    hosts.register(
+        console::NAME,
+        Arc::new(|| Box::new(console::ConsoleProvider::with_restore_stdout(true))),
     );
     hosts
 }

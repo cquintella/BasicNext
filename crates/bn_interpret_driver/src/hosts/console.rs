@@ -30,6 +30,16 @@ pub(crate) const NAME: &str = "Console";
 #[derive(Debug, Default)]
 pub(crate) struct ConsoleProvider {
     session: bn_rt::ConsoleSession,
+    restore_stdout: bool,
+}
+
+impl ConsoleProvider {
+    pub(crate) fn with_restore_stdout(restore_stdout: bool) -> Self {
+        Self {
+            session: bn_rt::ConsoleSession::default(),
+            restore_stdout,
+        }
+    }
 }
 
 fn color_arg(value: &Value, span: Span) -> Result<u32, Diagnostic> {
@@ -174,6 +184,9 @@ impl Provider for ConsoleProvider {
     }
 
     fn close_all(&mut self) {
+        if !self.restore_stdout {
+            return;
+        }
         let mut stdout = std::io::stdout();
         if self.session.needs_restore() && stdout.is_terminal() {
             let _ = self.session.restore(&mut stdout);

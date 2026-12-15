@@ -249,11 +249,14 @@ impl ShadowScreen {
     }
 
     pub(crate) fn write_at(&mut self, column: usize, row: usize, text: &str) {
-        let row_idx = row.saturating_sub(1);
+        if column == 0 || row == 0 {
+            return;
+        }
+        let row_idx = row - 1;
         if row_idx >= self.rows {
             return;
         }
-        for (col_idx, ch) in (column.saturating_sub(1)..).zip(text.chars()) {
+        for (col_idx, ch) in (column - 1..).zip(text.chars()) {
             if col_idx >= self.cols {
                 break;
             }
@@ -263,8 +266,11 @@ impl ShadowScreen {
 
     #[must_use]
     pub(crate) fn read_at(&self, column: usize, row: usize) -> char {
-        let row_idx = row.saturating_sub(1);
-        let col_idx = column.saturating_sub(1);
+        if column == 0 || row == 0 {
+            return ' ';
+        }
+        let row_idx = row - 1;
+        let col_idx = column - 1;
         if row_idx < self.rows && col_idx < self.cols {
             self.cells[row_idx * self.cols + col_idx]
         } else {
@@ -320,11 +326,14 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::OutOfRange`] or [`ConsoleError::Output`].
     pub fn cls_color(&mut self, out: &mut dyn Write, color: u32) -> Result<(), ConsoleError> {
         validate_color(color)?;
+        let sgr = format_sgr_color(color, false, Self::effective_colors());
+        write!(out, "{sgr}{CLS}").map_err(ConsoleError::Output)?;
         self.shadow.clear();
         self.active_bg = Some(color);
-        self.sgr_dirty = true;
-        let sgr = format_sgr_color(color, false, Self::effective_colors());
-        write!(out, "{sgr}{CLS}").map_err(ConsoleError::Output)
+        if !sgr.is_empty() {
+            self.sgr_dirty = true;
+        }
+        Ok(())
     }
 
     /// Emit BEL after flushing buffered output.
@@ -344,8 +353,8 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::Output`] when writing fails.
     pub fn hide_cursor(&mut self, out: &mut dyn Write) -> Result<(), ConsoleError> {
         if io::stdout().is_terminal() {
-            self.cursor_hidden = true;
             write!(out, "{HIDE_CURSOR}").map_err(ConsoleError::Output)?;
+            self.cursor_hidden = true;
         }
         Ok(())
     }
@@ -357,8 +366,8 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::Output`] when writing fails.
     pub fn show_cursor(&mut self, out: &mut dyn Write) -> Result<(), ConsoleError> {
         if io::stdout().is_terminal() {
-            self.cursor_hidden = false;
             write!(out, "{SHOW_CURSOR}").map_err(ConsoleError::Output)?;
+            self.cursor_hidden = false;
         }
         Ok(())
     }
@@ -379,10 +388,13 @@ impl ConsoleSession {
     /// Returns [`ConsoleError::OutOfRange`] or [`ConsoleError::Output`].
     pub fn set_foreground(&mut self, out: &mut dyn Write, color: u32) -> Result<(), ConsoleError> {
         validate_color(color)?;
-        self.active_fg = Some(color);
-        self.sgr_dirty = true;
         let sgr = format_sgr_color(color, true, Self::effective_colors());
-        write!(out, "{sgr}").map_err(ConsoleError::Output)
+        write!(out, "{sgr}").map_err(ConsoleError::Output)?;
+        self.active_fg = Some(color);
+        if !sgr.is_empty() {
+            self.sgr_dirty = true;
+        }
+        Ok(())
     }
 
     /// Positioned write with optional one-shot foreground `color`; updates shadow buffer.
@@ -413,14 +425,6 @@ impl ConsoleSession {
                 rows,
             });
         }
-        let cols_usize = usize::try_from(cols).unwrap_or(usize::MAX);
-        let rows_usize = usize::try_from(rows).unwrap_or(usize::MAX);
-        self.shadow.resize_preserving(cols_usize, rows_usize);
-        self.shadow.write_at(
-            usize::try_from(column).unwrap_or(1),
-            usize::try_from(row).unwrap_or(1),
-            text,
-        );
         let max_colors = terminal_num_colors();
         if let Some(rgb) = color
             && max_colors > 0
@@ -435,6 +439,14 @@ impl ConsoleSession {
         } else {
             write!(out, "\x1b[{row};{column}H{text}").map_err(ConsoleError::Output)?;
         }
+        let cols_usize = usize::try_from(cols).unwrap_or(usize::MAX);
+        let rows_usize = usize::try_from(rows).unwrap_or(usize::MAX);
+        self.shadow.resize_preserving(cols_usize, rows_usize);
+        self.shadow.write_at(
+            usize::try_from(column).unwrap_or(1),
+            usize::try_from(row).unwrap_or(1),
+            text,
+        );
         Ok(())
     }
 
@@ -494,6 +506,8 @@ impl ConsoleSession {
     }
 }
 
+const MAX_PENDING_CONSOLE_BYTES: usize = 64 * 1024;
+
 #[derive(Default)]
 struct ProcessConsole {
     session: ConsoleSession,
@@ -525,7 +539,7 @@ fn register_console_exit_hook() {
 }
 
 extern "C" fn restore_process_console_on_exit() {
-    restore_process_console();
+    crate::ffi_boundary_abi::guarded((), restore_process_console);
 }
 
 pub(crate) fn with_process_console<T>(
@@ -537,6 +551,46 @@ pub(crate) fn with_process_console<T>(
         .unwrap_or_else(PoisonError::into_inner);
     let ProcessConsole { session, pending } = &mut *guard;
     operation(session, pending)
+}
+
+pub(crate) fn with_process_console_bounded(
+    operation: impl FnOnce(&mut ConsoleSession, &mut Vec<u8>) -> Result<(), ConsoleError>,
+) -> Result<(), ConsoleError> {
+    register_console_exit_hook();
+    let (result, overflow) = {
+        let mut guard = PROCESS_CONSOLE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let ProcessConsole { session, pending } = &mut *guard;
+        let result = operation(session, pending);
+        let overflow = if pending.len() >= MAX_PENDING_CONSOLE_BYTES {
+            std::mem::take(pending)
+        } else {
+            Vec::new()
+        };
+        (result, overflow)
+    };
+    if !overflow.is_empty() {
+        libc_write_stdout(&overflow).map_err(ConsoleError::Output)?;
+        libc_fflush().map_err(ConsoleError::Output)?;
+    }
+    result
+}
+
+/// Flushes buffered native `HOST.Console` output only when pending bytes exist,
+/// preserving libc stream buffering for ordinary `PRINT` calls.
+fn flush_pending_console_if_any() -> Result<(), ConsoleError> {
+    let bytes = {
+        let mut guard = PROCESS_CONSOLE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if guard.pending.is_empty() {
+            return Ok(());
+        }
+        std::mem::take(&mut guard.pending)
+    };
+    libc_write_stdout(&bytes).map_err(ConsoleError::Output)?;
+    libc_fflush().map_err(ConsoleError::Output)
 }
 
 /// Flushes buffered native `HOST.Console` output to stdout in one write.
@@ -559,21 +613,29 @@ pub fn flush_process_console() -> Result<(), ConsoleError> {
 
 /// Flushes buffered console output and restores cursor visibility / SGR on TTY exit.
 pub fn restore_process_console() {
-    let _ = flush_process_console();
-    let restore_bytes = {
-        let mut guard = PROCESS_CONSOLE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if io::stdout().is_terminal() && guard.session.needs_restore() {
+    let (pending, restore_bytes) = {
+        let mut guard = match PROCESS_CONSOLE.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        let pending = std::mem::take(&mut guard.pending);
+        let restore = if io::stdout().is_terminal() && guard.session.needs_restore() {
             let mut out = Vec::new();
             let _ = guard.session.restore(&mut out);
             out
         } else {
             Vec::new()
-        }
+        };
+        (pending, restore)
     };
+    if !pending.is_empty() {
+        let _ = libc_write_stdout(&pending);
+    }
     if !restore_bytes.is_empty() {
         let _ = libc_write_stdout(&restore_bytes);
+    }
+    if !pending.is_empty() || !restore_bytes.is_empty() {
         let _ = libc_fflush();
     }
 }
@@ -745,9 +807,9 @@ static FINISHED: Mutex<OutputTail> = Mutex::new(OutputTail::new());
 fn to_task(error: bool, bytes: &[u8]) -> bool {
     // After thread-local teardown (an exit handler) no task runs here.
     TASK.try_with(|task| {
-        task.borrow_mut()
-            .as_mut()
-            .map(|output| output.push(error, bytes))
+        task.try_borrow_mut()
+            .ok()
+            .and_then(|mut slot| slot.as_mut().map(|output| output.push(error, bytes)))
             .is_some()
     })
     .unwrap_or(false)
@@ -917,10 +979,10 @@ pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
     if error {
         let _ = write_standard_error(&bytes);
     } else if stdout.is_null() {
-        let _ = flush_process_console();
+        let _ = flush_pending_console_if_any();
         let _ = libc_write_stdout(&bytes);
     } else {
-        let _ = flush_process_console();
+        let _ = flush_pending_console_if_any();
         // SAFETY: `bytes` is borrowed for the call and `stdout` is the C
         // library's standard output stream the caller loaded.
         unsafe {

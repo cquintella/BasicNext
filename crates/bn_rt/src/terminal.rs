@@ -162,21 +162,35 @@ pub(crate) fn num_colors_from_env(
     16
 }
 
+/// Whether `NO_COLOR` is set to a non-empty value (including non-UTF-8).
+fn no_color_set() -> bool {
+    let policy = bn_host_env::Policy { allowed: true };
+    match bn_host_env::get(bn_catalog::console::ENV_NO_COLOR, &policy) {
+        Ok(value) => !value.is_empty(),
+        Err(failure) => failure.code == bn_host_env::INVALID_UTF8,
+    }
+}
+
 /// Queries the terminal's supported color count (`0`, `16`, `256`, or `16777216`).
 #[cfg(unix)]
 #[must_use]
 pub(crate) fn terminal_num_colors() -> i32 {
+    if no_color_set() {
+        return 0;
+    }
     let policy = bn_host_env::Policy { allowed: true };
-    let no_color = bn_host_env::get(bn_catalog::console::ENV_NO_COLOR, &policy).ok();
     let colorterm = bn_host_env::get("COLORTERM", &policy).ok();
     let term = bn_host_env::get("TERM", &policy).ok();
-    num_colors_from_env(no_color.as_deref(), colorterm.as_deref(), term.as_deref())
+    num_colors_from_env(None, colorterm.as_deref(), term.as_deref())
 }
 
 #[cfg(windows)]
 #[must_use]
 #[allow(unsafe_code)] // Narrow Win32 console mode query; no Rust memory is retained.
 pub(crate) fn terminal_num_colors() -> i32 {
+    if no_color_set() {
+        return 0;
+    }
     // SAFETY: GetStdHandle and GetConsoleMode query the process stdout handle.
     unsafe extern "system" {
         fn GetStdHandle(standard_handle: u32) -> *mut std::ffi::c_void;
