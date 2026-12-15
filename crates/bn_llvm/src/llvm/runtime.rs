@@ -28,6 +28,12 @@ pub(crate) fn is_bn_rt_host_call(name: &str) -> bool {
                 | "HOST.Console.PrintAt"
                 | "HOST.Console.NumCols"
                 | "HOST.Console.NumRows"
+                | bn_catalog::console::OPERATION_HIDE_CURSOR
+                | bn_catalog::console::OPERATION_SHOW_CURSOR
+                | bn_catalog::console::OPERATION_FLUSH
+                | bn_catalog::console::OPERATION_READ_AT
+                | bn_catalog::console::OPERATION_NUM_COLORS
+                | bn_catalog::console::OPERATION_SET_FOREGROUND
                 | "HOST.Env.Get"
                 | bn_types::HOST_CONFIG_GET
                 | bn_types::HOST_CONFIG_SET
@@ -86,10 +92,41 @@ pub(crate) fn bn_rt_call_supported(
         "HOST.NumProcs"
         | "HOST.Clock.Now"
         | "HOST.Clock.Timer"
-        | "HOST.Console.Cls"
         | "HOST.Console.Beep"
         | "HOST.Console.NumCols"
-        | "HOST.Console.NumRows" => arguments.is_empty(),
+        | "HOST.Console.NumRows"
+        | bn_catalog::console::OPERATION_HIDE_CURSOR
+        | bn_catalog::console::OPERATION_SHOW_CURSOR
+        | bn_catalog::console::OPERATION_FLUSH
+        | bn_catalog::console::OPERATION_NUM_COLORS => arguments.is_empty(),
+        "HOST.Console.Cls" => {
+            arguments.is_empty()
+                || (arguments.len() == 1
+                    && arguments.first().is_some_and(|value| {
+                        values
+                            .get(value)
+                            .and_then(llvm_type)
+                            .is_some_and(|ty| ty.is_integer())
+                    }))
+        }
+        bn_catalog::console::OPERATION_SET_FOREGROUND => {
+            arguments.len() == 1
+                && arguments.first().is_some_and(|value| {
+                    values
+                        .get(value)
+                        .and_then(llvm_type)
+                        .is_some_and(|ty| ty.is_integer())
+                })
+        }
+        bn_catalog::console::OPERATION_READ_AT => {
+            arguments.len() == 2
+                && arguments.iter().all(|value| {
+                    values
+                        .get(value)
+                        .and_then(llvm_type)
+                        .is_some_and(|ty| ty.is_integer())
+                })
+        }
         bn_types::HOST_CONFIG_GET | "HOST.Env.Get" | "HOST.Env.Has" => {
             arguments.len() == 1 && values.get(&arguments[0]) == Some(&Type::String)
         }
@@ -107,7 +144,7 @@ pub(crate) fn bn_rt_call_supported(
                 && values.get(&arguments[0]).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
         }
         "HOST.Console.PrintAt" => {
-            arguments.len() == 3
+            (arguments.len() == 3 || arguments.len() == 4)
                 && arguments.first().is_some_and(|value| {
                     values
                         .get(value)
@@ -123,6 +160,12 @@ pub(crate) fn bn_rt_call_supported(
                 && arguments
                     .get(2)
                     .is_some_and(|value| values.get(value) == Some(&Type::String))
+                && arguments.get(3).is_none_or(|value| {
+                    values
+                        .get(value)
+                        .and_then(llvm_type)
+                        .is_some_and(|ty| ty.is_integer())
+                })
         }
         "HOST.Net.Address.Parse" => {
             arguments.len() == 1

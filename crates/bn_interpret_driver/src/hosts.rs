@@ -42,7 +42,7 @@ pub(crate) fn default_hosts() -> Providers {
     hosts.register(random::NAME, Arc::new(|| Box::new(random::RandomProvider)));
     hosts.register(
         console::NAME,
-        Arc::new(|| Box::new(console::ConsoleProvider)),
+        Arc::new(|| Box::new(console::ConsoleProvider::default())),
     );
     hosts
 }

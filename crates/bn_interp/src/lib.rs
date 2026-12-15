@@ -926,6 +926,7 @@ fn execute_with_host_inner(
         Err(diag) => {
             // What finished tasks wrote comes before the error report.
             executor.drain_async_outputs();
+            let _ = executor.output.flush();
             executor.trap(&diag);
             if let Some(emitter) = executor.emitter.as_deref_mut() {
                 emitter.emit(&Event::ErrorThrown {
@@ -940,6 +941,7 @@ fn execute_with_host_inner(
     };
     // What finished tasks wrote and nothing awaited is still forwarded.
     executor.drain_async_outputs();
+    let _ = executor.output.flush();
     // Debug builds (the test suite): every count must match the references
     // the program still holds when it ends.
     if cfg!(debug_assertions) {

@@ -12,9 +12,11 @@
     clippy::cast_precision_loss
 )] // Moved verbatim from the core.
 
+use std::io::{IsTerminal, Write};
+
 use bn_diag::Diagnostic;
 use bn_source::Span;
-use bn_value::Value;
+use bn_value::{Value, shared_string};
 
 use bn_interp::provider::{CoreContext, Provider};
 use bn_interp::{
@@ -26,7 +28,20 @@ use bn_types::IntegerType;
 pub(crate) const NAME: &str = "Console";
 
 #[derive(Debug, Default)]
-pub(crate) struct ConsoleProvider;
+pub(crate) struct ConsoleProvider {
+    session: bn_rt::ConsoleSession,
+}
+
+fn color_arg(value: &Value, span: Span) -> Result<u32, Diagnostic> {
+    let (raw, _) = integer(value, span)?;
+    if raw < 0 || raw > i128::from(bn_rt::MAX_RGB_COLOR) {
+        return Err(console_runtime_error(
+            &bn_rt::ConsoleError::OutOfRange,
+            span,
+        ));
+    }
+    Ok(raw as u32)
+}
 
 impl Provider for ConsoleProvider {
     fn call(
@@ -41,17 +56,60 @@ impl Provider for ConsoleProvider {
         let name = name.as_str();
         match member {
             "Cls" => {
-                require_arity(name, arguments, 0, span)?;
-                bn_rt::cls(core.output()).map_err(|error| console_runtime_error(&error, span))?;
+                if arguments.is_empty() {
+                    self.session
+                        .cls(core.output())
+                        .map_err(|error| console_runtime_error(&error, span))?;
+                } else {
+                    require_arity(name, arguments, 1, span)?;
+                    let color = color_arg(&arguments[0], span)?;
+                    self.session
+                        .cls_color(core.output(), color)
+                        .map_err(|error| console_runtime_error(&error, span))?;
+                }
                 Ok(Value::Null)
             }
             "Beep" => {
                 require_arity(name, arguments, 0, span)?;
-                bn_rt::beep(core.output()).map_err(|error| console_runtime_error(&error, span))?;
+                let _ = core.output().flush();
+                self.session
+                    .beep(core.output())
+                    .map_err(|error| console_runtime_error(&error, span))?;
+                Ok(Value::Null)
+            }
+            "HideCursor" => {
+                require_arity(name, arguments, 0, span)?;
+                self.session
+                    .hide_cursor(core.output())
+                    .map_err(|error| console_runtime_error(&error, span))?;
+                Ok(Value::Null)
+            }
+            "ShowCursor" => {
+                require_arity(name, arguments, 0, span)?;
+                self.session
+                    .show_cursor(core.output())
+                    .map_err(|error| console_runtime_error(&error, span))?;
+                Ok(Value::Null)
+            }
+            "Flush" => {
+                require_arity(name, arguments, 0, span)?;
+                core.output().flush().map_err(|error| {
+                    console_runtime_error(&bn_rt::ConsoleError::Output(error), span)
+                })?;
+                Ok(Value::Null)
+            }
+            "SetForeground" => {
+                require_arity(name, arguments, 1, span)?;
+                let color = color_arg(&arguments[0], span)?;
+                self.session
+                    .set_foreground(core.output(), color)
+                    .map_err(|error| console_runtime_error(&error, span))?;
                 Ok(Value::Null)
             }
             "PrintAt" => {
-                require_arity(name, arguments, 3, span)?;
+                if arguments.len() != 3 && arguments.len() != 4 {
+                    require_arity(name, arguments, 3, span)?;
+                }
                 let (column, _) = integer(&arguments[0], span)?;
                 let (row, _) = integer(&arguments[1], span)?;
                 let Value::String(text) = &arguments[2] else {
@@ -62,9 +120,25 @@ impl Provider for ConsoleProvider {
                         span,
                     ));
                 };
-                bn_rt::print_at(core.output(), column, row, text)
+                let color = if arguments.len() == 4 {
+                    Some(color_arg(&arguments[3], span)?)
+                } else {
+                    None
+                };
+                self.session
+                    .print_at(core.output(), column, row, text, color)
                     .map_err(|error| console_runtime_error(&error, span))?;
                 Ok(Value::Null)
+            }
+            "ReadAt" => {
+                require_arity(name, arguments, 2, span)?;
+                let (column, _) = integer(&arguments[0], span)?;
+                let (row, _) = integer(&arguments[1], span)?;
+                let ch = self
+                    .session
+                    .read_at(column, row)
+                    .map_err(|error| console_runtime_error(&error, span))?;
+                Ok(Value::String(shared_string(ch)))
             }
             "NumCols" => {
                 require_arity(name, arguments, 0, span)?;
@@ -80,6 +154,13 @@ impl Provider for ConsoleProvider {
                     Err(error) => Err(console_runtime_error(&error, span)),
                 }
             }
+            "NumColors" => {
+                require_arity(name, arguments, 0, span)?;
+                match self.session.num_colors() {
+                    Ok(value) => Ok(Value::Integer(i128::from(value), IntegerType::Int32)),
+                    Err(error) => Err(console_runtime_error(&error, span)),
+                }
+            }
             _ => Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
                 bn_catalog::fill(
@@ -89,6 +170,14 @@ impl Provider for ConsoleProvider {
                 ),
                 span,
             )),
+        }
+    }
+
+    fn close_all(&mut self) {
+        let mut stdout = std::io::stdout();
+        if self.session.needs_restore() && stdout.is_terminal() {
+            let _ = self.session.restore(&mut stdout);
+            let _ = stdout.flush();
         }
     }
 }

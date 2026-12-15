@@ -4,7 +4,7 @@
 
 use std::{
     fs,
-    io::{self, BufRead, Read},
+    io::{self, BufRead, Read, Write},
     process::ExitCode,
 };
 
@@ -275,18 +275,20 @@ pub fn run_loaded(
         }
         ExitCode::from(exit_code)
     } else {
-        let mut stdout = io::stdout();
+        let mut stdout = io::BufWriter::new(io::stdout());
         let mut input = JupyterInput {
             input: stdin.lock(),
             notify: interpreter.jupyter_stdin,
         };
-        let code = match execute_validated_with_host_emitter(
+        let run_result = execute_validated_with_host_emitter(
             module,
             &mut input,
             &mut stdout,
             &host,
             emitter.as_mut(),
-        ) {
+        );
+        let _ = stdout.flush();
+        let code = match run_result {
             Ok(code) => ExitCode::from(code),
             Err(diagnostic) => {
                 eprintln!(

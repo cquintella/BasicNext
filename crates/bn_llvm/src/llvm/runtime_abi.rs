@@ -47,9 +47,17 @@ signatures! {
     CLOCK_TIMER = "bn_rt_clock_timer"() -> I64;
     CONSOLE_BEEP = "bn_rt_console_beep"() -> I32;
     CONSOLE_CLS = "bn_rt_console_cls"() -> I32;
+    CONSOLE_CLS_COLOR = "bn_rt_console_cls_color"(I32) -> I32;
+    CONSOLE_FLUSH = "bn_rt_console_flush"() -> I32;
+    CONSOLE_HIDE_CURSOR = "bn_rt_console_hide_cursor"() -> I32;
+    CONSOLE_NUM_COLORS = "bn_rt_console_num_colors"() -> I32;
     CONSOLE_NUM_COLS = "bn_rt_console_num_cols"() -> I32;
     CONSOLE_NUM_ROWS = "bn_rt_console_num_rows"() -> I32;
     CONSOLE_PRINT_AT = "bn_rt_console_print_at"(I32, I32, Ptr) -> I32;
+    CONSOLE_PRINT_AT_COLOR = "bn_rt_console_print_at_color"(I32, I32, Ptr, I32) -> I32;
+    CONSOLE_READ_AT = "bn_rt_console_read_at"(I32, I32, Ptr) -> I32;
+    CONSOLE_SET_FOREGROUND = "bn_rt_console_set_foreground"(I32) -> I32;
+    CONSOLE_SHOW_CURSOR = "bn_rt_console_show_cursor"() -> I32;
     ENV_GET = "bn_rt_env_get"(Ptr, Ptr) -> I32;
     CONFIG_GET = "bn_rt_config_get"(Ptr, Ptr) -> I32;
     CONFIG_SET = "bn_rt_config_set"(Ptr, Ptr) -> I32;

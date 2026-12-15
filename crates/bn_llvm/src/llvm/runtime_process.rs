@@ -12,15 +12,43 @@
 )]
 use super::*;
 use crate::ir::{
-    CastOp, ICmpCond, InstSink, LlvmInst, LlvmOperand,
+    CastOp, Declaration as _, ExternalSignature, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{I1, I32, I64, Ptr},
+    RuntimeFn,
 };
 use crate::layout::{handle_result_ty, vector_ty};
 use runtime_abi::{
-    CLOCK_NOW, CLOCK_TIMER, CONFIG_GET, CONFIG_SET, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_NUM_COLS,
-    CONSOLE_NUM_ROWS, CONSOLE_PRINT_AT, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE,
-    EXEC_RESULT_STDERR, EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
+    CLOCK_NOW, CLOCK_TIMER, CONFIG_GET, CONFIG_SET, CONSOLE_BEEP, CONSOLE_CLS, CONSOLE_CLS_COLOR,
+    CONSOLE_FLUSH, CONSOLE_HIDE_CURSOR, CONSOLE_NUM_COLORS, CONSOLE_NUM_COLS, CONSOLE_NUM_ROWS,
+    CONSOLE_PRINT_AT, CONSOLE_PRINT_AT_COLOR, CONSOLE_READ_AT, CONSOLE_SET_FOREGROUND,
+    CONSOLE_SHOW_CURSOR, ENV_GET, ENV_HAS, ERROR_TAKE, EXEC_RESULT_RETURN_CODE, EXEC_RESULT_STDERR,
+    EXEC_RESULT_STDOUT, EXEC_RUN, HOST_NUM_PROCS,
 };
+
+fn declare_runtime_fn<const N: usize>(text: &mut crate::ir::LlvmModule, decl: &RuntimeFn<N>) {
+    let signature = decl.signature();
+    text.declare_external(ExternalSignature {
+        name: signature.name.to_owned(),
+        ret: signature.ret,
+        params: signature.params,
+        variadic: signature.variadic,
+    });
+}
+
+fn console_i32_arg(
+    text: &mut crate::ir::LlvmModule,
+    analysis: &LoweringAnalysis<'_>,
+    value: ValueId,
+) -> LlvmOperand {
+    extend_to_i32(
+        text,
+        value,
+        analysis
+            .values
+            .get(&value)
+            .expect("validated console integer argument"),
+    )
+}
 
 pub(crate) fn lower_process_call(
     text: &mut crate::ir::LlvmModule,
@@ -225,34 +253,65 @@ pub(crate) fn lower_process_call(
         }
         "HOST.Clock.Now" => text.assign(format!("v{dest}"), CLOCK_NOW.call([])),
         "HOST.Clock.Timer" => text.assign(format!("v{dest}"), CLOCK_TIMER.call([])),
-        "HOST.Console.Cls" | "HOST.Console.Beep" | "HOST.Console.PrintAt" => {
+        "HOST.Console.Cls"
+        | "HOST.Console.Beep"
+        | "HOST.Console.PrintAt"
+        | bn_catalog::console::OPERATION_HIDE_CURSOR
+        | bn_catalog::console::OPERATION_SHOW_CURSOR
+        | bn_catalog::console::OPERATION_FLUSH
+        | bn_catalog::console::OPERATION_SET_FOREGROUND => {
             let call = match name {
-                "HOST.Console.Cls" => CONSOLE_CLS.call([]),
+                "HOST.Console.Cls" => {
+                    if arguments.is_empty() {
+                        CONSOLE_CLS.call([])
+                    } else {
+                        declare_runtime_fn(text, &CONSOLE_CLS_COLOR);
+                        let color = console_i32_arg(text, analysis, arguments[0]);
+                        CONSOLE_CLS_COLOR.call([color])
+                    }
+                }
                 "HOST.Console.Beep" => CONSOLE_BEEP.call([]),
+                bn_catalog::console::OPERATION_HIDE_CURSOR => {
+                    declare_runtime_fn(text, &CONSOLE_HIDE_CURSOR);
+                    CONSOLE_HIDE_CURSOR.call([])
+                }
+                bn_catalog::console::OPERATION_SHOW_CURSOR => {
+                    declare_runtime_fn(text, &CONSOLE_SHOW_CURSOR);
+                    CONSOLE_SHOW_CURSOR.call([])
+                }
+                bn_catalog::console::OPERATION_FLUSH => {
+                    declare_runtime_fn(text, &CONSOLE_FLUSH);
+                    CONSOLE_FLUSH.call([])
+                }
+                bn_catalog::console::OPERATION_SET_FOREGROUND => {
+                    declare_runtime_fn(text, &CONSOLE_SET_FOREGROUND);
+                    let color = console_i32_arg(text, analysis, arguments[0]);
+                    CONSOLE_SET_FOREGROUND.call([color])
+                }
                 _ => {
-                    let column = extend_to_i32(
-                        text,
-                        arguments[0],
-                        analysis
-                            .values
-                            .get(&arguments[0])
-                            .expect("validated column"),
-                    );
-                    let row = extend_to_i32(
-                        text,
-                        arguments[1],
-                        analysis.values.get(&arguments[1]).expect("validated row"),
-                    );
-                    CONSOLE_PRINT_AT.call([column, row, value_reg(arguments[2])])
+                    let column = console_i32_arg(text, analysis, arguments[0]);
+                    let row = console_i32_arg(text, analysis, arguments[1]);
+                    if arguments.len() == 4 {
+                        declare_runtime_fn(text, &CONSOLE_PRINT_AT_COLOR);
+                        let color = console_i32_arg(text, analysis, arguments[3]);
+                        CONSOLE_PRINT_AT_COLOR.call([column, row, value_reg(arguments[2]), color])
+                    } else {
+                        CONSOLE_PRINT_AT.call([column, row, value_reg(arguments[2])])
+                    }
                 }
             };
             emit_checked_i32_eq_zero(text, block_id, destination, call, CONSOLE_FAILURES, state);
         }
-        "HOST.Console.NumCols" | "HOST.Console.NumRows" => {
+        "HOST.Console.NumCols"
+        | "HOST.Console.NumRows"
+        | bn_catalog::console::OPERATION_NUM_COLORS => {
             let call = if name.ends_with("NumCols") {
                 CONSOLE_NUM_COLS.call([])
-            } else {
+            } else if name.ends_with("NumRows") {
                 CONSOLE_NUM_ROWS.call([])
+            } else {
+                declare_runtime_fn(text, &CONSOLE_NUM_COLORS);
+                CONSOLE_NUM_COLORS.call([])
             };
             // The count is the value itself; a negative one is the failure.
             emit_checked_i32(
@@ -266,6 +325,27 @@ pub(crate) fn lower_process_call(
                 state,
             );
         }
+        bn_catalog::console::OPERATION_READ_AT => {
+            declare_runtime_fn(text, &CONSOLE_READ_AT);
+            let column = console_i32_arg(text, analysis, arguments[0]);
+            let row = console_i32_arg(text, analysis, arguments[1]);
+            text.assign(format!("readatout{dest}"), LlvmInst::alloca(Ptr));
+            let call = CONSOLE_READ_AT.call([column, row, reg(format!("readatout{dest}"))]);
+            emit_checked_i32(
+                text,
+                block_id,
+                destination,
+                call,
+                &format!("readatrc{dest}"),
+                ICmpCond::Ne,
+                CONSOLE_FAILURES,
+                state,
+            );
+            text.assign(
+                format!("v{dest}"),
+                LlvmInst::load(Ptr, reg(format!("readatout{dest}"))),
+            );
+        }
         _ => unreachable!("validated bn_rt host call"),
     }
 }
@@ -275,6 +355,7 @@ pub(crate) fn lower_process_call(
 pub(crate) const CONSOLE_FAILURES: &[bn_diag::DiagId] = &[
     bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
     bn_diag::DiagId::INDEX_OUT_OF_BOUNDS,
+    bn_diag::DiagId::OUT_OF_RANGE,
     bn_diag::DiagId::OUTPUT_ERROR,
     bn_diag::DiagId::NUMERIC_OVERFLOW,
     bn_diag::DiagId::EXECUTION_POLICY_DENIED,
