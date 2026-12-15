@@ -266,7 +266,13 @@ fn emit_resolved_binding_fn(code: &mut String, table: &BindingTable, prefix: &st
                 } else {
                     let items = declared_parameters
                         .iter()
-                        .map(|word| format!("{word:?}.to_owned()"))
+                        .map(|word| {
+                            if word.is_empty() {
+                                "String::new()".to_owned()
+                            } else {
+                                format!("{word:?}.to_owned()")
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!("vec![{items}]")
