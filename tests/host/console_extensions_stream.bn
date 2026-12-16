@@ -1,0 +1,11 @@
+IMPORT HOST.Console AS CON
+
+FUNCTION Start() AS VOID
+    CON.HideCursor()
+    IF FALSE THEN
+        CON.SetForeground(0x00FF00)
+    END IF
+    CON.ShowCursor()
+    CON.Flush()
+    PRINT "done"
+END FUNCTION

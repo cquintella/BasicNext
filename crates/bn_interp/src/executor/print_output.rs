@@ -35,7 +35,10 @@ impl Executor<'_, '_> {
         };
         match stream {
             bn_ir::OutputStream::Standard => {
-                self.output.write_all(line.as_bytes()).map_err(output_error)
+                self.output
+                    .write_all(line.as_bytes())
+                    .map_err(output_error)?;
+                self.output.flush().map_err(output_error)
             }
             // In a task, the line joins the task's ordered output.
             bn_ir::OutputStream::Error

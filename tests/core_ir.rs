@@ -142,7 +142,7 @@ fn assert_expected_member(module: &Module, library_id: ModuleId, expected: &Expe
             result: expected.result,
             receiver: expected.receiver,
             stops: Vec::new(),
-            declared_parameters: Vec::new(),
+            declared_parameters: vec![String::new(); expected.parameters.len()],
             declared_result: expected.declared_result.to_owned(),
         })),
         "descriptor-derived binding mismatch for {}",

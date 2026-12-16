@@ -114,6 +114,35 @@ const CASES: &[Case] = &[
         stderr: Some("HOST_CAPABILITY_UNAVAILABLE"),
     },
     Case {
+        fixture: "console_extensions_stream.bn",
+        args: &[],
+        covers: &[
+            "HOST.Console.HideCursor",
+            "HOST.Console.ShowCursor",
+            "HOST.Console.Flush",
+            "HOST.Console.SetForeground",
+        ],
+        stdout: "done\n",
+        exit: 0,
+        stderr: None,
+    },
+    Case {
+        fixture: "console_readat.bn",
+        args: &[],
+        covers: &["HOST.Console.ReadAt"],
+        stdout: "",
+        exit: 1,
+        stderr: Some("HOST_CAPABILITY_UNAVAILABLE"),
+    },
+    Case {
+        fixture: "console_numcolors.bn",
+        args: &[],
+        covers: &["HOST.Console.NumColors"],
+        stdout: "",
+        exit: 1,
+        stderr: Some("HOST_CAPABILITY_UNAVAILABLE"),
+    },
+    Case {
         fixture: "net_codes.bn",
         args: &[],
         covers: &[

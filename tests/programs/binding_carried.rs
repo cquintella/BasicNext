@@ -145,7 +145,7 @@ fn binding_carried_into_the_ir_from_the_file_beside_the_module() {
             result: ResultConvention::VoidOrError,
             receiver: Receiver::Instance,
             stops: Vec::new(),
-            declared_parameters: Vec::new(),
+            declared_parameters: vec![String::new()],
             declared_result: String::new(),
         })),
         "the record of the planted file, not a table compiled into a crate"

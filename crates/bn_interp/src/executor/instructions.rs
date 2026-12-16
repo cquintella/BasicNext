@@ -505,14 +505,14 @@ impl Executor<'_, '_> {
                             )
                         },
                     )?;
-                    self.output.flush().map_err(|error| {
-                        runtime_error(
-                            bn_diag::DiagId::OUTPUT_ERROR,
-                            format!("cannot flush output: {error}"),
-                            *span,
-                        )
-                    })?;
                 }
+                self.output.flush().map_err(|error| {
+                    runtime_error(
+                        bn_diag::DiagId::OUTPUT_ERROR,
+                        format!("cannot flush output: {error}"),
+                        *span,
+                    )
+                })?;
                 let mut line = String::new();
                 let count = self.input.read_line(&mut line).map_err(|error| {
                     runtime_error(
