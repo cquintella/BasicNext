@@ -183,6 +183,7 @@ impl HostEnv {
         let mut policy = bn_rt::Policy::unrestricted();
         policy.deny_filesystem();
         policy.deny_exec();
+        policy.deny_keyboard();
         Self::with(arguments, ClockKind::System, host_random_seed(), policy)
     }
 
@@ -207,10 +208,25 @@ impl HostEnv {
         self.policy.allows(bn_rt::POLICY_FILESYSTEM)
     }
 
+    /// Whether the host provides `HOST.Keyboard` at all. A startup configuration
+    /// (`host.keyboard.mode = "deny"`) still enters `Start` so each operation
+    /// returns `Error` (`POLICY_DENIED`); `without_keyboard` / `sandbox` does not.
+    #[must_use]
+    pub fn provides_keyboard(&self) -> bool {
+        self.policy.provides_keyboard()
+    }
+
     /// Creates an environment that denies the filesystem capability.
     #[must_use]
     pub fn without_filesystem(mut self) -> Self {
         self.policy.deny_filesystem();
+        self
+    }
+
+    /// Creates an environment that denies the keyboard capability before `Start`.
+    #[must_use]
+    pub fn without_keyboard(mut self) -> Self {
+        self.policy.deny_keyboard();
         self
     }
 
@@ -288,110 +304,9 @@ impl HostEnv {
             ClockKind::System => bn_rt::monotonic_ns(),
         }
     }
-
-    /// Filesystem policy in force for this host.
-    #[must_use]
-    pub fn filesystem(&self) -> &bn_rt::FsPolicy {
-        self.policy.fs()
-    }
-
-    /// The execution policy in force for this host.
-    #[must_use]
-    pub fn policy(&self) -> &bn_rt::Policy {
-        &self.policy
-    }
-
-    /// The program's table of files native libraries hold open.
-    #[must_use]
-    pub fn library_files(&self) -> LibraryFiles {
-        std::sync::Arc::clone(&self.library_files)
-    }
-
-    /// Applies the HOST runtime configuration to this environment.
-    ///
-    /// # Errors
-    ///
-    /// Returns the configuration error before any user code is executed.
-    pub fn narrowed_by_startup(mut self) -> Result<Self, bn_rt::policy::ConfigError> {
-        self.policy.narrow_from_startup()?;
-        Ok(self)
-    }
-
-    /// Replaces the library providers this host offers (CLI features, tests).
-    #[must_use]
-    pub fn with_libraries(mut self, libraries: provider::Providers) -> Self {
-        self.libraries = libraries;
-        self
-    }
-
-    /// Registers or replaces a single library provider factory on this host.
-    #[must_use]
-    pub fn with_library(
-        mut self,
-        name: impl Into<std::borrow::Cow<'static, str>>,
-        factory: provider::ProviderFactory,
-    ) -> Self {
-        self.libraries.register(name, factory);
-        self
-    }
-
-    /// Whether a provider for `name` is already registered on this host.
-    #[must_use]
-    pub fn has_library(&self, name: &str) -> bool {
-        self.libraries.contains(name)
-    }
-
-    /// Registers or replaces a single library provider factory in place.
-    pub fn register_library(
-        &mut self,
-        name: impl Into<std::borrow::Cow<'static, str>>,
-        factory: provider::ProviderFactory,
-    ) {
-        self.libraries.register(name, factory);
-    }
-
-    pub fn exec_allowed(&self) -> bool {
-        self.policy.exec().allowed
-    }
-
-    pub fn exec_timeout(&self) -> std::time::Duration {
-        self.policy.exec().timeout
-    }
-
-    pub fn exec_capture_limit(&self) -> usize {
-        self.policy.exec().capture_limit
-    }
-
-    pub fn random_state(&self) -> &AtomicU64 {
-        &self.random_state
-    }
-
-    /// Replaces the HOST capability providers this host offers.
-    #[must_use]
-    pub fn with_hosts(mut self, hosts: provider::Providers) -> Self {
-        self.hosts = hosts;
-        self
-    }
-
-    #[must_use]
-    pub fn fork_for_task(&self) -> Self {
-        let seed = self
-            .random_state
-            .fetch_add(0x9E37_79B9_7F4A_7C15, std::sync::atomic::Ordering::Relaxed)
-            .max(1);
-        Self {
-            arguments: self.arguments.clone(),
-            clock: self.clock.clone(),
-            random_state: AtomicU64::new(seed),
-            policy: self.policy.clone(),
-            libraries: self.libraries.clone(),
-            hosts: self.hosts.clone(),
-            error_stream: self.error_stream.clone(),
-            library_files: std::sync::Arc::clone(&self.library_files),
-        }
-    }
 }
 
+mod host_env;
 mod support;
 use support::host_random_seed;
 
@@ -894,6 +809,15 @@ fn execute_with_host_inner(
         return Err(runtime_error(
             bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
             "HOST.FileSystem is not provided by this host",
+            span,
+        ));
+    }
+    if !host.provides_keyboard()
+        && let Some(span) = module.host_uses.keyboard
+    {
+        return Err(runtime_error(
+            bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
+            bn_catalog::keyboard::ERR_HOST_NOT_PROVIDED,
             span,
         ));
     }

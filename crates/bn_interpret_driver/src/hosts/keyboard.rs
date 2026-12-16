@@ -6,6 +6,8 @@
 //! Interpreter provider for `HOST.Keyboard` (`language/0.7/keyboard.md`).
 //! Delegates all terminal/OS input to `bn_rt::keyboard_abi` (zero duplication).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use bn_diag::{DiagId, Diagnostic};
 use bn_interp::provider::{CoreContext, Provider};
 use bn_interp::{
@@ -22,16 +24,33 @@ use bn_value::Value;
 
 pub(crate) const NAME: &str = "Keyboard";
 
+static ACTIVE_KEYBOARD_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
 #[derive(Debug, Default)]
 pub(crate) struct KeyboardProvider {
     touched: bool,
 }
 
-impl Drop for KeyboardProvider {
-    fn drop(&mut self) {
-        if self.touched {
+impl KeyboardProvider {
+    fn mark_active(&mut self) {
+        if !self.touched {
+            self.touched = true;
+            ACTIVE_KEYBOARD_SESSIONS.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    fn release_session(&mut self) {
+        if std::mem::replace(&mut self.touched, false)
+            && ACTIVE_KEYBOARD_SESSIONS.fetch_sub(1, Ordering::AcqRel) == 1
+        {
             restore_process_keyboard();
         }
+    }
+}
+
+impl Drop for KeyboardProvider {
+    fn drop(&mut self) {
+        self.release_session();
     }
 }
 
@@ -64,7 +83,7 @@ impl Provider for KeyboardProvider {
         if !core.host().policy().allows(POLICY_KEYBOARD) {
             return Ok(error_value(operation, KeyboardError::policy_denied()));
         }
-        self.touched = true;
+        self.mark_active();
         match member {
             "KeyAvailable" => Ok(keyboard_key_available()
                 .map_or_else(|err| error_value(operation, err), Value::Boolean)),
@@ -100,9 +119,6 @@ impl Provider for KeyboardProvider {
     }
 
     fn close_all(&mut self) {
-        if self.touched {
-            restore_process_keyboard();
-            self.touched = false;
-        }
+        self.release_session();
     }
 }

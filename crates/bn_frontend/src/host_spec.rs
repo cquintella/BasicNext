@@ -127,7 +127,7 @@ impl Capability {
         match self {
             Self::Args => "HOST.Args",
             Self::Console => bn_capability::Capability::Console.name(),
-            Self::Keyboard => bn_catalog::keyboard::CAPABILITY,
+            Self::Keyboard => bn_capability::Capability::Keyboard.name(),
             Self::Clock => bn_capability::Capability::Clock.name(),
             Self::Random => bn_capability::Capability::Random.name(),
             Self::FileSystem => bn_capability::Capability::FileSystem.name(),

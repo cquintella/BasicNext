@@ -93,9 +93,11 @@ keys are dropped at the tail rather than allocating without bound.
 On a terminal host, the first call to `HOST.Keyboard` automatically places
 standard input into non-canonical, no-echo (`cbreak`) mode while keeping
 terminal signal generation (`ISIG`, so `Ctrl+C` interrupts the process as
-usual). On normal exit, runtime stop, or REPL turn completion, the runtime
-automatically restores the original terminal mode (and disables any enabled
-keyboard protocol extension).
+usual). Before blocking line input (`INPUT()`), on normal exit, on runtime
+stop, on termination signals (`SIGINT`, `SIGTERM`, `SIGHUP`, or Windows console
+control events), or on REPL turn completion, the runtime automatically restores
+the original terminal mode (and disables any enabled keyboard protocol
+extension).
 
 ## `IsDown` support on terminals
 
@@ -103,19 +105,30 @@ keyboard protocol extension).
 
 - On Windows console hosts, `ReadConsoleInput` delivers native key-down and
   key-up events (`KEY_EVENT_RECORD.bKeyDown`), so `IsDown` tracks live state.
-- On POSIX terminals that support the Kitty Keyboard Protocol event-type
-  reporting extension, the runtime enables press/repeat/release events and
-  tracks live held-key state; key-release events update `IsDown` without being
-  queued for `PollKey()`.
+- On POSIX terminals that enable the Kitty Keyboard Protocol event-type
+  reporting extension by default (such as Kitty, Ghostty, Foot, and Alacritty,
+  when not wrapped in a multiplexer such as `tmux` or `screen` and when
+  standard output is also a TTY), the runtime enables progressive enhancement
+  flags `15` (disambiguate escape codes, report event types, report alternate
+  keys, and report all keys as escape codes) and tracks live held-key state;
+  key-release events update `IsDown` without being queued for `PollKey()`.
+  Setting `BN_KEYBOARD_KITTY=1` forces Kitty protocol negotiation when standard
+  output is a TTY (for terminals such as WezTerm or iTerm2 where the user
+  enabled the extension), and `BN_KEYBOARD_KITTY=0` disables it.
 - On POSIX terminals without key-release reporting (such as classic `xterm`,
-  macOS Terminal.app, Linux VT, or standard SSH sessions), `IsDown` does not
-  fabricate timed state; it returns `Error` with `Code = Keyboard.UNSUPPORTED`.
+  macOS Terminal.app, Linux VT, multiplexers without pass-through, or standard
+  SSH sessions), `IsDown` does not fabricate timed state; it returns `Error`
+  with `Code = Keyboard.UNSUPPORTED`.
 
 ## Errors and diagnostics
 
-If the host policy refuses `HOST.Keyboard` before `Start`, the program stops
-with `HOST_CAPABILITY_UNAVAILABLE`. If `bnc` cannot emit a `HOST.Keyboard`
-operation for the target, compilation fails with `TARGET_UNSUPPORTED_HOST`.
+If the host refuses `HOST.Keyboard` before `Start` (for example a sandbox or
+headless host without the capability), the program stops with
+`HOST_CAPABILITY_UNAVAILABLE`. When startup configuration denies keyboard
+access (`host.keyboard.mode = "deny"` in `bnconfig.toml`), each
+`HOST.Keyboard` operation returns `Error` with `Code = Keyboard.POLICY_DENIED`.
+If `bnc` cannot emit a `HOST.Keyboard` operation for the target, compilation
+fails with `TARGET_UNSUPPORTED_HOST`.
 
 Runtime failures return an `Error` value ([error.md](error.md)) with one of the
 portable positive `INTEGER` codes exported on `HOST.Keyboard`:

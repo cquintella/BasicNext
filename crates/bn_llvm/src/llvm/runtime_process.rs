@@ -127,7 +127,7 @@ pub(crate) fn lower_process_call(
         }
         bn_catalog::keyboard::OP_KEY_AVAILABLE => {
             declare_runtime_fn(text, &KEYBOARD_KEY_AVAILABLE);
-            text.assign(format!("kbavailout{dest}"), LlvmInst::alloca(I32));
+            text.entry_alloca(format!("kbavailout{dest}"), I32);
             text.assign(
                 format!("kbavailrc{dest}"),
                 KEYBOARD_KEY_AVAILABLE.call([reg(format!("kbavailout{dest}"))]),
@@ -151,7 +151,7 @@ pub(crate) fn lower_process_call(
         }
         bn_catalog::keyboard::OP_POLL_KEY => {
             declare_runtime_fn(text, &KEYBOARD_POLL_KEY);
-            text.assign(format!("kbpollout{dest}"), LlvmInst::alloca(I32));
+            text.entry_alloca(format!("kbpollout{dest}"), I32);
             text.assign(
                 format!("kbpollrc{dest}"),
                 KEYBOARD_POLL_KEY.call([reg(format!("kbpollout{dest}"))]),
@@ -176,7 +176,7 @@ pub(crate) fn lower_process_call(
         bn_catalog::keyboard::OP_IS_DOWN => {
             declare_runtime_fn(text, &KEYBOARD_IS_DOWN);
             let code_arg = console_i32_arg(text, analysis, arguments[0]);
-            text.assign(format!("kbdownout{dest}"), LlvmInst::alloca(I32));
+            text.entry_alloca(format!("kbdownout{dest}"), I32);
             text.assign(
                 format!("kbdownrc{dest}"),
                 KEYBOARD_IS_DOWN.call([code_arg, reg(format!("kbdownout{dest}"))]),

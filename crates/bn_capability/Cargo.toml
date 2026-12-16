@@ -7,5 +7,8 @@ description = "Shared Basic Next artifact policy capability mask"
 license.workspace = true
 publish = false
 
+[dependencies]
+bn_catalog = { path = "../bn_catalog" }
+
 [lints]
 workspace = true

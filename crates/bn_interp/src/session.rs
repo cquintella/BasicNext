@@ -72,6 +72,14 @@ impl std::fmt::Debug for InteractiveSession {
     }
 }
 
+struct KeyboardTurnGuard;
+
+impl Drop for KeyboardTurnGuard {
+    fn drop(&mut self) {
+        bn_rt::keyboard_abi::restore_process_keyboard();
+    }
+}
+
 impl InteractiveSession {
     /// Creates a fresh interactive session with initialized host capabilities.
     #[must_use]
@@ -196,6 +204,15 @@ impl InteractiveSession {
                 span,
             ));
         }
+        if !self.host.provides_keyboard()
+            && let Some(span) = module.host_uses.keyboard
+        {
+            return Err(runtime_error(
+                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
+                bn_catalog::keyboard::ERR_HOST_NOT_PROVIDED,
+                span,
+            ));
+        }
 
         let start = module.entry().ok_or_else(|| {
             runtime_error(
@@ -265,6 +282,8 @@ impl InteractiveSession {
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
         };
+
+        let _keyboard_guard = KeyboardTurnGuard;
 
         // 4. Release what the session dropped, then run the turn.
         let released = std::mem::take(&mut self.state.pending_release);

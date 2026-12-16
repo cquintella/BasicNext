@@ -8,14 +8,19 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use bn_core_text::keyboard::KeyboardState;
 use bn_types::error_codes::keyboard as kb;
 
 use crate::terminal::{
-    RawKeyboardMode, drain_keyboard_input, enable_keyboard_raw, is_stdin_tty, restore_keyboard_raw,
+    RawKeyboardMode, drain_keyboard_input, enable_keyboard_raw, is_stdin_tty, raise_sigint,
+    restore_keyboard_raw,
 };
+
+static KEYBOARD_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Structured keyboard operation error matching `HOST.Keyboard` portable codes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -63,6 +68,7 @@ impl KeyboardError {
 struct KeyboardRuntime {
     raw_mode: Option<RawKeyboardMode>,
     state: KeyboardState,
+    epoch: Instant,
 }
 
 impl KeyboardRuntime {
@@ -70,7 +76,12 @@ impl KeyboardRuntime {
         Self {
             raw_mode: None,
             state: KeyboardState::new(false),
+            epoch: Instant::now(),
         }
+    }
+
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     fn ensure_active(&mut self) -> Result<(), KeyboardError> {
@@ -84,20 +95,14 @@ impl KeyboardRuntime {
         let mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
         self.state.set_key_up_supported(mode.supports_key_up());
         self.raw_mode = Some(mode);
+        KEYBOARD_ACTIVE.store(true, Ordering::Release);
         Ok(())
     }
 
     fn drain(&mut self) -> Result<(), KeyboardError> {
         self.ensure_active()?;
-        drain_keyboard_input(&mut self.state).map_err(|err| KeyboardError::io(&err))
-    }
-
-    fn restore(&mut self) {
-        if let Some(mode) = self.raw_mode.take() {
-            restore_keyboard_raw(&mode);
-        }
-        self.state.flush();
-        self.state.set_key_up_supported(false);
+        let now_ms = self.now_ms();
+        drain_keyboard_input(&mut self.state, now_ms).map_err(|err| KeyboardError::io(&err))
     }
 }
 
@@ -109,10 +114,24 @@ fn process_keyboard() -> &'static Mutex<KeyboardRuntime> {
 fn with_keyboard<T>(
     operation: impl FnOnce(&mut KeyboardRuntime) -> Result<T, KeyboardError>,
 ) -> Result<T, KeyboardError> {
-    let mut guard = process_keyboard()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    operation(&mut guard)
+    // Flush pending console output before activating raw/Kitty mode so protocol
+    // sequences never interleave with buffered console frames or nest mutexes.
+    if !KEYBOARD_ACTIVE.load(Ordering::Acquire) {
+        let _ = crate::console::flush_process_console();
+    }
+    let (result, ctrl_c) = {
+        let mut guard = process_keyboard()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let result = operation(&mut guard);
+        let ctrl_c = guard.state.take_ctrl_c_requested();
+        (result, ctrl_c)
+    };
+    if ctrl_c {
+        restore_process_keyboard();
+        raise_sigint();
+    }
+    result
 }
 
 /// Returns `Ok(true)` if at least one key is pending in the keyboard queue.
@@ -152,10 +171,16 @@ pub fn keyboard_flush() -> Result<(), KeyboardError> {
 
 /// Restores original terminal keyboard mode and disables Kitty protocol if active.
 pub fn restore_process_keyboard() {
-    let mut guard = match process_keyboard().try_lock() {
-        Ok(guard) => guard,
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => return,
+    let mode = {
+        let mut guard = process_keyboard()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        KEYBOARD_ACTIVE.store(false, Ordering::Release);
+        guard.state.reset_all();
+        guard.raw_mode.take()
     };
-    guard.restore();
+    if let Some(mode) = mode {
+        let _ = crate::console::flush_process_console();
+        restore_keyboard_raw(&mode);
+    }
 }

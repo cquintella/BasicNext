@@ -337,6 +337,7 @@ pub struct Policy {
     exec_capture_limit: usize,
     fs: FsPolicy,
     startup_filesystem_denied: bool,
+    startup_keyboard_denied: bool,
     config_path: Option<PathBuf>,
     registry_write_enabled: bool,
     native_roots: Vec<PathBuf>,
@@ -353,6 +354,7 @@ impl Policy {
             exec_capture_limit: EXEC_CAPTURE_DEFAULT,
             fs: FsPolicy::unrestricted(),
             startup_filesystem_denied: false,
+            startup_keyboard_denied: false,
             config_path: None,
             registry_write_enabled: false,
             native_roots: Vec::new(),
@@ -411,6 +413,19 @@ impl Policy {
 
     pub const fn deny_console(&mut self) {
         self.restrict(!POLICY_CONSOLE);
+    }
+
+    pub const fn deny_keyboard(&mut self) {
+        self.restrict(!POLICY_KEYBOARD);
+    }
+
+    /// Whether the host provides `HOST.Keyboard` at all. A startup configuration
+    /// (`host.keyboard.mode = "deny"`) still enters `Start` so each operation
+    /// returns `Error` (`POLICY_DENIED`); a host that omits the capability
+    /// (`HostEnv::without_keyboard` / `HostEnv::sandbox`) refuses it before `Start`.
+    #[must_use]
+    pub const fn provides_keyboard(&self) -> bool {
+        self.allows(POLICY_KEYBOARD) || self.startup_keyboard_denied
     }
 
     pub const fn deny_exec(&mut self) {
@@ -500,6 +515,10 @@ impl Policy {
         }
         if config.net_denied {
             self.restrict(!POLICY_NET);
+        }
+        if config.keyboard == bn_core_config::CapabilityMode::Deny {
+            self.startup_keyboard_denied = true;
+            self.deny_keyboard();
         }
         if let Some(bytes) = config.exec_capture_bytes {
             self.reduce_exec_capture_limit(usize::try_from(bytes).unwrap_or(usize::MAX));

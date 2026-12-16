@@ -512,6 +512,7 @@ fn keyboard_i32_call(
     call: impl FnOnce() -> Result<i32, keyboard_abi::KeyboardError> + std::panic::UnwindSafe,
 ) -> i32 {
     ffi_boundary_abi::guarded(1, || {
+        crate::error_abi::clear_error_report();
         if out.is_null() || !out.is_aligned() {
             set_error_report(
                 bn_types::error_codes::keyboard::IO_ERROR,
@@ -576,6 +577,7 @@ pub extern "C" fn bn_rt_keyboard_is_down(code: i32, out: *mut i32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
     ffi_boundary_abi::guarded(1, || {
+        crate::error_abi::clear_error_report();
         if !policy::allows(policy::POLICY_KEYBOARD) {
             let err = keyboard_abi::KeyboardError::policy_denied();
             set_error_report(

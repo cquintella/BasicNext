@@ -12,6 +12,7 @@ err.is_down_unsupported = IsDown requires key-release support from the active te
 err.policy_denied = HOST.Keyboard denied by execution policy
 err.io = keyboard I/O failed
 err.invalid_key_code = non-INTEGER key code
+err.host_not_provided = HOST.Keyboard is not provided by this host
 
 const.not_a_tty = NOT_A_TTY
 const.unsupported = UNSUPPORTED

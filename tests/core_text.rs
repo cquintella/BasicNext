@@ -211,8 +211,10 @@ fn bni_run_with_invalid_host_config_prints_catalog_config_invalid_line() {
 
 #[test]
 fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
-    use bn_core_text::keyboard::{KeyboardState, MAX_KEYBOARD_QUEUE};
+    use bn_core_text::keyboard::{ESC_DISAMBIGUATION_MS, KeyboardState, MAX_KEYBOARD_QUEUE};
     use bn_types::error_codes::keyboard as kb;
+
+    assert_eq!(bn_catalog::keyboard::CAPABILITY, "HOST.Keyboard");
 
     let mut state = KeyboardState::new(false);
     assert!(!state.key_available());
@@ -220,10 +222,11 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
     assert_eq!(state.is_down(i32::from(b'a')), None);
 
     // Printable ASCII (case-sensitive), controls, arrows, nav, F1..F12, standalone ESC.
-    state.feed_bytes(
+    state.feed_bytes_at(
         b"AaW 0\r\n\t\x7f\x1b[A\x1b[B\x1b[D\x1b[C\x1bOP\x1bOQ\x1b[24~\x1b[5~\x1b[3~\x1b",
+        0,
     );
-    state.finish_pending_escape();
+    state.finish_pending_escape_at(ESC_DISAMBIGUATION_MS);
     assert!(state.key_available());
 
     let expected = [
@@ -255,7 +258,7 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
 
     // Kitty CSI-u press, shifted uppercase, repeat, release, and IsDown tracking.
     let mut kitty = KeyboardState::new(true);
-    kitty.feed_bytes(b"\x1b[97;1:1u\x1b[97:65;2:1u\x1b[1;1:1A");
+    kitty.feed_bytes_at(b"\x1b[97;1:1u\x1b[97:65;2:1u\x1b[1;1:1A", 0);
     assert_eq!(kitty.is_down(i32::from(b'a')), Some(true));
     assert_eq!(kitty.is_down(i32::from(b'A')), Some(true));
     assert_eq!(kitty.is_down(kb::KEY_UP), Some(true));
@@ -263,13 +266,13 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
     assert_eq!(kitty.poll_key(), i32::from(b'A'));
     assert_eq!(kitty.poll_key(), kb::KEY_UP);
     // Flush clears pending queue without clearing live held-key state.
-    kitty.feed_bytes(b"\x1b[98;1:1u");
+    kitty.feed_bytes_at(b"\x1b[98;1:1u", 0);
     assert!(kitty.key_available());
     kitty.flush();
     assert!(!kitty.key_available());
     assert_eq!(kitty.is_down(i32::from(b'b')), Some(true));
     // Release clears held-key state and does not enqueue a key.
-    kitty.feed_bytes(b"\x1b[97;1:3u\x1b[1;1:3A");
+    kitty.feed_bytes_at(b"\x1b[97;1:3u\x1b[1;1:3A", 0);
     assert_eq!(kitty.is_down(i32::from(b'a')), Some(false));
     assert_eq!(kitty.is_down(kb::KEY_UP), Some(false));
     assert!(!kitty.key_available());
@@ -291,10 +294,96 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
     // Bounded 1024-key queue (DEC-70): excess bytes are dropped cleanly.
     let mut bounded = KeyboardState::new(false);
     let flood = vec![b'x'; MAX_KEYBOARD_QUEUE + 256];
-    bounded.feed_bytes(&flood);
+    bounded.feed_bytes_at(&flood, 0);
     let mut drained = 0;
     while bounded.poll_key() != kb::KEY_NONE {
         drained += 1;
     }
     assert_eq!(drained, MAX_KEYBOARD_QUEUE);
+}
+
+#[test]
+fn keyboard_state_hardening_escapes_modifiers_flush_and_ctrl_c() {
+    use bn_core_text::keyboard::{ESC_DISAMBIGUATION_MS, KeyboardState};
+    use bn_types::error_codes::keyboard as kb;
+
+    // H2: split ESC + [A across reads within disambiguation timeout decodes KEY_UP;
+    // standalone ESC flushes only after ESC_DISAMBIGUATION_MS.
+    let mut split = KeyboardState::new(false);
+    split.feed_bytes_at(b"\x1b", 10);
+    split.finish_pending_escape_at(10 + ESC_DISAMBIGUATION_MS - 1);
+    assert!(!split.key_available());
+    split.feed_bytes_at(b"[A", 20);
+    assert_eq!(split.poll_key(), kb::KEY_UP);
+
+    split.feed_bytes_at(b"\x1b", 100);
+    split.finish_pending_escape_at(100 + ESC_DISAMBIGUATION_MS - 1);
+    assert!(!split.key_available());
+    split.finish_pending_escape_at(100 + ESC_DISAMBIGUATION_MS);
+    assert_eq!(split.poll_key(), kb::KEY_ESC);
+
+    // H3: oversized CSI, modified SS3, embedded ESC, private CSI prefixes, and CPR.
+    let mut strict = KeyboardState::new(false);
+    let mut oversized = Vec::from(&b"\x1b["[..]);
+    oversized.extend(std::iter::repeat_n(b'1', 40));
+    oversized.push(b'A');
+    strict.feed_bytes_at(&oversized, 0);
+    strict.feed_bytes_at(b"\x1b[?1A\x1b[>0c\x1b[<u\x1b[24;80R", 0);
+    assert!(!strict.key_available());
+
+    // Modified SS3 decodes KEY_F1 without forging 'P'; embedded ESC restarts cleanly.
+    strict.feed_bytes_at(b"\x1bO2P\x1b[12\x1b[B", 0);
+    assert_eq!(strict.poll_key(), kb::KEY_F1);
+    assert_eq!(strict.poll_key(), kb::KEY_DOWN);
+    assert_eq!(strict.poll_key(), kb::KEY_NONE);
+
+    // M5: flush mid-CSI discards trailing bytes instead of forging printable keys.
+    strict.feed_bytes_at(b"a\x1b[1;", 0);
+    strict.flush();
+    strict.feed_bytes_at(b"2Az", 0);
+    assert_eq!(strict.poll_key(), i32::from(b'z'));
+    assert_eq!(strict.poll_key(), kb::KEY_NONE);
+
+    // H4 + L2: shift released before letter clears both cases; L/R modifiers stay
+    // independent; CapsLock XOR Shift works; Kitty Ctrl+C sets ctrl_c flag.
+    let mut kitty = KeyboardState::new(true);
+    kitty.feed_bytes_at(b"\x1b[57441;2:1u\x1b[57447;2:1u", 0); // LShift + RShift down
+    assert_eq!(kitty.is_down(kb::KEY_SHIFT), Some(true));
+    kitty.feed_bytes_at(b"\x1b[57441;1:3u", 0); // LShift up -> RShift still held
+    assert_eq!(kitty.is_down(kb::KEY_SHIFT), Some(true));
+    kitty.feed_bytes_at(b"\x1b[57447;1:3u", 0); // RShift up -> both released
+    assert_eq!(kitty.is_down(kb::KEY_SHIFT), Some(false));
+    kitty.flush();
+
+    // Press 'A' with shift, release 'a' without shift: both 'A' and 'a' clear.
+    kitty.feed_bytes_at(b"\x1b[97:65;2:1u", 0);
+    assert_eq!(kitty.is_down(i32::from(b'A')), Some(true));
+    kitty.feed_bytes_at(b"\x1b[97;1:3u", 0);
+    assert_eq!(kitty.is_down(i32::from(b'A')), Some(false));
+    assert_eq!(kitty.is_down(i32::from(b'a')), Some(false));
+    kitty.flush();
+
+    // CapsLock (bit 64 -> mod 65) uppercases 'a'; CapsLock+Shift (mod 66) yields 'a'.
+    kitty.feed_bytes_at(b"\x1b[97;65:1u\x1b[97:65;66:1u", 0);
+    assert_eq!(kitty.poll_key(), i32::from(b'A'));
+    assert_eq!(kitty.poll_key(), i32::from(b'a'));
+
+    // Kitty Ctrl+C (99;5:1u) raises ctrl_c_requested without queuing 'c'.
+    kitty.feed_bytes_at(b"\x1b[99;5:1u", 0);
+    assert!(kitty.take_ctrl_c_requested());
+    assert!(!kitty.take_ctrl_c_requested());
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
+
+    // Win32 L/R modifiers (0xA0..0xA5) and letter release with unicode_char == 0.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_key(0xA0, 0, true); // VK_LSHIFT
+    win.feed_win32_key(0xA1, 0, true); // VK_RSHIFT
+    win.feed_win32_key(0x41, u16::from(b'A'), true);
+    win.feed_win32_key(0xA0, 0, false);
+    assert_eq!(win.is_down(kb::KEY_SHIFT), Some(true));
+    win.feed_win32_key(0xA1, 0, false);
+    assert_eq!(win.is_down(kb::KEY_SHIFT), Some(false));
+    win.feed_win32_key(0x41, 0, false); // release with unicode_char == 0
+    assert_eq!(win.is_down(i32::from(b'A')), Some(false));
+    assert_eq!(win.is_down(i32::from(b'a')), Some(false));
 }

@@ -495,6 +495,7 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
+                bn_rt::keyboard_abi::restore_process_keyboard();
                 if let Some(prompt) = prompt {
                     write!(self.output, "{}", render(value(values, *prompt, *span)?)).map_err(
                         |error| {

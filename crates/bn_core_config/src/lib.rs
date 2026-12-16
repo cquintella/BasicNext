@@ -17,6 +17,7 @@ pub const EXEC_CAPTURE: &str = "host.exec.capture_limit_bytes";
 pub const EXEC_TIMEOUT: &str = "host.exec.timeout_ms";
 pub const ENV_MODE: &str = "host.env.mode";
 pub const NET_MODE: &str = "host.net.mode";
+pub const KEYBOARD_MODE: &str = "host.keyboard.mode";
 pub const NATIVE_ROOTS: &str = "host.libraries.native_roots";
 const LIBRARIES: &str = "libraries";
 const LIBRARIES_KEY: &str = "host.libraries";
@@ -40,6 +41,14 @@ pub enum RegistryWrite {
     Enabled,
 }
 
+/// Whether a binary allow/deny HOST capability is permitted at startup.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CapabilityMode {
+    #[default]
+    Allow,
+    Deny,
+}
+
 /// Validated startup settings; an omitted setting keeps the runtime baseline.
 #[derive(Debug, Default)]
 pub struct HostConfig {
@@ -47,6 +56,7 @@ pub struct HostConfig {
     pub exec_denied: bool,
     pub env_denied: bool,
     pub net_denied: bool,
+    pub keyboard: CapabilityMode,
     pub exec_capture_bytes: Option<u64>,
     pub exec_timeout_ms: Option<u64>,
     pub registry_write: RegistryWrite,
@@ -174,6 +184,11 @@ impl ConfigDocument {
             exec_denied: denied(exec, EXEC_MODE)?,
             env_denied: denied(table(host, "env", "host.env")?, ENV_MODE)?,
             net_denied: denied(table(host, "net", "host.net")?, NET_MODE)?,
+            keyboard: if denied(table(host, "keyboard", "host.keyboard")?, KEYBOARD_MODE)? {
+                CapabilityMode::Deny
+            } else {
+                CapabilityMode::Allow
+            },
             exec_capture_bytes: nonnegative(exec, "capture_limit_bytes", EXEC_CAPTURE)?,
             exec_timeout_ms: nonnegative(exec, "timeout_ms", EXEC_TIMEOUT)?,
             registry_write: match registry_write {

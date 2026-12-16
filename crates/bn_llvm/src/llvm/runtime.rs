@@ -88,6 +88,19 @@ fn is_console_color_type(ty: &Type) -> bool {
     )
 }
 
+fn is_keyboard_code_type(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Integer(
+            IntegerType::Byte
+                | IntegerType::Int8
+                | IntegerType::Int16
+                | IntegerType::Int32
+                | IntegerType::UInt16
+        ) | Type::IntegerLiteral(_)
+    )
+}
+
 pub(crate) fn bn_rt_call_supported(
     name: &str,
     arguments: &[ValueId],
@@ -118,8 +131,7 @@ pub(crate) fn bn_rt_call_supported(
                 && arguments
                     .first()
                     .and_then(|value| values.get(value))
-                    .and_then(llvm_type)
-                    .is_some_and(|ty| ty.is_integer())
+                    .is_some_and(is_keyboard_code_type)
         }
         "HOST.Console.Cls" => {
             arguments.is_empty()

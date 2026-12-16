@@ -4,8 +4,6 @@
 
 //! The mask passed from compiled programs to the runtime at startup.
 
-#![no_std]
-
 /// Version of the artifact policy mask passed to the runtime ABI.
 pub const POLICY_VERSION: u32 = 1;
 
@@ -37,7 +35,7 @@ impl Capability {
             Self::Random => "HOST.Random",
             Self::Exec => "HOST.Exec",
             Self::Env => "HOST.Env",
-            Self::Keyboard => "keyboard",
+            Self::Keyboard => bn_catalog::keyboard::CAPABILITY,
         }
     }
 
