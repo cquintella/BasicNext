@@ -626,15 +626,14 @@ END FUNCTION
         // job, `nohup`), so a harness that starts this test that way would
         // make the child ignore SIGINT. The case under test is a terminal
         // interrupt with its default disposition: start the child with it.
+        let default_interrupt = || {
+            // SAFETY: restores the default disposition of one signal.
+            unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+            Ok(())
+        };
         // SAFETY: the hook makes one call between `fork` and `exec`, `signal`,
         // which is async-signal-safe.
-        unsafe {
-            cmd.pre_exec(|| {
-                // SAFETY: restores the default disposition of one signal.
-                unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
-                Ok(())
-            });
-        }
+        unsafe { cmd.pre_exec(default_interrupt) };
         let mut child = cmd
             .env("BN_KEYBOARD_KITTY", "0")
             .stdin(Stdio::from(stdin_slave))
