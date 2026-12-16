@@ -206,6 +206,24 @@ int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out, ui
     return 0;
 }
 
+/* `FLOAT` whose failures stop, with no declared diagnostic: a negative x is
+ * a status that is neither 0 nor a stop, HALF_DECLARED_STOP a stop naming an
+ * id the record does not declare; the host reads both as a broken contract. */
+int32_t bn_abi_shapes_guarded_half(const bn_ctx *ctx, double x, double *out) {
+    if (out == NULL) {
+        return 1;
+    }
+    if (x == HALF_DECLARED_STOP) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "NUMERIC_OVERFLOW", "");
+        return SHAPES_STOP;
+    }
+    if (x < 0.0) {
+        return 1;
+    }
+    *out = x / 2.0;
+    return 0;
+}
+
 /* `T OR NA OR Error`: mode 0 is a value, 1 is NA, anything else an error. */
 static int32_t pick(const bn_ctx *ctx, int64_t mode, uint8_t *na, const char *operation) {
     if (na == NULL || (mode != PICK_VALUE && mode != PICK_NA)) {

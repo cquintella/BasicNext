@@ -265,7 +265,10 @@ fn derive_member_binding(
         .symbol_overrides
         .remove(member_key)
         .unwrap_or_else(|| default_member_symbol(&raw.archive, class_name, member_name));
-    let stops = raw.stop_overrides.remove(member_key).unwrap_or_default();
+    // A `stop` record, with or without diagnostics, makes the failures stop.
+    let stop_record = raw.stop_overrides.remove(member_key);
+    let has_stops = stop_record.is_some();
+    let stops = stop_record.unwrap_or_default();
     let derived_params = parameters
         .iter()
         .map(|param| derive_param_type(context, &param.type_ref))
@@ -283,7 +286,7 @@ fn derive_member_binding(
         .map(|(param, abi)| derive_declared_param(&param.type_ref, *abi))
         .collect();
     let (derived_result, declared_result) =
-        derive_result_convention(context, return_type, !stops.is_empty()).map_err(|detail| {
+        derive_result_convention(context, return_type, has_stops).map_err(|detail| {
             bn_catalog::fill(
                 "modules",
                 "binding.error.unsupported_signature",

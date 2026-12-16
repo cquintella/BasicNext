@@ -57,6 +57,10 @@ const RECORD_LINK: RecordShape = ("link", 4);
 const RECORD_SYMBOL: RecordShape = ("symbol", 3);
 const RECORD_DESTROY: RecordShape = ("destroy", 3);
 const RECORD_STOP: RecordShape = ("stop", 3);
+/// A `stop` record without diagnostics: the member's failures stop with
+/// `LIBRARY_CONTRACT_BROKEN` (value-memory-abi.md, "Native member result
+/// statuses").
+const RECORD_STOP_WITHOUT_IDS: RecordShape = ("stop", 2);
 const RECORD_NATIVE: RecordShape = ("native", 6);
 const RECORD_USES: RecordShape = ("uses", 2);
 

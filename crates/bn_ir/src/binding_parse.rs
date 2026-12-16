@@ -10,8 +10,8 @@ use super::{
     COMMENT_PREFIX, ERROR_ALTERNATIVE, FIELD_SEPARATOR, LinkKind, LinkRequirement,
     MAX_BINDING_BYTES, MEMBER_SEPARATOR, MemberBinding, NO_PARAMETERS, NativeBinding,
     PARAMETER_SEPARATOR, Platform, RECORD_ABI, RECORD_ARCHIVE, RECORD_BINDING, RECORD_DESTROY,
-    RECORD_LINK, RECORD_NATIVE, RECORD_STOP, RECORD_SYMBOL, RECORD_USES, Receiver, RecordShape,
-    ResultConvention, VOID_RESULT, WordCategory,
+    RECORD_LINK, RECORD_NATIVE, RECORD_STOP, RECORD_STOP_WITHOUT_IDS, RECORD_SYMBOL, RECORD_USES,
+    Receiver, RecordShape, ResultConvention, VOID_RESULT, WordCategory,
 };
 
 pub(super) fn parse_descriptor(text: &str) -> Result<BindingTable, BindingError> {
@@ -74,7 +74,9 @@ impl Reader {
                 record: word.to_owned(),
             });
         };
-        check_field_count(fields, *record)?;
+        if *record != RECORD_STOP || fields.len() != RECORD_STOP_WITHOUT_IDS.1 {
+            check_field_count(fields, *record)?;
+        }
         read(self, fields)
     }
 
@@ -154,7 +156,10 @@ impl Reader {
         if self.table.stop_overrides.contains_key(&member) {
             return Err(BindingErrorReason::DuplicateStop { name: member });
         }
-        let stops = parse_stop_ids(fields[2])?;
+        let stops = match fields.get(2) {
+            Some(ids) => parse_stop_ids(ids)?,
+            None => Vec::new(),
+        };
         self.table.stop_overrides.insert(member, stops);
         Ok(())
     }
@@ -334,8 +339,8 @@ fn parse_stop_ids(ids: &str) -> Result<Vec<bn_diag::DiagId>, BindingErrorReason>
 
 /// `base|stop:ids`: a value type (no `STRUCT`, `vector`, or `region`: they
 /// return no value), then one or more distinct run-time errors whose facts a
-/// host can fill (`bn_diag::library_stop`). `base|na|stop:ids` is a `T OR NA`
-/// result, whose ids may be none: its failures stop either way.
+/// host can fill (`bn_diag::library_stop`), or none: the failures stop with
+/// `LIBRARY_CONTRACT_BROKEN`. `base|na|stop:ids` is a `T OR NA` result.
 fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, BindingErrorReason> {
     let malformed = || unknown_word(field, WordCategory::Result);
     let (base, not_available) = match base.strip_suffix(NA_ALTERNATIVE) {
@@ -345,14 +350,14 @@ fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, Binding
     let value = AbiType::from_word(base)
         .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector | AbiType::Region))
         .ok_or_else(malformed)?;
-    if not_available && ids.is_empty() {
-        return Ok((ResultConvention::ValueOrNa(value), Vec::new()));
-    }
     let convention = if not_available {
         ResultConvention::ValueOrNa(value)
     } else {
         ResultConvention::ValueOrStop(value)
     };
+    if ids.is_empty() {
+        return Ok((convention, Vec::new()));
+    }
     let stops = parse_stop_ids(ids).map_err(|err| match err {
         BindingErrorReason::UnknownWord {
             category: WordCategory::Diagnostic,

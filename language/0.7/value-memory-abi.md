@@ -232,7 +232,7 @@ One rule holds for every such member: **a non-zero status is never data**
 | Declared result | Out-parameters | Status `0` | Non-zero status |
 | --- | --- | --- | --- |
 | `T OR Error` | value | the value | an `Error` built from the call's report |
-| `T` with `stop` lines in the descriptor | value | the value | a stop at the call: the declared diagnostic the report names, otherwise `LIBRARY_CONTRACT_BROKEN` |
+| `T` with a `stop` record in the descriptor | value | the value | a stop at the call: the declared diagnostic the report names, otherwise `LIBRARY_CONTRACT_BROKEN` |
 | `FLOAT OR NA` | value, then `NA` flag (`u8`) | `NA` when the flag is non-zero, otherwise the value | a stop at the call: the declared diagnostic the report names (the descriptor may declare `stop` lines for the member), otherwise `LIBRARY_CONTRACT_BROKEN` |
 | `T OR NA OR Error` | value, then `NA` flag (`u8`) | `NA` when the flag is non-zero, otherwise the value | an `Error` built from the call's report |
 | `Error OR NA` | none | `NA` | an `Error` built from the call's report |
@@ -242,6 +242,12 @@ One rule holds for every such member: **a non-zero status is never data**
 - A member that declares no `Error` alternative cannot return one: every
   non-zero status of `FLOAT OR NA` stops the program, so a broken provider
   contract is never read as `NA` or as a value.
+- A `stop` record names the member and, optionally, the diagnostics it may
+  stop with (`stop<TAB>Member<TAB>ID+ID`). Without diagnostics
+  (`stop<TAB>Member`) the member still crosses with a status: its failures
+  stop with `LIBRARY_CONTRACT_BROKEN`, so a provider never has to answer a
+  failure with a value (BDFL decision, 2026-12-16). Its result word in the
+  `bn-interface-1` hash is `T|stop:` with no ids.
 - Both backends and both loading modes (static archive, shared object)
   apply the same reading. The result word of a `FLOAT OR NA` member in the
   `bn-interface-1` hash is `f64|na|stop:` followed by its declared stop ids

@@ -671,6 +671,22 @@ fn a_float_or_na_member_never_reads_a_failed_status_as_na_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.PositiveHalf(-2000.0)", "LIBRARY_CONTRACT_BROKEN");
 }
 
+/// A `stop` record without a diagnostic: the member returns its value on
+/// status 0, and any other status, an undeclared stop included, stops at the
+/// call with `LIBRARY_CONTRACT_BROKEN` instead of reaching the program as a
+/// value (value-memory-abi.md, "Native member result statuses").
+#[test]
+fn a_member_whose_failures_stop_never_returns_a_failure_as_a_value_on_both_backends() {
+    let directory = stop_program("S.Shapes.GuardedHalf(3.0)");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\n1.5\nafter\n", "{backend}");
+    }
+    assert_stops_at_the_call("S.Shapes.GuardedHalf(-1.0)", "LIBRARY_CONTRACT_BROKEN");
+    assert_stops_at_the_call("S.Shapes.GuardedHalf(-1000.0)", "LIBRARY_CONTRACT_BROKEN");
+}
+
 #[test]
 fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");

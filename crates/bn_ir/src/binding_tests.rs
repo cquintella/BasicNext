@@ -288,7 +288,7 @@ fn binding_refuses_a_wrong_field_count() {
         ("destroy\tClient", "destroy", 3, 2),
         ("destroy\tClient\ta\tb", "destroy", 3, 4),
         ("symbol\tClient.New", "symbol", 3, 2),
-        ("stop\tABS", "stop", 3, 2),
+        ("stop\tABS\tNUMERIC_OVERFLOW\tmore", "stop", 3, 4),
         ("native\tA.B\tsym\tself\t-", "native", 6, 5),
         ("native\tA.B\tsym\tself\t-\tvoid\tmore", "native", 6, 7),
         (
@@ -685,7 +685,6 @@ fn binding_reads_a_stop_result_with_its_diagnostics() {
 fn binding_refuses_a_malformed_stop_result() {
     for result in [
         "i64|stop",
-        "i64|stop:",
         "i64|stop:+",
         "i64|stop:NUMERIC_OVERFLOW+",
         "i64|stop:+NUMERIC_OVERFLOW",
@@ -863,4 +862,34 @@ fn binding_reads_a_value_or_na_result_with_stops() {
         );
         assert_eq!(native.stops, stops, "{word}");
     }
+}
+
+/// A `stop` record without a diagnostic marks a member whose failures stop
+/// with no declared id; the explicit `T|stop:` word is the same contract.
+#[test]
+fn binding_reads_a_stop_record_and_a_stop_result_without_diagnostics() {
+    let table = BindingTable::parse("binding\t2\narchive\tbn_math\nstop\tSUM\n")
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(table.stop_overrides.get("SUM"), Some(&Vec::new()));
+    let table = BindingTable::parse(&stop_descriptor("f64|stop:"))
+        .unwrap_or_else(|error| panic!("{error:?}"));
+    let Some(MemberBinding::Native(native)) = table.members.get("ABS") else {
+        panic!("no native member");
+    };
+    assert_eq!(
+        native.result,
+        ResultConvention::ValueOrStop(AbiType::Float64)
+    );
+    assert!(native.stops.is_empty());
+    assert!(native.result.failure_stops());
+}
+
+/// A `stop` record has the member and at most one list of diagnostics.
+#[test]
+fn binding_refuses_a_stop_record_with_extra_fields() {
+    let error = parse_error("binding\t2\narchive\tbn_math\nstop\tSUM\tNUMERIC_OVERFLOW\tx\n");
+    assert!(
+        matches!(error.reason, BindingErrorReason::FieldCount { .. }),
+        "{error:?}"
+    );
 }
