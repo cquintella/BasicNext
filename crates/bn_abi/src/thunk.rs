@@ -93,8 +93,6 @@ pub enum ResultShape {
     Float64OrError,
     /// `BOOLEAN OR Error`; the out-parameter is `int32_t`.
     BooleanOrError,
-    /// `FLOAT OR NA`.
-    Float64OrNa,
     /// `INT64 OR NA OR Error`.
     Int64OrNaOrError,
     /// `FLOAT OR NA OR Error`.

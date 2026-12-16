@@ -694,7 +694,6 @@ fn binding_refuses_a_malformed_stop_result() {
         "vector|stop:NUMERIC_OVERFLOW",
         "i64|error|stop:NUMERIC_OVERFLOW",
         "i64|stop:NUMERIC_OVERFLOW|error",
-        "i64|na|stop:NUMERIC_OVERFLOW",
         "|stop:NUMERIC_OVERFLOW",
     ] {
         let error = parse_error(&stop_descriptor(result));
@@ -778,5 +777,90 @@ fn binding_reads_region_parameter_refuses_region_result_and_hashes_region_distin
             },
             "{result}"
         );
+    }
+}
+
+/// A `FLOAT OR NA` member may declare stops, and its failures stop: the
+/// status is never read as `NA` (value-memory-abi.md, "Native member result
+/// statuses").
+#[test]
+fn a_value_or_na_result_accepts_stops_and_crosses_with_an_na_flag() {
+    use super::ResultFlags;
+    let flags = |has_stops| ResultFlags {
+        has_na: true,
+        has_error: false,
+        has_stops,
+    };
+    let na = ResultConvention::from_flags(AbiType::Float64, flags(true));
+    assert_eq!(na, Some(ResultConvention::ValueOrNa(AbiType::Float64)));
+    assert_eq!(
+        ResultConvention::from_flags(AbiType::Float64, flags(false)),
+        Some(ResultConvention::ValueOrNa(AbiType::Float64))
+    );
+    let both = ResultFlags {
+        has_na: true,
+        has_error: true,
+        has_stops: true,
+    };
+    assert_eq!(ResultConvention::from_flags(AbiType::Float64, both), None);
+
+    let value_or_na = ResultConvention::ValueOrNa(AbiType::Float64);
+    assert_eq!(
+        value_or_na.crossing(),
+        ResultConvention::ValueOrNaOrError(AbiType::Float64)
+    );
+    assert!(value_or_na.failure_stops());
+    assert_eq!(
+        ResultConvention::ValueOrStop(AbiType::Int64).crossing(),
+        ResultConvention::ValueOrError(AbiType::Int64)
+    );
+    assert!(ResultConvention::ValueOrStop(AbiType::Int64).failure_stops());
+    for keeps in [
+        ResultConvention::ValueOrError(AbiType::Float64),
+        ResultConvention::ValueOrNaOrError(AbiType::Float64),
+        ResultConvention::ErrorOrNa,
+        ResultConvention::VoidOrError,
+    ] {
+        assert_eq!(keeps.crossing(), keeps, "{keeps:?}");
+        assert!(!keeps.failure_stops(), "{keeps:?}");
+    }
+}
+
+/// The interface word of a `FLOAT OR NA` result names its stop reading, so
+/// a provider built for the earlier result layout fails the hash check.
+#[test]
+fn a_value_or_na_result_word_carries_its_stops() {
+    use super::result_word;
+    let na = ResultConvention::ValueOrNa(AbiType::Float64);
+    assert_eq!(result_word(na, &[]), "f64|na|stop:");
+    assert_eq!(
+        result_word(na, &[bn_diag::DiagId::NUMERIC_OVERFLOW]),
+        "f64|na|stop:NUMERIC_OVERFLOW"
+    );
+}
+
+/// An explicit `native` record reads `f64|na|stop:` with and without ids.
+#[test]
+fn binding_reads_a_value_or_na_result_with_stops() {
+    for (word, stops) in [
+        ("f64|na|stop:", Vec::new()),
+        (
+            "f64|na|stop:NUMERIC_OVERFLOW",
+            vec![bn_diag::DiagId::NUMERIC_OVERFLOW],
+        ),
+    ] {
+        let text = format!(
+            "binding\t2\narchive\tbn_probe\nnative\tMode\tbn_probe_mode\tstatic\tvector\t{word}\n"
+        );
+        let table = BindingTable::parse(&text).unwrap_or_else(|error| panic!("{word}: {error:?}"));
+        let Some(MemberBinding::Native(native)) = table.members.get("Mode") else {
+            panic!("{word}: no native member");
+        };
+        assert_eq!(
+            native.result,
+            ResultConvention::ValueOrNa(AbiType::Float64),
+            "{word}"
+        );
+        assert_eq!(native.stops, stops, "{word}");
     }
 }

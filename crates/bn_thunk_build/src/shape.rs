@@ -80,7 +80,6 @@ pub enum Return {
     Int64OrError,
     Float64OrError,
     BooleanOrError,
-    Float64OrNa,
     Int64OrNaOrError,
     Float64OrNaOrError,
     StringOrNaOrError,
@@ -283,12 +282,9 @@ fn result(
         && declared != "VOID"
         && !declared.is_empty();
     let constructor = declared.is_empty();
-    // A `stop` member crosses as `T OR Error`: a status and the value through
-    // the last parameter. Only the host's reading of a failure differs.
-    let crossing = match convention {
-        ResultConvention::ValueOrStop(value) => ResultConvention::ValueOrError(value),
-        other => other,
-    };
+    // A member whose failures stop crosses as the convention carrying a
+    // status; only the host's reading of a failure differs.
+    let crossing = convention.crossing();
     let shape = match crossing {
         ResultConvention::Void => Some(Return::Void),
         ResultConvention::VoidOrError => Some(Return::VoidOrError),
@@ -315,7 +311,6 @@ fn result(
         ResultConvention::ValueOrError(AbiType::Int64) if integer => Some(Return::Int64OrError),
         ResultConvention::ValueOrError(AbiType::Float64) if float => Some(Return::Float64OrError),
         ResultConvention::ValueOrError(AbiType::Boolean) if boolean => Some(Return::BooleanOrError),
-        ResultConvention::ValueOrNa(AbiType::Float64) if float => Some(Return::Float64OrNa),
         ResultConvention::ValueOrNaOrError(AbiType::Int64) if integer => {
             Some(Return::Int64OrNaOrError)
         }

@@ -577,7 +577,7 @@ pub(super) fn finish(
         Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
             crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
-        Err(_) if !member.stops.is_empty() => return Err(stop(report, member, span)),
+        Err(_) if member.failure_stops => return Err(stop(report, member, span)),
         Err(_) => error_value(report),
     })
 }

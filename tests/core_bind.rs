@@ -100,7 +100,8 @@ fn result_convention_from_flags_covers_all_eight_boolean_combinations() {
                     has_stops: true,
                 }
             ),
-            None
+            // `FLOAT OR NA` may declare stops (BDFL decision, 2026-12-16).
+            Some(ResultConvention::ValueOrNa(abi))
         );
         assert_eq!(
             ResultConvention::from_flags(

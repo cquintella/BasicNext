@@ -55,9 +55,15 @@ extern "C" fn probe_a4_mode(
     len: i32,
     elem: i32,
     out: *mut f64,
+    na: *mut u8,
 ) -> i32 {
-    if len == 0 && ptr.is_null() && elem == 9 {
-        return 1; // NA
+    if len == 0 && ptr.is_null() && elem == 9 && !na.is_null() {
+        // SAFETY: probe test passes a caller-owned writable NA flag.
+        #[allow(unsafe_code, reason = "test writes caller-owned NA flag")]
+        unsafe {
+            *na = 1;
+        }
+        return BN_OK;
     }
     if !out.is_null() && len > 0 {
         // SAFETY: probe test passes a caller-owned writable slot.
@@ -255,13 +261,13 @@ fn assert_arities_zero_to_four(ctx: &bn_ctx, label: *const c_char, dummy_bytes: 
         length: 0,
         element: 9,
     });
-    // SAFETY: probe_a4_mode matches (Vector) -> Float64OrNa.
+    // SAFETY: probe_a4_mode matches (Vector) -> Float64OrNaOrError.
     let v4_mode_na = unsafe {
         call_symbol(
             sym(probe_a4_mode as *const c_void),
             ctx,
             &[empty_f],
-            ResultShape::Float64OrNa,
+            ResultShape::Float64OrNaOrError,
         )
     }
     .expect("mode NA");

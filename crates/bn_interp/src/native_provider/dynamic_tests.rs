@@ -4,6 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use super::*;
+use bn_ir::binding::ResultConvention;
 
 #[test]
 fn dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupported() {

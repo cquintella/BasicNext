@@ -8,7 +8,7 @@
 
 use bn_abi::bn_ctx;
 use bn_abi::thunk::{Argument, Entry, Failure, ResultShape, Value, Word};
-use bn_ir::binding::{AbiType, NativeBinding, Receiver, ResultConvention};
+use bn_ir::binding::{AbiType, NativeBinding, Receiver};
 use bn_native_loader::{LoadedProvider, SymbolPtr};
 
 /// One native callable inside [`super::NativeProvider`]: either a compiled
@@ -92,7 +92,7 @@ pub(super) fn dynamic_shape(native: &NativeBinding) -> Option<(Vec<Word>, Result
             .map_or("", String::as_str);
         parameters.push(word_for_abi(*param, declared)?);
     }
-    let result = result_shape_for_convention(native.result)?;
+    let result = super::result_shape(native.result)?;
     if !bn_native_loader::supports_signature(&parameters, result) {
         return None;
     }
@@ -138,39 +138,6 @@ fn canonical_vector_element(declared: &str) -> Option<&'static str> {
         "FLOAT32" => "FLOAT32",
         "BOOLEAN" => "BOOLEAN",
         "STRING" => "STRING",
-        _ => return None,
-    })
-}
-
-fn result_shape_for_convention(convention: ResultConvention) -> Option<ResultShape> {
-    Some(match convention {
-        ResultConvention::Void => ResultShape::Void,
-        ResultConvention::VoidOrError => ResultShape::VoidOrError,
-        ResultConvention::ErrorOrNa => ResultShape::ErrorOrNa,
-        ResultConvention::Value(AbiType::Int32) => ResultShape::Int32,
-        ResultConvention::Value(AbiType::Int64) => ResultShape::Int64,
-        ResultConvention::Value(AbiType::Float64) => ResultShape::Float64,
-        ResultConvention::Value(AbiType::Boolean) => ResultShape::Boolean,
-        ResultConvention::Value(AbiType::String) => ResultShape::String,
-        ResultConvention::Value(AbiType::Address) => ResultShape::Address,
-        ResultConvention::Value(AbiType::Handle) => ResultShape::Handle,
-        ResultConvention::ValueOrError(AbiType::Int64)
-        | ResultConvention::ValueOrStop(AbiType::Int64) => ResultShape::Int64OrError,
-        ResultConvention::ValueOrError(AbiType::Float64)
-        | ResultConvention::ValueOrStop(AbiType::Float64) => ResultShape::Float64OrError,
-        ResultConvention::ValueOrError(AbiType::Boolean)
-        | ResultConvention::ValueOrStop(AbiType::Boolean) => ResultShape::BooleanOrError,
-        ResultConvention::ValueOrError(AbiType::String)
-        | ResultConvention::ValueOrStop(AbiType::String) => ResultShape::StringOrError,
-        ResultConvention::ValueOrError(AbiType::Address)
-        | ResultConvention::ValueOrStop(AbiType::Address) => ResultShape::AddressOrError,
-        ResultConvention::ValueOrError(AbiType::Handle)
-        | ResultConvention::ValueOrStop(AbiType::Handle) => ResultShape::HandleOrError,
-        ResultConvention::ValueOrNa(AbiType::Float64) => ResultShape::Float64OrNa,
-        ResultConvention::ValueOrNaOrError(AbiType::Int64) => ResultShape::Int64OrNaOrError,
-        ResultConvention::ValueOrNaOrError(AbiType::Float64) => ResultShape::Float64OrNaOrError,
-        ResultConvention::ValueOrNaOrError(AbiType::Boolean) => ResultShape::BooleanOrNaOrError,
-        ResultConvention::ValueOrNaOrError(AbiType::String) => ResultShape::StringOrNaOrError,
         _ => return None,
     })
 }

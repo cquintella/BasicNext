@@ -662,6 +662,15 @@ fn a_declared_stop_reports_its_diagnostic_at_the_call_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopDeclared(-2)", "VECTOR_LENGTH_MISMATCH");
 }
 
+/// A `FLOAT OR NA` member reports `NA` only through its flag: a declared
+/// stop and any other non-zero status stop the program at the call instead
+/// of reading as `NA` (value-memory-abi.md, "Native member result statuses").
+#[test]
+fn a_float_or_na_member_never_reads_a_failed_status_as_na_on_both_backends() {
+    assert_stops_at_the_call("S.Shapes.PositiveHalf(-1000.0)", "NUMERIC_OVERFLOW");
+    assert_stops_at_the_call("S.Shapes.PositiveHalf(-2000.0)", "LIBRARY_CONTRACT_BROKEN");
+}
+
 #[test]
 fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");

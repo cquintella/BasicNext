@@ -334,12 +334,25 @@ fn parse_stop_ids(ids: &str) -> Result<Vec<bn_diag::DiagId>, BindingErrorReason>
 
 /// `base|stop:ids`: a value type (no `STRUCT`, `vector`, or `region`: they
 /// return no value), then one or more distinct run-time errors whose facts a
-/// host can fill (`bn_diag::library_stop`).
+/// host can fill (`bn_diag::library_stop`). `base|na|stop:ids` is a `T OR NA`
+/// result, whose ids may be none: its failures stop either way.
 fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, BindingErrorReason> {
     let malformed = || unknown_word(field, WordCategory::Result);
+    let (base, not_available) = match base.strip_suffix(NA_ALTERNATIVE) {
+        Some(value) => (value, true),
+        None => (base, false),
+    };
     let value = AbiType::from_word(base)
         .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector | AbiType::Region))
         .ok_or_else(malformed)?;
+    if not_available && ids.is_empty() {
+        return Ok((ResultConvention::ValueOrNa(value), Vec::new()));
+    }
+    let convention = if not_available {
+        ResultConvention::ValueOrNa(value)
+    } else {
+        ResultConvention::ValueOrStop(value)
+    };
     let stops = parse_stop_ids(ids).map_err(|err| match err {
         BindingErrorReason::UnknownWord {
             category: WordCategory::Diagnostic,
@@ -350,7 +363,7 @@ fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, Binding
         },
         _ => malformed(),
     })?;
-    Ok((ResultConvention::ValueOrStop(value), stops))
+    Ok((convention, stops))
 }
 
 fn simple_result(field: &str) -> Result<ResultConvention, BindingErrorReason> {

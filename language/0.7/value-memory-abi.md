@@ -221,6 +221,33 @@ Three distinct classes (names may map to diagnostic codes / exit paths):
 
 Compile must not map language traps to LLVM undefined behaviour without an explicit, tested lowering that preserves the language meaning.
 
+### 7. Native member result statuses (0.7.7)
+
+A native member whose result can fail or be `NA` returns an `i32` status;
+the value, and the `NA` flag when there is one, travel through
+out-parameters that the caller initialises and passes last, in this order.
+One rule holds for every such member: **a non-zero status is never data**
+(BDFL decision, 2026-12-16).
+
+| Declared result | Out-parameters | Status `0` | Non-zero status |
+| --- | --- | --- | --- |
+| `T OR Error` | value | the value | an `Error` built from the call's report |
+| `T` with `stop` lines in the descriptor | value | the value | a stop at the call: the declared diagnostic the report names, otherwise `LIBRARY_CONTRACT_BROKEN` |
+| `FLOAT OR NA` | value, then `NA` flag (`u8`) | `NA` when the flag is non-zero, otherwise the value | a stop at the call: the declared diagnostic the report names (the descriptor may declare `stop` lines for the member), otherwise `LIBRARY_CONTRACT_BROKEN` |
+| `T OR NA OR Error` | value, then `NA` flag (`u8`) | `NA` when the flag is non-zero, otherwise the value | an `Error` built from the call's report |
+| `Error OR NA` | none | `NA` | an `Error` built from the call's report |
+
+- `NA` is reported through the flag, or by status `0` for `Error OR NA`;
+  a provider never signals `NA` with a non-zero status.
+- A member that declares no `Error` alternative cannot return one: every
+  non-zero status of `FLOAT OR NA` stops the program, so a broken provider
+  contract is never read as `NA` or as a value.
+- Both backends and both loading modes (static archive, shared object)
+  apply the same reading. The result word of a `FLOAT OR NA` member in the
+  `bn-interface-1` hash is `f64|na|stop:` followed by its declared stop ids
+  joined by `+` (possibly none), so a provider built for an earlier result
+  layout fails the interface check when it loads.
+
 ---
 
 ## Numeric lowering obligations (interpret ↔ LLVM)

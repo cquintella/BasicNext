@@ -125,18 +125,20 @@ pub fn result_word(convention: ResultConvention, stops: &[bn_diag::DiagId]) -> S
         ResultConvention::Value(ty) => ty.word().to_owned(),
         ResultConvention::VoidOrError => "void|error".to_owned(),
         ResultConvention::ValueOrError(ty) => format!("{}|error", ty.word()),
-        ResultConvention::ValueOrNa(ty) => format!("{}|na", ty.word()),
+        ResultConvention::ValueOrNa(ty) => format!("{}|na|stop:{}", ty.word(), stop_ids(stops)),
         ResultConvention::ValueOrNaOrError(ty) => format!("{}|na|error", ty.word()),
         ResultConvention::ErrorOrNa => "error|na".to_owned(),
-        ResultConvention::ValueOrStop(ty) => {
-            let ids = stops
-                .iter()
-                .map(|id| id.code())
-                .collect::<Vec<_>>()
-                .join("+");
-            format!("{}|stop:{ids}", ty.word())
-        }
+        ResultConvention::ValueOrStop(ty) => format!("{}|stop:{}", ty.word(), stop_ids(stops)),
     }
+}
+
+/// The declared stop ids of a result word, joined by `+`.
+fn stop_ids(stops: &[bn_diag::DiagId]) -> String {
+    stops
+        .iter()
+        .map(|id| id.code())
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// Canonical `bn-interface-1` text hashed for `bn_<lib>_library_info`.

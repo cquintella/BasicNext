@@ -312,8 +312,7 @@ pub fn supports_signature(params: &[Word], result: ResultShape) -> bool {
         | ResultShape::HandleOrError
         | ResultShape::Int64OrError
         | ResultShape::Float64OrError
-        | ResultShape::BooleanOrError
-        | ResultShape::Float64OrNa => kinds.push(FlatKind::U64),
+        | ResultShape::BooleanOrError => kinds.push(FlatKind::U64),
         ResultShape::Int64OrNaOrError
         | ResultShape::Float64OrNaOrError
         | ResultShape::StringOrNaOrError
@@ -484,20 +483,6 @@ pub(crate) fn invoke_thunk(
             flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
             call_status(&flat, call)?;
             Ok(Value::Float64(out))
-        }
-        ResultShape::Float64OrNa => {
-            let mut out: f64 = 0.0;
-            flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut out)));
-            let FlatRetValue::I32(status) = plan_dispatch(&flat, FlatRet::I32, call)? else {
-                return Err(Failure {
-                    status: ERR_UNSUPPORTED_SIGNATURE,
-                });
-            };
-            if status == BN_OK {
-                Ok(Value::Float64(out))
-            } else {
-                Ok(Value::NotAvailable)
-            }
         }
         ResultShape::BooleanOrError => {
             let mut out: i32 = 0;

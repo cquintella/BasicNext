@@ -3,10 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A call of a library member with the `stop` result convention
-//! (`T|stop:ID+ID`). It crosses as `T OR Error`: an `i32` status and the value
-//! through the last parameter. A non-zero status stops the program at the
-//! call: `bn_rt_library_stop` records the declared id the report names (or
+//! A call of a library member whose failures stop: the `stop` result
+//! convention (`T|stop:ID+ID`), crossing as `T OR Error` (an `i32` status and
+//! the value through the last parameter), and `FLOAT OR NA`, crossing as
+//! `T OR NA OR Error` (the value, then an `NA` flag). A non-zero status stops
+//! the program at the call:
+//! `bn_rt_library_stop` records the declared id the report names (or
 //! `LIBRARY_CONTRACT_BROKEN`), and the site prints the text rendered here with
 //! the member's name, as `bni` prints it.
 
@@ -53,8 +55,10 @@ fn member_name(module: &bn_ir::Module, binding: &NativeBinding) -> Option<String
     })
 }
 
-/// Lowers the call of `binding` (a `ValueOrStop` record) whose arguments are `call_args`; `context`
-/// is the program context the call passes, if any.
+/// Lowers the call of `binding` (a `ValueOrStop` record, or a `ValueOrNa` one,
+/// which also passes an `NA` flag after the value) whose arguments are
+/// `call_args`; `context` is the program context the call passes, if any
+/// (value-memory-abi.md, "Native member result statuses").
 pub(crate) fn lower_stop_call(
     text: &mut crate::ir::LlvmModule,
     site: &mut CallSite<'_>,
@@ -65,8 +69,10 @@ pub(crate) fn lower_stop_call(
     analysis: &LoweringAnalysis<'_>,
 ) {
     let (destination, dest) = target;
-    let ResultConvention::ValueOrStop(value) = binding.result else {
-        return;
+    let (value, not_available) = match binding.result {
+        ResultConvention::ValueOrStop(value) => (value, false),
+        ResultConvention::ValueOrNa(value) => (value, true),
+        _ => return,
     };
     let member = member_name(analysis.module, binding).unwrap_or_default();
     let member = member.as_str();
@@ -75,12 +81,19 @@ pub(crate) fn lower_stop_call(
     text.entry_alloca(&slot, slot_ty.clone());
     text.emit(I::store(slot_ty.clone(), init, O::reg(&slot)));
     call_args.push((T::Ptr, O::reg(&slot)));
+    let na_slot = format!("nbna_out{dest}");
+    if not_available {
+        text.entry_alloca(&na_slot, T::I8);
+        text.emit(I::store(T::I8, O::int(0), O::reg(&na_slot)));
+        call_args.push((T::Ptr, O::reg(&na_slot)));
+    }
     let status = format!("nbrc{dest}");
     text.assign(&status, I::call(T::I32, &binding.symbol, call_args));
 
     // A successful call must not publish a null native handle. Route a zero
-    // handle through the existing undeclared-stop contract diagnostic.
-    let effective_status = if value == AbiType::Handle {
+    // handle through the existing undeclared-stop contract diagnostic. (An
+    // `NA` result legitimately carries no handle.)
+    let effective_status = if value == AbiType::Handle && !not_available {
         let handle = format!("nbh{dest}");
         text.assign(&handle, I::load(T::I64, O::reg(&slot)));
         let missing = format!("nbhzero{dest}");
@@ -144,6 +157,19 @@ pub(crate) fn lower_stop_call(
     let ok = crate::names::take_continuation(site.block_id, site.state);
     crate::traps::emit_set_trap(text, site.block_id, site.state, &O::reg(&failed), ok, set);
 
+    if not_available {
+        let loaded = format!("nbval{dest}");
+        text.assign(&loaded, I::load(slot_ty, O::reg(&slot)));
+        let flag = format!("nbrawna{dest}");
+        text.assign(&flag, I::load(T::I8, O::reg(&na_slot)));
+        let is_na = format!("nbna{dest}");
+        text.assign(
+            &is_na,
+            I::icmp(ICmpCond::Ne, T::I8, O::reg(flag), O::int(0)),
+        );
+        super::native_call::assign_value_or_na(text, dest, value, &loaded, &is_na);
+        return;
+    }
     let load = I::load(slot_ty.clone(), O::reg(&slot));
     match value {
         AbiType::Int32 => {

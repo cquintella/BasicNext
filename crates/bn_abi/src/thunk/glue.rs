@@ -44,19 +44,6 @@ pub const fn done_with(status: i32, value: Value) -> Result<Value, Failure> {
     }
 }
 
-/// `T OR NA`: `value` when the status is 0, `NA` otherwise.
-///
-/// # Errors
-///
-/// Never; the shape has no error.
-pub const fn done_or_na(status: i32, value: Value) -> Result<Value, Failure> {
-    if status == 0 {
-        Ok(value)
-    } else {
-        Ok(Value::NotAvailable)
-    }
-}
-
 /// `T OR NA OR Error`: the status decides the error, then the flag `NA`.
 ///
 /// # Errors

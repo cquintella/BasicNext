@@ -176,10 +176,31 @@ int32_t bn_abi_shapes_is_even(const bn_ctx *ctx, int64_t n, int32_t *out) {
     return 0;
 }
 
-int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out) {
-    (void)ctx;
-    if (out == NULL || x < 0.0) {
+/* The status a member whose failures stop returns to stop the program
+ * (bn_abi::BN_STOP); the report's message names the run-time diagnostic. */
+#define SHAPES_STOP 3
+
+/* Inputs of PositiveHalf that exercise its failures (`FLOAT OR NA`). */
+#define HALF_DECLARED_STOP (-1000.0)
+#define HALF_BROKEN_STATUS (-2000.0)
+
+/* `FLOAT OR NA`: NA through the flag for a negative x, a declared stop for
+ * HALF_DECLARED_STOP, and for HALF_BROKEN_STATUS a status that is neither 0
+ * nor a stop, which the host reads as a broken contract. */
+int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out, uint8_t *na) {
+    if (out == NULL || na == NULL) {
         return 1;
+    }
+    if (x == HALF_DECLARED_STOP) {
+        (void)bn_report_set(ctx, SHAPES_STOP, "", "NUMERIC_OVERFLOW", "");
+        return SHAPES_STOP;
+    }
+    if (x == HALF_BROKEN_STATUS) {
+        return 1;
+    }
+    if (x < 0.0) {
+        *na = 1;
+        return 0;
     }
     *out = x / 2.0;
     return 0;
@@ -353,10 +374,6 @@ int64_t bn_abi_shapes_narrow32(const bn_ctx *ctx, int64_t value) {
     (void)ctx;
     return value;
 }
-
-/* The status a member with the stop convention returns to stop the program
- * (bn_abi::BN_STOP); the report's message names the run-time diagnostic. */
-#define SHAPES_STOP 3
 
 /* Stops with NUMERIC_OVERFLOW for -1 and VECTOR_LENGTH_MISMATCH for -2, the
  * two ids its record declares; any other value comes back unchanged. */

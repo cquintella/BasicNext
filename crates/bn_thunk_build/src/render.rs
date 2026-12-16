@@ -262,9 +262,7 @@ fn out_of(result: Return) -> Option<Out> {
         ),
         Return::HandleOrError => ("u64", "0_u64", "Handle(out)"),
         Return::Int64OrError | Return::Int64OrNaOrError => ("i64", "0_i64", "Int64(out)"),
-        Return::Float64OrError | Return::Float64OrNa | Return::Float64OrNaOrError => {
-            ("f64", "0.0_f64", "Float64(out)")
-        }
+        Return::Float64OrError | Return::Float64OrNaOrError => ("f64", "0.0_f64", "Float64(out)"),
         Return::BooleanOrError | Return::BooleanOrNaOrError => {
             ("i32", "0_i32", "Boolean(::bn_abi::thunk::glue::flag(out))")
         }
@@ -312,7 +310,6 @@ fn return_type(result: Return) -> &'static str {
         | Return::Int64OrError
         | Return::Float64OrError
         | Return::BooleanOrError
-        | Return::Float64OrNa
         | Return::Int64OrNaOrError
         | Return::Float64OrNaOrError
         | Return::StringOrNaOrError
@@ -403,10 +400,6 @@ fn result_code(thunk: &Thunk, call_args: &mut Vec<String>) -> String {
         Return::Handle => format!(
             "    let result = {call};\n    Ok({})\n",
             value("Handle(result)")
-        ),
-        Return::Float64OrNa => format!(
-            "    let status = {call};\n    {THUNK}::glue::done_or_na(status, {})\n",
-            value(out.as_ref().map_or("None", |out| out.value))
         ),
         Return::Int64OrNaOrError
         | Return::Float64OrNaOrError

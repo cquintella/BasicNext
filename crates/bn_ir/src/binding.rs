@@ -162,8 +162,10 @@ pub enum ResultConvention {
     /// `T OR Error`: an `i32` status, 0 on success, and the value through the
     /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
-    /// `T OR NA`: an `i32` status, 0 on success, non-zero for `NA`, and the
-    /// value through the last parameter, written on success.
+    /// `T OR NA`: crosses as `ValueOrNaOrError` (an `i32` status, the value,
+    /// then an `out_na` flag), but a non-zero status stops the program as
+    /// `ValueOrStop` does: with a declared stop the report names, otherwise
+    /// `LIBRARY_CONTRACT_BROKEN`. A status never means `NA`.
     ValueOrNa(AbiType),
     /// `T OR NA OR Error`: an `i32` status (0 on success, non-zero error code
     /// on error), the value through an out-parameter, and an `out_na` flag (0
@@ -200,15 +202,36 @@ impl ResultConvention {
         }
     }
 
+    /// The convention the call crosses the C boundary with: a member whose
+    /// failures stop crosses as the convention that carries a status, and
+    /// only the host's reading of a failure differs
+    /// (value-memory-abi.md, "Native member result statuses").
+    #[must_use]
+    pub const fn crossing(self) -> Self {
+        match self {
+            Self::ValueOrStop(ty) => Self::ValueOrError(ty),
+            Self::ValueOrNa(ty) => Self::ValueOrNaOrError(ty),
+            other => other,
+        }
+    }
+
+    /// Whether a non-zero status stops the program at the call instead of
+    /// returning an `Error`: the result has no `Error` alternative.
+    #[must_use]
+    pub const fn failure_stops(self) -> bool {
+        matches!(self, Self::ValueOrStop(_) | Self::ValueOrNa(_))
+    }
+
     /// Resolves `flags` into a [`ResultConvention`].
     #[must_use]
     pub const fn from_flags(abi: AbiType, flags: ResultFlags) -> Option<Self> {
         match (flags.has_stops, flags.has_na, flags.has_error) {
             (true, false, false) => Some(Self::ValueOrStop(abi)),
-            (true, _, _) => None,
+            // `FLOAT OR NA` stops on a failure with or without declared ids.
+            (_, true, false) => Some(Self::ValueOrNa(abi)),
+            (true, _, true) => None,
             (false, false, false) => Some(Self::Value(abi)),
             (false, false, true) => Some(Self::ValueOrError(abi)),
-            (false, true, false) => Some(Self::ValueOrNa(abi)),
             (false, true, true) => Some(Self::ValueOrNaOrError(abi)),
         }
     }
@@ -242,8 +265,8 @@ pub struct NativeBinding {
     pub parameters: Vec<AbiType>,
     pub result: ResultConvention,
     pub receiver: Receiver,
-    /// The run-time diagnostics a `ValueOrStop` member may stop with, in
-    /// descriptor order; empty for every other convention.
+    /// The run-time diagnostics a `ValueOrStop` or `ValueOrNa` member may stop
+    /// with, in descriptor order; empty for every other convention.
     pub stops: Vec<bn_diag::DiagId>,
     /// The declared Basic Next parameter element types for `Vector` and
     /// `Region` parameters (empty for scalar/handle/string parameters);

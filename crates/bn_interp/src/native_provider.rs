@@ -79,6 +79,9 @@ struct Member {
     has_regions: bool,
     /// The run-time errors a `stop` member may stop with; empty otherwise.
     stops: Vec<bn_diag::DiagId>,
+    /// A failed status stops the program at the call: the result has no
+    /// `Error` alternative (`ResultConvention::failure_stops`).
+    failure_stops: bool,
     /// How a stop names the member: `Lib.Member`.
     name: String,
 }
@@ -142,6 +145,7 @@ impl NativeProvider {
                 constructor,
                 has_regions,
                 stops: native.stops.clone(),
+                failure_stops: native.result.failure_stops(),
                 name: bn_diag::library_stop::member_name(library, name),
             };
             members.insert(name.clone(), member.clone());
@@ -199,6 +203,7 @@ impl NativeProvider {
                 constructor,
                 has_regions,
                 stops: native.stops.clone(),
+                failure_stops: native.result.failure_stops(),
                 name: bn_diag::library_stop::member_name(library, name),
             };
             members.insert(name.clone(), member.clone());
@@ -775,11 +780,9 @@ fn declared(native: &NativeBinding) -> Vec<AbiType> {
 /// The thunk shape that serves `result`; `None` for a convention no thunk
 /// serves, so the record is refused when the library loads.
 fn result_shape(result: ResultConvention) -> Option<ResultShape> {
-    // A `stop` member crosses as `T OR Error`; only a failure reads otherwise.
-    let result = match result {
-        ResultConvention::ValueOrStop(value) => ResultConvention::ValueOrError(value),
-        other => other,
-    };
+    // A member whose failures stop crosses as the convention carrying a
+    // status; only the reading of a failure differs.
+    let result = result.crossing();
     Some(match result {
         ResultConvention::Void => ResultShape::Void,
         ResultConvention::VoidOrError => ResultShape::VoidOrError,
@@ -796,7 +799,6 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         ResultConvention::ValueOrError(AbiType::Int64) => ResultShape::Int64OrError,
         ResultConvention::ValueOrError(AbiType::Float64) => ResultShape::Float64OrError,
         ResultConvention::ValueOrError(AbiType::Boolean) => ResultShape::BooleanOrError,
-        ResultConvention::ValueOrNa(AbiType::Float64) => ResultShape::Float64OrNa,
         ResultConvention::ValueOrNaOrError(AbiType::Int64) => ResultShape::Int64OrNaOrError,
         ResultConvention::ValueOrNaOrError(AbiType::Float64) => ResultShape::Float64OrNaOrError,
         ResultConvention::ValueOrNaOrError(AbiType::String) => ResultShape::StringOrNaOrError,
