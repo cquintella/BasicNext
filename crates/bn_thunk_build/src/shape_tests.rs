@@ -74,3 +74,16 @@ fn a_numeric_region_is_a_writable_region() {
     );
     assert!(thunk_of("native\tShapes.Fill\tfill\tself\tvector\tvoid|error").is_err());
 }
+
+/// A provider export is checked against the exact C signature the toolchain
+/// calls: context first, the vector as pointer, length and element, the
+/// value out-slot and the `NA` flag, then the status.
+#[test]
+fn a_signature_check_states_the_c_signature_the_toolchain_calls() {
+    let thunk =
+        thunk_of("native\tShapes.Sum\tsum\tstatic\tvector,f64\ti64|na|error").expect("thunk");
+    assert_eq!(
+        crate::render::signature_check(&thunk, "crate::bn_ctx", "crate"),
+        "const _: unsafe extern \"C\" fn(*const crate::bn_ctx, *const u8, i32, i32, f64, *mut i64, *mut u8) -> i32 = crate::sum;\n"
+    );
+}

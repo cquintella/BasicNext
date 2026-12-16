@@ -317,29 +317,58 @@ fn return_type(result: Return) -> &'static str {
     }
 }
 
-fn extern_code(thunk: &Thunk) -> String {
-    let mut params = vec!["ctx: *const ::bn_abi::bn_ctx".to_owned()];
-    let mut next = 0_usize;
+/// The C parameter types of `thunk`'s symbol, the context typed as
+/// `ctx_type` first, and its return clause (empty for `void`).
+fn c_signature(thunk: &Thunk, ctx_type: &str) -> (Vec<String>, String) {
+    let mut params = vec![format!("*const {ctx_type}")];
     for param in &thunk.params {
-        for ty in c_types(param) {
-            params.push(format!("a{next}: {ty}"));
-            next += 1;
-        }
+        params.extend(c_types(param).into_iter().map(str::to_owned));
     }
     if let Some(out) = out_of(thunk.result) {
-        params.push(format!("out: *mut {}", out.ty));
+        params.push(format!("*mut {}", out.ty));
     }
     if has_na_flag(thunk.result) {
-        params.push("na: *mut u8".to_owned());
+        params.push("*mut u8".to_owned());
     }
     let ret = match return_type(thunk.result) {
         "()" => String::new(),
         ty => format!(" -> {ty}"),
     };
+    (params, ret)
+}
+
+fn extern_code(thunk: &Thunk) -> String {
+    let (types, ret) = c_signature(thunk, "::bn_abi::bn_ctx");
+    let words = thunk
+        .params
+        .iter()
+        .map(|param| c_types(param).len())
+        .sum::<usize>();
+    let names = std::iter::once("ctx".to_owned())
+        .chain((0..words).map(|index| format!("a{index}")))
+        .chain(out_of(thunk.result).map(|_| "out".to_owned()))
+        .chain(has_na_flag(thunk.result).then(|| "na".to_owned()));
+    let params = names
+        .zip(&types)
+        .map(|(name, ty)| format!("{name}: {ty}"))
+        .collect::<Vec<_>>();
     format!(
         "unsafe extern \"C\" {{\n    fn {}({}){ret};\n}}\n\n",
         thunk.symbol,
         params.join(", ")
+    )
+}
+
+/// A compile-time assertion that the Rust export `{path}::{symbol}` has the
+/// C signature `thunk` calls, the context typed as `ctx_type`: a provider
+/// whose export drifted from its descriptor fails to build.
+#[must_use]
+pub fn signature_check(thunk: &Thunk, ctx_type: &str, path: &str) -> String {
+    let (types, ret) = c_signature(thunk, ctx_type);
+    format!(
+        "const _: unsafe extern \"C\" fn({}){ret} = {path}::{};\n",
+        types.join(", "),
+        thunk.symbol
     )
 }
 

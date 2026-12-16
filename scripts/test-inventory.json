@@ -1068,6 +1068,7 @@
     "bn_rt::lib/bn_rt::library_stop_abi::tests::a_declared_stop_records_its_own_id",
     "bn_rt::lib/bn_rt::library_stop_abi::tests::an_undeclared_or_unnamed_stop_is_a_broken_contract",
     "bn_thunk_build::lib/bn_thunk_build::shape::tests::a_stop_member_crosses_as_a_status_and_an_out_value",
+    "bn_thunk_build::lib/bn_thunk_build::shape::tests::a_signature_check_states_the_c_signature_the_toolchain_calls",
     "bn_cli::lib/bn_cli::options::tests::library_path_is_repeatable",
     "bn_compile_driver::lib/bn_compile_driver::tests::configured_library_archive_resolves_from_library_path",
     "bn_compile_driver::lib/bn_compile_driver::tests::link_requirement_args_follow_binding_os_directives_without_duplicates",
