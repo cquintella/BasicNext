@@ -299,9 +299,12 @@ impl InteractiveSession {
         }
         executor.drain_async_outputs();
 
-        // 5. Restore providers back to session
+        // 5. Restore providers back to session and release keyboard turn ref-count
         self.libraries = executor.libraries;
         self.hosts = executor.hosts;
+        if let Some(keyboard) = self.hosts.get_mut("Keyboard") {
+            keyboard.close_all();
+        }
 
         // 6. Handle failure with transactional rollback
         let flow = match flow_result {

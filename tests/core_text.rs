@@ -337,11 +337,18 @@ fn keyboard_state_hardening_escapes_modifiers_flush_and_ctrl_c() {
     assert_eq!(strict.poll_key(), kb::KEY_DOWN);
     assert_eq!(strict.poll_key(), kb::KEY_NONE);
 
-    // M5: flush mid-CSI discards trailing bytes instead of forging printable keys.
+    // M5 + LOW-2: flush mid-CSI discards trailing param/final bytes, and recovers
+    // cleanly on non-CSI control bytes (Enter/Tab/Backspace) without getting stuck.
     strict.feed_bytes_at(b"a\x1b[1;", 0);
     strict.flush();
     strict.feed_bytes_at(b"2Az", 0);
     assert_eq!(strict.poll_key(), i32::from(b'z'));
+    assert_eq!(strict.poll_key(), kb::KEY_NONE);
+    strict.feed_bytes_at(b"\x1b[1;", 0);
+    strict.flush();
+    strict.feed_bytes_at(b"\r\t", 0);
+    assert_eq!(strict.poll_key(), kb::KEY_ENTER);
+    assert_eq!(strict.poll_key(), kb::KEY_TAB);
     assert_eq!(strict.poll_key(), kb::KEY_NONE);
 
     // H4 + L2: shift released before letter clears both cases; L/R modifiers stay
@@ -368,7 +375,12 @@ fn keyboard_state_hardening_escapes_modifiers_flush_and_ctrl_c() {
     assert_eq!(kitty.poll_key(), i32::from(b'A'));
     assert_eq!(kitty.poll_key(), i32::from(b'a'));
 
-    // Kitty Ctrl+C (99;5:1u) raises ctrl_c_requested without queuing 'c'.
+    // Kitty Ctrl+C (99;5:1u) raises ctrl_c_requested without queuing 'c',
+    // whereas Ctrl+Shift+C (99:67;6:1u) and Ctrl+Super+C (99;13:1u) do NOT.
+    kitty.feed_bytes_at(b"\x1b[99:67;6:1u\x1b[99;13:1u", 0);
+    assert!(!kitty.take_ctrl_c_requested());
+    assert_eq!(kitty.poll_key(), i32::from(b'C'));
+    assert_eq!(kitty.poll_key(), i32::from(b'c'));
     kitty.feed_bytes_at(b"\x1b[99;5:1u", 0);
     assert!(kitty.take_ctrl_c_requested());
     assert!(!kitty.take_ctrl_c_requested());

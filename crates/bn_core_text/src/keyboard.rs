@@ -344,6 +344,11 @@ impl KeyboardState {
             EscState::DiscardSequence => {
                 if (0x40..=0x7E).contains(&byte) {
                     self.esc = EscState::Idle;
+                } else if !(0x20..=0x3F).contains(&byte) {
+                    self.esc = EscState::Idle;
+                    if let Some(code) = decode_single_byte(byte) {
+                        self.push_key(code);
+                    }
                 }
             }
         }
@@ -438,11 +443,10 @@ fn decode_tilde_key(param: u32) -> Option<i32> {
 fn decode_kitty_csi_u(parsed: CsiParams) -> Option<DecodedKey> {
     let mods = parsed.modifier.saturating_sub(1);
     let shift = (mods & 1) != 0;
-    let alt = (mods & 2) != 0;
-    let ctrl = (mods & 4) != 0;
+    let ctrl_only = (mods & !(64 | 128)) == 4;
     let caps_lock = (mods & 64) != 0;
 
-    if ctrl && !alt && matches!(parsed.base, 67 | 99) {
+    if ctrl_only && matches!(parsed.base, 67 | 99) {
         return Some(DecodedKey::CtrlC);
     }
 

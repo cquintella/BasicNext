@@ -756,4 +756,9 @@ FLUSH TRUE HOST.Keyboard.Flush
             bn_catalog::console::CODE_HOST_CAPABILITY_UNAVAILABLE
         );
     }
+
+    // HIGH-3: composing sandbox/without_keyboard must remain fail-closed (`provides_keyboard == false`).
+    let host_allowed = bn_interp::HostEnv::system(Vec::new());
+    assert!(host_allowed.provides_keyboard());
+    assert!(!host_allowed.without_keyboard().provides_keyboard());
 }

@@ -171,16 +171,19 @@ pub fn keyboard_flush() -> Result<(), KeyboardError> {
 
 /// Restores original terminal keyboard mode and disables Kitty protocol if active.
 pub fn restore_process_keyboard() {
-    let mode = {
-        let mut guard = process_keyboard()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        KEYBOARD_ACTIVE.store(false, Ordering::Release);
-        guard.state.reset_all();
-        guard.raw_mode.take()
-    };
-    if let Some(mode) = mode {
+    // Flush pending console frames before acquiring `process_keyboard()` so lock
+    // ordering (`PROCESS_CONSOLE` -> released -> `process_keyboard()`) stays acyclic,
+    // and perform `restore_keyboard_raw` under `process_keyboard()` so a concurrent
+    // `enable_keyboard_raw()` cannot capture raw termios/console mode as `original`.
+    if KEYBOARD_ACTIVE.load(Ordering::Acquire) {
         let _ = crate::console::flush_process_console();
+    }
+    let mut guard = process_keyboard()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(mode) = guard.raw_mode.take() {
         restore_keyboard_raw(&mode);
     }
+    guard.state.reset_all();
+    KEYBOARD_ACTIVE.store(false, Ordering::Release);
 }

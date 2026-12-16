@@ -417,6 +417,7 @@ impl Policy {
 
     pub const fn deny_keyboard(&mut self) {
         self.restrict(!POLICY_KEYBOARD);
+        self.startup_keyboard_denied = false;
     }
 
     /// Whether the host provides `HOST.Keyboard` at all. A startup configuration
@@ -517,8 +518,10 @@ impl Policy {
             self.restrict(!POLICY_NET);
         }
         if config.keyboard == bn_core_config::CapabilityMode::Deny {
-            self.startup_keyboard_denied = true;
-            self.deny_keyboard();
+            if self.allows(POLICY_KEYBOARD) {
+                self.startup_keyboard_denied = true;
+            }
+            self.restrict(!POLICY_KEYBOARD);
         }
         if let Some(bytes) = config.exec_capture_bytes {
             self.reduce_exec_capture_limit(usize::try_from(bytes).unwrap_or(usize::MAX));
