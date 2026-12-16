@@ -129,7 +129,7 @@ that release's source when `cargo` is installed), plus the standard-library
 modules, the diagnostics catalog, and the man pages. It uses `sudo` only when
 the prefix is not writable, and builds from source with `cargo` when the
 release has no binary for your platform. Skip the menu with `--prefix DIR`;
-pin a release with `BN_VERSION=v0.7.5`. The install writes
+pin a release with `BN_VERSION=v0.7.6`. The install writes
 `$HOME/.basicnext/uninstall.sh`.
 
 **Windows (PowerShell)**
@@ -149,7 +149,7 @@ SHA-256 against `SHA256SUMS`; without a `bnr.exe` asset, as in 0.6.9, it builds
 the REPL from source when `cargo` is installed), the standard-library modules,
 and the diagnostics catalog, updates the user `PATH`, and writes
 `%USERPROFILE%\.basicnext\uninstall.ps1`. Pin a release with
-`$env:BN_VERSION = 'v0.7.5'`.
+`$env:BN_VERSION = 'v0.7.6'`.
 
 Or from a local repository checkout:
 
@@ -198,6 +198,10 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 | [`examples/parallel-examples.md`](examples/parallel-examples.md) | `BNDispatch`, including a parallel computation of pi |
 
 ## Release notes
+
+### 0.7.6
+
+- **`HOST.Keyboard` non-blocking input capability**: added `KeyAvailable() AS BOOLEAN OR Error`, `PollKey() AS INTEGER OR Error` (`0` when empty), `IsDown(code AS INTEGER) AS BOOLEAN OR Error`, and `Flush() AS VOID OR Error`, with 36 portable key and error constants (`KEY_NONE`, ASCII printable/control keys, navigation/function keys `1001..1022`, modifiers `KEY_SHIFT`/`KEY_CTRL`/`KEY_ALT`, `KEY_QUIT = 1099`, and `NOT_A_TTY`/`UNSUPPORTED`/`IO_ERROR`/`POLICY_DENIED`), bounded 1024-key queue, strict CSI/SS3/Kitty CSI-u and Win32 decoding, `host.keyboard.mode = "deny"` and sandbox policy integration, automatic `cbreak`/Kitty restoration on exit, `INPUT()`, REPL turns, and termination signals (`SIGINT`/`SIGTERM`/`SIGHUP`/Win32 console ctrl), and full `bni`/`bnc`/`bnr` parity (`language/0.7/keyboard.md`, `examples/keyboard_tour.bn`).
 
 ### 0.7.5
 
