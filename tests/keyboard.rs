@@ -592,6 +592,7 @@ END FUNCTION
 )]
 fn pty_sigint_restores_termios_mode_for_bni_and_bnc() {
     use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     let dir = TestDir::new("keyboard-sigint").expect("create test dir");
@@ -621,6 +622,19 @@ END FUNCTION
         let (_master, slave) = open_pty_pair();
         assert!(pty_is_canonical_and_echo(&slave));
         let stdin_slave = slave.try_clone().expect("clone PTY slave");
+        // The program keeps an interrupt it was started to ignore (a background
+        // job, `nohup`), so a harness that starts this test that way would
+        // make the child ignore SIGINT. The case under test is a terminal
+        // interrupt with its default disposition: start the child with it.
+        // SAFETY: the hook makes one call between `fork` and `exec`, `signal`,
+        // which is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                // SAFETY: restores the default disposition of one signal.
+                unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+                Ok(())
+            });
+        }
         let mut child = cmd
             .env("BN_KEYBOARD_KITTY", "0")
             .stdin(Stdio::from(stdin_slave))
