@@ -731,3 +731,77 @@ fn vector_versus_region_hash_mismatch_is_refused_in_bni_and_dynamic_bnc() {
         "expected LIBRARY_LOAD_REFUSED in dynamic bnc, got: {dyn_stderr}"
     );
 }
+
+/// Runs `requests`, one NDJSON line each, through `bni eval --session` with
+/// the probe workspace at `root`, and returns the answers in order.
+fn session_answers(root: &Path, cfg_path: &Path, requests: &[&str]) -> Vec<serde_json::Value> {
+    let input = format!("{}\n", requests.join("\n"));
+    let output = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", cfg_path)
+            .env_remove("BN_LIBRARY_PATH")
+            .args(["eval", "--session", "--format", "json"]),
+        Some(input.as_bytes()),
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni eval --session");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON answer per line"))
+        .collect()
+}
+
+/// An interactive session loads the dynamic provider of a library a turn
+/// imports, as `bni run` does, and loads it again after a reset.
+#[test]
+fn an_interactive_session_loads_a_dynamic_provider_and_keeps_it_across_reset() {
+    let dir = TestDir::new("abi0-session").expect("create test directory");
+    let root = dir.path();
+    let (cfg_path, _, _) = setup_workspace(root, &resolved_probe_table());
+    let answers = session_answers(
+        root,
+        &cfg_path,
+        &[
+            r#"{"action":"submit","source":"IMPORT BNProbeAbi0 AS P"}"#,
+            r#"{"action":"submit","source":"LET q AS FLOAT[3] = [10.0, 20.0, 30.0]\nPRINT P.Quantile(q, 0.5)"}"#,
+            r#"{"action":"reset"}"#,
+            r#"{"action":"submit","source":"IMPORT BNProbeAbi0 AS P"}"#,
+            r#"{"action":"submit","source":"LET d AS FLOAT[2] = [2.0, 3.0]\nPRINT P.Dot(d, d)"}"#,
+        ],
+    );
+    assert_eq!(answers.len(), 5, "{answers:?}");
+    assert_eq!(answers[1]["ok"], true, "{}", answers[1]);
+    assert_eq!(answers[1]["stdout"], "20.0\n", "{}", answers[1]);
+    assert_eq!(answers[4]["ok"], true, "{}", answers[4]);
+    assert_eq!(answers[4]["stdout"], "13.0\n", "{}", answers[4]);
+}
+
+/// A provider the session cannot load refuses the turn with
+/// `LIBRARY_LOAD_REFUSED`; the session itself goes on.
+#[test]
+fn an_interactive_session_refuses_a_turn_whose_provider_does_not_load() {
+    let dir = TestDir::new("abi0-session-refused").expect("create test directory");
+    let root = dir.path();
+    let (cfg_path, _, shlib) = setup_workspace(root, &resolved_probe_table());
+    fs::remove_file(&shlib).expect("remove the probe provider");
+    let answers = session_answers(
+        root,
+        &cfg_path,
+        &[
+            r#"{"action":"submit","source":"IMPORT BNProbeAbi0 AS P"}"#,
+            r#"{"action":"submit","source":"LET d AS FLOAT[2] = [2.0, 3.0]\nPRINT P.Dot(d, d)"}"#,
+            r#"{"action":"submit","source":"PRINT 1 + 1"}"#,
+        ],
+    );
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    assert_eq!(answers[1]["ok"], false, "{}", answers[1]);
+    assert!(
+        answers[1].to_string().contains("LIBRARY_LOAD_REFUSED"),
+        "{}",
+        answers[1]
+    );
+    assert_eq!(answers[2]["ok"], true, "{}", answers[2]);
+    assert_eq!(answers[2]["stdout"], "2\n", "{}", answers[2]);
+}

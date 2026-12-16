@@ -3,19 +3,22 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Resolves and loads dynamic native provider shared objects for `bni run`
-//! before `Start` executes.
+//! Resolves and loads dynamic native provider shared objects before a
+//! program runs: `bni run` and `bni eval` before `Start`, an interactive
+//! session before each turn.
 
 use std::sync::Arc;
 
 use bn_cli::frontend::Frontend;
 use bn_interp::HostEnv;
+use bn_interp::InteractiveSession;
 use bn_interp::native_provider::NativeProvider;
+use bn_interp::provider::ProviderFactory;
 use bn_ir::ModuleId;
 use bn_ir::binding::{HandleBinding, MemberBinding};
 use bn_native_loader::{LoadRefusal, ProviderRequest, bni_native_home, load_provider};
 
-/// Loads every used native provider not already statically registered on `host`.
+/// Loads every used native provider not already registered on `host`.
 ///
 /// # Errors
 ///
@@ -25,13 +28,50 @@ pub(crate) fn load_used_providers(
     frontend: &Frontend,
     host: &mut HostEnv,
 ) -> Result<(), LoadRefusal> {
+    let roots = host.policy().native_roots().to_vec();
+    for (name, factory) in resolve_used_providers(frontend, &roots, |name| host.has_library(name))?
+    {
+        host.register_library(name, factory);
+    }
+    Ok(())
+}
+
+/// Loads every native provider a turn uses that `session` does not hold yet,
+/// so a library imported in an interactive session runs as it does under
+/// `bni run`.
+///
+/// # Errors
+///
+/// Returns the [`LoadRefusal`] for the first provider that fails verification
+/// or loading; the session is left without that provider.
+pub(crate) fn load_session_providers(
+    frontend: &Frontend,
+    session: &mut InteractiveSession,
+) -> Result<(), LoadRefusal> {
+    let roots = session.host().policy().native_roots().to_vec();
+    let host = session.host();
+    let loaded = resolve_used_providers(frontend, &roots, |name| host.has_library(name))?;
+    for (name, factory) in loaded {
+        session.register_library(name, factory);
+    }
+    Ok(())
+}
+
+/// Verifies and opens the shared object of every native library `frontend`
+/// calls whose name `is_registered` does not already know, and returns one
+/// provider factory per library.
+fn resolve_used_providers(
+    frontend: &Frontend,
+    configured_roots: &[std::path::PathBuf],
+    is_registered: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, ProviderFactory)>, LoadRefusal> {
+    let mut loaded_providers = Vec::new();
     let ir_module = frontend.validated.as_module();
     let used = bn_cli::native_archive::used_library_modules(ir_module);
     if used.is_empty() {
-        return Ok(());
+        return Ok(loaded_providers);
     }
     let native_home = bni_native_home();
-    let configured_roots = host.policy().native_roots().to_vec();
     for raw_id in used {
         let module_id = ModuleId(raw_id);
         let Some(table) = ir_module.library_bindings.get(&module_id) else {
@@ -43,7 +83,7 @@ pub(crate) fn load_used_providers(
         let Some(library_name) = ir_module.standard_library_of(module_id) else {
             continue;
         };
-        if host.has_library(library_name) {
+        if is_registered(library_name) {
             continue;
         }
         let mut symbols: Vec<&str> = Vec::new();
@@ -63,7 +103,7 @@ pub(crate) fn load_used_providers(
             expected_hash: table.interface_hash.unwrap_or([0u8; 32]),
             required_symbols: &symbols,
         };
-        let loaded = load_provider(native_home.as_deref(), &configured_roots, &request)?;
+        let loaded = load_provider(native_home.as_deref(), configured_roots, &request)?;
         let binding_path = frontend
             .graph
             .modules
@@ -83,10 +123,8 @@ pub(crate) fn load_used_providers(
                 path: loaded.path().to_path_buf(),
                 detail: diag.message.to_string(),
             })?;
-        host.register_library(
-            library_name.to_owned(),
-            Arc::new(move || Box::new(provider.clone())),
-        );
+        let factory: ProviderFactory = Arc::new(move || Box::new(provider.clone()));
+        loaded_providers.push((library_name.to_owned(), factory));
     }
-    Ok(())
+    Ok(loaded_providers)
 }

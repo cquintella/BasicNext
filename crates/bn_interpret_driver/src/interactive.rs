@@ -94,6 +94,10 @@ impl InteractiveCoordinator {
             return TurnOutcome::CompilationFailure(diagnostic);
         }
 
+        if let Some(refused) = load_turn_providers(&prepared_sub.prepared, session) {
+            return refused;
+        }
+
         // A name the turn defines again starts afresh: its earlier value is
         // not restored (ide-tooling.md, "Interactive sessions").
         for name in accumulator.redefined() {
@@ -189,6 +193,25 @@ impl InteractiveCoordinator {
             }
         }
     }
+}
+
+/// Loads the dynamic providers of the libraries `prepared` calls, so a library
+/// a turn imports runs through its provider as under `bni run`. The load comes
+/// before the turn changes the session: a refusal is the turn's outcome and
+/// leaves the session as it was.
+fn load_turn_providers(
+    prepared: &bn_frontend::prepare::Prepared,
+    session: &mut InteractiveSession,
+) -> Option<TurnOutcome> {
+    let refusal = crate::dynamic_providers::load_session_providers(prepared, session).err()?;
+    Some(TurnOutcome::RuntimeFailure {
+        stdout: String::new(),
+        diagnostic: bn_interp::runtime_error(
+            bn_diag::DiagId::LIBRARY_LOAD_REFUSED,
+            refusal.to_string(),
+            bn_source::Span::unknown(),
+        ),
+    })
 }
 
 /// Writes through to `output`, flushing each write, and keeps a copy.

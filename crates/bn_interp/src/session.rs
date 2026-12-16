@@ -101,6 +101,22 @@ impl InteractiveSession {
         &self.host
     }
 
+    /// Registers the provider of a library loaded after the session began (a
+    /// dynamic provider a later turn imports): the host keeps its factory, so
+    /// [`Self::reset`] restores it, and the session holds an instance from
+    /// the next turn on. A library already held keeps its instance and state.
+    pub fn register_library(
+        &mut self,
+        name: impl Into<std::borrow::Cow<'static, str>>,
+        factory: crate::provider::ProviderFactory,
+    ) {
+        let name = name.into();
+        if !self.libraries.contains_key(&name) {
+            self.libraries.insert(name.clone(), factory());
+        }
+        self.host.register_library(name, factory);
+    }
+
     /// Makes `EPRINT` write to `stream` from now on; returns the stream it
     /// wrote to before.
     pub fn replace_error_stream(
