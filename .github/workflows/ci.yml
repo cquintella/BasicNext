@@ -244,6 +244,14 @@ jobs:
           printf 'FUNCTION Start() AS VOID\nPRINT 3 + 4\nEND FUNCTION\n' > "$RUNNER_TEMP/check.bn"
           out=$("$prefix/bin/bni" run "$RUNNER_TEMP/check.bn")
           [[ "$out" == "7" ]] || { echo "::error::installed bni printed '$out'"; exit 1; }
+          # A reinstall removes a file the previous install recorded and this
+          # one does not ship, and never a path outside the prefix.
+          stale="$prefix/share/bn/modules/bn/BNStale.bn"
+          printf 'stale\n' > "$stale"
+          printf '%s\n%s\n' "$stale" "$RUNNER_TEMP/check.bn" >> "$RUNNER_TEMP/bn-state/install.manifest"
+          BN_STATE_DIR="$RUNNER_TEMP/bn-state" scripts/install.sh --no-build --prefix "$prefix"
+          [[ ! -e "$stale" ]] || { echo "::error::reinstall left the previous install's $stale"; exit 1; }
+          [[ -f "$RUNNER_TEMP/check.bn" ]] || { echo "::error::reinstall removed a path outside the prefix"; exit 1; }
           "$RUNNER_TEMP/bn-state/uninstall.sh"
           [[ -z "$(find "$prefix" -type f)" ]] || { echo "::error::uninstall left files"; find "$prefix" -type f; exit 1; }
 
@@ -287,6 +295,15 @@ jobs:
           if ("$out".Trim() -ne '7') { throw "installed bni printed '$out'" }
           & "$prefix\bin\bnr.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "installed bnr --version exited with $LASTEXITCODE" }
+          # A reinstall removes a file the previous install recorded and this
+          # one does not ship, and never a path outside the prefix.
+          $stale = "$prefix\share\bn\modules\bn\BNStale.bn"
+          'stale' | Set-Content -Path $stale
+          Add-Content -Path "$env:BN_STATE_DIR\install.manifest" -Value @($stale, $check)
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\installer\install.ps1" -Prefix $prefix -NoPathUpdate
+          if ($LASTEXITCODE -ne 0) { throw "reinstall exited with $LASTEXITCODE" }
+          if (Test-Path -LiteralPath $stale) { throw "reinstall left the previous install's $stale" }
+          if (-not (Test-Path -LiteralPath $check)) { throw 'reinstall removed a path outside the prefix' }
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:BN_STATE_DIR\uninstall.ps1"
           if ($LASTEXITCODE -ne 0) { throw "uninstall.ps1 exited with $LASTEXITCODE" }
           if (Get-ChildItem $prefix -Recurse -File) { throw 'uninstall left files' }

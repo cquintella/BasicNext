@@ -29,6 +29,10 @@
 
         %USERPROFILE%\.basicnext\install.log      append-only log of operations
         %USERPROFILE%\.basicnext\uninstall.ps1    removes the files this run installed
+        %USERPROFILE%\.basicnext\install.manifest the prefix and files of this install; a
+                                                  later install to the same prefix removes
+                                                  them first, so nothing an older release
+                                                  shipped stays behind
 
 .PARAMETER Prefix
     Install root. Default: $env:LOCALAPPDATA\Programs\BasicNext (no admin needed).
@@ -71,6 +75,7 @@ $ProgressPreference = 'SilentlyContinue'
 $BnStateDir = if ($env:BN_STATE_DIR) { $env:BN_STATE_DIR } else { Join-Path $env:USERPROFILE '.basicnext' }
 $InstallLog = Join-Path $BnStateDir 'install.log'
 $UninstallScript = Join-Path $BnStateDir 'uninstall.ps1'
+$InstalledManifest = Join-Path $BnStateDir 'install.manifest'
 $script:Manifest = New-Object System.Collections.Generic.List[string]
 New-Item -ItemType Directory -Force -Path $BnStateDir | Out-Null
 @(
@@ -87,6 +92,63 @@ function Write-Log([string]$Message) {
 function Record-Installed([string]$Path) {
     [void]$script:Manifest.Add($Path)
     Add-Content -Path $InstallLog -Value "    installed: $Path"
+}
+
+# The prefix as one comparable form: absolute, without a trailing separator.
+function Get-PrefixKey([string]$Path) {
+    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+# The prefix and files of the previous install recorded under BnStateDir:
+# from install.manifest ("prefix<TAB>DIR", then one path per line), or, for an
+# install made before the manifest existed, from its uninstall.ps1 (the
+# "Prefix=" header line and one Remove-Item line per file).
+function Get-PreviousInstall {
+    if (Test-Path -LiteralPath $InstalledManifest -PathType Leaf) {
+        $recorded = @(Get-Content -LiteralPath $InstalledManifest)
+        if ($recorded.Count -eq 0 -or -not $recorded[0].StartsWith("prefix`t")) { return $null }
+        return @{ Prefix = $recorded[0].Substring(7); Files = @($recorded | Select-Object -Skip 1) }
+    }
+    if (Test-Path -LiteralPath $UninstallScript -PathType Leaf) {
+        $script = @(Get-Content -LiteralPath $UninstallScript)
+        $header = $script | Where-Object { $_ -like '# Removes only the files recorded for Prefix=*' } | Select-Object -First 1
+        if (-not $header) { return $null }
+        $files = foreach ($line in $script) {
+            if ($line -match "^if \(Test-Path -LiteralPath '(.*)'\) \{ Remove-Item") { $Matches[1].Replace("''", "'") }
+        }
+        return @{ Prefix = $header.Substring($header.IndexOf('=') + 1); Files = @($files) }
+    }
+    return $null
+}
+
+# A reinstall removes what the previous install of this prefix wrote, so a
+# file a newer release no longer ships (a module) does not stay behind and
+# shadow the new one. Only paths below the prefix are touched. The uninstall
+# script of an install under another prefix is kept, renamed.
+function Remove-PreviousInstall {
+    $previous = Get-PreviousInstall
+    if ($null -eq $previous -or [string]::IsNullOrEmpty($previous.Prefix)) { return }
+    $here = Get-PrefixKey $Prefix
+    if (-not [string]::Equals((Get-PrefixKey $previous.Prefix), $here, [StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-Path -LiteralPath $UninstallScript -PathType Leaf) {
+            $kept = Join-Path $BnStateDir ("uninstall-{0}.ps1" -f (Get-Date -Format 'yyyyMMddHHmmss'))
+            Move-Item -LiteralPath $UninstallScript -Destination $kept
+            Write-Log "note: the install under $($previous.Prefix) keeps its uninstall script: $kept"
+        }
+        Remove-Item -LiteralPath $InstalledManifest -Force -ErrorAction SilentlyContinue
+        return
+    }
+    $removed = 0
+    foreach ($path in $previous.Files) {
+        if ([string]::IsNullOrEmpty($path)) { continue }
+        if (-not $path.StartsWith("$here\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            Remove-Item -LiteralPath $path -Force
+            Add-Content -Path $InstallLog -Value "    removed (previous install): $path"
+            $removed++
+        }
+    }
+    if ($removed -gt 0) { Write-Log "==> Removed $removed files of the previous install under $Prefix" }
 }
 
 function Assert-ReleaseAsset(
@@ -285,6 +347,7 @@ $modDir  = Join-Path $Prefix 'share\bn\modules\bn'
 $diagDir = Join-Path $Prefix 'share\bn\diagnostics'
 
 Write-Log "==> Installing to $Prefix"
+Remove-PreviousInstall
 foreach ($dir in @($binDir, $libDir, $modDir, $diagDir)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
 }
@@ -324,6 +387,16 @@ Write-Log "    $bniDest, $bncDest"
 if (Test-Path $bnrDest) { Write-Log "    $bnrDest" }
 Write-Log "    $rtDest"
 Write-Log "    $modDir\, $diagDir\"
+
+# A module this install did not write (left by an install whose record is
+# lost) is found before the core's own names and can break IMPORT.
+$installedNow = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($p in $script:Manifest) { [void]$installedNow.Add([System.IO.Path]::GetFullPath($p)) }
+Get-ChildItem -LiteralPath $modDir -Filter '*.bn' -File -ErrorAction SilentlyContinue | ForEach-Object {
+    if (-not $installedNow.Contains($_.FullName)) {
+        Write-Log "warning: $($_.FullName) was not installed by this run; remove it if an older Basic Next install left it"
+    }
+}
 
 # Add the bin directory to the user's PATH (idempotent).
 if (-not $NoPathUpdate) {
@@ -383,9 +456,12 @@ foreach ($d in @(
     [void]$lines.Add("  Write-Host '    removed empty $qd'")
     [void]$lines.Add('}')
 }
+$qm = $InstalledManifest.Replace("'", "''")
+[void]$lines.Add("Remove-Item -LiteralPath '$qm' -Force -ErrorAction SilentlyContinue")
 [void]$lines.Add("Write-Host '==> Uninstall finished.'")
 [void]$lines.Add("Write-Host 'note: install.log under BN_STATE_DIR was kept; delete it manually if you want.'")
 Set-Content -Path $UninstallScript -Value ($lines -join $nl) -Encoding UTF8
+Set-Content -LiteralPath $InstalledManifest -Value (@("prefix`t$Prefix") + $script:Manifest) -Encoding UTF8
 
 Write-Log "==> Wrote uninstall script: $UninstallScript"
 Write-Log "==> Install log: $InstallLog"

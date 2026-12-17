@@ -104,21 +104,21 @@ Download the installer, verify its SHA-256 checksum before running it, and then 
 
 | Installer | SHA-256 |
 | --- | --- |
-| [`scripts/install.sh`](scripts/install.sh) | `cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1` |
-| [`scripts/install.ps1`](scripts/install.ps1) | `7f14ed6f49b44f28f09d94d955a6dbf614dbe0272616eab45dfa4768f7c55ea9` |
+| [`scripts/install.sh`](scripts/install.sh) | `bf76a2cead9a25a7ebf17e46988e56e2e4e8cb6a95b144fa00a4cf14721a1ad1` |
+| [`scripts/install.ps1`](scripts/install.ps1) | `2e3c7b66c76ee17c20d2297ac1c66957af6975a7b6b26c6eb35f038eb4bfea9f` |
 
 **Linux / macOS**
 
 ```shell
 curl -fsSL -o install.sh https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh
-echo "cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1  install.sh" | shasum -a 256 -c -
+echo "bf76a2cead9a25a7ebf17e46988e56e2e4e8cb6a95b144fa00a4cf14721a1ad1  install.sh" | shasum -a 256 -c -
 bash install.sh
 ```
 
 On Linux distributions without `shasum`, use `sha256sum -c -` instead:
 
 ```shell
-echo "cad780256a25d20dc492c9e7c8861a4163ef07e4b512e6f16f7638d637833cb1  install.sh" | sha256sum -c -
+echo "bf76a2cead9a25a7ebf17e46988e56e2e4e8cb6a95b144fa00a4cf14721a1ad1  install.sh" | sha256sum -c -
 ```
 
 The script asks for a prefix (`$HOME/basicnext`, `/opt/basicnext`,
@@ -136,7 +136,7 @@ pin a release with `BN_VERSION=v0.7.6`. The install writes
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 -OutFile install.ps1
-$expected = '7f14ed6f49b44f28f09d94d955a6dbf614dbe0272616eab45dfa4768f7c55ea9'
+$expected = '2e3c7b66c76ee17c20d2297ac1c66957af6975a7b6b26c6eb35f038eb4bfea9f'
 $actual = (Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "install.ps1 SHA-256 mismatch: $actual" }
 powershell -ExecutionPolicy Bypass -File .\install.ps1

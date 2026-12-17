@@ -26,6 +26,9 @@
 #
 #   $HOME/.basicnext/install.log     append-only log of operations performed
 #   $HOME/.basicnext/uninstall.sh    script that removes the files this run installed
+#   $HOME/.basicnext/install.manifest  the prefix and files of this install; a later
+#                                    install to the same prefix removes those files
+#                                    first, so nothing an older release shipped stays
 #
 # Usage:
 #   ./scripts/install.sh                  # asks where to install (menu 1–4)
@@ -66,6 +69,8 @@ REPO="cquintella/BasicNext"
 BN_STATE_DIR="${BN_STATE_DIR:-$HOME/.basicnext}"
 INSTALL_LOG="$BN_STATE_DIR/install.log"
 UNINSTALL_SCRIPT="$BN_STATE_DIR/uninstall.sh"
+# Machine-readable record of the last install: "prefix<TAB>DIR", then one path per line.
+INSTALLED_MANIFEST="$BN_STATE_DIR/install.manifest"
 MANIFEST=$(mktemp)
 trap 'rm -f "$MANIFEST"' EXIT
 
@@ -124,6 +129,61 @@ fetch_release_asset() {
   fi
 }
 
+# Prints the prefix of the previous install recorded under BN_STATE_DIR, if any:
+# from install.manifest, or from the PREFIX= line of an older uninstall.sh.
+previous_install_prefix() {
+  local line
+  if [[ -f "$INSTALLED_MANIFEST" ]]; then
+    line=$(head -n 1 "$INSTALLED_MANIFEST")
+    printf '%s' "${line#prefix$'\t'}"
+  elif [[ -f "$UNINSTALL_SCRIPT" ]]; then
+    line=$(sed -n 's/^PREFIX=//p' "$UNINSTALL_SCRIPT" | head -n 1)
+    # The line was written with printf %q; read it back without running it.
+    printf '%b' "${line//\\/}"
+  fi
+}
+
+# Prints the files the previous install of this PREFIX recorded: from
+# install.manifest, or, for an install made before the manifest existed, from
+# the `removed <path>` lines of its uninstall.sh.
+previous_install_files() {
+  if [[ -f "$INSTALLED_MANIFEST" ]]; then
+    tail -n +2 "$INSTALLED_MANIFEST"
+  elif [[ -f "$UNINSTALL_SCRIPT" ]]; then
+    sed -n 's/.*; echo "    removed \(.*\)"; fi$/\1/p' "$UNINSTALL_SCRIPT"
+  fi
+}
+
+# A reinstall removes what the previous install of this PREFIX wrote, so a
+# file a newer release no longer ships (a module, a man page) does not stay
+# behind and shadow the new one. Only paths below PREFIX are touched. The
+# uninstall script of an install under another PREFIX is kept, renamed.
+remove_previous_install() {
+  local path kept removed=0 previous
+  previous=$(previous_install_prefix)
+  [[ -n "$previous" ]] || return 0
+  if [[ "$previous" != "$PREFIX" ]]; then
+    if [[ -f "$UNINSTALL_SCRIPT" ]]; then
+      kept="$BN_STATE_DIR/uninstall-$(date '+%Y%m%d%H%M%S').sh"
+      mv "$UNINSTALL_SCRIPT" "$kept"
+      log "note: the install under $previous keeps its uninstall script: $kept"
+    fi
+    rm -f "$INSTALLED_MANIFEST"
+    return 0
+  fi
+  while IFS= read -r path; do
+    [[ -n "$path" && "$path" == "$PREFIX/"* ]] || continue
+    if [[ -f "$path" || -L "$path" ]]; then
+      $SUDO rm -f "$path"
+      echo "    removed (previous install): $path" >>"$INSTALL_LOG"
+      removed=$((removed + 1))
+    fi
+  done < <(previous_install_files)
+  if ((removed > 0)); then
+    log "==> Removed $removed files of the previous install under $PREFIX"
+  fi
+}
+
 ask_prefix() {
   local choice custom
   if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -170,7 +230,7 @@ while (($# > 0)); do
       PREFIX="$2"; PREFIX_SET=1; shift 2 ;;
     --no-build) BUILD=0; shift ;;
     -h|--help)
-      if [[ -f "$0" ]]; then sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'
+      if [[ -f "$0" ]]; then sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
       else echo "usage: install.sh [--prefix DIR] [--no-build]  (PREFIX, BN_VERSION, BN_STATE_DIR env also honoured)"; fi
       exit 0 ;;
     *) echo "error: unknown argument '$1'" >&2; exit 2 ;;
@@ -383,6 +443,7 @@ diagdir="$PREFIX/share/bn/diagnostics"
 mandir="$PREFIX/share/man/man1"
 
 log "==> Installing to $PREFIX"
+remove_previous_install
 $SUDO install -d "$bindir" "$libdir" "$moddir" "$diagdir" "$mandir"
 echo "    ensured dirs: $bindir $libdir $moddir $diagdir $mandir" >>"$INSTALL_LOG"
 for name in $binaries; do
@@ -441,6 +502,14 @@ log "    $libdir/libbn_rt.a"
 log "    $moddir/ ($module_count modules)"
 log "    $diagdir/, $mandir/"
 
+# A module this install did not write (left by an install whose record is
+# lost) is found before the core's own names and can break IMPORT.
+for mod in "$moddir/"*.bn; do
+  [[ -f "$mod" ]] || continue
+  grep -qxF "$mod" "$MANIFEST" && continue
+  log "warning: $mod was not installed by this run; remove it if an older Basic Next install left it"
+done
+
 # Verify against the installed copy (not the build tree).
 log "==> Verifying"
 "$bindir/$interpreter" --version | tee -a "$INSTALL_LOG"
@@ -487,6 +556,7 @@ EOS
     printf 'if [[ -e %q || -L %q ]]; then $SUDO rm -f %q; echo "    removed %s"; fi\n' \
       "$path" "$path" "$path" "$path"
   done <<<"$rev_list"
+  printf 'rm -f %q\n' "$INSTALLED_MANIFEST"
   printf 'for d in %q %q %q %q %q; do\n' \
     "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn" "$mandir"
   cat <<'EOS'
@@ -500,6 +570,10 @@ echo "note: install.log under BN_STATE_DIR was kept; delete it manually if you w
 EOS
 } >"$UNINSTALL_SCRIPT"
 chmod +x "$UNINSTALL_SCRIPT"
+{
+  printf 'prefix\t%s\n' "$PREFIX"
+  cat "$MANIFEST"
+} >"$INSTALLED_MANIFEST"
 log "==> Wrote uninstall script: $UNINSTALL_SCRIPT"
 log "==> Install log: $INSTALL_LOG"
 
