@@ -149,7 +149,7 @@ A signal that already had a handler when the terminal mode changed keeps it.
   While the protocol is enabled, `IsDown` tracks live held-key state,
   key-release events update `IsDown` without being queued for `PollKey()`,
   and `Ctrl+C` interrupts the process only at the next `HOST.Keyboard` call,
-  which raises `SIGINT` after restoring the terminal mode. Any other value of
+  which raises `SIGINT` after restoring the terminal mode. `Ctrl+Z` and `Ctrl+\` neither suspend nor quit the process and, being `Ctrl` chords, are not queued (BDFL decision, 2026-12-17). Any other value of
   `BN_KEYBOARD_KITTY`, or none, leaves the protocol off.
 
 ## Errors and diagnostics
