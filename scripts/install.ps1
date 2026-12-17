@@ -142,6 +142,9 @@ function Remove-PreviousInstall {
     foreach ($path in $previous.Files) {
         if ([string]::IsNullOrEmpty($path)) { continue }
         if (-not $path.StartsWith("$here\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        # A recorded path is compared as text: one with a `.` or `..` component
+        # could name a file outside the prefix, so it is never removed.
+        if ($path -match '(^|[\\/])\.{1,2}([\\/]|$)') { continue }
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             Remove-Item -LiteralPath $path -Force
             Add-Content -Path $InstallLog -Value "    removed (previous install): $path"

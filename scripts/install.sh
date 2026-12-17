@@ -173,6 +173,11 @@ remove_previous_install() {
   fi
   while IFS= read -r path; do
     [[ -n "$path" && "$path" == "$PREFIX/"* ]] || continue
+    # A recorded path is compared as text: one with a `.` or `..` component
+    # could name a file outside PREFIX, so it is never removed.
+    case "/$path/" in
+      */../* | */./*) continue ;;
+    esac
     if [[ -f "$path" || -L "$path" ]]; then
       $SUDO rm -f "$path"
       echo "    removed (previous install): $path" >>"$INSTALL_LOG"

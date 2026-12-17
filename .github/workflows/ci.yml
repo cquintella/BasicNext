@@ -248,7 +248,7 @@ jobs:
           # one does not ship, and never a path outside the prefix.
           stale="$prefix/share/bn/modules/bn/BNStale.bn"
           printf 'stale\n' > "$stale"
-          printf '%s\n%s\n' "$stale" "$RUNNER_TEMP/check.bn" >> "$RUNNER_TEMP/bn-state/install.manifest"
+          printf '%s\n%s\n%s\n' "$stale" "$RUNNER_TEMP/check.bn" "$prefix/../check.bn" >> "$RUNNER_TEMP/bn-state/install.manifest"
           BN_STATE_DIR="$RUNNER_TEMP/bn-state" scripts/install.sh --no-build --prefix "$prefix"
           [[ ! -e "$stale" ]] || { echo "::error::reinstall left the previous install's $stale"; exit 1; }
           [[ -f "$RUNNER_TEMP/check.bn" ]] || { echo "::error::reinstall removed a path outside the prefix"; exit 1; }
@@ -299,7 +299,7 @@ jobs:
           # one does not ship, and never a path outside the prefix.
           $stale = "$prefix\share\bn\modules\bn\BNStale.bn"
           'stale' | Set-Content -Path $stale
-          Add-Content -Path "$env:BN_STATE_DIR\install.manifest" -Value @($stale, $check)
+          Add-Content -Path "$env:BN_STATE_DIR\install.manifest" -Value @($stale, $check, "$prefix\..\check.bn")
           powershell -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\installer\install.ps1" -Prefix $prefix -NoPathUpdate
           if ($LASTEXITCODE -ne 0) { throw "reinstall exited with $LASTEXITCODE" }
           if (Test-Path -LiteralPath $stale) { throw "reinstall left the previous install's $stale" }
