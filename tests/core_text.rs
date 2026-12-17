@@ -399,3 +399,72 @@ fn keyboard_state_hardening_escapes_modifiers_flush_and_ctrl_c() {
     assert_eq!(win.is_down(i32::from(b'A')), Some(false));
     assert_eq!(win.is_down(i32::from(b'a')), Some(false));
 }
+
+/// Queue rules of `language/0.7/keyboard.md`: modifier keys, Ctrl/Alt chords
+/// and releases never reach the `PollKey()` queue on any host; Shift alone is
+/// not a chord; ESC followed by a key inside the disambiguation delay is an
+/// Alt chord on legacy terminals.
+#[test]
+fn decided_rules_modifiers_and_chords_never_reach_the_queue() {
+    use bn_core_text::keyboard::{ESC_DISAMBIGUATION_MS, KeyboardState};
+    use bn_types::error_codes::keyboard as kb;
+
+    // Legacy terminal: Ctrl+a (0x01) and Alt+a (ESC a) are dropped; ESC alone
+    // after the delay and plain keys still queue.
+    let mut legacy = KeyboardState::new(false);
+    legacy.feed_bytes_at(b"\x01\x1ba", 0);
+    assert_eq!(
+        legacy.poll_key(),
+        kb::KEY_NONE,
+        "legacy Ctrl/Alt chord queued"
+    );
+    legacy.feed_bytes_at(b"\x1b", 100);
+    legacy.finish_pending_escape_at(100 + ESC_DISAMBIGUATION_MS);
+    legacy.feed_bytes_at(b"b\r\t\x7f", 200);
+    assert_eq!(legacy.poll_key(), kb::KEY_ESC);
+    assert_eq!(legacy.poll_key(), i32::from(b'b'));
+    assert_eq!(legacy.poll_key(), kb::KEY_ENTER);
+    assert_eq!(legacy.poll_key(), kb::KEY_TAB);
+    assert_eq!(legacy.poll_key(), kb::KEY_BACKSPACE);
+    assert_eq!(legacy.poll_key(), kb::KEY_NONE);
+
+    // Kitty: modifier presses and repeats, Ctrl/Alt/Ctrl+Shift chords and
+    // Ctrl+Z / Ctrl+\ are not queued; Shift+a is not a chord.
+    let mut kitty = KeyboardState::new(true);
+    kitty.feed_bytes_at(
+        b"\x1b[57441;2:1u\x1b[57441;2:2u\x1b[57441;1:3u\
+          \x1b[57442;5:1u\x1b[57443;3:1u\
+          \x1b[97;5:1u\x1b[97;3:1u\x1b[99:67;6:1u\x1b[122;5:1u\x1b[92;5:1u",
+        0,
+    );
+    assert_eq!(
+        kitty.poll_key(),
+        kb::KEY_NONE,
+        "Kitty modifier or chord queued"
+    );
+    assert!(!kitty.take_ctrl_c_requested());
+    kitty.feed_bytes_at(b"\x1b[97:65;2:1u\x1b[98u", 0);
+    assert_eq!(kitty.poll_key(), i32::from(b'A'));
+    assert_eq!(kitty.poll_key(), i32::from(b'b'));
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
+
+    // Win32: modifier presses and auto-repeat are not queued; a letter typed
+    // while Ctrl or Alt is held is a chord.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_key(0x10, 0, true); // VK_SHIFT
+    win.feed_win32_key(0x10, 0, true); // auto-repeat
+    win.feed_win32_key(0x10, 0, false);
+    assert_eq!(win.poll_key(), kb::KEY_NONE, "Win32 modifier queued");
+    win.feed_win32_key(0x11, 0, true); // VK_CONTROL
+    win.feed_win32_key(0x41, 0x01, true); // Ctrl+A
+    win.feed_win32_key(0x41, 0x01, false);
+    win.feed_win32_key(0x11, 0, false);
+    win.feed_win32_key(0x12, 0, true); // VK_MENU
+    win.feed_win32_key(0x41, u16::from(b'a'), true); // Alt+a
+    win.feed_win32_key(0x41, u16::from(b'a'), false);
+    win.feed_win32_key(0x12, 0, false);
+    assert_eq!(win.poll_key(), kb::KEY_NONE, "Win32 chord queued");
+    win.feed_win32_key(0x42, u16::from(b'b'), true);
+    assert_eq!(win.poll_key(), i32::from(b'b'));
+    assert_eq!(win.poll_key(), kb::KEY_NONE);
+}

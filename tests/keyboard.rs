@@ -775,3 +775,431 @@ FLUSH TRUE HOST.Keyboard.Flush
     assert!(host_allowed.provides_keyboard());
     assert!(!host_allowed.without_keyboard().provides_keyboard());
 }
+
+// ---------------------------------------------------------------------------
+// Decided rules of `language/0.7/keyboard.md` (queue contents,
+// Kitty opt-in, job control), each run on `bni` and the compiled program.
+// ---------------------------------------------------------------------------
+
+/// Kitty support query the runtime sends before enabling the protocol.
+#[cfg(unix)]
+const KITTY_QUERY: &[u8] = b"\x1b[?u";
+/// A terminal's answer: current flags 0, then primary device attributes.
+#[cfg(unix)]
+const KITTY_ANSWER: &[u8] = b"\x1b[?0u\x1b[?62;22c";
+/// Kitty progressive enhancement push.
+#[cfg(unix)]
+const KITTY_PUSH_PREFIX: &str = "\x1b[>";
+
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "Reads termios local flags of a PTY slave")]
+fn pty_local_flags(slave: &fs::File) -> libc::tcflag_t {
+    use std::os::unix::io::AsRawFd;
+    let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
+    // SAFETY: queries termios on an open PTY slave fd.
+    let rc = unsafe { libc::tcgetattr(slave.as_raw_fd(), term.as_mut_ptr()) };
+    assert_eq!(rc, 0, "tcgetattr on PTY slave failed");
+    // SAFETY: initialized by `tcgetattr`.
+    unsafe { term.assume_init() }.c_lflag
+}
+
+/// Result of one decided-rules PTY session.
+#[cfg(unix)]
+struct RulesSession {
+    stdout: String,
+    /// `c_lflag` of the stdin PTY sampled when the first marker arrived.
+    lflag_at_first_marker: libc::tcflag_t,
+}
+
+/// Runs `cmd` with stdin and stdout on PTYs, a clean keyboard environment plus
+/// `env`, answering the Kitty query only when `answer_kitty` is set.
+#[cfg(unix)]
+fn run_rules_session(
+    mut cmd: Command,
+    env: &[(&str, &str)],
+    answer_kitty: bool,
+    script: &[(&str, &[u8])],
+) -> RulesSession {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+
+    let (mut in_master, in_slave) = open_pty_pair();
+    let (mut out_master, out_slave) = open_pty_pair();
+    let mut responder = in_master.try_clone().expect("clone stdin PTY master");
+    let stdin_slave = in_slave.try_clone().expect("clone stdin PTY slave");
+    let stdout_slave = out_slave.try_clone().expect("clone stdout PTY slave");
+
+    cmd.env_remove("BN_KEYBOARD_KITTY")
+        .env_remove("KITTY_WINDOW_ID")
+        .env_remove("TMUX")
+        .env_remove("STY")
+        .env("TERM", "xterm-256color");
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    let mut child = cmd
+        .stdin(Stdio::from(stdin_slave))
+        .stdout(Stdio::from(stdout_slave))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn child on stdin+stdout PTYs");
+    drop(cmd);
+    drop(out_slave);
+
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 256];
+        let mut answered = false;
+        loop {
+            match out_master.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+            if answer_kitty && !answered && buf.windows(KITTY_QUERY.len()).any(|w| w == KITTY_QUERY)
+            {
+                answered = true;
+                drop(responder.write_all(KITTY_ANSWER));
+                drop(responder.flush());
+            }
+        }
+        String::from_utf8_lossy(&buf).replace("\r\n", "\n")
+    });
+
+    let mut err_reader = BufReader::new(child.stderr.take().expect("piped stderr"));
+    let mut stderr_log = String::new();
+    let mut lflag_at_first_marker = None;
+    for (marker, send_bytes) in script {
+        loop {
+            let mut line = String::new();
+            let n = err_reader.read_line(&mut line).expect("read child stderr");
+            assert!(n > 0, "child exited before {marker:?}; stderr={stderr_log}");
+            stderr_log.push_str(&line);
+            if line.trim() == *marker {
+                break;
+            }
+        }
+        lflag_at_first_marker.get_or_insert_with(|| pty_local_flags(&in_slave));
+        if !send_bytes.is_empty() {
+            in_master.write_all(send_bytes).expect("write keys to PTY");
+            in_master.flush().expect("flush PTY master");
+        }
+    }
+    let status = child.wait().expect("wait child");
+    drop(err_reader.read_to_string(&mut stderr_log));
+    let stdout = out_reader.join().expect("join stdout PTY reader");
+    assert!(
+        status.success(),
+        "child failed ({status:?}): stdout={stdout:?} stderr={stderr_log:?}"
+    );
+    assert!(
+        pty_is_canonical_and_echo(&in_slave),
+        "PTY canonical+echo mode was NOT restored on child exit"
+    );
+    RulesSession {
+        stdout,
+        lflag_at_first_marker: lflag_at_first_marker.expect("script has a marker"),
+    }
+}
+
+/// Program: enters keyboard mode, signals READY, waits for one queued key
+/// (3 s), prints it, whether more keys are queued, and `IsDown` support.
+#[cfg(unix)]
+const RULES_PROGRAM: &str = r#"
+IMPORT HOST.Keyboard AS KB
+IMPORT HOST.Clock AS Clock
+
+FUNCTION Start() AS VOID
+    LET _init AS BOOLEAN OR Error = KB.KeyAvailable()
+    EPRINT "READY"
+    LET deadline AS INT64 = Clock.Timer() + 3000000000
+    LET key AS INTEGER = 0
+    WHILE key = 0 AND Clock.Timer() < deadline
+        LET polled AS INTEGER OR Error = KB.PollKey()
+        IF polled IS INTEGER THEN
+            key = polled
+        END IF
+    END WHILE
+    LET more AS BOOLEAN OR Error = KB.KeyAvailable()
+    IF more IS BOOLEAN THEN
+        PRINT "KEY", key, more
+    END IF
+    LET down AS BOOLEAN OR Error = KB.IsDown(KB.KEY_SHIFT)
+    IF down IS Error THEN
+        PRINT "ISDOWN UNSUPPORTED", down.Code = KB.UNSUPPORTED
+    ELSE
+        PRINT "ISDOWN SUPPORTED"
+    END IF
+END FUNCTION
+"#;
+
+#[cfg(unix)]
+fn rules_backends(dir: &TestDir, name: &str) -> [(&'static str, Command); 2] {
+    let (source_path, binary_path) = compile_program(dir, name, RULES_PROGRAM);
+    let mut interp = bni();
+    interp.args(["run"]).arg(&source_path);
+    [("bni", interp), ("bnc", Command::new(binary_path))]
+}
+
+/// Kitty off by default: without the opt-in the protocol stays off even in a terminal that
+/// names itself Kitty, so the terminal keeps turning Ctrl+C into SIGINT.
+#[cfg(unix)]
+#[test]
+fn decided_rules_kitty_off_by_default_keeps_isig() {
+    let dir = TestDir::new("keyboard-rules-default").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_default") {
+        let session = run_rules_session(
+            cmd,
+            &[("TERM", "xterm-kitty"), ("KITTY_WINDOW_ID", "1")],
+            true,
+            &[("READY", b"q")],
+        );
+        assert_ne!(
+            session.lflag_at_first_marker & libc::ISIG,
+            0,
+            "{label}: ISIG cleared without the opt-in"
+        );
+        assert!(
+            !session.stdout.contains(KITTY_PUSH_PREFIX),
+            "{label}: Kitty enabled without the opt-in: {:?}",
+            session.stdout
+        );
+        assert!(
+            session.stdout.contains("KEY 113 FALSE\n")
+                && session.stdout.contains("ISDOWN UNSUPPORTED TRUE\n"),
+            "{label}: {:?}",
+            session.stdout
+        );
+    }
+}
+
+/// Kitty opt-in: `BN_KEYBOARD_KITTY=1` enables the protocol only after the terminal
+/// answers the support query; a silent terminal leaves it off.
+#[cfg(unix)]
+#[test]
+fn decided_rules_kitty_opt_in_requires_the_terminal_answer() {
+    let dir = TestDir::new("keyboard-rules-silent").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_silent") {
+        let session = run_rules_session(
+            cmd,
+            &[("BN_KEYBOARD_KITTY", "1"), ("TERM", "xterm-kitty")],
+            false,
+            &[("READY", b"q")],
+        );
+        assert!(
+            session.stdout.contains("\x1b[?u"),
+            "{label}: opt-in did not query the terminal: {:?}",
+            session.stdout
+        );
+        assert!(
+            !session.stdout.contains(KITTY_PUSH_PREFIX),
+            "{label}: Kitty enabled without an answer: {:?}",
+            session.stdout
+        );
+        assert!(
+            session.stdout.contains("ISDOWN UNSUPPORTED TRUE\n"),
+            "{label}: {:?}",
+            session.stdout
+        );
+    }
+}
+
+/// Queue rules under the Kitty opt-in with an answering terminal, modifier
+/// presses, Ctrl/Alt chords, Ctrl+Z and Ctrl+\ are not queued and do not stop
+/// or quit the process; the next plain key is the first one queued.
+#[cfg(unix)]
+#[test]
+fn decided_rules_kitty_opt_in_queues_no_modifier_or_chord() {
+    let dir = TestDir::new("keyboard-rules-kitty").expect("create test dir");
+    let keys: &[u8] = b"\x1b[57441;2:1u\x1b[57441;2:2u\x1b[57441;1:3u\
+\x1b[97;5:1u\x1b[97;3:1u\x1b[122;5:1u\x1b[92;5:1u\x1b[98u";
+    for (label, cmd) in rules_backends(&dir, "kb_rules_kitty") {
+        let session = run_rules_session(
+            cmd,
+            &[("BN_KEYBOARD_KITTY", "1"), ("TERM", "xterm-kitty")],
+            true,
+            &[("READY", keys)],
+        );
+        assert!(
+            session.stdout.contains(KITTY_PUSH_PREFIX),
+            "{label}: answered opt-in did not enable Kitty: {:?}",
+            session.stdout
+        );
+        assert!(
+            session.stdout.contains("KEY 98 FALSE\n")
+                && session.stdout.contains("ISDOWN SUPPORTED\n"),
+            "{label}: {:?}",
+            session.stdout
+        );
+    }
+}
+
+/// Chord rule on a legacy terminal: Ctrl+a and ESC+a inside the disambiguation delay
+/// are chords and are not queued.
+#[cfg(unix)]
+#[test]
+fn decided_rules_legacy_chords_are_not_queued() {
+    let dir = TestDir::new("keyboard-rules-legacy").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_legacy") {
+        let session = run_rules_session(cmd, &[], false, &[("READY", b"\x01\x1bab")]);
+        assert!(
+            session.stdout.contains("KEY 98 FALSE\n"),
+            "{label}: {:?}",
+            session.stdout
+        );
+    }
+}
+
+/// Waits up to `limit` for `pid` to report a stop (`true`) or keeps running.
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "waitpid with WUNTRACED on the spawned child")]
+fn wait_for_stop(pid: libc::pid_t, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        let mut status = 0;
+        // SAFETY: non-blocking wait on our own child; `status` is a valid out-pointer.
+        let rc = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG | libc::WUNTRACED) };
+        if rc == pid && libc::WIFSTOPPED(status) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// Waits up to `limit` for the PTY to leave canonical+echo mode.
+#[cfg(unix)]
+fn wait_for_raw(slave: &fs::File, limit: std::time::Duration) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < limit {
+        if !pty_is_canonical_and_echo(slave) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// Spawns `cmd` on a stdin PTY with default dispositions for the job-control
+/// signals and waits for its READY marker.
+#[cfg(unix)]
+#[allow(
+    unsafe_code,
+    reason = "Restores default signal dispositions before exec"
+)]
+fn spawn_job_control_child(
+    mut cmd: Command,
+) -> (
+    std::process::Child,
+    fs::File,
+    fs::File,
+    std::io::BufReader<std::process::ChildStderr>,
+) {
+    use std::io::BufRead;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    let (master, slave) = open_pty_pair();
+    let stdin_slave = slave.try_clone().expect("clone PTY slave");
+    let default_job_signals = || {
+        // A job of its own, like a shell job: a stop signal sent to an orphaned
+        // process group is discarded, so the child leads a new group whose
+        // parent, this test, sits in another group of the same session.
+        // SAFETY: `setpgid` is async-signal-safe.
+        unsafe { libc::setpgid(0, 0) };
+        for signal in [libc::SIGINT, libc::SIGTSTP, libc::SIGCONT, libc::SIGQUIT] {
+            // SAFETY: restores the default disposition of one signal.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
+        Ok(())
+    };
+    // SAFETY: the hook only calls `setpgid` and `signal`, both async-signal-safe.
+    unsafe { cmd.pre_exec(default_job_signals) };
+    let mut child = cmd
+        .env_remove("BN_KEYBOARD_KITTY")
+        .stdin(Stdio::from(stdin_slave))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn job-control child");
+    let mut err_reader = std::io::BufReader::new(child.stderr.take().expect("piped stderr"));
+    loop {
+        let mut line = String::new();
+        let n = err_reader.read_line(&mut line).expect("read stderr");
+        assert!(n > 0, "child exited before READY");
+        if line.trim() == "READY" {
+            break;
+        }
+    }
+    assert!(
+        wait_for_raw(&slave, std::time::Duration::from_secs(2)),
+        "child never left canonical mode"
+    );
+    (child, master, slave, err_reader)
+}
+
+/// Job control: SIGTSTP restores the terminal before the process stops; SIGCONT
+/// re-applies the keyboard mode and discards input typed while stopped.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code, reason = "Sends job-control signals to the spawned child")]
+fn decided_rules_sigtstp_restores_and_sigcont_reapplies_discarding_input() {
+    use std::io::Write;
+    use std::time::Duration;
+
+    let dir = TestDir::new("keyboard-rules-tstp").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_tstp") {
+        let (child, mut master, slave, _err) = spawn_job_control_child(cmd);
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
+        // SAFETY: signals the spawned test child.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGTSTP) }, 0);
+        let stopped = wait_for_stop(pid, Duration::from_secs(2));
+        let restored = pty_is_canonical_and_echo(&slave);
+        master.write_all(b"x").expect("type while stopped");
+        master.flush().expect("flush PTY master");
+        // SAFETY: signals the spawned test child.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+        let reapplied = wait_for_raw(&slave, Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(100));
+        master.write_all(b"y").expect("type after resume");
+        master.flush().expect("flush PTY master");
+        let output = child.wait_with_output().expect("wait child");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stopped, "{label}: SIGTSTP did not stop the process");
+        assert!(
+            restored,
+            "{label}: SIGTSTP stopped with the terminal in keyboard mode"
+        );
+        assert!(
+            reapplied,
+            "{label}: SIGCONT did not re-apply the keyboard mode"
+        );
+        assert!(
+            stdout.contains("KEY 121 FALSE\n"),
+            "{label}: input typed while stopped was not discarded: {stdout:?}"
+        );
+        assert!(
+            pty_is_canonical_and_echo(&slave),
+            "{label}: not restored at exit"
+        );
+    }
+}
+
+/// Job control: SIGQUIT restores the terminal before its default action.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code, reason = "Sends SIGQUIT to the spawned child")]
+fn decided_rules_sigquit_restores_before_its_default_action() {
+    let dir = TestDir::new("keyboard-rules-quit").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_quit") {
+        let (mut child, _master, slave, _err) = spawn_job_control_child(cmd);
+        let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
+        // SAFETY: signals the spawned test child.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGQUIT) }, 0);
+        let status = child.wait().expect("wait child");
+        assert!(!status.success(), "{label}: survived SIGQUIT: {status:?}");
+        assert!(
+            pty_is_canonical_and_echo(&slave),
+            "{label}: SIGQUIT left the terminal in keyboard mode"
+        );
+    }
+}
