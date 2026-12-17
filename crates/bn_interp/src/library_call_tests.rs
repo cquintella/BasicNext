@@ -369,3 +369,246 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
     );
     assert_eq!(frame.with_context(|ctx| call_arc_release(ctx, task)), 0);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_create_private and file_discard slots"
+)]
+#[test]
+fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-private-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |name: &str| {
+        std::ffi::CString::new(dir.join(name).to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let existing = dir.join("existing.txt");
+    std::fs::write(&existing, "keep").expect("seed file");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&existing, dir.join("link.txt")).expect("symlink");
+
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+
+        // A new file: created, owner-only, writable, then discarded.
+        let mut handle = 777_u64;
+        let path = cstr("new.bin");
+        assert_eq!(
+            (table.file_create_private)(host, path.as_ptr(), &raw mut handle),
+            bn_abi::BN_OK
+        );
+        assert_ne!(handle, 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(dir.join("new.bin"))
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "owner-only file");
+        }
+        assert_eq!(
+            (table.file_write)(host, handle, b"partial".as_ptr(), 7),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_discard)(host, handle), bn_abi::BN_OK);
+        assert!(!dir.join("new.bin").exists(), "discard removes the file");
+        // The discarded handle is gone: a second discard and a write refuse.
+        assert_eq!(
+            (table.file_discard)(host, handle),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+        assert_eq!(
+            (table.file_write)(host, handle, b"x".as_ptr(), 1),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+
+        let taken = cstr("existing.txt");
+
+        // A handle from file_open is never discarded, and the file stays.
+        let mut opened = 0_u64;
+        assert_eq!(
+            (table.file_open)(
+                host,
+                taken.as_ptr(),
+                bn_abi::BN_FILE_OPEN_READ,
+                &raw mut opened
+            ),
+            bn_abi::BN_OK
+        );
+        assert_eq!(
+            (table.file_discard)(host, opened),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+        assert_eq!((table.file_close)(host, opened), bn_abi::BN_OK);
+        // Unknown handle.
+        assert_eq!(
+            (table.file_discard)(host, 9_999),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+
+        // file_close on a private file keeps it.
+        let closed = cstr("closed.bin");
+        assert_eq!(
+            (table.file_create_private)(host, closed.as_ptr(), &raw mut handle),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_close)(host, handle), bn_abi::BN_OK);
+        assert_eq!(
+            (table.file_discard)(host, handle),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+    });
+    assert!(
+        dir.join("closed.bin").exists(),
+        "file_close keeps a private file"
+    );
+    assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_discard across library owners"
+)]
+#[test]
+fn library_call_private_file_is_discarded_only_by_the_library_that_created_it() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-private-owner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let held = std::ffi::CString::new(dir.join("held.bin").to_string_lossy().as_bytes())
+        .expect("cstr path");
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    let mut kept = 0_u64;
+    call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.file_create_private)(ctx.host_context, held.as_ptr(), &raw mut kept),
+            bn_abi::BN_OK
+        );
+    });
+    // Another library cannot discard it.
+    call.set_owner(crate::LibraryOwner::from(&b"bn_other"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.file_discard)(ctx.host_context, kept),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
+    });
+    assert!(
+        dir.join("held.bin").exists(),
+        "another library's discard removes nothing"
+    );
+    call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!((table.file_discard)(ctx.host_context, kept), bn_abi::BN_OK);
+    });
+    assert!(!dir.join("held.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_create_private under write refusal"
+)]
+#[test]
+fn library_call_private_file_creation_obeys_the_write_policy() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-private-ro-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = std::ffi::CString::new(dir.join("new.bin").to_string_lossy().as_bytes())
+        .expect("cstr path");
+    let mut read_only = bn_rt::Policy::unrestricted();
+    read_only.fs_mut().set_read_only();
+    let mut denied = bn_rt::Policy::unrestricted();
+    denied.deny_filesystem();
+    for policy in [read_only, denied] {
+        let mut out = Vec::new();
+        let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.with_context(|ctx| {
+            // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+            let table = unsafe { *ctx.host };
+            let mut handle = 777_u64;
+            assert_eq!(
+                (table.file_create_private)(ctx.host_context, path.as_ptr(), &raw mut handle),
+                bn_abi::HOST_ERR_PERMISSION_DENIED
+            );
+            assert_eq!(handle, 0);
+        });
+    }
+    assert!(!dir.join("new.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_create_private refusals"
+)]
+#[test]
+fn library_call_private_file_creation_refuses_existing_entries_and_invalid_input() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-private-refuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |name: &str| {
+        std::ffi::CString::new(dir.join(name).to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let existing = dir.join("existing.txt");
+    std::fs::write(&existing, "keep").expect("seed file");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&existing, dir.join("link.txt")).expect("symlink");
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+        let mut handle;
+        // Exclusive: an existing file and a symbolic link are refused, unchanged.
+        handle = 777;
+        let taken = cstr("existing.txt");
+        assert_eq!(
+            (table.file_create_private)(host, taken.as_ptr(), &raw mut handle),
+            bn_abi::HOST_ERR_ALREADY_EXISTS
+        );
+        assert_eq!(handle, 0);
+        #[cfg(unix)]
+        {
+            handle = 777;
+            let link = cstr("link.txt");
+            assert_eq!(
+                (table.file_create_private)(host, link.as_ptr(), &raw mut handle),
+                bn_abi::HOST_ERR_ALREADY_EXISTS
+            );
+            assert_eq!(handle, 0);
+        }
+
+        // Invalid input: empty path and a null out slot.
+        handle = 777;
+        let empty = std::ffi::CString::new("").expect("cstr");
+        assert_eq!(
+            (table.file_create_private)(host, empty.as_ptr(), &raw mut handle),
+            bn_abi::HOST_ERR_INVALID_INPUT
+        );
+        assert_eq!(handle, 0);
+        let other = cstr("other.bin");
+        assert_eq!(
+            (table.file_create_private)(host, other.as_ptr(), std::ptr::null_mut()),
+            bn_abi::HOST_ERR_INVALID_INPUT
+        );
+        assert!(!dir.join("other.bin").exists());
+    });
+    assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
+    let _ = std::fs::remove_dir_all(&dir);
+}

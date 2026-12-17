@@ -381,6 +381,16 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().open(path, mode)
     }
 
+    fn create_private_path(&self, path: &Path) -> io::Result<File> {
+        use bn_rt::FsEntryPolicy as _;
+        self.policy.fs().create_private_file(path)
+    }
+
+    fn remove_path(&self, path: &Path) -> io::Result<()> {
+        use bn_rt::FsEntryPolicy as _;
+        self.policy.fs().remove_file(path)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         let mut files = self
             .files

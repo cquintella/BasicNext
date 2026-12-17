@@ -262,6 +262,32 @@ pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -
 /// an unknown/closed handle, or the mapped `HOST_ERR_*` code on I/O failure.
 pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
 
+/// Creates `path` as a new owner-only regular file (the semantics of
+/// `FS.OpenNew`) under the live host write policy and writes its host-owned
+/// handle into `*out_file`.
+///
+/// Consumer: native providers writing derived data that must never be left
+/// partial (they take it back with [`BnFileDiscard`]).
+/// Ownership/lifetime: as [`BnFileOpen`]; the handle belongs to the calling
+/// library, counts in the library-file bound and is closed by `file_close`
+/// (keeping the file) or `file_discard` (removing it).
+/// Failure: sets `*out_file = 0` before any check. Returns
+/// [`HOST_ERR_INVALID_INPUT`] on a null/empty/invalid path or null `out_file`,
+/// [`HOST_ERR_ALREADY_EXISTS`] when any entry (a symbolic link included) is at
+/// `path`, [`HOST_ERR_PERMISSION_DENIED`] when the write policy refuses it,
+/// [`HOST_ERR_OTHER`] past the bound (nothing created), or the mapped code.
+pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
+
+/// Closes `file` and removes the file it names, when the calling library
+/// created it with [`BnFileCreatePrivate`] and it is still open.
+///
+/// Consumer: native providers taking back a partial private file.
+/// Ownership/lifetime: consumes the handle on success and on a failed removal.
+/// Failure: [`HOST_ERR_BROKEN_PIPE`] for any other handle (opened with
+/// `file_open`, unknown, closed, or another library's), closing and removing
+/// nothing; the mapped `HOST_ERR_*` code when the removal fails after the close.
+pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -286,6 +312,8 @@ pub struct bn_host_v1 {
     pub string_release: BnStringRelease,
     pub file_open: BnFileOpen,
     pub file_read: BnFileRead,
+    pub file_create_private: BnFileCreatePrivate,
+    pub file_discard: BnFileDiscard,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -346,6 +374,8 @@ impl bn_host_v1 {
         string_release: BnStringRelease,
         file_open: BnFileOpen,
         file_read: BnFileRead,
+        file_create_private: BnFileCreatePrivate,
+        file_discard: BnFileDiscard,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -367,6 +397,8 @@ impl bn_host_v1 {
             string_release,
             file_open,
             file_read,
+            file_create_private,
+            file_discard,
         }
     }
 }

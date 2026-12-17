@@ -546,3 +546,107 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_create_private and file_discard host-table slots of a compiled program"
+)]
+#[test]
+fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_private() {
+    let _guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-host-abi-private-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr =
+        |name: &str| CString::new(dir.join(name).to_string_lossy().as_bytes()).expect("cstr");
+
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let open_before = super::program_files().len();
+
+    let mut handle = 777_u64;
+    let path = cstr("sealed.bin");
+    assert_eq!(
+        (table.file_create_private)(context, path.as_ptr(), &raw mut handle),
+        BN_OK
+    );
+    assert_ne!(handle, 0);
+    assert_eq!(
+        (table.file_write)(context, handle, b"abc".as_ptr(), 3),
+        BN_OK
+    );
+    let mut again = 777_u64;
+    assert_eq!(
+        (table.file_create_private)(context, path.as_ptr(), &raw mut again),
+        bn_abi::HOST_ERR_ALREADY_EXISTS
+    );
+    assert_eq!(again, 0);
+    assert_eq!((table.file_discard)(context, handle), BN_OK);
+    assert!(!dir.join("sealed.bin").exists());
+    assert_eq!(super::program_files().len(), open_before);
+
+    // A file_open handle is refused by file_discard and the file stays.
+    std::fs::write(dir.join("plain.txt"), "keep").expect("seed");
+    let plain = cstr("plain.txt");
+    let mut opened = 0_u64;
+    assert_eq!(
+        (table.file_open)(
+            context,
+            plain.as_ptr(),
+            bn_abi::BN_FILE_OPEN_READ,
+            &raw mut opened
+        ),
+        BN_OK
+    );
+    assert_eq!(
+        (table.file_discard)(context, opened),
+        bn_abi::HOST_ERR_BROKEN_PIPE
+    );
+    assert_eq!((table.file_close)(context, opened), BN_OK);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("plain.txt")).expect("read"),
+        "keep"
+    );
+
+    // The bound of 256 library files: past it, nothing is created.
+    let mut held = Vec::new();
+    for index in 0..(crate::host_table_abi::MAX_OPEN_LIBRARY_FILES - open_before) {
+        let mut slot = 0_u64;
+        let name = cstr(&format!("f{index}.bin"));
+        assert_eq!(
+            (table.file_create_private)(context, name.as_ptr(), &raw mut slot),
+            BN_OK
+        );
+        held.push(slot);
+    }
+    let mut over = 777_u64;
+    let past = cstr("past.bin");
+    assert_eq!(
+        (table.file_create_private)(context, past.as_ptr(), &raw mut over),
+        bn_abi::HOST_ERR_OTHER
+    );
+    assert_eq!(over, 0);
+    assert!(!dir.join("past.bin").exists(), "no file past the bound");
+    for slot in held {
+        assert_eq!((table.file_discard)(context, slot), BN_OK);
+    }
+    assert_eq!(super::program_files().len(), open_before);
+
+    // A filesystem-denying ceiling refuses creation.
+    assert_eq!(
+        super::bn_rt_policy_init(
+            crate::policy::POLICY_VERSION,
+            crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
+        ),
+        crate::policy::POLICY_OK
+    );
+    let mut denied = 777_u64;
+    assert_eq!(
+        (table.file_create_private)(context, path.as_ptr(), &raw mut denied),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(denied, 0);
+    assert!(!dir.join("sealed.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

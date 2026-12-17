@@ -69,6 +69,16 @@ impl HostServices for ProgramHost {
         crate::policy::open_path(path, mode)
     }
 
+    fn create_private_path(&self, path: &Path) -> io::Result<File> {
+        use bn_core_fs::FsEntryPolicy as _;
+        crate::policy::current().fs().create_private_file(path)
+    }
+
+    fn remove_path(&self, path: &Path) -> io::Result<()> {
+        use bn_core_fs::FsEntryPolicy as _;
+        crate::policy::current().fs().remove_file(path)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         body(&mut program_files(), self.owner)
     }

@@ -537,7 +537,7 @@ impl Policy {
 /// `bn_rt_policy_init`.
 static POLICY: RwLock<Policy> = RwLock::new(Policy::unrestricted());
 
-fn current() -> RwLockReadGuard<'static, Policy> {
+pub(crate) fn current() -> RwLockReadGuard<'static, Policy> {
     POLICY.read().unwrap_or_else(PoisonError::into_inner)
 }
 

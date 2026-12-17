@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::fs::File;
 use std::io::{self, Read as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_OTHER, bn_host_v1};
@@ -108,6 +108,19 @@ pub trait HostServices {
     ///
     /// The policy refuses the path, or the open failed.
     fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File>;
+    /// Creates `path` as a new owner-only regular file under the policy's
+    /// write rules (`FS.OpenNew`).
+    ///
+    /// # Errors
+    ///
+    /// An entry is already there, the policy refuses the path, or the create failed.
+    fn create_private_path(&self, path: &Path) -> io::Result<File>;
+    /// Removes the regular file at `path` under the policy's write rules.
+    ///
+    /// # Errors
+    ///
+    /// The policy refuses the path, or the remove failed.
+    fn remove_path(&self, path: &Path) -> io::Result<()>;
     /// Runs `body` with this host's file table and the owner of the call:
     /// the archive of the calling library (empty outside a library call).
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
@@ -159,6 +172,8 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         host_string_release,
         file_open_mode::<S>,
         file_read::<S>,
+        file_create_private::<S>,
+        file_discard::<S>,
     )
 }
 
@@ -183,6 +198,9 @@ pub const MAX_OPEN_LIBRARY_FILES: usize = 256;
 struct OpenFile {
     owner: Box<[u8]>,
     file: Arc<Mutex<File>>,
+    /// The absolute path of a file `file_create_private` made, which only
+    /// `file_discard` removes; `None` for any other file.
+    private: Option<PathBuf>,
 }
 
 impl Default for HostFiles {
@@ -229,6 +247,25 @@ impl HostFiles {
 
     /// Keeps `file` for `owner` and gives its handle.
     pub(crate) fn insert_for(&mut self, owner: &[u8], file: File) -> io::Result<u64> {
+        self.insert_entry(owner, file, None)
+    }
+
+    /// Keeps a private file created at `path` for `owner` and gives its handle.
+    pub(crate) fn insert_private_for(
+        &mut self,
+        owner: &[u8],
+        file: File,
+        path: PathBuf,
+    ) -> io::Result<u64> {
+        self.insert_entry(owner, file, Some(path))
+    }
+
+    fn insert_entry(
+        &mut self,
+        owner: &[u8],
+        file: File,
+        private: Option<PathBuf>,
+    ) -> io::Result<u64> {
         if self.files.len() >= MAX_OPEN_LIBRARY_FILES {
             return Err(io::Error::other(bn_catalog::text(
                 "file",
@@ -243,6 +280,7 @@ impl HostFiles {
         let open = OpenFile {
             owner: owner.into(),
             file: Arc::new(Mutex::new(file)),
+            private,
         };
         drop(self.files.insert(handle, open));
         Ok(handle)
@@ -255,6 +293,17 @@ impl HostFiles {
             .get(&handle)
             .filter(|open| *open.owner == *owner)
             .map(|open| Arc::clone(&open.file))
+    }
+
+    /// Takes `handle` out of the table when `owner` created it with
+    /// `file_create_private`, giving the path to remove; any other handle is
+    /// left as it is.
+    fn discard_for(&mut self, owner: &[u8], handle: u64) -> Option<PathBuf> {
+        let open = self.files.get(&handle)?;
+        if *open.owner != *owner || open.private.is_none() {
+            return None;
+        }
+        self.files.remove(&handle).and_then(|open| open.private)
     }
 
     /// Closes `handle` when `owner` opened it.
@@ -393,31 +442,69 @@ extern "C" fn console_flush<S: HostServices>(host: *mut c_void) -> i32 {
     })
 }
 
-#[allow(unsafe_code, reason = "reads the bounded path")]
+/// How a library asks for a file.
+#[derive(Clone, Copy)]
+enum Opening {
+    /// `file_open_mode`: an open in one mode.
+    Mode(OpenMode),
+    /// `file_create_private`: a new owner-only file that `file_discard` can take back.
+    Private,
+}
+
 fn open_file<S: HostServices>(
     host: *mut c_void,
     path: *const c_char,
     mode: i32,
 ) -> io::Result<u64> {
     let mode = open_mode_from_abi(mode).ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    open_entry::<S>(host, path, Opening::Mode(mode))
+}
+
+#[allow(unsafe_code, reason = "reads the bounded path")]
+fn open_entry<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    opening: Opening,
+) -> io::Result<u64> {
     // SAFETY: `path` is a NUL-terminated C string from the library call.
     let text = unsafe { bn_abi::bounded_non_empty_text(path) }
         .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    let requested = PathBuf::from(text);
+    // A private file is remembered by its absolute path, fixed now, so a later
+    // change of the current directory never redirects `file_discard`.
+    let path = match opening {
+        Opening::Mode(_) => requested,
+        Opening::Private => std::path::absolute(&requested)?,
+    };
     with_services::<S, _>(host, |services| {
         if !services.allows(POLICY_FILESYSTEM) {
             return Err(error(io::ErrorKind::PermissionDenied));
         }
         services.with_files(|files, _| files.reserve())?;
-        match services.open_path(Path::new(&text), mode) {
-            Ok(opened) => services.with_files(|files, owner| {
-                files.unreserve();
-                files.insert_for(owner, opened)
-            }),
+        let opened = match opening {
+            Opening::Mode(mode) => services.open_path(&path, mode),
+            Opening::Private => services.create_private_path(&path),
+        };
+        let opened = match opened {
+            Ok(opened) => opened,
             Err(failure) => {
                 services.with_files(|files, _| files.unreserve());
-                Err(failure)
+                return Err(failure);
             }
+        };
+        let kept = services.with_files(|files, owner| {
+            files.unreserve();
+            match opening {
+                Opening::Mode(_) => files.insert_for(owner, opened),
+                Opening::Private => files.insert_private_for(owner, opened, path.clone()),
+            }
+        });
+        if kept.is_err() && matches!(opening, Opening::Private) {
+            // The file was created but no handle owns it: take it back so a
+            // refused create leaves nothing behind.
+            let _ = services.remove_path(&path);
         }
+        kept
     })
 }
 
@@ -451,6 +538,42 @@ extern "C" fn file_open<S: HostServices>(
 ) -> i32 {
     guarded(HOST_ERR_OTHER, || {
         file_open_mode::<S>(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
+    })
+}
+
+#[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
+extern "C" fn file_create_private<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    file: *mut u64,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        // SAFETY: `file` is the library's out slot for this call.
+        if !unsafe { write_slot(file, NO_FILE) } {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        }
+        match open_entry::<S>(host, path, Opening::Private) {
+            Ok(handle) => {
+                // SAFETY: `file` was checked above; the library owns it for the call.
+                let _ = unsafe { write_slot(file, handle) };
+                BN_OK
+            }
+            Err(failure) => fail::<S>(host, failure),
+        }
+    })
+}
+
+extern "C" fn file_discard<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        // The entry leaves the table (closing the file once no read or write
+        // holds it) before the path is removed.
+        let Some(path) = with_services::<S, _>(host, |services| {
+            services.with_files(|files, owner| files.discard_for(owner, file))
+        }) else {
+            return fail::<S>(host, error(io::ErrorKind::BrokenPipe));
+        };
+        let removed = with_services::<S, _>(host, |services| services.remove_path(&path));
+        finish::<S>(host, removed)
     })
 }
 

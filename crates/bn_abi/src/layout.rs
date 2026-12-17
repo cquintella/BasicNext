@@ -105,6 +105,14 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
     ),
     metric("bn_host_v1.file_open", offset_of!(bn_host_v1, file_open)),
     metric("bn_host_v1.file_read", offset_of!(bn_host_v1, file_read)),
+    metric(
+        "bn_host_v1.file_create_private",
+        offset_of!(bn_host_v1, file_create_private),
+    ),
+    metric(
+        "bn_host_v1.file_discard",
+        offset_of!(bn_host_v1, file_discard),
+    ),
     metric("bn_ctx.sizeof", size_of::<bn_ctx>()),
     metric("bn_ctx.alignof", align_of::<bn_ctx>()),
     metric("bn_ctx.abi_version", offset_of!(bn_ctx, abi_version)),

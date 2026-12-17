@@ -131,6 +131,18 @@ extern "C" fn file_read(
     BN_OK
 }
 
+extern "C" fn file_create_private(
+    _host: *mut c_void,
+    _path: *const c_char,
+    _out_file: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn file_discard(_host: *mut c_void, _file: u64) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -150,6 +162,8 @@ fn host_table() -> bn_host_v1 {
         string_release,
         file_open,
         file_read,
+        file_create_private,
+        file_discard,
     )
 }
 
@@ -566,7 +580,9 @@ fn host_table_slot_validation_checks_abi_and_readable_size() {
             && offset_of!(bn_host_v1, string_bytes) < offset_of!(bn_host_v1, string_new)
             && offset_of!(bn_host_v1, string_new) < offset_of!(bn_host_v1, string_release)
             && offset_of!(bn_host_v1, string_release) < offset_of!(bn_host_v1, file_open)
-            && offset_of!(bn_host_v1, file_open) < offset_of!(bn_host_v1, file_read),
+            && offset_of!(bn_host_v1, file_open) < offset_of!(bn_host_v1, file_read)
+            && offset_of!(bn_host_v1, file_read) < offset_of!(bn_host_v1, file_create_private)
+            && offset_of!(bn_host_v1, file_create_private) < offset_of!(bn_host_v1, file_discard),
         "STRING and file slots are appended in order after arc_release"
     );
     // Unaligned c_values pointer is rejected even when count == 0.
