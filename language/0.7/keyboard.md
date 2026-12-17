@@ -90,6 +90,20 @@ Unread keys remain in FIFO order until consumed by `PollKey()` or discarded by
 bounded memory under adversarial or unattended input; once full, excess unread
 keys are dropped at the tail rather than allocating without bound.
 
+What enters the queue is the same on every host (BDFL decision, 2026-12-17):
+
+- **Modifier keys are never queued.** Pressing, repeating or releasing Shift,
+  Ctrl or Alt alone never adds `KEY_SHIFT`, `KEY_CTRL` or `KEY_ALT` to the
+  queue; those codes exist for `IsDown` only.
+- **Chords with Ctrl or Alt are not queued.** A key pressed while Ctrl or Alt
+  is held does not enter the queue, except the control keys `KEY_BACKSPACE`
+  (`8`), `KEY_TAB` (`9`), `KEY_ENTER` (`13`) and `KEY_ESC` (`27`), which are
+  queued as those codes however the terminal encodes them. On a terminal that
+  sends `Alt+key` as `ESC` followed by the key, an `ESC` followed by a key
+  within the escape disambiguation delay is that chord and is not queued; a
+  lone `ESC` is `KEY_ESC`. Shift is not a chord: `Shift+a` is `A` (`65`).
+- **Key releases are never queued**; they update `IsDown` only.
+
 On a terminal host, the first call to `HOST.Keyboard` automatically places
 standard input into non-canonical, no-echo (`cbreak`) mode while keeping
 terminal signal generation (`ISIG`, so `Ctrl+C` interrupts the process as
@@ -99,26 +113,44 @@ control events), or on REPL turn completion, the runtime automatically restores
 the original terminal mode (and disables any enabled keyboard protocol
 extension).
 
+Job control leaves the terminal usable (BDFL decision, 2026-12-17). For each
+of the following signals whose disposition was the default when the terminal
+mode was changed, the runtime:
+
+- on `SIGTSTP` (`Ctrl+Z`), restores the original terminal mode (and disables
+  any enabled keyboard protocol extension) before the process stops;
+- on `SIGCONT`, places standard input back into `cbreak` mode (and re-enables
+  the extension) and discards input that arrived while the process was
+  stopped;
+- on `SIGQUIT` (`Ctrl+\`), restores the original terminal mode before the
+  signal's default action.
+
+A signal that already had a handler when the terminal mode changed keeps it.
+
 ## `IsDown` support on terminals
 
 `IsDown(code)` queries live held-key state:
 
 - On Windows console hosts, `ReadConsoleInput` delivers native key-down and
   key-up events (`KEY_EVENT_RECORD.bKeyDown`), so `IsDown` tracks live state.
-- On POSIX terminals that enable the Kitty Keyboard Protocol event-type
-  reporting extension by default (such as Kitty, Ghostty, Foot, and Alacritty,
-  when not wrapped in a multiplexer such as `tmux` or `screen` and when
-  standard output is also a TTY), the runtime enables progressive enhancement
-  flags `15` (disambiguate escape codes, report event types, report alternate
-  keys, and report all keys as escape codes) and tracks live held-key state;
-  key-release events update `IsDown` without being queued for `PollKey()`.
-  Setting `BN_KEYBOARD_KITTY=1` forces Kitty protocol negotiation when standard
-  output is a TTY (for terminals such as WezTerm or iTerm2 where the user
-  enabled the extension), and `BN_KEYBOARD_KITTY=0` disables it.
-- On POSIX terminals without key-release reporting (such as classic `xterm`,
-  macOS Terminal.app, Linux VT, multiplexers without pass-through, or standard
-  SSH sessions), `IsDown` does not fabricate timed state; it returns `Error`
-  with `Code = Keyboard.UNSUPPORTED`.
+- On POSIX terminals, `IsDown` does not fabricate timed state: by default it
+  returns `Error` with `Code = Keyboard.UNSUPPORTED`, because the terminal
+  delivers no key-release events while it keeps signal generation (BDFL
+  decision, 2026-12-17).
+- The Kitty Keyboard Protocol, which reports key releases, is off by default
+  on POSIX terminals (BDFL decision, 2026-12-17): with it the terminal no
+  longer turns `Ctrl+C`, `Ctrl+Z` or `Ctrl+\` into signals. The user may opt in
+  with the environment variable `BN_KEYBOARD_KITTY=1`. The runtime then asks
+  the terminal (`CSI ? u` followed by a primary device attributes query) and
+  enables progressive enhancement flags `15` (disambiguate escape codes,
+  report event types, report alternate keys, and report all keys as escape
+  codes) only when standard output is a TTY and the terminal answers that it
+  supports the protocol; otherwise `IsDown` keeps returning `UNSUPPORTED`.
+  While the protocol is enabled, `IsDown` tracks live held-key state,
+  key-release events update `IsDown` without being queued for `PollKey()`,
+  and `Ctrl+C` interrupts the process only at the next `HOST.Keyboard` call,
+  which raises `SIGINT` after restoring the terminal mode. Any other value of
+  `BN_KEYBOARD_KITTY`, or none, leaves the protocol off.
 
 ## Errors and diagnostics
 
