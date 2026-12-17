@@ -63,11 +63,23 @@ enum KeyEventType {
     Release,
 }
 
+/// Identity of the physical key behind a key event, stable across modifier
+/// changes between its press and its release.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum PhysicalKey {
+    /// Kitty base (unshifted) key codepoint.
+    Kitty(u32),
+    /// Win32 virtual-key code.
+    Win32(u16),
+    /// A key whose sequence names it directly (arrows, `~` keys).
+    Code(i32),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DecodedKey {
     Key {
         code: i32,
-        alt_release_code: Option<i32>,
+        physical: PhysicalKey,
     },
     Modifier {
         bit: u16,
@@ -81,7 +93,11 @@ enum DecodedKey {
 #[derive(Debug, Default)]
 pub struct KeyboardState {
     queue: VecDeque<i32>,
-    down: BTreeSet<i32>,
+    /// Aggregate modifier codes (`KEY_SHIFT`, `KEY_CTRL`, `KEY_ALT`) held down.
+    modifiers_down: BTreeSet<i32>,
+    /// Held non-modifier keys: each physical key with every code it produced
+    /// since its press (a modifier may change while it is held).
+    held: BTreeSet<(PhysicalKey, i32)>,
     mod_bits: u16,
     key_up_supported: bool,
     ctrl_c_requested: bool,
@@ -93,7 +109,8 @@ impl KeyboardState {
     pub fn new(key_up_supported: bool) -> Self {
         Self {
             queue: VecDeque::new(),
-            down: BTreeSet::new(),
+            modifiers_down: BTreeSet::new(),
+            held: BTreeSet::new(),
             mod_bits: 0,
             key_up_supported,
             ctrl_c_requested: false,
@@ -104,8 +121,7 @@ impl KeyboardState {
     pub fn set_key_up_supported(&mut self, supported: bool) {
         self.key_up_supported = supported;
         if !supported {
-            self.down.clear();
-            self.mod_bits = 0;
+            self.clear_held();
         }
     }
 
@@ -134,7 +150,7 @@ impl KeyboardState {
         if !self.key_up_supported {
             return None;
         }
-        Some(self.down.contains(&code))
+        Some(self.modifiers_down.contains(&code) || self.held.iter().any(|&(_, held)| held == code))
     }
 
     /// Discards all pending unread keys without altering live held-key state.
@@ -153,8 +169,7 @@ impl KeyboardState {
     /// Resets queue, escape parser, and held-key state when leaving raw keyboard mode.
     pub fn reset_all(&mut self) {
         self.queue.clear();
-        self.down.clear();
-        self.mod_bits = 0;
+        self.clear_held();
         self.key_up_supported = false;
         self.ctrl_c_requested = false;
         self.esc = EscState::Idle;
@@ -169,13 +184,19 @@ impl KeyboardState {
         }
     }
 
-    fn release_down_code(&mut self, code: i32) {
-        self.down.remove(&code);
-        if (65..=90).contains(&code) {
-            self.down.remove(&(code + 32));
-        } else if (97..=122).contains(&code) {
-            self.down.remove(&(code - 32));
-        }
+    fn clear_held(&mut self) {
+        self.modifiers_down.clear();
+        self.held.clear();
+        self.mod_bits = 0;
+    }
+
+    fn held_count(&self) -> usize {
+        self.modifiers_down.len() + self.held.len()
+    }
+
+    /// Frees every code the physical key produced while it was held.
+    fn release_physical(&mut self, physical: PhysicalKey) {
+        self.held.retain(|&(key, _)| key != physical);
     }
 
     fn apply_decoded(&mut self, decoded: DecodedKey, event_type: KeyEventType) {
@@ -193,8 +214,8 @@ impl KeyboardState {
                 KeyEventType::Press | KeyEventType::Repeat => {
                     if self.key_up_supported {
                         self.mod_bits |= bit;
-                        if self.down.len() < MAX_DOWN_KEYS {
-                            self.down.insert(aggregate);
+                        if self.held_count() < MAX_DOWN_KEYS {
+                            self.modifiers_down.insert(aggregate);
                         }
                     }
                     self.push_key(aggregate);
@@ -203,32 +224,24 @@ impl KeyboardState {
                     if self.key_up_supported {
                         self.mod_bits &= !bit;
                         if (self.mod_bits & group_mask) == 0 {
-                            self.down.remove(&aggregate);
+                            self.modifiers_down.remove(&aggregate);
                         }
                     }
                 }
             },
-            DecodedKey::Key {
-                code,
-                alt_release_code,
-            } => {
+            DecodedKey::Key { code, physical } => {
                 if code == keys::KEY_NONE {
                     return;
                 }
                 match event_type {
                     KeyEventType::Press | KeyEventType::Repeat => {
-                        if self.key_up_supported && self.down.len() < MAX_DOWN_KEYS {
-                            self.down.insert(code);
+                        if self.key_up_supported && self.held_count() < MAX_DOWN_KEYS {
+                            self.held.insert((physical, code));
                         }
                         self.push_key(code);
                     }
                     KeyEventType::Release => {
-                        if self.key_up_supported {
-                            self.release_down_code(code);
-                            if let Some(alt) = alt_release_code {
-                                self.release_down_code(alt);
-                            }
-                        }
+                        self.release_physical(physical);
                     }
                 }
             }
@@ -260,12 +273,14 @@ impl KeyboardState {
         } else {
             KeyEventType::Release
         };
-        if let Some(decoded) = translate_win32_key(virtual_key, unicode_char) {
-            self.apply_decoded(decoded, event);
-        } else if !key_down && (0x41..=0x5A).contains(&virtual_key) && self.key_up_supported {
-            // Release of an ASCII letter with `unicode_char == 0` (e.g. modifier changed
-            // while held): clear both uppercase and lowercase entries.
-            self.release_down_code(i32::from(virtual_key));
+        match translate_win32_key(virtual_key, unicode_char) {
+            Some(decoded) => self.apply_decoded(decoded, event),
+            // A release the record no longer names a character for (the
+            // modifier changed while held) still frees its physical key.
+            None if !key_down => {
+                self.release_physical(PhysicalKey::Win32(virtual_key));
+            }
+            None => {}
         }
     }
 
@@ -401,15 +416,19 @@ fn decode_csi(params: &[u8], final_byte: u8) -> Option<(DecodedKey, KeyEventType
             if (parsed.base != 0 && parsed.base != 1) || parsed.extra_fields {
                 return None;
             }
+            let code = decode_ss3(final_byte)?;
             DecodedKey::Key {
-                code: decode_ss3(final_byte)?,
-                alt_release_code: None,
+                code,
+                physical: PhysicalKey::Code(code),
             }
         }
-        b'~' => DecodedKey::Key {
-            code: decode_tilde_key(parsed.base)?,
-            alt_release_code: None,
-        },
+        b'~' => {
+            let code = decode_tilde_key(parsed.base)?;
+            DecodedKey::Key {
+                code,
+                physical: PhysicalKey::Code(code),
+            }
+        }
         b'u' => decode_kitty_csi_u(parsed)?,
         _ => return None,
     };
@@ -513,15 +532,9 @@ fn decode_kitty_csi_u(parsed: CsiParams) -> Option<DecodedKey> {
     };
 
     let code = decode_kitty_scalar(effective)?;
-    let alt_release_code = parsed
-        .shifted
-        .and_then(decode_kitty_scalar)
-        .filter(|&alt_code| alt_code != code)
-        .or_else(|| decode_kitty_scalar(parsed.base).filter(|&base_code| base_code != code));
-
     Some(DecodedKey::Key {
         code,
-        alt_release_code,
+        physical: PhysicalKey::Kitty(parsed.base),
     })
 }
 
@@ -692,7 +705,7 @@ fn translate_win32_key(virtual_key: u16, unicode_char: u16) -> Option<DecodedKey
             };
             Some(DecodedKey::Key {
                 code,
-                alt_release_code: None,
+                physical: PhysicalKey::Win32(virtual_key),
             })
         }
     }

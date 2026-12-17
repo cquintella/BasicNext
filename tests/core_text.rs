@@ -468,3 +468,44 @@ fn decided_rules_modifiers_and_chords_never_reach_the_queue() {
     assert_eq!(win.poll_key(), i32::from(b'b'));
     assert_eq!(win.poll_key(), kb::KEY_NONE);
 }
+
+/// `IsDown` reports a key held while it is physically down: releasing it after
+/// its modifier changed clears the symbol it produced at press time.
+#[test]
+fn keyboard_release_order_clears_the_symbol_pressed_with_shift() {
+    use bn_core_text::keyboard::KeyboardState;
+
+    let bang = i32::from(b'!');
+    let one = i32::from(b'1');
+
+    // Kitty: Shift+1 reports base key 49 with shifted key 33; the release
+    // arrives without Shift as plain 49.
+    let mut kitty = KeyboardState::new(true);
+    kitty.feed_bytes_at(b"\x1b[49:33;2:1u", 0);
+    assert_eq!(kitty.is_down(bang), Some(true));
+    kitty.feed_bytes_at(b"\x1b[49;1:3u", 0);
+    assert_eq!(kitty.is_down(bang), Some(false), "Kitty kept '!' down");
+    assert_eq!(kitty.is_down(one), Some(false));
+
+    // The reverse order: pressed plain, released shifted.
+    kitty.feed_bytes_at(b"\x1b[49;1:1u", 0);
+    assert_eq!(kitty.is_down(one), Some(true));
+    kitty.feed_bytes_at(b"\x1b[49:33;2:3u", 0);
+    assert_eq!(kitty.is_down(one), Some(false), "Kitty kept '1' down");
+    assert_eq!(kitty.is_down(bang), Some(false));
+
+    // Win32: the same physical key (VK '1') goes down as '!' and up as '1'.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_key(0x31, u16::from(b'!'), true);
+    assert_eq!(win.is_down(bang), Some(true));
+    win.feed_win32_key(0x31, u16::from(b'1'), false);
+    assert_eq!(win.is_down(bang), Some(false), "Win32 kept '!' down");
+    assert_eq!(win.is_down(one), Some(false));
+
+    // Two physical keys: releasing one leaves the other held.
+    win.feed_win32_key(0x31, u16::from(b'1'), true);
+    win.feed_win32_key(0x32, u16::from(b'2'), true);
+    win.feed_win32_key(0x31, u16::from(b'1'), false);
+    assert_eq!(win.is_down(i32::from(b'2')), Some(true));
+    assert_eq!(win.is_down(one), Some(false));
+}
