@@ -10,7 +10,7 @@
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::Once;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use super::{KITTY_POP_EVENTS, KITTY_PUSH_EVENTS};
 
@@ -32,6 +32,11 @@ const RESUMING: u8 = 6;
 static STATE: AtomicU8 = AtomicU8::new(INACTIVE);
 static KITTY_ACTIVE: AtomicBool = AtomicBool::new(false);
 static INSTALLED: Once = Once::new();
+/// Odd from just before a stop until keyboard mode is back and the input typed
+/// while stopped is discarded; it changes on each half. The drain reads nothing
+/// while it is odd and drops a read during which it changed, so that input never
+/// reaches the decoder from any thread.
+static INPUT_EPOCH: AtomicUsize = AtomicUsize::new(0);
 
 /// The terminal mode found at entry and the keyboard mode applied over it.
 #[derive(Clone, Copy)]
@@ -155,6 +160,9 @@ extern "C" fn handle_stop_signal(sig: libc::c_int) {
     let held = transition(&[ACTIVE], SUSPENDED);
     let kitty = held && KITTY_ACTIVE.load(Ordering::Acquire);
     let modes = held.then(saved_modes);
+    if held {
+        INPUT_EPOCH.fetch_add(1, Ordering::AcqRel);
+    }
     if let Some(modes) = &modes {
         leave(modes, kitty);
     }
@@ -179,6 +187,7 @@ extern "C" fn handle_stop_signal(sig: libc::c_int) {
     apply(&modes.keyboard);
     // SAFETY: `tcflush` is async-signal-safe; discards unread input on fd 0.
     let _ = unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+    INPUT_EPOCH.fetch_add(1, Ordering::AcqRel);
     if kitty {
         write_stdout(KITTY_PUSH_EVENTS);
     }
@@ -249,6 +258,11 @@ pub(super) fn begin_restore() -> bool {
 /// took over meanwhile keeps its final state.
 pub(super) fn end_restore() {
     let _ = transition(&[RESTORING], INACTIVE);
+}
+
+/// The input epoch (see `INPUT_EPOCH`).
+pub(super) fn input_epoch() -> usize {
+    INPUT_EPOCH.load(Ordering::Acquire)
 }
 
 pub(super) fn raise_sigint() {

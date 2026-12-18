@@ -721,9 +721,19 @@ pub(crate) fn drain_keyboard_input(
     let mut buf = [0_u8; STDIN_CHUNK_BYTES];
     let mut saturated = true;
     for _ in 0..MAX_CHUNKS {
+        // Input typed while the process was stopped is discarded by the stop
+        // handler; nothing is read while it is at work, and a read that
+        // overlapped it is dropped (see `posix_signal::input_epoch`).
+        let epoch = posix_signal::input_epoch();
+        if epoch % 2 == 1 {
+            saturated = false;
+            break;
+        }
         match read_stdin_within(&mut buf, 0)? {
             StdinRead::Bytes(count) => {
-                state.feed_bytes_at(buf.get(..count).unwrap_or_default(), now_ms);
+                if posix_signal::input_epoch() == epoch {
+                    state.feed_bytes_at(buf.get(..count).unwrap_or_default(), now_ms);
+                }
             }
             StdinRead::Idle => {
                 saturated = false;
