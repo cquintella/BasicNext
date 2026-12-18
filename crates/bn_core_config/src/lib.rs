@@ -49,13 +49,25 @@ pub enum CapabilityMode {
     Deny,
 }
 
+impl CapabilityMode {
+    const fn from_denied(denied: bool) -> Self {
+        if denied { Self::Deny } else { Self::Allow }
+    }
+
+    /// Whether the startup configuration denies the capability.
+    #[must_use]
+    pub const fn is_denied(self) -> bool {
+        matches!(self, Self::Deny)
+    }
+}
+
 /// Validated startup settings; an omitted setting keeps the runtime baseline.
 #[derive(Debug, Default)]
 pub struct HostConfig {
     pub filesystem: FilesystemMode,
-    pub exec_denied: bool,
-    pub env_denied: bool,
-    pub net_denied: bool,
+    pub exec: CapabilityMode,
+    pub env: CapabilityMode,
+    pub net: CapabilityMode,
     pub keyboard: CapabilityMode,
     pub exec_capture_bytes: Option<u64>,
     pub exec_timeout_ms: Option<u64>,
@@ -181,14 +193,13 @@ impl ConfigDocument {
         let native_roots = native_roots(table(host, LIBRARIES, LIBRARIES_KEY)?)?;
         Ok(HostConfig {
             filesystem,
-            exec_denied: denied(exec, EXEC_MODE)?,
-            env_denied: denied(table(host, "env", "host.env")?, ENV_MODE)?,
-            net_denied: denied(table(host, "net", "host.net")?, NET_MODE)?,
-            keyboard: if denied(table(host, "keyboard", "host.keyboard")?, KEYBOARD_MODE)? {
-                CapabilityMode::Deny
-            } else {
-                CapabilityMode::Allow
-            },
+            exec: CapabilityMode::from_denied(denied(exec, EXEC_MODE)?),
+            env: CapabilityMode::from_denied(denied(table(host, "env", "host.env")?, ENV_MODE)?),
+            net: CapabilityMode::from_denied(denied(table(host, "net", "host.net")?, NET_MODE)?),
+            keyboard: CapabilityMode::from_denied(denied(
+                table(host, "keyboard", "host.keyboard")?,
+                KEYBOARD_MODE,
+            )?),
             exec_capture_bytes: nonnegative(exec, "capture_limit_bytes", EXEC_CAPTURE)?,
             exec_timeout_ms: nonnegative(exec, "timeout_ms", EXEC_TIMEOUT)?,
             registry_write: match registry_write {

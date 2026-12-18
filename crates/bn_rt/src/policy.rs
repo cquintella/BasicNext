@@ -508,16 +508,16 @@ impl Policy {
                 self.startup_filesystem_denied = true;
             }
         }
-        if config.exec_denied {
+        if config.exec.is_denied() {
             self.deny_exec();
         }
-        if config.env_denied {
+        if config.env.is_denied() {
             self.deny_env();
         }
-        if config.net_denied {
+        if config.net.is_denied() {
             self.restrict(!POLICY_NET);
         }
-        if config.keyboard == bn_core_config::CapabilityMode::Deny {
+        if config.keyboard.is_denied() {
             if self.allows(POLICY_KEYBOARD) {
                 self.startup_keyboard_denied = true;
             }

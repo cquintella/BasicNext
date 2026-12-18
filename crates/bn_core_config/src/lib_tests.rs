@@ -37,7 +37,7 @@ fn each_setting_rejects_a_wrong_type_or_value_by_name() {
 fn settings_default_to_the_baseline_and_read_every_field() {
     let empty = settings("").expect("empty configuration");
     assert_eq!(empty.filesystem, FilesystemMode::Allow);
-    assert!(!empty.exec_denied && !empty.env_denied && !empty.net_denied);
+    assert!(!empty.exec.is_denied() && !empty.env.is_denied() && !empty.net.is_denied());
     assert_eq!(empty.exec_capture_bytes, None);
     assert_eq!(empty.registry_write, RegistryWrite::Disabled);
 
@@ -50,7 +50,7 @@ fn settings_default_to_the_baseline_and_read_every_field() {
     )
     .expect("restrictive configuration");
     assert_eq!(full.filesystem, FilesystemMode::ReadOnly);
-    assert!(full.exec_denied && full.env_denied && full.net_denied);
+    assert!(full.exec.is_denied() && full.env.is_denied() && full.net.is_denied());
     assert_eq!(full.exec_capture_bytes, Some(1024));
     assert_eq!(full.exec_timeout_ms, Some(200));
     assert_eq!(full.registry_write, RegistryWrite::Enabled);
