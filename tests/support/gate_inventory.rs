@@ -1063,7 +1063,11 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         GATES_TARGET,
         WHOLE_TREE,
         "approved file list in the gate",
-        &["the_detector_sees_multi_line_attributes_and_ignores_other_lints"],
+        &[
+            "the_detector_sees_multi_line_attributes_and_ignores_other_lints",
+            "a_module_declared_under_an_allowance_inherits_it",
+            "child_module_files_resolve_beside_or_below_their_parent",
+        ],
     ),
     // Rust rules of the documentation targets.
     rust(
