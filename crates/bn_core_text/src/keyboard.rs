@@ -70,7 +70,9 @@ enum PhysicalKey {
     /// Kitty base (unshifted) key codepoint.
     Kitty(u32),
     /// Win32 virtual-key code.
-    Win32(u16),
+    /// Win32 scan code with the enhanced flag, or the virtual key when the
+    /// record carries no scan code.
+    Win32(u32),
     /// A key whose sequence names it directly (arrows, `~` keys).
     Code(i32),
 }
@@ -105,6 +107,8 @@ pub struct KeyboardState {
     key_up_supported: bool,
     ctrl_c_requested: bool,
     esc: EscState,
+    /// The last Win32 record was a fresh Left Ctrl press, which `AltGr` sends.
+    win32_fake_ctrl_candidate: bool,
 }
 
 impl KeyboardState {
@@ -118,6 +122,7 @@ impl KeyboardState {
             key_up_supported,
             ctrl_c_requested: false,
             esc: EscState::Idle,
+            win32_fake_ctrl_candidate: false,
         }
     }
 
@@ -176,6 +181,7 @@ impl KeyboardState {
         self.key_up_supported = false;
         self.ctrl_c_requested = false;
         self.esc = EscState::Idle;
+        self.win32_fake_ctrl_candidate = false;
     }
 
     fn push_key(&mut self, code: i32) {
@@ -274,16 +280,44 @@ impl KeyboardState {
         }
     }
 
-    /// Translates one Win32 `KEY_EVENT_RECORD` into the portable key model.
+    /// Translates a Win32 key event known only by virtual key and character
+    /// (no scan code or control-key state): sides are not distinguished.
     pub fn feed_win32_key(&mut self, virtual_key: u16, unicode_char: u16, key_down: bool) {
-        let event = if key_down {
-            KeyEventType::Press
-        } else {
-            KeyEventType::Release
+        self.feed_win32_record(Win32KeyRecord {
+            virtual_key,
+            scan_code: 0,
+            unicode_char,
+            key_down,
+            control_key_state: 0,
+        });
+    }
+
+    /// Translates one Win32 `KEY_EVENT_RECORD` into the portable key model.
+    ///
+    /// The physical key is the scan code with the enhanced-key flag, which
+    /// also tells left and right modifiers apart. A key-down for a key already
+    /// held is a repeat. The synthetic Left Ctrl press Windows sends right
+    /// before Right Alt for `AltGr` is withdrawn when that Right Alt arrives.
+    pub fn feed_win32_record(&mut self, record: Win32KeyRecord) {
+        let virtual_key = sided_virtual_key(record);
+        let physical = win32_physical(record);
+        if record.key_down && virtual_key == VK_RMENU && self.win32_fake_ctrl_candidate {
+            self.apply_decoded(WIN32_LCTRL_MODIFIER, KeyEventType::Release);
+        }
+        let held_before = match translate_win32_key(virtual_key, 0, physical) {
+            Some(DecodedKey::Modifier { bit, .. }) => (self.mod_bits & bit) != 0,
+            _ => self.held.iter().any(|&(key, _)| key == physical),
         };
-        match translate_win32_key(virtual_key, unicode_char) {
+        self.win32_fake_ctrl_candidate =
+            record.key_down && virtual_key == VK_LCONTROL && !held_before;
+        let event = match (record.key_down, held_before) {
+            (false, _) => KeyEventType::Release,
+            (true, true) => KeyEventType::Repeat,
+            (true, false) => KeyEventType::Press,
+        };
+        match translate_win32_key(virtual_key, record.unicode_char, physical) {
             Some(DecodedKey::Key { code, physical, .. }) => {
-                let chord = self.win32_chord_held();
+                let chord = self.win32_chord(record.control_key_state);
                 self.apply_decoded(
                     DecodedKey::Key {
                         code,
@@ -296,22 +330,42 @@ impl KeyboardState {
             Some(decoded) => self.apply_decoded(decoded, event),
             // A release the record no longer names a character for (the
             // modifier changed while held) still frees its physical key.
-            None if !key_down => {
-                self.release_physical(PhysicalKey::Win32(virtual_key));
-            }
+            None if !record.key_down => self.release_physical(physical),
             None => {}
         }
     }
 
-    /// Ctrl or Alt is held on Win32. Both together are `AltGr`, which composes a
-    /// character the way a terminal delivers it unmodified, so it is no chord.
-    const fn win32_chord_held(&self) -> bool {
-        let ctrl = (self.mod_bits & MOD_CTRL_MASK) != 0;
-        let alt = (self.mod_bits & MOD_ALT_MASK) != 0;
+    /// Releases every held key and modifier, as when the console loses focus
+    /// and no further key-up event will arrive; the queue is kept.
+    pub fn release_all_keys(&mut self) {
+        self.clear_held();
+        self.win32_fake_ctrl_candidate = false;
+    }
+
+    /// Ctrl or Alt is held, from the console record or the tracked state.
+    /// Both together are `AltGr` (or Ctrl+Alt), which composes a character the
+    /// way a terminal delivers it unmodified, so it is no chord.
+    const fn win32_chord(&self, control_key_state: u32) -> bool {
+        let ctrl =
+            (control_key_state & WIN32_CTRL_PRESSED) != 0 || (self.mod_bits & MOD_CTRL_MASK) != 0;
+        let alt =
+            (control_key_state & WIN32_ALT_PRESSED) != 0 || (self.mod_bits & MOD_ALT_MASK) != 0;
         ctrl != alt
     }
 
+    /// A byte outside the sequence grammar ends it; a control key such as
+    /// Enter or Tab keeps its meaning instead of being swallowed.
+    fn abort_sequence_with(&mut self, byte: u8) {
+        self.esc = EscState::Idle;
+        if let Some(code) = decode_single_byte(byte) {
+            self.push_key(code);
+        }
+    }
+
     fn feed_byte(&mut self, byte: u8, now_ms: u64) {
+        // A byte arriving after the disambiguation delay does not extend a
+        // pending `ESC`: that `ESC` was a key of its own.
+        self.finish_pending_escape_at(now_ms);
         if byte == 0x1B {
             if matches!(self.esc, EscState::Esc { .. }) {
                 self.push_key(keys::KEY_ESC);
@@ -365,7 +419,7 @@ impl KeyboardState {
                         self.esc = EscState::DiscardSequence;
                     }
                 } else {
-                    self.esc = EscState::Idle;
+                    self.abort_sequence_with(byte);
                 }
             }
             EscState::Csi { mut buf, mut len } => {
@@ -383,7 +437,7 @@ impl KeyboardState {
                         self.esc = EscState::DiscardSequence;
                     }
                 } else {
-                    self.esc = EscState::Idle;
+                    self.abort_sequence_with(byte);
                 }
             }
             EscState::DiscardSequence => {
@@ -714,7 +768,89 @@ fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
     Some(value)
 }
 
-fn translate_win32_key(virtual_key: u16, unicode_char: u16) -> Option<DecodedKey> {
+/// One Win32 console `KEY_EVENT_RECORD`, as the keyboard decoder needs it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Win32KeyRecord {
+    /// `wVirtualKeyCode`.
+    pub virtual_key: u16,
+    /// `wVirtualScanCode`; `0` when the event names no physical key.
+    pub scan_code: u16,
+    /// `uChar.UnicodeChar`.
+    pub unicode_char: u16,
+    /// `bKeyDown`.
+    pub key_down: bool,
+    /// `dwControlKeyState`.
+    pub control_key_state: u32,
+}
+
+/// `dwControlKeyState` flags of the Win32 console API.
+pub const WIN32_RIGHT_ALT_PRESSED: u32 = 0x0001;
+pub const WIN32_LEFT_ALT_PRESSED: u32 = 0x0002;
+pub const WIN32_RIGHT_CTRL_PRESSED: u32 = 0x0004;
+pub const WIN32_LEFT_CTRL_PRESSED: u32 = 0x0008;
+pub const WIN32_ENHANCED_KEY: u32 = 0x0100;
+const WIN32_ALT_PRESSED: u32 = WIN32_RIGHT_ALT_PRESSED | WIN32_LEFT_ALT_PRESSED;
+const WIN32_CTRL_PRESSED: u32 = WIN32_RIGHT_CTRL_PRESSED | WIN32_LEFT_CTRL_PRESSED;
+
+// Win32 virtual keys of the modifiers, generic and sided.
+const VK_SHIFT: u16 = 0x10;
+const VK_CONTROL: u16 = 0x11;
+const VK_MENU: u16 = 0x12;
+const VK_LSHIFT: u16 = 0xA0;
+const VK_RSHIFT: u16 = 0xA1;
+const VK_LCONTROL: u16 = 0xA2;
+const VK_RCONTROL: u16 = 0xA3;
+const VK_LMENU: u16 = 0xA4;
+const VK_RMENU: u16 = 0xA5;
+/// Set-1 scan code of the right Shift key (left Shift is `0x2A`).
+const SCAN_RIGHT_SHIFT: u16 = 0x36;
+/// Physical identities without a scan code live above every scan code.
+const WIN32_PHYSICAL_ENHANCED: u32 = 1 << 16;
+const WIN32_PHYSICAL_VIRTUAL_KEY: u32 = 1 << 24;
+
+const WIN32_LCTRL_MODIFIER: DecodedKey = DecodedKey::Modifier {
+    bit: MOD_LCTRL,
+    aggregate: keys::KEY_CTRL,
+    group_mask: MOD_CTRL_MASK,
+};
+
+/// The sided virtual key of a generic modifier, from the scan code (Shift) or
+/// the enhanced-key flag (Ctrl, Alt), when the record carries a scan code.
+const fn sided_virtual_key(record: Win32KeyRecord) -> u16 {
+    if record.scan_code == 0 {
+        return record.virtual_key;
+    }
+    let enhanced = (record.control_key_state & WIN32_ENHANCED_KEY) != 0;
+    match record.virtual_key {
+        VK_SHIFT if record.scan_code == SCAN_RIGHT_SHIFT => VK_RSHIFT,
+        VK_SHIFT => VK_LSHIFT,
+        VK_CONTROL if enhanced => VK_RCONTROL,
+        VK_CONTROL => VK_LCONTROL,
+        VK_MENU if enhanced => VK_RMENU,
+        VK_MENU => VK_LMENU,
+        other => other,
+    }
+}
+
+/// The physical key of a record: scan code plus enhanced flag, or the
+/// virtual key when there is no scan code.
+const fn win32_physical(record: Win32KeyRecord) -> PhysicalKey {
+    if record.scan_code == 0 {
+        return PhysicalKey::Win32(WIN32_PHYSICAL_VIRTUAL_KEY | record.virtual_key as u32);
+    }
+    let enhanced = if (record.control_key_state & WIN32_ENHANCED_KEY) != 0 {
+        WIN32_PHYSICAL_ENHANCED
+    } else {
+        0
+    };
+    PhysicalKey::Win32(enhanced | record.scan_code as u32)
+}
+
+fn translate_win32_key(
+    virtual_key: u16,
+    unicode_char: u16,
+    physical: PhysicalKey,
+) -> Option<DecodedKey> {
     match virtual_key {
         0x10 => Some(DecodedKey::Modifier {
             bit: MOD_GEN_SHIFT,
@@ -800,7 +936,7 @@ fn translate_win32_key(virtual_key: u16, unicode_char: u16) -> Option<DecodedKey
             };
             Some(DecodedKey::Key {
                 code,
-                physical: PhysicalKey::Win32(virtual_key),
+                physical,
                 chord: false,
             })
         }

@@ -118,6 +118,7 @@ mod win32 {
     const ENABLE_ECHO_INPUT: u32 = 0x0004;
     const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
     const KEY_EVENT_TYPE: u16 = 0x0001;
+    const FOCUS_EVENT_TYPE: u16 = 0x0010;
 
     static WIN_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
     static WIN_KB_SAVED_MODE: AtomicU32 = AtomicU32::new(0);
@@ -137,6 +138,8 @@ mod win32 {
     #[repr(C)]
     union EventUnion {
         key_event: KeyEventRecord,
+        /// `FOCUS_EVENT_RECORD.bSetFocus`.
+        focus_set: i32,
         _padding: [u32; 4],
     }
 
@@ -273,11 +276,19 @@ mod win32 {
                     let key = unsafe { record.event.key_event };
                     let repeats = key.repeat_count.clamp(1, 16);
                     for _ in 0..repeats {
-                        state.feed_win32_key(
-                            key.virtual_key_code,
-                            key.unicode_char,
-                            key.key_down != 0,
-                        );
+                        state.feed_win32_record(bn_core_text::keyboard::Win32KeyRecord {
+                            virtual_key: key.virtual_key_code,
+                            scan_code: key.virtual_scan_code,
+                            unicode_char: key.unicode_char,
+                            key_down: key.key_down != 0,
+                            control_key_state: key.control_key_state,
+                        });
+                    }
+                } else if record.event_type == FOCUS_EVENT_TYPE {
+                    // SAFETY: `event_type == FOCUS_EVENT_TYPE` guarantees `focus_set` is active.
+                    if unsafe { record.event.focus_set } == 0 {
+                        // No key-up arrives for keys held when focus leaves.
+                        state.release_all_keys();
                     }
                 }
             }

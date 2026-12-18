@@ -131,8 +131,20 @@ A signal that already had a handler when the terminal mode changed keeps it.
 
 `IsDown(code)` queries live held-key state:
 
+- A key is held from its press to the release of the same physical key.
+  `IsDown` is `TRUE` for every code that key produced while held, so a
+  modifier changing while it is held (Shift released before `1`) does not
+  leave `!` held. A repeated press of a held key is not a new press. Shift,
+  Ctrl and Alt are held while either the left or the right key is held.
 - On Windows console hosts, `ReadConsoleInput` delivers native key-down and
   key-up events (`KEY_EVENT_RECORD.bKeyDown`), so `IsDown` tracks live state.
+  The physical key is the scan code with the enhanced-key flag, which tells
+  left and right modifiers apart. `AltGr` arrives as Right Alt preceded by a
+  synthetic Left Ctrl: that Ctrl is not held, and the character `AltGr`
+  composes is queued, as are characters composed with Ctrl and Alt held
+  together, since a terminal delivers them unmodified. When the console loses
+  focus every held key is released, since no key-up event follows (BDFL
+  decision, 2026-12-17).
 - On POSIX terminals, `IsDown` does not fabricate timed state: by default it
   returns `Error` with `Code = Keyboard.UNSUPPORTED`, because the terminal
   delivers no key-release events while it keeps signal generation (BDFL

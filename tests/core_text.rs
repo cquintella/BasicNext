@@ -591,3 +591,118 @@ fn keyboard_keypad_and_chords_decode_to_portable_codes() {
     assert_eq!(kitty.is_down(i32::from(b'a')), Some(true));
     assert_eq!(kitty.poll_key(), kb::KEY_NONE);
 }
+
+/// Win32 console records identify the physical key by scan code and the
+/// enhanced-key flag (left and right modifiers), drop the synthetic Left Ctrl
+/// that precedes `AltGr`, infer repeats from held state and release every key
+/// on focus loss; terminal escapes honour the disambiguation delay and keep
+/// control bytes that interrupt a sequence.
+#[test]
+fn keyboard_win32_sides_and_escape_timing() {
+    use bn_core_text::keyboard::{
+        ESC_DISAMBIGUATION_MS, KeyboardState, WIN32_ENHANCED_KEY, WIN32_LEFT_CTRL_PRESSED,
+        WIN32_RIGHT_ALT_PRESSED, Win32KeyRecord,
+    };
+    use bn_types::error_codes::keyboard as kb;
+
+    let key = |virtual_key: u16, scan_code: u16, unicode_char: u16, key_down: bool, state: u32| {
+        Win32KeyRecord {
+            virtual_key,
+            scan_code,
+            unicode_char,
+            key_down,
+            control_key_state: state,
+        }
+    };
+
+    // Two Shift keys (scan 0x2A left, 0x36 right) both report VK_SHIFT.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_record(key(0x10, 0x2A, 0, true, 0));
+    win.feed_win32_record(key(0x10, 0x36, 0, true, 0));
+    win.feed_win32_record(key(0x10, 0x2A, 0, false, 0));
+    assert_eq!(
+        win.is_down(kb::KEY_SHIFT),
+        Some(true),
+        "right Shift still held"
+    );
+    win.feed_win32_record(key(0x10, 0x36, 0, false, 0));
+    assert_eq!(win.is_down(kb::KEY_SHIFT), Some(false));
+
+    // Left and right Ctrl share scan 0x1D; the enhanced flag marks the right.
+    win.feed_win32_record(key(0x11, 0x1D, 0, true, 0));
+    win.feed_win32_record(key(0x11, 0x1D, 0, true, WIN32_ENHANCED_KEY));
+    win.feed_win32_record(key(0x11, 0x1D, 0, false, WIN32_ENHANCED_KEY));
+    assert_eq!(
+        win.is_down(kb::KEY_CTRL),
+        Some(true),
+        "left Ctrl still held"
+    );
+    win.feed_win32_record(key(0x11, 0x1D, 0, false, 0));
+    assert_eq!(win.is_down(kb::KEY_CTRL), Some(false));
+    assert_eq!(win.poll_key(), kb::KEY_NONE);
+
+    // AltGr: a synthetic Left Ctrl press, then Right Alt (enhanced); the
+    // composed character queues and Ctrl is not reported as held.
+    let altgr = WIN32_RIGHT_ALT_PRESSED | WIN32_LEFT_CTRL_PRESSED;
+    win.feed_win32_record(key(0x11, 0x1D, 0, true, WIN32_LEFT_CTRL_PRESSED));
+    win.feed_win32_record(key(0x12, 0x38, 0, true, altgr | WIN32_ENHANCED_KEY));
+    win.feed_win32_record(key(0x32, 0x03, u16::from(b'@'), true, altgr));
+    assert_eq!(win.poll_key(), i32::from(b'@'));
+    assert_eq!(
+        win.is_down(kb::KEY_CTRL),
+        Some(false),
+        "synthetic Ctrl reported"
+    );
+    assert_eq!(win.is_down(kb::KEY_ALT), Some(true));
+    win.feed_win32_record(key(0x32, 0x03, u16::from(b'@'), false, altgr));
+    win.feed_win32_record(key(0x11, 0x1D, 0, false, WIN32_RIGHT_ALT_PRESSED));
+    win.feed_win32_record(key(0x12, 0x38, 0, false, WIN32_ENHANCED_KEY));
+    assert_eq!(win.is_down(kb::KEY_ALT), Some(false));
+    assert_eq!(win.is_down(kb::KEY_CTRL), Some(false));
+
+    // A real Ctrl held before Right Alt is not mistaken for AltGr's.
+    win.feed_win32_record(key(0x11, 0x1D, 0, true, WIN32_LEFT_CTRL_PRESSED));
+    win.feed_win32_record(key(0x41, 0x1E, 0x01, true, WIN32_LEFT_CTRL_PRESSED));
+    win.feed_win32_record(key(0x12, 0x38, 0, true, altgr | WIN32_ENHANCED_KEY));
+    assert_eq!(win.is_down(kb::KEY_CTRL), Some(true));
+    win.release_all_keys();
+
+    // The physical key is the scan code: '!' pressed, released as '1'.
+    win.feed_win32_record(key(0x31, 0x02, u16::from(b'!'), true, 0));
+    win.feed_win32_record(key(0x31, 0x02, u16::from(b'1'), false, 0));
+    assert_eq!(win.is_down(i32::from(b'!')), Some(false));
+    let _ = win.poll_key();
+
+    // A release of a key that is not held changes nothing.
+    win.feed_win32_record(key(0x42, 0x30, u16::from(b'b'), false, 0));
+    assert_eq!(win.poll_key(), kb::KEY_NONE);
+
+    // Focus loss releases every held key and keeps the queue.
+    win.feed_win32_record(key(0x10, 0x2A, 0, true, 0));
+    win.feed_win32_record(key(0x43, 0x2E, u16::from(b'C'), true, 0));
+    win.release_all_keys();
+    assert_eq!(win.is_down(kb::KEY_SHIFT), Some(false));
+    assert_eq!(win.is_down(i32::from(b'C')), Some(false));
+    assert_eq!(win.poll_key(), i32::from(b'C'));
+
+    // ESC, then `[A` after the delay: a lone ESC followed by two keys.
+    let mut term = KeyboardState::new(false);
+    term.feed_bytes_at(b"\x1b", 0);
+    term.feed_bytes_at(b"[A", 1000);
+    assert_eq!(term.poll_key(), kb::KEY_ESC);
+    assert_eq!(term.poll_key(), i32::from(b'['));
+    assert_eq!(term.poll_key(), i32::from(b'A'));
+    assert_eq!(term.poll_key(), kb::KEY_NONE);
+
+    // Inside the delay the same bytes are one key.
+    term.feed_bytes_at(b"\x1b", 2000);
+    term.feed_bytes_at(b"[A", 2000 + ESC_DISAMBIGUATION_MS - 1);
+    assert_eq!(term.poll_key(), kb::KEY_UP);
+
+    // A control byte interrupting a sequence is kept as its key.
+    term.feed_bytes_at(b"\x1b[1\r", 3000);
+    assert_eq!(term.poll_key(), kb::KEY_ENTER);
+    term.feed_bytes_at(b"\x1bO\t", 3000);
+    assert_eq!(term.poll_key(), kb::KEY_TAB);
+    assert_eq!(term.poll_key(), kb::KEY_NONE);
+}
