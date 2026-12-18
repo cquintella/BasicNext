@@ -212,16 +212,20 @@ mod win32 {
         let raw = (original
             & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT))
             | ENABLE_PROCESSED_INPUT;
-        // SAFETY: updates console input mode on this process's stdin handle.
-        if unsafe { SetConsoleMode(handle, raw) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        // Publish the saved mode before changing stdin, so a Ctrl+C or close
+        // event arriving during SetConsoleMode still restores it.
         WIN_KB_SAVED_MODE.store(original, Ordering::Release);
         WIN_KB_ACTIVE.store(true, Ordering::Release);
         WIN_CTRL_HANDLER_INSTALLED.call_once(|| {
             // SAFETY: registers process-wide Win32 console control handler for Ctrl+C/Break/Close.
             let _ = unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), 1) };
         });
+        // SAFETY: updates console input mode on this process's stdin handle.
+        if unsafe { SetConsoleMode(handle, raw) } == 0 {
+            let err = std::io::Error::last_os_error();
+            WIN_KB_ACTIVE.store(false, Ordering::Release);
+            return Err(err);
+        }
         Ok(original)
     }
 
@@ -454,6 +458,15 @@ const KITTY_POP_EVENTS: &[u8] = b"\x1b[<u";
 #[cfg(unix)]
 #[allow(unsafe_code)] // Async-signal-safe POSIX signal restoration for active raw terminal mode.
 mod posix_signal;
+
+pub(crate) mod session;
+
+/// Registers `hook` to run at normal process exit.
+#[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
+fn register_atexit(hook: extern "C" fn()) {
+    // SAFETY: `hook` is a plain extern "C" fn with no arguments, alive for the whole process.
+    unsafe { libc::atexit(hook) };
+}
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).
 pub(crate) fn raise_sigint() {

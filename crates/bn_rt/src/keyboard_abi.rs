@@ -91,7 +91,7 @@ impl KeyboardRuntime {
         if !is_stdin_tty() {
             return Err(KeyboardError::not_a_tty());
         }
-        crate::console::register_console_exit_hook();
+        crate::terminal::session::register_keyboard(restore_process_keyboard);
         let mut mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
         self.state.set_key_up_supported(mode.supports_key_up());
         let early_input = mode.take_early_input();
