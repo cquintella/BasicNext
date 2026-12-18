@@ -80,6 +80,10 @@ pub(crate) fn terminal_dimensions() -> Option<(i128, i128)> {
     None
 }
 
+#[cfg(all(test, windows))]
+#[allow(unsafe_code)] // Writes records into a real console input buffer for the drain test.
+mod win32_input_tests;
+
 #[cfg(windows)]
 #[allow(unsafe_code)] // Narrow BDFL-approved Win32 console queries; no Rust memory is retained by Windows.
 mod win32 {
@@ -117,8 +121,8 @@ mod win32 {
     const ENABLE_LINE_INPUT: u32 = 0x0002;
     const ENABLE_ECHO_INPUT: u32 = 0x0004;
     const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
-    const KEY_EVENT_TYPE: u16 = 0x0001;
-    const FOCUS_EVENT_TYPE: u16 = 0x0010;
+    pub(super) const KEY_EVENT_TYPE: u16 = 0x0001;
+    pub(super) const FOCUS_EVENT_TYPE: u16 = 0x0010;
 
     static WIN_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
     static WIN_KB_SAVED_MODE: AtomicU32 = AtomicU32::new(0);
@@ -126,28 +130,28 @@ mod win32 {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct KeyEventRecord {
-        key_down: i32,
-        repeat_count: u16,
-        virtual_key_code: u16,
-        virtual_scan_code: u16,
-        unicode_char: u16,
-        control_key_state: u32,
+    pub(super) struct KeyEventRecord {
+        pub(super) key_down: i32,
+        pub(super) repeat_count: u16,
+        pub(super) virtual_key_code: u16,
+        pub(super) virtual_scan_code: u16,
+        pub(super) unicode_char: u16,
+        pub(super) control_key_state: u32,
     }
 
     #[repr(C)]
-    union EventUnion {
-        key_event: KeyEventRecord,
+    pub(super) union EventUnion {
+        pub(super) key_event: KeyEventRecord,
         /// `FOCUS_EVENT_RECORD.bSetFocus`.
-        focus_set: i32,
-        _padding: [u32; 4],
+        pub(super) focus_set: i32,
+        pub(super) _padding: [u32; 4],
     }
 
     #[repr(C)]
-    struct InputRecord {
-        event_type: u16,
-        _reserved: u16,
-        event: EventUnion,
+    pub(super) struct InputRecord {
+        pub(super) event_type: u16,
+        pub(super) _reserved: u16,
+        pub(super) event: EventUnion,
     }
 
     const _: () = {
@@ -240,11 +244,20 @@ mod win32 {
     pub(super) fn drain_keyboard_events(
         state: &mut bn_core_text::keyboard::KeyboardState,
     ) -> std::io::Result<()> {
-        const MAX_EVENTS_PER_DRAIN: u32 = 256;
-        const CHUNK_CAP: u32 = 64;
         let Some(handle) = stdin_handle() else {
             return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
         };
+        drain_console_input(handle, state)
+    }
+
+    /// Feeds the decoder every pending key and focus record of a console
+    /// input buffer, at most `MAX_EVENTS_PER_DRAIN` per call.
+    pub(super) fn drain_console_input(
+        handle: *mut c_void,
+        state: &mut bn_core_text::keyboard::KeyboardState,
+    ) -> std::io::Result<()> {
+        const MAX_EVENTS_PER_DRAIN: u32 = 256;
+        const CHUNK_CAP: u32 = 64;
         let mut total_read = 0_u32;
         while total_read < MAX_EVENTS_PER_DRAIN {
             let mut available = 0_u32;

@@ -1214,3 +1214,87 @@ fn decided_rules_sigquit_restores_before_its_default_action() {
         );
     }
 }
+
+/// Runs `cmd` with standard input on a fresh PTY and returns its exit status,
+/// its standard output and whether the PTY is canonical with echo afterwards.
+#[cfg(unix)]
+fn run_on_pty_and_inspect(mut cmd: Command) -> (std::process::ExitStatus, String, bool) {
+    use std::process::Stdio;
+
+    let (_master, slave) = open_pty_pair();
+    let stdin_slave = slave.try_clone().expect("clone PTY slave");
+    let output = cmd
+        .env_remove("BN_KEYBOARD_KITTY")
+        .stdin(Stdio::from(stdin_slave))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run child on a stdin PTY");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    (output.status, stdout, pty_is_canonical_and_echo(&slave))
+}
+
+/// A program that enters keyboard mode, proves it did, then leaves by `ending`.
+#[cfg(unix)]
+fn keyboard_then(ending: &str) -> String {
+    format!(
+        r#"
+IMPORT HOST.Keyboard AS KB
+
+FUNCTION Start() AS VOID
+    LET available AS BOOLEAN OR Error = KB.KeyAvailable()
+    IF available IS BOOLEAN THEN
+        PRINT "ENABLED"
+    END IF
+    LET zero AS INTEGER = 0
+{ending}
+    PRINT zero
+END FUNCTION
+"#
+    )
+}
+
+/// `STOP` restores the terminal on both backends.
+#[cfg(unix)]
+#[test]
+fn restore_after_stop_trap_and_bnr_turn_stop() {
+    let dir = TestDir::new("keyboard-restore-stop").expect("create test dir");
+    let (source, binary) = compile_program(&dir, "kb_restore_stop", &keyboard_then("    STOP 3"));
+    let mut interp = bni();
+    interp.arg("run").arg(&source);
+    for (label, cmd) in [("bni", interp), ("bnc", Command::new(&binary))] {
+        let (status, stdout, restored) = run_on_pty_and_inspect(cmd);
+        assert_eq!(status.code(), Some(3), "{label}: {stdout:?}");
+        assert!(
+            stdout.contains("ENABLED"),
+            "{label}: never entered keyboard mode: {stdout:?}"
+        );
+        assert!(restored, "{label}: STOP left the terminal in keyboard mode");
+    }
+}
+
+/// A runtime trap restores the terminal on both backends.
+#[cfg(unix)]
+#[test]
+fn restore_after_stop_trap_and_bnr_turn_trap() {
+    let dir = TestDir::new("keyboard-restore-trap").expect("create test dir");
+    let ending = "    LET quotient AS INTEGER = 10 DIV zero\n    PRINT quotient";
+    let (source, binary) = compile_program(&dir, "kb_restore_trap", &keyboard_then(ending));
+    let mut interp = bni();
+    interp.arg("run").arg(&source);
+    for (label, cmd) in [("bni", interp), ("bnc", Command::new(&binary))] {
+        let (status, stdout, restored) = run_on_pty_and_inspect(cmd);
+        assert!(
+            !status.success(),
+            "{label}: the trap did not stop the program: {stdout:?}"
+        );
+        assert!(
+            stdout.contains("ENABLED"),
+            "{label}: never entered keyboard mode: {stdout:?}"
+        );
+        assert!(
+            restored,
+            "{label}: a trap left the terminal in keyboard mode"
+        );
+    }
+}
