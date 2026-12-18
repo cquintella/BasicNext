@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A compiled HOST call reserves its out-slot once, in the entry block of the
-//! function, so a loop of calls keeps a flat stack (DEC-70) and `bnc` matches
+//! function, so a loop of calls keeps a flat stack and `bnc` matches
 //! `bni`. Every HOST fixture's LLVM IR keeps fixed allocas in the entry block.
 
 use super::support::{TestDir, bnc, bni, compile_native, run, workspace_root};
