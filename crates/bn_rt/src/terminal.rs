@@ -586,11 +586,27 @@ pub(crate) struct RawKeyboardMode {
     original: libc::termios,
     #[cfg(unix)]
     kitty_enabled: bool,
+    /// Bytes the user typed while the runtime waited for the Kitty support answer.
+    #[cfg(unix)]
+    early_input: Vec<u8>,
     #[cfg(windows)]
     original: u32,
 }
 
 impl RawKeyboardMode {
+    /// Takes the input read while the mode was being entered, for the decoder.
+    #[must_use]
+    pub(crate) fn take_early_input(&mut self) -> Vec<u8> {
+        #[cfg(unix)]
+        {
+            std::mem::take(&mut self.early_input)
+        }
+        #[cfg(not(unix))]
+        {
+            Vec::new()
+        }
+    }
+
     #[must_use]
     pub(crate) const fn supports_key_up(&self) -> bool {
         #[cfg(unix)]
@@ -608,42 +624,119 @@ impl RawKeyboardMode {
     }
 }
 
+/// Value of `BN_KEYBOARD_KITTY` that opts in to the Kitty Keyboard Protocol.
 #[cfg(unix)]
-fn kitty_protocol_supported() -> bool {
+const KITTY_OPT_IN_VALUE: &str = "1";
+/// How long the runtime waits for the terminal to answer the Kitty support query.
+#[cfg(unix)]
+const KITTY_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
+/// Bound on the bytes read while waiting for that answer.
+#[cfg(unix)]
+const KITTY_QUERY_MAX_BYTES: usize = 512;
+/// Size of one read from standard input.
+#[cfg(unix)]
+const STDIN_CHUNK_BYTES: usize = 64;
+
+/// Whether the user opted in to the Kitty Keyboard Protocol (`BN_KEYBOARD_KITTY=1`).
+#[cfg(unix)]
+fn kitty_opted_in() -> bool {
     let policy = bn_host_env::Policy { allowed: true };
-    if let Ok(override_val) = bn_host_env::get(bn_catalog::console::ENV_BN_KEYBOARD_KITTY, &policy)
-    {
-        if override_val == "1" {
-            return true;
+    bn_host_env::get(bn_catalog::console::ENV_BN_KEYBOARD_KITTY, &policy)
+        .is_ok_and(|value| value == KITTY_OPT_IN_VALUE)
+}
+
+/// Result of one bounded wait-and-read on standard input.
+#[cfg(unix)]
+enum StdinRead {
+    /// This many bytes were read into the buffer.
+    Bytes(usize),
+    /// Nothing to read before the timeout, or the wait was interrupted.
+    Idle,
+}
+
+/// Waits up to `timeout_ms` for standard input (fd 0) and reads at most `buf.len()` bytes.
+#[cfg(unix)]
+#[allow(unsafe_code)] // POSIX poll(2) + read(2) on fd 0 into the caller's bounded buffer.
+fn read_stdin_within(buf: &mut [u8], timeout_ms: i32) -> std::io::Result<StdinRead> {
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element pollfd owned by this frame.
+    let ready = unsafe { libc::poll(&raw mut pfd, 1, timeout_ms) };
+    if ready < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(StdinRead::Idle);
         }
-        if override_val == "0" {
-            return false;
+        return Err(err);
+    }
+    if ready == 0 {
+        return Ok(StdinRead::Idle);
+    }
+    if (pfd.revents & libc::POLLIN) == 0 {
+        if (pfd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP)) != 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        }
+        return Ok(StdinRead::Idle);
+    }
+    // SAFETY: `buf` is a valid writable slice of `buf.len()` bytes borrowed for this call.
+    let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
+    if n < 0 {
+        let err = std::io::Error::last_os_error();
+        if matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ) {
+            return Ok(StdinRead::Idle);
+        }
+        return Err(err);
+    }
+    match usize::try_from(n) {
+        Ok(0) if (pfd.revents & libc::POLLHUP) != 0 => {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+        Ok(count) if count > 0 => Ok(StdinRead::Bytes(count.min(buf.len()))),
+        _ => Ok(StdinRead::Idle),
+    }
+}
+
+/// Asks the terminal whether it speaks the Kitty Keyboard Protocol. Returns the
+/// answer and every other byte read while waiting, for the decoder.
+#[cfg(unix)]
+fn probe_kitty_support() -> (bool, Vec<u8>) {
+    use bn_core_text::keyboard::{KITTY_SUPPORT_QUERY, KittyProbe, scan_kitty_probe};
+    use std::io::Write;
+
+    let mut received = Vec::new();
+    {
+        let mut stdout = std::io::stdout().lock();
+        if stdout.write_all(KITTY_SUPPORT_QUERY).is_err() || stdout.flush().is_err() {
+            return (false, received);
         }
     }
-    // Multiplexers (tmux/screen) drop or mangle Kitty progressive enhancement
-    // sequences unless explicitly configured for passthrough.
-    if bn_host_env::get(bn_catalog::console::ENV_TMUX, &policy).is_ok_and(|v| !v.is_empty())
-        || bn_host_env::get(bn_catalog::console::ENV_STY, &policy).is_ok_and(|v| !v.is_empty())
-    {
-        return false;
+    let deadline = std::time::Instant::now() + KITTY_QUERY_TIMEOUT;
+    let mut chunk = [0_u8; STDIN_CHUNK_BYTES];
+    loop {
+        if let KittyProbe::Answered { supported, other } = scan_kitty_probe(&received) {
+            return (supported, other);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() || received.len() >= KITTY_QUERY_MAX_BYTES {
+            return (false, received);
+        }
+        let timeout_ms = i32::try_from(remaining.as_millis())
+            .unwrap_or(i32::MAX)
+            .max(1);
+        match read_stdin_within(&mut chunk, timeout_ms) {
+            Ok(StdinRead::Bytes(count)) => {
+                received.extend_from_slice(chunk.get(..count).unwrap_or_default());
+            }
+            Ok(StdinRead::Idle) => {}
+            Err(_) => return (false, received),
+        }
     }
-    if bn_host_env::get(bn_catalog::console::ENV_KITTY_WINDOW_ID, &policy)
-        .is_ok_and(|v| !v.is_empty())
-    {
-        return true;
-    }
-    if bn_host_env::get(bn_catalog::console::ENV_TERM_PROGRAM, &policy)
-        .is_ok_and(|program| program.eq_ignore_ascii_case("ghostty"))
-    {
-        return true;
-    }
-    bn_host_env::get(bn_catalog::console::ENV_TERM, &policy).is_ok_and(|term| {
-        let lower = term.to_ascii_lowercase();
-        lower.contains("kitty")
-            || lower.contains("foot")
-            || lower.contains("alacritty")
-            || lower.contains("ghostty")
-    })
 }
 
 #[cfg(unix)]
@@ -682,7 +775,12 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
         posix_signal::clear();
         return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
     }
-    let kitty_enabled = if kitty_protocol_supported() && std::io::stdout().is_terminal() {
+    let (supported, early_input) = if kitty_opted_in() && std::io::stdout().is_terminal() {
+        probe_kitty_support()
+    } else {
+        (false, Vec::new())
+    };
+    let kitty_enabled = if supported {
         posix_signal::set_kitty_active(true);
         let mut stdout = std::io::stdout().lock();
         let ok = stdout.write_all(KITTY_PUSH_EVENTS).is_ok() && stdout.flush().is_ok();
@@ -696,6 +794,7 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     Ok(RawKeyboardMode {
         original,
         kitty_enabled,
+        early_input,
     })
 }
 
@@ -716,66 +815,23 @@ pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
 }
 
 #[cfg(unix)]
-#[allow(unsafe_code)] // Non-blocking POSIX poll(2) + read(2) on fd 0 with fixed 64-byte buffer.
 pub(crate) fn drain_keyboard_input(
     state: &mut bn_core_text::keyboard::KeyboardState,
     now_ms: u64,
 ) -> std::io::Result<()> {
     const MAX_CHUNKS: usize = 16;
-    let mut buf = [0_u8; 64];
+    let mut buf = [0_u8; STDIN_CHUNK_BYTES];
     let mut saturated = true;
     for _ in 0..MAX_CHUNKS {
-        let mut pfd = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` is a valid single-element pollfd; timeout 0 never blocks.
-        let ready = unsafe { libc::poll(&raw mut pfd, 1, 0) };
-        if ready < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
+        match read_stdin_within(&mut buf, 0)? {
+            StdinRead::Bytes(count) => {
+                state.feed_bytes_at(buf.get(..count).unwrap_or_default(), now_ms);
+            }
+            StdinRead::Idle => {
                 saturated = false;
                 break;
             }
-            return Err(err);
         }
-        if ready == 0 {
-            saturated = false;
-            break;
-        }
-        if (pfd.revents & libc::POLLIN) == 0 {
-            if (pfd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP)) != 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
-            }
-            saturated = false;
-            break;
-        }
-        // SAFETY: `buf` is a valid writable 64-byte stack buffer.
-        let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-            ) {
-                saturated = false;
-                break;
-            }
-            return Err(err);
-        }
-        let Ok(count) = usize::try_from(n) else {
-            saturated = false;
-            break;
-        };
-        if count == 0 {
-            if (pfd.revents & libc::POLLHUP) != 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
-            }
-            saturated = false;
-            break;
-        }
-        state.feed_bytes_at(&buf[..count], now_ms);
     }
     if !saturated {
         state.finish_pending_escape_at(now_ms);

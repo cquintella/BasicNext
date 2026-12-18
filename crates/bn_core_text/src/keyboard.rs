@@ -911,3 +911,83 @@ fn translate_win32_key(
         chord: false,
     })
 }
+
+/// The Kitty support query: `CSI ? u` (current progressive enhancement flags)
+/// followed by a primary device attributes request (`CSI c`). Every terminal
+/// answers the second; only a terminal with the Kitty Keyboard Protocol answers
+/// the first, and it does so before the second.
+pub const KITTY_SUPPORT_QUERY: &[u8] = b"\x1b[?u\x1b[c";
+
+/// Escape byte that opens a terminal answer.
+const ESC: u8 = 0x1B;
+/// Private-parameter marker of both answers (`CSI ?`).
+const PRIVATE_MARKER: u8 = b'?';
+/// Final byte of the Kitty flags answer (`CSI ? flags u`).
+const KITTY_FLAGS_FINAL: u8 = b'u';
+/// Final byte of the primary device attributes answer (`CSI ? attrs c`).
+const DEVICE_ATTRIBUTES_FINAL: u8 = b'c';
+
+/// What the bytes read so far say about the answer to [`KITTY_SUPPORT_QUERY`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum KittyProbe {
+    /// The device attributes answer has not arrived yet.
+    Pending,
+    /// The device attributes answer arrived. `supported` is whether a Kitty
+    /// flags answer came before it; `other` holds, in order, every byte read
+    /// that belongs to neither answer (keys the user typed meanwhile).
+    Answered { supported: bool, other: Vec<u8> },
+}
+
+/// Length of a complete `CSI ? digits/; final` answer at the start of `bytes`,
+/// with its final byte; `Ok(None)` when `bytes` is not such an answer and
+/// `Err(())` when it is a prefix of one that has not fully arrived.
+fn private_answer(bytes: &[u8]) -> Result<Option<(usize, u8)>, ()> {
+    let opener = [ESC, CSI_INTRODUCER, PRIVATE_MARKER];
+    let shared = bytes.len().min(opener.len());
+    if bytes.get(..shared) != opener.get(..shared) {
+        return Ok(None);
+    }
+    if shared < opener.len() {
+        return Err(());
+    }
+    for (offset, &byte) in bytes.iter().enumerate().skip(opener.len()) {
+        if byte.is_ascii_digit() || byte == b';' {
+            continue;
+        }
+        return Ok(Some((offset + 1, byte)));
+    }
+    Err(())
+}
+
+/// Scans the bytes read from the terminal since [`KITTY_SUPPORT_QUERY`] was written.
+#[must_use]
+pub fn scan_kitty_probe(bytes: &[u8]) -> KittyProbe {
+    let mut supported = false;
+    let mut other = Vec::new();
+    let mut index = 0;
+    while let Some(rest) = bytes.get(index..) {
+        if rest.is_empty() {
+            break;
+        }
+        match private_answer(rest) {
+            Err(()) => return KittyProbe::Pending,
+            Ok(Some((len, DEVICE_ATTRIBUTES_FINAL))) => {
+                other.extend_from_slice(rest.get(len..).unwrap_or_default());
+                return KittyProbe::Answered { supported, other };
+            }
+            Ok(Some((len, KITTY_FLAGS_FINAL))) => {
+                supported = true;
+                index += len;
+            }
+            Ok(Some((len, _))) => {
+                other.extend_from_slice(rest.get(..len).unwrap_or_default());
+                index += len;
+            }
+            Ok(None) => {
+                other.extend_from_slice(rest.get(..1).unwrap_or_default());
+                index += 1;
+            }
+        }
+    }
+    KittyProbe::Pending
+}

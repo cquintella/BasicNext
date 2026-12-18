@@ -706,3 +706,47 @@ fn keyboard_win32_sides_and_escape_timing() {
     assert_eq!(term.poll_key(), kb::KEY_TAB);
     assert_eq!(term.poll_key(), kb::KEY_NONE);
 }
+
+/// The Kitty support probe sends `CSI ? u` then a primary device attributes
+/// request; only a flags answer that arrives before the attributes answer means
+/// support, and every other byte read meanwhile is kept, in order, for the decoder.
+#[test]
+fn keyboard_kitty_probe_answer_is_scanned() {
+    use bn_core_text::keyboard as kb;
+    use kb::KittyProbe;
+    assert_eq!(kb::scan_kitty_probe(b""), KittyProbe::Pending);
+    assert_eq!(kb::scan_kitty_probe(b"\x1b[?0u"), KittyProbe::Pending);
+    assert_eq!(
+        kb::scan_kitty_probe(b"\x1b[?0u\x1b[?62;2"),
+        KittyProbe::Pending
+    );
+    assert_eq!(
+        kb::scan_kitty_probe(b"\x1b[?0u\x1b[?62;22c"),
+        KittyProbe::Answered {
+            supported: true,
+            other: Vec::new()
+        }
+    );
+    assert_eq!(
+        kb::scan_kitty_probe(b"\x1b[?62;22c"),
+        KittyProbe::Answered {
+            supported: false,
+            other: Vec::new()
+        }
+    );
+    assert_eq!(
+        kb::scan_kitty_probe(b"a\x1b[A\x1b[?1u b\x1b[?6cq"),
+        KittyProbe::Answered {
+            supported: true,
+            other: b"a\x1b[A bq".to_vec()
+        }
+    );
+    // A flags answer after the attributes answer is not support.
+    assert_eq!(
+        kb::scan_kitty_probe(b"\x1b[?6c\x1b[?0u"),
+        KittyProbe::Answered {
+            supported: false,
+            other: b"\x1b[?0u".to_vec()
+        }
+    );
+}

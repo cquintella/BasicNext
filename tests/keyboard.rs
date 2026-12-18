@@ -355,13 +355,24 @@ fn run_pty_interaction_with_stdout_pty(
     drop(cmd);
     drop(out_slave);
 
+    // The opted-in runtime enables Kitty only after the terminal answers its
+    // support query, so this harness answers it as a Kitty terminal would.
+    let answer_kitty = kitty_env == "1";
+    let mut responder = in_master.try_clone().expect("clone stdin PTY master");
     let out_reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let mut chunk = [0_u8; 256];
+        let mut answered = false;
         loop {
             match out_master.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+            if answer_kitty && !answered && buf.windows(KITTY_QUERY.len()).any(|w| w == KITTY_QUERY)
+            {
+                answered = true;
+                drop(responder.write_all(KITTY_ANSWER));
+                drop(responder.flush());
             }
         }
         String::from_utf8_lossy(&buf).replace("\r\n", "\n")

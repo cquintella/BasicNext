@@ -92,8 +92,11 @@ impl KeyboardRuntime {
             return Err(KeyboardError::not_a_tty());
         }
         crate::console::register_console_exit_hook();
-        let mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
+        let mut mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
         self.state.set_key_up_supported(mode.supports_key_up());
+        let early_input = mode.take_early_input();
+        let now_ms = self.now_ms();
+        self.state.feed_bytes_at(&early_input, now_ms);
         self.raw_mode = Some(mode);
         KEYBOARD_ACTIVE.store(true, Ordering::Release);
         Ok(())
