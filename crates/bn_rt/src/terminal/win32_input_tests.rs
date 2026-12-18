@@ -71,11 +71,8 @@ impl ConsoleInput {
             std::io::Error::last_os_error()
         );
         // SAFETY: `handle` is a console input handle opened above.
-        assert_ne!(
-            unsafe { FlushConsoleInputBuffer(handle) },
-            0,
-            "flush CONIN$"
-        );
+        let flushed = unsafe { FlushConsoleInputBuffer(handle) };
+        assert_ne!(flushed, 0, "flush CONIN$");
         Self(handle)
     }
 

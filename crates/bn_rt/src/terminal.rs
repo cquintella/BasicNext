@@ -154,10 +154,10 @@ mod win32 {
         pub(super) event: EventUnion,
     }
 
-    const _: () = {
-        assert!(std::mem::size_of::<KeyEventRecord>() == 16);
-        assert!(std::mem::size_of::<InputRecord>() == 20);
-    };
+    // The Win32 sizes, checked at compile time: an array type whose length
+    // differs from the written one does not compile.
+    const _: [(); 16] = [(); std::mem::size_of::<KeyEventRecord>()];
+    const _: [(); 20] = [(); std::mem::size_of::<InputRecord>()];
 
     // SAFETY: foreign signatures match the Win32 Kernel32 ABI.
     unsafe extern "system" {
@@ -192,7 +192,8 @@ mod win32 {
         }
     }
 
-    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+    /// Puts the saved stdin console mode back once, from any thread.
+    pub(super) fn restore_published() {
         if WIN_KB_ACTIVE.swap(false, Ordering::AcqRel)
             && let Some(handle) = stdin_handle()
         {
@@ -200,6 +201,10 @@ mod win32 {
             // SAFETY: best-effort restore of previously saved stdin console mode.
             let _ = unsafe { SetConsoleMode(handle, original) };
         }
+    }
+
+    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+        restore_published();
         // Return FALSE (0) so default process termination proceeds.
         0
     }
@@ -229,6 +234,14 @@ mod win32 {
             let err = std::io::Error::last_os_error();
             WIN_KB_ACTIVE.store(false, Ordering::Release);
             return Err(err);
+        }
+        if !WIN_KB_ACTIVE.load(Ordering::Acquire) {
+            // The control handler ran during SetConsoleMode (Ctrl+C or close,
+            // on its own thread) and restored the saved mode first; the process
+            // is ending, so put that mode back over the raw one.
+            // SAFETY: best-effort restore of the stdin console mode saved above.
+            let _ = unsafe { SetConsoleMode(handle, original) };
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
         }
         Ok(original)
     }
@@ -286,8 +299,10 @@ mod win32 {
             let count = usize::try_from(read).unwrap_or(0).min(64);
             let base = records.as_ptr().cast::<InputRecord>();
             for idx in 0..count {
-                // SAFETY: `idx < count <= read`, so `base.add(idx)` was initialized by ReadConsoleInputW.
-                let record = unsafe { base.add(idx).read() };
+                // SAFETY: `idx < count <= 64`, inside the `records` array.
+                let slot = unsafe { base.add(idx) };
+                // SAFETY: `idx < count <= read`, so ReadConsoleInputW initialized `slot`.
+                let record = unsafe { slot.read() };
                 if record.event_type == KEY_EVENT_TYPE {
                     // SAFETY: `event_type == KEY_EVENT_TYPE` guarantees `key_event` is active.
                     let key = unsafe { record.event.key_event };
@@ -692,17 +707,11 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     } else {
         (false, Vec::new())
     };
-    let kitty_enabled = if supported {
-        posix_signal::set_kitty_active(true);
-        let mut stdout = std::io::stdout().lock();
-        let ok = stdout.write_all(KITTY_PUSH_EVENTS).is_ok() && stdout.flush().is_ok();
-        if !ok {
-            posix_signal::set_kitty_active(false);
-        }
-        ok
-    } else {
-        false
-    };
+    let kitty_enabled = supported
+        && posix_signal::push_kitty(|| {
+            let mut stdout = std::io::stdout().lock();
+            stdout.write_all(KITTY_PUSH_EVENTS).is_ok() && stdout.flush().is_ok()
+        });
     Ok(RawKeyboardMode {
         original,
         kitty_enabled,
@@ -713,6 +722,13 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
 #[cfg(unix)]
 pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
     release_terminal(&mode.original, mode.kitty_enabled);
+}
+
+/// Restores the terminal from the modes saved for the signal handlers, without
+/// the keyboard lock (exit while another thread holds it).
+#[cfg(unix)]
+pub(crate) fn restore_published_keyboard_mode() {
+    posix_signal::restore_published();
 }
 
 /// Puts `original` back on standard input, after popping Kitty when it is on.
@@ -784,6 +800,12 @@ pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
     win32::restore_keyboard_raw(mode.original);
 }
 
+/// Restores the saved console mode without the keyboard lock (see the POSIX one).
+#[cfg(windows)]
+pub(crate) fn restore_published_keyboard_mode() {
+    win32::restore_published();
+}
+
 #[cfg(windows)]
 pub(crate) fn drain_keyboard_input(
     state: &mut bn_core_text::keyboard::KeyboardState,
@@ -799,6 +821,9 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn restore_keyboard_raw(_mode: &RawKeyboardMode) {}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn restore_published_keyboard_mode() {}
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn drain_keyboard_input(

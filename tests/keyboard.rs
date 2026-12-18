@@ -1195,6 +1195,45 @@ fn decided_rules_sigtstp_restores_and_sigcont_reapplies_discarding_input() {
     }
 }
 
+/// Job control: a termination signal that arrives while the process is
+/// stopped (`kill -TERM` then `kill -CONT`, as service managers do) still
+/// leaves the terminal restored, whichever thread handles it.
+#[cfg(unix)]
+#[test]
+#[allow(unsafe_code, reason = "Sends job-control signals to the spawned child")]
+fn decided_rules_sigterm_while_stopped_leaves_the_terminal_restored() {
+    use std::time::Duration;
+
+    const ROUNDS: usize = 8;
+    let dir = TestDir::new("keyboard-rules-term-stopped").expect("create test dir");
+    for (label, cmd) in rules_backends(&dir, "kb_rules_term_stopped") {
+        let program = cmd.get_program().to_owned();
+        let args: Vec<_> = cmd.get_args().map(std::ffi::OsStr::to_owned).collect();
+        for round in 0..ROUNDS {
+            let mut again = Command::new(&program);
+            again.args(&args);
+            let (mut child, _master, slave, _err) = spawn_job_control_child(again);
+            let pid = libc::pid_t::try_from(child.id()).expect("pid fits pid_t");
+            // SAFETY: signals the spawned test child.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGTSTP) }, 0);
+            assert!(
+                wait_for_stop(pid, Duration::from_secs(2)),
+                "{label} round {round}: SIGTSTP did not stop the process"
+            );
+            // SAFETY: signals the spawned test child.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+            // SAFETY: signals the spawned test child.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGCONT) }, 0);
+            let status = child.wait().expect("wait child");
+            assert!(!status.success(), "{label} round {round}: survived SIGTERM");
+            assert!(
+                pty_is_canonical_and_echo(&slave),
+                "{label} round {round}: SIGTERM while stopped left keyboard mode"
+            );
+        }
+    }
+}
+
 /// Job control: SIGQUIT restores the terminal before its default action.
 #[cfg(unix)]
 #[test]

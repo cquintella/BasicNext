@@ -10,7 +10,7 @@
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::Once;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 
 use super::{KITTY_POP_EVENTS, KITTY_PUSH_EVENTS};
 
@@ -37,6 +37,10 @@ static INSTALLED: Once = Once::new();
 /// while it is odd and drops a read during which it changed, so that input never
 /// reaches the decoder from any thread.
 static INPUT_EPOCH: AtomicUsize = AtomicUsize::new(0);
+/// A termination signal that arrived while a stop handler held the terminal
+/// (`SUSPENDED` or `RESUMING`), or 0. That handler is the last to touch the
+/// terminal, so it restores it and raises this signal itself.
+static DEFERRED_TERMINATION: AtomicI32 = AtomicI32::new(0);
 
 /// The terminal mode found at entry and the keyboard mode applied over it.
 #[derive(Clone, Copy)]
@@ -62,13 +66,71 @@ static SAVED: SavedModes = SavedModes(UnsafeCell::new(MaybeUninit::uninit()));
 const TERMINATION_SIGNALS: [libc::c_int; 4] =
     [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
 
-/// Moves `STATE` from the first of `from` it holds to `to`.
+/// Moves `STATE` to `to` from whichever state of `from` it holds; `None` when
+/// it holds none, else the state it left. One read, then a compare-exchange on
+/// that value, retried if another thread moved the state in between, so a
+/// state of `from` is never missed while the state changes under the call.
+fn transition_from(from: &[u8], to: u8) -> Option<u8> {
+    let mut current = STATE.load(Ordering::Acquire);
+    loop {
+        if !from.contains(&current) {
+            return None;
+        }
+        match STATE.compare_exchange(current, to, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(left) => return Some(left),
+            Err(now) => current = now,
+        }
+    }
+}
+
+/// Moves `STATE` to `to` from any state of `from`.
 fn transition(from: &[u8], to: u8) -> bool {
-    from.iter().any(|&state| {
-        STATE
-            .compare_exchange(state, to, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    })
+    transition_from(from, to).is_some()
+}
+
+/// The calling thread's `errno` (async-signal-safe), so a handler that returns
+/// to the interrupted code can give it back unchanged.
+fn errno_location() -> *mut libc::c_int {
+    #[cfg(any(target_os = "linux", target_os = "redox"))]
+    // SAFETY: returns the calling thread's errno slot; no other effect.
+    let location = unsafe { libc::__errno_location() };
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    ))]
+    // SAFETY: returns the calling thread's errno slot; no other effect.
+    let location = unsafe { libc::__error() };
+    #[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
+    // SAFETY: returns the calling thread's errno slot; no other effect.
+    let location = unsafe { libc::__errno() };
+    location
+}
+
+/// Saves `errno` on creation and puts it back when dropped.
+struct SavedErrno(libc::c_int);
+
+impl SavedErrno {
+    fn new() -> Self {
+        // SAFETY: the calling thread's errno slot is valid for the thread's life.
+        Self(unsafe { *errno_location() })
+    }
+}
+
+impl Drop for SavedErrno {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`.
+        unsafe { *errno_location() = self.0 };
+    }
+}
+
+/// Resets `sig` to its default action, unblocks it and raises it, so the
+/// default action happens now (async-signal-safe).
+fn raise_default(sig: libc::c_int) {
+    set_default(sig);
+    set_blocked(sig, libc::SIG_UNBLOCK);
+    // SAFETY: `raise` is async-signal-safe; `sig` now has its default action.
+    let _ = unsafe { libc::raise(sig) };
 }
 
 /// The saved modes. Callers hold a state in which `SAVED` is initialized.
@@ -144,19 +206,48 @@ fn set_blocked(sig: libc::c_int, how: libc::c_int) {
 }
 
 extern "C" fn handle_termination_signal(sig: libc::c_int) {
-    if transition(&[ACTIVE, RESTORING, SUSPENDED, RESUMING], TERMINATING) {
+    let _errno = SavedErrno::new();
+    // Written before the transition: a stop handler reads it only after it
+    // sees `TERMINATING`, so it can never find the state final and this slot
+    // still empty.
+    let _ = DEFERRED_TERMINATION.compare_exchange(0, sig, Ordering::AcqRel, Ordering::Acquire);
+    let left = transition_from(&[ACTIVE, RESTORING, SUSPENDED, RESUMING], TERMINATING);
+    if matches!(left, Some(SUSPENDED | RESUMING)) {
+        // A stop handler holds the terminal and may still re-apply keyboard
+        // mode: it restores the terminal and raises the signal once it sees
+        // `TERMINATING`, so this thread leaves both to it.
+        return;
+    }
+    // No stop handler will raise it: this thread does.
+    let _ = DEFERRED_TERMINATION.compare_exchange(sig, 0, Ordering::AcqRel, Ordering::Acquire);
+    if left.is_none() && DEFERRED_TERMINATION.load(Ordering::Acquire) != 0 {
+        // Another termination signal is already deferred to a stop handler,
+        // which restores the terminal and ends the process.
+        return;
+    }
+    if left.is_some() {
         let kitty = KITTY_ACTIVE.swap(false, Ordering::AcqRel);
         leave(&saved_modes(), kitty);
     }
-    set_default(sig);
-    // SAFETY: `raise` is async-signal-safe; re-raises `sig` under default disposition.
-    let _ = unsafe { libc::raise(sig) };
+    raise_default(sig);
+}
+
+/// Called by the stop handler once it sees `TERMINATING`: restores the
+/// terminal it may have re-applied, then raises the deferred termination.
+fn finish_deferred_termination(modes: &Modes, kitty: bool) {
+    leave(modes, kitty);
+    KITTY_ACTIVE.store(false, Ordering::Release);
+    let sig = DEFERRED_TERMINATION.swap(0, Ordering::AcqRel);
+    if sig != 0 {
+        raise_default(sig);
+    }
 }
 
 /// `SIGTSTP` (ncurses model): restore the terminal, stop with the default
 /// action, and on `SIGCONT` re-apply keyboard mode, discarding the input
 /// typed while the process was stopped.
 extern "C" fn handle_stop_signal(sig: libc::c_int) {
+    let _errno = SavedErrno::new();
     let held = transition(&[ACTIVE], SUSPENDED);
     let kitty = held && KITTY_ACTIVE.load(Ordering::Acquire);
     let modes = held.then(saved_modes);
@@ -182,6 +273,8 @@ extern "C" fn handle_stop_signal(sig: libc::c_int) {
         return;
     };
     if !transition(&[SUSPENDED], RESUMING) {
+        // A termination arrived while stopped; the terminal is still restored.
+        finish_deferred_termination(&modes, false);
         return;
     }
     apply(&modes.keyboard);
@@ -192,8 +285,8 @@ extern "C" fn handle_stop_signal(sig: libc::c_int) {
         write_stdout(KITTY_PUSH_EVENTS);
     }
     if !transition(&[RESUMING], ACTIVE) {
-        // A termination handler took over meanwhile: leave the terminal restored.
-        leave(&modes, kitty);
+        // A termination handler took over meanwhile: restore and end.
+        finish_deferred_termination(&modes, kitty);
     }
 }
 
@@ -233,8 +326,23 @@ pub(super) fn publish(original: libc::termios, keyboard: libc::termios) {
     });
 }
 
-pub(super) fn set_kitty_active(active: bool) {
-    KITTY_ACTIVE.store(active, Ordering::Release);
+/// Pushes the Kitty keyboard protocol with `push` while the terminal is held
+/// from the stop handler, so a stop cannot pop before the push and push again
+/// on resume (two entries on the terminal's stack, one popped at exit). The
+/// flag is set first: a termination meanwhile pops, which is harmless on an
+/// empty stack. Returns whether the push succeeded.
+pub(super) fn push_kitty(push: impl FnOnce() -> bool) -> bool {
+    if !transition(&[ACTIVE], RESTORING) {
+        return false;
+    }
+    KITTY_ACTIVE.store(true, Ordering::Release);
+    let pushed = push();
+    if !pushed {
+        KITTY_ACTIVE.store(false, Ordering::Release);
+    }
+    // `TERMINATING` instead means a termination handler took over; it is final.
+    let _ = transition(&[RESTORING], ACTIVE);
+    pushed
 }
 
 /// Takes the terminal back from the signal handlers before the runtime
@@ -242,13 +350,24 @@ pub(super) fn set_kitty_active(active: bool) {
 /// mode. Waits while a stop handler on another thread holds the terminal.
 /// Returns whether the runtime now owns the restore.
 pub(super) fn begin_restore() -> bool {
+    /// Busy-wait rounds before yielding the processor between checks.
+    const SPINS_BEFORE_YIELD: u32 = 64;
+    let mut spins = 0_u32;
     loop {
         if transition(&[ACTIVE], RESTORING) {
             KITTY_ACTIVE.store(false, Ordering::Release);
             return true;
         }
         match STATE.load(Ordering::Acquire) {
-            SUSPENDED | RESUMING => std::hint::spin_loop(),
+            // `ACTIVE` again: a stop handler finished between the two reads.
+            ACTIVE => {}
+            // A stop handler is between a few syscalls; it never waits on
+            // this thread, so the wait ends.
+            SUSPENDED | RESUMING if spins < SPINS_BEFORE_YIELD => {
+                spins += 1;
+                std::hint::spin_loop();
+            }
+            SUSPENDED | RESUMING => std::thread::yield_now(),
             _ => return false,
         }
     }
@@ -268,4 +387,14 @@ pub(super) fn input_epoch() -> usize {
 pub(super) fn raise_sigint() {
     // SAFETY: standard POSIX self-signal.
     let _ = unsafe { libc::raise(libc::SIGINT) };
+}
+
+/// Restores the terminal from the saved modes when keyboard mode is on and no
+/// stop handler holds it; for an exit that cannot take the keyboard lock.
+pub(super) fn restore_published() {
+    if transition(&[ACTIVE], RESTORING) {
+        let kitty = KITTY_ACTIVE.swap(false, Ordering::AcqRel);
+        leave(&saved_modes(), kitty);
+        end_restore();
+    }
 }
