@@ -176,9 +176,17 @@ done
 # are not `*_abi` are listed in tests/bn_rt_modules.list. A module not
 # listed fails (no new domain logic in bn_rt), and so does a listed one that
 # is gone (the list only shrinks).
+# A directory X/ beside a listed X.rs holds that module's submodules, not a
+# new module.
 if [[ -d crates/bn_rt/src ]]; then
   listed=$(grep -v '^#' tests/bn_rt_modules.list | sort)
   present=$(ls crates/bn_rt/src | grep -Ev '(_abi(\.rs)?|^lib\.rs|_tests\.rs|^tests\.rs)$' | sort)
+  submodules=$(printf '%s\n' "$present" | while IFS= read -r entry; do
+    if [[ -d crates/bn_rt/src/$entry ]] && grep -qx "$entry.rs" <<<"$listed"; then
+      printf '%s\n' "$entry"
+    fi
+  done)
+  present=$(comm -23 <(printf '%s\n' "$present") <(printf '%s\n' "$submodules" | sort))
   while IFS= read -r module; do
     [[ -n $module ]] && gate_reject SHARED-CORES-RT-UNLISTED "check-shared-cores: bn_rt module not in tests/bn_rt_modules.list (move the logic to a core): $module"
   done < <(comm -13 <(printf '%s\n' "$listed") <(printf '%s\n' "$present"))

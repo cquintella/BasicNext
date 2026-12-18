@@ -453,119 +453,7 @@ const KITTY_POP_EVENTS: &[u8] = b"\x1b[<u";
 
 #[cfg(unix)]
 #[allow(unsafe_code)] // Async-signal-safe POSIX signal restoration for active raw terminal mode.
-mod posix_signal {
-    use std::cell::UnsafeCell;
-    use std::mem::MaybeUninit;
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-
-    use super::KITTY_POP_EVENTS;
-
-    // 0 = inactive, 1 = updating, 2 = active, 3 = restoring (terminal state on signal)
-    static STATE: AtomicU8 = AtomicU8::new(0);
-    static KITTY_ACTIVE: AtomicBool = AtomicBool::new(false);
-    static INSTALLED: Once = Once::new();
-
-    struct SavedTermios(UnsafeCell<MaybeUninit<libc::termios>>);
-
-    // SAFETY: `SavedTermios` is written only under the process keyboard mutex after an
-    // atomic `0 -> 1` transition, and read by the signal handler only after an atomic
-    // `2 -> 3` (terminal) transition with `Ordering::Acquire`. Because state `3` never
-    // returns to `0`, no concurrent write can race with the signal handler's read.
-    unsafe impl Sync for SavedTermios {}
-
-    static SAVED: SavedTermios = SavedTermios(UnsafeCell::new(MaybeUninit::uninit()));
-
-    extern "C" fn handle_termination_signal(sig: libc::c_int) {
-        if STATE
-            .compare_exchange(2, 3, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            if KITTY_ACTIVE.swap(false, Ordering::AcqRel) {
-                // SAFETY: `write(2)` is async-signal-safe; writes static bytes to fd 1.
-                let _ = unsafe {
-                    libc::write(
-                        libc::STDOUT_FILENO,
-                        KITTY_POP_EVENTS.as_ptr().cast(),
-                        KITTY_POP_EVENTS.len(),
-                    )
-                };
-            }
-            // SAFETY: `STATE == 2 -> 3` (Acquire, terminal) guarantees `SAVED` is
-            // initialized and will never be mutated again.
-            let ptr = unsafe { (*SAVED.0.get()).as_ptr() };
-            // SAFETY: `tcsetattr` is async-signal-safe and `ptr` points to initialized `termios`.
-            let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, ptr) };
-        }
-        // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-        let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-        sa.sa_sigaction = libc::SIG_DFL;
-        // SAFETY: `sa.sa_mask` is a valid stack-local `sigset_t`; async-signal-safe.
-        unsafe { libc::sigemptyset(&raw mut sa.sa_mask) };
-        // SAFETY: `sigaction` is async-signal-safe; resets `sig` to `SIG_DFL`.
-        let _ = unsafe { libc::sigaction(sig, &raw const sa, std::ptr::null_mut()) };
-        // SAFETY: `raise` is async-signal-safe; re-raises `sig` under default disposition.
-        let _ = unsafe { libc::raise(sig) };
-    }
-
-    pub(super) fn publish(original: libc::termios, kitty_enabled: bool) {
-        if STATE
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        // SAFETY: caller holds the process keyboard mutex and the atomic `0 -> 1`
-        // transition guarantees exclusive access to `SAVED`.
-        unsafe {
-            (*SAVED.0.get()).write(original);
-        }
-        KITTY_ACTIVE.store(kitty_enabled, Ordering::Release);
-        STATE.store(2, Ordering::Release);
-        INSTALLED.call_once(|| {
-            let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-            for sig in signals {
-                // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-                let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
-                // SAFETY: queries current signal disposition into stack-local `old`.
-                if unsafe { libc::sigaction(sig, std::ptr::null(), &raw mut old) } == 0
-                    && old.sa_sigaction == libc::SIG_DFL
-                {
-                    // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-                    let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-                    sa.sa_sigaction = handle_termination_signal as *const () as usize;
-                    // SAFETY: `sa.sa_mask` is a valid stack-local `sigset_t`.
-                    unsafe { libc::sigemptyset(&raw mut sa.sa_mask) };
-                    for masked in signals {
-                        // SAFETY: blocks sibling termination signals so restore cannot be preempted.
-                        unsafe { libc::sigaddset(&raw mut sa.sa_mask, masked) };
-                    }
-                    sa.sa_flags = libc::SA_RESETHAND;
-                    // SAFETY: installs async-signal-safe termination handler for `sig`.
-                    let _ = unsafe { libc::sigaction(sig, &raw const sa, std::ptr::null_mut()) };
-                }
-            }
-        });
-    }
-
-    pub(super) fn set_kitty_active(active: bool) {
-        KITTY_ACTIVE.store(active, Ordering::Release);
-    }
-
-    pub(super) fn clear() {
-        if STATE
-            .compare_exchange(2, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
-        {
-            KITTY_ACTIVE.store(false, Ordering::Release);
-        }
-    }
-
-    pub(super) fn raise_sigint() {
-        // SAFETY: standard POSIX self-signal.
-        let _ = unsafe { libc::raise(libc::SIGINT) };
-    }
-}
+mod posix_signal;
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).
 pub(crate) fn raise_sigint() {
@@ -758,11 +646,11 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     raw.c_cc[libc::VTIME] = 0;
     // Publish saved termios before mutating stdin so a signal arriving during
     // tcsetattr/Kitty setup still restores the original terminal mode.
-    posix_signal::publish(original, false);
+    posix_signal::publish(original, raw);
     // SAFETY: applies non-canonical no-echo mode (keeping ISIG) on stdin (fd 0).
     if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const raw) } != 0 {
         let err = std::io::Error::last_os_error();
-        posix_signal::clear();
+        release_terminal(&original, false);
         return Err(err);
     }
     let mut applied = std::mem::MaybeUninit::<libc::termios>::uninit();
@@ -770,9 +658,7 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     let verified = unsafe { libc::tcgetattr(libc::STDIN_FILENO, applied.as_mut_ptr()) } == 0
         && (unsafe { applied.assume_init() }.c_lflag & (libc::ICANON | libc::ECHO)) == 0;
     if !verified {
-        // SAFETY: best-effort restore of original termios on partial apply.
-        let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const original) };
-        posix_signal::clear();
+        release_terminal(&original, false);
         return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
     }
     let (supported, early_input) = if kitty_opted_in() && std::io::stdout().is_terminal() {
@@ -799,19 +685,31 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
 }
 
 #[cfg(unix)]
-#[allow(unsafe_code)] // Narrow POSIX termios restore on fd 0.
 pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
+    release_terminal(&mode.original, mode.kitty_enabled);
+}
+
+/// Puts `original` back on standard input, after popping Kitty when it is on.
+///
+/// The signal handlers give the terminal up first (`begin_restore`), so a stop
+/// handler resuming after `SIGCONT` cannot re-apply keyboard mode over this
+/// restore; a termination signal arriving meanwhile still restores it.
+#[cfg(unix)]
+#[allow(unsafe_code)] // Narrow POSIX termios restore on fd 0.
+fn release_terminal(original: &libc::termios, kitty_enabled: bool) {
     use std::io::{IsTerminal, Write};
 
-    if mode.kitty_enabled && std::io::stdout().is_terminal() {
+    let owned = posix_signal::begin_restore();
+    if kitty_enabled && std::io::stdout().is_terminal() {
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(KITTY_POP_EVENTS);
         let _ = stdout.flush();
     }
-    // SAFETY: best-effort restore of original stdin termios captured before raw entry.
-    let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const mode.original) };
-    // Clear signal state only after Kitty pop and tcsetattr complete (both are idempotent).
-    posix_signal::clear();
+    // SAFETY: best-effort restore of the stdin termios captured before raw entry.
+    let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, original) };
+    if owned {
+        posix_signal::end_restore();
+    }
 }
 
 #[cfg(unix)]
