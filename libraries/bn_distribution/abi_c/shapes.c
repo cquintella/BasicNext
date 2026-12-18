@@ -206,6 +206,13 @@ int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out, ui
     return 0;
 }
 
+/* `VOID` whose failures stop, with no declared diagnostic: a negative x is a
+ * non-zero status the host reads as a broken contract. */
+int32_t bn_abi_shapes_guarded_check(const bn_ctx *ctx, double x) {
+    (void)ctx;
+    return x < 0.0 ? 1 : 0;
+}
+
 /* `FLOAT` whose failures stop, with no declared diagnostic: a negative x is
  * a status that is neither 0 nor a stop, HALF_DECLARED_STOP a stop naming an
  * id the record does not declare; the host reads both as a broken contract. */

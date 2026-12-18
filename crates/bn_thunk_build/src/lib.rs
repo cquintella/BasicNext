@@ -319,6 +319,7 @@ fn render_result_convention(res: ResultConvention) -> String {
         ResultConvention::VoidOrError => {
             "::bn_ir::binding::ResultConvention::VoidOrError".to_owned()
         }
+        ResultConvention::VoidOrStop => "::bn_ir::binding::ResultConvention::VoidOrStop".to_owned(),
         ResultConvention::ErrorOrNa => "::bn_ir::binding::ResultConvention::ErrorOrNa".to_owned(),
         ResultConvention::Value(t) => {
             format!(

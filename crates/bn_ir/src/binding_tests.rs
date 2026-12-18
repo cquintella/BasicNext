@@ -681,6 +681,32 @@ fn binding_reads_a_stop_result_with_its_diagnostics() {
     assert_eq!(binding.stops, [bn_diag::DiagId::VECTOR_LENGTH_MISMATCH]);
 }
 
+/// A `VOID` member may carry a `stop` record too (value-memory-abi.md,
+/// "Native member result statuses"): it crosses with a status and no value.
+#[test]
+fn binding_reads_a_void_stop_result() {
+    for (result, stops) in [
+        ("void|stop:", Vec::new()),
+        (
+            "void|stop:NUMERIC_OVERFLOW",
+            vec![bn_diag::DiagId::NUMERIC_OVERFLOW],
+        ),
+    ] {
+        let table = BindingTable::parse(&stop_descriptor(result)).expect("a void stop result");
+        let Some(MemberBinding::Native(binding)) = table.member("ABS") else {
+            panic!("ABS is a native member");
+        };
+        assert_eq!(binding.result, ResultConvention::VoidOrStop, "{result}");
+        assert_eq!(binding.result.crossing(), ResultConvention::VoidOrError);
+        assert!(binding.result.failure_stops(), "{result}");
+        assert_eq!(binding.stops, stops, "{result}");
+        assert_eq!(
+            super::interface::result_word(binding.result, &binding.stops),
+            result
+        );
+    }
+}
+
 #[test]
 fn binding_refuses_a_malformed_stop_result() {
     for result in [
@@ -689,7 +715,6 @@ fn binding_refuses_a_malformed_stop_result() {
         "i64|stop:NUMERIC_OVERFLOW+",
         "i64|stop:+NUMERIC_OVERFLOW",
         "i64|stop:NUMERIC_OVERFLOW+NUMERIC_OVERFLOW",
-        "void|stop:NUMERIC_OVERFLOW",
         "vector|stop:NUMERIC_OVERFLOW",
         "i64|error|stop:NUMERIC_OVERFLOW",
         "i64|stop:NUMERIC_OVERFLOW|error",

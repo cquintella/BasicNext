@@ -251,7 +251,9 @@ One rule holds for every such member: **a non-zero status is never data**
   (`stop<TAB>Member`) the member still crosses with a status: its failures
   stop with `LIBRARY_CONTRACT_BROKEN`, so a provider never has to answer a
   failure with a value (BDFL decision, 2026-12-16). Its result word in the
-  `bn-interface-1` hash is `T|stop:` with no ids.
+  `bn-interface-1` hash is `T|stop:` with no ids. A `VOID` member with a `stop` record
+  crosses with the status alone, no out-parameter; its result word is
+  `void|stop:` followed by its declared ids.
 - Both backends and both loading modes (static archive, shared object)
   apply the same reading. The result word of a `FLOAT OR NA` member in the
   `bn-interface-1` hash is `f64|na|stop:` followed by its declared stop ids

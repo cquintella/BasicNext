@@ -124,6 +124,7 @@ pub fn result_word(convention: ResultConvention, stops: &[bn_diag::DiagId]) -> S
         ResultConvention::Void => "void".to_owned(),
         ResultConvention::Value(ty) => ty.word().to_owned(),
         ResultConvention::VoidOrError => "void|error".to_owned(),
+        ResultConvention::VoidOrStop => format!("void|stop:{}", stop_ids(stops)),
         ResultConvention::ValueOrError(ty) => format!("{}|error", ty.word()),
         ResultConvention::ValueOrNa(ty) => format!("{}|na|stop:{}", ty.word(), stop_ids(stops)),
         ResultConvention::ValueOrNaOrError(ty) => format!("{}|na|error", ty.word()),

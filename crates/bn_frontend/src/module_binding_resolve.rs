@@ -372,6 +372,7 @@ fn result_conventions_compatible(derived: ResultConvention, explicit: ResultConv
     match (derived, explicit) {
         (ResultConvention::Void, ResultConvention::Void)
         | (ResultConvention::VoidOrError, ResultConvention::VoidOrError)
+        | (ResultConvention::VoidOrStop, ResultConvention::VoidOrStop)
         | (ResultConvention::ErrorOrNa, ResultConvention::ErrorOrNa) => true,
         (
             ResultConvention::Value(d),
@@ -569,6 +570,7 @@ fn derive_result_convention(
         return match (has_error, has_na, has_stops) {
             (false, false, false) => Ok((ResultConvention::Void, String::new())),
             (true, false, false) => Ok((ResultConvention::VoidOrError, String::new())),
+            (false, false, true) => Ok((ResultConvention::VoidOrStop, String::new())),
             _ => Err(bn_catalog::text("modules", "binding.detail.void_alt").to_owned()),
         };
     }

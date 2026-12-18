@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::abi_c_library::a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends",
+    "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_void_stop_result",
     "bn_rt::lib/bn_rt::console::tests::shadow_screen_tracks_writes_clears_and_preserves_resize_intersection",
     "bn_rt::lib/bn_rt::console::tests::color_quantization_and_env_detection_cover_all_tiers",
     "bn_rt::lib/bn_rt::console::tests::console_session_validates_color_range_and_restores_dirty_state",

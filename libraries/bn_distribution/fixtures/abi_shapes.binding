@@ -30,6 +30,8 @@ symbol	Shapes.PositiveHalf	bn_abi_shapes_positive_half
 stop	Shapes.PositiveHalf	NUMERIC_OVERFLOW
 symbol	Shapes.GuardedHalf	bn_abi_shapes_guarded_half
 stop	Shapes.GuardedHalf
+symbol	Shapes.GuardedCheck	bn_abi_shapes_guarded_check
+stop	Shapes.GuardedCheck
 symbol	Shapes.PickInt	bn_abi_shapes_pick_int
 symbol	Shapes.PickFloat	bn_abi_shapes_pick_float
 symbol	Shapes.PickText	bn_abi_shapes_pick_text

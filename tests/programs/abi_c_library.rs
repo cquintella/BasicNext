@@ -687,6 +687,38 @@ fn a_member_whose_failures_stop_never_returns_a_failure_as_a_value_on_both_backe
     assert_stops_at_the_call("S.Shapes.GuardedHalf(-1000.0)", "LIBRARY_CONTRACT_BROKEN");
 }
 
+/// A `VOID` member with a `stop` record crosses with a status: status 0 returns,
+/// any other status stops at the call with `LIBRARY_CONTRACT_BROKEN`
+/// (value-memory-abi.md, "Native member result statuses").
+#[test]
+fn a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends() {
+    let directory = shapes_program();
+    let call = |x: &str| {
+        format!(
+            "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    S.Shapes.GuardedCheck({x})\n    PRINT \"after\"\nEND FUNCTION\n"
+        )
+    };
+    fs::write(directory.join("main.bn"), call("1.0")).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\nafter\n", "{backend}");
+    }
+    fs::write(directory.join("main.bn"), call("-1.0")).expect("write the program");
+    let interpreted = outcome_of(&directory, "bni");
+    let compiled = outcome_of(&directory, "bnc");
+    for (backend, (status, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+        assert_eq!(*status, Some(1), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\n", "{backend}");
+        assert!(
+            stderr.contains("error[LIBRARY_CONTRACT_BROKEN]"),
+            "{backend}: {stderr}"
+        );
+        assert!(stderr.contains("main.bn:5:5"), "{backend}: {stderr}");
+    }
+    assert_eq!(interpreted.2, compiled.2, "same diagnostic");
+}
+
 #[test]
 fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");

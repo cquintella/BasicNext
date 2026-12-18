@@ -808,7 +808,8 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
         | ResultConvention::ValueOrNaOrError(_)
-        | ResultConvention::ValueOrStop(_) => return None,
+        | ResultConvention::ValueOrStop(_)
+        | ResultConvention::VoidOrStop => return None,
     })
 }
 

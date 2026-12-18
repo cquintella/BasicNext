@@ -107,7 +107,9 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
         )
     });
     let result = match binding.result {
-        ResultConvention::Void | ResultConvention::VoidOrError => true,
+        ResultConvention::Void | ResultConvention::VoidOrError | ResultConvention::VoidOrStop => {
+            true
+        }
         ResultConvention::Value(value) => matches!(
             value,
             AbiType::Int32
@@ -145,6 +147,7 @@ fn return_type(binding: &NativeBinding) -> T {
     match binding.result {
         ResultConvention::Void => T::Void,
         ResultConvention::VoidOrError
+        | ResultConvention::VoidOrStop
         | ResultConvention::ErrorOrNa
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
@@ -421,7 +424,9 @@ pub(crate) fn lower_native_call_into(
     text.declare_external(external_signature(binding, &call_args));
 
     match binding.result {
-        ResultConvention::ValueOrStop(_) | ResultConvention::ValueOrNa(_) => {
+        ResultConvention::ValueOrStop(_)
+        | ResultConvention::ValueOrNa(_)
+        | ResultConvention::VoidOrStop => {
             let context = takes_context.then(|| O::reg(format!("abictx{dest}")));
             crate::native_stop::lower_stop_call(
                 text,

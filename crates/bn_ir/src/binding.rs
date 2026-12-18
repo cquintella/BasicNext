@@ -163,6 +163,9 @@ pub enum ResultConvention {
     Value(AbiType),
     /// `VOID OR Error`: an `i32` status, 0 on success.
     VoidOrError,
+    /// `VOID|stop:ID+ID`: as `VoidOrError`, but a non-zero status stops the
+    /// program as `ValueOrStop` does; the member returns no `Error`.
+    VoidOrStop,
     /// `T OR Error`: an `i32` status, 0 on success, and the value through the
     /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
@@ -202,7 +205,7 @@ impl ResultConvention {
             | Self::ValueOrNa(ty)
             | Self::ValueOrNaOrError(ty)
             | Self::ValueOrStop(ty) => Some(ty),
-            Self::Void | Self::VoidOrError | Self::ErrorOrNa => None,
+            Self::Void | Self::VoidOrError | Self::VoidOrStop | Self::ErrorOrNa => None,
         }
     }
 
@@ -214,6 +217,7 @@ impl ResultConvention {
     pub const fn crossing(self) -> Self {
         match self {
             Self::ValueOrStop(ty) => Self::ValueOrError(ty),
+            Self::VoidOrStop => Self::VoidOrError,
             Self::ValueOrNa(ty) => Self::ValueOrNaOrError(ty),
             other => other,
         }
@@ -223,7 +227,10 @@ impl ResultConvention {
     /// returning an `Error`: the result has no `Error` alternative.
     #[must_use]
     pub const fn failure_stops(self) -> bool {
-        matches!(self, Self::ValueOrStop(_) | Self::ValueOrNa(_))
+        matches!(
+            self,
+            Self::ValueOrStop(_) | Self::VoidOrStop | Self::ValueOrNa(_)
+        )
     }
 
     /// Resolves `flags` into a [`ResultConvention`].
@@ -269,7 +276,7 @@ pub struct NativeBinding {
     pub parameters: Vec<AbiType>,
     pub result: ResultConvention,
     pub receiver: Receiver,
-    /// The run-time diagnostics a `ValueOrStop` or `ValueOrNa` member may stop
+    /// The run-time diagnostics a `ValueOrStop`, `VoidOrStop` or `ValueOrNa` member may stop
     /// with, in descriptor order; empty for every other convention.
     pub stops: Vec<bn_diag::DiagId>,
     /// The declared Basic Next parameter element types for `Vector` and
