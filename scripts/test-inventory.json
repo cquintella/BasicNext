@@ -1222,7 +1222,8 @@
     "bnr::lib/bnr::commands::tests::type_names_the_type_or_reports_the_error",
     "bnr::lib/bnr::session::tests::type_of_names_an_expression_type_and_void_for_a_statement",
     "bn_rt::lib/bn_rt::terminal::win32_input_tests::console_records_reach_the_decoder",
-    "bnr::test/keyboard_turn::restore_after_stop_trap_and_bnr_turn_bnr"
+    "bnr::test/keyboard_turn::restore_after_stop_trap_and_bnr_turn_bnr",
+    "bn_rt::lib/bn_rt::terminal::session::tests::keyboard_mode_is_restored_before_console_output"
   ],
   "matrices": [
     {

@@ -10,29 +10,57 @@
 
 use std::sync::{Once, OnceLock};
 
-static KEYBOARD_RESTORE: OnceLock<fn()> = OnceLock::new();
-static CONSOLE_RESTORE: OnceLock<fn()> = OnceLock::new();
+/// The registered restores, run in their fixed order; the first registration
+/// of each kind stays.
+struct Restorers {
+    keyboard: OnceLock<fn()>,
+    console: OnceLock<fn()>,
+}
+
+impl Restorers {
+    const fn new() -> Self {
+        Self {
+            keyboard: OnceLock::new(),
+            console: OnceLock::new(),
+        }
+    }
+
+    fn set_keyboard(&self, restore: fn()) {
+        let _ = self.keyboard.set(restore);
+    }
+
+    fn set_console(&self, restore: fn()) {
+        let _ = self.console.set(restore);
+    }
+
+    /// Keyboard mode first, then console output state.
+    fn run(&self) {
+        for restore in [&self.keyboard, &self.console] {
+            if let Some(restore) = restore.get() {
+                restore();
+            }
+        }
+    }
+}
+
+static RESTORERS: Restorers = Restorers::new();
 static EXIT_HOOK: Once = Once::new();
 
 /// Registers how `HOST.Keyboard` restores the terminal; installs the exit hook.
 pub(crate) fn register_keyboard(restore: fn()) {
-    let _ = KEYBOARD_RESTORE.set(restore);
+    RESTORERS.set_keyboard(restore);
     install_exit_hook();
 }
 
 /// Registers how `HOST.Console` restores the terminal; installs the exit hook.
 pub(crate) fn register_console(restore: fn()) {
-    let _ = CONSOLE_RESTORE.set(restore);
+    RESTORERS.set_console(restore);
     install_exit_hook();
 }
 
 /// Restores the terminal: keyboard mode first, then console output state.
 pub(crate) fn restore_all() {
-    for restore in [&KEYBOARD_RESTORE, &CONSOLE_RESTORE] {
-        if let Some(restore) = restore.get() {
-            restore();
-        }
-    }
+    RESTORERS.run();
 }
 
 fn install_exit_hook() {
@@ -42,3 +70,7 @@ fn install_exit_hook() {
 extern "C" fn restore_on_exit() {
     crate::ffi_boundary_abi::guarded((), restore_all);
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tests;
