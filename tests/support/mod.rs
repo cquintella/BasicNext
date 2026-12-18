@@ -213,9 +213,30 @@ pub fn bni() -> Command {
     Command::new(executable_path("bni"))
 }
 
+/// The C fixture archives the workspace build publishes in its profile
+/// folder (`libraries/bn_distribution/build.rs`), with the setting that
+/// names each one to `bnc`.
+const FIXTURE_ARCHIVES: [(&str, &str); 2] = [
+    ("bn_abi_c", "BN_ABI_C_LIB"),
+    ("bn_abi_shapes", "BN_ABI_SHAPES_LIB"),
+];
+
+/// `bnc` linking the runtime and the C fixture archives of the build under
+/// test. Its own search would prefer another profile's copy of a fixture
+/// archive (`target/release` first for an optimized build), which may be
+/// stale against the pinned runtime.
 pub fn bnc() -> Command {
     let mut command = Command::new(executable_path("bnc"));
     command.env("BN_RT_LIB", runtime_archive("bn_rt"));
+    let profile = prerequisites::profile_dir(&workspace_root());
+    for (archive, setting) in FIXTURE_ARCHIVES {
+        let file_name = if cfg!(windows) {
+            format!("{archive}.lib")
+        } else {
+            format!("lib{archive}.a")
+        };
+        command.env(setting, profile.join(file_name));
+    }
     command
 }
 

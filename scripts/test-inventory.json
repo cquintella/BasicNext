@@ -1225,7 +1225,8 @@
     "bnr::test/keyboard_turn::restore_after_stop_trap_and_bnr_turn_bnr",
     "bn_rt::lib/bn_rt::terminal::session::tests::keyboard_mode_is_restored_before_console_output",
     "bn::test/gates::unsafe_locations::a_module_declared_under_an_allowance_inherits_it",
-    "bn::test/gates::unsafe_locations::child_module_files_resolve_beside_or_below_their_parent"
+    "bn::test/gates::unsafe_locations::child_module_files_resolve_beside_or_below_their_parent",
+    "bn::test/programs::abi_c_library::the_harness_links_the_fixture_archives_of_the_build_under_test"
   ],
   "matrices": [
     {
