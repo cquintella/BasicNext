@@ -284,8 +284,8 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
     win.feed_win32_key(0x41, u16::from(b'A'), true);
     assert_eq!(win.is_down(kb::KEY_UP), Some(true));
     assert_eq!(win.is_down(kb::KEY_SHIFT), Some(true));
+    // Modifier keys are never queued; they exist for `IsDown` only.
     assert_eq!(win.poll_key(), kb::KEY_UP);
-    assert_eq!(win.poll_key(), kb::KEY_SHIFT);
     assert_eq!(win.poll_key(), i32::from(b'A'));
     win.feed_win32_key(0x26, 0, false); // VK_UP up
     assert_eq!(win.is_down(kb::KEY_UP), Some(false));
@@ -376,11 +376,11 @@ fn keyboard_state_hardening_escapes_modifiers_flush_and_ctrl_c() {
     assert_eq!(kitty.poll_key(), i32::from(b'a'));
 
     // Kitty Ctrl+C (99;5:1u) raises ctrl_c_requested without queuing 'c',
-    // whereas Ctrl+Shift+C (99:67;6:1u) and Ctrl+Super+C (99;13:1u) do NOT.
+    // whereas Ctrl+Shift+C (99:67;6:1u) and Ctrl+Super+C (99;13:1u) do NOT;
+    // being Ctrl chords, they are not queued either.
     kitty.feed_bytes_at(b"\x1b[99:67;6:1u\x1b[99;13:1u", 0);
     assert!(!kitty.take_ctrl_c_requested());
-    assert_eq!(kitty.poll_key(), i32::from(b'C'));
-    assert_eq!(kitty.poll_key(), i32::from(b'c'));
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
     kitty.feed_bytes_at(b"\x1b[99;5:1u", 0);
     assert!(kitty.take_ctrl_c_requested());
     assert!(!kitty.take_ctrl_c_requested());
@@ -508,4 +508,86 @@ fn keyboard_release_order_clears_the_symbol_pressed_with_shift() {
     win.feed_win32_key(0x31, u16::from(b'1'), false);
     assert_eq!(win.is_down(i32::from(b'2')), Some(true));
     assert_eq!(win.is_down(one), Some(false));
+}
+
+/// Kitty reports numeric keypad keys with dedicated codes (57399..57427);
+/// they decode to the portable codes of the keys they stand for, and the
+/// Ctrl/Alt chord rule holds for them as for every other key.
+#[test]
+fn keyboard_keypad_and_chords_decode_to_portable_codes() {
+    use bn_core_text::keyboard::KeyboardState;
+    use bn_types::error_codes::keyboard as kb;
+
+    let expected: [(u32, i32); 28] = [
+        (57399, i32::from(b'0')),
+        (57400, i32::from(b'1')),
+        (57401, i32::from(b'2')),
+        (57402, i32::from(b'3')),
+        (57403, i32::from(b'4')),
+        (57404, i32::from(b'5')),
+        (57405, i32::from(b'6')),
+        (57406, i32::from(b'7')),
+        (57407, i32::from(b'8')),
+        (57408, i32::from(b'9')),
+        (57409, i32::from(b'.')),
+        (57410, i32::from(b'/')),
+        (57411, i32::from(b'*')),
+        (57412, i32::from(b'-')),
+        (57413, i32::from(b'+')),
+        (57414, kb::KEY_ENTER),
+        (57415, i32::from(b'=')),
+        (57416, i32::from(b',')),
+        (57417, kb::KEY_LEFT),
+        (57418, kb::KEY_RIGHT),
+        (57419, kb::KEY_UP),
+        (57420, kb::KEY_DOWN),
+        (57421, kb::KEY_PAGE_UP),
+        (57422, kb::KEY_PAGE_DOWN),
+        (57423, kb::KEY_HOME),
+        (57424, kb::KEY_END),
+        (57425, kb::KEY_INSERT),
+        (57426, kb::KEY_DELETE),
+    ];
+    let mut kitty = KeyboardState::new(true);
+    for (kitty_code, portable) in expected {
+        kitty.feed_bytes_at(format!("\x1b[{kitty_code}u").as_bytes(), 0);
+        assert_eq!(kitty.poll_key(), portable, "Kitty keypad code {kitty_code}");
+    }
+    // KP_Begin (57427) has no portable code.
+    kitty.feed_bytes_at(b"\x1b[57427u", 0);
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
+
+    // A held keypad key is down under the code it produced, and its release
+    // frees it.
+    kitty.feed_bytes_at(b"\x1b[57400;1:1u", 0);
+    assert_eq!(kitty.is_down(i32::from(b'1')), Some(true));
+    kitty.feed_bytes_at(b"\x1b[57400;1:3u", 0);
+    assert_eq!(kitty.is_down(i32::from(b'1')), Some(false));
+    kitty.flush();
+
+    // Ctrl+KP_1 is a chord; Alt+KP_Enter keeps the control key Enter;
+    // Shift+KP_1 is not a chord.
+    kitty.feed_bytes_at(b"\x1b[57400;5u\x1b[57414;3u\x1b[57400;2u", 0);
+    assert_eq!(kitty.poll_key(), kb::KEY_ENTER);
+    assert_eq!(kitty.poll_key(), i32::from(b'1'));
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
+
+    // Ctrl+Shift+C and Ctrl+Super+C are Ctrl chords: not queued, and neither
+    // is the Ctrl+C interrupt request.
+    kitty.feed_bytes_at(b"\x1b[99:67;6:1u\x1b[99;13:1u", 0);
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
+    assert!(!kitty.take_ctrl_c_requested());
+
+    // Win32 AltGr arrives as Ctrl+Alt and composes a character (`@` on many
+    // layouts); terminals deliver that character unmodified, so it queues.
+    let mut win = KeyboardState::new(true);
+    win.feed_win32_key(0x11, 0, true); // VK_CONTROL
+    win.feed_win32_key(0x12, 0, true); // VK_MENU
+    win.feed_win32_key(0x32, u16::from(b'@'), true);
+    assert_eq!(win.poll_key(), i32::from(b'@'));
+
+    // A held chord key still updates IsDown.
+    kitty.feed_bytes_at(b"\x1b[97;5:1u", 0);
+    assert_eq!(kitty.is_down(i32::from(b'a')), Some(true));
+    assert_eq!(kitty.poll_key(), kb::KEY_NONE);
 }

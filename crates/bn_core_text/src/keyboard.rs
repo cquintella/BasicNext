@@ -80,6 +80,9 @@ enum DecodedKey {
     Key {
         code: i32,
         physical: PhysicalKey,
+        /// Pressed while Ctrl or Alt was held: updates `IsDown` but is not queued
+        /// unless it is a control key.
+        chord: bool,
     },
     Modifier {
         bit: u16,
@@ -218,7 +221,6 @@ impl KeyboardState {
                             self.modifiers_down.insert(aggregate);
                         }
                     }
-                    self.push_key(aggregate);
                 }
                 KeyEventType::Release => {
                     if self.key_up_supported {
@@ -229,7 +231,11 @@ impl KeyboardState {
                     }
                 }
             },
-            DecodedKey::Key { code, physical } => {
+            DecodedKey::Key {
+                code,
+                physical,
+                chord,
+            } => {
                 if code == keys::KEY_NONE {
                     return;
                 }
@@ -238,7 +244,9 @@ impl KeyboardState {
                         if self.key_up_supported && self.held_count() < MAX_DOWN_KEYS {
                             self.held.insert((physical, code));
                         }
-                        self.push_key(code);
+                        if !chord || is_control_key(code) {
+                            self.push_key(code);
+                        }
                     }
                     KeyEventType::Release => {
                         self.release_physical(physical);
@@ -274,6 +282,17 @@ impl KeyboardState {
             KeyEventType::Release
         };
         match translate_win32_key(virtual_key, unicode_char) {
+            Some(DecodedKey::Key { code, physical, .. }) => {
+                let chord = self.win32_chord_held();
+                self.apply_decoded(
+                    DecodedKey::Key {
+                        code,
+                        physical,
+                        chord,
+                    },
+                    event,
+                );
+            }
             Some(decoded) => self.apply_decoded(decoded, event),
             // A release the record no longer names a character for (the
             // modifier changed while held) still frees its physical key.
@@ -282,6 +301,14 @@ impl KeyboardState {
             }
             None => {}
         }
+    }
+
+    /// Ctrl or Alt is held on Win32. Both together are `AltGr`, which composes a
+    /// character the way a terminal delivers it unmodified, so it is no chord.
+    const fn win32_chord_held(&self) -> bool {
+        let ctrl = (self.mod_bits & MOD_CTRL_MASK) != 0;
+        let alt = (self.mod_bits & MOD_ALT_MASK) != 0;
+        ctrl != alt
     }
 
     fn feed_byte(&mut self, byte: u8, now_ms: u64) {
@@ -311,9 +338,12 @@ impl KeyboardState {
                         len: 0,
                     };
                 } else {
+                    // `ESC` then a key inside the disambiguation delay is an Alt
+                    // chord: only a control key enters the queue.
                     self.esc = EscState::Idle;
-                    self.push_key(keys::KEY_ESC);
-                    if let Some(code) = decode_single_byte(byte) {
+                    if let Some(code) =
+                        decode_single_byte(byte).filter(|&code| is_control_key(code))
+                    {
                         self.push_key(code);
                     }
                 }
@@ -370,6 +400,14 @@ impl KeyboardState {
     }
 }
 
+/// Control keys keep their code even when typed as a Ctrl or Alt chord.
+const fn is_control_key(code: i32) -> bool {
+    matches!(
+        code,
+        keys::KEY_BACKSPACE | keys::KEY_TAB | keys::KEY_ENTER | keys::KEY_ESC
+    )
+}
+
 fn ss3_params_valid(params: &[u8]) -> bool {
     params.iter().all(|&b| b.is_ascii_digit() || b == b';')
 }
@@ -420,6 +458,7 @@ fn decode_csi(params: &[u8], final_byte: u8) -> Option<(DecodedKey, KeyEventType
             DecodedKey::Key {
                 code,
                 physical: PhysicalKey::Code(code),
+                chord: parsed.is_chord(),
             }
         }
         b'~' => {
@@ -427,6 +466,7 @@ fn decode_csi(params: &[u8], final_byte: u8) -> Option<(DecodedKey, KeyEventType
             DecodedKey::Key {
                 code,
                 physical: PhysicalKey::Code(code),
+                chord: parsed.is_chord(),
             }
         }
         b'u' => decode_kitty_csi_u(parsed)?,
@@ -535,11 +575,55 @@ fn decode_kitty_csi_u(parsed: CsiParams) -> Option<DecodedKey> {
     Some(DecodedKey::Key {
         code,
         physical: PhysicalKey::Kitty(parsed.base),
+        chord: parsed.is_chord(),
     })
 }
 
+// Kitty keyboard protocol functional codes of the numeric keypad.
+const KITTY_KP_0: u32 = 57399;
+const KITTY_KP_9: u32 = 57408;
+const KITTY_KP_DECIMAL: u32 = 57409;
+const KITTY_KP_DIVIDE: u32 = 57410;
+const KITTY_KP_MULTIPLY: u32 = 57411;
+const KITTY_KP_SUBTRACT: u32 = 57412;
+const KITTY_KP_ADD: u32 = 57413;
+const KITTY_KP_ENTER: u32 = 57414;
+const KITTY_KP_EQUAL: u32 = 57415;
+const KITTY_KP_SEPARATOR: u32 = 57416;
+const KITTY_KP_LEFT: u32 = 57417;
+const KITTY_KP_RIGHT: u32 = 57418;
+const KITTY_KP_UP: u32 = 57419;
+const KITTY_KP_DOWN: u32 = 57420;
+const KITTY_KP_PAGE_UP: u32 = 57421;
+const KITTY_KP_PAGE_DOWN: u32 = 57422;
+const KITTY_KP_HOME: u32 = 57423;
+const KITTY_KP_END: u32 = 57424;
+const KITTY_KP_INSERT: u32 = 57425;
+const KITTY_KP_DELETE: u32 = 57426;
+
 fn decode_kitty_scalar(codepoint: u32) -> Option<i32> {
     match codepoint {
+        KITTY_KP_0..=KITTY_KP_9 => i32::try_from(codepoint - KITTY_KP_0)
+            .ok()
+            .map(|digit| i32::from(b'0') + digit),
+        KITTY_KP_DECIMAL => Some(i32::from(b'.')),
+        KITTY_KP_DIVIDE => Some(i32::from(b'/')),
+        KITTY_KP_MULTIPLY => Some(i32::from(b'*')),
+        KITTY_KP_SUBTRACT => Some(i32::from(b'-')),
+        KITTY_KP_ADD => Some(i32::from(b'+')),
+        KITTY_KP_ENTER => Some(keys::KEY_ENTER),
+        KITTY_KP_EQUAL => Some(i32::from(b'=')),
+        KITTY_KP_SEPARATOR => Some(i32::from(b',')),
+        KITTY_KP_LEFT => Some(keys::KEY_LEFT),
+        KITTY_KP_RIGHT => Some(keys::KEY_RIGHT),
+        KITTY_KP_UP => Some(keys::KEY_UP),
+        KITTY_KP_DOWN => Some(keys::KEY_DOWN),
+        KITTY_KP_PAGE_UP => Some(keys::KEY_PAGE_UP),
+        KITTY_KP_PAGE_DOWN => Some(keys::KEY_PAGE_DOWN),
+        KITTY_KP_HOME => Some(keys::KEY_HOME),
+        KITTY_KP_END => Some(keys::KEY_END),
+        KITTY_KP_INSERT => Some(keys::KEY_INSERT),
+        KITTY_KP_DELETE => Some(keys::KEY_DELETE),
         8 | 127 => Some(keys::KEY_BACKSPACE),
         9 => Some(keys::KEY_TAB),
         13 => Some(keys::KEY_ENTER),
@@ -556,6 +640,17 @@ struct CsiParams {
     modifier: u32,
     event_type: KeyEventType,
     extra_fields: bool,
+}
+
+/// Kitty and xterm modifier bits, after subtracting one from the parameter.
+const CSI_MOD_ALT: u32 = 2;
+const CSI_MOD_CTRL: u32 = 4;
+
+impl CsiParams {
+    /// The key was pressed while Ctrl or Alt was held.
+    const fn is_chord(&self) -> bool {
+        (self.modifier.saturating_sub(1) & (CSI_MOD_ALT | CSI_MOD_CTRL)) != 0
+    }
 }
 
 /// Parses CSI parameter bytes of the form `base[:shifted][;mod[:event_type]][;text]`.
@@ -706,6 +801,7 @@ fn translate_win32_key(virtual_key: u16, unicode_char: u16) -> Option<DecodedKey
             Some(DecodedKey::Key {
                 code,
                 physical: PhysicalKey::Win32(virtual_key),
+                chord: false,
             })
         }
     }
