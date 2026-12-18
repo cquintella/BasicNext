@@ -15,6 +15,10 @@ use std::time::Duration;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(120);
 /// Enough iterations to exhaust an 8 MiB stack at one slot per call.
 const ITERATIONS: u32 = 3_000_000;
+/// The interpreter keeps no native slot per call, so the same program with
+/// fewer iterations checks that both backends compute the same result without
+/// a debug `bni` taking minutes on a slow host.
+const INTERPRETED_ITERATIONS: u32 = 30_000;
 
 const LOOP_PROGRAM: &str = "FUNCTION Start() AS VOID
     LET i AS INTEGER = 0
@@ -77,15 +81,24 @@ fn allocas_outside_entry_block(ir: &str) -> Vec<String> {
 #[test]
 fn a_compiled_loop_of_host_calls_keeps_a_flat_stack_on_both_backends() {
     let directory = TestDir::new("host-out-slot-loop").expect("directory");
-    let source = directory.join("loop.bn");
-    fs::write(
-        &source,
-        LOOP_PROGRAM.replace("__ITERATIONS__", &ITERATIONS.to_string()),
-    )
-    .expect("source");
+    let write_loop = |name: &str, iterations: u32| {
+        let path = directory.join(name);
+        fs::write(
+            &path,
+            LOOP_PROGRAM.replace("__ITERATIONS__", &iterations.to_string()),
+        )
+        .expect("source");
+        path
+    };
+    let interpreted_source = write_loop("interpreted.bn", INTERPRETED_ITERATIONS);
+    let source = write_loop("loop.bn", ITERATIONS);
+    let interpreted_expected = format!("DONE {}\n", u64::from(INTERPRETED_ITERATIONS) * 3);
     let expected = format!("DONE {}\n", u64::from(ITERATIONS) * 3);
     let interpreted = run(
-        bni().arg("run").arg(&source).env("BN_OUT_SLOT_PROBE", "1"),
+        bni()
+            .arg("run")
+            .arg(&interpreted_source)
+            .env("BN_OUT_SLOT_PROBE", "1"),
         None,
         PROCESS_TIMEOUT,
     )
@@ -95,7 +108,10 @@ fn a_compiled_loop_of_host_calls_keeps_a_flat_stack_on_both_backends() {
         "{}",
         String::from_utf8_lossy(&interpreted.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), expected);
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout),
+        interpreted_expected
+    );
     let artifact = compile_native(&source, &directory);
     let compiled = run(
         Command::new(&artifact).env("BN_OUT_SLOT_PROBE", "1"),
