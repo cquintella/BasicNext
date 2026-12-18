@@ -36,6 +36,44 @@ const MOD_RALT: u16 = 1 << 7;
 const MOD_GEN_ALT: u16 = 1 << 8;
 const MOD_ALT_MASK: u16 = MOD_LALT | MOD_RALT | MOD_GEN_ALT;
 
+// One modifier key: its own bit, the aggregate code `IsDown` reports, and
+// the bits of its group (both sides and the side-less generic key).
+const LSHIFT: DecodedKey = modifier(MOD_LSHIFT, keys::KEY_SHIFT, MOD_SHIFT_MASK);
+const RSHIFT: DecodedKey = modifier(MOD_RSHIFT, keys::KEY_SHIFT, MOD_SHIFT_MASK);
+const GEN_SHIFT: DecodedKey = modifier(MOD_GEN_SHIFT, keys::KEY_SHIFT, MOD_SHIFT_MASK);
+const LCTRL: DecodedKey = modifier(MOD_LCTRL, keys::KEY_CTRL, MOD_CTRL_MASK);
+const RCTRL: DecodedKey = modifier(MOD_RCTRL, keys::KEY_CTRL, MOD_CTRL_MASK);
+const GEN_CTRL: DecodedKey = modifier(MOD_GEN_CTRL, keys::KEY_CTRL, MOD_CTRL_MASK);
+const LALT: DecodedKey = modifier(MOD_LALT, keys::KEY_ALT, MOD_ALT_MASK);
+const RALT: DecodedKey = modifier(MOD_RALT, keys::KEY_ALT, MOD_ALT_MASK);
+const GEN_ALT: DecodedKey = modifier(MOD_GEN_ALT, keys::KEY_ALT, MOD_ALT_MASK);
+
+const fn modifier(bit: u16, aggregate: i32, group_mask: u16) -> DecodedKey {
+    DecodedKey::Modifier {
+        bit,
+        aggregate,
+        group_mask,
+    }
+}
+
+/// Kitty keyboard protocol codes of the modifier keys.
+const KITTY_MODIFIERS: [(u32, DecodedKey); 6] = [
+    (57441, LSHIFT),
+    (57447, RSHIFT),
+    (57442, LCTRL),
+    (57448, RCTRL),
+    (57443, LALT),
+    (57449, RALT),
+];
+
+/// First byte of a parameter-less two-byte escape that opens a sequence.
+const CSI_INTRODUCER: u8 = b'[';
+const SS3_INTRODUCER: u8 = b'O';
+/// Final byte range of CSI and SS3 sequences (ECMA-48).
+const SEQUENCE_FINAL: std::ops::RangeInclusive<u8> = 0x40..=0x7E;
+/// Parameter and intermediate byte range of CSI sequences (ECMA-48).
+const CSI_PARAMETER: std::ops::RangeInclusive<u8> = 0x20..=0x3F;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum EscState {
     #[default]
@@ -219,46 +257,45 @@ impl KeyboardState {
                 bit,
                 aggregate,
                 group_mask,
-            } => match event_type {
-                KeyEventType::Press | KeyEventType::Repeat => {
-                    if self.key_up_supported {
-                        self.mod_bits |= bit;
-                        if self.held_count() < MAX_DOWN_KEYS {
-                            self.modifiers_down.insert(aggregate);
-                        }
-                    }
-                }
-                KeyEventType::Release => {
-                    if self.key_up_supported {
-                        self.mod_bits &= !bit;
-                        if (self.mod_bits & group_mask) == 0 {
-                            self.modifiers_down.remove(&aggregate);
-                        }
-                    }
-                }
-            },
+            } => self.apply_modifier(bit, aggregate, group_mask, event_type),
             DecodedKey::Key {
                 code,
                 physical,
                 chord,
-            } => {
-                if code == keys::KEY_NONE {
-                    return;
-                }
-                match event_type {
-                    KeyEventType::Press | KeyEventType::Repeat => {
-                        if self.key_up_supported && self.held_count() < MAX_DOWN_KEYS {
-                            self.held.insert((physical, code));
-                        }
-                        if !chord || is_control_key(code) {
-                            self.push_key(code);
-                        }
-                    }
-                    KeyEventType::Release => {
-                        self.release_physical(physical);
-                    }
-                }
+            } => self.apply_key(code, physical, chord, event_type),
+        }
+    }
+
+    fn apply_modifier(&mut self, bit: u16, aggregate: i32, group_mask: u16, event: KeyEventType) {
+        if !self.key_up_supported {
+            return;
+        }
+        if event == KeyEventType::Release {
+            self.mod_bits &= !bit;
+            if (self.mod_bits & group_mask) == 0 {
+                self.modifiers_down.remove(&aggregate);
             }
+        } else {
+            self.mod_bits |= bit;
+            if self.held_count() < MAX_DOWN_KEYS {
+                self.modifiers_down.insert(aggregate);
+            }
+        }
+    }
+
+    fn apply_key(&mut self, code: i32, physical: PhysicalKey, chord: bool, event: KeyEventType) {
+        if code == keys::KEY_NONE {
+            return;
+        }
+        if event == KeyEventType::Release {
+            self.release_physical(physical);
+            return;
+        }
+        if self.key_up_supported && self.held_count() < MAX_DOWN_KEYS {
+            self.held.insert((physical, code));
+        }
+        if !chord || is_control_key(code) {
+            self.push_key(code);
         }
     }
 
@@ -302,7 +339,7 @@ impl KeyboardState {
         let virtual_key = sided_virtual_key(record);
         let physical = win32_physical(record);
         if record.key_down && virtual_key == VK_RMENU && self.win32_fake_ctrl_candidate {
-            self.apply_decoded(WIN32_LCTRL_MODIFIER, KeyEventType::Release);
+            self.apply_decoded(LCTRL, KeyEventType::Release);
         }
         let held_before = match translate_win32_key(virtual_key, 0, physical) {
             Some(DecodedKey::Modifier { bit, .. }) => (self.mod_bits & bit) != 0,
@@ -357,9 +394,7 @@ impl KeyboardState {
     /// Enter or Tab keeps its meaning instead of being swallowed.
     fn abort_sequence_with(&mut self, byte: u8) {
         self.esc = EscState::Idle;
-        if let Some(code) = decode_single_byte(byte) {
-            self.push_key(code);
-        }
+        self.push_single_byte(byte);
     }
 
     fn feed_byte(&mut self, byte: u8, now_ms: u64) {
@@ -373,83 +408,73 @@ impl KeyboardState {
             self.esc = EscState::Esc { since_ms: now_ms };
             return;
         }
-
         match self.esc {
-            EscState::Idle => {
-                if let Some(code) = decode_single_byte(byte) {
+            EscState::Idle => self.push_single_byte(byte),
+            EscState::Esc { .. } => self.feed_after_esc(byte),
+            EscState::Ss3 { buf, len } => self.feed_ss3(byte, buf, len),
+            EscState::Csi { buf, len } => self.feed_csi(byte, buf, len),
+            EscState::DiscardSequence => self.feed_discarded(byte),
+        }
+    }
+
+    fn push_single_byte(&mut self, byte: u8) {
+        if let Some(code) = decode_single_byte(byte) {
+            self.push_key(code);
+        }
+    }
+
+    /// The byte after `ESC`: a sequence introducer, or the key of an Alt
+    /// chord typed inside the disambiguation delay, of which only a control
+    /// key enters the queue.
+    fn feed_after_esc(&mut self, byte: u8) {
+        let empty = [0; MAX_ESC_SEQ_BYTES];
+        self.esc = match byte {
+            CSI_INTRODUCER => EscState::Csi { buf: empty, len: 0 },
+            SS3_INTRODUCER => EscState::Ss3 { buf: empty, len: 0 },
+            _ => {
+                if let Some(code) = decode_single_byte(byte).filter(|&code| is_control_key(code)) {
                     self.push_key(code);
                 }
+                EscState::Idle
             }
-            EscState::Esc { .. } => {
-                if byte == b'[' {
-                    self.esc = EscState::Csi {
-                        buf: [0; MAX_ESC_SEQ_BYTES],
-                        len: 0,
-                    };
-                } else if byte == b'O' {
-                    self.esc = EscState::Ss3 {
-                        buf: [0; MAX_ESC_SEQ_BYTES],
-                        len: 0,
-                    };
-                } else {
-                    // `ESC` then a key inside the disambiguation delay is an Alt
-                    // chord: only a control key enters the queue.
-                    self.esc = EscState::Idle;
-                    if let Some(code) =
-                        decode_single_byte(byte).filter(|&code| is_control_key(code))
-                    {
-                        self.push_key(code);
-                    }
-                }
+        };
+    }
+
+    fn feed_ss3(&mut self, byte: u8, buf: [u8; MAX_ESC_SEQ_BYTES], len: usize) {
+        if SEQUENCE_FINAL.contains(&byte) {
+            self.esc = EscState::Idle;
+            if ss3_params_valid(&buf[..len])
+                && let Some(code) = decode_ss3(byte)
+            {
+                self.push_key(code);
             }
-            EscState::Ss3 { mut buf, mut len } => {
-                if (0x40..=0x7E).contains(&byte) {
-                    self.esc = EscState::Idle;
-                    if ss3_params_valid(&buf[..len])
-                        && let Some(code) = decode_ss3(byte)
-                    {
-                        self.push_key(code);
-                    }
-                } else if byte.is_ascii_digit() || byte == b';' {
-                    if len < MAX_ESC_SEQ_BYTES {
-                        buf[len] = byte;
-                        len += 1;
-                        self.esc = EscState::Ss3 { buf, len };
-                    } else {
-                        self.esc = EscState::DiscardSequence;
-                    }
-                } else {
-                    self.abort_sequence_with(byte);
-                }
+        } else if byte.is_ascii_digit() || byte == b';' {
+            self.esc = append_param(buf, len, byte, |buf, len| EscState::Ss3 { buf, len });
+        } else {
+            self.abort_sequence_with(byte);
+        }
+    }
+
+    fn feed_csi(&mut self, byte: u8, buf: [u8; MAX_ESC_SEQ_BYTES], len: usize) {
+        if SEQUENCE_FINAL.contains(&byte) {
+            self.esc = EscState::Idle;
+            if let Some((decoded, event_type)) = decode_csi(&buf[..len], byte) {
+                self.apply_decoded(decoded, event_type);
             }
-            EscState::Csi { mut buf, mut len } => {
-                if (0x40..=0x7E).contains(&byte) {
-                    self.esc = EscState::Idle;
-                    if let Some((decoded, event_type)) = decode_csi(&buf[..len], byte) {
-                        self.apply_decoded(decoded, event_type);
-                    }
-                } else if (0x20..=0x3F).contains(&byte) {
-                    if len < MAX_ESC_SEQ_BYTES {
-                        buf[len] = byte;
-                        len += 1;
-                        self.esc = EscState::Csi { buf, len };
-                    } else {
-                        self.esc = EscState::DiscardSequence;
-                    }
-                } else {
-                    self.abort_sequence_with(byte);
-                }
-            }
-            EscState::DiscardSequence => {
-                if (0x40..=0x7E).contains(&byte) {
-                    self.esc = EscState::Idle;
-                } else if !(0x20..=0x3F).contains(&byte) {
-                    self.esc = EscState::Idle;
-                    if let Some(code) = decode_single_byte(byte) {
-                        self.push_key(code);
-                    }
-                }
-            }
+        } else if CSI_PARAMETER.contains(&byte) {
+            self.esc = append_param(buf, len, byte, |buf, len| EscState::Csi { buf, len });
+        } else {
+            self.abort_sequence_with(byte);
+        }
+    }
+
+    /// The rest of an overflowed or flushed sequence is dropped up to its
+    /// final byte; a byte outside the grammar ends it and keeps its key.
+    fn feed_discarded(&mut self, byte: u8) {
+        if SEQUENCE_FINAL.contains(&byte) {
+            self.esc = EscState::Idle;
+        } else if !CSI_PARAMETER.contains(&byte) {
+            self.abort_sequence_with(byte);
         }
     }
 }
@@ -460,6 +485,23 @@ const fn is_control_key(code: i32) -> bool {
         code,
         keys::KEY_BACKSPACE | keys::KEY_TAB | keys::KEY_ENTER | keys::KEY_ESC
     )
+}
+
+/// The state after appending one parameter byte, or discard mode once the
+/// fixed bound is reached.
+fn append_param(
+    mut buf: [u8; MAX_ESC_SEQ_BYTES],
+    len: usize,
+    byte: u8,
+    state: fn([u8; MAX_ESC_SEQ_BYTES], usize) -> EscState,
+) -> EscState {
+    match buf.get_mut(len) {
+        Some(slot) => {
+            *slot = byte;
+            state(buf, len + 1)
+        }
+        None => EscState::DiscardSequence,
+    }
 }
 
 fn ss3_params_valid(params: &[u8]) -> bool {
@@ -563,50 +605,8 @@ fn decode_kitty_csi_u(parsed: CsiParams) -> Option<DecodedKey> {
         return Some(DecodedKey::CtrlC);
     }
 
-    match parsed.base {
-        57441 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_LSHIFT,
-                aggregate: keys::KEY_SHIFT,
-                group_mask: MOD_SHIFT_MASK,
-            });
-        }
-        57447 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_RSHIFT,
-                aggregate: keys::KEY_SHIFT,
-                group_mask: MOD_SHIFT_MASK,
-            });
-        }
-        57442 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_LCTRL,
-                aggregate: keys::KEY_CTRL,
-                group_mask: MOD_CTRL_MASK,
-            });
-        }
-        57448 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_RCTRL,
-                aggregate: keys::KEY_CTRL,
-                group_mask: MOD_CTRL_MASK,
-            });
-        }
-        57443 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_LALT,
-                aggregate: keys::KEY_ALT,
-                group_mask: MOD_ALT_MASK,
-            });
-        }
-        57449 => {
-            return Some(DecodedKey::Modifier {
-                bit: MOD_RALT,
-                aggregate: keys::KEY_ALT,
-                group_mask: MOD_ALT_MASK,
-            });
-        }
-        _ => {}
+    if let Some(decoded) = lookup(&KITTY_MODIFIERS, parsed.base) {
+        return Some(decoded);
     }
 
     let effective = if (97..=122).contains(&parsed.base) {
@@ -808,11 +808,57 @@ const SCAN_RIGHT_SHIFT: u16 = 0x36;
 const WIN32_PHYSICAL_ENHANCED: u32 = 1 << 16;
 const WIN32_PHYSICAL_VIRTUAL_KEY: u32 = 1 << 24;
 
-const WIN32_LCTRL_MODIFIER: DecodedKey = DecodedKey::Modifier {
-    bit: MOD_LCTRL,
-    aggregate: keys::KEY_CTRL,
-    group_mask: MOD_CTRL_MASK,
-};
+/// Win32 virtual keys of the modifier keys.
+const WIN32_MODIFIERS: [(u16, DecodedKey); 9] = [
+    (VK_SHIFT, GEN_SHIFT),
+    (VK_LSHIFT, LSHIFT),
+    (VK_RSHIFT, RSHIFT),
+    (VK_CONTROL, GEN_CTRL),
+    (VK_LCONTROL, LCTRL),
+    (VK_RCONTROL, RCTRL),
+    (VK_MENU, GEN_ALT),
+    (VK_LMENU, LALT),
+    (VK_RMENU, RALT),
+];
+
+/// Win32 virtual keys that name a portable key whatever character they carry.
+const WIN32_NAMED_KEYS: [(u16, i32); 27] = [
+    (0x08, keys::KEY_BACKSPACE),
+    (0x09, keys::KEY_TAB),
+    (0x0D, keys::KEY_ENTER),
+    (0x1B, keys::KEY_ESC),
+    (0x20, keys::KEY_SPACE),
+    (0x21, keys::KEY_PAGE_UP),
+    (0x22, keys::KEY_PAGE_DOWN),
+    (0x23, keys::KEY_END),
+    (0x24, keys::KEY_HOME),
+    (0x25, keys::KEY_LEFT),
+    (0x26, keys::KEY_UP),
+    (0x27, keys::KEY_RIGHT),
+    (0x28, keys::KEY_DOWN),
+    (0x2D, keys::KEY_INSERT),
+    (0x2E, keys::KEY_DELETE),
+    (0x70, keys::KEY_F1),
+    (0x71, keys::KEY_F2),
+    (0x72, keys::KEY_F3),
+    (0x73, keys::KEY_F4),
+    (0x74, keys::KEY_F5),
+    (0x75, keys::KEY_F6),
+    (0x76, keys::KEY_F7),
+    (0x77, keys::KEY_F8),
+    (0x78, keys::KEY_F9),
+    (0x79, keys::KEY_F10),
+    (0x7A, keys::KEY_F11),
+    (0x7B, keys::KEY_F12),
+];
+
+/// The value paired with `key` in a lookup table.
+fn lookup<K: PartialEq + Copy, V: Copy>(table: &[(K, V)], key: K) -> Option<V> {
+    table
+        .iter()
+        .find(|&&(entry, _)| entry == key)
+        .map(|&(_, value)| value)
+}
 
 /// The sided virtual key of a generic modifier, from the scan code (Shift) or
 /// the enhanced-key flag (Ctrl, Alt), when the record carries a scan code.
@@ -851,94 +897,17 @@ fn translate_win32_key(
     unicode_char: u16,
     physical: PhysicalKey,
 ) -> Option<DecodedKey> {
-    match virtual_key {
-        0x10 => Some(DecodedKey::Modifier {
-            bit: MOD_GEN_SHIFT,
-            aggregate: keys::KEY_SHIFT,
-            group_mask: MOD_SHIFT_MASK,
-        }),
-        0xA0 => Some(DecodedKey::Modifier {
-            bit: MOD_LSHIFT,
-            aggregate: keys::KEY_SHIFT,
-            group_mask: MOD_SHIFT_MASK,
-        }),
-        0xA1 => Some(DecodedKey::Modifier {
-            bit: MOD_RSHIFT,
-            aggregate: keys::KEY_SHIFT,
-            group_mask: MOD_SHIFT_MASK,
-        }),
-        0x11 => Some(DecodedKey::Modifier {
-            bit: MOD_GEN_CTRL,
-            aggregate: keys::KEY_CTRL,
-            group_mask: MOD_CTRL_MASK,
-        }),
-        0xA2 => Some(DecodedKey::Modifier {
-            bit: MOD_LCTRL,
-            aggregate: keys::KEY_CTRL,
-            group_mask: MOD_CTRL_MASK,
-        }),
-        0xA3 => Some(DecodedKey::Modifier {
-            bit: MOD_RCTRL,
-            aggregate: keys::KEY_CTRL,
-            group_mask: MOD_CTRL_MASK,
-        }),
-        0x12 => Some(DecodedKey::Modifier {
-            bit: MOD_GEN_ALT,
-            aggregate: keys::KEY_ALT,
-            group_mask: MOD_ALT_MASK,
-        }),
-        0xA4 => Some(DecodedKey::Modifier {
-            bit: MOD_LALT,
-            aggregate: keys::KEY_ALT,
-            group_mask: MOD_ALT_MASK,
-        }),
-        0xA5 => Some(DecodedKey::Modifier {
-            bit: MOD_RALT,
-            aggregate: keys::KEY_ALT,
-            group_mask: MOD_ALT_MASK,
-        }),
-        _ => {
-            let code = match virtual_key {
-                0x08 => keys::KEY_BACKSPACE,
-                0x09 => keys::KEY_TAB,
-                0x0D => keys::KEY_ENTER,
-                0x1B => keys::KEY_ESC,
-                0x20 => keys::KEY_SPACE,
-                0x21 => keys::KEY_PAGE_UP,
-                0x22 => keys::KEY_PAGE_DOWN,
-                0x23 => keys::KEY_END,
-                0x24 => keys::KEY_HOME,
-                0x25 => keys::KEY_LEFT,
-                0x26 => keys::KEY_UP,
-                0x27 => keys::KEY_RIGHT,
-                0x28 => keys::KEY_DOWN,
-                0x2D => keys::KEY_INSERT,
-                0x2E => keys::KEY_DELETE,
-                0x70 => keys::KEY_F1,
-                0x71 => keys::KEY_F2,
-                0x72 => keys::KEY_F3,
-                0x73 => keys::KEY_F4,
-                0x74 => keys::KEY_F5,
-                0x75 => keys::KEY_F6,
-                0x76 => keys::KEY_F7,
-                0x77 => keys::KEY_F8,
-                0x78 => keys::KEY_F9,
-                0x79 => keys::KEY_F10,
-                0x7A => keys::KEY_F11,
-                0x7B => keys::KEY_F12,
-                _ => {
-                    if (0x20..=0x7E).contains(&unicode_char) {
-                        i32::from(unicode_char)
-                    } else {
-                        return None;
-                    }
-                }
-            };
-            Some(DecodedKey::Key {
-                code,
-                physical,
-                chord: false,
-            })
-        }
+    if let Some(decoded) = lookup(&WIN32_MODIFIERS, virtual_key) {
+        return Some(decoded);
     }
+    let code = lookup(&WIN32_NAMED_KEYS, virtual_key).or_else(|| {
+        (0x20..=0x7E)
+            .contains(&unicode_char)
+            .then(|| i32::from(unicode_char))
+    })?;
+    Some(DecodedKey::Key {
+        code,
+        physical,
+        chord: false,
+    })
 }
