@@ -124,6 +124,7 @@ pub(crate) enum DispatchPlan {
     A4FUUU,
     A4UIUI,
     A4IIUU,
+    A4IIIU,
     // Arity 5
     A5UUUII,
     A5UIUUU,
@@ -140,6 +141,8 @@ pub(crate) enum DispatchPlan {
     A5IUUUU,
     A5FUUUU,
     A5UIIUI,
+    A5UIIIU,
+    A5IIIIU,
     // Arity 6
     A6UIIIIU,
     A6UUUIIU,
@@ -151,6 +154,9 @@ pub(crate) enum DispatchPlan {
     A6UUIIUU,
     A6UUIFUU,
     A6UIIFUU,
+    A6UUIIIU,
+    A6UUIUIU,
+    A6IIIIIU,
     // Arity 7
     A7UIIUIIU,
     A7UUUUUUU,
@@ -229,6 +235,7 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [F, U, U, U] => DispatchPlan::A4FUUU,
         [U, I, U, I] => DispatchPlan::A4UIUI,
         [I, I, U, U] => DispatchPlan::A4IIUU,
+        [I, I, I, U] => DispatchPlan::A4IIIU,
 
         [U, U, U, I, I] => DispatchPlan::A5UUUII,
         [U, I, U, U, U] => DispatchPlan::A5UIUUU,
@@ -245,6 +252,8 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [I, U, U, U, U] => DispatchPlan::A5IUUUU,
         [F, U, U, U, U] => DispatchPlan::A5FUUUU,
         [U, I, I, U, I] => DispatchPlan::A5UIIUI,
+        [U, I, I, I, U] => DispatchPlan::A5UIIIU,
+        [I, I, I, I, U] => DispatchPlan::A5IIIIU,
 
         [U, I, I, I, I, U] => DispatchPlan::A6UIIIIU,
         [U, U, U, I, I, U] => DispatchPlan::A6UUUIIU,
@@ -256,6 +265,9 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, U, I, I, U, U] => DispatchPlan::A6UUIIUU,
         [U, U, I, F, U, U] => DispatchPlan::A6UUIFUU,
         [U, I, I, F, U, U] => DispatchPlan::A6UIIFUU,
+        [U, U, I, I, I, U] => DispatchPlan::A6UUIIIU,
+        [U, U, I, U, I, U] => DispatchPlan::A6UUIUIU,
+        [I, I, I, I, I, U] => DispatchPlan::A6IIIIIU,
 
         [U, I, I, U, I, I, U] => DispatchPlan::A7UIIUIIU,
         [U, U, U, U, U, U, U] => DispatchPlan::A7UUUUUUU,

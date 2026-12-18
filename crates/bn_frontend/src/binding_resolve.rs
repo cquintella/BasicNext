@@ -24,6 +24,17 @@ pub enum BindingFieldKind {
     Int64,
 }
 
+impl BindingFieldKind {
+    /// How the field crosses the C boundary.
+    #[must_use]
+    pub const fn abi_kind(self) -> bn_abi::thunk::FieldKind {
+        match self {
+            Self::String => bn_abi::thunk::FieldKind::String,
+            Self::Int64 => bn_abi::thunk::FieldKind::Int64,
+        }
+    }
+}
+
 /// One field of an exported `STRUCT` with C ABI storage.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BindingField {

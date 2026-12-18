@@ -75,6 +75,10 @@ pub(super) fn marshal_with_pins(
         held: Vec::new(),
     };
     for (index, (word, value)) in entry.parameters().iter().zip(arguments.iter()).enumerate() {
+        if let Some(layout) = entry.spread(index) {
+            spread_struct(layout, value, &mut marshalled, span)?;
+            continue;
+        }
         let argument = if let Some((_, pinned)) = pinned_args.iter().find(|(i, _)| *i == index) {
             Argument::Region(*pinned)
         } else {
@@ -480,6 +484,41 @@ fn struct_argument(
         return Err(crate::type_mismatch(name, "struct", library_call(), span));
     };
     Ok(Argument::Struct(stored.as_ptr().cast::<()>()))
+}
+
+/// Pushes the fields of the `STRUCT` `value` as separate arguments, in
+/// declaration order: how a shared-object member, which has no thunk to read
+/// a record, receives it (a compiled program passes the same arguments).
+fn spread_struct(
+    layout: &[FieldKind],
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            "STRUCT",
+            "non-struct",
+            library_call(),
+            span,
+        ));
+    };
+    if record.len() != layout.len() {
+        return Err(crate::type_mismatch(
+            layout.len(),
+            record.len(),
+            library_call(),
+            span,
+        ));
+    }
+    for (kind, field) in layout.iter().zip(record.iter()) {
+        let argument = match kind {
+            FieldKind::String => string_argument(field, marshalled, span)?,
+            FieldKind::Int64 => int_argument(field, span)?,
+        };
+        marshalled.arguments.push(argument);
+    }
+    Ok(())
 }
 
 fn struct_slots_fit() -> bool {

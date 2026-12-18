@@ -12,7 +12,7 @@ use std::sync::Arc;
 use bn_cli::frontend::Frontend;
 use bn_interp::HostEnv;
 use bn_interp::InteractiveSession;
-use bn_interp::native_provider::NativeProvider;
+use bn_interp::native_provider::{NativeProvider, StructLayouts};
 use bn_interp::provider::ProviderFactory;
 use bn_ir::ModuleId;
 use bn_ir::binding::{HandleBinding, MemberBinding};
@@ -104,11 +104,12 @@ fn resolve_used_providers(
             required_symbols: &symbols,
         };
         let loaded = load_provider(native_home.as_deref(), configured_roots, &request)?;
-        let binding_path = frontend
+        let module = frontend
             .graph
             .modules
             .iter()
-            .find(|loaded_mod| loaded_mod.id.0 == raw_id)
+            .find(|loaded_mod| loaded_mod.id.0 == raw_id);
+        let binding_path = module
             .map(|loaded_mod| {
                 loaded_mod
                     .path
@@ -117,14 +118,32 @@ fn resolve_used_providers(
                     .to_string()
             })
             .unwrap_or_default();
-        let provider = NativeProvider::load_dynamic(library_name, &binding_path, table, &loaded)
-            .map_err(|diag| LoadRefusal::OpenFailed {
-                archive: table.archive.clone(),
-                path: loaded.path().to_path_buf(),
-                detail: diag.message.to_string(),
-            })?;
+        let structs = module.map(struct_layouts).unwrap_or_default();
+        let provider =
+            NativeProvider::load_dynamic(library_name, &binding_path, table, &loaded, &structs)
+                .map_err(|diag| LoadRefusal::OpenFailed {
+                    archive: table.archive.clone(),
+                    path: loaded.path().to_path_buf(),
+                    detail: diag.message.to_string(),
+                })?;
         let factory: ProviderFactory = Arc::new(move || Box::new(provider.clone()));
         loaded_providers.push((library_name.to_owned(), factory));
     }
     Ok(loaded_providers)
+}
+
+/// The field layout of every `STRUCT` `module` exports with C ABI storage, by
+/// name, as the frontend's binding resolver reads them.
+fn struct_layouts(module: &bn_frontend::module_graph::LoadedModule) -> StructLayouts {
+    bn_frontend::binding_resolve::ParsedModule::from_program(Arc::clone(&module.program))
+        .structs()
+        .map(|def| {
+            let layout = def
+                .fields
+                .iter()
+                .map(|field| field.kind.abi_kind())
+                .collect();
+            (def.name.clone(), layout)
+        })
+        .collect()
 }

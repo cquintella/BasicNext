@@ -7,7 +7,7 @@
 //! [`super::NativeProvider`].
 
 use bn_abi::bn_ctx;
-use bn_abi::thunk::{Argument, Entry, Failure, ResultShape, Value, Word};
+use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Value, Word};
 use bn_ir::binding::{AbiType, NativeBinding, Receiver};
 use bn_native_loader::{LoadedProvider, SymbolPtr};
 
@@ -20,10 +20,18 @@ pub(super) enum EntryTarget {
         symbol: String,
         ptr: SymbolPtr,
         parameters: Vec<Word>,
+        /// Parallel to `parameters`: the field layout of a `STRUCT` parameter,
+        /// which crosses as its fields in order (a shared object has no
+        /// thunk to read the record).
+        spreads: Vec<Option<Vec<FieldKind>>>,
         result: ResultShape,
         declared: String,
     },
 }
+
+/// The `Word` of a `STRUCT` parameter of a shared-object member; its fields
+/// cross through [`EntryTarget::spread`].
+const SHARED_OBJECT_STRUCT: &str = "STRUCT";
 
 impl EntryTarget {
     pub(super) fn symbol(&self) -> &str {
@@ -37,6 +45,15 @@ impl EntryTarget {
         match self {
             Self::Static(entry) => entry.parameters(),
             Self::Dynamic { parameters, .. } => parameters,
+        }
+    }
+
+    /// The field layout parameter `index` crosses as, when it is a `STRUCT`
+    /// of a shared-object member.
+    pub(super) fn spread(&self, index: usize) -> Option<&[FieldKind]> {
+        match self {
+            Self::Static(_) => None,
+            Self::Dynamic { spreads, .. } => spreads.get(index)?.as_deref(),
         }
     }
 
@@ -67,36 +84,75 @@ impl EntryTarget {
 pub(super) fn dynamic_entry(
     native: &NativeBinding,
     loaded: &LoadedProvider,
+    structs: &super::StructLayouts,
     declared: String,
 ) -> Option<EntryTarget> {
     let ptr = loaded.symbol(&native.symbol)?;
-    let (parameters, result) = dynamic_shape(native)?;
+    let shape = dynamic_shape(native, structs)?;
     Some(EntryTarget::Dynamic {
         symbol: native.symbol.clone(),
         ptr,
-        parameters,
-        result,
+        parameters: shape.parameters,
+        spreads: shape.spreads,
+        result: shape.result,
         declared,
     })
 }
 
-pub(super) fn dynamic_shape(native: &NativeBinding) -> Option<(Vec<Word>, ResultShape)> {
+/// The call shape of a shared-object member.
+#[derive(Debug, PartialEq)]
+pub(super) struct DynamicShape {
+    /// One word per declared parameter, the receiver first.
+    pub(super) parameters: Vec<Word>,
+    /// Parallel to `parameters`: the field layout of each `STRUCT`.
+    pub(super) spreads: Vec<Option<Vec<FieldKind>>>,
+    pub(super) result: ResultShape,
+}
+
+/// The shape of `native`, or `None` when a shared object cannot be called
+/// with it. A `STRUCT` parameter takes its layout from `structs` (by its
+/// declared name) and is checked against the loader as its fields.
+pub(super) fn dynamic_shape(
+    native: &NativeBinding,
+    structs: &super::StructLayouts,
+) -> Option<DynamicShape> {
     let mut parameters = Vec::with_capacity(native.argument_count());
+    let mut spreads = Vec::with_capacity(native.argument_count());
+    let mut crossing = Vec::with_capacity(native.argument_count());
     if native.receiver == Receiver::Instance {
         parameters.push(Word::Handle);
+        spreads.push(None);
+        crossing.push(Word::Handle);
     }
     for (index, param) in native.parameters.iter().enumerate() {
         let declared = native
             .declared_parameters
             .get(index)
             .map_or("", String::as_str);
-        parameters.push(word_for_abi(*param, declared)?);
+        if *param == AbiType::Struct {
+            let layout = structs.get(declared)?;
+            crossing.extend(layout.iter().map(|kind| match kind {
+                FieldKind::String => Word::String,
+                FieldKind::Int64 => Word::Int64,
+            }));
+            parameters.push(Word::Struct(SHARED_OBJECT_STRUCT));
+            spreads.push(Some(layout.clone()));
+        } else {
+            let word = word_for_abi(*param, declared)?;
+            crossing.push(word);
+            parameters.push(word);
+            spreads.push(None);
+        }
     }
     let result = super::result_shape(native.result)?;
-    if !bn_native_loader::supports_signature(&parameters, result) {
+    if !bn_native_loader::supports_signature(&crossing, result) {
         return None;
     }
-    Some((parameters, result))
+    Some(DynamicShape {
+        parameters,
+        spreads,
+        result,
+    })
 }
 
 fn word_for_abi(abi: AbiType, declared: &str) -> Option<Word> {

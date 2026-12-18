@@ -609,7 +609,7 @@ fn derive_declared_param(type_ref: &TypeReference, abi: AbiType) -> String {
         return String::new();
     };
     match abi {
-        AbiType::Vector => atom.name.clone(),
+        AbiType::Vector | AbiType::Struct => atom.name.clone(),
         AbiType::Region if atom.name == "POINTER" => {
             if atom.parts.first().is_some_and(|part| part == "TO") {
                 atom.parts.get(1).cloned().unwrap_or_default()

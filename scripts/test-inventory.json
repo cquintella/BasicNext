@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::abi_c_library::a_struct_argument_crosses_field_by_field_on_both_backends",
+    "bn::test/programs::abi_c_library::a_struct_argument_reaches_a_shared_object_provider_field_by_field",
+    "bn_native_loader::lib/bn_native_loader::dispatch::tests::call_symbol_dispatches_integer_runs_after_handles",
+    "bn_interp::lib/bn_interp::native_provider::dynamic::tests::dynamic_shape_spreads_a_struct_parameter_into_its_fields",
     "bn::test/programs::abi_c_library::a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_void_stop_result",
     "bn_rt::lib/bn_rt::console::tests::shadow_screen_tracks_writes_clears_and_preserves_resize_intersection",

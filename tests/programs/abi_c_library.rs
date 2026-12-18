@@ -687,6 +687,24 @@ fn a_member_whose_failures_stop_never_returns_a_failure_as_a_value_on_both_backe
     assert_stops_at_the_call("S.Shapes.GuardedHalf(-1000.0)", "LIBRARY_CONTRACT_BROKEN");
 }
 
+/// A `STRUCT` argument crosses field by field (a borrowed STRING, an INTEGER
+/// widened to `int64_t`) to a library `bni` loads as a shared object, as it
+/// does to a compiled program.
+#[test]
+fn a_struct_argument_crosses_field_by_field_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(
+        directory.join("main.bn"),
+        "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    LET label AS S.Label = [\"abc\", 7]\n    PRINT S.Shapes.Describe(label, 2)\nEND FUNCTION\n",
+    )
+    .expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "314\n", "{backend}");
+    }
+}
+
 /// A `VOID` member with a `stop` record crosses with a status: status 0 returns,
 /// any other status stops at the call with `LIBRARY_CONTRACT_BROKEN`
 /// (value-memory-abi.md, "Native member result statuses").
@@ -3815,4 +3833,148 @@ fn host_file_bound_refuses_the_open_past_256_on_both_backends() {
             "{backend}: the open after a close created its file"
         );
     }
+}
+
+const DYN_STRUCT_MODULE: &str = "\
+EXPORT STRUCT Label
+    name AS STRING = \"\"
+    weight AS INTEGER = 0
+END STRUCT
+
+EXPORT FUNCTION Describe(label AS Label, scale AS INTEGER) AS INT64
+";
+
+const DYN_STRUCT_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_dyn_struct\n";
+
+const DYN_STRUCT_PROGRAM: &str = "\
+IMPORT BNDynStruct AS D
+
+FUNCTION Start() AS VOID
+    LET label AS D.Label = [\"abc\", 7]
+    PRINT D.Describe(label, 2)
+END FUNCTION
+";
+
+/// `Label` crosses field by field (`name`, then `weight` widened to
+/// `int64_t`), then `scale` as an `int32_t`.
+fn dyn_struct_c_source(hash: &[u8; 32]) -> String {
+    let hash_init = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        r#"#include <stdint.h>
+#include <string.h>
+#include "bn_abi.h"
+
+#if defined(_WIN32)
+#define BN_EXPORT __declspec(dllexport)
+#else
+#define BN_EXPORT __attribute__((visibility("default")))
+#endif
+
+BN_EXPORT int64_t bn_dyn_struct_describe(const bn_ctx *ctx, const char *name, int64_t weight, int32_t scale) {{
+    (void)ctx;
+    return (int64_t)strlen(name) * 100 + weight * scale;
+}}
+
+BN_EXPORT const bn_library_info bn_dyn_struct_library_info = {{ 0u, {{{hash_init}}} }};
+"#
+    )
+}
+
+/// A `STRUCT` argument reaches a provider loaded as a shared object field by
+/// field, under `bni` and in a `bnc --dynamic-libraries` executable alike.
+#[test]
+fn a_struct_argument_reaches_a_shared_object_provider_field_by_field() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = TestDir::new("dyn-struct-provider").expect("create test directory");
+    let root = directory.path();
+    let modules_dir = root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNDynStruct.bn"), DYN_STRUCT_MODULE).expect("write module");
+    fs::write(modules_dir.join("BNDynStruct.binding"), DYN_STRUCT_BINDING).expect("write binding");
+    let main_bn = root.join("main.bn");
+    fs::write(&main_bn, DYN_STRUCT_PROGRAM).expect("write main.bn");
+    set_owner_only_write_mode(root);
+
+    let raw = bn_ir::binding::BindingTable::parse(DYN_STRUCT_BINDING).expect("parse binding");
+    let table = bn_frontend::binding_resolve::resolve_binding_source(DYN_STRUCT_MODULE, raw)
+        .expect("resolve binding");
+    let hash = table.interface_hash.expect("interface hash");
+    let provider_root = root.join("providers");
+    let arch_dir = provider_root.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+    set_owner_only_write_mode(&provider_root);
+    set_owner_only_write_mode(&arch_dir);
+    let shlib = arch_dir.join(dyn_shared_lib_name("bn_dyn_struct"));
+    compile_shared_provider(
+        &header,
+        &root.join("dyn_struct.c"),
+        &dyn_struct_c_source(&hash),
+        &shlib,
+    );
+    let config = root.join("bnconfig.toml");
+    fs::write(
+        &config,
+        "[host.libraries]\nnative_roots = [\"providers\"]\n",
+    )
+    .expect("write bnconfig.toml");
+
+    let interpreted = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", &config)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni with the shared provider");
+    assert_eq!(
+        interpreted.status.code(),
+        Some(0),
+        "bni: {}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "314\n");
+
+    let artifact = root.join(format!("dyn_struct_app{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .arg("--dynamic-libraries")
+            .arg(&main_bn)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc --dynamic-libraries");
+    assert!(
+        compiled.status.success(),
+        "bnc --dynamic-libraries: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let executed = run(
+        Command::new(&artifact)
+            .current_dir(root)
+            .env_remove("BN_HOST_CONFIG")
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run the compiled executable");
+    assert_eq!(
+        executed.status.code(),
+        Some(0),
+        "compiled: {}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&executed.stdout), "314\n");
 }

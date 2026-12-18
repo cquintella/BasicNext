@@ -33,6 +33,9 @@ pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
 
 /// The fields of one generated C struct, in declaration order.
 pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
+/// The field layout of each `STRUCT` a library module exports, by name: how a
+/// `STRUCT` argument crosses to a provider loaded as a shared object.
+pub type StructLayouts = std::collections::HashMap<String, Vec<FieldKind>>;
 
 /// One library served through thunks.
 #[derive(Clone, Debug)]
@@ -175,6 +178,7 @@ impl NativeProvider {
         path: &str,
         table: &BindingTable,
         loaded: &bn_native_loader::LoadedProvider,
+        structs: &StructLayouts,
     ) -> Result<Self, Diagnostic> {
         fn no_thunks(_: &str) -> Option<&'static Entry> {
             None
@@ -189,7 +193,7 @@ impl NativeProvider {
                 thunks_by_id.push(None);
                 continue;
             };
-            let entry = dynamic_entry(native, loaded, native.declared_result.clone())
+            let entry = dynamic_entry(native, loaded, structs, native.declared_result.clone())
                 .ok_or_else(|| shape(path, &native.symbol))?;
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);

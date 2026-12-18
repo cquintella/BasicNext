@@ -1020,3 +1020,10 @@ int32_t bn_abi_shapes_report_int(const bn_ctx *ctx, int32_t code, int32_t report
     }
     return code != 0 ? code : SHAPES_ERROR;
 }
+
+/* `Label` crosses field by field: `name`, then `weight` widened to int64_t;
+ * `scale` follows as an int32_t. */
+int64_t bn_abi_shapes_describe(const bn_ctx *ctx, const char *name, int64_t weight, int32_t scale) {
+    (void)ctx;
+    return (int64_t)strlen(name) * 100 + weight * scale;
+}

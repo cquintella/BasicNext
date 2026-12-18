@@ -432,3 +432,112 @@ fn supports_signature_accepts_abi0_shapes_and_refuses_unhandled_combinations() {
     assert!(!supports_signature(&[], ResultShape::CallbackValue));
     assert!(!supports_signature(&[Word::Int32; 9], ResultShape::Void));
 }
+
+/// Writes `1` to the out slot and returns `BN_OK` when `matched`; otherwise
+/// leaves the slot alone and returns a non-zero status.
+fn probe_outcome(matched: bool, out: *mut u64) -> i32 {
+    if !matched || out.is_null() {
+        return -1;
+    }
+    // SAFETY: `out` was checked non-null above and points to a test-owned slot.
+    #[allow(unsafe_code, reason = "test writes caller-owned u64 out slot")]
+    unsafe {
+        *out = 1;
+    }
+    BN_OK
+}
+
+extern "C" fn probe_iiiu(_ctx: *const bn_ctx, a: i32, b: i32, c: i32, out: *mut u64) -> i32 {
+    probe_outcome((a, b, c) == (1, 2, 3), out)
+}
+
+extern "C" fn probe_uiiiu(
+    _ctx: *const bn_ctx,
+    h: u64,
+    a: i32,
+    b: i32,
+    c: i32,
+    out: *mut u64,
+) -> i32 {
+    probe_outcome((h, a, b, c) == (41, 1, 2, 3), out)
+}
+
+extern "C" fn probe_uuiiiu(
+    _ctx: *const bn_ctx,
+    handle: u64,
+    other: u64,
+    first: i32,
+    second: i32,
+    third: i32,
+    out: *mut u64,
+) -> i32 {
+    probe_outcome(
+        (handle, other, first, second, third) == (41, 42, 1, 2, 3),
+        out,
+    )
+}
+
+extern "C" fn probe_uuiuiu(
+    _ctx: *const bn_ctx,
+    handle: u64,
+    other: u64,
+    first: i32,
+    text: *const c_char,
+    second: i32,
+    out: *mut u64,
+) -> i32 {
+    probe_outcome(
+        (handle, other, first, second) == (41, 42, 1, 2) && !text.is_null(),
+        out,
+    )
+}
+
+extern "C" fn probe_iiiiiu(
+    _ctx: *const bn_ctx,
+    first: i32,
+    second: i32,
+    third: i32,
+    fourth: i32,
+    fifth: i32,
+    out: *mut u64,
+) -> i32 {
+    probe_outcome(
+        (first, second, third, fourth, fifth) == (1, 2, 3, 4, 5),
+        out,
+    )
+}
+
+/// The shapes a provider's `T OR Error` members take when their parameters are
+/// a run of `INTEGER`s, alone or after one or two handles (a struct argument
+/// spreads into such a run): each argument reaches its own position.
+#[allow(
+    unsafe_code,
+    reason = "unit test verifies call_symbol with exact matching extern C targets"
+)]
+#[test]
+fn call_symbol_dispatches_integer_runs_after_handles() {
+    let mut report = bn_report::empty();
+    let ctx = test_ctx(&mut report);
+    let text = c"text";
+    let (h, g) = (Argument::Handle(41), Argument::Handle(42));
+    let i = |n: i32| Argument::Int32(n);
+    let cases: [(*const c_void, Vec<Argument>); 5] = [
+        (probe_iiiu as *const c_void, vec![i(1), i(2), i(3)]),
+        (probe_uiiiu as *const c_void, vec![h, i(1), i(2), i(3)]),
+        (probe_uuiiiu as *const c_void, vec![h, g, i(1), i(2), i(3)]),
+        (
+            probe_uuiuiu as *const c_void,
+            vec![h, g, i(1), Argument::String(text.as_ptr()), i(2)],
+        ),
+        (
+            probe_iiiiiu as *const c_void,
+            vec![i(1), i(2), i(3), i(4), i(5)],
+        ),
+    ];
+    for (index, (probe, arguments)) in cases.iter().enumerate() {
+        // SAFETY: each probe matches its arguments followed by a `u64` out slot.
+        let value =
+            unsafe { call_symbol(sym(*probe), &ctx, arguments, ResultShape::HandleOrError) };
+        assert_eq!(value.ok(), Some(Value::Handle(1)), "case {index}");
+    }
+}
