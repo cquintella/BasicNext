@@ -4,6 +4,8 @@
 
 //! The mask passed from compiled programs to the runtime at startup.
 
+#![no_std]
+
 /// Version of the artifact policy mask passed to the runtime ABI.
 pub const POLICY_VERSION: u32 = 1;
 

@@ -7,6 +7,11 @@ op.poll_key = HOST.Keyboard.PollKey
 op.is_down = HOST.Keyboard.IsDown
 op.flush = HOST.Keyboard.Flush
 
+member.key_available = KeyAvailable
+member.poll_key = PollKey
+member.is_down = IsDown
+member.flush = Flush
+
 err.not_a_tty = keyboard input requires a TTY
 err.is_down_unsupported = IsDown requires key-release support from the active terminal
 err.policy_denied = HOST.Keyboard denied by execution policy

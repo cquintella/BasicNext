@@ -6,8 +6,6 @@
 //! Interpreter provider for `HOST.Keyboard` (`language/0.7/keyboard.md`).
 //! Delegates all terminal/OS input to `bn_rt::keyboard_abi` (zero duplication).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use bn_diag::{DiagId, Diagnostic};
 use bn_interp::provider::{CoreContext, Provider};
 use bn_interp::{
@@ -24,8 +22,9 @@ use bn_value::Value;
 
 pub(crate) const NAME: &str = "Keyboard";
 
-static ACTIVE_KEYBOARD_SESSIONS: AtomicUsize = AtomicUsize::new(0);
-
+/// Restores the terminal when the run that touched the keyboard ends: on
+/// `close_all` or when dropped. A `bnr` session also restores at the end of
+/// every turn (`bn_interp` session), so a REPL prompt never reads raw input.
 #[derive(Debug, Default)]
 pub(crate) struct KeyboardProvider {
     touched: bool,
@@ -33,16 +32,11 @@ pub(crate) struct KeyboardProvider {
 
 impl KeyboardProvider {
     fn mark_active(&mut self) {
-        if !self.touched {
-            self.touched = true;
-            ACTIVE_KEYBOARD_SESSIONS.fetch_add(1, Ordering::AcqRel);
-        }
+        self.touched = true;
     }
 
     fn release_session(&mut self) {
-        if std::mem::replace(&mut self.touched, false)
-            && ACTIVE_KEYBOARD_SESSIONS.fetch_sub(1, Ordering::AcqRel) == 1
-        {
+        if std::mem::replace(&mut self.touched, false) {
             restore_process_keyboard();
         }
     }
@@ -58,6 +52,44 @@ fn error_value(operation: &str, error: KeyboardError) -> Value {
     Value::error_report(error.code, operation, error.message, error.cause)
 }
 
+/// One `HOST.Keyboard` operation the provider serves.
+#[derive(Clone, Copy)]
+enum Operation {
+    KeyAvailable,
+    PollKey,
+    IsDown,
+    Flush,
+}
+
+/// Member name, catalog operation name, arity and operation: the one table
+/// the provider dispatches on.
+const OPERATIONS: [(&str, &str, usize, Operation); 4] = [
+    (
+        bn_catalog::keyboard::MEMBER_KEY_AVAILABLE,
+        bn_catalog::keyboard::OP_KEY_AVAILABLE,
+        0,
+        Operation::KeyAvailable,
+    ),
+    (
+        bn_catalog::keyboard::MEMBER_POLL_KEY,
+        bn_catalog::keyboard::OP_POLL_KEY,
+        0,
+        Operation::PollKey,
+    ),
+    (
+        bn_catalog::keyboard::MEMBER_IS_DOWN,
+        bn_catalog::keyboard::OP_IS_DOWN,
+        1,
+        Operation::IsDown,
+    ),
+    (
+        bn_catalog::keyboard::MEMBER_FLUSH,
+        bn_catalog::keyboard::OP_FLUSH,
+        0,
+        Operation::Flush,
+    ),
+];
+
 impl Provider for KeyboardProvider {
     fn call(
         &mut self,
@@ -66,32 +98,27 @@ impl Provider for KeyboardProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let (operation, arity) = match member {
-            "KeyAvailable" => (bn_catalog::keyboard::OP_KEY_AVAILABLE, 0),
-            "PollKey" => (bn_catalog::keyboard::OP_POLL_KEY, 0),
-            "IsDown" => (bn_catalog::keyboard::OP_IS_DOWN, 1),
-            "Flush" => (bn_catalog::keyboard::OP_FLUSH, 0),
-            _ => {
-                return Err(runtime_error(
-                    DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                    format!("{}.{member}", bn_catalog::keyboard::CAPABILITY),
-                    span,
-                ));
-            }
+        let Some(&(_, operation, arity, kind)) =
+            OPERATIONS.iter().find(|(name, ..)| *name == member)
+        else {
+            return Err(runtime_error(
+                DiagId::HOST_CAPABILITY_UNAVAILABLE,
+                format!("{}.{member}", bn_catalog::keyboard::CAPABILITY),
+                span,
+            ));
         };
         require_arity(operation, &arguments, arity, span)?;
         if !core.host().policy().allows(POLICY_KEYBOARD) {
             return Ok(error_value(operation, KeyboardError::policy_denied()));
         }
         self.mark_active();
-        match member {
-            "KeyAvailable" => Ok(keyboard_key_available()
-                .map_or_else(|err| error_value(operation, err), Value::Boolean)),
-            "PollKey" => Ok(keyboard_poll_key().map_or_else(
-                |err| error_value(operation, err),
-                |key_code| Value::Integer(i128::from(key_code), IntegerType::Int32),
-            )),
-            "IsDown" => {
+        let report = |err| error_value(operation, err);
+        Ok(match kind {
+            Operation::KeyAvailable => keyboard_key_available().map_or_else(report, Value::Boolean),
+            Operation::PollKey => keyboard_poll_key().map_or_else(report, |key_code| {
+                Value::Integer(i128::from(key_code), IntegerType::Int32)
+            }),
+            Operation::IsDown => {
                 let Some(key_code) = (match arguments.as_slice() {
                     [Value::Integer(value, _)] => i32::try_from(*value).ok(),
                     _ => None,
@@ -103,19 +130,10 @@ impl Provider for KeyboardProvider {
                         span,
                     ));
                 };
-                Ok(keyboard_is_down(key_code)
-                    .map_or_else(|err| error_value(operation, err), Value::Boolean))
+                keyboard_is_down(key_code).map_or_else(report, Value::Boolean)
             }
-            "Flush" => {
-                Ok(keyboard_flush()
-                    .map_or_else(|err| error_value(operation, err), |()| Value::Null))
-            }
-            _ => Err(runtime_error(
-                DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                format!("{}.{member}", bn_catalog::keyboard::CAPABILITY),
-                span,
-            )),
-        }
+            Operation::Flush => keyboard_flush().map_or_else(report, |()| Value::Null),
+        })
     }
 
     fn close_all(&mut self) {

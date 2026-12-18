@@ -80,6 +80,10 @@ pub(crate) fn terminal_dimensions() -> Option<(i128, i128)> {
     None
 }
 
+#[cfg(all(test, windows))]
+#[allow(unsafe_code)] // Writes records into a real console input buffer for the drain test.
+mod win32_input_tests;
+
 #[cfg(windows)]
 #[allow(unsafe_code)] // Narrow BDFL-approved Win32 console queries; no Rust memory is retained by Windows.
 mod win32 {
@@ -117,7 +121,8 @@ mod win32 {
     const ENABLE_LINE_INPUT: u32 = 0x0002;
     const ENABLE_ECHO_INPUT: u32 = 0x0004;
     const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
-    const KEY_EVENT_TYPE: u16 = 0x0001;
+    pub(super) const KEY_EVENT_TYPE: u16 = 0x0001;
+    pub(super) const FOCUS_EVENT_TYPE: u16 = 0x0010;
 
     static WIN_KB_ACTIVE: AtomicBool = AtomicBool::new(false);
     static WIN_KB_SAVED_MODE: AtomicU32 = AtomicU32::new(0);
@@ -125,32 +130,34 @@ mod win32 {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct KeyEventRecord {
-        key_down: i32,
-        repeat_count: u16,
-        virtual_key_code: u16,
-        virtual_scan_code: u16,
-        unicode_char: u16,
-        control_key_state: u32,
+    pub(super) struct KeyEventRecord {
+        pub(super) key_down: i32,
+        pub(super) repeat_count: u16,
+        pub(super) virtual_key_code: u16,
+        pub(super) virtual_scan_code: u16,
+        pub(super) unicode_char: u16,
+        pub(super) control_key_state: u32,
     }
 
     #[repr(C)]
-    union EventUnion {
-        key_event: KeyEventRecord,
-        _padding: [u32; 4],
+    pub(super) union EventUnion {
+        pub(super) key_event: KeyEventRecord,
+        /// `FOCUS_EVENT_RECORD.bSetFocus`.
+        pub(super) focus_set: i32,
+        pub(super) _padding: [u32; 4],
     }
 
     #[repr(C)]
-    struct InputRecord {
-        event_type: u16,
-        _reserved: u16,
-        event: EventUnion,
+    pub(super) struct InputRecord {
+        pub(super) event_type: u16,
+        pub(super) _reserved: u16,
+        pub(super) event: EventUnion,
     }
 
-    const _: () = {
-        assert!(std::mem::size_of::<KeyEventRecord>() == 16);
-        assert!(std::mem::size_of::<InputRecord>() == 20);
-    };
+    // The Win32 sizes, checked at compile time: an array type whose length
+    // differs from the written one does not compile.
+    const _: [(); 16] = [(); std::mem::size_of::<KeyEventRecord>()];
+    const _: [(); 20] = [(); std::mem::size_of::<InputRecord>()];
 
     // SAFETY: foreign signatures match the Win32 Kernel32 ABI.
     unsafe extern "system" {
@@ -185,7 +192,8 @@ mod win32 {
         }
     }
 
-    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+    /// Puts the saved stdin console mode back once, from any thread.
+    pub(super) fn restore_published() {
         if WIN_KB_ACTIVE.swap(false, Ordering::AcqRel)
             && let Some(handle) = stdin_handle()
         {
@@ -193,6 +201,10 @@ mod win32 {
             // SAFETY: best-effort restore of previously saved stdin console mode.
             let _ = unsafe { SetConsoleMode(handle, original) };
         }
+    }
+
+    unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
+        restore_published();
         // Return FALSE (0) so default process termination proceeds.
         0
     }
@@ -209,16 +221,28 @@ mod win32 {
         let raw = (original
             & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_VIRTUAL_TERMINAL_INPUT))
             | ENABLE_PROCESSED_INPUT;
-        // SAFETY: updates console input mode on this process's stdin handle.
-        if unsafe { SetConsoleMode(handle, raw) } == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
+        // Publish the saved mode before changing stdin, so a Ctrl+C or close
+        // event arriving during SetConsoleMode still restores it.
         WIN_KB_SAVED_MODE.store(original, Ordering::Release);
         WIN_KB_ACTIVE.store(true, Ordering::Release);
         WIN_CTRL_HANDLER_INSTALLED.call_once(|| {
             // SAFETY: registers process-wide Win32 console control handler for Ctrl+C/Break/Close.
             let _ = unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), 1) };
         });
+        // SAFETY: updates console input mode on this process's stdin handle.
+        if unsafe { SetConsoleMode(handle, raw) } == 0 {
+            let err = std::io::Error::last_os_error();
+            WIN_KB_ACTIVE.store(false, Ordering::Release);
+            return Err(err);
+        }
+        if !WIN_KB_ACTIVE.load(Ordering::Acquire) {
+            // The control handler ran during SetConsoleMode (Ctrl+C or close,
+            // on its own thread) and restored the saved mode first; the process
+            // is ending, so put that mode back over the raw one.
+            // SAFETY: best-effort restore of the stdin console mode saved above.
+            let _ = unsafe { SetConsoleMode(handle, original) };
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+        }
         Ok(original)
     }
 
@@ -233,11 +257,20 @@ mod win32 {
     pub(super) fn drain_keyboard_events(
         state: &mut bn_core_text::keyboard::KeyboardState,
     ) -> std::io::Result<()> {
-        const MAX_EVENTS_PER_DRAIN: u32 = 256;
-        const CHUNK_CAP: u32 = 64;
         let Some(handle) = stdin_handle() else {
             return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
         };
+        drain_console_input(handle, state)
+    }
+
+    /// Feeds the decoder every pending key and focus record of a console
+    /// input buffer, at most `MAX_EVENTS_PER_DRAIN` per call.
+    pub(super) fn drain_console_input(
+        handle: *mut c_void,
+        state: &mut bn_core_text::keyboard::KeyboardState,
+    ) -> std::io::Result<()> {
+        const MAX_EVENTS_PER_DRAIN: u32 = 256;
+        const CHUNK_CAP: u32 = 64;
         let mut total_read = 0_u32;
         while total_read < MAX_EVENTS_PER_DRAIN {
             let mut available = 0_u32;
@@ -266,18 +299,28 @@ mod win32 {
             let count = usize::try_from(read).unwrap_or(0).min(64);
             let base = records.as_ptr().cast::<InputRecord>();
             for idx in 0..count {
-                // SAFETY: `idx < count <= read`, so `base.add(idx)` was initialized by ReadConsoleInputW.
-                let record = unsafe { base.add(idx).read() };
+                // SAFETY: `idx < count <= 64`, inside the `records` array.
+                let slot = unsafe { base.add(idx) };
+                // SAFETY: `idx < count <= read`, so ReadConsoleInputW initialized `slot`.
+                let record = unsafe { slot.read() };
                 if record.event_type == KEY_EVENT_TYPE {
                     // SAFETY: `event_type == KEY_EVENT_TYPE` guarantees `key_event` is active.
                     let key = unsafe { record.event.key_event };
                     let repeats = key.repeat_count.clamp(1, 16);
                     for _ in 0..repeats {
-                        state.feed_win32_key(
-                            key.virtual_key_code,
-                            key.unicode_char,
-                            key.key_down != 0,
-                        );
+                        state.feed_win32_record(bn_core_text::keyboard::Win32KeyRecord {
+                            virtual_key: key.virtual_key_code,
+                            scan_code: key.virtual_scan_code,
+                            unicode_char: key.unicode_char,
+                            key_down: key.key_down != 0,
+                            control_key_state: key.control_key_state,
+                        });
+                    }
+                } else if record.event_type == FOCUS_EVENT_TYPE {
+                    // SAFETY: `event_type == FOCUS_EVENT_TYPE` guarantees `focus_set` is active.
+                    if unsafe { record.event.focus_set } == 0 {
+                        // No key-up arrives for keys held when focus leaves.
+                        state.release_all_keys();
                     }
                 }
             }
@@ -442,118 +485,15 @@ const KITTY_POP_EVENTS: &[u8] = b"\x1b[<u";
 
 #[cfg(unix)]
 #[allow(unsafe_code)] // Async-signal-safe POSIX signal restoration for active raw terminal mode.
-mod posix_signal {
-    use std::cell::UnsafeCell;
-    use std::mem::MaybeUninit;
-    use std::sync::Once;
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+mod posix_signal;
 
-    use super::KITTY_POP_EVENTS;
+pub(crate) mod session;
 
-    // 0 = inactive, 1 = updating, 2 = active, 3 = restoring (terminal state on signal)
-    static STATE: AtomicU8 = AtomicU8::new(0);
-    static KITTY_ACTIVE: AtomicBool = AtomicBool::new(false);
-    static INSTALLED: Once = Once::new();
-
-    struct SavedTermios(UnsafeCell<MaybeUninit<libc::termios>>);
-
-    // SAFETY: `SavedTermios` is written only under the process keyboard mutex after an
-    // atomic `0 -> 1` transition, and read by the signal handler only after an atomic
-    // `2 -> 3` (terminal) transition with `Ordering::Acquire`. Because state `3` never
-    // returns to `0`, no concurrent write can race with the signal handler's read.
-    unsafe impl Sync for SavedTermios {}
-
-    static SAVED: SavedTermios = SavedTermios(UnsafeCell::new(MaybeUninit::uninit()));
-
-    extern "C" fn handle_termination_signal(sig: libc::c_int) {
-        if STATE
-            .compare_exchange(2, 3, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-        {
-            if KITTY_ACTIVE.swap(false, Ordering::AcqRel) {
-                // SAFETY: `write(2)` is async-signal-safe; writes static bytes to fd 1.
-                let _ = unsafe {
-                    libc::write(
-                        libc::STDOUT_FILENO,
-                        KITTY_POP_EVENTS.as_ptr().cast(),
-                        KITTY_POP_EVENTS.len(),
-                    )
-                };
-            }
-            // SAFETY: `STATE == 2 -> 3` (Acquire, terminal) guarantees `SAVED` is
-            // initialized and will never be mutated again.
-            let ptr = unsafe { (*SAVED.0.get()).as_ptr() };
-            // SAFETY: `tcsetattr` is async-signal-safe and `ptr` points to initialized `termios`.
-            let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, ptr) };
-        }
-        // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-        let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-        sa.sa_sigaction = libc::SIG_DFL;
-        // SAFETY: `sa.sa_mask` is a valid stack-local `sigset_t`; async-signal-safe.
-        unsafe { libc::sigemptyset(&raw mut sa.sa_mask) };
-        // SAFETY: `sigaction` is async-signal-safe; resets `sig` to `SIG_DFL`.
-        let _ = unsafe { libc::sigaction(sig, &raw const sa, std::ptr::null_mut()) };
-        // SAFETY: `raise` is async-signal-safe; re-raises `sig` under default disposition.
-        let _ = unsafe { libc::raise(sig) };
-    }
-
-    pub(super) fn publish(original: libc::termios, kitty_enabled: bool) {
-        if STATE
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        // SAFETY: caller holds the process keyboard mutex and the atomic `0 -> 1`
-        // transition guarantees exclusive access to `SAVED`.
-        unsafe {
-            (*SAVED.0.get()).write(original);
-        }
-        KITTY_ACTIVE.store(kitty_enabled, Ordering::Release);
-        STATE.store(2, Ordering::Release);
-        INSTALLED.call_once(|| {
-            let signals = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-            for sig in signals {
-                // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-                let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
-                // SAFETY: queries current signal disposition into stack-local `old`.
-                if unsafe { libc::sigaction(sig, std::ptr::null(), &raw mut old) } == 0
-                    && old.sa_sigaction == libc::SIG_DFL
-                {
-                    // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
-                    let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-                    sa.sa_sigaction = handle_termination_signal as *const () as usize;
-                    // SAFETY: `sa.sa_mask` is a valid stack-local `sigset_t`.
-                    unsafe { libc::sigemptyset(&raw mut sa.sa_mask) };
-                    for masked in signals {
-                        // SAFETY: blocks sibling termination signals so restore cannot be preempted.
-                        unsafe { libc::sigaddset(&raw mut sa.sa_mask, masked) };
-                    }
-                    sa.sa_flags = libc::SA_RESETHAND;
-                    // SAFETY: installs async-signal-safe termination handler for `sig`.
-                    let _ = unsafe { libc::sigaction(sig, &raw const sa, std::ptr::null_mut()) };
-                }
-            }
-        });
-    }
-
-    pub(super) fn set_kitty_active(active: bool) {
-        KITTY_ACTIVE.store(active, Ordering::Release);
-    }
-
-    pub(super) fn clear() {
-        if STATE
-            .compare_exchange(2, 0, Ordering::AcqRel, Ordering::Relaxed)
-            .is_ok()
-        {
-            KITTY_ACTIVE.store(false, Ordering::Release);
-        }
-    }
-
-    pub(super) fn raise_sigint() {
-        // SAFETY: standard POSIX self-signal.
-        let _ = unsafe { libc::raise(libc::SIGINT) };
-    }
+/// Registers `hook` to run at normal process exit.
+#[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
+fn register_atexit(hook: extern "C" fn()) {
+    // SAFETY: `hook` is a plain extern "C" fn with no arguments, alive for the whole process.
+    unsafe { libc::atexit(hook) };
 }
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).
@@ -575,11 +515,27 @@ pub(crate) struct RawKeyboardMode {
     original: libc::termios,
     #[cfg(unix)]
     kitty_enabled: bool,
+    /// Bytes the user typed while the runtime waited for the Kitty support answer.
+    #[cfg(unix)]
+    early_input: Vec<u8>,
     #[cfg(windows)]
     original: u32,
 }
 
 impl RawKeyboardMode {
+    /// Takes the input read while the mode was being entered, for the decoder.
+    #[must_use]
+    pub(crate) fn take_early_input(&mut self) -> Vec<u8> {
+        #[cfg(unix)]
+        {
+            std::mem::take(&mut self.early_input)
+        }
+        #[cfg(not(unix))]
+        {
+            Vec::new()
+        }
+    }
+
     #[must_use]
     pub(crate) const fn supports_key_up(&self) -> bool {
         #[cfg(unix)]
@@ -597,42 +553,119 @@ impl RawKeyboardMode {
     }
 }
 
+/// Value of `BN_KEYBOARD_KITTY` that opts in to the Kitty Keyboard Protocol.
 #[cfg(unix)]
-fn kitty_protocol_supported() -> bool {
+const KITTY_OPT_IN_VALUE: &str = "1";
+/// How long the runtime waits for the terminal to answer the Kitty support query.
+#[cfg(unix)]
+const KITTY_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1000);
+/// Bound on the bytes read while waiting for that answer.
+#[cfg(unix)]
+const KITTY_QUERY_MAX_BYTES: usize = 512;
+/// Size of one read from standard input.
+#[cfg(unix)]
+const STDIN_CHUNK_BYTES: usize = 64;
+
+/// Whether the user opted in to the Kitty Keyboard Protocol (`BN_KEYBOARD_KITTY=1`).
+#[cfg(unix)]
+fn kitty_opted_in() -> bool {
     let policy = bn_host_env::Policy { allowed: true };
-    if let Ok(override_val) = bn_host_env::get(bn_catalog::console::ENV_BN_KEYBOARD_KITTY, &policy)
-    {
-        if override_val == "1" {
-            return true;
+    bn_host_env::get(bn_catalog::console::ENV_BN_KEYBOARD_KITTY, &policy)
+        .is_ok_and(|value| value == KITTY_OPT_IN_VALUE)
+}
+
+/// Result of one bounded wait-and-read on standard input.
+#[cfg(unix)]
+enum StdinRead {
+    /// This many bytes were read into the buffer.
+    Bytes(usize),
+    /// Nothing to read before the timeout, or the wait was interrupted.
+    Idle,
+}
+
+/// Waits up to `timeout_ms` for standard input (fd 0) and reads at most `buf.len()` bytes.
+#[cfg(unix)]
+#[allow(unsafe_code)] // POSIX poll(2) + read(2) on fd 0 into the caller's bounded buffer.
+fn read_stdin_within(buf: &mut [u8], timeout_ms: i32) -> std::io::Result<StdinRead> {
+    let mut pfd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` is a valid single-element pollfd owned by this frame.
+    let ready = unsafe { libc::poll(&raw mut pfd, 1, timeout_ms) };
+    if ready < 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(StdinRead::Idle);
         }
-        if override_val == "0" {
-            return false;
+        return Err(err);
+    }
+    if ready == 0 {
+        return Ok(StdinRead::Idle);
+    }
+    if (pfd.revents & libc::POLLIN) == 0 {
+        if (pfd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP)) != 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        }
+        return Ok(StdinRead::Idle);
+    }
+    // SAFETY: `buf` is a valid writable slice of `buf.len()` bytes borrowed for this call.
+    let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
+    if n < 0 {
+        let err = std::io::Error::last_os_error();
+        if matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ) {
+            return Ok(StdinRead::Idle);
+        }
+        return Err(err);
+    }
+    match usize::try_from(n) {
+        Ok(0) if (pfd.revents & libc::POLLHUP) != 0 => {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+        Ok(count) if count > 0 => Ok(StdinRead::Bytes(count.min(buf.len()))),
+        _ => Ok(StdinRead::Idle),
+    }
+}
+
+/// Asks the terminal whether it speaks the Kitty Keyboard Protocol. Returns the
+/// answer and every other byte read while waiting, for the decoder.
+#[cfg(unix)]
+fn probe_kitty_support() -> (bool, Vec<u8>) {
+    use bn_core_text::keyboard::{KITTY_SUPPORT_QUERY, KittyProbe, scan_kitty_probe};
+    use std::io::Write;
+
+    let mut received = Vec::new();
+    {
+        let mut stdout = std::io::stdout().lock();
+        if stdout.write_all(KITTY_SUPPORT_QUERY).is_err() || stdout.flush().is_err() {
+            return (false, received);
         }
     }
-    // Multiplexers (tmux/screen) drop or mangle Kitty progressive enhancement
-    // sequences unless explicitly configured for passthrough.
-    if bn_host_env::get(bn_catalog::console::ENV_TMUX, &policy).is_ok_and(|v| !v.is_empty())
-        || bn_host_env::get(bn_catalog::console::ENV_STY, &policy).is_ok_and(|v| !v.is_empty())
-    {
-        return false;
+    let deadline = std::time::Instant::now() + KITTY_QUERY_TIMEOUT;
+    let mut chunk = [0_u8; STDIN_CHUNK_BYTES];
+    loop {
+        if let KittyProbe::Answered { supported, other } = scan_kitty_probe(&received) {
+            return (supported, other);
+        }
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() || received.len() >= KITTY_QUERY_MAX_BYTES {
+            return (false, received);
+        }
+        let timeout_ms = i32::try_from(remaining.as_millis())
+            .unwrap_or(i32::MAX)
+            .max(1);
+        match read_stdin_within(&mut chunk, timeout_ms) {
+            Ok(StdinRead::Bytes(count)) => {
+                received.extend_from_slice(chunk.get(..count).unwrap_or_default());
+            }
+            Ok(StdinRead::Idle) => {}
+            Err(_) => return (false, received),
+        }
     }
-    if bn_host_env::get(bn_catalog::console::ENV_KITTY_WINDOW_ID, &policy)
-        .is_ok_and(|v| !v.is_empty())
-    {
-        return true;
-    }
-    if bn_host_env::get(bn_catalog::console::ENV_TERM_PROGRAM, &policy)
-        .is_ok_and(|program| program.eq_ignore_ascii_case("ghostty"))
-    {
-        return true;
-    }
-    bn_host_env::get(bn_catalog::console::ENV_TERM, &policy).is_ok_and(|term| {
-        let lower = term.to_ascii_lowercase();
-        lower.contains("kitty")
-            || lower.contains("foot")
-            || lower.contains("alacritty")
-            || lower.contains("ghostty")
-    })
 }
 
 #[cfg(unix)]
@@ -654,11 +687,11 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     raw.c_cc[libc::VTIME] = 0;
     // Publish saved termios before mutating stdin so a signal arriving during
     // tcsetattr/Kitty setup still restores the original terminal mode.
-    posix_signal::publish(original, false);
+    posix_signal::publish(original, raw);
     // SAFETY: applies non-canonical no-echo mode (keeping ISIG) on stdin (fd 0).
     if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const raw) } != 0 {
         let err = std::io::Error::last_os_error();
-        posix_signal::clear();
+        release_terminal(&original, false);
         return Err(err);
     }
     let mut applied = std::mem::MaybeUninit::<libc::termios>::uninit();
@@ -666,105 +699,89 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
     let verified = unsafe { libc::tcgetattr(libc::STDIN_FILENO, applied.as_mut_ptr()) } == 0
         && (unsafe { applied.assume_init() }.c_lflag & (libc::ICANON | libc::ECHO)) == 0;
     if !verified {
-        // SAFETY: best-effort restore of original termios on partial apply.
-        let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const original) };
-        posix_signal::clear();
+        release_terminal(&original, false);
         return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
     }
-    let kitty_enabled = if kitty_protocol_supported() && std::io::stdout().is_terminal() {
-        posix_signal::set_kitty_active(true);
-        let mut stdout = std::io::stdout().lock();
-        let ok = stdout.write_all(KITTY_PUSH_EVENTS).is_ok() && stdout.flush().is_ok();
-        if !ok {
-            posix_signal::set_kitty_active(false);
-        }
-        ok
+    let (supported, early_input) = if kitty_opted_in() && std::io::stdout().is_terminal() {
+        probe_kitty_support()
     } else {
-        false
+        (false, Vec::new())
     };
+    let kitty_enabled = supported
+        && posix_signal::push_kitty(|| {
+            let mut stdout = std::io::stdout().lock();
+            stdout.write_all(KITTY_PUSH_EVENTS).is_ok() && stdout.flush().is_ok()
+        });
     Ok(RawKeyboardMode {
         original,
         kitty_enabled,
+        early_input,
     })
 }
 
 #[cfg(unix)]
-#[allow(unsafe_code)] // Narrow POSIX termios restore on fd 0.
 pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
+    release_terminal(&mode.original, mode.kitty_enabled);
+}
+
+/// Restores the terminal from the modes saved for the signal handlers, without
+/// the keyboard lock (exit while another thread holds it).
+#[cfg(unix)]
+pub(crate) fn restore_published_keyboard_mode() {
+    posix_signal::restore_published();
+}
+
+/// Puts `original` back on standard input, after popping Kitty when it is on.
+///
+/// The signal handlers give the terminal up first (`begin_restore`), so a stop
+/// handler resuming after `SIGCONT` cannot re-apply keyboard mode over this
+/// restore; a termination signal arriving meanwhile still restores it.
+#[cfg(unix)]
+#[allow(unsafe_code)] // Narrow POSIX termios restore on fd 0.
+fn release_terminal(original: &libc::termios, kitty_enabled: bool) {
     use std::io::{IsTerminal, Write};
 
-    if mode.kitty_enabled && std::io::stdout().is_terminal() {
+    let owned = posix_signal::begin_restore();
+    if kitty_enabled && std::io::stdout().is_terminal() {
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(KITTY_POP_EVENTS);
         let _ = stdout.flush();
     }
-    // SAFETY: best-effort restore of original stdin termios captured before raw entry.
-    let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &raw const mode.original) };
-    // Clear signal state only after Kitty pop and tcsetattr complete (both are idempotent).
-    posix_signal::clear();
+    // SAFETY: best-effort restore of the stdin termios captured before raw entry.
+    let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, original) };
+    if owned {
+        posix_signal::end_restore();
+    }
 }
 
 #[cfg(unix)]
-#[allow(unsafe_code)] // Non-blocking POSIX poll(2) + read(2) on fd 0 with fixed 64-byte buffer.
 pub(crate) fn drain_keyboard_input(
     state: &mut bn_core_text::keyboard::KeyboardState,
     now_ms: u64,
 ) -> std::io::Result<()> {
     const MAX_CHUNKS: usize = 16;
-    let mut buf = [0_u8; 64];
+    let mut buf = [0_u8; STDIN_CHUNK_BYTES];
     let mut saturated = true;
     for _ in 0..MAX_CHUNKS {
-        let mut pfd = libc::pollfd {
-            fd: libc::STDIN_FILENO,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: `pfd` is a valid single-element pollfd; timeout 0 never blocks.
-        let ready = unsafe { libc::poll(&raw mut pfd, 1, 0) };
-        if ready < 0 {
-            let err = std::io::Error::last_os_error();
-            if err.kind() == std::io::ErrorKind::Interrupted {
+        // Input typed while the process was stopped is discarded by the stop
+        // handler; nothing is read while it is at work, and a read that
+        // overlapped it is dropped (see `posix_signal::input_epoch`).
+        let epoch = posix_signal::input_epoch();
+        if epoch % 2 == 1 {
+            saturated = false;
+            break;
+        }
+        match read_stdin_within(&mut buf, 0)? {
+            StdinRead::Bytes(count) => {
+                if posix_signal::input_epoch() == epoch {
+                    state.feed_bytes_at(buf.get(..count).unwrap_or_default(), now_ms);
+                }
+            }
+            StdinRead::Idle => {
                 saturated = false;
                 break;
             }
-            return Err(err);
         }
-        if ready == 0 {
-            saturated = false;
-            break;
-        }
-        if (pfd.revents & libc::POLLIN) == 0 {
-            if (pfd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP)) != 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
-            }
-            saturated = false;
-            break;
-        }
-        // SAFETY: `buf` is a valid writable 64-byte stack buffer.
-        let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
-        if n < 0 {
-            let err = std::io::Error::last_os_error();
-            if matches!(
-                err.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-            ) {
-                saturated = false;
-                break;
-            }
-            return Err(err);
-        }
-        let Ok(count) = usize::try_from(n) else {
-            saturated = false;
-            break;
-        };
-        if count == 0 {
-            if (pfd.revents & libc::POLLHUP) != 0 {
-                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
-            }
-            saturated = false;
-            break;
-        }
-        state.feed_bytes_at(&buf[..count], now_ms);
     }
     if !saturated {
         state.finish_pending_escape_at(now_ms);
@@ -783,6 +800,12 @@ pub(crate) fn restore_keyboard_raw(mode: &RawKeyboardMode) {
     win32::restore_keyboard_raw(mode.original);
 }
 
+/// Restores the saved console mode without the keyboard lock (see the POSIX one).
+#[cfg(windows)]
+pub(crate) fn restore_published_keyboard_mode() {
+    win32::restore_published();
+}
+
 #[cfg(windows)]
 pub(crate) fn drain_keyboard_input(
     state: &mut bn_core_text::keyboard::KeyboardState,
@@ -798,6 +821,9 @@ pub(crate) fn enable_keyboard_raw() -> std::io::Result<RawKeyboardMode> {
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn restore_keyboard_raw(_mode: &RawKeyboardMode) {}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn restore_published_keyboard_mode() {}
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn drain_keyboard_input(

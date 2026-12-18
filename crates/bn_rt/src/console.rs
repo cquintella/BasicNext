@@ -375,17 +375,9 @@ static PROCESS_CONSOLE: Mutex<ProcessConsole> = Mutex::new(ProcessConsole {
     pending: Vec::new(),
 });
 
-#[allow(unsafe_code, reason = "registers an exit handler; no safe API")]
-pub(crate) fn register_console_exit_hook() {
-    static REGISTERED: std::sync::Once = std::sync::Once::new();
-    REGISTERED.call_once(|| {
-        // SAFETY: plain extern "C" fn with no arguments alive for the whole process.
-        unsafe { libc::atexit(restore_process_console_on_exit) };
-    });
-}
-
-extern "C" fn restore_process_console_on_exit() {
-    crate::ffi_boundary_abi::guarded((), restore_process_console);
+/// Registers the console's restore with the terminal session owner.
+fn register_console_exit_hook() {
+    crate::terminal::session::register_console(restore_console_output);
 }
 
 pub(crate) fn with_process_console<T>(
@@ -457,9 +449,14 @@ pub fn flush_process_console() -> Result<(), ConsoleError> {
     libc_fflush().map_err(ConsoleError::Output)
 }
 
-/// Flushes buffered console output and restores cursor visibility / SGR and keyboard mode on TTY exit.
+/// Restores the terminal on exit or trap: keyboard mode, then buffered console
+/// output with cursor visibility and SGR.
 pub fn restore_process_console() {
-    crate::keyboard_abi::restore_process_keyboard();
+    crate::terminal::session::restore_all();
+}
+
+/// Flushes buffered console output and restores cursor visibility / SGR on a TTY.
+fn restore_console_output() {
     let bytes = {
         let mut guard = match PROCESS_CONSOLE.try_lock() {
             Ok(guard) => guard,

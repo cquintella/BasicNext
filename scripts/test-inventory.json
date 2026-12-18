@@ -1123,6 +1123,9 @@
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_obeys_the_write_policy",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_refuses_existing_entries_and_invalid_input",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_is_discarded_only_by_the_library_that_created_it",
+    "bn::test/programs::host_out_slots::a_compiled_loop_of_host_calls_keeps_a_flat_stack_on_both_backends",
+    "bn::test/programs::host_out_slots::every_host_fixture_keeps_fixed_allocas_in_the_entry_block",
+    "bn_llvm::lib/bn_llvm::ir::module::tests::an_assigned_alloca_in_a_loop_block_lands_in_the_entry_block",
     "bn::test/programs::abi_c_library::sdk_upgrade_preserves_static_callers_and_resolution",
     "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_create_private_file_and_dir_enforce_owner_only_mode_and_refuse_symlink",
     "bn_core_fs::lib/bn_core_fs::secure::tests::anchor_kind_distinguishes_file_dir_and_final_symlink_without_following",
@@ -1217,7 +1220,13 @@
     "bnr::lib/bnr::session::tests::redefining_a_struct_releases_the_variable_that_holds_it_with_a_notice",
     "bnr::lib/bnr::session::tests::reset_forgets_every_binding",
     "bnr::lib/bnr::commands::tests::type_names_the_type_or_reports_the_error",
-    "bnr::lib/bnr::session::tests::type_of_names_an_expression_type_and_void_for_a_statement"
+    "bnr::lib/bnr::session::tests::type_of_names_an_expression_type_and_void_for_a_statement",
+    "bn_rt::lib/bn_rt::terminal::win32_input_tests::console_records_reach_the_decoder",
+    "bnr::test/keyboard_turn::restore_after_stop_trap_and_bnr_turn_bnr",
+    "bn_rt::lib/bn_rt::terminal::session::tests::keyboard_mode_is_restored_before_console_output",
+    "bn::test/gates::unsafe_locations::a_module_declared_under_an_allowance_inherits_it",
+    "bn::test/gates::unsafe_locations::child_module_files_resolve_beside_or_below_their_parent",
+    "bn::test/programs::abi_c_library::the_harness_links_the_fixture_archives_of_the_build_under_test"
   ],
   "matrices": [
     {

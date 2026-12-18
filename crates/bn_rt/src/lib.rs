@@ -524,23 +524,33 @@ fn keyboard_i32_call(
         }
         // SAFETY: `out` is validated non-null and aligned for `i32`.
         unsafe { out.write(0) };
-        if !policy::allows(policy::POLICY_KEYBOARD) {
-            let err = keyboard_abi::KeyboardError::policy_denied();
-            set_error_report(err.code, operation, &err.message, &err.cause);
-            return 1;
-        }
-        match call() {
-            Ok(value) => {
-                // SAFETY: `out` is validated non-null and aligned for `i32`.
-                unsafe { out.write(value) };
-                0
-            }
-            Err(err) => {
-                set_error_report(err.code, operation, &err.message, &err.cause);
-                1
-            }
-        }
+        keyboard_status(operation, || {
+            let value = call()?;
+            // SAFETY: `out` is validated non-null and aligned for `i32`.
+            unsafe { out.write(value) };
+            Ok(())
+        })
     })
+}
+
+/// The policy check, the call and its error report shared by every
+/// `HOST.Keyboard` export: `0` on success, `1` with the error recorded.
+fn keyboard_status(
+    operation: &str,
+    call: impl FnOnce() -> Result<(), keyboard_abi::KeyboardError>,
+) -> i32 {
+    if !policy::allows(policy::POLICY_KEYBOARD) {
+        let err = keyboard_abi::KeyboardError::policy_denied();
+        set_error_report(err.code, operation, &err.message, &err.cause);
+        return 1;
+    }
+    match call() {
+        Ok(()) => 0,
+        Err(err) => {
+            set_error_report(err.code, operation, &err.message, &err.cause);
+            1
+        }
+    }
 }
 
 /// Checks whether at least one key is pending in the `HOST.Keyboard` queue.
@@ -578,28 +588,7 @@ pub extern "C" fn bn_rt_keyboard_is_down(code: i32, out: *mut i32) -> i32 {
 pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
     ffi_boundary_abi::guarded(1, || {
         crate::error_abi::clear_error_report();
-        if !policy::allows(policy::POLICY_KEYBOARD) {
-            let err = keyboard_abi::KeyboardError::policy_denied();
-            set_error_report(
-                err.code,
-                bn_catalog::keyboard::OP_FLUSH,
-                &err.message,
-                &err.cause,
-            );
-            return 1;
-        }
-        match keyboard_abi::keyboard_flush() {
-            Ok(()) => 0,
-            Err(err) => {
-                set_error_report(
-                    err.code,
-                    bn_catalog::keyboard::OP_FLUSH,
-                    &err.message,
-                    &err.cause,
-                );
-                1
-            }
-        }
+        keyboard_status(bn_catalog::keyboard::OP_FLUSH, keyboard_abi::keyboard_flush)
     })
 }
 

@@ -9,7 +9,7 @@
 #![forbid(unsafe_code)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError, TryLockError};
 use std::time::Instant;
 
 use bn_core_text::keyboard::KeyboardState;
@@ -91,9 +91,12 @@ impl KeyboardRuntime {
         if !is_stdin_tty() {
             return Err(KeyboardError::not_a_tty());
         }
-        crate::console::register_console_exit_hook();
-        let mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
+        crate::terminal::session::register_keyboard(restore_keyboard_without_waiting);
+        let mut mode = enable_keyboard_raw().map_err(|err| KeyboardError::io(&err))?;
         self.state.set_key_up_supported(mode.supports_key_up());
+        let early_input = mode.take_early_input();
+        let now_ms = self.now_ms();
+        self.state.feed_bytes_at(&early_input, now_ms);
         self.raw_mode = Some(mode);
         KEYBOARD_ACTIVE.store(true, Ordering::Release);
         Ok(())
@@ -167,6 +170,26 @@ pub fn keyboard_flush() -> Result<(), KeyboardError> {
         rt.state.flush();
         Ok(())
     })
+}
+
+/// The terminal session's keyboard restore, run at process exit and on traps:
+/// it never waits for the keyboard lock, which another thread may hold while
+/// `exit` runs. When the lock is taken it restores from the modes the signal
+/// handlers keep; the console's own restore, next, flushes its output.
+fn restore_keyboard_without_waiting() {
+    let mut guard = match process_keyboard().try_lock() {
+        Ok(guard) => guard,
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            crate::terminal::restore_published_keyboard_mode();
+            return;
+        }
+    };
+    if let Some(mode) = guard.raw_mode.take() {
+        restore_keyboard_raw(&mode);
+    }
+    guard.state.reset_all();
+    KEYBOARD_ACTIVE.store(false, Ordering::Release);
 }
 
 /// Restores original terminal keyboard mode and disables Kitty protocol if active.
