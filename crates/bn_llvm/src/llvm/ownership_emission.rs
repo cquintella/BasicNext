@@ -80,11 +80,11 @@ pub(crate) fn lower_ownership_emission(
         }
         Instruction::LoadStatic {
             destination,
-            class,
-            field,
+            target,
             ty,
             ..
         } => {
+            let bn_ir::StaticRef { class, field } = &**target;
             block_state.constants.remove(destination);
             let llvm_ty = llvm_type(ty).expect("validated static type");
             let global = static_global_name(class, field);
@@ -100,13 +100,13 @@ pub(crate) fn lower_ownership_emission(
             );
         }
         Instruction::StoreStatic {
-            class,
-            field,
+            target,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::StaticRef { class, field } = &**target;
             let llvm_ty = llvm_type(ty).expect("validated static type");
             let value_ty = analysis
                 .values
@@ -174,12 +174,13 @@ pub(crate) fn lower_ownership_emission(
         }
         Instruction::SetMember {
             object,
-            field,
+            member,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, .. } = &**member;
             let offset = field_byte_offset(
                 module,
                 field.as_ref().unwrap_or_else(|| {
@@ -208,12 +209,13 @@ pub(crate) fn lower_ownership_emission(
         }
         Instruction::SetField {
             symbol,
-            fields,
+            target,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::FieldPath { fields, .. } = &**target;
             let resolved = fields.as_ref().and_then(|fields| fields.last());
             let offset: u32 = fields.as_ref().map_or(0, |fields| {
                 fields
@@ -276,13 +278,14 @@ pub(crate) fn lower_ownership_emission(
         }
         Instruction::SetFieldIndex {
             symbol,
-            fields,
+            target,
             indices,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::FieldPath { fields, .. } = &**target;
             let resolved = fields
                 .as_ref()
                 .and_then(|fields| fields.first())
@@ -311,13 +314,14 @@ pub(crate) fn lower_ownership_emission(
         }
         Instruction::SetMemberIndex {
             object,
-            field,
+            member,
             indices,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, .. } = &**member;
             let offset = field_byte_offset(
                 module,
                 field.as_ref().unwrap_or_else(|| {
@@ -354,14 +358,14 @@ pub(crate) fn lower_ownership_emission(
             );
         }
         Instruction::SetStaticIndex {
-            class,
-            field,
+            target,
             indices,
             value,
             previous,
             ty,
             ..
         } => {
+            let bn_ir::StaticRef { class, field } = &**target;
             let index = indices[0];
             indexed_store::emit_static_set_index(
                 text,

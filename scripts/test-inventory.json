@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_frontend::lib/bn_frontend::token::tests::a_keyword_token_borrows_the_reserved_word_table",
+    "bn_frontend::lib/bn_frontend::token::tests::a_token_stays_within_its_footprint",
+    "bn_ir::lib/bn_ir::model::tests::an_instruction_stays_within_its_footprint",
+    "bn_source::lib/bn_source::tests::a_span_can_move_its_end",
+    "bn_source::lib/bn_source::tests::a_span_gives_back_the_positions_it_was_built_from",
+    "bn_source::lib/bn_source::tests::a_span_saturates_a_coordinate_beyond_u32",
+    "bn_source::lib/bn_source::tests::a_span_stays_within_its_footprint",
     "bn::test/programs::abi_c_library::a_struct_argument_crosses_field_by_field_on_both_backends",
     "bn::test/programs::abi_c_library::a_struct_argument_reaches_a_shared_object_provider_field_by_field",
     "bn::test/programs::compiler_parity::a_method_returning_an_imported_class_releases_its_result",

@@ -193,12 +193,12 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
     while index < tokens.len() {
         let token = &tokens[index];
         if let TokenKind::Keyword(word) = &token.kind {
-            match word.as_str() {
+            match *word {
                 "FUNCTION" => {
                     let is_preceded_by_end_or_exit = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT"
+                            TokenKind::Keyword(prev) if *prev == "END" || *prev == "EXIT"
                         );
                     // `FUNCTION(...)` is a type, and an INTERFACE method has no
                     // body (0.7.ebnf): neither opens a block.
@@ -216,7 +216,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END"
+                            TokenKind::Keyword(prev) if *prev == "END"
                         );
                     if !is_end {
                         block_stack.push((OpenBlockKind::Class, token.span));
@@ -226,7 +226,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END"
+                            TokenKind::Keyword(prev) if *prev == "END"
                         );
                     if !is_end {
                         block_stack.push((OpenBlockKind::Struct, token.span));
@@ -236,7 +236,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END"
+                            TokenKind::Keyword(prev) if *prev == "END"
                         );
                     if !is_end {
                         block_stack.push((OpenBlockKind::Interface, token.span));
@@ -246,7 +246,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end_or_exit = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT" || prev == "CONTINUE"
+                            TokenKind::Keyword(prev) if *prev == "END" || *prev == "EXIT" || *prev == "CONTINUE"
                         );
                     if !is_end_or_exit {
                         block_stack.push((OpenBlockKind::While, token.span));
@@ -256,7 +256,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end_or_exit = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT" || prev == "CONTINUE"
+                            TokenKind::Keyword(prev) if *prev == "END" || *prev == "EXIT" || *prev == "CONTINUE"
                         );
                     if !is_end_or_exit {
                         block_stack.push((OpenBlockKind::For, token.span));
@@ -266,7 +266,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end_or_exit = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END" || prev == "EXIT" || prev == "CONTINUE"
+                            TokenKind::Keyword(prev) if *prev == "END" || *prev == "EXIT" || *prev == "CONTINUE"
                         );
                     if !is_end_or_exit {
                         block_stack.push((OpenBlockKind::Repeat, token.span));
@@ -276,7 +276,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     let is_end = index > 0
                         && matches!(
                             &tokens[index - 1].kind,
-                            TokenKind::Keyword(prev) if prev == "END" || prev == "ELSE"
+                            TokenKind::Keyword(prev) if *prev == "END" || *prev == "ELSE"
                         );
                     if !is_end {
                         // Check if block IF vs single-line IF
@@ -284,7 +284,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                         let mut is_block_if = false;
                         while cursor < tokens.len() {
                             match &tokens[cursor].kind {
-                                TokenKind::Keyword(w) if w == "THEN" => {
+                                TokenKind::Keyword(w) if *w == "THEN" => {
                                     let next_after_then = cursor + 1;
                                     if next_after_then >= tokens.len()
                                         || matches!(
@@ -309,7 +309,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     if index + 1 < tokens.len()
                         && let TokenKind::Keyword(next_word) = &tokens[index + 1].kind
                     {
-                        let matched = match next_word.as_str() {
+                        let matched = match *next_word {
                             "FUNCTION" => Some(OpenBlockKind::Function),
                             "CLASS" => Some(OpenBlockKind::Class),
                             "STRUCT" => Some(OpenBlockKind::Struct),
@@ -399,7 +399,7 @@ pub fn classify_submission(source: &str) -> SubmissionCompleteness {
                     | Symbol::Comma
             ),
             TokenKind::Keyword(word) => matches!(
-                word.as_str(),
+                *word,
                 "AND"
                     | "OR"
                     | "XOR"
@@ -454,7 +454,7 @@ fn validate_submission_syntax(tokens: &[Token]) -> Result<(), Diagnostic> {
     let end_sp = tokens.last().map_or(sp, |t| t.span);
     let mut wrapped = vec![
         Token {
-            kind: TokenKind::Keyword("FUNCTION".to_string()),
+            kind: TokenKind::Keyword("FUNCTION"),
             span: sp,
         },
         Token {
@@ -470,7 +470,7 @@ fn validate_submission_syntax(tokens: &[Token]) -> Result<(), Diagnostic> {
             span: sp,
         },
         Token {
-            kind: TokenKind::Keyword("AS".to_string()),
+            kind: TokenKind::Keyword("AS"),
             span: sp,
         },
         Token {
@@ -488,11 +488,11 @@ fn validate_submission_syntax(tokens: &[Token]) -> Result<(), Diagnostic> {
         span: end_sp,
     });
     wrapped.push(Token {
-        kind: TokenKind::Keyword("END".to_string()),
+        kind: TokenKind::Keyword("END"),
         span: end_sp,
     });
     wrapped.push(Token {
-        kind: TokenKind::Keyword("FUNCTION".to_string()),
+        kind: TokenKind::Keyword("FUNCTION"),
         span: end_sp,
     });
     wrapped.push(Token {

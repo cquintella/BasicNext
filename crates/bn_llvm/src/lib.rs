@@ -511,22 +511,22 @@ pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
 }
 
 fn default_span() -> Span {
-    Span {
-        start: Position {
+    Span::new(
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: Position {
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-    }
+    )
 }
 
 fn render_start_type(ty: &Type) -> &'static str {

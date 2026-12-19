@@ -35,7 +35,7 @@ pub mod semantic {
     ) {
         assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             expected_start,
             "primary span line:column for {}",
             expected.code()
@@ -351,7 +351,7 @@ pub mod input_and_lexical {
     ) {
         assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             expected_start,
             "primary span line:column for {}",
             expected.code()
@@ -382,7 +382,7 @@ pub mod input_and_lexical {
         assert_eq!(diagnostic.code, "E0001");
         assert_eq!(DiagId::LEXICAL.fluent_id(), "lexical-error", "catalog key");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             (2, 11),
             "primary span line:column"
         );

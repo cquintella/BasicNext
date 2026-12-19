@@ -306,7 +306,7 @@ fn failure_position(outcome: TurnOutcome) -> (usize, usize, usize) {
         | TurnOutcome::RuntimeFailure { diagnostic, .. } => diagnostic,
         other @ TurnOutcome::Success(_) => panic!("the turn must fail: {other:?}"),
     };
-    let start = diagnostic.span.start;
+    let start = diagnostic.span.start();
     (start.line, start.column, start.offset)
 }
 

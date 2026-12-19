@@ -17,7 +17,7 @@ impl Parser<'_> {
                 || (self.keyword("EXPORT")
                     && matches!(
                         self.tokens.get(self.index + 1).map(|token| &token.kind),
-                        Some(TokenKind::Keyword(word)) if word == "CONST"
+                        Some(TokenKind::Keyword(word)) if *word == "CONST"
                     ))
             {
                 items.push(self.constant()?);
@@ -38,12 +38,12 @@ impl Parser<'_> {
         self.keyword("EXPORT")
             && matches!(
                 self.tokens.get(self.index + 1).map(|token| &token.kind),
-                Some(TokenKind::Keyword(next)) if next == word
+                Some(TokenKind::Keyword(next)) if *next == word
             )
     }
 
     pub(crate) fn import(&mut self) -> Result<Item, Diagnostic> {
-        let start = self.peek().span.start;
+        let start = self.peek().span.start();
         let exported = self.keyword("EXPORT");
         if exported {
             self.take();
@@ -77,12 +77,12 @@ impl Parser<'_> {
             exported,
             path,
             alias,
-            span: Span { start, end },
+            span: Span::new(start, end),
         })
     }
 
     pub(crate) fn constant(&mut self) -> Result<Item, Diagnostic> {
-        let start = self.peek().span.start;
+        let start = self.peek().span.start();
         let exported = self.keyword("EXPORT");
         if exported {
             self.take();
@@ -100,7 +100,7 @@ impl Parser<'_> {
         }
         let mut initializer = negative_literal(self.expression_in(&line[assign + 1..])?);
         let type_ref = if assign > 0 {
-            if !matches!(&line[0].kind, TokenKind::Keyword(word) if word == "AS") {
+            if !matches!(&line[0].kind, TokenKind::Keyword(word) if *word == "AS") {
                 return Err(self.error("CONST requires AS before an explicit type"));
             }
             if assign == 1 {
@@ -122,7 +122,7 @@ impl Parser<'_> {
             name,
             type_ref,
             initializer,
-            span: Span { start, end },
+            span: Span::new(start, end),
         })
     }
 
@@ -136,7 +136,7 @@ impl Parser<'_> {
     }
 
     pub(crate) fn declaration(&mut self) -> Result<Item, Diagnostic> {
-        let start = self.peek().span.start;
+        let start = self.peek().span.start();
         let exported = self.keyword("EXPORT");
         if exported {
             self.take();
@@ -185,7 +185,7 @@ impl Parser<'_> {
         self.consume_to_newline()?;
         let (bodyless, end, statements) =
             if kind == DeclarationKind::Function && self.is_bodyless_top_level_function() {
-                (true, self.previous().span.end, Vec::new())
+                (true, self.previous().span.end(), Vec::new())
             } else {
                 let (end, statements) = self.block(kind.end_word())?;
                 (false, end, statements)
@@ -200,7 +200,7 @@ impl Parser<'_> {
             interfaces,
             signature,
             statements,
-            span: Span { start, end },
+            span: Span::new(start, end),
         })
     }
 
@@ -217,28 +217,28 @@ impl Parser<'_> {
         };
         match &first.kind {
             TokenKind::Eof => true,
-            TokenKind::Keyword(word) if word == "END" => !matches!(
+            TokenKind::Keyword(word) if *word == "END" => !matches!(
                 self.tokens.get(cursor + 1).map(|token| &token.kind),
-                Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
             ),
             TokenKind::Keyword(word)
                 if matches!(
-                    word.as_str(),
+                    *word,
                     "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
                 ) =>
             {
                 true
             }
             TokenKind::Keyword(word)
-                if word == "ASYNC"
+                if *word == "ASYNC"
                     && matches!(
                         self.tokens.get(cursor + 1).map(|token| &token.kind),
-                        Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
                     ) =>
             {
                 true
             }
-            TokenKind::Keyword(word) if word == "CONST" => {
+            TokenKind::Keyword(word) if *word == "CONST" => {
                 !self.has_matching_end_function_at_top_level(cursor)
             }
             _ => false,
@@ -249,17 +249,17 @@ impl Parser<'_> {
         while let Some(token) = self.tokens.get(cursor) {
             match &token.kind {
                 TokenKind::Eof => return false,
-                TokenKind::Keyword(word) if word == "END" => {
+                TokenKind::Keyword(word) if *word == "END" => {
                     if matches!(
                         self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
                     ) {
                         return true;
                     }
                 }
                 TokenKind::Keyword(word)
                     if matches!(
-                        word.as_str(),
+                        *word,
                         "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
                     ) =>
                 {
@@ -274,16 +274,15 @@ impl Parser<'_> {
 
     pub(crate) fn base_class(&self) -> Result<Option<crate::ast::TypeReference>, Diagnostic> {
         let line = self.line_tokens();
-        let Some(extends) = line
-            .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "EXTENDS"))
-        else {
+        let Some(extends) = line.iter().position(
+            |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "EXTENDS"),
+        ) else {
             return Ok(None);
         };
         let end = line[extends + 1..]
             .iter()
             .position(
-                |token| matches!(&token.kind, TokenKind::Keyword(word) if word == "IMPLEMENTS"),
+                |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "IMPLEMENTS"),
             )
             .map_or(line.len(), |offset| extends + 1 + offset);
         if extends + 1 == end {
@@ -295,7 +294,7 @@ impl Parser<'_> {
     pub(crate) fn implemented_interfaces(&self) -> Result<Vec<String>, Diagnostic> {
         let line = self.line_tokens();
         let Some(implements) = line.iter().position(
-            |token| matches!(&token.kind, TokenKind::Keyword(word) if word == "IMPLEMENTS"),
+            |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "IMPLEMENTS"),
         ) else {
             return Ok(Vec::new());
         };
@@ -366,7 +365,7 @@ impl Parser<'_> {
         let base_class_type = |index: &mut usize| {
             if matches!(
                 tokens.get(*index).map(|token| &token.kind),
-                Some(TokenKind::Keyword(word)) if word == bn_catalog::text("frontend", "msg.host_2")
+                Some(TokenKind::Keyword(word)) if *word == bn_catalog::text("frontend", "msg.host_2")
             ) {
                 *index += 1;
                 if !matches!(
@@ -387,14 +386,14 @@ impl Parser<'_> {
             }
             named_type(index)
         };
-        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "EXTENDS")
+        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "EXTENDS")
         {
             index += 1;
             if !base_class_type(&mut index) {
                 return false;
             }
         }
-        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "IMPLEMENTS")
+        if matches!(tokens.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "IMPLEMENTS")
         {
             index += 1;
             if !named_type(&mut index) {

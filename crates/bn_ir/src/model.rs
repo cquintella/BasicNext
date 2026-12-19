@@ -71,6 +71,35 @@ pub struct FieldRef {
     pub slot: FieldSlot,
 }
 
+/// The member an instruction reads or writes, kept out of line so the
+/// instruction stays within its size budget: `name` as written, the `owner`
+/// class or record that declares it, and the resolved positional reference
+/// for record data (`None` for a function member, which uses no record
+/// storage).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberRef {
+    pub field: Option<FieldRef>,
+    pub name: String,
+    pub owner: String,
+}
+
+/// A field path rooted in a mutable binding, kept out of line: the
+/// `root_owner` of the binding, the field names of the `path`, and their
+/// resolved references when every step is record data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FieldPath {
+    pub root_owner: String,
+    pub path: Vec<String>,
+    pub fields: Option<Vec<FieldRef>>,
+}
+
+/// A static field of a class, kept out of line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StaticRef {
+    pub class: String,
+    pub field: String,
+}
+
 /// One field in an ordered record/class layout.
 #[derive(Clone, Debug)]
 pub struct FieldLayoutEntry {
@@ -228,8 +257,8 @@ pub enum Instruction {
     Default {
         destination: ValueId,
         ty: Type,
-        dimensions: Vec<usize>,
-        dynamic_dimensions: Vec<ValueId>,
+        dimensions: Box<[usize]>,
+        dynamic_dimensions: Box<[ValueId]>,
         span: Span,
     },
     Phi {
@@ -266,9 +295,7 @@ pub enum Instruction {
     TakeMember {
         destination: ValueId,
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         ty: Type,
         span: Span,
     },
@@ -328,7 +355,7 @@ pub enum Instruction {
         callee: Option<ValueId>,
         queue: Option<ValueId>,
         task: ValueId,
-        arguments: Vec<ValueId>,
+        arguments: Box<[ValueId]>,
         ty: Type,
         span: Span,
     },
@@ -362,11 +389,7 @@ pub enum Instruction {
     Member {
         destination: ValueId,
         object: ValueId,
-        /// Resolved positional reference for record data. Function members do
-        /// not use record storage and therefore retain `None` here.
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         ty: Type,
         span: Span,
     },
@@ -383,10 +406,8 @@ pub enum Instruction {
     /// such as vectors and pointer regions.
     SetMemberIndex {
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
-        indices: Vec<ValueId>,
+        member: Box<MemberRef>,
+        indices: Box<[ValueId]>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -396,10 +417,8 @@ pub enum Instruction {
     /// preserves value semantics for nested structs as well as object handles.
     SetFieldIndex {
         symbol: SymbolId,
-        root_owner: String,
-        path: Vec<String>,
-        fields: Option<Vec<FieldRef>>,
-        indices: Vec<ValueId>,
+        target: Box<FieldPath>,
+        indices: Box<[ValueId]>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -407,8 +426,7 @@ pub enum Instruction {
     },
     /// Stores through an indexed static field.
     SetStaticIndex {
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         indices: Vec<ValueId>,
         value: ValueId,
         previous: Option<ValueId>,
@@ -442,7 +460,7 @@ pub enum Instruction {
     Allocate {
         destination: ValueId,
         type_name: String,
-        arguments: Vec<ValueId>,
+        arguments: Box<[ValueId]>,
         ty: Type,
         span: Span,
     },
@@ -453,9 +471,7 @@ pub enum Instruction {
     },
     SetMember {
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -463,9 +479,7 @@ pub enum Instruction {
     },
     SetField {
         symbol: SymbolId,
-        root_owner: String,
-        path: Vec<String>,
-        fields: Option<Vec<FieldRef>>,
+        target: Box<FieldPath>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -477,14 +491,12 @@ pub enum Instruction {
     },
     LoadStatic {
         destination: ValueId,
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         ty: Type,
         span: Span,
     },
     StoreStatic {
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -715,3 +727,7 @@ impl Module {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

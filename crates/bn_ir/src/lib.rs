@@ -27,9 +27,9 @@ pub mod ownership;
 mod validate;
 
 pub use model::{
-    BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot,
-    Function, FunctionKind, HostUses, Instruction, Module, ModuleId, OutputStream, SymbolId,
-    Terminator, ValueId,
+    BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath, FieldRef,
+    FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module, ModuleId,
+    OutputStream, StaticRef, SymbolId, Terminator, ValueId,
 };
 pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
 

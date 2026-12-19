@@ -10,10 +10,7 @@ fn span(source: u64, line: usize, column: usize) -> Span {
         line,
         column,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 fn info() -> DebugInfo {

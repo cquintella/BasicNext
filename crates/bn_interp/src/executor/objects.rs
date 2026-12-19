@@ -68,8 +68,8 @@ impl Executor<'_, '_> {
     fn rollback_allocation(&mut self, handle: Handle, span: Span) {
         let oid = bn_rt::arc::ObjectId::from_parts(handle.slot, handle.generation);
         let site = bn_rt::arc::Site {
-            line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
-            column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+            line: u32::try_from(span.start().line).unwrap_or(u32::MAX),
+            column: u32::try_from(span.start().column).unwrap_or(u32::MAX),
         };
         if let Ok(true) = self.arc.release(oid, site) {
             let _ = self.arc.finish_destroy(oid);

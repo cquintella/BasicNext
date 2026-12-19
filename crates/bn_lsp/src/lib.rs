@@ -304,8 +304,8 @@ fn document_symbols(source: &SourceFile) -> Vec<serde_json::Value> {
                         bn_frontend::ast::DeclarationKind::Struct => 23,
                         bn_frontend::ast::DeclarationKind::Interface => 11,
                     },
-                    "range": lsp_range(span.start.line, span.start.column, span.end.line, span.end.column),
-                    "selectionRange": lsp_range(span.start.line, span.start.column, span.end.line, span.end.column)
+                    "range": lsp_range(span.start().line, span.start().column, span.end().line, span.end().column),
+                    "selectionRange": lsp_range(span.start().line, span.start().column, span.end().line, span.end().column)
                 })),
                 bn_frontend::ast::Item::Import { .. } | bn_frontend::ast::Item::Constant { .. } => None,
             }).collect::<Vec<_>>()

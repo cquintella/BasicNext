@@ -228,9 +228,9 @@ fn build_inner(
                 "log.diagnostic_position",
                 &[
                     ("code", &error.code),
-                    ("source", &error.span.start.source_id.0),
-                    ("line", &error.span.start.line),
-                    ("column", &error.span.start.column),
+                    ("source", &error.span.start().source_id.0),
+                    ("line", &error.span.start().line),
+                    ("column", &error.span.start().column),
                 ],
             ),
         );

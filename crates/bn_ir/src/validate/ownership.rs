@@ -68,20 +68,25 @@ fn consumed(
         Instruction::Store { symbol, .. } if function.weak_symbols.contains(symbol) => {
             return Vec::new();
         }
-        Instruction::StoreStatic { class, field, .. }
-            if types.module.static_is_weak(class, field) =>
+        Instruction::StoreStatic { target, .. }
+            if types.module.static_is_weak(&target.class, &target.field) =>
         {
             return Vec::new();
         }
-        Instruction::SetMember {
-            field: Some(field), ..
-        } if types.module.field_is_weak(field) => return Vec::new(),
-        Instruction::SetField {
-            fields: Some(fields),
-            ..
-        } if fields
-            .last()
-            .is_some_and(|field| types.module.field_is_weak(field)) =>
+        Instruction::SetMember { member, .. }
+            if member
+                .field
+                .as_ref()
+                .is_some_and(|field| types.module.field_is_weak(field)) =>
+        {
+            return Vec::new();
+        }
+        Instruction::SetField { target, .. }
+            if target
+                .fields
+                .as_ref()
+                .and_then(|fields| fields.last())
+                .is_some_and(|field| types.module.field_is_weak(field)) =>
         {
             return Vec::new();
         }
@@ -326,22 +331,26 @@ fn weak_store_captures_previous(
             ..
         } => function.weak_symbols.contains(symbol),
         Instruction::StoreStatic {
-            class,
-            field,
+            target,
             previous: Some(_),
             ..
-        } => types.module.static_is_weak(class, field),
+        } => types.module.static_is_weak(&target.class, &target.field),
         Instruction::SetMember {
-            field: Some(field),
+            member,
             previous: Some(_),
             ..
-        } => types.module.field_is_weak(field),
+        } => member
+            .field
+            .as_ref()
+            .is_some_and(|field| types.module.field_is_weak(field)),
         Instruction::SetField {
-            fields: Some(fields),
+            target,
             previous: Some(_),
             ..
-        } => fields
-            .last()
+        } => target
+            .fields
+            .as_ref()
+            .and_then(|fields| fields.last())
             .is_some_and(|field| types.module.field_is_weak(field)),
         _ => false,
     }

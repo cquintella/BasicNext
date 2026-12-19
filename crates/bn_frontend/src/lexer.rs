@@ -6,7 +6,7 @@
 use crate::{
     diagnostic::Diagnostic,
     source::{Position, SourceFile, Span},
-    token::{Symbol, Token, TokenKind, is_reserved_word, special_float_literal},
+    token::{Symbol, Token, TokenKind, reserved_word, special_float_literal},
 };
 
 /// Lexes a source file into tokens.
@@ -105,10 +105,7 @@ impl<'a> Lexer<'a> {
         }
     }
     fn span(&self, start: Position) -> Span {
-        Span {
-            start,
-            end: self.position(),
-        }
+        Span::new(start, self.position())
     }
     fn error(&self, message: impl Into<String>) -> Diagnostic {
         Diagnostic::lexical_error(
@@ -282,8 +279,8 @@ impl<'a> Lexer<'a> {
         let text = &self.source.text[start.offset..self.offset];
         let kind = if let Some(literal) = special_float_literal(text) {
             TokenKind::Special(literal)
-        } else if is_reserved_word(text) {
-            TokenKind::Keyword(text.into())
+        } else if let Some(word) = reserved_word(text) {
+            TokenKind::Keyword(word)
         } else {
             TokenKind::Identifier(text.into())
         };

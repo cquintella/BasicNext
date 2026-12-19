@@ -695,14 +695,13 @@ pub(crate) fn analyze_function<'a>(
                 .get(value)
                 .is_some_and(|ty| arc_ops::holds_references(module, ty)),
             Instruction::Allocate { ty, .. } => is_class_type(module, ty) || is_region_type(ty),
-            Instruction::Member {
-                field: Some(field), ..
+            Instruction::Member { member, .. } | Instruction::SetMember { member, .. } => member
+                .field
+                .as_ref()
+                .is_some_and(|field| module.field_is_weak(field)),
+            Instruction::LoadStatic { target, .. } | Instruction::StoreStatic { target, .. } => {
+                module.static_is_weak(&target.class, &target.field)
             }
-            | Instruction::SetMember {
-                field: Some(field), ..
-            } => module.field_is_weak(field),
-            Instruction::LoadStatic { class, field, .. }
-            | Instruction::StoreStatic { class, field, .. } => module.static_is_weak(class, field),
             _ => false,
         });
     Ok(LoweringAnalysis {

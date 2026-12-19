@@ -34,39 +34,114 @@ impl Position {
     pub const UNKNOWN_REVISION: Revision = Revision::UNKNOWN;
 }
 
+/// One point of a source in the compact form a [`Span`] stores: byte offset,
+/// line and column as `u32`. A source is at most `bn_limits::source::SOURCE_BYTES`
+/// (8 MiB), so every real coordinate fits; a larger one saturates at
+/// `u32::MAX` rather than wrapping.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct Point {
+    offset: u32,
+    line: u32,
+    column: u32,
+}
+
+impl Point {
+    fn of(position: Position) -> Self {
+        Self {
+            offset: Self::narrow(position.offset),
+            line: Self::narrow(position.line),
+            column: Self::narrow(position.column),
+        }
+    }
+
+    const fn origin() -> Self {
+        Self {
+            offset: 0,
+            line: 1,
+            column: 1,
+        }
+    }
+
+    fn narrow(coordinate: usize) -> u32 {
+        u32::try_from(coordinate).unwrap_or(u32::MAX)
+    }
+
+    fn widen(coordinate: u32) -> usize {
+        usize::try_from(coordinate).unwrap_or(usize::MAX)
+    }
+
+    fn position(self, source_id: SourceId, revision: Revision) -> Position {
+        Position {
+            source_id,
+            revision,
+            offset: Self::widen(self.offset),
+            line: Self::widen(self.line),
+            column: Self::widen(self.column),
+        }
+    }
+}
+
+/// A range of one source. It keeps the source and revision once and its two
+/// ends in compact form, so the front end and the IR, which hold one per
+/// token and per instruction, stay small; [`Span::start`] and [`Span::end`]
+/// give the ends back as full [`Position`]s.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Span {
-    pub start: Position,
-    pub end: Position,
+    source_id: SourceId,
+    revision: Revision,
+    start: Point,
+    end: Point,
 }
 
 impl Span {
+    /// The range from `start` to `end`. A span lies in one source: it takes
+    /// the source and revision of `start`.
+    #[must_use]
+    pub fn new(start: Position, end: Position) -> Self {
+        Self {
+            source_id: start.source_id,
+            revision: start.revision,
+            start: Point::of(start),
+            end: Point::of(end),
+        }
+    }
+
     /// The span of code that has no source text: an empty range at line 1,
     /// column 1 of no source. A diagnostic or an IR node built by the
     /// toolchain itself carries it.
     #[must_use]
     pub const fn unknown() -> Self {
-        let origin = Position {
+        Self {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        };
-        Self {
-            start: origin,
-            end: origin,
+            start: Point::origin(),
+            end: Point::origin(),
         }
     }
 
     #[must_use]
+    pub fn start(self) -> Position {
+        self.start.position(self.source_id, self.revision)
+    }
+
+    #[must_use]
+    pub fn end(self) -> Position {
+        self.end.position(self.source_id, self.revision)
+    }
+
+    /// Moves the end of the range to `end`, in the same source.
+    pub fn set_end(&mut self, end: Position) {
+        self.end = Point::of(end);
+    }
+
+    #[must_use]
     pub const fn source_id(self) -> SourceId {
-        self.start.source_id
+        self.source_id
     }
 
     #[must_use]
     pub const fn revision(self) -> Revision {
-        self.start.revision
+        self.revision
     }
 }
 

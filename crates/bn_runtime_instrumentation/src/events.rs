@@ -172,14 +172,14 @@ fn format_span(span: &Span) -> JsonValue {
     json!({
         "source_id": span.source_id().0,
         "start": {
-            "line": span.start.line,
-            "column": span.start.column,
-            "offset": span.start.offset,
+            "line": span.start().line,
+            "column": span.start().column,
+            "offset": span.start().offset,
         },
         "end": {
-            "line": span.end.line,
-            "column": span.end.column,
-            "offset": span.end.offset,
+            "line": span.end().line,
+            "column": span.end().column,
+            "offset": span.end().offset,
         }
     })
 }

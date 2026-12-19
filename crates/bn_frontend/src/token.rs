@@ -19,7 +19,7 @@ pub enum TokenKind {
     Integer(String),
     Float(String),
     String(String),
-    Keyword(String),
+    Keyword(&'static str),
     Special(&'static str),
     Symbol(Symbol),
     Newline,
@@ -60,7 +60,17 @@ pub enum Symbol {
 
 #[must_use]
 pub(crate) fn is_reserved_word(text: &str) -> bool {
-    RESERVED_WORDS.binary_search(&text).is_ok()
+    reserved_word(text).is_some()
+}
+
+/// The reserved-word table entry spelled `text`, borrowed for the whole run:
+/// a keyword token holds it and allocates nothing.
+#[must_use]
+pub(crate) fn reserved_word(text: &str) -> Option<&'static str> {
+    RESERVED_WORDS
+        .binary_search(&text)
+        .ok()
+        .map(|index| RESERVED_WORDS[index])
 }
 
 #[must_use]

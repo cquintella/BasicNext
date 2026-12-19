@@ -555,10 +555,7 @@ impl Diagnostic {
         Ok(Self {
             code: id.code(),
             message: message.into_boxed_str(),
-            span: Span {
-                start: zero,
-                end: zero,
-            },
+            span: Span::new(zero, zero),
             structured: Some(Box::new(spec)),
         })
     }
@@ -917,7 +914,7 @@ impl Diagnostic {
 
     #[must_use]
     pub fn render(&self, source: &SourceFile) -> String {
-        let (excerpt, _) = excerpt(source, self.span.start, "");
+        let (excerpt, _) = excerpt(source, self.span.start(), "");
         format!("error[{}]: {}{excerpt}", self.code, self.message)
     }
 }
@@ -944,7 +941,7 @@ fn render_catalog_diagnostic(source: &SourceFile, rendered: &RenderedDiagnostic)
             line: 1,
             column: 1,
         },
-        |label| label.span.start,
+        |label| label.span.start(),
     );
     let label = rendered
         .labels

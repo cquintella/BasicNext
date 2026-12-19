@@ -22,12 +22,11 @@ pub(crate) fn lower_access_emission(
         Instruction::Member {
             destination,
             object,
-            field,
-            name,
-            owner,
+            member,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, name, owner } = &**member;
             block_state.constants.remove(destination);
             if owner == "Error" && matches!(name.as_str(), "Message" | "Operation" | "Cause") {
                 let aggregate = analysis

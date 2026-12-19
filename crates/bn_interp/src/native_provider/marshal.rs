@@ -607,11 +607,7 @@ pub(super) fn finish(
         }
         Ok(bn_abi::thunk::Value::Handle(id)) => {
             let (provider, kind) = handle_class(library, member);
-            Value::LibraryHandle {
-                provider: shared_string(provider),
-                kind: shared_string(kind),
-                id,
-            }
+            Value::library_handle(shared_string(provider), shared_string(kind), id)
         }
         Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
             crate::library_call::unpack_callback_result(kind, bits, ptr)

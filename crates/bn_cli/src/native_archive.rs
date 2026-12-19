@@ -229,10 +229,7 @@ pub fn binding_invalid_diagnostic(binding_path: &Path, detail: String) -> Diagno
         line: 1,
         column: 1,
     };
-    let span = Span {
-        start: position,
-        end: position,
-    };
+    let span = Span::new(position, position);
     let path_text = binding_path.display().to_string();
     Diagnostic::structured(
         DiagId::BINDING_INVALID,

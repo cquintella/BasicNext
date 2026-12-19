@@ -162,7 +162,7 @@ impl Analyzer {
     fn sum_layout(&mut self, name: &str) -> Option<u64> {
         let members = self.members.get(name)?.clone();
         let mut members: Vec<_> = members.into_values().collect();
-        members.sort_by_key(|member| member.span.start.offset);
+        members.sort_by_key(|member| member.span.start().offset);
         let mut total = 0u64;
         for member in members {
             if member.is_static || matches!(member.ty, Type::Function { .. }) {

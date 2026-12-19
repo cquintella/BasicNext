@@ -617,11 +617,11 @@ pub(crate) fn execute_callback_with_host(
                         bn_rt::arc::Site::default(),
                     )
                     .bits();
-                arguments.push(Value::LibraryHandle {
-                    provider: shared_string(provider),
-                    kind: shared_string(kind),
+                arguments.push(Value::library_handle(
+                    shared_string(provider),
+                    shared_string(kind),
                     id,
-                });
+                ));
             }
         }
     }

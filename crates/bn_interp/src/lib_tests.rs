@@ -353,10 +353,7 @@ fn span_at(line: usize, column: usize) -> bn_source::Span {
         line,
         column,
     };
-    bn_source::Span {
-        start: position,
-        end: position,
-    }
+    bn_source::Span::new(position, position)
 }
 
 /// `UNINITIALIZED_VALUE` is an internal invariant: the semantic pass rejects a

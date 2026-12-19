@@ -15,10 +15,7 @@ fn span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 /// A function that holds one `Constant::Function` per name in `calls`.

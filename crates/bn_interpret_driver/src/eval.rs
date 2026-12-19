@@ -159,18 +159,18 @@ fn eval_top_level_start_span(source_text: &str) -> Option<bn_source::Span> {
 
 fn eval_promotion_diagnostic(source_text: &str, span: bn_source::Span) -> Diagnostic {
     let source = SourceFile::new("<eval>", source_text);
-    let span = bn_source::Span {
-        start: bn_source::Position {
+    let span = bn_source::Span::new(
+        bn_source::Position {
             source_id: source.source_id,
             revision: source.revision,
-            ..span.start
+            ..span.start()
         },
-        end: bn_source::Position {
+        bn_source::Position {
             source_id: source.source_id,
             revision: source.revision,
-            ..span.end
+            ..span.end()
         },
-    };
+    );
     Diagnostic::structured(
         DiagId::EVAL_START_PROMOTED,
         vec![(

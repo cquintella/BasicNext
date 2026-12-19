@@ -44,12 +44,9 @@ impl StaticState {
             .flat_map(|block| &block.instructions)
         {
             match instruction {
-                Instruction::LoadStatic {
-                    class, field, ty, ..
-                }
-                | Instruction::StoreStatic {
-                    class, field, ty, ..
-                } => {
+                Instruction::LoadStatic { target, ty, .. }
+                | Instruction::StoreStatic { target, ty, .. } => {
+                    let bn_ir::StaticRef { class, field } = &**target;
                     if let Some(globals) = field_globals(module, class, field, ty) {
                         fields.insert((class.clone(), field.clone()), globals);
                     }

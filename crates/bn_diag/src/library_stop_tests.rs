@@ -27,10 +27,7 @@ fn every_declarable_id_fills_its_schema_and_names_the_member() {
             column: 1,
         };
         let label = crate::Label {
-            span: bn_source::Span {
-                start: position,
-                end: position,
-            },
+            span: bn_source::Span::new(position, position),
             style: crate::LabelStyle::Primary,
             text: None,
         };

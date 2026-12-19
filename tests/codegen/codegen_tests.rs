@@ -11,22 +11,22 @@ use bn_source::{Position, Span};
 use bn_types::{FloatType, IntegerType, Type};
 
 fn span() -> Span {
-    Span {
-        start: Position {
+    Span::new(
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: Position {
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-    }
+    )
 }
 
 fn start_module(blocks: Vec<BasicBlock>) -> Module {
@@ -290,8 +290,8 @@ fn lower_module_emits_euclidean_div_for_non_constant_i32() {
             Instruction::Default {
                 destination: ValueId(0),
                 ty: Type::Integer(IntegerType::Int32),
-                dimensions: Vec::new(),
-                dynamic_dimensions: Vec::new(),
+                dimensions: Vec::new().into(),
+                dynamic_dimensions: Vec::new().into(),
                 span: span(),
             },
             Instruction::Constant {
@@ -325,8 +325,8 @@ fn lower_module_emits_unsigned_div_and_traps_min_div_neg_one() {
             Instruction::Default {
                 destination: ValueId(0),
                 ty: Type::Integer(IntegerType::Byte),
-                dimensions: Vec::new(),
-                dynamic_dimensions: Vec::new(),
+                dimensions: Vec::new().into(),
+                dynamic_dimensions: Vec::new().into(),
                 span: span(),
             },
             Instruction::Constant {
@@ -518,8 +518,8 @@ fn lower_module_casts_integer_to_boolean_and_traps_narrowing_overflow() {
             Instruction::Default {
                 destination: ValueId(0),
                 ty: Type::Integer(IntegerType::Int32),
-                dimensions: Vec::new(),
-                dynamic_dimensions: Vec::new(),
+                dimensions: Vec::new().into(),
+                dynamic_dimensions: Vec::new().into(),
                 span: span(),
             },
             Instruction::Cast {
@@ -675,8 +675,8 @@ fn scalar_default_lowers_optional_scalar_tuples_without_panicking() {
         instructions: vec![Instruction::Default {
             destination: ValueId(0),
             ty: opt_int_ty,
-            dimensions: Vec::new(),
-            dynamic_dimensions: Vec::new(),
+            dimensions: Vec::new().into(),
+            dynamic_dimensions: Vec::new().into(),
             span: span(),
         }],
         terminator: Terminator::Return { value: None },

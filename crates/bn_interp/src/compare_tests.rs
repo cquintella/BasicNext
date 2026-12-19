@@ -87,11 +87,7 @@ fn identities_dates_and_zones_compare_by_what_names_them() {
             type_name: shared_string("T")
         }
     ));
-    let library = |id| Value::LibraryHandle {
-        provider: shared_string("Lib"),
-        kind: shared_string("Counter"),
-        id,
-    };
+    let library = |id| Value::library_handle(shared_string("Lib"), shared_string("Counter"), id);
     assert!(equals(&library(1), &library(1)));
     assert!(!equals(&library(1), &library(2)));
 }
@@ -209,11 +205,7 @@ fn host_resources_match_their_canonical_type_names() {
     assert!(is(&Value::File(1), "FS.File"));
     assert!(is(&Value::File(1), "Files.File"));
     assert!(!is(&Value::File(1), "#1.File"));
-    let library = Value::LibraryHandle {
-        provider: shared_string("BNJson"),
-        kind: shared_string("Document"),
-        id: 1,
-    };
+    let library = Value::library_handle(shared_string("BNJson"), shared_string("Document"), 1);
     assert!(is(&library, "Document"));
     assert!(is(&library, "BNJson.Document"));
     assert!(!is(&library, "Other"));

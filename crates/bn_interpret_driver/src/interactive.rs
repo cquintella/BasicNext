@@ -369,10 +369,7 @@ fn class_in_use(
             ("release".into(), release_help(&holders).into()),
         ],
         vec![Label {
-            span: Span {
-                start: position,
-                end: position,
-            },
+            span: Span::new(position, position),
             style: LabelStyle::Primary,
             text: None,
         }],

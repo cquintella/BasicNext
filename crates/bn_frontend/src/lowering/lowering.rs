@@ -376,11 +376,13 @@ pub(crate) fn lower_static_init(
         }
         builder.emit(Instruction::StoreStatic {
             previous: None,
-            class: class.clone(),
-            field: name.clone(),
             value,
             ty,
             span: *span,
+            target: Box::new(bn_ir::StaticRef {
+                class: class.clone(),
+                field: name.clone(),
+            }),
         });
         if !builder.terminated() {
             builder.release_temporaries(None);
@@ -501,11 +503,13 @@ pub(crate) fn lower_field_release(
         builder.emit(Instruction::TakeMember {
             destination: taken,
             object: receiver,
-            field: None,
-            name: name.clone(),
-            owner: owner.clone(),
             ty,
             span: *field_span,
+            member: Box::new(bn_ir::MemberRef {
+                field: None,
+                name: name.clone(),
+                owner: owner.clone(),
+            }),
         });
         builder.emit(Instruction::Release {
             value: taken,
@@ -630,8 +634,8 @@ pub(crate) fn lower_struct_default(
     builder.emit(Instruction::Default {
         destination: record,
         ty: storage_ty.clone(),
-        dimensions: Vec::new(),
-        dynamic_dimensions: Vec::new(),
+        dimensions: Vec::new().into(),
+        dynamic_dimensions: Vec::new().into(),
         span,
     });
     emit_field_inits(
@@ -697,12 +701,14 @@ pub(crate) fn emit_field_inits(
         builder.emit(Instruction::SetMember {
             previous: None,
             object,
-            field: None,
-            name: name.clone(),
-            owner: owner.into(),
             value,
             ty,
             span: *span,
+            member: Box::new(bn_ir::MemberRef {
+                field: None,
+                name: name.clone(),
+                owner: owner.into(),
+            }),
         });
         if !builder.terminated() {
             builder.release_temporaries(Some(object));

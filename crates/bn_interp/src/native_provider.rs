@@ -901,10 +901,7 @@ fn call_span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 /// Builds a native provider from a pre-resolved [`BindingTable`] and thunk

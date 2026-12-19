@@ -187,8 +187,8 @@ impl<'a> Builder<'a> {
         self.emit(Instruction::Default {
             destination,
             ty,
-            dimensions,
-            dynamic_dimensions,
+            dimensions: dimensions.into(),
+            dynamic_dimensions: dynamic_dimensions.into(),
             span,
         });
         Ok(destination)
@@ -455,7 +455,7 @@ impl<'a> Builder<'a> {
         self.emit(Instruction::Allocate {
             destination,
             type_name: class.clone(),
-            arguments: arguments.clone(),
+            arguments: arguments.clone().into(),
             ty,
             span,
         });

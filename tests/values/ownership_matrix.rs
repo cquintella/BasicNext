@@ -471,7 +471,7 @@ fn ownership_lowering_balances_every_shipped_program() {
             failures.push(format!(
                 "{}:{}: {}",
                 path.display(),
-                error.span.start.line,
+                error.span.start().line,
                 error.message
             ));
         }

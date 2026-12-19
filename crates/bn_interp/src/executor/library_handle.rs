@@ -51,8 +51,8 @@ impl Executor<'_, '_> {
         }
         let oid = bn_rt::arc::ObjectId::from_bits(id);
         let site = bn_rt::arc::Site {
-            line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
-            column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+            line: u32::try_from(span.start().line).unwrap_or(u32::MAX),
+            column: u32::try_from(span.start().column).unwrap_or(u32::MAX),
         };
         match hook {
             HandleHook::Retain => {

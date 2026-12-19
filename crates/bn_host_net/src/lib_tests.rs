@@ -323,10 +323,7 @@ fn a_cidr_record_with_an_unreadable_network_is_an_invalid_value() {
         line: 4,
         column: 11,
     };
-    let span = Span {
-        start: position,
-        end: position,
-    };
+    let span = Span::new(position, position);
     let address = provider
         .call(&mut core, "Address.Parse", vec![s("10.0.0.1")], span)
         .expect("parse address");

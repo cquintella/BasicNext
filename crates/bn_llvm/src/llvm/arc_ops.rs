@@ -55,8 +55,8 @@ fn llvm(ty: &Type) -> LlvmType {
 /// `BN_ARC_TRACE` lines the core writes.
 fn site(state: &EmissionState) -> (i64, i64) {
     (
-        i64::try_from(state.span.start.line).unwrap_or(i64::MAX),
-        i64::try_from(state.span.start.column).unwrap_or(i64::MAX),
+        i64::try_from(state.span.start().line).unwrap_or(i64::MAX),
+        i64::try_from(state.span.start().column).unwrap_or(i64::MAX),
     )
 }
 
@@ -842,10 +842,11 @@ pub(crate) fn lower_ownership_instruction(
         Instruction::TakeMember {
             destination,
             object,
-            field,
+            member,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, .. } = &**member;
             block_state.constants.remove(destination);
             let offset = field_byte_offset(
                 module,

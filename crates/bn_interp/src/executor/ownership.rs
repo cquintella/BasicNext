@@ -25,8 +25,8 @@ pub(crate) const fn handle_of(id: ObjectId) -> Handle {
 /// same `line:column` the native code passes).
 fn site(span: Span) -> Site {
     Site {
-        line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
-        column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+        line: u32::try_from(span.start().line).unwrap_or(u32::MAX),
+        column: u32::try_from(span.start().column).unwrap_or(u32::MAX),
     }
 }
 
@@ -87,9 +87,9 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
-                provider,
-                kind,
+            Value::LibraryHandle { class, id } => self.library_handle_hook(
+                &class.provider,
+                &class.kind,
                 *id,
                 super::library_handle::HandleHook::Retain,
                 span,
@@ -161,9 +161,9 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
-                &provider,
-                &kind,
+            Value::LibraryHandle { class, id } => self.library_handle_hook(
+                &class.provider,
+                &class.kind,
                 id,
                 super::library_handle::HandleHook::Release,
                 span,

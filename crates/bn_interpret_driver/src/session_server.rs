@@ -100,10 +100,10 @@ fn value_to_summary_json(val: &Value) -> JsonValue {
                 "fields": record.iter().take(10).map(value_to_summary_json).collect::<Vec<_>>()
             })
         }
-        Value::LibraryHandle { provider, kind, id } => json!({
+        Value::LibraryHandle { class, id } => json!({
             "kind": "handle",
-            "provider": provider.as_ref(),
-            "class": kind.as_ref(),
+            "provider": class.provider.as_ref(),
+            "class": class.kind.as_ref(),
             "id": id,
         }),
         Value::Object { class, handle } => json!({

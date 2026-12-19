@@ -213,7 +213,7 @@ fn document_index(source: &SourceFile) -> DocumentIndex {
     let mut i = 0;
     while i < kinds.len() {
         match kinds[i] {
-            TokenKind::Keyword(word) if word == "IMPORT" => {
+            TokenKind::Keyword(word) if *word == "IMPORT" => {
                 i += 1;
                 let mut path = Vec::new();
                 while let Some(name) = ident_or_host(kinds.get(i)) {
@@ -230,7 +230,7 @@ fn document_index(source: &SourceFile) -> DocumentIndex {
                 }
                 let alias = if kinds
                     .get(i)
-                    .is_some_and(|kind| matches!(kind, TokenKind::Keyword(word) if word == "AS"))
+                    .is_some_and(|kind| matches!(kind, TokenKind::Keyword(word) if *word == "AS"))
                 {
                     i += 1;
                     ident_or_host(kinds.get(i))
@@ -242,19 +242,19 @@ fn document_index(source: &SourceFile) -> DocumentIndex {
                     index.imports.push((path, alias));
                 }
             }
-            TokenKind::Keyword(word) if word == "FUNCTION" => {
+            TokenKind::Keyword(word) if *word == "FUNCTION" => {
                 i += 1;
                 if let Some(name) = ident_or_host(kinds.get(i)) {
                     index.functions.push(name);
                 }
             }
-            TokenKind::Keyword(word) if word == "CLASS" => {
+            TokenKind::Keyword(word) if *word == "CLASS" => {
                 i += 1;
                 if let Some(name) = ident_or_host(kinds.get(i)) {
                     index.classes.push(name);
                 }
             }
-            TokenKind::Keyword(word) if word == "LET" || word == "CONST" => {
+            TokenKind::Keyword(word) if *word == "LET" || *word == "CONST" => {
                 i += 1;
                 if let Some(name) = ident_or_host(kinds.get(i)) {
                     index.bindings.push(name);
@@ -271,7 +271,7 @@ fn document_index(source: &SourceFile) -> DocumentIndex {
 fn ident_or_host(kind: Option<&&TokenKind>) -> Option<String> {
     match kind {
         Some(TokenKind::Identifier(name)) => Some(name.clone()),
-        Some(TokenKind::Keyword(name)) => Some((*name).clone()),
+        Some(TokenKind::Keyword(name)) => Some((*name).to_string()),
         _ => None,
     }
 }
@@ -425,7 +425,7 @@ fn export_names(source: &SourceFile) -> Vec<String> {
     let mut i = 0;
     while i < kinds.len() {
         let exported =
-            matches!(kinds[i], TokenKind::Keyword(word) if word == "EXPORT" || word == "PUBLIC");
+            matches!(kinds[i], TokenKind::Keyword(word) if *word == "EXPORT" || *word == "PUBLIC");
         if exported {
             i += 1;
         }

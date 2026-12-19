@@ -44,18 +44,18 @@ impl DebugInfo {
 
 /// Marks the function that opens next as `name`, declared at `span`.
 pub(crate) fn mark_function(text: &mut LlvmModule, span: Span, name: &str) {
-    let line = u32::try_from(span.start.line).unwrap_or(0);
-    text.mark_function(span.start.source_id.0, line, name);
+    let line = u32::try_from(span.start().line).unwrap_or(0);
+    text.mark_function(span.start().source_id.0, line, name);
 }
 
 /// Marks the instructions lowered from `span`. Spans from another file or
 /// without a line keep the previous location.
 pub(crate) fn mark_location(text: &mut LlvmModule, span: Span, function: Span) {
-    if span.start.line == 0 || span.start.source_id != function.start.source_id {
+    if span.start().line == 0 || span.start().source_id != function.start().source_id {
         return;
     }
-    let line = u32::try_from(span.start.line).unwrap_or(0);
-    let column = u32::try_from(span.start.column).unwrap_or(0);
+    let line = u32::try_from(span.start().line).unwrap_or(0);
+    let column = u32::try_from(span.start().column).unwrap_or(0);
     text.mark_location(line, column);
 }
 

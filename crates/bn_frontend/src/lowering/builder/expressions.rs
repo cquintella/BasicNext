@@ -329,7 +329,7 @@ impl Builder<'_> {
                     callee: None,
                     queue: None,
                     task,
-                    arguments: args,
+                    arguments: args.into(),
                     ty,
                     span: expression.span,
                 }
@@ -446,7 +446,7 @@ impl Builder<'_> {
                                 callee: Some(callee),
                                 queue: Some(*queue),
                                 task: *task,
-                                arguments: rest.to_vec(),
+                                arguments: rest.into(),
                                 ty,
                                 span: expression.span,
                             }
@@ -621,20 +621,24 @@ impl Builder<'_> {
                         let _ = self.expression(object)?;
                         Instruction::LoadStatic {
                             destination,
-                            class,
-                            field: name.clone(),
                             ty,
                             span: expression.span,
+                            target: Box::new(bn_ir::StaticRef {
+                                class,
+                                field: name.clone(),
+                            }),
                         }
                     } else {
                         Instruction::Member {
                             destination,
                             object: self.expression(object)?,
-                            field: None,
-                            name: name.clone(),
-                            owner,
                             ty,
                             span: expression.span,
+                            member: Box::new(bn_ir::MemberRef {
+                                field: None,
+                                name: name.clone(),
+                                owner,
+                            }),
                         }
                     }
                 }

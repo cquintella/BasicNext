@@ -149,16 +149,24 @@ pub enum Value {
     Date(i32),
     Time(u32),
     TimeZone(SharedString),
-    /// A counted handle of a library on the generic binding path: `provider`
-    /// is the library module (`BNAbiShapes`), `kind` the class its binding
-    /// descriptor names in a `handle` record (`Counter`), and `id` the
-    /// library's own handle. The core counts it through the descriptor's
-    /// retain and release hooks; it names no library.
+    /// A counted handle of a library on the generic binding path: `class`
+    /// names the library module and the handle class (one shared
+    /// [`LibraryClass`], kept out of line so `Value` stays within its size
+    /// budget), and `id` is the library's own handle. The core counts it
+    /// through the descriptor's retain and release hooks; it names no library.
     LibraryHandle {
-        provider: SharedString,
-        kind: SharedString,
+        class: Arc<LibraryClass>,
         id: u64,
     },
+}
+
+/// The library and the class of a [`Value::LibraryHandle`]: `provider` is the
+/// library module (`BNAbiShapes`), `kind` the class its binding descriptor
+/// names in a `handle` record (`Counter`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryClass {
+    pub provider: SharedString,
+    pub kind: SharedString,
 }
 
 /// The `Operation` and `Cause` of an `Error`.
@@ -166,6 +174,17 @@ pub enum Value {
 pub struct ErrorDetail {
     pub operation: SharedString,
     pub cause: SharedString,
+}
+
+impl Value {
+    /// A library handle of class `kind` from library module `provider`.
+    #[must_use]
+    pub fn library_handle(provider: SharedString, kind: SharedString, id: u64) -> Self {
+        Self::LibraryHandle {
+            class: Arc::new(LibraryClass { provider, kind }),
+            id,
+        }
+    }
 }
 
 impl Value {

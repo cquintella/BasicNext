@@ -216,9 +216,9 @@ pub(crate) fn emit_preamble(
         || functions.iter().any(|(function, _)| {
             function.blocks.iter().any(|block| {
                 block.instructions.iter().any(|instruction| {
-                    matches!(instruction, Instruction::Member { owner, .. } if owner != "Error")
-                        || matches!(instruction, Instruction::Release { .. })
-                })
+                matches!(instruction, Instruction::Member { member, .. } if member.owner != "Error")
+                    || matches!(instruction, Instruction::Release { .. })
+            })
             })
         })
     {

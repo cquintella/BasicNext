@@ -34,11 +34,11 @@ impl Executor<'_, '_> {
             Instruction::TakeMember {
                 destination,
                 object,
-                field,
-                name,
+                member,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let Value::Object { handle, .. } = value(values, *object, *span)? else {
                     return Err(runtime_error(
                         bn_diag::DiagId::INVALID_IR,
@@ -97,7 +97,7 @@ impl Executor<'_, '_> {
                 dynamic_dimensions,
                 span,
             } => {
-                let mut evaluated = dimensions.clone();
+                let mut evaluated = dimensions.to_vec();
                 for dimension in dynamic_dimensions {
                     let value = integer(
                         values.get(*dimension).ok_or_else(|| {
@@ -583,11 +583,11 @@ impl Executor<'_, '_> {
             Instruction::Member {
                 destination,
                 object,
-                field,
-                name,
+                member,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let member =
                     self.member_of(value(values, *object, *span)?, name, field.as_ref(), *span)?;
                 set(values, *destination, member);
@@ -625,14 +625,14 @@ impl Executor<'_, '_> {
             Instruction::SetMemberIndex {
                 previous,
                 object,
-                field,
-                name,
+                member,
                 indices,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
@@ -666,14 +666,14 @@ impl Executor<'_, '_> {
             Instruction::SetFieldIndex {
                 previous,
                 symbol,
-                path,
-                fields,
+                target,
                 indices,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::FieldPath { path, fields, .. } = &**target;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
@@ -812,13 +812,13 @@ impl Executor<'_, '_> {
             Instruction::SetMember {
                 previous,
                 object,
-                field,
-                name,
+                member,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = match previous {
                     Some(_) => Some(self.member_of(
@@ -837,13 +837,13 @@ impl Executor<'_, '_> {
             Instruction::SetField {
                 previous,
                 symbol,
-                path,
-                fields,
+                target,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::FieldPath { path, fields, .. } = &**target;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let fields = fields.as_deref().ok_or_else(|| {
                     runtime_error(
@@ -872,11 +872,11 @@ impl Executor<'_, '_> {
             Instruction::EnsureClass { class, span } => self.ensure_class(class, *span)?,
             Instruction::LoadStatic {
                 destination,
-                class,
-                field,
+                target,
                 span,
                 ..
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let loaded = self.statics.get(class, field).cloned();
                 let loaded = loaded.ok_or_else(|| {
                     runtime_error(
@@ -894,12 +894,12 @@ impl Executor<'_, '_> {
             }
             Instruction::StoreStatic {
                 previous,
-                class,
-                field,
                 value: source,
                 ty,
                 span,
+                target,
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = self
                     .statics
@@ -911,13 +911,13 @@ impl Executor<'_, '_> {
             }
             Instruction::SetStaticIndex {
                 previous,
-                class,
-                field,
                 indices,
                 value: source,
                 ty,
                 span,
+                target,
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))

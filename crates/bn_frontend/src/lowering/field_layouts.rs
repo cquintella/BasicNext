@@ -45,61 +45,28 @@ pub(super) fn resolve_member_fields(module: &mut Module) -> Result<(), Diagnosti
             for instruction in &mut block.instructions {
                 match instruction {
                     Instruction::Member {
-                        field,
-                        name,
-                        owner,
-                        ty,
-                        span,
-                        ..
+                        member, ty, span, ..
                     } if !matches!(ty, Type::Function { .. }) => {
-                        let resolved = resolve_member_field(&references, owner, name, *span)?;
-                        owner.clone_from(&resolved.owner);
-                        *field = Some(resolved);
+                        let resolved =
+                            resolve_member_field(&references, &member.owner, &member.name, *span)?;
+                        member.owner.clone_from(&resolved.owner);
+                        member.field = Some(resolved);
                     }
-                    Instruction::SetMember {
-                        field,
-                        name,
-                        owner,
-                        span,
-                        ..
+                    Instruction::SetMember { member, span, .. }
+                    | Instruction::TakeMember { member, span, .. }
+                    | Instruction::SetMemberIndex { member, span, .. } => {
+                        let resolved =
+                            resolve_member_field(&references, &member.owner, &member.name, *span)?;
+                        member.owner.clone_from(&resolved.owner);
+                        member.field = Some(resolved);
                     }
-                    | Instruction::TakeMember {
-                        field,
-                        name,
-                        owner,
-                        span,
-                        ..
-                    }
-                    | Instruction::SetMemberIndex {
-                        field,
-                        name,
-                        owner,
-                        span,
-                        ..
-                    } => {
-                        let resolved = resolve_member_field(&references, owner, name, *span)?;
-                        owner.clone_from(&resolved.owner);
-                        *field = Some(resolved);
-                    }
-                    Instruction::SetField {
-                        root_owner,
-                        path,
-                        fields,
-                        span,
-                        ..
-                    }
-                    | Instruction::SetFieldIndex {
-                        root_owner,
-                        path,
-                        fields,
-                        span,
-                        ..
-                    } => {
-                        *fields = Some(resolve_field_path(
+                    Instruction::SetField { target, span, .. }
+                    | Instruction::SetFieldIndex { target, span, .. } => {
+                        target.fields = Some(resolve_field_path(
                             layouts,
                             &references,
-                            root_owner,
-                            path,
+                            &target.root_owner,
+                            &target.path,
                             *span,
                         )?);
                     }

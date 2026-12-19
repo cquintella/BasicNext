@@ -303,12 +303,13 @@ pub(crate) fn validate_instruction(
         }
         Instruction::SetFieldIndex {
             symbol,
-            path,
+            target,
             indices,
             value,
             ty,
             ..
         } => {
+            let bn_ir::FieldPath { path, .. } = &**target;
             let owner = match symbols.get(symbol) {
                 Some(Type::Named(name) | Type::ImportedNamed { name, .. }) => Some(name.as_str()),
                 _ if function.parameters.first() == Some(symbol) => {
@@ -358,12 +359,9 @@ pub(crate) fn validate_instruction(
         }
         Instruction::EnsureClass { .. } => true,
         Instruction::Member {
-            object,
-            name,
-            owner,
-            ty,
-            ..
+            object, member, ty, ..
         } => {
+            let bn_ir::MemberRef { name, owner, .. } = &**member;
             (owner == "Error"
                 && matches!(name.as_str(), "Message" | "Operation" | "Cause")
                 && values.get(object).and_then(llvm_type).is_some_and(|ty| {
@@ -405,11 +403,12 @@ pub(crate) fn validate_instruction(
         }
         Instruction::SetField {
             symbol,
-            path,
+            target,
             value,
             ty,
             ..
         } => {
+            let bn_ir::FieldPath { path, .. } = &**target;
             !path.is_empty()
                 && symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 && values.get(value).and_then(llvm_type).is_some()

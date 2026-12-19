@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use bn_diag::{DiagId, Diagnostic, Level};
 use bn_frontend::{module_graph::ModuleGraph, prepare::Prepared};
-use bn_source::{Position, SourceFile};
+use bn_source::{Position, SourceFile, Span};
 
 use crate::{
     options::{Options, OutputFormat},
@@ -42,7 +42,7 @@ fn located_source<'a>(
 ) -> &'a SourceFile {
     graph
         .and_then(|graph| {
-            bn_frontend::module_graph::source_of(graph, diagnostic.span.start.source_id)
+            bn_frontend::module_graph::source_of(graph, diagnostic.span.start().source_id)
         })
         .unwrap_or(fallback)
 }
@@ -51,7 +51,7 @@ fn spell_rendered(rendered: &str, diagnostic: &Diagnostic, graph: &ModuleGraph) 
     let first = rendered.split('\n').next().unwrap_or(rendered);
     let spelled = bn_frontend::module_graph::spell_diagnostic_text(
         first,
-        diagnostic.span.start.source_id,
+        diagnostic.span.start().source_id,
         graph,
     );
     match rendered.split_once('\n') {
@@ -66,7 +66,7 @@ fn spelled_fact(message: &str, diagnostic: &Diagnostic, graph: Option<&ModuleGra
         |graph| {
             bn_frontend::module_graph::spell_diagnostic_text(
                 message,
-                diagnostic.span.start.source_id,
+                diagnostic.span.start().source_id,
                 graph,
             )
         },
@@ -133,12 +133,16 @@ fn remap_eval_diagnostic(diagnostic: &Diagnostic, options: &Options) -> Diagnost
             .as_ref()
             .map(|spec| Box::new((**spec).clone())),
     };
-    mapped.span.start = map_position(mapped.span.start);
-    mapped.span.end = map_position(mapped.span.end);
+    mapped.span = Span::new(
+        map_position(mapped.span.start()),
+        map_position(mapped.span.end()),
+    );
     if let Some(spec) = mapped.structured.as_mut() {
         for label in &mut spec.labels {
-            label.span.start = map_position(label.span.start);
-            label.span.end = map_position(label.span.end);
+            label.span = Span::new(
+                map_position(label.span.start()),
+                map_position(label.span.end()),
+            );
         }
     }
     mapped
@@ -169,14 +173,14 @@ pub fn diagnostic_json(
                 .labels
                 .iter()
                 .map(|label| {
-                    let mut start_line = label.span.start.line;
-                    let mut end_line = label.span.end.line;
-                    let mut start_offset = label.span.start.offset;
-                    let mut end_offset = label.span.end.offset;
-                    let mut start_column = label.span.start.column;
-                    let mut end_column = label.span.end.column;
-                    let original_start_offset = label.span.start.offset;
-                    let original_end_offset = label.span.end.offset;
+                    let mut start_line = label.span.start().line;
+                    let mut end_line = label.span.end().line;
+                    let mut start_offset = label.span.start().offset;
+                    let mut end_offset = label.span.end().offset;
+                    let mut start_column = label.span.start().column;
+                    let mut end_column = label.span.end().column;
+                    let original_start_offset = label.span.start().offset;
+                    let original_end_offset = label.span.end().offset;
                     if let Some(mapping) = mapping {
                         if mapping.inserted_length > 0 && start_line > mapping.insertion_line {
                             start_line = start_line.saturating_sub(1);
@@ -207,8 +211,8 @@ pub fn diagnostic_json(
                         }
                     }
                     serde_json::json!({
-                        "source_id": identity_source.as_ref().map_or(label.span.start.source_id.0, |value| value.source_id.0),
-                        "revision": identity_source.as_ref().map_or(label.span.start.revision.0, |value| value.revision.0),
+                        "source_id": identity_source.as_ref().map_or(label.span.start().source_id.0, |value| value.source_id.0),
+                        "revision": identity_source.as_ref().map_or(label.span.start().revision.0, |value| value.revision.0),
                         "source_name": mapping.map_or_else(|| source.name.clone(), |mapping| mapping.source_name.clone()),
                         "style": format!("{:?}", label.style).to_lowercase(),
                         "text": label.text.clone(),

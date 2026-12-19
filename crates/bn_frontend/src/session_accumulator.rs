@@ -287,9 +287,9 @@ impl SessionAccumulator {
                         let ty_str = analyzed_probe.root_model().and_then(|m| {
                             m.expressions
                                 .iter()
-                                .filter(|e| e.span.start.offset >= expr_offset)
+                                .filter(|e| e.span.start().offset >= expr_offset)
                                 .max_by_key(|e| {
-                                    e.span.end.offset.saturating_sub(e.span.start.offset)
+                                    e.span.end().offset.saturating_sub(e.span.start().offset)
                                 })
                                 .map(|e| {
                                     crate::semantic::source_type_text(&e.ty, &analyzed_probe.graph)
@@ -590,7 +590,7 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
     }
 
     let mut idx = 0;
-    if matches!(&meaningful[idx].kind, TokenKind::Keyword(w) if w == "EXPORT") {
+    if matches!(&meaningful[idx].kind, TokenKind::Keyword(w) if *w == "EXPORT") {
         idx += 1;
         if idx >= meaningful.len() {
             return (TopLevelKind::Other, None);
@@ -598,17 +598,17 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
     }
 
     match &meaningful[idx].kind {
-        TokenKind::Keyword(w) if w == "IMPORT" => (TopLevelKind::Import, None),
-        TokenKind::Keyword(w) if w == "CONST" => {
+        TokenKind::Keyword(w) if *w == "IMPORT" => (TopLevelKind::Import, None),
+        TokenKind::Keyword(w) if *w == "CONST" => {
             let name = meaningful.get(idx + 1).and_then(|t| match &t.kind {
                 TokenKind::Identifier(name) => Some(name.clone()),
                 _ => None,
             });
             (TopLevelKind::Constant, name)
         }
-        TokenKind::Keyword(w) if w == "ASYNC" => {
+        TokenKind::Keyword(w) if *w == "ASYNC" => {
             if let Some(next_tok) = meaningful.get(idx + 1)
-                && matches!(&next_tok.kind, TokenKind::Keyword(fn_kw) if fn_kw == "FUNCTION")
+                && matches!(&next_tok.kind, TokenKind::Keyword(fn_kw) if *fn_kw == "FUNCTION")
             {
                 let name = meaningful.get(idx + 2).and_then(|t| match &t.kind {
                     TokenKind::Identifier(name) => Some(name.clone()),
@@ -620,10 +620,7 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
             }
         }
         TokenKind::Keyword(w)
-            if matches!(
-                w.as_str(),
-                "FUNCTION" | "CLASS" | "STRUCT" | "INTERFACE" | "ENUM"
-            ) =>
+            if matches!(*w, "FUNCTION" | "CLASS" | "STRUCT" | "INTERFACE" | "ENUM") =>
         {
             let name = meaningful.get(idx + 1).and_then(|t| match &t.kind {
                 TokenKind::Identifier(name) => Some(name.clone()),
@@ -647,7 +644,7 @@ fn classify_top_level_source(source: &str) -> (TopLevelKind, Option<String>) {
 fn is_assignment_statement(tokens: &[Token]) -> bool {
     match tokens.first().map(|t| &t.kind) {
         Some(TokenKind::Identifier(_)) => {}
-        Some(TokenKind::Keyword(kw)) if kw != "LET" && kw != "CONST" => {}
+        Some(TokenKind::Keyword(kw)) if *kw != "LET" && *kw != "CONST" => {}
         _ => return false,
     }
     let mut depth = 0;
@@ -714,7 +711,7 @@ fn defined_names(source: &str) -> BTreeSet<String> {
     let keyword = |index: usize, word: &str| {
         tokens
             .get(index)
-            .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if k == word))
+            .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if *k == word))
     };
     let mut depth = 0_usize;
     let mut line_start = true;
@@ -738,7 +735,7 @@ fn defined_names(source: &str) -> BTreeSet<String> {
                 .take_while(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof));
             if rest
                 .last()
-                .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if k == "THEN"))
+                .is_some_and(|token| matches!(&token.kind, TokenKind::Keyword(k) if *k == "THEN"))
             {
                 depth += 1;
             }
@@ -781,12 +778,12 @@ fn declared_class(source: &str) -> Option<(String, Option<String>)> {
     let mut words = tokens
         .iter()
         .filter(|token| !matches!(token.kind, TokenKind::Newline | TokenKind::Eof))
-        .skip_while(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "EXPORT"));
+        .skip_while(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "EXPORT"));
     match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
-        (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(name))) if word == "CLASS" => {
+        (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(name))) if *word == "CLASS" => {
             let base = match (words.next().map(|t| &t.kind), words.next().map(|t| &t.kind)) {
                 (Some(TokenKind::Keyword(word)), Some(TokenKind::Identifier(base)))
-                    if word == "EXTENDS" =>
+                    if *word == "EXTENDS" =>
                 {
                     Some(base.clone())
                 }

@@ -110,9 +110,13 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
             console: object, ..
         } => vec![*object],
         crate::Instruction::SetIndex { indices, value, .. }
-        | crate::Instruction::SetFieldIndex { indices, value, .. }
         | crate::Instruction::SetStaticIndex { indices, value, .. } => {
             let mut used = indices.clone();
+            used.push(*value);
+            used
+        }
+        crate::Instruction::SetFieldIndex { indices, value, .. } => {
+            let mut used = indices.to_vec();
             used.push(*value);
             used
         }
@@ -130,10 +134,10 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
         crate::Instruction::SetMember { object, value, .. } => vec![*object, *value],
         crate::Instruction::SetField { value, .. }
         | crate::Instruction::StoreStatic { value, .. } => vec![*value],
-        crate::Instruction::Allocate { arguments, .. } => arguments.clone(),
+        crate::Instruction::Allocate { arguments, .. } => arguments.to_vec(),
         crate::Instruction::Default {
             dynamic_dimensions, ..
-        } => dynamic_dimensions.clone(),
+        } => dynamic_dimensions.to_vec(),
         crate::Instruction::Phi { incoming, .. } => {
             incoming.iter().map(|(_, value)| *value).collect()
         }

@@ -16,7 +16,7 @@ impl Parser<'_> {
             .unwrap_or(tokens.len());
         for index in (0..end).chain(std::iter::once(end)) {
             if index != end
-                && !matches!(&tokens[index].kind, TokenKind::Keyword(word) if word == "OR")
+                && !matches!(&tokens[index].kind, TokenKind::Keyword(word) if *word == "OR")
             {
                 continue;
             }
@@ -32,24 +32,24 @@ impl Parser<'_> {
                     name,
                     parts: part.iter().skip(1).map(text).collect(),
                     dimensions,
-                    span: Span {
-                        start: first.span.start,
-                        end: part.last().expect("non-empty type part").span.end,
-                    },
+                    span: Span::new(
+                        first.span.start(),
+                        part.last().expect("non-empty type part").span.end(),
+                    ),
                 });
             }
             start = index + 1;
         }
-        let span = alternatives
-            .first()
-            .map_or(self.peek().span, |atom| crate::source::Span {
-                start: atom.span.start,
-                end: alternatives
+        let span = alternatives.first().map_or(self.peek().span, |atom| {
+            crate::source::Span::new(
+                atom.span.start(),
+                alternatives
                     .last()
                     .expect("non-empty alternatives")
                     .span
-                    .end,
-            });
+                    .end(),
+            )
+        });
         Ok(crate::ast::TypeReference { alternatives, span })
     }
 
@@ -83,10 +83,7 @@ impl Parser<'_> {
                 return Err(self.error("expected ']' in vector type"));
             }
             let content = &tokens[content_start..index];
-            let span = Span {
-                start: tokens[open].span.start,
-                end: tokens[index].span.end,
-            };
+            let span = Span::new(tokens[open].span.start(), tokens[index].span.end());
             match content {
                 [] => {}
                 [

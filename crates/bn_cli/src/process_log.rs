@@ -140,8 +140,8 @@ impl ProcessLog {
                     &[
                         ("code", &diagnostic.diagnostic.code),
                         ("source", &diagnostic.module.0),
-                        ("line", &diagnostic.diagnostic.span.start.line),
-                        ("column", &diagnostic.diagnostic.span.start.column),
+                        ("line", &diagnostic.diagnostic.span.start().line),
+                        ("column", &diagnostic.diagnostic.span.start().column),
                     ],
                 ),
             );

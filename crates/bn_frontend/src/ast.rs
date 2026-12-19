@@ -398,10 +398,7 @@ impl Statement {
         let read = Expression::new(target.kind.clone(), target.span);
         let binary = Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: target.span.start,
-                end: value.span.end,
-            },
+            span: Span::new(target.span.start(), value.span.end()),
             kind: ExpressionKind::Binary {
                 operator: binary_operator.into(),
                 left: Box::new(read),

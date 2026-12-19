@@ -24,10 +24,7 @@ fn span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 fn int() -> Type {

@@ -40,14 +40,14 @@ pub(crate) fn utf16_to_scalar_col(line: &str, utf16_col_0based: u32) -> usize {
 /// Converts a Basic Next `Span` to an LSP `Range` using UTF-16 code units.
 #[must_use]
 pub(crate) fn span_to_lsp_range(source: &SourceFile, span: Span) -> LspRange {
-    let start_line_idx = span.start.line.saturating_sub(1);
-    let end_line_idx = span.end.line.saturating_sub(1);
+    let start_line_idx = span.start().line.saturating_sub(1);
+    let end_line_idx = span.end().line.saturating_sub(1);
 
-    let start_line_text = source.line(span.start.line);
-    let end_line_text = source.line(span.end.line);
+    let start_line_text = source.line(span.start().line);
+    let end_line_text = source.line(span.end().line);
 
-    let start_character = scalar_to_utf16_col(start_line_text, span.start.column);
-    let end_character = scalar_to_utf16_col(end_line_text, span.end.column);
+    let start_character = scalar_to_utf16_col(start_line_text, span.start().column);
+    let end_character = scalar_to_utf16_col(end_line_text, span.end().column);
 
     LspRange {
         start: LspPosition::new(

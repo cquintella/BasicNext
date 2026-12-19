@@ -368,8 +368,8 @@ fn emit_arc_handle(
         params: vec![LlvmType::I32],
         variadic: false,
     });
-    let line = LlvmOperand::int(i64::try_from(state.span.start.line).unwrap_or(0));
-    let column = LlvmOperand::int(i64::try_from(state.span.start.column).unwrap_or(0));
+    let line = LlvmOperand::int(i64::try_from(state.span.start().line).unwrap_or(0));
+    let column = LlvmOperand::int(i64::try_from(state.span.start().column).unwrap_or(0));
     let fail_label = format!("{tag}fail");
     text.assign(
         format!("{tag}rc"),

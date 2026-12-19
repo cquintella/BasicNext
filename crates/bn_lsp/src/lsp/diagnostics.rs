@@ -110,7 +110,7 @@ pub(crate) fn analyze_open_documents<S: std::hash::BuildHasher>(
             if let Some(graph) = graph {
                 published.message = spell_diagnostic_text(
                     &published.message,
-                    diagnostic.span.start.source_id,
+                    diagnostic.span.start().source_id,
                     graph,
                 );
             }
@@ -155,7 +155,7 @@ pub(crate) fn analyze_open_documents<S: std::hash::BuildHasher>(
 }
 
 pub(crate) fn diagnostic_source(diagnostic: &Diagnostic) -> SourceId {
-    diagnostic.span.start.source_id
+    diagnostic.span.start().source_id
 }
 
 pub(crate) fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
@@ -204,10 +204,10 @@ pub(crate) fn to_lsp_with_source(
                     range: source.map_or_else(
                         || {
                             lsp_range(
-                                label.span.start.line,
-                                label.span.start.column,
-                                label.span.end.line,
-                                label.span.end.column,
+                                label.span.start().line,
+                                label.span.start().column,
+                                label.span.end().line,
+                                label.span.end().column,
                             )
                         },
                         |src| span_to_lsp_range(src, label.span),
@@ -247,10 +247,10 @@ pub(crate) fn to_lsp_with_source(
     let range = source.map_or_else(
         || {
             lsp_range(
-                error.span.start.line,
-                error.span.start.column,
-                error.span.end.line,
-                error.span.end.column,
+                error.span.start().line,
+                error.span.start().column,
+                error.span.end().line,
+                error.span.end().column,
             )
         },
         |src| span_to_lsp_range(src, error.span),

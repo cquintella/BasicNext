@@ -40,7 +40,8 @@ pub fn render(value: &Value) -> String {
             }
         }
         // As an object of its class: the short class name.
-        Value::LibraryHandle { kind, .. } => {
+        Value::LibraryHandle { class, .. } => {
+            let kind = &class.kind;
             let short = kind.rsplit('.').next().unwrap_or(kind.as_ref());
             if matches!(short, "Secret" | "SecretKey" | "PrivateKey") {
                 "***".into()

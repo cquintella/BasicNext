@@ -72,16 +72,12 @@ fn value_representation_fits_the_64_bit_budget() {
 
 #[test]
 fn a_library_handle_names_its_provider_kind_and_id_within_the_budget() {
-    let handle = Value::LibraryHandle {
-        provider: shared_string("Lib"),
-        kind: shared_string("Thing"),
-        id: 7,
-    };
-    let Value::LibraryHandle { provider, kind, id } = handle.clone() else {
+    let handle = Value::library_handle(shared_string("Lib"), shared_string("Thing"), 7);
+    let Value::LibraryHandle { class, id } = handle.clone() else {
         panic!("a library handle");
     };
-    assert_eq!((&*provider, &*kind, id), ("Lib", "Thing", 7));
+    assert_eq!((&*class.provider, &*class.kind, id), ("Lib", "Thing", 7));
     if cfg!(target_pointer_width = "64") {
-        assert!(std::mem::size_of::<Value>() <= 48);
+        assert!(std::mem::size_of::<Value>() <= 32);
     }
 }

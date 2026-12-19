@@ -397,7 +397,7 @@ fn validate_launch(message: &Value) -> Result<Prepared, String> {
             "launch semantic analysis failed: {}",
             bn_frontend::module_graph::spell_diagnostic_text(
                 &error.diagnostic.message,
-                error.diagnostic.span.start.source_id,
+                error.diagnostic.span.start().source_id,
                 &graph
             )
         ),
@@ -406,7 +406,7 @@ fn validate_launch(message: &Value) -> Result<Prepared, String> {
                 "launch lowering failed: {}",
                 bn_frontend::module_graph::spell_diagnostic_text(
                     &diagnostic.message,
-                    diagnostic.span.start.source_id,
+                    diagnostic.span.start().source_id,
                     &graph
                 )
             )
@@ -472,8 +472,8 @@ fn advance_frame(
     depth: usize,
     span: bn_source::Span,
 ) -> bool {
-    let line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
-    let source = span.start.source_id;
+    let line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
+    let source = span.start().source_id;
     if state
         .frame
         .as_ref()
@@ -585,10 +585,10 @@ fn execute_prepared(
             return bn_interp::DebugDecision::Terminate;
         };
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
-        let cur_line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
+        let cur_line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
         let line_changed = advance_frame(&mut state, function, depth, span);
         let at_breakpoint = line_changed
-            && keys.get(&span.start.source_id).is_some_and(|keys| {
+            && keys.get(&span.start().source_id).is_some_and(|keys| {
                 breakpoints.lock().is_ok_and(|registry| {
                     keys.iter().any(|key| {
                         registry
@@ -603,7 +603,7 @@ fn execute_prepared(
                 depth < target
                     || (depth == target
                         && line_changed
-                        && state.step_origin != Some((span.start.source_id, cur_line)))
+                        && state.step_origin != Some((span.start().source_id, cur_line)))
             }
             Some(StepMode::In) => line_changed || depth > prev_depth,
             Some(StepMode::Out(target)) => depth <= target && (depth < prev_depth || line_changed),
@@ -913,7 +913,7 @@ fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &m
             | bn_frontend::ast::Statement::Control { span, .. }
             | bn_frontend::ast::Statement::Call { span, .. } => *span,
         };
-        if let Ok(line) = u64::try_from(span.start.line) {
+        if let Ok(line) = u64::try_from(span.start().line) {
             lines.insert(line);
         }
     }
