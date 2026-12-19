@@ -154,7 +154,10 @@ The rows above close the 0.6.5 slice. Execution policy bit coverage for compiled
 enforced across active `bn_rt` entry points for `POLICY_CLOCK`, `POLICY_CONSOLE`,
 `POLICY_FILESYSTEM`, `POLICY_NET`, `POLICY_DISPATCH`, and `POLICY_RANDOM`.
 Native filesystem HOST calls receive the artifact ceiling and rooted policy through
-the policy ABI and re-check it at the `bn_rt` call boundary. Unlisted
+the policy ABI and re-check it at the `bn_rt` call boundary. The artifact ceiling
+includes the `uses` records of the native libraries the program imports
+([0.7.md](0.7.md#capabilities-a-native-library-uses-077)), and `bni run` applies
+the same ceiling to every library call. Unlisted
 BNData/DataFrame native symbols, full network ownership tables, and the final
 extracted-crate ABI remain open; do not treat this document as a complete ABI
 manual.

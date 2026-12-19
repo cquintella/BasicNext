@@ -238,7 +238,8 @@ impl InteractiveSession {
         let session_captured = session_bindings.clone();
 
         // 3. Move session state into Executor
-        bn_rt::policy::install(self.host.policy());
+        let policy = self.host.policy_for(module);
+        bn_rt::policy::install(&policy);
         let statics = std::mem::take(&mut self.state.statics);
         let class_init = std::mem::take(&mut self.state.class_init);
         let arc = std::mem::take(&mut self.state.arc);
@@ -250,6 +251,7 @@ impl InteractiveSession {
 
         let mut executor = Executor {
             module,
+            policy,
             callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),

@@ -128,13 +128,13 @@ fn policy_bits_are_the_runtime_bits() {
         ),
     ];
     assert_eq!(
-        crate::policy_ceiling(&Module::default()),
+        bn_ir::capability_ceiling(&Module::default()),
         CapabilitySet::EMPTY
     );
     for (module, runtime_bit, version_one_bit) in cases {
         assert_eq!(runtime_bit, version_one_bit, "version 1 mask changed");
         assert_eq!(
-            Some(crate::policy_ceiling(&module)),
+            Some(bn_ir::capability_ceiling(&module)),
             CapabilitySet::from_bits(runtime_bit)
         );
     }
@@ -149,7 +149,7 @@ fn policy_bits_are_the_runtime_bits() {
         ..Module::default()
     };
     assert_eq!(
-        Some(crate::policy_ceiling(&with_library)),
+        Some(bn_ir::capability_ceiling(&with_library)),
         CapabilitySet::from_bits(
             bn_capability::POLICY_CONSOLE
                 | bn_capability::POLICY_FILESYSTEM

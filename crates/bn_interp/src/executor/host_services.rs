@@ -53,6 +53,10 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         self.host
     }
 
+    fn policy(&self) -> &bn_rt::Policy {
+        &self.policy
+    }
+
     fn register_async_output(&mut self) -> crate::task_output::TaskOutput {
         self.async_output.clone()
     }

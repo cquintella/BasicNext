@@ -220,7 +220,7 @@ pub(crate) fn emit_function(
                 // Every native program applies the environment policy, so a
                 // malformed input stops it (CONFIG_INVALID, exit 2) as it
                 // stops `bni`, imports or not (0.7.md).
-                let ceiling = super::policy_ceiling(module).bits();
+                let ceiling = bn_ir::capability_ceiling(module).bits();
                 if ceiling != 0 || synchronize_prints {
                     let args = vec![
                         (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),

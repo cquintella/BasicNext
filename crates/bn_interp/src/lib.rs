@@ -392,6 +392,9 @@ pub(crate) struct Executor<'a, 'debug> {
     /// of them (0.7.md, "Isolation and conformance").
     pub(crate) async_output: crate::task_output::TaskOutput,
     pub(crate) host: &'a HostEnv,
+    /// The host policy narrowed to the program's capability ceiling
+    /// ([`HostEnv::policy_for`]): what every library call carries.
+    pub(crate) policy: bn_rt::Policy,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
     pub(crate) statics: crate::static_table::StaticTable,
@@ -433,9 +436,11 @@ impl<'a, 'debug> Executor<'a, 'debug> {
     ) -> Self {
         // A library that reaches the runtime by handle (a file) is checked
         // against the program's policy, as in a compiled program.
-        bn_rt::policy::install(host.policy());
+        let policy = host.policy_for(module);
+        bn_rt::policy::install(&policy);
         Self {
             module,
+            policy,
             callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),

@@ -243,7 +243,7 @@ impl<'a> Executor<'a, '_> {
             self.host.fork_for_task(),
             Some(sink),
         );
-        let policy = self.host.policy().clone();
+        let policy = self.policy.clone();
         let mut out_handle = 0_u64;
         let (status, report) = {
             let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
@@ -304,7 +304,7 @@ impl<'a> Executor<'a, '_> {
                 ));
             }
         };
-        let policy = self.host.policy().clone();
+        let policy = self.policy.clone();
         let mut result = bn_abi::callback::BnCallbackValue::null();
         let mut error = bn_abi::callback::BnCallbackError::empty();
         let (status, report) = {

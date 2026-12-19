@@ -421,7 +421,7 @@ impl NativeProvider {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         self.refresh_pinned_regions(core.memory(), span)?;
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let has_callbacks = ready
             .entry
@@ -592,7 +592,7 @@ impl NativeProvider {
             core.host().fork_for_task(),
             Some(output_sink),
         );
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
@@ -631,7 +631,7 @@ impl NativeProvider {
             Ok(_) => return None,
             Err(diag) => return Some(Err(diag)),
         };
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);

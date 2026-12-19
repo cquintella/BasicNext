@@ -72,6 +72,10 @@ pub trait CoreContext {
     /// The host environment (policy view).
     fn host(&self) -> &HostEnv;
 
+    /// The policy the program runs under: the host's, narrowed to the
+    /// program's capability ceiling. Every library call carries this one.
+    fn policy(&self) -> &bn_rt::Policy;
+
     /// Allocates an ordinary object of `class` in the core heap, for
     /// libraries whose classes are core objects with provider-side state.
     ///

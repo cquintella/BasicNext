@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::abi_c_library::library_capability_ceiling_bounds_a_static_library",
+    "bn::test/programs::abi_c_library::library_capability_ceiling_bounds_a_shared_provider",
     "bn_frontend::lib/bn_frontend::token::tests::a_keyword_token_borrows_the_reserved_word_table",
     "bn_frontend::lib/bn_frontend::token::tests::a_token_stays_within_its_footprint",
     "bn_ir::lib/bn_ir::model::tests::an_instruction_stays_within_its_footprint",

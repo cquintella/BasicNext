@@ -91,6 +91,10 @@ impl CoreContext for TestCore {
         &self.host
     }
 
+    fn policy(&self) -> &bn_rt::Policy {
+        self.host.policy()
+    }
+
     fn allocate_object(&mut self, _class: &str, _span: Span) -> Result<Value, bn_diag::Diagnostic> {
         unreachable!("NetProvider does not allocate core objects")
     }

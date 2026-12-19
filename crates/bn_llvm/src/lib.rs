@@ -62,8 +62,6 @@ impl CompiledPolicy {
 mod display_type;
 use display_type::display_type;
 
-use bn_capability::{Capability, CapabilitySet};
-
 #[derive(Clone, Debug)]
 enum ConstantValue {
     Integer(i128, IntegerType),
@@ -435,79 +433,6 @@ fn target_name(target: Target) -> &'static str {
     match target {
         Target::Native => "native",
     }
-}
-
-/// The capabilities the program requires (host-traits.md): those it imports
-/// and those it uses unqualified (`HOST.Console.Beep()`, `HOST.Clock.Now()`).
-pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
-    let mut ceiling = CapabilitySet::EMPTY;
-    for instruction in module
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.instructions)
-    {
-        match instruction {
-            Instruction::Constant {
-                value: bn_ir::Constant::HostConsole,
-                ..
-            } => ceiling = ceiling.with(Capability::Console),
-            Instruction::Constant {
-                value: bn_ir::Constant::Type(name),
-                ..
-            } if name == Capability::Clock.name() => ceiling = ceiling.with(Capability::Clock),
-            Instruction::Constant {
-                value: bn_ir::Constant::Function(name),
-                ..
-            } if name == bn_types::HOST_CONFIG_SET => {
-                ceiling = ceiling.with(Capability::FileSystem);
-            }
-            _ => {}
-        }
-    }
-    // The capabilities the program uses directly, through optional `IMPORT`
-    // aliases, or through imported native libraries whose `.binding` declares
-    // `uses <Capability>`. Runtime `bnconfig.toml` still narrows or denies
-    // these capabilities at startup.
-    let uses = &module.host_uses;
-    for (used, capability) in [
-        (uses.clock, Capability::Clock),
-        (uses.random, Capability::Random),
-        (uses.exec, Capability::Exec),
-        (uses.env, Capability::Env),
-        (uses.console.or(module.console_import), Capability::Console),
-        (uses.keyboard, Capability::Keyboard),
-        (
-            uses.filesystem.or(module.filesystem_import),
-            Capability::FileSystem,
-        ),
-        (uses.net, Capability::Net),
-    ] {
-        if used.is_some() {
-            ceiling = ceiling.with(capability);
-        }
-    }
-    let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
-    tables.sort_by_key(|(id, _)| id.0);
-    for (_, table) in tables {
-        for capability in &table.uses {
-            match capability.as_str() {
-                "Clock" => ceiling = ceiling.with(Capability::Clock),
-                "Console" => ceiling = ceiling.with(Capability::Console),
-                "Keyboard" => ceiling = ceiling.with(Capability::Keyboard),
-                "FileSystem" => ceiling = ceiling.with(Capability::FileSystem),
-                "Net" => ceiling = ceiling.with(Capability::Net),
-                "Random" => ceiling = ceiling.with(Capability::Random),
-                "Exec" => ceiling = ceiling.with(Capability::Exec),
-                "Env" => ceiling = ceiling.with(Capability::Env),
-                _ => {}
-            }
-        }
-    }
-    if !module.library_modules.is_empty() {
-        ceiling = ceiling.with(Capability::LibraryDispatch);
-    }
-    ceiling
 }
 
 fn default_span() -> Span {

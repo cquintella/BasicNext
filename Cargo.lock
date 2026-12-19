@@ -319,6 +319,7 @@ dependencies = [
 name = "bn_ir"
 version = "0.7.6"
 dependencies = [
+ "bn_capability",
  "bn_catalog",
  "bn_diag",
  "bn_source",

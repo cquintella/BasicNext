@@ -401,7 +401,7 @@ impl Policy {
     }
 
     /// Installs or narrows the artifact ceiling; repeated calls never widen it.
-    pub(crate) const fn install_ceiling(&mut self, ceiling: CapabilitySet) {
+    pub const fn install_ceiling(&mut self, ceiling: CapabilitySet) {
         self.ceiling = self.ceiling.intersect_mask(ceiling.bits());
         self.effective = self.effective.intersect_mask(self.ceiling.bits());
     }

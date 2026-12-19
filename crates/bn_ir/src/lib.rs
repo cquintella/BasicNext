@@ -19,6 +19,7 @@ use bn_source::Span;
 
 pub mod binding;
 pub mod callee;
+mod capability;
 pub mod dispatch;
 pub mod escape;
 mod model;
@@ -26,6 +27,7 @@ pub mod names;
 pub mod ownership;
 mod validate;
 
+pub use capability::capability_ceiling;
 pub use model::{
     BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath, FieldRef,
     FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module, ModuleId,
