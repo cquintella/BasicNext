@@ -391,6 +391,11 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().remove_file(path)
     }
 
+    fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()> {
+        use bn_rt::FsEntryPolicy as _;
+        self.policy.fs().authorize(path, write)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         let mut files = self
             .files

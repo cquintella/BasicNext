@@ -25,6 +25,22 @@ pub trait FsEntryPolicy {
     /// The denial reason if a path is not allowed.
     fn denial_reason(&self, write: bool) -> &'static str;
 
+    /// The answer of the host's `path_authorize` slot for the absolute `path`:
+    /// whether a library may read it, or write it when `write`, as
+    /// [`Self::allows_path`] decides (symbolic links in its directories
+    /// resolved). Nothing is opened.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied`, with [`Self::denial_reason`], when the path is refused.
+    fn authorize(&self, path: &Path, write: bool) -> io::Result<()> {
+        if self.allows_path(path, write) {
+            Ok(())
+        } else {
+            Err(crate::kind::denied(self.denial_reason(write)))
+        }
+    }
+
     /// What `path` names, without following a final symbolic link (a read).
     ///
     /// # Errors

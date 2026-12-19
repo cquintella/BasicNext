@@ -79,6 +79,11 @@ impl HostServices for ProgramHost {
         crate::policy::current().fs().remove_file(path)
     }
 
+    fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()> {
+        use bn_core_fs::FsEntryPolicy as _;
+        crate::policy::current().fs().authorize(path, write)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         body(&mut program_files(), self.owner)
     }

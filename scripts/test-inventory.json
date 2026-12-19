@@ -1129,6 +1129,8 @@
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_obeys_the_write_policy",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_refuses_existing_entries_and_invalid_input",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_is_discarded_only_by_the_library_that_created_it",
+    "bn_rt::lib/bn_rt::host_abi::tests::host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing",
+    "bn_interp::lib/bn_interp::library_call::tests::library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing",
     "bn::test/programs::host_out_slots::a_compiled_loop_of_host_calls_keeps_a_flat_stack_on_both_backends",
     "bn::test/programs::host_out_slots::every_host_fixture_keeps_fixed_allocas_in_the_entry_block",
     "bn_llvm::lib/bn_llvm::ir::module::tests::an_assigned_alloca_in_a_loop_block_lands_in_the_entry_block",

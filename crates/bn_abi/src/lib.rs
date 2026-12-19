@@ -288,6 +288,20 @@ pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u6
 /// nothing; the mapped `HOST_ERR_*` code when the removal fails after the close.
 pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
 
+/// Answers with the live host file policy for `path`: read access when `write`
+/// is `0`, write access when it is `1`.
+///
+/// Consumer: native providers whose own engine opens the file (an embedded
+/// database with its own journal and lock files), so they apply the policy of
+/// `HOST.FileSystem` before they open it.
+/// Ownership/lifetime: opens, creates and keeps nothing; the answer holds for
+/// the moment of the call.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null/empty/invalid path or a
+/// `write` other than `0` or `1`; [`HOST_ERR_PERMISSION_DENIED`] when the
+/// program has no file-system access, the roots exclude the resolved path, or
+/// a write is asked under a read-only policy.
+pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -314,6 +328,7 @@ pub struct bn_host_v1 {
     pub file_read: BnFileRead,
     pub file_create_private: BnFileCreatePrivate,
     pub file_discard: BnFileDiscard,
+    pub path_authorize: BnPathAuthorize,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -376,6 +391,7 @@ impl bn_host_v1 {
         file_read: BnFileRead,
         file_create_private: BnFileCreatePrivate,
         file_discard: BnFileDiscard,
+        path_authorize: BnPathAuthorize,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -399,6 +415,7 @@ impl bn_host_v1 {
             file_read,
             file_create_private,
             file_discard,
+            path_authorize,
         }
     }
 }

@@ -121,6 +121,13 @@ pub trait HostServices {
     ///
     /// The policy refuses the path, or the remove failed.
     fn remove_path(&self, path: &Path) -> io::Result<()>;
+    /// Whether the policy lets a library read the absolute `path`, or write it
+    /// when `write` (`path_authorize`); nothing is opened.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` when the policy refuses the path.
+    fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()>;
     /// Runs `body` with this host's file table and the owner of the call:
     /// the archive of the calling library (empty outside a library call).
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
@@ -174,6 +181,7 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         file_read::<S>,
         file_create_private::<S>,
         file_discard::<S>,
+        path_authorize::<S>,
     )
 }
 
@@ -574,6 +582,46 @@ extern "C" fn file_discard<S: HostServices>(host: *mut c_void, file: u64) -> i32
         };
         let removed = with_services::<S, _>(host, |services| services.remove_path(&path));
         finish::<S>(host, removed)
+    })
+}
+
+/// The `write` argument of `path_authorize`: `0` read, `1` write.
+fn access_from_abi(write: i32) -> Option<bool> {
+    match write {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+#[allow(unsafe_code, reason = "reads the bounded path")]
+fn authorize_entry<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    write: i32,
+) -> io::Result<()> {
+    let write = access_from_abi(write).ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    // SAFETY: `path` is a NUL-terminated C string from the library call.
+    let text = unsafe { bn_abi::bounded_non_empty_text(path) }
+        .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    // Resolved against the current directory now, as `HOST.FileSystem` does.
+    let path = std::path::absolute(PathBuf::from(text))?;
+    with_services::<S, _>(host, |services| {
+        if !services.allows(POLICY_FILESYSTEM) {
+            return Err(error(io::ErrorKind::PermissionDenied));
+        }
+        services.authorize_path(&path, write)
+    })
+}
+
+extern "C" fn path_authorize<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    write: i32,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let outcome = authorize_entry::<S>(host, path, write);
+        finish::<S>(host, outcome)
     })
 }
 

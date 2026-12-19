@@ -612,3 +612,107 @@ fn library_call_private_file_creation_refuses_existing_entries_and_invalid_input
     assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall path_authorize slot"
+)]
+#[test]
+fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-authorize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inside = dir.join("inside");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&inside).expect("create inside");
+    std::fs::create_dir_all(&outside).expect("create outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, inside.join("link")).expect("symlink");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let database = cstr(&inside.join("app.db"));
+    let elsewhere = cstr(&outside.join("app.db"));
+    let through_link = cstr(&inside.join("link").join("app.db"));
+    let empty = std::ffi::CString::new("").expect("cstr");
+
+    let ask = |policy: bn_rt::Policy, path: &std::ffi::CString, write: i32| {
+        let mut out = Vec::new();
+        let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.with_context(|ctx| {
+            // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+            let table = unsafe { *ctx.host };
+            (table.path_authorize)(ctx.host_context, path.as_ptr(), write)
+        })
+    };
+    let unrestricted = bn_rt::Policy::unrestricted;
+
+    // Unrestricted: read and write allowed; nothing is created.
+    assert_eq!(ask(unrestricted(), &database, 0), bn_abi::BN_OK);
+    assert_eq!(ask(unrestricted(), &database, 1), bn_abi::BN_OK);
+    assert!(!inside.join("app.db").exists());
+
+    // Malformed input.
+    assert_eq!(
+        ask(unrestricted(), &empty, 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        ask(unrestricted(), &database, 2),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        ask(unrestricted(), &database, -1),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, unrestricted(), 0);
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.path_authorize)(ctx.host_context, std::ptr::null(), 0),
+            bn_abi::HOST_ERR_INVALID_INPUT
+        );
+    });
+
+    // Read-only: reads allowed, writes refused.
+    let mut read_only = unrestricted();
+    read_only.fs_mut().set_read_only();
+    assert_eq!(ask(read_only.clone(), &database, 0), bn_abi::BN_OK);
+    assert_eq!(
+        ask(read_only, &database, 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // No file-system access: every path refused.
+    let mut denied = unrestricted();
+    denied.deny_filesystem();
+    assert_eq!(
+        ask(denied, &database, 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // Roots: inside allowed, outside refused, a link out of the root refused.
+    let rooted = || {
+        let mut policy = unrestricted();
+        *policy.fs_mut() = bn_rt::FsPolicy::rooted(
+            vec![bn_rt::secure_fs::RootedDir::new(&inside).expect("read root")],
+            vec![bn_rt::secure_fs::RootedDir::new(&inside).expect("write root")],
+        );
+        policy
+    };
+    assert_eq!(ask(rooted(), &database, 1), bn_abi::BN_OK);
+    assert_eq!(
+        ask(rooted(), &elsewhere, 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        ask(rooted(), &through_link, 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(not(unix))]
+    drop(through_link);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -650,3 +650,101 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
     assert!(!dir.join("sealed.bin").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests the path_authorize host-table slot of a compiled program"
+)]
+#[test]
+fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
+    use crate::policy::{FsPolicy, Policy};
+    use crate::secure_fs::RootedDir;
+
+    let guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-host-abi-authorize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inside = dir.join("inside");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&inside).expect("create inside");
+    std::fs::create_dir_all(&outside).expect("create outside");
+    let cstr =
+        |path: &std::path::Path| CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
+
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let open_before = super::program_files().len();
+    let database = cstr(&inside.join("app.db"));
+
+    // Unrestricted: read and write are allowed; nothing is created or held.
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 0), BN_OK);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 1), BN_OK);
+    assert!(!inside.join("app.db").exists());
+    assert_eq!(super::program_files().len(), open_before);
+
+    // Malformed input.
+    let empty = CString::new("").expect("cstr");
+    assert_eq!(
+        (table.path_authorize)(context, std::ptr::null(), 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        (table.path_authorize)(context, empty.as_ptr(), 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 2),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+
+    // A read-only policy allows reads and refuses writes.
+    let mut read_only = Policy::unrestricted();
+    read_only.fs_mut().set_read_only();
+    crate::policy::install(&read_only);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 0), BN_OK);
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // Roots: inside is allowed, outside is refused, and a symbolic link in a
+    // directory of the path is resolved before the answer.
+    let mut rooted = Policy::unrestricted();
+    *rooted.fs_mut() = FsPolicy::rooted(
+        vec![RootedDir::new(&inside).expect("read root")],
+        vec![RootedDir::new(&inside).expect("write root")],
+    );
+    crate::policy::install(&rooted);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 1), BN_OK);
+    let elsewhere = cstr(&outside.join("app.db"));
+    assert_eq!(
+        (table.path_authorize)(context, elsewhere.as_ptr(), 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, inside.join("link")).expect("symlink");
+        let through_link = cstr(&inside.join("link").join("app.db"));
+        assert_eq!(
+            (table.path_authorize)(context, through_link.as_ptr(), 1),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+    }
+
+    // A filesystem-denying ceiling refuses every path.
+    crate::policy::install(&Policy::unrestricted());
+    assert_eq!(
+        super::bn_rt_policy_init(
+            crate::policy::POLICY_VERSION,
+            crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
+        ),
+        crate::policy::POLICY_OK
+    );
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(super::program_files().len(), open_before);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
