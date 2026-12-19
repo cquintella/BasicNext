@@ -289,7 +289,7 @@ impl Analyzer {
                     } => Some((
                         name,
                         Member {
-                            ty: function_type(signature),
+                            ty: self.resolve_type(function_type(signature)),
                             is_static: *is_static,
                             visibility: MemberVisibility::of(*kind, *visibility),
                             mutable: false,

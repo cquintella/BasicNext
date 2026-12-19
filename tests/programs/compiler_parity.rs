@@ -655,6 +655,110 @@ fn host_methods_in_imported_modules_match_the_interpreter() {
     assert_eq!(compiled.stdout, interpreted.stdout);
 }
 
+/// A method whose return type names an imported module's class through its
+/// alias (`B.Box OR Error`) returns that class, not an unresolved name: a
+/// call passed straight to a parameter releases the object on both backends
+/// (bnc never ran the destructor).
+#[test]
+fn a_method_returning_an_imported_class_releases_its_result() {
+    let directory = TestDir::new("imported-method-result").expect("create test dir");
+    fs::write(
+        directory.join("Boxes.bn"),
+        "EXPORT CLASS Box\n\
+             PUBLIC name AS STRING = \"\"\n\
+             PUBLIC FUNCTION CONSTRUCTOR(label AS STRING)\n\
+                 SELF.name = label\n\
+             END FUNCTION\n\
+             PUBLIC FUNCTION DESTRUCTOR()\n\
+                 PRINT \"free\", SELF.name\n\
+             END FUNCTION\n\
+         END CLASS\n",
+    )
+    .expect("write Boxes.bn");
+    let main_file = directory.join("main.bn");
+    fs::write(
+        &main_file,
+        "IMPORT Boxes AS B\n\
+         CLASS Maker\n\
+             PUBLIC FUNCTION CONSTRUCTOR()\n\
+             END FUNCTION\n\
+             PUBLIC FUNCTION Make(label AS STRING) AS B.Box OR Error\n\
+                 RETURN Fresh(label)\n\
+             END FUNCTION\n\
+         END CLASS\n\
+         FUNCTION Fresh(label AS STRING) AS B.Box OR Error\n\
+             LET made AS B.Box = NEW B.Box(label)\n\
+             RETURN made\n\
+         END FUNCTION\n\
+         FUNCTION Code(result AS B.Box OR Error) AS INTEGER\n\
+             IF result IS Error THEN\n\
+                 RETURN result.Code\n\
+             END IF\n\
+             RETURN 0\n\
+         END FUNCTION\n\
+         FUNCTION Start() AS VOID\n\
+             LET m AS Maker = NEW Maker()\n\
+             PRINT Code(m.Make(\"temporary\"))\n\
+             LET kept AS B.Box OR Error = m.Make(\"kept\")\n\
+             PRINT Code(kept)\n\
+             PRINT \"after\"\n\
+         END FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let expected = "0\nfree temporary\n0\nafter\nfree kept\n";
+
+    let interpreted = interpret(&main_file, None);
+    assert_success(&interpreted, "bni run imported method result");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), expected);
+
+    let artifact = compile_native(&main_file, &directory);
+    let compiled = execute_artifact(&artifact, &[], None);
+    assert_success(&compiled, "native run imported method result");
+    assert_eq!(String::from_utf8_lossy(&compiled.stdout), expected);
+
+    // An imported module's class whose method names a third module's class
+    // through that module's own alias: the caller, which never imports the
+    // third module, sees the same class.
+    fs::write(
+        directory.join("Makers.bn"),
+        "IMPORT Boxes AS Inner\n\
+         EXPORT CLASS Maker\n\
+             PUBLIC FUNCTION CONSTRUCTOR()\n\
+             END FUNCTION\n\
+             PUBLIC FUNCTION Make(label AS STRING) AS Inner.Box OR Error\n\
+                 LET made AS Inner.Box = NEW Inner.Box(label)\n\
+                 RETURN made\n\
+             END FUNCTION\n\
+             PUBLIC FUNCTION Code(result AS Inner.Box OR Error) AS INTEGER\n\
+                 IF result IS Error THEN\n\
+                     RETURN result.Code\n\
+                 END IF\n\
+                 RETURN 0\n\
+             END FUNCTION\n\
+         END CLASS\n",
+    )
+    .expect("write Makers.bn");
+    let through = directory.join("through.bn");
+    fs::write(
+        &through,
+        "IMPORT Makers AS Mk\n\
+         FUNCTION Start() AS VOID\n\
+             LET m AS Mk.Maker = NEW Mk.Maker()\n\
+             PRINT m.Code(m.Make(\"temporary\"))\n\
+             PRINT \"after\"\n\
+         END FUNCTION\n",
+    )
+    .expect("write through.bn");
+    let expected = "0\nfree temporary\nafter\n";
+    let interpreted = interpret(&through, None);
+    assert_success(&interpreted, "bni run third-module method result");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), expected);
+    let artifact = compile_native(&through, &directory);
+    let compiled = execute_artifact(&artifact, &[], None);
+    assert_success(&compiled, "native run third-module method result");
+    assert_eq!(String::from_utf8_lossy(&compiled.stdout), expected);
+}
+
 /// `Env.Get` / `Env.Has` read the process environment with the same result
 /// on both backends: a set value, an empty value, present and absent names.
 #[test]

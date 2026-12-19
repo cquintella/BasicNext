@@ -423,7 +423,6 @@ pub(crate) fn exported_declarations(
     module: &crate::module_graph::LoadedModule,
     known: &HashMap<ModuleId, HashMap<String, Type>>,
 ) -> HashMap<String, Type> {
-    let module_id = module.id;
     let program = &module.program;
     let mut exports = HashMap::new();
     let imports = module_imports(module);
@@ -465,7 +464,7 @@ pub(crate) fn exported_declarations(
         {
             exports.insert(
                 name.clone(),
-                qualify_local_type(module_id, program, type_from_reference(type_ref)),
+                qualify_local_type(module, type_from_reference(type_ref)),
             );
             continue;
         }
@@ -483,7 +482,7 @@ pub(crate) fn exported_declarations(
         let ty = signature
             .as_ref()
             .map_or_else(|| declaration_type(*kind, name), function_type);
-        exports.insert(name.clone(), qualify_local_type(module_id, program, ty));
+        exports.insert(name.clone(), qualify_local_type(module, ty));
         if *kind == DeclarationKind::Class {
             for statement in statements {
                 let Statement::Binding {
@@ -501,7 +500,7 @@ pub(crate) fn exported_declarations(
                 }
                 exports.insert(
                     field.clone(),
-                    qualify_local_type(module_id, program, type_from_reference(type_ref)),
+                    qualify_local_type(module, type_from_reference(type_ref)),
                 );
             }
         }
@@ -610,11 +609,7 @@ pub(crate) fn imported_type_catalog(
                         members.insert(
                             member_name.clone(),
                             Member {
-                                ty: qualify_local_type(
-                                    module.id,
-                                    &module.program,
-                                    type_from_reference(type_ref),
-                                ),
+                                ty: qualify_local_type(module, type_from_reference(type_ref)),
                                 is_static: *is_static,
                                 visibility: MemberVisibility::of(*kind, *visibility),
                                 overrides: false,
@@ -640,11 +635,7 @@ pub(crate) fn imported_type_catalog(
                         members.insert(
                             member_name.clone(),
                             Member {
-                                ty: qualify_local_type(
-                                    module.id,
-                                    &module.program,
-                                    function_type(signature),
-                                ),
+                                ty: qualify_local_type(module, function_type(signature)),
                                 is_static: *is_static,
                                 visibility: MemberVisibility::of(*kind, *visibility),
                                 overrides: false,
@@ -664,8 +655,7 @@ pub(crate) fn imported_type_catalog(
                                 .iter()
                                 .map(|parameter| {
                                     qualify_local_type(
-                                        module.id,
-                                        &module.program,
+                                        module,
                                         type_from_reference(&parameter.type_ref),
                                     )
                                 })
@@ -691,11 +681,7 @@ pub(crate) fn imported_type_catalog(
                         };
                         Some(RecordMember {
                             name: member_name.clone(),
-                            ty: qualify_local_type(
-                                module.id,
-                                &module.program,
-                                type_from_reference(type_ref),
-                            ),
+                            ty: qualify_local_type(module, type_from_reference(type_ref)),
                             span: Span::unknown(),
                         })
                     })
@@ -755,41 +741,69 @@ fn host_member_type(program: &Program, name: &str) -> Option<Type> {
     })
 }
 
-pub(crate) fn qualify_local_type(module: ModuleId, program: &Program, ty: Type) -> Type {
+/// `ty` as a module that imports `module` sees it: `module`'s own
+/// declarations become `ImportedNamed` of `module`, and a type `module`
+/// names through one of its own BN imports (`S.Circle` under
+/// `IMPORT Shapes AS S`, or `A` under `IMPORT M.E AS A`) becomes the
+/// imported module's type, so a library signature and its caller agree on
+/// the type's identity.
+pub(crate) fn qualify_local_type(module: &crate::module_graph::LoadedModule, ty: Type) -> Type {
+    let imports = module_imports(module);
+    let selectors = export_selectors(module);
+    qualify(module.id, &module.program, &imports, &selectors, ty)
+}
+
+fn qualify(
+    module: ModuleId,
+    program: &Program,
+    imports: &HashMap<String, ModuleId>,
+    selectors: &HashMap<String, String>,
+    ty: Type,
+) -> Type {
     let is_local = |name: &str| {
         program.items.iter().any(|item| {
             matches!(item, Item::Declaration { name: declaration, .. } if declaration == name)
         })
     };
+    let recurse = |ty: Type| qualify(module, program, imports, selectors, ty);
     match ty {
         Type::Named(name) if is_local(&name) => Type::ImportedNamed { module, name },
-        Type::Named(name) => host_member_type(program, &name).unwrap_or(Type::Named(name)),
+        Type::Named(name) => {
+            let through_import = match name.split_once('.') {
+                Some((alias, exported)) if !selectors.contains_key(alias) => imports
+                    .get(alias)
+                    .map(|target| (*target, exported.to_owned())),
+                Some(_) => None,
+                None => selectors.get(&name).and_then(|exported| {
+                    imports.get(&name).map(|target| (*target, exported.clone()))
+                }),
+            };
+            match through_import {
+                Some((target, exported)) => Type::ImportedNamed {
+                    module: target,
+                    name: exported,
+                },
+                None => host_member_type(program, &name).unwrap_or(Type::Named(name)),
+            }
+        }
         Type::TypeName(name) if is_local(&name) => Type::ImportedTypeName { module, name },
-        Type::Alternative(types) => Type::Alternative(
-            types
-                .into_iter()
-                .map(|ty| qualify_local_type(module, program, ty))
-                .collect(),
-        ),
+        Type::Alternative(types) => Type::Alternative(types.into_iter().map(recurse).collect()),
         Type::Function {
             parameters,
             return_type,
         } => Type::Function {
-            parameters: parameters
-                .into_iter()
-                .map(|ty| qualify_local_type(module, program, ty))
-                .collect(),
-            return_type: Box::new(qualify_local_type(module, program, *return_type)),
+            parameters: parameters.into_iter().map(recurse).collect(),
+            return_type: Box::new(recurse(*return_type)),
         },
         Type::Vector {
             element,
             dimensions,
         } => Type::Vector {
-            element: Box::new(qualify_local_type(module, program, *element)),
+            element: Box::new(recurse(*element)),
             dimensions,
         },
         Type::Pointer { element, length } => Type::Pointer {
-            element: Box::new(qualify_local_type(module, program, *element)),
+            element: Box::new(recurse(*element)),
             length,
         },
         ty => ty,
