@@ -311,6 +311,27 @@ fn the_shared_cores_gate_ratchets_bn_rt_modules() {
             .contains("bn_rt module not in tests/bn_rt_modules.list")
     );
 
+    // A directory beside a listed module holds that module's submodules: no new module.
+    tree(
+        &root,
+        Some(("crates/bn_rt/src/arc/part.rs", "// submodule\n")),
+    );
+    assert!(
+        gate(&root).status.success(),
+        "a listed module's submodule directory must pass"
+    );
+
+    // A directory with no listed module beside it is a new module.
+    tree(
+        &root,
+        Some(("crates/bn_rt/src/domain/part.rs", "// logic\n")),
+    );
+    let output = gate(&root);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "bn_rt module not in tests/bn_rt_modules.list (move the logic to a core): domain"
+    ));
+
     tree(&root, None);
     fs::remove_file(root.join("crates/bn_rt/src/arc.rs")).expect("remove module");
     let output = gate(&root);

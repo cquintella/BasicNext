@@ -1212,7 +1212,6 @@ crates/bn_interp/src/helpers.rs	prose	value %{} is undefined
 crates/bn_interp/src/lib.rs	identifier	BN_ARC_TRACE
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start cannot declare parameters
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start must return VOID or INTEGER
-crates/bn_interp/src/lib.rs	prose	HOST.FileSystem is not provided by this host
 crates/bn_interp/src/lib.rs	prose	executable module requires FUNCTION Start
 crates/bn_interp/src/lib.rs	prose	filesystem policy root cannot be opened
 crates/bn_interp/src/numeric.rs	prose	boolean operation

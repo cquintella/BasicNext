@@ -11,6 +11,10 @@
 //! nor any ancestor can be renamed (verified on NTFS), so the full path keeps
 //! naming the components that were checked.
 
+// The parent module allows unsafe code for its own libc boundary; this file
+// uses none, so the lint is turned back on for it.
+#![deny(unsafe_code)]
+
 use super::{EntryKind, OpenMode, RootedDir, denied};
 use std::fs::{File, OpenOptions};
 use std::io;

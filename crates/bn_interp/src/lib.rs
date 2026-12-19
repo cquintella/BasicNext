@@ -216,6 +216,38 @@ impl HostEnv {
         self.policy.provides_keyboard()
     }
 
+    /// Refuses, before `Start`, a module that imports a capability this host
+    /// does not provide at all. A policy that denies every operation still
+    /// provides the capability: each operation then returns an `Error`.
+    ///
+    /// # Errors
+    ///
+    /// `HOST_CAPABILITY_UNAVAILABLE` at the first unprovided import.
+    pub(crate) fn refuse_unprovided(&self, module: &Module) -> Result<(), Diagnostic> {
+        let refusals = [
+            (
+                self.provides_filesystem(),
+                module.host_uses.filesystem,
+                bn_catalog::text("frontend", "msg.host_filesystem_not_provided"),
+            ),
+            (
+                self.provides_keyboard(),
+                module.host_uses.keyboard,
+                bn_catalog::keyboard::ERR_HOST_NOT_PROVIDED,
+            ),
+        ];
+        for (provided, used, message) in refusals {
+            if !provided && let Some(span) = used {
+                return Err(runtime_error(
+                    bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
+                    message,
+                    span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Creates an environment that denies the filesystem capability.
     #[must_use]
     pub fn without_filesystem(mut self) -> Self {
@@ -800,27 +832,7 @@ fn execute_with_host_inner(
         emitter,
         trap: debug_trap,
     } = observers;
-    // Only a host without the provider (`--no-filesystem`, a notebook
-    // kernel) fails before Start; a policy that denies every path still
-    // binds the capability and each operation returns an Error.
-    if !host.provides_filesystem()
-        && let Some(span) = module.host_uses.filesystem
-    {
-        return Err(runtime_error(
-            bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-            "HOST.FileSystem is not provided by this host",
-            span,
-        ));
-    }
-    if !host.provides_keyboard()
-        && let Some(span) = module.host_uses.keyboard
-    {
-        return Err(runtime_error(
-            bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-            bn_catalog::keyboard::ERR_HOST_NOT_PROVIDED,
-            span,
-        ));
-    }
+    host.refuse_unprovided(module)?;
     let start = module.entry().ok_or_else(|| {
         runtime_error(
             bn_diag::DiagId::START_NOT_FOUND,

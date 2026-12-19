@@ -74,3 +74,24 @@ fn a_declaration_inside_a_function_keeps_a_deferred_phi_after_its_label() {
     let expected = "define void @f() nounwind {\nb0:\nb1:\n  %x = phi i32 [ 1, %b0 ]\n  ret void\n}\ndeclare i32 @bn_test_member(ptr)\n";
     assert_eq!(module.render(), expected);
 }
+
+/// Every fixed-size `alloca` written through `assign` is reserved once at the
+/// top of the entry block, whatever block is open when it is asked for, so a
+/// slot used inside a loop cannot grow the stack per iteration.
+#[test]
+fn an_assigned_alloca_in_a_loop_block_lands_in_the_entry_block() {
+    let mut module = LlvmModule::new();
+    module.begin_function(LlvmFunction::new_definition("f", LlvmType::Void, vec![]));
+    module.label("b0");
+    module.emit(LlvmInst::Br {
+        dest: "loop".into(),
+    });
+    module.label("loop");
+    module.assign("slot", LlvmInst::alloca(LlvmType::I32));
+    module.emit(LlvmInst::Br {
+        dest: "loop".into(),
+    });
+    module.end_function();
+    let expected = "define void @f() nounwind {\nb0:\n  %slot = alloca i32\n  br label %loop\nloop:\n  br label %loop\n}\n";
+    assert_eq!(module.render(), expected);
+}

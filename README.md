@@ -199,6 +199,11 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 
 ## Release notes
 
+### 0.7.6a
+
+- **`HOST.Keyboard` corrections**: `PollKey()` never queues a modifier key or a Ctrl/Alt chord (except Backspace, Tab, Enter and Esc) on any host, and queues AltGr characters; Kitty keypad keys map to the portable codes; `IsDown` tracks each physical key (left and right modifiers on Windows, focus loss releases keys). The Kitty protocol is off by default and used with `BN_KEYBOARD_KITTY=1` only when the terminal answers the support query. Ctrl+Z restores the terminal before stopping and `fg` re-applies keyboard mode, discarding input typed while stopped; `SIGQUIT` and a termination signal received while stopped restore it too (`language/0.7/keyboard.md`).
+- **Compiled host calls in constant stack space**: `HOST.Env.Get`, `HOST.Env.Has`, `HOST.NumProcs`, `HOST.Exec.Run`, `HOST.Console.ReadAt` and `HOST.Net` calls inside long loops no longer exhaust the stack of a `bnc` program.
+
 ### 0.7.6
 
 - **`HOST.Keyboard` non-blocking input capability**: added `KeyAvailable() AS BOOLEAN OR Error`, `PollKey() AS INTEGER OR Error` (`0` when empty), `IsDown(code AS INTEGER) AS BOOLEAN OR Error`, and `Flush() AS VOID OR Error`, with 36 portable key and error constants (`KEY_NONE`, ASCII printable/control keys, navigation/function keys `1001..1022`, modifiers `KEY_SHIFT`/`KEY_CTRL`/`KEY_ALT`, `KEY_QUIT = 1099`, and `NOT_A_TTY`/`UNSUPPORTED`/`IO_ERROR`/`POLICY_DENIED`), bounded 1024-key queue, strict CSI/SS3/Kitty CSI-u and Win32 decoding, `host.keyboard.mode = "deny"` and sandbox policy integration, automatic `cbreak`/Kitty restoration on exit, `INPUT()`, REPL turns, and termination signals (`SIGINT`/`SIGTERM`/`SIGHUP`/Win32 console ctrl), and full `bni`/`bnc`/`bnr` parity (`language/0.7/keyboard.md`, `examples/keyboard_tour.bn`).

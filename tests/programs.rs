@@ -67,6 +67,8 @@ mod float32_literals;
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
 mod host_handle_release;
+#[path = "programs/host_out_slots.rs"]
+mod host_out_slots;
 #[path = "programs/host_registry.rs"]
 mod host_registry;
 #[path = "programs/host_without_import.rs"]

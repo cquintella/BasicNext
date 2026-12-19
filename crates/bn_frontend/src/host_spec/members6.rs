@@ -67,20 +67,23 @@ pub(super) fn declare_keyboard(catalog: &mut Catalog) {
     catalog.members.insert(
         bn_catalog::keyboard::CAPABILITY.into(),
         BTreeMap::from([
-            ("KeyAvailable".into(), member(Vec::new(), SpecType::Boolean)),
             (
-                "PollKey".into(),
+                bn_catalog::keyboard::MEMBER_KEY_AVAILABLE.into(),
+                member(Vec::new(), SpecType::Boolean),
+            ),
+            (
+                bn_catalog::keyboard::MEMBER_POLL_KEY.into(),
                 member(Vec::new(), SpecType::Integer(SpecIntegerType::Int32)),
             ),
             (
-                "IsDown".into(),
+                bn_catalog::keyboard::MEMBER_IS_DOWN.into(),
                 member(
                     vec![SpecType::Integer(SpecIntegerType::Int32)],
                     SpecType::Boolean,
                 ),
             ),
             (
-                "Flush".into(),
+                bn_catalog::keyboard::MEMBER_FLUSH.into(),
                 member(Vec::new(), SpecType::Named("VOID".into())),
             ),
         ]),

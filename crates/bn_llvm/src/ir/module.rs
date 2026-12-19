@@ -154,7 +154,10 @@ impl LlvmModule {
     /// Outside a function opened by [`Self::begin_function`] the alloca is
     /// emitted where it stands.
     pub(crate) fn entry_alloca(&mut self, dest: impl Into<String>, ty: LlvmType) {
-        let entry = InstructionEntry::assign(dest, LlvmInst::alloca(ty));
+        self.place_entry_alloca(InstructionEntry::assign(dest, LlvmInst::alloca(ty)));
+    }
+
+    fn place_entry_alloca(&mut self, entry: InstructionEntry) {
         if self.entry_pending {
             self.early_allocas.push(entry);
             return;
@@ -360,6 +363,18 @@ impl LlvmModule {
                         let _ = write!(out, "{piece}");
                     }
                 },
+                // The entry slots sit at the top of the entry block, where the
+                // location is still the function's line (the prologue's).
+                Piece::EntryAllocas(entries) => match scope {
+                    Some((_, location)) => {
+                        for entry in entries {
+                            let _ = writeln!(out, "{}", entry.clone().with_dbg(location.0));
+                        }
+                    }
+                    None => {
+                        let _ = write!(out, "{piece}");
+                    }
+                },
                 _ => {
                     let _ = write!(out, "{piece}");
                 }
@@ -388,8 +403,17 @@ impl fmt::Display for LlvmModule {
 }
 
 impl InstSink for LlvmModule {
+    /// A fixed-size `alloca` goes to the entry block of the open function
+    /// ([`LlvmModule::entry_alloca`]), so no emitter can reserve a slot once
+    /// per loop iteration; an `alloca` with a dynamic count stays in place,
+    /// since its count may be defined later in the function.
     fn assign(&mut self, dest: impl Into<String>, inst: LlvmInst) {
-        self.append(Piece::Instruction(InstructionEntry::assign(dest, inst)));
+        let entry = InstructionEntry::assign(dest, inst);
+        if matches!(entry.inst, LlvmInst::Alloca { count: None, .. }) {
+            self.place_entry_alloca(entry);
+        } else {
+            self.append(Piece::Instruction(entry));
+        }
     }
 
     fn emit(&mut self, inst: LlvmInst) {

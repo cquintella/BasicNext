@@ -88,151 +88,42 @@ pub(crate) fn lower_process_call(
             );
         }
         "HOST.Env.Has" => {
-            text.assign(format!("envhasout{dest}"), LlvmInst::alloca(I32));
-            text.assign(
-                format!("envhasrc{dest}"),
-                ENV_HAS.call([value_reg(arguments[0]), reg(format!("envhasout{dest}"))]),
-            );
-            text.assign(
-                format!("envhasval{dest}"),
-                LlvmInst::load(I32, reg(format!("envhasout{dest}"))),
-            );
-            text.assign(
-                format!("envhasext{dest}"),
-                LlvmInst::cast(CastOp::ZExt, I32, reg(format!("envhasval{dest}")), I64),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &LlvmOperand::reg(format!("envhasrc{dest}")),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::reg(format!("envhasext{dest}")),
-            );
+            let name = value_reg(arguments[0]);
+            emit_i32_out_call(text, destination, "envhas", CastOp::ZExt, |out| {
+                ENV_HAS.call([name, out])
+            });
         }
         bn_types::HOST_CONFIG_SET => {
-            let status = format!("configrc{dest}");
-            text.assign(
-                &status,
-                CONFIG_SET.call([value_reg(arguments[0]), value_reg(arguments[1])]),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &reg(status),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::int(0),
-            );
+            let call = CONFIG_SET.call([value_reg(arguments[0]), value_reg(arguments[1])]);
+            emit_status_call(text, destination, "configrc", call);
         }
         bn_catalog::keyboard::OP_KEY_AVAILABLE => {
             declare_runtime_fn(text, &KEYBOARD_KEY_AVAILABLE);
-            text.entry_alloca(format!("kbavailout{dest}"), I32);
-            text.assign(
-                format!("kbavailrc{dest}"),
-                KEYBOARD_KEY_AVAILABLE.call([reg(format!("kbavailout{dest}"))]),
-            );
-            text.assign(
-                format!("kbavailval{dest}"),
-                LlvmInst::load(I32, reg(format!("kbavailout{dest}"))),
-            );
-            text.assign(
-                format!("kbavailext{dest}"),
-                LlvmInst::cast(CastOp::ZExt, I32, reg(format!("kbavailval{dest}")), I64),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &LlvmOperand::reg(format!("kbavailrc{dest}")),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::reg(format!("kbavailext{dest}")),
-            );
+            emit_i32_out_call(text, destination, "kbavail", CastOp::ZExt, |out| {
+                KEYBOARD_KEY_AVAILABLE.call([out])
+            });
         }
         bn_catalog::keyboard::OP_POLL_KEY => {
             declare_runtime_fn(text, &KEYBOARD_POLL_KEY);
-            text.entry_alloca(format!("kbpollout{dest}"), I32);
-            text.assign(
-                format!("kbpollrc{dest}"),
-                KEYBOARD_POLL_KEY.call([reg(format!("kbpollout{dest}"))]),
-            );
-            text.assign(
-                format!("kbpollval{dest}"),
-                LlvmInst::load(I32, reg(format!("kbpollout{dest}"))),
-            );
-            text.assign(
-                format!("kbpollext{dest}"),
-                LlvmInst::cast(CastOp::SExt, I32, reg(format!("kbpollval{dest}")), I64),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &LlvmOperand::reg(format!("kbpollrc{dest}")),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::reg(format!("kbpollext{dest}")),
-            );
+            emit_i32_out_call(text, destination, "kbpoll", CastOp::SExt, |out| {
+                KEYBOARD_POLL_KEY.call([out])
+            });
         }
         bn_catalog::keyboard::OP_IS_DOWN => {
             declare_runtime_fn(text, &KEYBOARD_IS_DOWN);
             let code_arg = console_i32_arg(text, analysis, arguments[0]);
-            text.entry_alloca(format!("kbdownout{dest}"), I32);
-            text.assign(
-                format!("kbdownrc{dest}"),
-                KEYBOARD_IS_DOWN.call([code_arg, reg(format!("kbdownout{dest}"))]),
-            );
-            text.assign(
-                format!("kbdownval{dest}"),
-                LlvmInst::load(I32, reg(format!("kbdownout{dest}"))),
-            );
-            text.assign(
-                format!("kbdownext{dest}"),
-                LlvmInst::cast(CastOp::ZExt, I32, reg(format!("kbdownval{dest}")), I64),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &LlvmOperand::reg(format!("kbdownrc{dest}")),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::reg(format!("kbdownext{dest}")),
-            );
+            emit_i32_out_call(text, destination, "kbdown", CastOp::ZExt, |out| {
+                KEYBOARD_IS_DOWN.call([code_arg, out])
+            });
         }
         bn_catalog::keyboard::OP_FLUSH => {
             declare_runtime_fn(text, &KEYBOARD_FLUSH);
-            let status = format!("kbflushrc{dest}");
-            text.assign(&status, KEYBOARD_FLUSH.call([]));
-            emit_status_result(
-                text,
-                destination,
-                &reg(status),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::int(0),
-            );
+            emit_status_call(text, destination, "kbflushrc", KEYBOARD_FLUSH.call([]));
         }
         "HOST.NumProcs" => {
-            text.assign(format!("numprocsout{dest}"), LlvmInst::alloca(I32));
-            text.assign(
-                format!("numprocsrc{dest}"),
-                HOST_NUM_PROCS.call([reg(format!("numprocsout{dest}"))]),
-            );
-            text.assign(
-                format!("numprocsval{dest}"),
-                LlvmInst::load(I32, reg(format!("numprocsout{dest}"))),
-            );
-            text.assign(
-                format!("numprocsext{dest}"),
-                LlvmInst::cast(CastOp::SExt, I32, reg(format!("numprocsval{dest}")), I64),
-            );
-            emit_status_result(
-                text,
-                destination,
-                &LlvmOperand::reg(format!("numprocsrc{dest}")),
-                None,
-                &LlvmOperand::null(),
-                &LlvmOperand::reg(format!("numprocsext{dest}")),
-            );
+            emit_i32_out_call(text, destination, "numprocs", CastOp::SExt, |out| {
+                HOST_NUM_PROCS.call([out])
+            });
         }
         "HOST.Exec.Run" => {
             let vector = vector_ty();
@@ -461,3 +352,56 @@ pub(crate) const CONSOLE_FAILURES: &[bn_diag::DiagId] = &[
     bn_diag::DiagId::NUMERIC_OVERFLOW,
     bn_diag::DiagId::EXECUTION_POLICY_DENIED,
 ];
+
+/// Lowers a runtime call that returns a status and writes one `i32` through
+/// its last (out) parameter: the out-slot is reserved in the entry block,
+/// `<prefix>rc = call(<prefix>out)`, and the result is the `INTEGER` or
+/// `BOOLEAN OR Error` built from the status and the slot widened by `extend`.
+fn emit_i32_out_call(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    prefix: &str,
+    extend: CastOp,
+    call: impl FnOnce(LlvmOperand) -> LlvmInst,
+) {
+    let dest = destination.0;
+    let out = format!("{prefix}out{dest}");
+    let status = format!("{prefix}rc{dest}");
+    let loaded = format!("{prefix}val{dest}");
+    let widened = format!("{prefix}ext{dest}");
+    text.entry_alloca(out.clone(), I32);
+    text.assign(status.clone(), call(LlvmOperand::reg(out.clone())));
+    text.assign(loaded.clone(), LlvmInst::load(I32, LlvmOperand::reg(out)));
+    text.assign(
+        widened.clone(),
+        LlvmInst::cast(extend, I32, LlvmOperand::reg(loaded), I64),
+    );
+    emit_status_result(
+        text,
+        destination,
+        &LlvmOperand::reg(status),
+        None,
+        &LlvmOperand::null(),
+        &LlvmOperand::reg(widened),
+    );
+}
+
+/// Lowers a runtime call that only returns a status: `<status><dest> = call`,
+/// and the result is `VOID OR Error`.
+fn emit_status_call(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    status: &str,
+    call: LlvmInst,
+) {
+    let status = format!("{status}{}", destination.0);
+    text.assign(status.clone(), call);
+    emit_status_result(
+        text,
+        destination,
+        &LlvmOperand::reg(status),
+        None,
+        &LlvmOperand::null(),
+        &LlvmOperand::int(0),
+    );
+}

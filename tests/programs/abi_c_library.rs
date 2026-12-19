@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use super::support::{TestDir, bnc, bni, run, workspace_root};
+use super::support::{TestDir, bnc, bni, prerequisites, run, workspace_root};
 
 const LINE: &str = "abi-c\n";
 const HEADER_MARK: &str = "/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */";
@@ -142,6 +142,41 @@ fn stdout_of(directory: &TestDir, backend: &str) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+/// `bnc` searches a sibling profile first (an optimized build looks in
+/// `target/release` before `target/debug`), so a stale copy there would be
+/// linked against the pinned runtime of the build under test.
+#[test]
+fn the_harness_links_the_fixture_archives_of_the_build_under_test() {
+    let command = bnc();
+    let envs: Vec<_> = command.get_envs().collect();
+    let profile = prerequisites::profile_dir(&workspace_root());
+    for (setting, archive) in [
+        ("BN_ABI_C_LIB", "bn_abi_c"),
+        ("BN_ABI_SHAPES_LIB", "bn_abi_shapes"),
+    ] {
+        let file_name = if cfg!(windows) {
+            format!("{archive}.lib")
+        } else {
+            format!("lib{archive}.a")
+        };
+        let pinned = envs
+            .iter()
+            .find(|(name, _)| *name == setting)
+            .and_then(|(_, value)| *value)
+            .unwrap_or_else(|| panic!("bnc() does not pin {setting}"));
+        assert_eq!(
+            Path::new(pinned),
+            profile.join(&file_name),
+            "{setting} is not the build under test's archive"
+        );
+        assert!(
+            Path::new(pinned).is_file(),
+            "{} is missing",
+            pinned.display()
+        );
+    }
 }
 
 #[test]
@@ -1045,6 +1080,8 @@ fn assert_rogue_runtime_rejected(root: &Path, header: &Path, profile_dir: &Path,
         bnc()
             .env("BN_HOME", root)
             .env_remove("BN_RT_LIB")
+            // The poisoned provider archive is found through BN_HOME.
+            .env_remove("BN_ABI_SHAPES_LIB")
             .arg(root.join("main.bn"))
             .arg("-o")
             .arg(&artifact)

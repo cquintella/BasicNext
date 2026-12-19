@@ -211,24 +211,7 @@ impl InteractiveSession {
         output: &mut dyn Write,
     ) -> Result<ExecutionResult, Diagnostic> {
         let module = validated.as_module();
-        if !self.host.provides_filesystem()
-            && let Some(span) = module.host_uses.filesystem
-        {
-            return Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                bn_catalog::text("frontend", "msg.host_filesystem_not_provided"),
-                span,
-            ));
-        }
-        if !self.host.provides_keyboard()
-            && let Some(span) = module.host_uses.keyboard
-        {
-            return Err(runtime_error(
-                bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,
-                bn_catalog::keyboard::ERR_HOST_NOT_PROVIDED,
-                span,
-            ));
-        }
+        self.host.refuse_unprovided(module)?;
 
         let start = module.entry().ok_or_else(|| {
             runtime_error(
@@ -315,12 +298,10 @@ impl InteractiveSession {
         }
         executor.drain_async_outputs();
 
-        // 5. Restore providers back to session and release keyboard turn ref-count
+        // 5. Restore providers back to session (the keyboard turn guard
+        // restores the terminal when this turn ends, on every path).
         self.libraries = executor.libraries;
         self.hosts = executor.hosts;
-        if let Some(keyboard) = self.hosts.get_mut("Keyboard") {
-            keyboard.close_all();
-        }
 
         // 6. Handle failure with transactional rollback
         let flow = match flow_result {
