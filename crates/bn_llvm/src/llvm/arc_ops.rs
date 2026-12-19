@@ -212,9 +212,28 @@ pub(crate) fn emit_ownership(
         // One loop over the elements, whatever their number: unrolling grew
         // the code with the vector's length on every retain and release.
         let data = LlvmOperand::reg(format!("{tag}_data"));
-        let count_len = usize::try_from(count).expect("vector length fits usize");
+        // A vector whose length is known only at run time (a local `LET v AS
+        // T[n]`, one dimension) carries it in field 1 of `{ ptr, i32 }`.
+        let count = if super::vectors::is_dynamic_vector(ty) {
+            text.assign(
+                format!("{tag}_len32"),
+                LlvmInst::extract(llvm(ty), operand.clone(), 1),
+            );
+            text.assign(
+                format!("{tag}_len"),
+                LlvmInst::cast(
+                    crate::ir::CastOp::ZExt,
+                    I32,
+                    LlvmOperand::reg(format!("{tag}_len32")),
+                    I64,
+                ),
+            );
+            LlvmOperand::reg(format!("{tag}_len"))
+        } else {
+            LlvmOperand::int(i64::try_from(count).expect("vector length fits i64"))
+        };
         let walk = format!("{tag}_walk");
-        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+        super::counted_loop::emit_loop_to(text, state, &walk, &count, |text, state, at| {
             let element_reg = format!("{walk}_element");
             text.assign(
                 format!("{element_reg}_ptr"),

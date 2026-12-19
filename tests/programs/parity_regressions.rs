@@ -2187,13 +2187,10 @@ END FUNCTION
 }
 
 fn assert_unsupported_dynamic_vectors(directory: &TestDir) {
-    // Unsupported dynamic 1D vector forms (ARC elements, STRUCT elements, escaping/copy) are
+    // Unsupported dynamic 1D vector forms (STRUCT elements, escaping/copy) are
     // rejected cleanly at compile time instead of hanging, dereferencing NULL, or UAF.
+    // STRING elements are supported; tests/values/ownership_matrix.rs runs them.
     for (name, source) in [
-        (
-            "dynvec_string.bn",
-            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS STRING[n]\nPRINT LEN(v)\nEND FUNCTION\n",
-        ),
         (
             "dynvec_struct.bn",
             "STRUCT Pair\n    PUBLIC a AS INTEGER\n    PUBLIC b AS INTEGER\nEND STRUCT\nFUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS Pair[n]\nPRINT v[0].a\nEND FUNCTION\n",

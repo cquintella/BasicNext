@@ -569,7 +569,8 @@ fn native_ownership_runs_clean_under_address_sanitizer() {
 /// `AS STRING` of a number, a function returning one), held every way
 /// (`LET`, assignment, a temporary nobody stores, `RETURN`), next to the
 /// shapes that share a buffer (`AS STRING` of a STRING, a parameter, a
-/// literal). R1 (2026-10-29): a stored concatenation kept one reference too
+/// literal), and STRING vectors whose length is known only at run time. R1
+/// (2026-10-29): a stored concatenation kept one reference too
 /// many and never freed its buffer.
 const STRING_CELLS: &[(&str, &str, &str)] = &[
     (
@@ -607,6 +608,16 @@ const STRING_CELLS: &[(&str, &str, &str)] = &[
         "PRINT Local(), Same(Local()), Either(TRUE), Either(FALSE)",
         "ab ab xy lit\n",
     ),
+    (
+        "run-time length STRING vector",
+        "LET n AS INTEGER = 3\n    LET v AS STRING[n]\n    v[1] = \"a\" + \"b\"\n    v[2] = v[1] + \"c\"\n    v[1] = \"x\" + \"y\"\n    PRINT LEN(v), v[0] = \"\", v[1], v[2]",
+        "3 TRUE xy abc\n",
+    ),
+    (
+        "run-time length STRING vector made again in a loop and passed on",
+        "FOR i AS INTEGER = 0 TO 2\n        LET v AS STRING[i]\n        FOR j AS INTEGER = 0 TO i - 1\n            v[j] = \"n\" + (j AS STRING)\n        END FOR\n        PRINT LEN(v), Joined(v)\n    END FOR",
+        "0 \n1 n0\n2 n0n1\n",
+    ),
 ];
 
 const STRING_FUNCTIONS: &str = "FUNCTION Local() AS STRING
@@ -623,6 +634,14 @@ FUNCTION Either(fresh AS BOOLEAN) AS STRING
         RETURN \"x\" + \"y\"
     END IF
     RETURN \"lit\"
+END FUNCTION
+
+FUNCTION Joined(values AS STRING[]) AS STRING
+    LET text AS STRING = \"\"
+    FOR k AS INTEGER = 0 TO LEN(values) - 1
+        text = text + values[k]
+    END FOR
+    RETURN text
 END FUNCTION
 
 ";

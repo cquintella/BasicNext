@@ -275,7 +275,7 @@ pub(crate) fn lower_scalar_instruction(
                 ),
             );
             let buf_reg = O::reg(format!("dynvecbuf{dest}"));
-            let has_len = I::icmp(ICmpCond::Sgt, T::I64, len_i64, O::int(0));
+            let has_len = I::icmp(ICmpCond::Sgt, T::I64, len_i64.clone(), O::int(0));
             let is_null = I::icmp(ICmpCond::Eq, T::Ptr, buf_reg.clone(), O::null());
             text.assign(format!("dynveclenpos{dest}"), has_len);
             text.assign(format!("dynvecnull{dest}"), is_null);
@@ -299,7 +299,26 @@ pub(crate) fn lower_scalar_instruction(
                     Fact::Text(bn_catalog::text("llvm", "msg.vector_allocation_failed").into()),
                 )],
             );
-            text.emit(I::store(T::Ptr, buf_reg, owned_slot));
+            text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
+
+            // calloc's zero bits are the default of every admitted element
+            // but STRING, which defaults to "" as a scalar STRING does: one
+            // loop stores the immortal empty payload in every slot.
+            if **element == Type::String {
+                let tag = format!("dynvecdefstring{dest}");
+                super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
+                        I::gep(T::Ptr, buf_reg.clone(), vec![(T::I64, at.clone())]),
+                    );
+                    text.emit(I::store(
+                        T::Ptr,
+                        crate::layout::string_payload(".bn_empty"),
+                        O::reg(slot),
+                    ));
+                });
+            }
 
             // Construct fat vector { ptr, i32 }
             let fat = T::struct_of([T::Ptr, T::I32]);

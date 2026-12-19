@@ -65,7 +65,6 @@ pub(crate) fn validate_instruction(
                 if ty_dimensions.len() == 1
                     && dimensions.is_empty()
                     && dynamic_dimensions.len() == 1
-                    && !arc_ops::holds_references(module, element)
                     && crate::layout::struct_owner(module, element).is_none()
                     && llvm_type(ty).is_some()
                     && llvm_type(element).is_some_and(|element| matches!(

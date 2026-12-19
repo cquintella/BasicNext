@@ -20,9 +20,21 @@ pub(crate) fn emit_counted_loop(
     state: &mut EmissionState,
     tag: &str,
     count: usize,
-    mut body: impl FnMut(&mut LlvmModule, &mut EmissionState, &LlvmOperand),
+    body: impl FnMut(&mut LlvmModule, &mut EmissionState, &LlvmOperand),
 ) {
     let count = i64::try_from(count).expect("vector length fits i64");
+    emit_loop_to(text, state, tag, &LlvmOperand::int(count), body);
+}
+
+/// As [`emit_counted_loop`], for a count known only at run time: `count` is
+/// an `i64` operand, compared before every step.
+pub(crate) fn emit_loop_to(
+    text: &mut LlvmModule,
+    state: &mut EmissionState,
+    tag: &str,
+    count: &LlvmOperand,
+    mut body: impl FnMut(&mut LlvmModule, &mut EmissionState, &LlvmOperand),
+) {
     let slot = format!("{tag}_index");
     let (head, step, end) = (
         format!("{tag}_head"),
@@ -45,7 +57,7 @@ pub(crate) fn emit_counted_loop(
             ICmpCond::Ult,
             LlvmType::I64,
             LlvmOperand::reg(&at),
-            LlvmOperand::int(count),
+            count.clone(),
         ),
     );
     text.emit(LlvmInst::CondBr {
