@@ -163,6 +163,7 @@ const ERROR_DIRECTORY: i32 = 267;
 /// be renamed or replaced, or a directory with no name to act on (a policy
 /// root, a drive root). Windows sets no DACL on what it creates: the entry
 /// inherits the parent's.
+#[derive(Debug)]
 pub(crate) struct Anchor {
     path: PathBuf,
     is_root: bool,
@@ -233,12 +234,17 @@ impl Anchor {
         })
     }
 
-    fn named(&self) -> io::Result<&Path> {
+    pub(super) fn named(&self) -> io::Result<&Path> {
         if self.is_root {
             Err(denied(bn_catalog::text("file", "entry.root_not_target")))
         } else {
             Ok(&self.path)
         }
+    }
+
+    pub(super) fn pin_parent(&self) -> io::Result<File> {
+        let parent = self.named()?.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        open_component(parent, Kind::Directory)
     }
 
     pub(crate) fn kind(&self) -> io::Result<EntryKind> {

@@ -262,15 +262,15 @@ pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -
 /// an unknown/closed handle, or the mapped `HOST_ERR_*` code on I/O failure.
 pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
 
-/// Creates `path` as a new owner-only regular file (the semantics of
-/// `FS.OpenNew`) under the live host write policy and writes its host-owned
-/// handle into `*out_file`.
+/// Stages a new owner-only regular file for `path` under the live host
+/// write policy and writes its host-owned handle into `*out_file`.
 ///
 /// Consumer: native providers writing derived data that must never be left
 /// partial (they take it back with [`BnFileDiscard`]).
 /// Ownership/lifetime: as [`BnFileOpen`]; the handle belongs to the calling
-/// library, counts in the library-file bound and is closed by `file_close`
-/// (keeping the file) or `file_discard` (removing it).
+/// library and counts in the library-file bound. Explicit `file_close`
+/// publishes the output without replacement. Discard or shutdown removes
+/// the stage without acting on the destination.
 /// Failure: sets `*out_file = 0` before any check. Returns
 /// [`HOST_ERR_INVALID_INPUT`] on a null/empty/invalid path or null `out_file`,
 /// [`HOST_ERR_ALREADY_EXISTS`] when any entry (a symbolic link included) is at

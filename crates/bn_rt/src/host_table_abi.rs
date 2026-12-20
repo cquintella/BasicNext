@@ -108,19 +108,25 @@ pub trait HostServices {
     ///
     /// The policy refuses the path, or the open failed.
     fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File>;
-    /// Creates `path` as a new owner-only regular file under the policy's
-    /// write rules (`FS.OpenNew`).
+    /// Stages a new owner-only regular file under the policy's write rules.
     ///
     /// # Errors
     ///
     /// An entry is already there, the policy refuses the path, or the create failed.
-    fn create_private_path(&self, path: &Path) -> io::Result<File>;
-    /// Removes the regular file at `path` under the policy's write rules.
+    fn create_private_path(
+        &self,
+        path: &Path,
+    ) -> io::Result<(File, crate::secure_fs::PrivateOutput)>;
+    /// Publishes a staged output under the current filesystem policy.
     ///
     /// # Errors
-    ///
-    /// The policy refuses the path, or the remove failed.
-    fn remove_path(&self, path: &Path) -> io::Result<()>;
+    /// The destination is refused, occupied, or cannot be published atomically.
+    fn publish_private_path(
+        &self,
+        path: &Path,
+        file: File,
+        output: crate::secure_fs::PrivateOutput,
+    ) -> io::Result<()>;
     /// Whether the policy lets a library read the absolute `path`, or write it
     /// when `write` (`path_authorize`); nothing is opened.
     ///
@@ -205,10 +211,23 @@ pub const MAX_OPEN_LIBRARY_FILES: usize = 256;
 #[derive(Debug)]
 struct OpenFile {
     owner: Box<[u8]>,
-    file: Arc<Mutex<File>>,
-    /// The absolute path of a file `file_create_private` made, which only
-    /// `file_discard` removes; `None` for any other file.
-    private: Option<PathBuf>,
+    file: Arc<Mutex<Option<File>>>,
+    private: Option<(PathBuf, crate::secure_fs::PrivateOutput)>,
+}
+
+impl OpenFile {
+    fn take_file(&self) -> Option<File> {
+        self.file
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl Drop for OpenFile {
+    fn drop(&mut self) {
+        drop(self.take_file());
+    }
 }
 
 impl Default for HostFiles {
@@ -264,15 +283,16 @@ impl HostFiles {
         owner: &[u8],
         file: File,
         path: PathBuf,
+        output: crate::secure_fs::PrivateOutput,
     ) -> io::Result<u64> {
-        self.insert_entry(owner, file, Some(path))
+        self.insert_entry(owner, file, Some((path, output)))
     }
 
     fn insert_entry(
         &mut self,
         owner: &[u8],
         file: File,
-        private: Option<PathBuf>,
+        private: Option<(PathBuf, crate::secure_fs::PrivateOutput)>,
     ) -> io::Result<u64> {
         if self.files.len() >= MAX_OPEN_LIBRARY_FILES {
             return Err(io::Error::other(bn_catalog::text(
@@ -287,7 +307,7 @@ impl HostFiles {
         self.next = next;
         let open = OpenFile {
             owner: owner.into(),
-            file: Arc::new(Mutex::new(file)),
+            file: Arc::new(Mutex::new(Some(file))),
             private,
         };
         drop(self.files.insert(handle, open));
@@ -296,7 +316,7 @@ impl HostFiles {
 
     /// The file behind `handle`, when `owner` opened it: another library's
     /// handle is unknown to the caller.
-    pub(crate) fn get_for(&self, owner: &[u8], handle: u64) -> Option<Arc<Mutex<File>>> {
+    pub(crate) fn get_for(&self, owner: &[u8], handle: u64) -> Option<Arc<Mutex<Option<File>>>> {
         self.files
             .get(&handle)
             .filter(|open| *open.owner == *owner)
@@ -304,22 +324,20 @@ impl HostFiles {
     }
 
     /// Takes `handle` out of the table when `owner` created it with
-    /// `file_create_private`, giving the path to remove; any other handle is
+    /// `file_create_private`, giving back the staged output; any other handle is
     /// left as it is.
-    fn discard_for(&mut self, owner: &[u8], handle: u64) -> Option<PathBuf> {
+    fn discard_for(&mut self, owner: &[u8], handle: u64) -> Option<OpenFile> {
         let open = self.files.get(&handle)?;
         if *open.owner != *owner || open.private.is_none() {
             return None;
         }
-        self.files.remove(&handle).and_then(|open| open.private)
+        self.files.remove(&handle)
     }
 
     /// Closes `handle` when `owner` opened it.
-    fn remove_for(&mut self, owner: &[u8], handle: u64) -> bool {
-        if self.get_for(owner, handle).is_none() {
-            return false;
-        }
-        self.files.remove(&handle).is_some()
+    fn remove_for(&mut self, owner: &[u8], handle: u64) -> Option<OpenFile> {
+        self.get_for(owner, handle)?;
+        self.files.remove(&handle)
     }
 
     #[cfg(test)]
@@ -328,13 +346,13 @@ impl HostFiles {
     }
 
     #[cfg(test)]
-    pub(crate) fn get(&self, handle: u64) -> Option<Arc<Mutex<File>>> {
+    pub(crate) fn get(&self, handle: u64) -> Option<Arc<Mutex<Option<File>>>> {
         self.get_for(&[], handle)
     }
 
     #[cfg(test)]
     fn remove(&mut self, handle: u64) -> bool {
-        self.remove_for(&[], handle)
+        self.remove_for(&[], handle).is_some()
     }
 
     #[cfg(test)]
@@ -490,8 +508,10 @@ fn open_entry<S: HostServices>(
         }
         services.with_files(|files, _| files.reserve())?;
         let opened = match opening {
-            Opening::Mode(mode) => services.open_path(&path, mode),
-            Opening::Private => services.create_private_path(&path),
+            Opening::Mode(mode) => services.open_path(&path, mode).map(|file| (file, None)),
+            Opening::Private => services
+                .create_private_path(&path)
+                .map(|(file, stage)| (file, Some(stage))),
         };
         let opened = match opened {
             Ok(opened) => opened,
@@ -500,19 +520,14 @@ fn open_entry<S: HostServices>(
                 return Err(failure);
             }
         };
-        let kept = services.with_files(|files, owner| {
+        let (file, stage) = opened;
+        services.with_files(|files, owner| {
             files.unreserve();
-            match opening {
-                Opening::Mode(_) => files.insert_for(owner, opened),
-                Opening::Private => files.insert_private_for(owner, opened, path.clone()),
+            match stage {
+                None => files.insert_for(owner, file),
+                Some(stage) => files.insert_private_for(owner, file, path, stage),
             }
-        });
-        if kept.is_err() && matches!(opening, Opening::Private) {
-            // The file was created but no handle owns it: take it back so a
-            // refused create leaves nothing behind.
-            let _ = services.remove_path(&path);
-        }
-        kept
+        })
     })
 }
 
@@ -575,13 +590,18 @@ extern "C" fn file_discard<S: HostServices>(host: *mut c_void, file: u64) -> i32
     guarded(HOST_ERR_OTHER, || {
         // The entry leaves the table (closing the file once no read or write
         // holds it) before the path is removed.
-        let Some(path) = with_services::<S, _>(host, |services| {
+        let Some(mut opened) = with_services::<S, _>(host, |services| {
             services.with_files(|files, owner| files.discard_for(owner, file))
         }) else {
             return fail::<S>(host, error(io::ErrorKind::BrokenPipe));
         };
-        let removed = with_services::<S, _>(host, |services| services.remove_path(&path));
-        finish::<S>(host, removed)
+        drop(opened.take_file());
+        let outcome = opened
+            .private
+            .take()
+            .ok_or_else(|| error(io::ErrorKind::BrokenPipe))
+            .and_then(|(_, stage)| stage.discard());
+        finish::<S>(host, outcome)
     })
 }
 
@@ -633,7 +653,10 @@ fn read_into(opened: &mut File, buffer: &mut [u8]) -> io::Result<i64> {
     i64::try_from(count).map_err(|_| error(io::ErrorKind::InvalidInput))
 }
 
-fn open_handle<S: HostServices>(host: *mut c_void, file: u64) -> io::Result<Arc<Mutex<File>>> {
+fn open_handle<S: HostServices>(
+    host: *mut c_void,
+    file: u64,
+) -> io::Result<Arc<Mutex<Option<File>>>> {
     with_services::<S, _>(host, |services| {
         services.with_files(|files, owner| files.get_for(owner, file))
     })
@@ -662,7 +685,12 @@ extern "C" fn file_read<S: HostServices>(
         };
         let read = open_handle::<S>(host, file).and_then(|opened| {
             let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
-            read_into(&mut opened, slice)
+            read_into(
+                opened
+                    .as_mut()
+                    .ok_or_else(|| error(io::ErrorKind::BrokenPipe))?,
+                slice,
+            )
         });
         match read {
             Ok(count) => {
@@ -689,7 +717,10 @@ extern "C" fn file_write<S: HostServices>(
         };
         let written = open_handle::<S>(host, file).and_then(|opened| {
             let mut opened = opened.lock().unwrap_or_else(PoisonError::into_inner);
-            opened.write_all(slice)
+            opened
+                .as_mut()
+                .ok_or_else(|| error(io::ErrorKind::BrokenPipe))?
+                .write_all(slice)
         });
         finish::<S>(host, written)
     })
@@ -697,13 +728,26 @@ extern "C" fn file_write<S: HostServices>(
 
 extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
     guarded(HOST_ERR_OTHER, || {
-        if with_services::<S, _>(host, |services| {
+        let Some(mut opened) = with_services::<S, _>(host, |services| {
             services.with_files(|files, owner| files.remove_for(owner, file))
-        }) {
-            BN_OK
-        } else {
-            HOST_REFUSED
-        }
+        }) else {
+            return HOST_REFUSED;
+        };
+        let file = opened.take_file();
+        let outcome = match opened.private.take() {
+            None => Ok(()),
+            Some((path, stage)) => with_services::<S, _>(host, |services| {
+                if !services.allows(POLICY_FILESYSTEM) {
+                    return Err(error(io::ErrorKind::PermissionDenied));
+                }
+                services.publish_private_path(
+                    &path,
+                    file.ok_or_else(|| error(io::ErrorKind::BrokenPipe))?,
+                    stage,
+                )
+            }),
+        };
+        finish::<S>(host, outcome)
     })
 }
 

@@ -403,15 +403,7 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
             bn_abi::BN_OK
         );
         assert_ne!(handle, 0);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(dir.join("new.bin"))
-                .expect("meta")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o077, 0, "owner-only file");
-        }
+        assert!(!dir.join("new.bin").exists(), "not yet published");
         assert_eq!(
             (table.file_write)(host, handle, b"partial".as_ptr(), 7),
             bn_abi::BN_OK
@@ -468,6 +460,15 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
         dir.join("closed.bin").exists(),
         "file_close keeps a private file"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(dir.join("closed.bin"))
+            .expect("published metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "owner-only file");
+    }
     assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -506,16 +507,23 @@ fn library_call_private_file_is_discarded_only_by_the_library_that_created_it() 
         );
     });
     assert!(
-        dir.join("held.bin").exists(),
-        "another library's discard removes nothing"
+        !dir.join("held.bin").exists(),
+        "the destination stays private"
     );
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
-        assert_eq!((table.file_discard)(ctx.host_context, kept), bn_abi::BN_OK);
+        assert_eq!(
+            (table.file_write)(ctx.host_context, kept, b"ok".as_ptr(), 2),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_close)(ctx.host_context, kept), bn_abi::BN_OK);
     });
-    assert!(!dir.join("held.bin").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("held.bin")).expect("published output"),
+        "ok"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

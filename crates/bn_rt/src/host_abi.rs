@@ -69,14 +69,22 @@ impl HostServices for ProgramHost {
         crate::policy::open_path(path, mode)
     }
 
-    fn create_private_path(&self, path: &Path) -> io::Result<File> {
-        use bn_core_fs::FsEntryPolicy as _;
-        crate::policy::current().fs().create_private_file(path)
+    fn create_private_path(
+        &self,
+        path: &Path,
+    ) -> io::Result<(File, crate::secure_fs::PrivateOutput)> {
+        crate::policy::current().fs().stage_private_output(path)
     }
 
-    fn remove_path(&self, path: &Path) -> io::Result<()> {
-        use bn_core_fs::FsEntryPolicy as _;
-        crate::policy::current().fs().remove_file(path)
+    fn publish_private_path(
+        &self,
+        path: &Path,
+        file: File,
+        output: crate::secure_fs::PrivateOutput,
+    ) -> io::Result<()> {
+        crate::policy::current()
+            .fs()
+            .publish_private_output(path, file, output)
     }
 
     fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()> {

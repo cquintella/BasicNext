@@ -1135,6 +1135,7 @@
     "bn_rt::lib/bn_rt::host_abi::tests::host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_file_open_and_read_obey_policy_without_leaking_handles",
     "bn_rt::lib/bn_rt::host_abi::tests::host_private_files_are_exclusive_bounded_and_discarded_only_when_created_private",
+    "bn_rt::lib/bn_rt::host_abi::tests::host_private_file_is_published_only_by_close",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_files_are_owner_only_and_discarded_but_never_by_close",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_obeys_the_write_policy",
     "bn_interp::lib/bn_interp::library_call::tests::library_call_private_file_creation_refuses_existing_entries_and_invalid_input",

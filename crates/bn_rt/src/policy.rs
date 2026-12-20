@@ -242,7 +242,7 @@ impl FsPolicy {
 
     /// The anchor of `path` in the read or the write roots: the root walk
     /// when the scope is rooted, a plain open otherwise.
-    fn anchor(&self, path: &Path, write: bool) -> io::Result<Anchor> {
+    pub(crate) fn anchor(&self, path: &Path, write: bool) -> io::Result<Anchor> {
         if write && self.read_only {
             return Err(denied(fs_writes_denied()));
         }

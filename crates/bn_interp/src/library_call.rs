@@ -381,14 +381,20 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().open(path, mode)
     }
 
-    fn create_private_path(&self, path: &Path) -> io::Result<File> {
-        use bn_rt::FsEntryPolicy as _;
-        self.policy.fs().create_private_file(path)
+    fn create_private_path(
+        &self,
+        path: &Path,
+    ) -> io::Result<(File, bn_rt::secure_fs::PrivateOutput)> {
+        self.policy.fs().stage_private_output(path)
     }
 
-    fn remove_path(&self, path: &Path) -> io::Result<()> {
-        use bn_rt::FsEntryPolicy as _;
-        self.policy.fs().remove_file(path)
+    fn publish_private_path(
+        &self,
+        path: &Path,
+        file: File,
+        output: bn_rt::secure_fs::PrivateOutput,
+    ) -> io::Result<()> {
+        self.policy.fs().publish_private_output(path, file, output)
     }
 
     fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()> {

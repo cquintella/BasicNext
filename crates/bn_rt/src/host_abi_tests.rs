@@ -552,6 +552,71 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     reason = "tests file_create_private and file_discard host-table slots of a compiled program"
 )]
 #[test]
+fn host_private_file_is_published_only_by_close() {
+    let _guard = crate::policy::reset_for_tests();
+    let mut dir = None;
+    for index in 0..crate::host_table_abi::MAX_OPEN_LIBRARY_FILES {
+        let candidate = std::env::temp_dir().join(format!(
+            "bn-host-abi-publish-{}-{index}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                dir = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("create temp directory: {error}"),
+        }
+    }
+    let dir = dir.expect("available temporary directory");
+    let path = dir.join("result.bin");
+    let destination = CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let mut file = 0;
+    assert_eq!(
+        (table.file_create_private)(context, destination.as_ptr(), &raw mut file),
+        BN_OK
+    );
+    assert_eq!(
+        (table.file_write)(context, file, b"complete".as_ptr(), 8),
+        BN_OK
+    );
+    assert!(!path.exists(), "private output is visible before close");
+    assert_eq!((table.file_close)(context, file), BN_OK);
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("published file"),
+        "complete"
+    );
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 1);
+
+    let occupied_path = dir.join("occupied-at-close.bin");
+    let occupied = CString::new(occupied_path.to_string_lossy().as_bytes()).expect("cstr");
+    assert_eq!(
+        (table.file_create_private)(context, occupied.as_ptr(), &raw mut file),
+        BN_OK
+    );
+    assert!(!occupied_path.exists());
+    std::fs::write(&occupied_path, b"existing output").expect("create competing output");
+    assert_eq!(
+        (table.file_close)(context, file),
+        bn_abi::HOST_ERR_ALREADY_EXISTS
+    );
+    assert_eq!(
+        std::fs::read_to_string(&occupied_path).expect("untouched output"),
+        "existing output"
+    );
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
+    std::fs::remove_dir_all(dir).expect("remove test directory");
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_create_private and file_discard host-table slots of a compiled program"
+)]
+#[test]
 fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_private() {
     let _guard = crate::policy::reset_for_tests();
     let dir = std::env::temp_dir().join(format!("bn-host-abi-private-{}", std::process::id()));
@@ -576,14 +641,20 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
         (table.file_write)(context, handle, b"abc".as_ptr(), 3),
         BN_OK
     );
+    let occupied_path = cstr("occupied.bin");
+    std::fs::write(dir.join("occupied.bin"), "keep").expect("seed occupied destination");
     let mut again = 777_u64;
     assert_eq!(
-        (table.file_create_private)(context, path.as_ptr(), &raw mut again),
+        (table.file_create_private)(context, occupied_path.as_ptr(), &raw mut again),
         bn_abi::HOST_ERR_ALREADY_EXISTS
     );
     assert_eq!(again, 0);
     assert_eq!((table.file_discard)(context, handle), BN_OK);
     assert!(!dir.join("sealed.bin").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("occupied.bin")).expect("read existing"),
+        "keep"
+    );
     assert_eq!(super::program_files().len(), open_before);
 
     // A file_open handle is refused by file_discard and the file stays.
