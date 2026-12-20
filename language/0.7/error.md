@@ -127,6 +127,14 @@ run), `tests/grammar/invalid/error-without-initializer.bn`,
 
 ## Runtime diagnostics are not `Error` values
 
+`RequireLive(live AS BOOLEAN) AS VOID` checks the lifetime of a value whose
+state is managed by its defining module (BDFL decision, 2026-12-20). With
+`TRUE` it returns normally. With `FALSE` it stops with
+`USE_AFTER_RELEASE` at the call. `RequireLive` must be called directly.
+The check has no effect on reference
+counts or bindings. An object can store its live state in a field shared
+by all its aliases and clear the field after transferring its contents.
+
 In 0.1, `TryParse` operations return their documented value type or `Error`
 when failure is an expected result. `Parse` operations require success and
 raise the runtime error `PARSE_ERROR` when parsing fails.

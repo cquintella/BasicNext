@@ -59,6 +59,26 @@ pub(crate) fn lower_call_instruction(
         .copied()
         .expect("validated callee")
     {
+        bn_ir::names::REQUIRE_LIVE => {
+            let failed = format!("deadvalue{}", destination.0);
+            text.assign(
+                &failed,
+                I::icmp(ICmpCond::Eq, T::I1, v(arguments[0]), O::bool(false)),
+            );
+            let continuation = crate::names::take_continuation(block_id, state);
+            traps::emit_trap(
+                text,
+                block_id,
+                state,
+                &O::reg(failed),
+                continuation,
+                bn_diag::DiagId::USE_AFTER_RELEASE,
+                vec![(
+                    "detail",
+                    Fact::Text(bn_catalog::text("frontend", "msg.value_consumed").into()),
+                )],
+            );
+        }
         bn_ir::names::FOR_CONDITION => {
             lower_for_condition(text, block_id, *destination, arguments, analysis, state);
         }

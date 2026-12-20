@@ -296,6 +296,18 @@ fn validate_instruction_types(
 ) -> Result<(), Diagnostic> {
     let span = instruction.span();
     match instruction {
+        super::Instruction::Constant {
+            value: super::Constant::Function(name),
+            ty,
+            ..
+        } if name == super::names::REQUIRE_LIVE
+            && *ty != super::names::require_live_signature() =>
+        {
+            return Err(invalid_ir(
+                bn_catalog::text("frontend", "msg.require_live_signature"),
+                span,
+            ));
+        }
         super::Instruction::Constant { value, ty, .. } if !constant_matches_type(value, ty) => {
             return Err(invalid_ir(
                 "constant value does not match its declared type",

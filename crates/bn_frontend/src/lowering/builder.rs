@@ -364,13 +364,28 @@ impl<'a> Builder<'a> {
         arguments: &[Expression],
     ) -> Result<(ValueId, Vec<ValueId>), Diagnostic> {
         if let ExpressionKind::Name { name } = &callee.kind
-            && matches!(name.as_str(), "ASC" | "CHAR" | "VAL")
+            && matches!(
+                name.as_str(),
+                "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
+            )
         {
             let values = arguments
                 .iter()
                 .map(|argument| self.expression(argument))
                 .collect::<Result<Vec<_>, _>>()?;
-            return Ok((self.function_constant(name, callee.span), values));
+            let function = if name == bn_ir::names::REQUIRE_LIVE {
+                let destination = self.value();
+                self.emit(Instruction::Constant {
+                    destination,
+                    value: Constant::Function(name.clone()),
+                    ty: bn_ir::names::require_live_signature(),
+                    span: callee.span,
+                });
+                destination
+            } else {
+                self.function_constant(name, callee.span)
+            };
+            return Ok((function, values));
         }
         if let Some(typed) = self.model.typed_calls.get(&callee.span).cloned() {
             return self.typed_call_operands(&typed, arguments, callee.span);

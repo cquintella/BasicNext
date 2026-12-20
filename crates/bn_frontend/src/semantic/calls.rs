@@ -220,6 +220,21 @@ impl Analyzer {
         span: Span,
     ) -> Result<Type, Diagnostic> {
         if let ExpressionKind::Name { name } = &callee.kind
+            && name == bn_ir::names::REQUIRE_LIVE
+        {
+            if let [argument] = arguments
+                && self.expression(argument, locals)? == Type::Boolean
+            {
+                return Ok(Type::Named("VOID".into()));
+            }
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.require_live_expected"),
+                bn_catalog::text("frontend", "msg.require_live_actual"),
+                name,
+                span,
+            ));
+        }
+        if let ExpressionKind::Name { name } = &callee.kind
             && name == "TYPEOF"
         {
             if arguments.len() != 1 {

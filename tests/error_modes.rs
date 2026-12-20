@@ -448,6 +448,66 @@ END FUNCTION
 }
 
 #[test]
+fn require_live_checks_shared_object_state_in_all_modes() {
+    let program = r#"CLASS Document
+    PUBLIC Live AS BOOLEAN = TRUE
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET child AS Document = NEW Document()
+    LET alias AS Document = child
+    RequireLive(alias.Live)
+    PRINT "before transfer"
+    child.Live = FALSE
+    RequireLive(alias.Live)
+    PRINT "unreachable"
+END FUNCTION
+"#;
+    let dir = TestDir::new("require-live").expect("test directory");
+    let main = dir.path().join("main.bn");
+    fs::write(&main, program).expect("write lifetime test");
+    for mode in ["bni", "static", "dynamic"] {
+        let command = if mode == "bni" {
+            run(bni().arg("run").arg(&main), None, TOOL_TIMEOUT)
+        } else {
+            let binary = dir
+                .path()
+                .join(format!("{mode}{}", std::env::consts::EXE_SUFFIX));
+            let mut compiler = bnc();
+            if mode == "dynamic" {
+                compiler.arg("--dynamic-libraries");
+            }
+            let built = run(
+                compiler.arg(&main).arg("-o").arg(&binary),
+                None,
+                TOOL_TIMEOUT,
+            )
+            .expect("compile lifetime test");
+            assert!(
+                built.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            run(&mut Command::new(binary), None, TOOL_TIMEOUT)
+        };
+        let out = command.expect("run lifetime test");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("USE_AFTER_RELEASE"),
+            "{mode}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim_end(),
+            "before transfer",
+            "{mode}"
+        );
+    }
+}
+
+#[test]
 fn core_string_codes_in_all_modes() {
     assert_source_modes(
         r#"FUNCTION CheckScalar(n AS INTEGER) AS VOID
@@ -482,6 +542,9 @@ fn static_error_contract_rejects_bad_signatures_inheritance_and_mutation() {
     let dir = TestDir::new("error-static").expect("test directory");
     let main = dir.path().join("main.bn");
     for (declaration, statement, expected) in [
+        ("", "RequireLive()", "TYPE_MISMATCH"),
+        ("", "RequireLive(1)", "TYPE_MISMATCH"),
+        ("", "PRINT RequireLive", "TYPE_MISMATCH"),
         ("", "PRINT NEW Error()", "INVALID_CONSTRUCTOR"),
         (
             "",

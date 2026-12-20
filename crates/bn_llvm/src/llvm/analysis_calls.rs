@@ -17,6 +17,9 @@ pub(crate) fn call_instruction_supported(
         Some(bn_ir::names::FOR_CONDITION) => for_condition_supported(arguments, values),
         Some(bn_ir::names::FOR_FITS) => for_fits_supported(arguments, values),
         Some(bn_ir::names::STOPPING | bn_ir::names::STOP_CODE) => arguments.is_empty(),
+        Some(bn_ir::names::REQUIRE_LIVE) => {
+            matches!(arguments, [arg] if values.get(arg) == Some(&Type::Boolean))
+        }
         Some("HOST.Random.Seed") => arguments.len() == 1,
         Some("HOST.Random.Random") => arguments.is_empty(),
         Some(name) if is_bn_rt_host_call(name) => bn_rt_call_supported(name, arguments, values),

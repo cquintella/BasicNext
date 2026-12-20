@@ -11,6 +11,19 @@
 //! stubs (standard modules are not lowered) — which backends classify through
 //! [`classify`].
 
+/// Core guard for the live state of a source-managed value.
+pub const REQUIRE_LIVE: &str = "RequireLive";
+
+/// Type of the direct lifetime guard.
+#[must_use]
+pub fn require_live_signature() -> bn_types::Type {
+    use bn_types::Type;
+    Type::Function {
+        parameters: vec![Type::Boolean],
+        return_type: Box::new(Type::Named("VOID".into())),
+    }
+}
+
 /// What a function name says about the function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EmittedNameKind {

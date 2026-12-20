@@ -109,6 +109,21 @@ impl<'a> Executor<'a, '_> {
             let code = self.stop_code.take().or(self.unwinding).unwrap_or(0);
             return Ok(Value::Integer(code, IntegerType::Int32));
         }
+        if name == bn_ir::names::REQUIRE_LIVE {
+            return match arguments.as_slice() {
+                [Value::Boolean(true)] => Ok(Value::Null),
+                [Value::Boolean(false)] => Err(runtime_error(
+                    bn_diag::DiagId::USE_AFTER_RELEASE,
+                    bn_catalog::text("frontend", "msg.value_consumed"),
+                    span,
+                )),
+                _ => Err(runtime_error(
+                    bn_diag::DiagId::INVALID_IR,
+                    bn_catalog::text("frontend", "msg.require_live_signature"),
+                    span,
+                )),
+            };
+        }
         if matches!(name, "ASC" | "CHAR" | "VAL")
             || name == bn_ir::names::FOR_CONDITION
             || name == bn_ir::names::FOR_FITS
