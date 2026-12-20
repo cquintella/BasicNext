@@ -53,10 +53,10 @@ fn token_stream_and_spans_are_exact() {
     assert_eq!(
         kinds,
         vec![
-            TokenKind::Keyword("LET".into()),
+            TokenKind::Keyword("LET"),
             TokenKind::Identifier("value".into()),
-            TokenKind::Keyword("AS".into()),
-            TokenKind::Keyword("FLOAT".into()),
+            TokenKind::Keyword("AS"),
+            TokenKind::Keyword("FLOAT"),
             TokenKind::Symbol(Symbol::Assign),
             TokenKind::Integer("0x0F".into()),
             TokenKind::Symbol(Symbol::Power),
