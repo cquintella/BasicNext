@@ -653,7 +653,7 @@ impl NativeProvider {
                 coerce_await_result(raw, ty)
             }
             Ok(_) => Value::Null,
-            Err(_) => error_value(&report),
+            Err(_) => error_value(&self.library, &report),
         };
         Some(Ok(value))
     }

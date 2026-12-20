@@ -613,7 +613,7 @@ pub(super) fn finish(
             crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
         Err(_) if member.failure_stops => return Err(stop(report, member, span)),
-        Err(_) => error_value(report),
+        Err(_) => error_value(library, report),
     })
 }
 
@@ -726,11 +726,12 @@ fn float_result(number: f64, entry: &EntryTarget) -> Value {
 
 /// The `Error` of a failed library call: its report's texts and the code
 /// [`bn_abi::error_code`] gives, never the status the member returned.
-pub(crate) fn error_value(report: &crate::library_call::ReportTexts) -> Value {
-    Value::error_report(
+pub(crate) fn error_value(library: &str, report: &crate::library_call::ReportTexts) -> Value {
+    Value::domain_error(
+        library,
         bn_abi::error_code(report.code),
-        &report.operation,
-        report.message.clone(),
-        report.cause.clone(),
+        report.operation.as_str(),
+        report.message.as_str(),
+        report.cause.as_str(),
     )
 }

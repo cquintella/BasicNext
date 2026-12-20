@@ -784,6 +784,49 @@ impl Executor<'_, '_> {
                     Type::Pointer { element, .. } => {
                         self.allocate_region(element, arguments, values, *span)?
                     }
+                    Type::Named(name) if name == "Error" => {
+                        let [domain, code, operation, message, cause] = arguments.as_ref() else {
+                            return Err(runtime_error(
+                                bn_diag::DiagId::INVALID_IR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                *span,
+                            ));
+                        };
+                        let field = |id| match value(values, id, *span)? {
+                            Value::String(text) => Ok(text),
+                            _ => Err(runtime_error(
+                                bn_diag::DiagId::INVALID_IR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                *span,
+                            )),
+                        };
+                        let (number, _) = integer(value(values, *code, *span)?, *span)?;
+                        let number = i32::try_from(number).unwrap_or_default();
+                        let fields = [
+                            field(*domain)?,
+                            field(*operation)?,
+                            field(*message)?,
+                            field(*cause)?,
+                        ];
+                        if !bn_types::error_codes::valid_arguments(
+                            number,
+                            fields.map(AsRef::as_ref),
+                        ) {
+                            return Err(runtime_error(
+                                bn_diag::DiagId::INVALID_ERROR_ARGUMENT,
+                                bn_catalog::text("frontend", "msg.error_arguments"),
+                                *span,
+                            ));
+                        }
+                        let [domain, operation, message, cause] = fields;
+                        Value::domain_error(
+                            std::sync::Arc::clone(domain),
+                            number,
+                            std::sync::Arc::clone(operation),
+                            std::sync::Arc::clone(message),
+                            std::sync::Arc::clone(cause),
+                        )
+                    }
                     _ if is_host_file_type(type_name) => {
                         self.host_allocate("FileSystem", "File", *span)?
                     }

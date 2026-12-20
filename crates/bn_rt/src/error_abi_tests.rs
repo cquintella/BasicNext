@@ -108,6 +108,15 @@ fn error_records_participate_in_refcounted_retain_and_release_without_leaking() 
     }
     let before = crate::string::live_string_count();
     for _ in 0..1_000 {
+        let shared = crate::string::c_string("módulo\0field");
+        let constructed = super::bn_rt_error_new(shared, 7, shared, shared, shared);
+        assert!(!constructed.is_null());
+        assert_eq!(bn_rt_error_field(constructed, 3), shared.cast_const());
+        assert_eq!(crate::string::bn_rt_str_release(shared), 0);
+        for index in 0..=3 {
+            assert_eq!(text(bn_rt_error_field(constructed, index)), "módulo\0field");
+        }
+        assert_eq!(crate::string::bn_rt_str_release(constructed), 0);
         set_error_report(5, "HOST.FileSystem.Open", "cannot open file", "not found");
         let record = bn_rt_error_take(1, std::ptr::null());
         assert!(!record.is_null());

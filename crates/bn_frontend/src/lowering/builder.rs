@@ -449,7 +449,7 @@ impl<'a> Builder<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let destination = self.value();
         let class = class_ir_name(&ty, type_name, &self.prefix);
-        if !is_numeric_type_name(type_name) {
+        if type_name != "Error" && !is_numeric_type_name(type_name) {
             self.ensure_class(&class, span);
         }
         self.emit(Instruction::Allocate {

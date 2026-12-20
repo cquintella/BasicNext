@@ -509,7 +509,7 @@ fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnos
         return Ok(text.chars().next().map_or_else(
             || {
                 Value::error_report(
-                    1,
+                    bn_core_text::builtin::EMPTY_STRING,
                     bn_core_text::builtin::asc_operation(),
                     bn_diag::trap_texts::ASC_EMPTY_STRING.to_string(),
                     bn_core_text::builtin::failure_cause(bn_core_text::builtin::asc_operation())
@@ -527,7 +527,7 @@ fn builtin(name: &str, arguments: &[Value], span: Span) -> Result<Value, Diagnos
             .map_or_else(
                 || {
                     Value::error_report(
-                        1,
+                        bn_core_text::builtin::INVALID_SCALAR,
                         bn_core_text::builtin::char_operation(),
                         bn_diag::trap_texts::CHAR_NOT_UNICODE.to_string(),
                         bn_core_text::builtin::failure_cause(

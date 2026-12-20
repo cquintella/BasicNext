@@ -8,6 +8,15 @@ pub(super) fn declare_1(catalog: &mut Catalog) {
         "Error".into(),
         BTreeMap::from([
             (
+                "Domain".into(),
+                SpecMember {
+                    ty: SpecType::String,
+                    is_static: false,
+                    private: false,
+                    mutable: false,
+                },
+            ),
+            (
                 "Code".into(),
                 SpecMember {
                     ty: SpecType::Integer(SpecIntegerType::Int32),

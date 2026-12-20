@@ -28,7 +28,9 @@ pub(crate) fn lower_access_emission(
         } => {
             let bn_ir::MemberRef { field, name, owner } = &**member;
             block_state.constants.remove(destination);
-            if owner == "Error" && matches!(name.as_str(), "Message" | "Operation" | "Cause") {
+            if owner == "Error"
+                && matches!(name.as_str(), "Message" | "Operation" | "Cause" | "Domain")
+            {
                 let aggregate = analysis
                     .values
                     .get(object)
@@ -39,6 +41,7 @@ pub(crate) fn lower_access_emission(
                 let field = match name.as_str() {
                     "Message" => 0,
                     "Operation" => 1,
+                    "Domain" => 3,
                     _ => 2,
                 };
                 let dest = destination.0;

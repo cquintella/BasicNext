@@ -4,7 +4,13 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The `Error` reports of the text built-ins `ASC` and `CHAR` (`error.md`):
-//! their `Operation` and `Cause`, one rule for `bni` and compiled programs.
+//! their `Code`, `Operation` and `Cause`, shared by both backends.
+
+/// CORE.String code for ASC on an empty string.
+pub const EMPTY_STRING: i32 = 1;
+
+/// CORE.String code for CHAR outside the Unicode scalar set.
+pub const INVALID_SCALAR: i32 = 2;
 
 /// `Error.Operation` of a failed `ASC`.
 #[must_use]

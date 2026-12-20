@@ -7,6 +7,43 @@
 //! capability. The frontend exposes them as members (`FS.NOT_FOUND`) and the
 //! shared runtime cores produce them, so a value is written once.
 
+use crate::{IntegerType, Type};
+
+pub const CONSTRUCTOR_PARAMETERS: [Type; 5] = [
+    Type::String,
+    Type::Integer(IntegerType::Int32),
+    Type::String,
+    Type::String,
+    Type::String,
+];
+
+#[must_use]
+pub fn valid_arguments(code: i32, fields: [&str; 4]) -> bool {
+    code > 0 && fields.iter().all(|field| !field.is_empty())
+}
+
+pub const STRING_DOMAIN: &str = "CORE.String";
+pub const TASK_DOMAIN: &str = "CORE.Task";
+
+/// Only core and HOST producers use this rule. Library and source calls
+/// supply their own domain independently of their reported operation.
+#[must_use]
+pub fn core_domain(operation: &str) -> &str {
+    match operation {
+        "ASC" | "CHAR" => STRING_DOMAIN,
+        "AWAIT" | "ASYNC" => TASK_DOMAIN,
+        // A root operation belongs to HOST. A capability's methods and
+        // nested handle operations share the first two name components.
+        name => name.split_once('.').map_or("", |(root, rest)| {
+            rest.split_once('.').map_or(root, |(_, member)| {
+                name.strip_suffix(member)
+                    .and_then(|prefix| prefix.strip_suffix('.'))
+                    .unwrap_or(root)
+            })
+        }),
+    }
+}
+
 /// `HOST.FileSystem` codes (language/0.7/host.md, "File system errors").
 pub mod fs {
     pub const INVALID_ARGUMENT: i32 = 1;

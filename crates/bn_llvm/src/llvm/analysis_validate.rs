@@ -363,7 +363,7 @@ pub(crate) fn validate_instruction(
         } => {
             let bn_ir::MemberRef { name, owner, .. } = &**member;
             (owner == "Error"
-                && matches!(name.as_str(), "Message" | "Operation" | "Cause")
+                && matches!(name.as_str(), "Message" | "Operation" | "Cause" | "Domain")
                 && values.get(object).and_then(llvm_type).is_some_and(|ty| {
                     crate::layout::is_one_of(
                         &ty,

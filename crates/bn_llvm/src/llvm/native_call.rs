@@ -444,17 +444,13 @@ pub(crate) fn lower_native_call_into(
         ResultConvention::VoidOrError => {
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             emit_void_result(text, dest_id, &O::reg(rc_reg));
         }
         ResultConvention::ErrorOrNa => {
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             let is_err_reg = format!("nberr{dest}");
             text.assign(
                 &is_err_reg,
@@ -615,9 +611,7 @@ pub(crate) fn lower_native_call_into(
             call_args.push((T::Ptr, O::reg(&slot)));
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             let val_reg = format!("nbval{dest}");
             text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
 
@@ -722,9 +716,7 @@ pub(crate) fn lower_native_call_into(
 
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
 
             let val_reg = format!("nbval{dest}");
             text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));

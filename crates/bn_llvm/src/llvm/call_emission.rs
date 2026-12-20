@@ -290,9 +290,10 @@ pub(crate) fn lower_call_instruction(
                 format!("ascmessage{dest}"),
                 I::select(r("error"), T::Ptr, message, O::null()),
             );
+            let failure = O::int(i64::from(bn_core_text::builtin::EMPTY_STRING));
             text.assign(
                 format!("ascpayload{dest}"),
-                I::select(r("error"), T::I64, O::int(1), r("code")),
+                I::select(r("error"), T::I64, failure, r("code")),
             );
             let operation = crate::layout::string_payload(".bn_asc_operation");
             emit_wrapped_error(text, "asc", dest, r("message"), operation);
@@ -317,9 +318,10 @@ pub(crate) fn lower_call_instruction(
                 format!("charvalue{dest}"),
                 I::select(r("error"), T::Ptr, message, r("ptr")),
             );
+            let failure = O::int(i64::from(bn_core_text::builtin::INVALID_SCALAR));
             text.assign(
                 format!("charpayload{dest}"),
-                I::select(r("error"), T::I64, O::int(1), O::int(0)),
+                I::select(r("error"), T::I64, failure, O::int(0)),
             );
             let operation = crate::layout::string_payload(".bn_char_operation");
             emit_wrapped_error(text, "char", dest, r("value"), operation);

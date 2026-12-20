@@ -169,9 +169,10 @@ pub struct LibraryClass {
     pub kind: SharedString,
 }
 
-/// The `Operation` and `Cause` of an `Error`.
+/// Immutable metadata of an `Error`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErrorDetail {
+    pub domain: SharedString,
     pub operation: SharedString,
     pub cause: SharedString,
 }
@@ -207,15 +208,33 @@ impl Value {
 }
 
 impl Value {
-    /// An `Error` with all four fields (language/0.7/error.md).
+    /// An error from a core or HOST operation.
     #[must_use]
     pub fn error_report(code: i32, operation: &str, message: String, cause: String) -> Self {
+        Self::domain_error(
+            bn_types::error_codes::core_domain(operation),
+            code,
+            operation,
+            message,
+            cause,
+        )
+    }
+
+    #[must_use]
+    pub fn domain_error(
+        domain: impl Into<SharedString>,
+        code: i32,
+        operation: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        cause: impl Into<SharedString>,
+    ) -> Self {
         Self::Error {
             code,
-            message: SharedString::from(message),
+            message: message.into(),
             detail: Some(Arc::new(ErrorDetail {
-                operation: SharedString::from(operation),
-                cause: SharedString::from(cause),
+                domain: domain.into(),
+                operation: operation.into(),
+                cause: cause.into(),
             })),
         }
     }

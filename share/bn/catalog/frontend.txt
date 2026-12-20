@@ -139,3 +139,5 @@ ir.async_result_type = asynchronous function result must be VOID, INT32, FLOAT64
 msg.field_id_absent = field ID is absent from the name table
 msg.result_overflows_integer = result does not fit INTEGER
 msg.current_declaration_or_statement = the current declaration or statement
+msg.error_signature = NEW Error expects (STRING, INTEGER, STRING, STRING, STRING)
+msg.error_arguments = Error requires a positive code and four nonempty strings

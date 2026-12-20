@@ -130,7 +130,9 @@ pub(crate) fn declare_error_abi(text: &mut crate::ir::LlvmModule) {
         ERROR_CODE, ERROR_FIELD, ERROR_PRINT, ERROR_SET_REPORT, ERROR_START, ERROR_TAKE,
         ERROR_WRAP, REGION_LENGTH,
     };
-    let group: [&dyn crate::ir::Declaration; 8] = [
+    let group: [&dyn crate::ir::Declaration; 10] = [
+        &crate::runtime_abi::ERROR_OWNER,
+        &crate::runtime_abi::ERROR_NEW,
         &ERROR_TAKE,
         &ERROR_WRAP,
         &ERROR_FIELD,

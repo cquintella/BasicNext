@@ -663,6 +663,26 @@ fn validate_instruction_types(
         super::Instruction::EnsureClass { class, .. } if class.is_empty() => {
             return Err(invalid_ir("class name cannot be empty", span));
         }
+        super::Instruction::Allocate {
+            type_name,
+            ty,
+            arguments,
+            ..
+        } if type_name == "Error" || matches!(ty, Type::Named(name) if name == "Error") => {
+            if type_name != "Error"
+                || !matches!(ty, Type::Named(name) if name == "Error")
+                || !arguments.iter().map(|id| value_types.get(id)).eq(
+                    bn_types::error_codes::CONSTRUCTOR_PARAMETERS
+                        .iter()
+                        .map(Some),
+                )
+            {
+                return Err(invalid_ir(
+                    bn_catalog::text("frontend", "msg.error_signature"),
+                    span,
+                ));
+            }
+        }
         super::Instruction::Allocate { type_name, .. } if type_name.is_empty() => {
             return Err(invalid_ir("allocated type name cannot be empty", span));
         }

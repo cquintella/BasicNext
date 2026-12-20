@@ -276,6 +276,24 @@ impl Analyzer {
                         }
                         Type::ImportedNamed { module, name }
                     }
+                    Type::Named(name) if name == "Error" => {
+                        if let (Some(Type::IntegerLiteral(raw)), Some(argument)) =
+                            (argument_types.get(1), arguments.get(1))
+                            && integer_literal_fits(raw, IntegerType::Int32)
+                        {
+                            let code_type = Type::Integer(IntegerType::Int32);
+                            self.record_expression(argument.id, argument.span, &code_type, None);
+                            argument_types[1] = code_type;
+                        }
+                        if argument_types != bn_types::error_codes::CONSTRUCTOR_PARAMETERS {
+                            return Err(error(
+                                DiagId::INVALID_CONSTRUCTOR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                expression.span,
+                            ));
+                        }
+                        Type::Named(name)
+                    }
                     Type::Named(name) if name == "FS.File" => Type::Named(name),
                     _ => {
                         if self.declaration_kinds.get(type_name) != Some(&DeclarationKind::Class) {

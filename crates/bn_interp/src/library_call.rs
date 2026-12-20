@@ -60,11 +60,12 @@ pub(crate) fn core_task_error_value(report: &ReportTexts, status: i32) -> bn_val
     } else {
         report.code
     };
-    bn_value::Value::error_report(
+    bn_value::Value::domain_error(
+        bn_types::error_codes::TASK_DOMAIN,
         code,
-        &report.operation,
-        report.message.clone(),
-        report.cause.clone(),
+        report.operation.as_str(),
+        report.message.as_str(),
+        report.cause.as_str(),
     )
 }
 

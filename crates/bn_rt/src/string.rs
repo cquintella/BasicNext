@@ -865,6 +865,7 @@ pub(crate) const ERROR_RECORD_TAG: u64 = (1_u64 << 63) | 0x4552_524F_5252_4543;
 /// One native `Error`'s fields: its code and owned NUL-terminated texts.
 #[repr(C)]
 pub(crate) struct ErrorRecord {
+    pub(crate) domain: *mut c_char,
     pub(crate) code: i64,
     pub(crate) message: *mut c_char,
     pub(crate) operation: *mut c_char,
@@ -935,13 +936,16 @@ fn record_header_for_release<'a>(pointer: *const c_char) -> Option<&'a StringHea
     Some(header)
 }
 
-/// Releases the three owned `STRING` fields and frees the [`TaggedErrorRecord`]
+/// Releases the owned `STRING` fields and frees the [`TaggedErrorRecord`]
 /// once its reference count drops from 1 to 0.
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 pub(crate) unsafe fn free_record(pointer: *const c_char) {
     // SAFETY: caller observed the record's reference count transition 1 -> 0.
     let record = unsafe { &*pointer.cast::<ErrorRecord>() };
     let (message, operation, cause) = (record.message, record.operation, record.cause);
+    if !record.domain.is_null() {
+        bn_rt_str_release(record.domain);
+    }
     if !message.is_null() {
         bn_rt_str_release(message);
     }

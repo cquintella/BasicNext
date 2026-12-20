@@ -37,6 +37,15 @@ pub(crate) fn context_owner<'m>(module: &'m Module, symbol: &str) -> Option<&'m 
 /// One private NUL-terminated global per library archive of a version-0
 /// binding: the identity [`emit_program_context`] gives the host.
 pub(crate) fn emit_library_owners(text: &mut crate::ir::LlvmModule, module: &Module) {
+    let mut modules = module.library_modules.iter().collect::<Vec<_>>();
+    modules.sort_by_key(|(id, _)| id.0);
+    for (id, name) in modules {
+        text.global(crate::ir::LlvmGlobal::string_literal(
+            format!("bn.domain.{}", id.0),
+            name,
+            true,
+        ));
+    }
     let archives = module
         .library_bindings
         .values()
@@ -50,6 +59,28 @@ pub(crate) fn emit_library_owners(text: &mut crate::ir::LlvmModule, module: &Mod
             true,
         ));
     }
+}
+
+/// Use the resolved binding, since a report can omit or override Operation.
+pub(crate) fn emit_library_report(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    binding: &bn_ir::binding::NativeBinding,
+    dest: u32,
+) {
+    if symbol_takes_context(module, &binding.symbol) {
+        emit_adopt_report(text, dest);
+    }
+    let Some((id, _)) = module.library_bindings.iter().find(|(_, table)| {
+        table.members.values().any(|member| {
+            matches!(member,
+            bn_ir::binding::MemberBinding::Native(native) if std::ptr::eq(native, binding))
+        })
+    }) else {
+        return;
+    };
+    let domain = crate::layout::string_payload(&format!("bn.domain.{}", id.0));
+    text.emit(crate::runtime_abi::ERROR_OWNER.call([O::reg(format!("nbrc{dest}")), domain]));
 }
 
 /// Whether `symbol` is a native or handle hook of a version-0 library ABI.

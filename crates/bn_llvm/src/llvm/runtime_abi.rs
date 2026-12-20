@@ -62,8 +62,10 @@ signatures! {
     CONFIG_GET = "bn_rt_config_get"(Ptr, Ptr) -> I32;
     CONFIG_SET = "bn_rt_config_set"(Ptr, Ptr) -> I32;
     ENV_HAS = "bn_rt_env_has"(Ptr, Ptr) -> I32;
+    ERROR_NEW = "bn_rt_error_new"(Ptr, I32, Ptr, Ptr, Ptr) -> Ptr;
     ERROR_CODE = "bn_rt_error_code"(Ptr) -> I64;
     ERROR_FIELD = "bn_rt_error_field"(Ptr, I32) -> Ptr;
+    ERROR_OWNER = "bn_rt_error_owner"(I32, Ptr) -> Void;
     ERROR_PRINT = "bn_rt_error_print"(I64, Ptr) -> Void;
     ERROR_START = "bn_rt_start_error"(I64, Ptr) -> Void;
     REGION_LENGTH = "bn_rt_region_length"(I64, I64, I64) -> I32;
