@@ -592,7 +592,23 @@ extern "C" fn interp_async_trampoline(
         // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
         // until `drop_async_context` runs after this call returns.
         let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
-        write_callback_outcome(run_async_task(task_ctx), out_result, out_error)
+        match run_async_task(task_ctx) {
+            Ok(crate::Flow::Stop(code)) => bn_rt::task_abi::bn_rt_task_stopped(
+                out_error,
+                i32::try_from(code).unwrap_or(i32::MAX),
+            ),
+            Ok(crate::Flow::Return(Some(bn_value::Value::Error { code, message, .. }))) => {
+                // SAFETY: the core runtime provides a writable error slot, or null.
+                unsafe { write_callback_error(out_error, code.cast_unsigned(), &message) };
+                CALLBACK_FAILED
+            }
+            Ok(crate::Flow::Return(value)) => write_callback_outcome(
+                Ok(value.unwrap_or(bn_value::Value::Null)),
+                out_result,
+                out_error,
+            ),
+            Err(diagnostic) => write_callback_outcome(Err(diagnostic), out_result, out_error),
+        }
     })
 }
 

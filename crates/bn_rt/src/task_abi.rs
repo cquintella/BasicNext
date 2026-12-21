@@ -69,7 +69,7 @@ pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32)
             };
         }
     }
-    1
+    STATUS_STOPPED.cast_unsigned()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,18 +116,19 @@ impl Drop for ContextGuard {
 }
 
 /// Where a core task is: Pending in the queue, Running on a worker, then one
-/// terminal state, Completed or Failed, published once.
+/// terminal state, Completed, Failed or Stopped, published once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TaskState {
     Pending,
     Running,
     Completed,
     Failed,
+    Stopped,
 }
 
 impl TaskState {
     const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed)
+        matches!(self, Self::Completed | Self::Failed | Self::Stopped)
     }
 }
 
@@ -279,10 +280,14 @@ impl TaskPublisher {
 
     /// Completed, or Failed when `error` holds a code.
     fn publish(self, result: BnCallbackValue, error: BnCallbackError) {
-        self.finish(result, error);
+        self.finish(result, error, TaskState::Failed);
     }
 
-    fn finish(&self, mut result: BnCallbackValue, mut error: BnCallbackError) {
+    fn stop(self, result: BnCallbackValue, error: BnCallbackError) {
+        self.finish(result, error, TaskState::Stopped);
+    }
+
+    fn finish(&self, mut result: BnCallbackValue, mut error: BnCallbackError, failure: TaskState) {
         if self.published.replace(true) {
             return;
         }
@@ -301,7 +306,7 @@ impl TaskPublisher {
         outcome.state = if error.code == 0 {
             TaskState::Completed
         } else {
-            TaskState::Failed
+            failure
         };
         outcome.error = SendError(error);
         condvar.notify_all();
@@ -312,7 +317,7 @@ impl Drop for TaskPublisher {
     fn drop(&mut self) {
         let mut error = BnCallbackError::empty();
         error.code = STATUS_TASK_FAILED.cast_unsigned();
-        self.finish(BnCallbackValue::null(), error);
+        self.finish(BnCallbackValue::null(), error, TaskState::Failed);
     }
 }
 
@@ -449,8 +454,7 @@ fn release_string_args(args: &[SendValue]) {
 }
 
 fn record_error(ctx: *const bn_ctx, code: i32, operation: &str, message: &str) -> i32 {
-    let _ = report_failure(ctx, code, operation, message, "");
-    code
+    report_failure(ctx, code, operation, message, message)
 }
 
 #[allow(
@@ -585,7 +589,11 @@ pub extern "C" fn bn_rt_core_async_submit(
         if status != 0 && error.code == 0 {
             error.code = status;
         }
-        publisher.publish(result, error);
+        if status == STATUS_STOPPED.cast_unsigned() {
+            publisher.stop(result, error);
+        } else {
+            publisher.publish(result, error);
+        }
     }));
 
     if let Err(code) = submit_res {
@@ -685,6 +693,7 @@ pub extern "C" fn bn_rt_core_async_await(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = guard.result.0;
     let error = guard.error.0;
+    let state = guard.state;
     drop(guard);
     crate::console::forward_task_output();
 
@@ -708,18 +717,29 @@ pub extern "C" fn bn_rt_core_async_await(
     }
     if error.code != 0 {
         let (record_code, message) =
-            crate::error_abi::code_and_message(error.message, i64::from(error.code));
+            crate::error_abi::code_and_message(error.message, i64::from(error.code.cast_signed()));
         let msg = if message.is_empty() {
             bn_catalog::text("frontend", "msg.core_task_failed").to_string()
         } else {
             message
         };
-        // A failed task never reports success, even with a record whose code is 0.
-        let code = i32::try_from(record_code)
-            .ok()
-            .filter(|code| *code != STATUS_OK)
-            .unwrap_or(STATUS_TASK_FAILED);
-        return record_error(ctx, code, OPERATION, &msg);
+        if state == TaskState::Stopped {
+            return record_error(ctx, STATUS_STOPPED, OPERATION, &msg);
+        }
+        let cause = bn_catalog::fill(
+            "frontend",
+            "msg.core_task_failure_cause",
+            &[("code", &record_code), ("message", &msg)],
+        );
+        let max = bn_abi::MAX_REPORT_TEXT_BYTES - 1;
+        let cause = &cause[..cause.floor_char_boundary(max)];
+        return report_failure(
+            ctx,
+            STATUS_TASK_FAILED,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_failed"),
+            cause,
+        );
     }
     STATUS_OK
 }

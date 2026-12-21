@@ -112,6 +112,7 @@ msg.core_task_invalid_args = invalid async task arguments
 msg.core_task_invalid_handle = invalid or released Task handle
 msg.core_task_missing_entry = missing async task entry point
 msg.core_task_failed = task failed
+msg.core_task_failure_cause = worker error {code}: {message}
 msg.core_task_stopped = task stopped with STOP {code}
 
 # Native declarations and HOST.NativeHandle (0.7.0).

@@ -8,19 +8,50 @@
 //! stop leave every worker able to run the next task. `dual_parity` also
 //! checks that no handle is left live at exit.
 
-use super::support::dual_parity;
+use super::support::{TestDir, bnc, dual_parity, run};
+use std::{fs, process::Command, time::Duration};
+
+fn all_modes(source: &str, expected: &str) {
+    dual_parity(source, Some(expected));
+    let dir = TestDir::new("dynamic-task-parity").expect("test directory");
+    let path = dir.join("main.bn");
+    let binary = dir.join(format!("task{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, source).expect("write task program");
+    let timeout = Duration::from_secs(30);
+    let built = run(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&binary),
+        None,
+        timeout,
+    )
+    .expect("compile dynamic task program");
+    assert!(
+        built.status.success(),
+        "dynamic bnc: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let output = run(&mut Command::new(binary), None, timeout).expect("run dynamic task program");
+    assert!(
+        output.status.success(),
+        "dynamic task program: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, expected.as_bytes(), "dynamic stdout");
+    assert!(
+        output.stderr.is_empty(),
+        "dynamic stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 #[test]
 fn task_parity_1_a_failed_task_gives_one_error_on_every_await() {
     let source = r#"
-IMPORT HOST.FileSystem AS FS
-
 ASYNC FUNCTION Fail() AS INTEGER OR Error
-    LET f AS FS.File OR Error = FS.Open("/nonexistent-task-parity-file", 0)
-    IF f IS Error THEN
-        RETURN f
-    END IF
-    RETURN 0
+    RETURN NEW Error("Example.Worker", 9, "Example.Worker.Fail", "worker failed", "worker detail")
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
@@ -31,7 +62,7 @@ FUNCTION Start() AS VOID OR Error
     FOR i AS INTEGER = 1 TO 3
         LET r AS INTEGER OR Error = AWAIT t(5000)
         IF r IS Error THEN
-            PRINT "error", r.Code
+            PRINT r.Domain, r.Code, r.Message, r.Cause
         ELSE
             PRINT "value", r
         END IF
@@ -39,7 +70,12 @@ FUNCTION Start() AS VOID OR Error
     RELEASE t
 END FUNCTION
 "#;
-    dual_parity(source, Some("error 2\nerror 2\nerror 2\n"));
+    all_modes(
+        source,
+        "CORE.Task 6 task failed worker error 9: worker failed\n"
+            .repeat(3)
+            .as_str(),
+    );
 }
 
 /// More stopping tasks than core workers (8): none is lost, so the task
@@ -64,7 +100,9 @@ FUNCTION Start() AS VOID OR Error
         END IF
         LET r AS INTEGER OR Error = AWAIT t(5000)
         IF r IS Error THEN
-            stopped = stopped + 1
+            IF r.Code = 9 AND LEN(r.Cause) > 0 THEN
+                stopped = stopped + 1
+            END IF
         END IF
         RELEASE t
     END FOR
@@ -82,5 +120,5 @@ FUNCTION Start() AS VOID OR Error
     RELEASE last
 END FUNCTION
 "#;
-    dual_parity(source, Some("stopped 24\nvalue 42\n"));
+    all_modes(source, "stopped 24\nvalue 42\n");
 }

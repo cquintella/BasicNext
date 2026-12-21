@@ -539,9 +539,29 @@ pub fn execute_named_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
+    match execute_named_flow_with_host(module, name, arguments, input, output, host)? {
+        Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
+        Flow::Stop(code) => {
+            let code = i32::try_from(code).unwrap_or(i32::MAX);
+            Ok(Value::error(
+                bn_rt::task_abi::STATUS_STOPPED,
+                bn_rt::task_abi::stopped_message(code).into(),
+            ))
+        }
+    }
+}
+
+fn execute_named_flow_with_host(
+    module: &Module,
+    name: &str,
+    arguments: Vec<Value>,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Flow, Diagnostic> {
     let validated = validate_module(module.clone())?;
-    let function = validated
-        .as_module()
+    let module = validated.as_module();
+    let function = module
         .functions
         .iter()
         .find(|function| function.name == name)
@@ -555,41 +575,11 @@ pub fn execute_named_with_host(
     // A fresh module copy: the handles it opens end with it (0.7.md,
     // "Isolation and conformance").
     bn_copy_abi::run(|| {
-        execute_named_shared_with_host(
-            validated.as_module(),
-            function,
-            arguments,
-            input,
-            output,
-            host,
-        )
+        let mut executor = Executor::new(module, input, output, host, None, None, None);
+        let outcome = executor.function(function, arguments);
+        executor.drain_library_objects();
+        outcome
     })
-}
-
-pub(crate) fn execute_named_shared_with_host(
-    module: &Module,
-    function: &bn_ir::Function,
-    arguments: Vec<Value>,
-    input: &mut dyn BufRead,
-    output: &mut dyn Write,
-    host: &HostEnv,
-) -> Result<Value, Diagnostic> {
-    let mut executor = Executor::new(module, input, output, host, None, None, None);
-    let outcome = executor.function(function, arguments);
-    executor.drain_library_objects();
-    match outcome? {
-        Flow::Return(Some(value)) => Ok(value),
-        Flow::Return(None) => Ok(Value::Null),
-        // `STOP` in a task ends that task only; its `AWAIT` yields `STOPPED`
-        // (0.7.md, "`STOP`"). The code is in `0..255`, checked by `STOP`.
-        Flow::Stop(code) => {
-            let code = i32::try_from(code).unwrap_or(i32::MAX);
-            Ok(Value::error(
-                bn_rt::task_abi::STATUS_STOPPED,
-                bn_rt::task_abi::stopped_message(code).into(),
-            ))
-        }
-    }
 }
 
 pub(crate) enum CallbackArgument {

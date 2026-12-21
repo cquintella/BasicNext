@@ -140,14 +140,14 @@ pub(crate) fn callback_handle_params(module: &Module, task: &str) -> Vec<Option<
 
 pub(crate) fn run_async_task(
     task_ctx: &AsyncTaskContext,
-) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+) -> Result<crate::Flow, bn_diag::Diagnostic> {
     #[cfg(test)]
     panic_test::fire(&task_ctx.task);
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
     let outcome = captured.capture(|| {
-        crate::execute_named_with_host(
+        crate::execute_named_flow_with_host(
             &task_ctx.module,
             &task_ctx.task,
             task_ctx.arguments.clone(),
