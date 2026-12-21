@@ -12,6 +12,45 @@ pub struct ScalarCursor {
     ascii: Option<(usize, bool)>,
 }
 
+/// A small working set of immutable strings being traversed together.
+#[derive(Debug)]
+pub struct ScalarCursors<Key> {
+    entries: std::collections::VecDeque<(Key, ScalarCursor)>,
+}
+
+impl<Key> Default for ScalarCursors<Key> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Key> ScalarCursors<Key> {
+    const CAPACITY: usize = 4;
+
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+        }
+    }
+
+    pub fn take(&mut self, mut matches: impl FnMut(&Key) -> bool) -> Option<(Key, ScalarCursor)> {
+        let slot = self.entries.iter().position(|(key, _)| matches(key))?;
+        self.entries.remove(slot)
+    }
+
+    pub fn remember(&mut self, key: Key, cursor: ScalarCursor) {
+        if self.entries.len() == Self::CAPACITY {
+            drop(self.entries.pop_back());
+        }
+        self.entries.push_front((key, cursor));
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(&Key) -> bool) {
+        self.entries.retain(|(key, _)| keep(key));
+    }
+}
+
 impl ScalarCursor {
     /// Reuse the previous boundary, including for repeated reads.
     pub fn read(&mut self, bytes: &[u8], index: usize) -> Option<char> {

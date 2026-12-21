@@ -11,7 +11,7 @@ use bn_core_text::scalar_cursor::ScalarCursor;
 const STRING_INDEX_CONTEXT: &str = "string";
 
 fn string_character(
-    cache: &std::cell::RefCell<Option<TextPosition>>,
+    cache: &std::cell::RefCell<TextPositions>,
     text: &bn_value::SharedString,
     index: i128,
     span: Span,
@@ -19,16 +19,16 @@ fn string_character(
     usize::try_from(index)
         .ok()
         .and_then(|position| {
-            // Keep the weak owner in the executor so it drops at the end of the run.
-            let mut slot = cache.borrow_mut();
-            if slot.as_ref().is_some_and(|(owner, _)| {
-                !std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text))
-            }) {
-                *slot = None;
-            }
-            let (_, cursor) = slot
-                .get_or_insert_with(|| (std::sync::Arc::downgrade(text), ScalarCursor::default()));
-            cursor.read(text.as_bytes(), position)
+            let mut cursors = cache.borrow_mut();
+            let (owner, mut cursor) = cursors
+                .take(|owner| std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text)))
+                .unwrap_or_else(|| {
+                    cursors.retain(|owner| owner.upgrade().is_some());
+                    (std::sync::Arc::downgrade(text), ScalarCursor::default())
+                });
+            let result = cursor.read(text.as_bytes(), position);
+            cursors.remember(owner, cursor);
+            result
         })
         .map(|character| Value::String(shared_string(character.to_string())))
         .ok_or_else(|| {

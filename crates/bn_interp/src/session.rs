@@ -250,7 +250,7 @@ impl InteractiveSession {
         let hosts = std::mem::take(&mut self.hosts);
 
         let mut executor = Executor {
-            text_position: std::cell::RefCell::new(None),
+            text_position: std::cell::RefCell::new(crate::TextPositions::new()),
             module,
             policy,
             callees: std::cell::OnceCell::new(),
