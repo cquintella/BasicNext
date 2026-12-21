@@ -41,7 +41,25 @@ impl ExpressionTyping for Analyzer {
         {
             return self.vector_literal_as(expression, element, &shape, locals);
         }
-        self.expression(expression, locals)
+        let actual = self.expression(expression, locals)?;
+        // An opaque task handle leaves the result type to the surrounding
+        // context. Record it before lowering so a call operand is typed just
+        // as a binding initializer is.
+        if actual == Type::Unknown
+            && matches!(expected, Type::Alternative(arms) if arms.len() == 2
+                && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")))
+            && let ExpressionKind::Call { callee, .. } = &expression.kind
+            && let ExpressionKind::Member { object, name } = &callee.kind
+            && name == "Wait"
+            && self.recorded_type(object.id).is_some_and(|receiver| {
+                is_core_task_type(&receiver)
+                    || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
+            })
+        {
+            self.record_expression(expression.id, expression.span, expected, None);
+            return Ok(expected.clone());
+        }
+        Ok(actual)
     }
 
     fn expression(

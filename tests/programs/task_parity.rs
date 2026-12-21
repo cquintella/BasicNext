@@ -122,3 +122,40 @@ END FUNCTION
 "#;
     all_modes(source, "stopped 24\nvalue 42\n");
 }
+
+#[test]
+fn await_can_be_passed_directly_to_a_typed_parameter() {
+    let source = r#"
+ASYNC FUNCTION Worker(fail AS BOOLEAN) AS STRING OR Error
+    IF fail THEN
+        RETURN NEW Error("Example.Worker", 42, "Worker", "worker failed", "worker detail")
+    END IF
+    RETURN "task value"
+END FUNCTION
+
+FUNCTION Show(value AS STRING OR Error) AS VOID
+    IF value IS Error THEN
+        PRINT value.Domain, value.Code, value.Cause
+    ELSE
+        PRINT value
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    FOR EACH fail IN [FALSE, TRUE]
+        LET t AS Task OR Error = ASYNC Worker(fail)
+        IF t IS Error THEN
+            RETURN t
+        END IF
+        Show(AWAIT t(2000))
+        LET value AS STRING OR Error = AWAIT t(2000)
+        Show(value)
+        RELEASE t
+    END FOR
+END FUNCTION
+"#;
+    all_modes(
+        source,
+        "task value\ntask value\nCORE.Task 6 worker error 42: worker failed\nCORE.Task 6 worker error 42: worker failed\n",
+    );
+}
