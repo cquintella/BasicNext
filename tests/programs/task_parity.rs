@@ -51,7 +51,11 @@ fn all_modes(source: &str, expected: &str) {
 fn task_parity_1_a_failed_task_gives_one_error_on_every_await() {
     let source = r#"
 ASYNC FUNCTION Fail() AS INTEGER OR Error
-    RETURN NEW Error("Example.Worker", 9, "Example.Worker.Fail", "worker failed", "worker detail")
+    LET nul AS STRING OR Error = CHAR(0)
+    IF nul IS Error THEN
+        RETURN nul
+    END IF
+    RETURN NEW Error("Example.Worker", 9, "Example.Worker.Fail", "worker" + nul + "failed", "worker detail")
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
@@ -72,7 +76,7 @@ END FUNCTION
 "#;
     all_modes(
         source,
-        "CORE.Task 6 task failed worker error 9: worker failed\n"
+        "CORE.Task 6 task failed worker error 9: worker\\0failed\n"
             .repeat(3)
             .as_str(),
     );

@@ -726,6 +726,8 @@ pub extern "C" fn bn_rt_core_async_await(
         if state == TaskState::Stopped {
             return record_error(ctx, STATUS_STOPPED, OPERATION, &msg);
         }
+        // Preserve the text after an embedded NUL across the report's C strings.
+        let msg = msg.replace('\0', "\\0");
         let cause = bn_catalog::fill(
             "frontend",
             "msg.core_task_failure_cause",

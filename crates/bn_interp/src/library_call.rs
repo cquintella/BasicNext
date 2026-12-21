@@ -598,8 +598,9 @@ extern "C" fn interp_async_trampoline(
                 i32::try_from(code).unwrap_or(i32::MAX),
             ),
             Ok(crate::Flow::Return(Some(bn_value::Value::Error { code, message, .. }))) => {
+                let end = message.floor_char_boundary(bn_abi::MAX_REPORT_TEXT_BYTES - 1);
                 // SAFETY: the core runtime provides a writable error slot, or null.
-                unsafe { write_callback_error(out_error, code.cast_unsigned(), &message) };
+                unsafe { write_callback_error(out_error, code.cast_unsigned(), &message[..end]) };
                 CALLBACK_FAILED
             }
             Ok(crate::Flow::Return(value)) => write_callback_outcome(
