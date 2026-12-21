@@ -10,6 +10,7 @@
     "bn_core_text::lib/bn_core_text::scalar_cursor::tests::seeks_across_widths_nul_and_end_of_text",
     "bn_interp::lib/bn_interp::executor::indexing::tests::switching_text_does_not_reuse_a_previous_byte_offset",
     "bn_rt::lib/bn_rt::string::scalar_index::tests::release_invalidates_the_cursor_before_address_reuse",
+    "bn_rt::lib/bn_rt::string::scalar_index::tests::parallel_readers_keep_alternating_strings_independent",
     "bn::test/programs::parity_regressions::nested_field_stores_follow_class_references",
     "bn::test/programs::abi_c_library::library_capability_ceiling_bounds_a_static_library",
     "bn::test/programs::abi_c_library::library_capability_ceiling_bounds_a_shared_provider",
