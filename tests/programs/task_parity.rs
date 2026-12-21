@@ -164,6 +164,7 @@ FUNCTION Start() AS VOID OR Error
         Show(value)
         IF NOT fail THEN
             WrongType(AWAIT t(2000))
+            AWAIT t(2000)
             Show(AWAIT t(2000))
         END IF
         RELEASE t

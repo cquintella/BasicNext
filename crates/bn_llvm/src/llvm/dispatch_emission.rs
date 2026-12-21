@@ -224,14 +224,14 @@ pub(crate) fn lower_dispatch_emission(
             let mut args = vec![ctx_arg, (T::I64, r("ticket")), (T::I64, timeout)];
             let await_fn = if is_core_task {
                 let expected = bn_types::task_result::expected_tag(ty);
-                args.push((T::I32, O::int(i64::from(expected))));
-                let result = if expected == bn_types::task_result::DISCARD {
-                    O::null()
+                if expected == bn_types::task_result::DISCARD {
+                    args.push((T::Ptr, O::null()));
+                    "bn_rt_core_async_await"
                 } else {
-                    r("result")
-                };
-                args.push((T::Ptr, result));
-                "bn_rt_core_async_await_typed"
+                    args.push((T::I32, O::int(i64::from(expected))));
+                    args.push((T::Ptr, r("result")));
+                    "bn_rt_core_async_await_typed"
+                }
             } else {
                 args.push((T::Ptr, r("result")));
                 "bn_rt_dispatch_await"
