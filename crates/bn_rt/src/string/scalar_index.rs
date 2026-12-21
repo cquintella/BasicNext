@@ -36,16 +36,5 @@ pub(super) fn forget(ptr: *const c_char, len: u64) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn release_invalidates_the_cursor_before_address_reuse() {
-        let mut bytes = "😀".repeat(MIN_BYTES).into_bytes();
-        assert_eq!(read(&bytes, 1), Some('😀'));
-        forget(bytes.as_ptr().cast(), bytes.len() as u64);
-        bytes.fill(b'a');
-        bytes[2] = b'b';
-        assert_eq!(read(&bytes, 2), Some('b'));
-    }
-}
+#[path = "scalar_index_tests.rs"]
+mod tests;

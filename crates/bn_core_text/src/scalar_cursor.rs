@@ -56,15 +56,5 @@ fn scalar_prefix(bytes: &[u8]) -> Option<char> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::ScalarCursor;
-
-    #[test]
-    fn seeks_across_widths_nul_and_end_of_text() {
-        let text = "a😀中é\0b";
-        let mut cursor = ScalarCursor::default();
-        for index in [0, 1, 2, 3, 4, 5, 6, 2, 2, 0, 5, usize::MAX, 1] {
-            assert_eq!(cursor.read(text.as_bytes(), index), text.chars().nth(index));
-        }
-    }
-}
+#[path = "scalar_cursor_tests.rs"]
+mod tests;

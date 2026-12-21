@@ -10,13 +10,8 @@ use bn_core_text::scalar_cursor::ScalarCursor;
 /// What an index error on a `STRING` names as its context.
 const STRING_INDEX_CONTEXT: &str = "string";
 
-// The weak owner prevents address reuse while the cursor is cached.
-type TextPosition = (std::sync::Weak<str>, ScalarCursor);
-thread_local! {
-    static POSITION: std::cell::RefCell<Option<TextPosition>> = const { std::cell::RefCell::new(None) };
-}
-
 fn string_character(
+    cache: &std::cell::RefCell<Option<TextPosition>>,
     text: &bn_value::SharedString,
     index: i128,
     span: Span,
@@ -24,17 +19,16 @@ fn string_character(
     usize::try_from(index)
         .ok()
         .and_then(|position| {
-            POSITION.with_borrow_mut(|slot| {
-                if slot.as_ref().is_some_and(|(owner, _)| {
-                    !std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text))
-                }) {
-                    *slot = None;
-                }
-                let (_, cursor) = slot.get_or_insert_with(|| {
-                    (std::sync::Arc::downgrade(text), ScalarCursor::default())
-                });
-                cursor.read(text.as_bytes(), position)
-            })
+            // Keep the weak owner in the executor so it drops at the end of the run.
+            let mut slot = cache.borrow_mut();
+            if slot.as_ref().is_some_and(|(owner, _)| {
+                !std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text))
+            }) {
+                *slot = None;
+            }
+            let (_, cursor) = slot
+                .get_or_insert_with(|| (std::sync::Arc::downgrade(text), ScalarCursor::default()));
+            cursor.read(text.as_bytes(), position)
         })
         .map(|character| Value::String(shared_string(character.to_string())))
         .ok_or_else(|| {
@@ -96,7 +90,7 @@ impl Executor<'_, '_> {
                 let index = checked_index(index, length, "region", span)?;
                 self.memory.get(*handle, index, span).cloned()
             }
-            Value::String(text) => string_character(text, index, span),
+            Value::String(text) => string_character(&self.text_position, text, index, span),
             Value::HostArgs => {
                 let arguments = &self.host.arguments;
                 let context = bn_diag::trap_texts::HOST_ARGS_CONTEXT;

@@ -3,10 +3,11 @@ use super::checked_index;
 #[test]
 fn switching_text_does_not_reuse_a_previous_byte_offset() {
     let span = crate::default_span();
+    let cache = std::cell::RefCell::new(None);
     let wide = bn_value::shared_string("😀xyz");
     let narrow = bn_value::shared_string("abcdefg");
     for (source, index, expected) in [(&wide, 1, "x"), (&narrow, 2, "c"), (&wide, 2, "y")] {
-        let value = super::string_character(source, index, span).expect("valid scalar");
+        let value = super::string_character(&cache, source, index, span).expect("valid scalar");
         assert!(matches!(value, bn_value::Value::String(text) if &*text == expected));
     }
 }

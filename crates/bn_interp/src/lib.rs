@@ -380,7 +380,13 @@ impl<'a> OwnershipFrame<'a> {
     }
 }
 
+type TextPosition = (
+    std::sync::Weak<str>,
+    bn_core_text::scalar_cursor::ScalarCursor,
+);
+
 pub(crate) struct Executor<'a, 'debug> {
+    text_position: std::cell::RefCell<Option<TextPosition>>,
     pub(crate) module: &'a Module,
     /// Every callee of the module, resolved on the first call (`bn_ir::callee`).
     pub(crate) callees: std::cell::OnceCell<std::rc::Rc<bn_ir::callee::CalleeTable>>,
@@ -439,6 +445,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
         let policy = host.policy_for(module);
         bn_rt::policy::install(&policy);
         Self {
+            text_position: std::cell::RefCell::new(None),
             module,
             policy,
             callees: std::cell::OnceCell::new(),
