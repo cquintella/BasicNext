@@ -190,8 +190,7 @@ pub(crate) fn emit_field_set_index(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
-    symbol_slot: usize,
-    field_offset: u32,
+    fieldptr: O,
     index: ValueId,
     index_ty: &Type,
     value: ValueId,
@@ -205,14 +204,7 @@ pub(crate) fn emit_field_set_index(
     let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
     let ok = take_continuation(block_id, state);
     let llvm_elem = llvm_type(elem_ty).expect("validated indexed-field element");
-    let r = |name: &str| O::reg(format!("fieldset{name}{tag}"));
-    text.assign(
-        format!("fieldsetobj{tag}"),
-        I::load(T::Ptr, O::reg(format!("s{symbol_slot}"))),
-    );
-    let offset = vec![(T::I32, O::uint(u64::from(field_offset)))];
-    text.assign(format!("fieldsetptr{tag}"), I::gep(T::I8, r("obj"), offset));
-    text.assign(format!("fieldsetfat{tag}"), I::load(vector_ty(), r("ptr")));
+    text.assign(format!("fieldsetfat{tag}"), I::load(vector_ty(), fieldptr));
     emit_fat_pointer_store(
         text,
         module,

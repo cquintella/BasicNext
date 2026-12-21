@@ -309,21 +309,15 @@ pub(crate) fn validate_instruction(
             ty,
             ..
         } => {
-            let bn_ir::FieldPath { path, .. } = &**target;
-            let owner = match symbols.get(symbol) {
-                Some(Type::Named(name) | Type::ImportedNamed { name, .. }) => Some(name.as_str()),
-                _ if function.parameters.first() == Some(symbol) => {
-                    function.name.rsplit_once('.').map(|(class, _)| class)
-                }
-                _ => None,
-            };
-            let field_ty = owner
-                .zip(path.first().map(String::as_str))
-                .and_then(|(owner, field)| field_type(module, owner, field));
+            let bn_ir::FieldPath { path, fields, .. } = &**target;
+            let field_ty = fields
+                .as_ref()
+                .and_then(|refs| refs.last())
+                .zip(path.last())
+                .and_then(|(field, name)| field_type(module, &field.owner, name));
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 || function.parameters.first() == Some(symbol);
-            path.len() == 1
-                && indices.len() == 1
+            indices.len() == 1
                 && receiver_supported
                 && field_ty.as_ref().is_some_and(is_native_vector)
                 && indices

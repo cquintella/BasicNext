@@ -9,6 +9,37 @@
 use super::*;
 use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 
+/// STRUCT fields are inline. Crossing a class field requires loading the
+/// referenced object before applying the next owner's layout.
+fn field_destination(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    slot: usize,
+    fields: &[bn_ir::FieldRef],
+    tag: usize,
+) -> O {
+    let root = format!("fieldobj{tag}");
+    text.assign(&root, I::load(T::Ptr, O::reg(format!("s{slot}"))));
+    let mut base = O::reg(root);
+    for (depth, field) in fields.iter().enumerate() {
+        let offset = field_byte_offset(module, field).expect("validated member field slot");
+        let address = I::gep(T::I8, base, vec![(T::I32, O::uint(u64::from(offset)))]);
+        let name = format!("fieldptr{tag}_{depth}");
+        text.assign(&name, address);
+        base = O::reg(name);
+        if let Some(next) = fields.get(depth + 1)
+            && module
+                .function_of_kind(bn_ir::FunctionKind::Default, &next.owner)
+                .is_none()
+        {
+            let nested = format!("fieldobj{tag}_{depth}");
+            text.assign(&nested, I::load(T::Ptr, base));
+            base = O::reg(nested);
+        }
+    }
+    base
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_ownership_emission(
     text: &mut crate::ir::LlvmModule,
@@ -217,31 +248,21 @@ pub(crate) fn lower_ownership_emission(
         } => {
             let bn_ir::FieldPath { fields, .. } = &**target;
             let resolved = fields.as_ref().and_then(|fields| fields.last());
-            let offset: u32 = fields.as_ref().map_or(0, |fields| {
-                fields
-                    .iter()
-                    .map(|f| field_byte_offset(module, f).unwrap_or(0))
-                    .sum()
-            });
             let value_ty = analysis
                 .values
                 .get(value)
                 .expect("validated field value type");
-            text.assign(
-                format!("fieldobj{}", value.0),
-                I::load(T::Ptr, O::reg(format!("s{}", symbols[symbol]))),
+            let fieldptr = field_destination(
+                text,
+                module,
+                symbols[symbol],
+                fields.as_deref().expect("validated member field reference"),
+                state.continuation_count,
             );
-            // Reuse SetMember emitter with a synthetic object value id name via temp.
+            state.continuation_count += 1;
             let llvm_ty = llvm_type(ty).expect("validated field type");
             let value_op = coerce_to_type(text, module, *value, value_ty, ty);
-            let gep = I::gep(
-                T::I8,
-                O::reg(format!("fieldobj{}", value.0)),
-                vec![(T::I32, O::int(i64::from(offset)))],
-            );
-            text.assign(format!("fieldptr{}", value.0), gep);
             if let Some(owner) = struct_owner(module, ty) {
-                let fieldptr = O::reg(format!("fieldptr{}", value.0));
                 vectors::emit_struct_replacement(
                     text, module, &owner, fieldptr, value_op, *previous, state,
                 );
@@ -249,11 +270,10 @@ pub(crate) fn lower_ownership_emission(
                 if let Some(previous) = previous {
                     text.assign(
                         format!("v{}", previous.0),
-                        I::load(llvm_ty.clone(), O::reg(format!("fieldptr{}", value.0))),
+                        I::load(llvm_ty.clone(), fieldptr.clone()),
                     );
                 }
                 if matches!(ty, Type::Vector { .. }) {
-                    let fieldptr = O::reg(format!("fieldptr{}", value.0));
                     vectors::emit_vector_field_store(
                         text,
                         fieldptr,
@@ -268,11 +288,7 @@ pub(crate) fn lower_ownership_emission(
                     } else {
                         value_op
                     };
-                    text.emit(I::store(
-                        llvm_ty,
-                        value_op,
-                        O::reg(format!("fieldptr{}", value.0)),
-                    ));
+                    text.emit(I::store(llvm_ty, value_op, fieldptr));
                 }
             }
         }
@@ -286,19 +302,21 @@ pub(crate) fn lower_ownership_emission(
             ..
         } => {
             let bn_ir::FieldPath { fields, .. } = &**target;
-            let resolved = fields
-                .as_ref()
-                .and_then(|fields| fields.first())
-                .expect("validated indexed field path reference");
-            let offset =
-                field_byte_offset(module, resolved).expect("validated indexed field path slot");
+            let fieldptr = field_destination(
+                text,
+                module,
+                symbols[symbol],
+                fields
+                    .as_deref()
+                    .expect("validated indexed field path reference"),
+                state.continuation_count,
+            );
             let index = indices[0];
             emit_field_set_index(
                 text,
                 module,
                 block_id,
-                symbols[symbol],
-                offset,
+                fieldptr,
                 index,
                 analysis.values.get(&index).unwrap_or_else(|| {
                     panic!("{}", bn_catalog::text("llvm", "msg.validated_index_type"))
