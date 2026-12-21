@@ -2,6 +2,7 @@
 
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
+use bn_core_text::scalar_cursor::ScalarCursor;
 
 /// `index` as a position in a sequence of `length` elements, or
 /// `INDEX_OUT_OF_BOUNDS` naming the index as written (negative ones too) and
@@ -9,16 +10,32 @@ use super::*;
 /// What an index error on a `STRING` names as its context.
 const STRING_INDEX_CONTEXT: &str = "string";
 
-/// `text[index]`, one Unicode scalar value: by byte when the text is ASCII,
-/// otherwise in one pass; the scalar count is computed only for the error.
-fn string_character(text: &str, index: i128, span: Span) -> Result<Value, Diagnostic> {
-    if text.is_ascii() {
-        let index = checked_index(index, text.len(), STRING_INDEX_CONTEXT, span)?;
-        return Ok(Value::String(shared_string(&text[index..=index])));
-    }
+// The weak owner prevents address reuse while the cursor is cached.
+type TextPosition = (std::sync::Weak<str>, ScalarCursor);
+thread_local! {
+    static POSITION: std::cell::RefCell<Option<TextPosition>> = const { std::cell::RefCell::new(None) };
+}
+
+fn string_character(
+    text: &bn_value::SharedString,
+    index: i128,
+    span: Span,
+) -> Result<Value, Diagnostic> {
     usize::try_from(index)
         .ok()
-        .and_then(|position| text.chars().nth(position))
+        .and_then(|position| {
+            POSITION.with_borrow_mut(|slot| {
+                if slot.as_ref().is_some_and(|(owner, _)| {
+                    !std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text))
+                }) {
+                    *slot = None;
+                }
+                let (_, cursor) = slot.get_or_insert_with(|| {
+                    (std::sync::Arc::downgrade(text), ScalarCursor::default())
+                });
+                cursor.read(text.as_bytes(), position)
+            })
+        })
         .map(|character| Value::String(shared_string(character.to_string())))
         .ok_or_else(|| {
             super::index_out_of_bounds(index, text.chars().count(), STRING_INDEX_CONTEXT, span)

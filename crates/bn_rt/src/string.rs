@@ -389,6 +389,7 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
             if !unregister_heap_string(ptr) {
                 trap_count("release-of-zero");
             }
+            scalar_index::forget(ptr, header.len);
             clear_string_capacity(ptr);
             LIVE_STRINGS.fetch_sub(1, Ordering::Release);
             // SAFETY: a non-null STRING is preceded by its header; the allocation is the header, the payload and a trailing NUL, and a null allocation is not read.
@@ -772,6 +773,8 @@ pub extern "C" fn bn_rt_str_char_utf8(code: i64) -> u64 {
     pack_utf8(character)
 }
 
+mod scalar_index;
+
 /// Returns `STRING[index]` as one NUL-terminated UTF-8 scalar packed in native byte order.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -785,11 +788,11 @@ pub extern "C" fn bn_rt_str_index_utf8(
     trap: *const c_char,
 ) -> u64 {
     let bytes = slice_from_raw(text).unwrap_or_default();
-    let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
     let character = usize::try_from(index)
         .ok()
-        .and_then(|position| valid_text.chars().nth(position));
+        .and_then(|position| scalar_index::read(bytes, position));
     let Some(character) = character else {
+        let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
         let length = i128::try_from(valid_text.chars().count()).unwrap_or(i128::MAX);
         trap_abi::report(trap, [index.into(), length]);
         std::process::exit(1);
