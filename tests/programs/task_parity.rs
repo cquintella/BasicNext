@@ -176,3 +176,48 @@ END FUNCTION
         "task value\ntask value\nCORE.Task 1 AWAIT TRUE\ntask value\nCORE.Task 6 worker error 42: worker failed\nCORE.Task 6 worker error 42: worker failed\n",
     );
 }
+
+#[test]
+fn multi_argument_tasks_keep_every_declared_parameter_and_string_lifetime() {
+    let source = r#"
+ASYNC FUNCTION Summarize(x AS FLOAT32, tag AS INTEGER, label AS STRING, flag AS BOOLEAN, small AS INT16) AS STRING OR Error
+    IF flag THEN
+        RETURN label + ":" + STR(tag) + ":" + STR(small) + ":" + STR((x * 2.0) AS FLOAT)
+    END IF
+    RETURN "off"
+END FUNCTION
+
+ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
+    RETURN (x * 2.0) AS FLOAT
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET a AS FLOAT32 = 1.5
+    LET dynamicLabel AS STRING = "item" + "-four"
+    LET first AS Task OR Error = ASYNC Summarize(a, 4, dynamicLabel, TRUE, -7)
+    dynamicLabel = ""
+    IF first IS Error THEN
+        RETURN first
+    END IF
+    LET second AS Task OR Error = ASYNC Scale(a, 4)
+    IF second IS Error THEN
+        RELEASE first
+        RETURN second
+    END IF
+    LET summary AS STRING OR Error = AWAIT first(5000)
+    RELEASE first
+    IF summary IS Error THEN
+        RELEASE second
+        RETURN summary
+    END IF
+    LET scaled AS FLOAT OR Error = AWAIT second(5000)
+    RELEASE second
+    IF scaled IS Error THEN
+        RETURN scaled
+    END IF
+    PRINT summary
+    PRINT scaled
+END FUNCTION
+"#;
+    all_modes(source, "item-four:4:-7:3.0\n3.0\n");
+}

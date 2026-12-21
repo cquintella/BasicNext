@@ -123,3 +123,18 @@ pub struct BnCallback {
     pub arguments: *const BnCallbackValue,
     pub argument_count: u32,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    let _: [(); 24] = [(); size_of::<BnCallbackValue>()];
+    let _: [(); 8] = [(); align_of::<BnCallbackValue>()];
+    let _: [(); 0] = [(); offset_of!(BnCallbackValue, kind)];
+    let _: [(); 4] = [(); offset_of!(BnCallbackValue, flags)];
+    let _: [(); 8] = [(); offset_of!(BnCallbackValue, payload)];
+    let _: [(); 24] = [(); size_of::<BnCallbackError>()];
+    let _: [(); 8] = [(); align_of::<BnCallbackError>()];
+    let _: [(); 0] = [(); offset_of!(BnCallbackError, code)];
+    let _: [(); 8] = [(); offset_of!(BnCallbackError, message)];
+    let _: [(); 16] = [(); offset_of!(BnCallbackError, message_length)];
+};

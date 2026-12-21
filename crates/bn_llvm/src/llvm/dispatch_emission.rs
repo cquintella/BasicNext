@@ -3,7 +3,7 @@ use super::*;
 use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
-use crate::layout::handle_result_ty;
+use crate::layout::{callback_error_ty, callback_value_ty, handle_result_ty};
 
 pub(crate) fn lower_dispatch_emission(
     text: &mut crate::ir::LlvmModule,
@@ -35,12 +35,14 @@ pub(crate) fn lower_dispatch_emission(
             let (arg_ptr, arg_count) = if arguments.is_empty() {
                 (O::null(), 0)
             } else {
-                let block = T::Array(arguments.len() * 16, Box::new(T::I8));
+                let cell = callback_value_ty();
+                let block = T::Array(arguments.len(), Box::new(cell));
                 text.entry_alloca(format!("dispatchargs{d}"), block.clone());
+                text.emit(I::store(block.clone(), O::zero_initializer(), r("args")));
                 let zero = vec![(T::I64, O::int(0)), (T::I64, O::int(0))];
                 text.assign(
                     format!("dispatchargbase{d}"),
-                    I::gep(block, r("args"), zero),
+                    I::gep(block.clone(), r("args"), zero),
                 );
                 for (index, argument) in arguments.iter().enumerate() {
                     let a = |name: &str| O::reg(format!("dispatcharg{name}{d}_{index}"));
@@ -50,10 +52,14 @@ pub(crate) fn lower_dispatch_emission(
                             bn_catalog::text("llvm", "msg.validated_dispatch_argument")
                         )
                     });
-                    let offset = vec![(T::I64, O::uint(index as u64 * 16))];
+                    let kind_at = vec![
+                        (T::I64, O::int(0)),
+                        (T::I64, O::uint(index as u64)),
+                        (T::I32, O::int(0)),
+                    ];
                     text.assign(
                         format!("dispatcharg{d}_{index}"),
-                        I::gep(T::I8, r("argbase"), offset),
+                        I::gep(block.clone(), r("args"), kind_at),
                     );
                     let is_handle = match argument_ty {
                         Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
@@ -83,7 +89,12 @@ pub(crate) fn lower_dispatch_emission(
                         }
                     };
                     text.emit(I::store(T::I32, O::int(kind), a("")));
-                    let payload = I::gep(T::I8, a(""), vec![(T::I64, O::int(8))]);
+                    let payload_at = vec![
+                        (T::I64, O::int(0)),
+                        (T::I64, O::uint(index as u64)),
+                        (T::I32, O::int(2)),
+                    ];
+                    let payload = I::gep(block.clone(), r("args"), payload_at);
                     text.assign(format!("dispatchargpayload{d}_{index}"), payload);
                     let own = O::reg(format!("v{}", argument.0));
                     let (ty, value) = if is_handle {
@@ -213,8 +224,8 @@ pub(crate) fn lower_dispatch_emission(
             let timeout = extend_to_i64(text, *timeout, timeout_ty);
             // C callback value and error layouts. Reserve alignment for the
             // union payload and the error message pointer.
-            let result = T::Struct(vec![T::I32, T::I32, T::I64, T::I64]);
-            let error = T::Struct(vec![T::I32, T::Ptr, T::I32]);
+            let result = callback_value_ty();
+            let error = callback_error_ty();
             text.entry_alloca(format!("dispatchresult{d}"), result.clone());
             text.entry_alloca(format!("dispatcherror{d}"), error.clone());
             text.emit(I::store(result, O::zero_initializer(), r("result")));
@@ -342,10 +353,10 @@ fn emit_dispatch_result(
         format!("dispatchok{d}"),
         I::icmp(ICmpCond::Eq, T::I32, r("kind"), O::int(kind)),
     );
-    let at = vec![(T::I64, O::int(8))];
+    let at = vec![(T::I64, O::int(0)), (T::I32, O::int(2))];
     text.assign(
         format!("dispatchpayload{d}"),
-        I::gep(T::I8, r("result"), at),
+        I::gep(callback_value_ty(), r("result"), at),
     );
     text.assign(
         format!("dispatchvalue{d}"),

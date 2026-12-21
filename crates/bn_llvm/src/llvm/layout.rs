@@ -286,6 +286,20 @@ pub(crate) fn handle_result_ty() -> crate::ir::LlvmType {
     LlvmType::struct_of([I1, Ptr, I64])
 }
 
+/// `{ i32, i32, i64, i64 }`: C ABI `BnCallbackValue` (`kind` at 0, `flags` at 4,
+/// 16-byte aligned union `payload` at 8..24).
+pub(crate) fn callback_value_ty() -> crate::ir::LlvmType {
+    use crate::ir::LlvmType::{I32, I64};
+    LlvmType::struct_of([I32, I32, I64, I64])
+}
+
+/// `{ i32, ptr, i32 }`: C ABI `BnCallbackError` (`code` at 0, `message` at 8,
+/// `message_length` at 16).
+pub(crate) fn callback_error_ty() -> crate::ir::LlvmType {
+    use crate::ir::LlvmType::{I32, Ptr};
+    LlvmType::struct_of([I32, Ptr, I32])
+}
+
 /// `{ ptr, i32 }`: a vector or byte buffer (data, length), and an `Endpoint`.
 pub(crate) fn vector_ty() -> crate::ir::LlvmType {
     use crate::ir::LlvmType::{I32, Ptr};

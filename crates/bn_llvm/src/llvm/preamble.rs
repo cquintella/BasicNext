@@ -285,10 +285,11 @@ fn prints_null(function: &Function, analysis: &LoweringAnalysis<'_>) -> bool {
         })
 }
 
-/// The `bn_rt` dispatch trampoline of an async task: unpacks the 16-byte
-/// argument cells, calls the task, and writes its result (`kind` at 0, the
-/// payload at 8) or its `Error` (code at 0, record at 8). A task starts on
-/// its own fresh copy of the `STATIC` fields (`statics.rs`).
+/// The `bn_rt` dispatch trampoline of an async task: unpacks the
+/// `BnCallbackValue` argument cells, calls the task, and writes its result
+/// (`kind` at field 0, the payload at field 2) or its `Error` (`code` at
+/// field 0, `message` at field 1). A task starts on its own fresh copy of the
+/// `STATIC` fields (`statics.rs`).
 #[allow(clippy::too_many_arguments)]
 fn emit_trampoline(
     text: &mut crate::ir::LlvmModule,
@@ -354,8 +355,11 @@ fn emit_trampoline(
         let payload = O::reg(format!("dispatch_arg_payload{index}"));
         let raw = O::reg(format!("dispatch_arg_raw{index}"));
         let arg = format!("dispatch_arg{index}");
-        let offset = vec![(T::I64, O::uint(index as u64 * 16 + 8))];
-        text.assign(payload.to_string(), I::gep(T::I8, r("arguments"), offset));
+        let offset = vec![(T::I64, O::uint(index as u64)), (T::I32, O::int(2))];
+        text.assign(
+            payload.to_string(),
+            I::gep(crate::layout::callback_value_ty(), r("arguments"), offset),
+        );
         let load_raw = |text: &mut crate::ir::LlvmModule, ty: T| {
             text.assign(raw.to_string(), I::load(ty, payload.clone()));
         };
@@ -440,7 +444,6 @@ fn emit_trampoline(
             super::arc_runtime::stop_task_check(text);
         }
     };
-    let payload_at = |base: O| I::gep(T::I8, base, vec![(T::I64, O::int(8))]);
     let store = |text: &mut crate::ir::LlvmModule, ty: T, value: O, slot: O| {
         text.emit(I::store(ty, value, slot));
     };
@@ -464,12 +467,21 @@ fn emit_trampoline(
             false_dest: "dispatch_success".into(),
         });
         text.label("dispatch_error");
+        let error_ty = crate::layout::callback_error_ty();
+        store(text, error_ty.clone(), O::zero_initializer(), r("error"));
         text.assign("dispatch_error_message", field(1));
         text.assign("dispatch_error_code64", field(2));
         let code = I::cast(CastOp::Trunc, T::I64, r("dispatch_error_code64"), T::I32);
         text.assign("dispatch_error_code", code);
         store(text, T::I32, r("dispatch_error_code"), r("error"));
-        text.assign("dispatch_error_message_slot", payload_at(r("error")));
+        text.assign(
+            "dispatch_error_message_slot",
+            I::gep(
+                error_ty,
+                r("error"),
+                vec![(T::I64, O::int(0)), (T::I32, O::int(1))],
+            ),
+        );
         store(
             text,
             T::Ptr,
@@ -480,6 +492,8 @@ fn emit_trampoline(
             val: Some((T::I32, O::int(1))),
         });
         text.label("dispatch_success");
+        let result_ty = crate::layout::callback_value_ty();
+        store(text, result_ty.clone(), O::zero_initializer(), r("result"));
         let kind = match ret {
             T::Double => 3,
             T::Ptr => 4,
@@ -492,15 +506,20 @@ fn emit_trampoline(
         };
         store(text, T::I32, O::int(kind), r("result"));
         text.assign("dispatch_value", field(2));
-        text.assign("dispatch_payload", payload_at(r("result")));
+        text.assign(
+            "dispatch_payload",
+            I::gep(
+                result_ty,
+                r("result"),
+                vec![(T::I64, O::int(0)), (T::I32, O::int(2))],
+            ),
+        );
         let payload = r("dispatch_payload");
         if kind == 0 {
             store(text, T::I64, O::int(0), payload);
         } else if ret == T::Ptr {
             text.assign("dispatch_string", field(1));
-            store(text, T::Ptr, r("dispatch_string"), payload.clone());
-            text.assign("dispatch_string_length", payload_at(payload));
-            store(text, T::I32, O::int(0), r("dispatch_string_length"));
+            store(text, T::Ptr, r("dispatch_string"), payload);
         } else if ret == T::I1 {
             text.assign("dispatch_bool64", field(2));
             store(text, T::I64, r("dispatch_bool64"), payload);
