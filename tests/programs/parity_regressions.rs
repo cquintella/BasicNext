@@ -76,8 +76,8 @@ END FUNCTION"#,
         if dynamic {
             compiler.arg("--dynamic-libraries");
         }
-        let compiled = execute(compiler.arg(&path).arg("-o").arg(&artifact), None);
-        assert_success(&compiled, "bnc nested field store");
+        let build = execute(compiler.arg(&path).arg("-o").arg(&artifact), None);
+        assert_success(&build, "bnc nested field store");
         let native = execute_artifact(&artifact, &[], None);
         assert_success(&native, "nested field store");
         assert_eq!(native.stdout, interpreted.stdout, "dynamic={dynamic}");
