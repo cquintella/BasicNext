@@ -647,10 +647,77 @@ pub extern "C" fn bn_rt_core_async_await(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> i32 {
-    const OPERATION: &str = "AWAIT";
+    bn_rt_core_async_await_typed(
+        ctx,
+        task_handle,
+        timeout_ms,
+        bn_types::task_result::DISCARD,
+        out_result,
+        out_error,
+    )
+}
+
+/// As `bn_rt_core_async_await`, with the caller's scalar result tag.
+#[allow(
+    unsafe_code,
+    reason = "passes compiler-owned ABI output slots to the checked await implementation"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_core_async_await_typed(
+    ctx: *const bn_ctx,
+    task_handle: u64,
+    timeout_ms: i64,
+    expected_tag: i32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(STATUS_TASK_FAILED, || {
+        await_result(
+            ctx,
+            task_handle,
+            timeout_ms,
+            expected_tag,
+            out_result,
+            out_error,
+        )
+    })
+}
+
+#[allow(unsafe_code, reason = "initializes optional caller-owned ABI slots")]
+fn initialize_await_slots(
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> bool {
     if (!out_result.is_null() && !out_result.is_aligned())
         || (!out_error.is_null() && !out_error.is_aligned())
     {
+        return false;
+    }
+    if !out_result.is_null() {
+        // SAFETY: the caller provides a writable slot. It is non-null and aligned.
+        unsafe { out_result.write(BnCallbackValue::null()) };
+    }
+    if !out_error.is_null() {
+        // SAFETY: the caller provides a writable slot. It is non-null and aligned.
+        unsafe { out_error.write(BnCallbackError::empty()) };
+    }
+    true
+}
+
+#[allow(
+    unsafe_code,
+    reason = "writes aligned ABI slots and resolves a live task through the ARC table"
+)]
+fn await_result(
+    ctx: *const bn_ctx,
+    task_handle: u64,
+    timeout_ms: i64,
+    expected_tag: i32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> i32 {
+    const OPERATION: &str = "AWAIT";
+    if !initialize_await_slots(out_result, out_error) {
         return record_error(
             ctx,
             STATUS_INVALID_ARGUMENT,
@@ -697,25 +764,11 @@ pub extern "C" fn bn_rt_core_async_await(
     drop(guard);
     crate::console::forward_task_output();
 
-    if !out_result.is_null() && error.code == 0 {
-        retain_await_result(result);
-    }
-
-    if !out_result.is_null() {
-        // A failed task hands out no result: the caller owns nothing to release.
-        let handed = if error.code == 0 {
-            result
-        } else {
-            BnCallbackValue::null()
-        };
-        // SAFETY: `out_result` is non-null, aligned (checked at entry), and writable.
-        unsafe { *out_result = handed };
-    }
-    if !out_error.is_null() {
-        // SAFETY: `out_error` is non-null, aligned (checked at entry), and writable.
-        unsafe { *out_error = error };
-    }
     if error.code != 0 {
+        if !out_error.is_null() {
+            // SAFETY: this slot is non-null, aligned (checked at entry), and writable.
+            unsafe { out_error.write(error) };
+        }
         let (record_code, message) =
             crate::error_abi::code_and_message(error.message, i64::from(error.code.cast_signed()));
         let msg = if message.is_empty() {
@@ -742,6 +795,19 @@ pub extern "C" fn bn_rt_core_async_await(
             bn_catalog::text("frontend", "msg.core_task_failed"),
             cause,
         );
+    }
+    if expected_tag != bn_types::task_result::DISCARD && result.kind as i32 != expected_tag {
+        return record_error(
+            ctx,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.await_result_type"),
+        );
+    }
+    if !out_result.is_null() {
+        retain_await_result(result);
+        // SAFETY: this slot is non-null, aligned (checked at entry), and writable.
+        unsafe { out_result.write(result) };
     }
     STATUS_OK
 }

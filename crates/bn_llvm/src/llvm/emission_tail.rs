@@ -13,7 +13,7 @@ pub(crate) fn lower_scalar_instruction_tail(
     block_state: &mut BlockState,
     state: &mut EmissionState,
 ) -> Result<(), String> {
-    if lower_dispatch_emission(text, instruction, analysis, state) {
+    if lower_dispatch_emission(text, block_id, instruction, analysis, state) {
         return Ok(());
     }
     if lower_value_emission(

@@ -145,6 +145,14 @@ FUNCTION Show(value AS STRING OR Error) AS VOID
     END IF
 END FUNCTION
 
+FUNCTION WrongType(value AS INTEGER OR Error) AS VOID
+    IF value IS Error THEN
+        PRINT value.Domain, value.Code, value.Operation, LEN(value.Cause) > 0
+    ELSE
+        PRINT value
+    END IF
+END FUNCTION
+
 FUNCTION Start() AS VOID OR Error
     FOR EACH fail IN [FALSE, TRUE]
         LET t AS Task OR Error = ASYNC Worker(fail)
@@ -154,12 +162,16 @@ FUNCTION Start() AS VOID OR Error
         Show(AWAIT t(2000))
         LET value AS STRING OR Error = AWAIT t(2000)
         Show(value)
+        IF NOT fail THEN
+            WrongType(AWAIT t(2000))
+            Show(AWAIT t(2000))
+        END IF
         RELEASE t
     END FOR
 END FUNCTION
 "#;
     all_modes(
         source,
-        "task value\ntask value\nCORE.Task 6 worker error 42: worker failed\nCORE.Task 6 worker error 42: worker failed\n",
+        "task value\ntask value\nCORE.Task 1 AWAIT TRUE\ntask value\nCORE.Task 6 worker error 42: worker failed\nCORE.Task 6 worker error 42: worker failed\n",
     );
 }

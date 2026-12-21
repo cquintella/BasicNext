@@ -330,10 +330,11 @@ impl<'a> Executor<'a, '_> {
             );
             frame.set_arc(&mut self.arc);
             let status = frame.with_context(|ctx| {
-                bn_rt::task_abi::bn_rt_core_async_await(
+                bn_rt::task_abi::bn_rt_core_async_await_typed(
                     ctx,
                     ticket_id,
                     timeout_ms,
+                    bn_types::task_result::expected_tag(ty),
                     &raw mut result,
                     &raw mut error,
                 )

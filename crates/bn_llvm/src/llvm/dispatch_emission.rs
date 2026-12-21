@@ -7,9 +7,10 @@ use crate::layout::handle_result_ty;
 
 pub(crate) fn lower_dispatch_emission(
     text: &mut crate::ir::LlvmModule,
+    block_id: BlockId,
     instruction: &Instruction,
     analysis: &LoweringAnalysis<'_>,
-    _state: &mut EmissionState,
+    state: &mut EmissionState,
 ) -> bool {
     match instruction {
         Instruction::DispatchSubmit {
@@ -210,27 +211,36 @@ pub(crate) fn lower_dispatch_emission(
                 .get(timeout)
                 .expect("validated timeout type");
             let timeout = extend_to_i64(text, *timeout, timeout_ty);
-            let result = T::Array(32, Box::new(T::I8));
-            text.entry_alloca(format!("dispatchresult{d}"), result);
-            text.entry_alloca(format!("dispatcherror{d}"), T::Array(24, Box::new(T::I8)));
+            // C callback value and error layouts. Reserve alignment for the
+            // union payload and the error message pointer.
+            let result = T::Struct(vec![T::I32, T::I32, T::I64, T::I64]);
+            let error = T::Struct(vec![T::I32, T::Ptr, T::I32]);
+            text.entry_alloca(format!("dispatchresult{d}"), result.clone());
+            text.entry_alloca(format!("dispatcherror{d}"), error.clone());
+            text.emit(I::store(result, O::zero_initializer(), r("result")));
+            text.emit(I::store(error, O::zero_initializer(), r("error")));
             let ctx_arg =
                 crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
-            let args = vec![
-                ctx_arg,
-                (T::I64, r("ticket")),
-                (T::I64, timeout),
-                (T::Ptr, r("result")),
-                (T::Ptr, r("error")),
-            ];
+            let mut args = vec![ctx_arg, (T::I64, r("ticket")), (T::I64, timeout)];
             let await_fn = if is_core_task {
-                "bn_rt_core_async_await"
+                let expected = bn_types::task_result::expected_tag(ty);
+                args.push((T::I32, O::int(i64::from(expected))));
+                let result = if expected == bn_types::task_result::DISCARD {
+                    O::null()
+                } else {
+                    r("result")
+                };
+                args.push((T::Ptr, result));
+                "bn_rt_core_async_await_typed"
             } else {
+                args.push((T::Ptr, r("result")));
                 "bn_rt_dispatch_await"
             };
+            args.push((T::Ptr, r("error")));
             text.declare_external(crate::ir::ExternalSignature {
                 name: await_fn.to_string(),
                 ret: T::I32,
-                params: vec![T::Ptr, T::I64, T::I64, T::Ptr, T::Ptr],
+                params: args.iter().map(|(ty, _)| ty.clone()).collect(),
                 variadic: false,
             });
             let call = I::call(T::I32, await_fn, args);
@@ -282,6 +292,8 @@ pub(crate) fn lower_dispatch_emission(
                         &O::reg(format!("dispatchrc{d}")),
                         kind,
                         &payload,
+                        block_id,
+                        state,
                     );
                 }
                 None => crate::host_results::emit_void_result(
@@ -299,21 +311,36 @@ pub(crate) fn lower_dispatch_emission(
 /// The `T OR Error` of an `AWAIT`: `%dispatchresult{d}` holds the value of
 /// `kind` 8 bytes in. On failure slot 1 is the `Error` the runtime recorded
 /// and slot 2 its code, as `emit_status_result` builds them.
-fn emit_dispatch_result(text: &mut crate::ir::LlvmModule, d: u32, rc: &O, kind: i64, payload: &T) {
+fn emit_dispatch_result(
+    text: &mut crate::ir::LlvmModule,
+    d: u32,
+    rc: &O,
+    kind: i64,
+    payload: &T,
+    block_id: BlockId,
+    state: &mut EmissionState,
+) {
     let r = |name: &str| O::reg(format!("dispatch{name}{d}"));
     let union = handle_result_ty();
-    text.assign(format!("dispatchkind{d}"), I::load(T::I32, r("result")));
-    text.assign(
-        format!("dispatchok{d}"),
-        I::icmp(ICmpCond::Eq, T::I32, r("kind"), O::int(kind)),
-    );
+    let success = take_continuation(block_id, state);
+    let failure = take_continuation(block_id, state);
+    let join = take_continuation(block_id, state);
     text.assign(
         format!("dispatchrcok{d}"),
         I::icmp(ICmpCond::Eq, T::I32, rc.clone(), O::int(0)),
     );
+    text.emit(I::CondBr {
+        cond: r("rcok"),
+        true_dest: success.clone(),
+        false_dest: failure.clone(),
+    });
+    state.control_flow.label(text, failure.clone());
+    text.emit(I::Br { dest: join.clone() });
+    state.control_flow.label(text, success.clone());
+    text.assign(format!("dispatchkind{d}"), I::load(T::I32, r("result")));
     text.assign(
-        format!("dispatchgood{d}"),
-        I::binary(BinaryOp::And, T::I1, r("ok"), r("rcok")),
+        format!("dispatchok{d}"),
+        I::icmp(ICmpCond::Eq, T::I32, r("kind"), O::int(kind)),
     );
     let at = vec![(T::I64, O::int(8))];
     text.assign(
@@ -331,6 +358,27 @@ fn emit_dispatch_result(text: &mut crate::ir::LlvmModule, d: u32, rc: &O, kind: 
     } else {
         r("value")
     };
+    text.emit(I::Br { dest: join.clone() });
+    state.control_flow.label(text, join);
+    text.assign(
+        format!("dispatchgood{d}"),
+        I::Phi {
+            ty: T::I1,
+            incoming: vec![
+                (r("ok"), success.clone()),
+                (O::bool(false), failure.clone()),
+            ],
+        },
+    );
+    let payload_type = if *payload == T::Ptr { T::Ptr } else { T::I64 };
+    text.assign(
+        format!("dispatchsafevalue{d}"),
+        I::Phi {
+            ty: payload_type,
+            incoming: vec![(value, success), (O::zero_initializer(), failure)],
+        },
+    );
+    let value = r("safevalue");
     let flag = I::binary(BinaryOp::Xor, T::I1, r("good"), O::bool(true));
     text.assign(format!("dispatcherrorflag{d}"), flag);
     let wide = I::cast(CastOp::ZExt, T::I1, r("errorflag"), T::I32);

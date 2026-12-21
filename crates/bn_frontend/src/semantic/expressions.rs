@@ -46,18 +46,27 @@ impl ExpressionTyping for Analyzer {
         // context. Record it before lowering so a call operand is typed just
         // as a binding initializer is.
         if actual == Type::Unknown
-            && matches!(expected, Type::Alternative(arms) if arms.len() == 2
-                && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")))
             && let ExpressionKind::Call { callee, .. } = &expression.kind
             && let ExpressionKind::Member { object, name } = &callee.kind
             && name == "Wait"
-            && self.recorded_type(object.id).is_some_and(|receiver| {
-                is_core_task_type(&receiver)
-                    || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
-            })
+            && let Some(receiver) = self.recorded_type(object.id)
         {
-            self.record_expression(expression.id, expression.span, expected, None);
-            return Ok(expected.clone());
+            let result_context = matches!(expected, Type::Alternative(arms) if arms.len() == 2
+                && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")));
+            let core_task = is_core_task_type(&receiver);
+            if core_task && (!result_context || !expected.is_task_result()) {
+                return Err(error(
+                    DiagId::TYPE_MISMATCH,
+                    bn_catalog::text("frontend", "msg.await_expected_result"),
+                    expression.span,
+                ));
+            }
+            if result_context
+                && (core_task || is_dispatch_class(&receiver, &self.standard_modules, "Ticket"))
+            {
+                self.record_expression(expression.id, expression.span, expected, None);
+                return Ok(expected.clone());
+            }
         }
         Ok(actual)
     }

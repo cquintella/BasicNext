@@ -470,11 +470,17 @@ fn task_wait_1_an_await_that_times_out_leaves_the_running_task_to_finish() {
         &raw mut task,
     );
     assert_eq!(submitted, 0);
-    let mut result = BnCallbackValue::null();
-    let mut error = BnCallbackError::empty();
+    let mut result = integer_value(99);
+    let mut error = error_with(5);
     let first =
         super::bn_rt_core_async_await(std::ptr::null(), task, 1, &raw mut result, &raw mut error);
     assert_eq!(first, super::STATUS_TIMEOUT, "the task is still gated");
+    assert_eq!(result.kind, bn_abi::callback::BnCallbackValueKind::Null);
+    assert_eq!(error.code, 0);
+    assert!(
+        error.message.is_null(),
+        "timeout clears the callback error slot"
+    );
     {
         let (lock, opened) = &GATE;
         *lock
