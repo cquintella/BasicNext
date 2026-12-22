@@ -109,14 +109,24 @@ pub trait HostServices {
     /// The policy refuses the path, or the open failed.
     fn open_path(&self, path: &Path, mode: OpenMode) -> io::Result<File>;
     /// Stages a new owner-only regular file under the policy's write rules.
+    /// When `replace` is `true`, publication replaces an existing regular file.
     ///
     /// # Errors
     ///
-    /// An entry is already there, the policy refuses the path, or the create failed.
-    fn create_private_path(
+    /// An entry is already there (when `!replace`), the target is non-regular,
+    /// the policy refuses the path, or the create failed.
+    fn create_staged_path(
         &self,
         path: &Path,
+        replace: bool,
     ) -> io::Result<(File, crate::secure_fs::PrivateOutput)>;
+    /// Creates `path` and any missing parent directories under the policy's
+    /// write rules without following symbolic links.
+    ///
+    /// # Errors
+    ///
+    /// The policy refuses the path or directory creation failed.
+    fn create_dir_all(&self, path: &Path) -> io::Result<()>;
     /// Publishes a staged output under the current filesystem policy.
     ///
     /// # Errors
@@ -188,6 +198,9 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         file_create_private::<S>,
         file_discard::<S>,
         path_authorize::<S>,
+        file_seek::<S>,
+        dir_create_all::<S>,
+        file_create_staged::<S>,
     )
 }
 
@@ -473,8 +486,9 @@ extern "C" fn console_flush<S: HostServices>(host: *mut c_void) -> i32 {
 enum Opening {
     /// `file_open_mode`: an open in one mode.
     Mode(OpenMode),
-    /// `file_create_private`: a new owner-only file that `file_discard` can take back.
-    Private,
+    /// `file_create_private` / `file_create_staged`: a staged owner-only file
+    /// that `file_discard` can take back and `file_close` publishes atomically.
+    Staged { replace: bool },
 }
 
 fn open_file<S: HostServices>(
@@ -496,11 +510,11 @@ fn open_entry<S: HostServices>(
     let text = unsafe { bn_abi::bounded_non_empty_text(path) }
         .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
     let requested = PathBuf::from(text);
-    // A private file is remembered by its absolute path, fixed now, so a later
-    // change of the current directory never redirects `file_discard`.
+    // A staged file is remembered by its absolute path, fixed now, so a later
+    // change of the current directory never redirects `file_close` or `file_discard`.
     let path = match opening {
         Opening::Mode(_) => requested,
-        Opening::Private => std::path::absolute(&requested)?,
+        Opening::Staged { .. } => std::path::absolute(&requested)?,
     };
     with_services::<S, _>(host, |services| {
         if !services.allows(POLICY_FILESYSTEM) {
@@ -509,8 +523,8 @@ fn open_entry<S: HostServices>(
         services.with_files(|files, _| files.reserve())?;
         let opened = match opening {
             Opening::Mode(mode) => services.open_path(&path, mode).map(|file| (file, None)),
-            Opening::Private => services
-                .create_private_path(&path)
+            Opening::Staged { replace } => services
+                .create_staged_path(&path, replace)
                 .map(|(file, stage)| (file, Some(stage))),
         };
         let opened = match opened {
@@ -570,12 +584,25 @@ extern "C" fn file_create_private<S: HostServices>(
     path: *const c_char,
     file: *mut u64,
 ) -> i32 {
+    file_create_staged::<S>(host, path, 0, file)
+}
+
+#[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
+extern "C" fn file_create_staged<S: HostServices>(
+    host: *mut c_void,
+    path: *const c_char,
+    replace: i32,
+    file: *mut u64,
+) -> i32 {
     guarded(HOST_ERR_OTHER, || {
         // SAFETY: `file` is the library's out slot for this call.
         if !unsafe { write_slot(file, NO_FILE) } {
             return fail::<S>(host, error(io::ErrorKind::InvalidInput));
         }
-        match open_entry::<S>(host, path, Opening::Private) {
+        let Some(replace) = access_from_abi(replace) else {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        };
+        match open_entry::<S>(host, path, Opening::Staged { replace }) {
             Ok(handle) => {
                 // SAFETY: `file` was checked above; the library owns it for the call.
                 let _ = unsafe { write_slot(file, handle) };
@@ -583,6 +610,77 @@ extern "C" fn file_create_private<S: HostServices>(
             }
             Err(failure) => fail::<S>(host, failure),
         }
+    })
+}
+
+fn seek_from_abi(offset: i64, whence: i32) -> Option<io::SeekFrom> {
+    match whence {
+        bn_abi::BN_SEEK_START => u64::try_from(offset).ok().map(io::SeekFrom::Start),
+        bn_abi::BN_SEEK_CURRENT => Some(io::SeekFrom::Current(offset)),
+        bn_abi::BN_SEEK_END => Some(io::SeekFrom::End(offset)),
+        _ => None,
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "writes the resulting file position into the caller's slot"
+)]
+extern "C" fn file_seek<S: HostServices>(
+    host: *mut c_void,
+    file: u64,
+    offset: i64,
+    whence: i32,
+    out_pos: *mut u64,
+) -> i32 {
+    use std::io::Seek as _;
+
+    guarded(HOST_ERR_OTHER, || {
+        // SAFETY: `out_pos` is the library's out slot for this call.
+        if !unsafe { write_slot(out_pos, 0) } {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        }
+        let Some(target) = seek_from_abi(offset, whence) else {
+            return fail::<S>(host, error(io::ErrorKind::InvalidInput));
+        };
+        let handle = match open_handle::<S>(host, file) {
+            Ok(handle) => handle,
+            Err(failure) => return fail::<S>(host, failure),
+        };
+        let mut guard = handle.lock().unwrap_or_else(PoisonError::into_inner);
+        let outcome = match guard.as_mut() {
+            Some(opened) => opened.seek(target),
+            None => Err(error(io::ErrorKind::BrokenPipe)),
+        };
+        match outcome {
+            Ok(pos) => {
+                // SAFETY: `out_pos` was validated above; the library owns it for the call.
+                let _ = unsafe { write_slot(out_pos, pos) };
+                BN_OK
+            }
+            Err(failure) => fail::<S>(host, failure),
+        }
+    })
+}
+
+#[allow(unsafe_code, reason = "reads the bounded path")]
+fn dir_create_entry<S: HostServices>(host: *mut c_void, path: *const c_char) -> io::Result<()> {
+    // SAFETY: `path` is a NUL-terminated C string from the library call.
+    let text = unsafe { bn_abi::bounded_non_empty_text(path) }
+        .ok_or_else(|| error(io::ErrorKind::InvalidInput))?;
+    let path = std::path::absolute(PathBuf::from(text))?;
+    with_services::<S, _>(host, |services| {
+        if !services.allows(POLICY_FILESYSTEM) {
+            return Err(error(io::ErrorKind::PermissionDenied));
+        }
+        services.create_dir_all(&path)
+    })
+}
+
+extern "C" fn dir_create_all<S: HostServices>(host: *mut c_void, path: *const c_char) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let outcome = dir_create_entry::<S>(host, path);
+        finish::<S>(host, outcome)
     })
 }
 

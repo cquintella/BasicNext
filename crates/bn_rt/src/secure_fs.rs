@@ -16,7 +16,18 @@ impl crate::policy::FsPolicy {
     /// # Errors
     /// The policy refuses the destination, it is occupied, or staging fails.
     pub fn stage_private_output(&self, path: &Path) -> io::Result<(File, PrivateOutput)> {
-        PrivateOutput::create(self.anchor(path, true)?, path)
+        self.stage_output(path, false)
+    }
+
+    /// Opens a staged output file under the filesystem write policy. When
+    /// `replace` is `true`, publication atomically replaces an existing
+    /// regular file while still refusing symbolic links and directories.
+    ///
+    /// # Errors
+    /// The policy refuses the destination, it is occupied (or non-regular when
+    /// replacing), or staging fails.
+    pub fn stage_output(&self, path: &Path, replace: bool) -> io::Result<(File, PrivateOutput)> {
+        PrivateOutput::create_staged(self.anchor(path, true)?, path, replace)
     }
 
     /// Publishes a staged output under the current filesystem write policy.
@@ -41,6 +52,7 @@ pub struct PrivateOutput {
     target: Anchor,
     directory: Anchor,
     entry: Anchor,
+    replace: bool,
     entry_present: bool,
     cleaned: bool,
 }
@@ -61,8 +73,19 @@ fn private_output_name(destination: &Path) -> String {
 
 #[cfg(unix)]
 impl PrivateOutput {
-    pub(crate) fn create(target: Anchor, destination: &Path) -> io::Result<(File, Self)> {
+    pub(crate) fn create_staged(
+        target: Anchor,
+        destination: &Path,
+        replace: bool,
+    ) -> io::Result<(File, Self)> {
         match target.kind() {
+            Ok(bn_core_fs::EntryKind::File) if replace => {}
+            Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to replace non-regular destination",
+                ));
+            }
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -81,6 +104,7 @@ impl PrivateOutput {
             target,
             directory,
             entry,
+            replace,
             entry_present: true,
             cleaned: false,
         };
@@ -93,7 +117,12 @@ impl PrivateOutput {
         }
         file.sync_all()?;
         drop(file);
-        self.entry.publish_stage(&self.target)?;
+        if self.replace {
+            self.entry.publish_stage_replace(&self.target)?;
+            self.entry_present = false;
+        } else {
+            self.entry.publish_stage(&self.target)?;
+        }
         // Publication is final. Cleanup must never remove the destination or
         // turn a published output into a reported publication failure.
         let _ = self.clean();
@@ -722,7 +751,7 @@ mod windows_private_output {
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
-    fn rename_without_replacement(file: &File, name: &[u16]) -> io::Result<()> {
+    fn rename_staged(file: &File, name: &[u16], replace: bool) -> io::Result<()> {
         let name_bytes = (name.len() - 1) * size_of::<u16>();
         let len = (offset_of!(RenameInfo, name) + size_of_val(name)).max(size_of::<RenameInfo>());
         let mut buffer = vec![0_usize; len.div_ceil(size_of::<usize>())];
@@ -730,8 +759,9 @@ mod windows_private_output {
         let win_size = u32::try_from(len).map_err(|_| io::ErrorKind::InvalidInput)?;
         let win_name_size = u32::try_from(name_bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
         // SAFETY: buffer has pointer alignment, the full header and room for
-        // the entire UTF-16 name. Zero flags forbid replacement.
+        // the entire UTF-16 name. `flags = 1` enables replacement, `0` forbids it.
         let ok = unsafe {
+            (&raw mut (*info).flags).write(u32::from(replace));
             (&raw mut (*info).name_bytes).write(win_name_size);
             (&raw mut (*info).name)
                 .cast::<u16>()
@@ -758,14 +788,26 @@ mod windows_private_output {
         target: Anchor,
         _parent: File,
         destination: Vec<u16>,
+        replace: bool,
         ended: bool,
     }
 
     impl PrivateOutput {
-        pub(crate) fn create(target: Anchor, requested: &Path) -> io::Result<(File, Self)> {
+        pub(crate) fn create_staged(
+            target: Anchor,
+            requested: &Path,
+            replace: bool,
+        ) -> io::Result<(File, Self)> {
             let parent = target.pin_parent()?;
             volume_enforces_permissions(&parent)?;
             match target.kind() {
+                Ok(bn_core_fs::EntryKind::File) if replace => {}
+                Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "refusing to replace non-regular destination",
+                    ));
+                }
                 Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
@@ -785,6 +827,7 @@ mod windows_private_output {
                 target,
                 _parent: parent,
                 destination,
+                replace,
                 ended: false,
             };
             Ok((output.owned.try_clone()?, output))
@@ -795,9 +838,25 @@ mod windows_private_output {
             if self.target.named()? != current_target.named()? {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
+            if self.replace {
+                match current_target.kind() {
+                    Ok(bn_core_fs::EntryKind::File) => {}
+                    Ok(bn_core_fs::EntryKind::Directory) => {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "refusing to replace non-regular destination",
+                        ));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
             file.sync_all()?;
             drop(file);
-            rename_without_replacement(&self.owned, &self.destination)?;
+            rename_staged(&self.owned, &self.destination, self.replace)?;
             self.ended = true;
             Ok(())
         }

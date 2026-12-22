@@ -724,3 +724,99 @@ fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_seek, dir_create_all, and file_create_staged slots"
+)]
+#[test]
+fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-file-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let nested = dir.join("sub").join("tree");
+    let target = nested.join("out.bin");
+    let nested_c = cstr(&nested);
+    let target_c = cstr(&target);
+
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+
+        assert_eq!(
+            (table.dir_create_all)(host, nested_c.as_ptr()),
+            bn_abi::BN_OK
+        );
+        assert!(nested.is_dir());
+
+        let mut handle = 0u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 0, &raw mut handle),
+            bn_abi::BN_OK
+        );
+        let data = b"0123456789";
+        assert_eq!(
+            (table.file_write)(host, handle, data.as_ptr(), data.len() as i64),
+            bn_abi::BN_OK
+        );
+        let mut pos = 0u64;
+        assert_eq!(
+            (table.file_seek)(host, handle, 4, bn_abi::BN_SEEK_START, &raw mut pos),
+            bn_abi::BN_OK
+        );
+        assert_eq!(pos, 4);
+        let mut buf = [0u8; 3];
+        let mut got = 0i64;
+        assert_eq!(
+            (table.file_read)(host, handle, buf.as_mut_ptr(), 3, &raw mut got),
+            bn_abi::BN_OK
+        );
+        assert_eq!(got, 3);
+        assert_eq!(&buf, b"456");
+        assert_eq!((table.file_close)(host, handle), bn_abi::BN_OK);
+
+        // Replace = 1 atomically replaces the file.
+        let mut handle2 = 0u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 1, &raw mut handle2),
+            bn_abi::BN_OK
+        );
+        let updated = b"UPDATED";
+        assert_eq!(
+            (table.file_write)(host, handle2, updated.as_ptr(), updated.len() as i64),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_close)(host, handle2), bn_abi::BN_OK);
+    });
+    drop(call);
+    assert_eq!(std::fs::read(&target).expect("read"), b"UPDATED");
+
+    // Read-only policy refuses dir_create_all and file_create_staged.
+    let mut ro = bn_rt::Policy::unrestricted();
+    ro.fs_mut().set_read_only();
+    let mut call_ro = LibraryCall::new(&mut out, ro, 0);
+    call_ro.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+        let denied = cstr(&dir.join("nope"));
+        assert_eq!(
+            (table.dir_create_all)(host, denied.as_ptr()),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        let mut handle = 42u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 1, &raw mut handle),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(handle, 0);
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

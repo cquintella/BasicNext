@@ -819,3 +819,149 @@ fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
     drop(guard);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_seek, dir_create_all, and file_create_staged slots of a compiled program"
+)]
+#[test]
+fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
+    use crate::policy::Policy;
+
+    let guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-rt-file-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let ctx = super::bn_abi_program_context();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+
+    // 1. dir_create_all creates nested dirs and is idempotent.
+    let nested = dir.join("a").join("b").join("c");
+    let nested_c = cstr(&nested);
+    assert_eq!((table.dir_create_all)(context, nested_c.as_ptr()), BN_OK);
+    assert!(nested.is_dir());
+    assert_eq!((table.dir_create_all)(context, nested_c.as_ptr()), BN_OK);
+
+    // 2. file_create_staged(replace=0) creates new, supports write + seek + read, publishes on close.
+    let target = nested.join("data.bin");
+    let target_c = cstr(&target);
+    let mut handle = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 0, &raw mut handle),
+        BN_OK
+    );
+    assert_ne!(handle, 0);
+    let payload = b"abcdefghij";
+    assert_eq!(
+        (table.file_write)(context, handle, payload.as_ptr(), payload.len() as i64),
+        BN_OK
+    );
+    let mut pos = 999u64;
+    assert_eq!(
+        (table.file_seek)(context, handle, 3, bn_abi::BN_SEEK_START, &raw mut pos),
+        BN_OK
+    );
+    assert_eq!(pos, 3);
+    let mut buf = [0u8; 4];
+    let mut read_len = 0i64;
+    assert_eq!(
+        (table.file_read)(
+            context,
+            handle,
+            buf.as_mut_ptr(),
+            buf.len() as i64,
+            &raw mut read_len
+        ),
+        BN_OK
+    );
+    assert_eq!(read_len, 4);
+    assert_eq!(&buf, b"defg");
+    assert_eq!(
+        (table.file_seek)(context, handle, -2, bn_abi::BN_SEEK_END, &raw mut pos),
+        BN_OK
+    );
+    assert_eq!(pos, 8);
+    // Invalid whence and negative START offset fail with INVALID_INPUT.
+    assert_eq!(
+        (table.file_seek)(context, handle, -1, bn_abi::BN_SEEK_START, &raw mut pos),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(pos, 0);
+    assert_eq!(
+        (table.file_seek)(context, handle, 0, 99, &raw mut pos),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!((table.file_close)(context, handle), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("read published"), payload);
+
+    // 3. file_create_staged(replace=0) refuses existing; replace=1 atomically replaces on close,
+    //    and file_discard leaves original intact.
+    let mut handle2 = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 0, &raw mut handle2),
+        bn_abi::HOST_ERR_ALREADY_EXISTS
+    );
+    assert_eq!(handle2, 0);
+
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut handle2),
+        BN_OK
+    );
+    let discarded = b"discarded";
+    assert_eq!(
+        (table.file_write)(context, handle2, discarded.as_ptr(), discarded.len() as i64),
+        BN_OK
+    );
+    assert_eq!((table.file_discard)(context, handle2), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("original intact"), payload);
+
+    let mut handle3 = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut handle3),
+        BN_OK
+    );
+    let replaced = b"NEW-CONTENT";
+    assert_eq!(
+        (table.file_write)(context, handle3, replaced.as_ptr(), replaced.len() as i64),
+        BN_OK
+    );
+    assert_eq!((table.file_close)(context, handle3), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("replaced"), replaced);
+
+    // 4. Symlink replacement is refused.
+    #[cfg(unix)]
+    {
+        let link = nested.join("sym.bin");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let link_c = cstr(&link);
+        let mut sym_handle = 99u64;
+        assert_eq!(
+            (table.file_create_staged)(context, link_c.as_ptr(), 1, &raw mut sym_handle),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(sym_handle, 0);
+    }
+
+    // 5. Read-only policy refuses dir_create_all and file_create_staged.
+    let mut ro = Policy::unrestricted();
+    ro.fs_mut().set_read_only();
+    crate::policy::install(&ro);
+    let denied_dir = cstr(&dir.join("denied"));
+    assert_eq!(
+        (table.dir_create_all)(context, denied_dir.as_ptr()),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    let mut denied_handle = 77u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut denied_handle),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(denied_handle, 0);
+
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}

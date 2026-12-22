@@ -122,6 +122,46 @@ impl Anchor {
         }
     }
 
+    /// Atomically publishes the staged entry over an existing regular file (or
+    /// into a vacant destination), refusing symbolic links and directories.
+    ///
+    /// # Errors
+    /// The destination is a symbolic link or directory, or the filesystem
+    /// refuses the rename.
+    pub fn publish_stage_replace(&self, target: &Self) -> io::Result<()> {
+        match target.kind() {
+            Ok(crate::EntryKind::File) => {}
+            Ok(crate::EntryKind::Directory) => {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
+            Ok(crate::EntryKind::Symlink | crate::EntryKind::Other) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to replace non-regular destination",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let source = self.name()?;
+        let destination = target.name()?;
+        // SAFETY: both directories are pinned, the names are single
+        // NUL-terminated components, and `renameat` never follows a final link.
+        let result = unsafe {
+            libc::renameat(
+                self.directory.as_raw_fd(),
+                source.as_ptr(),
+                target.directory.as_raw_fd(),
+                destination.as_ptr(),
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
     /// Checks that both anchors still identify the same destination.
     ///
     /// # Errors

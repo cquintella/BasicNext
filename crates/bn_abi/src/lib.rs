@@ -302,6 +302,39 @@ pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
 /// a write is asked under a read-only policy.
 pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
 
+/// Seek origin constants for [`BnFileSeek`].
+pub const BN_SEEK_START: i32 = 0;
+pub const BN_SEEK_CURRENT: i32 = 1;
+pub const BN_SEEK_END: i32 = 2;
+
+/// Repositions an open host file handle and writes the new byte offset from the
+/// start of the file into `*out_pos`.
+///
+/// Consumer: native providers performing random-access reads or writes on a
+/// host-owned handle (e.g. ZIP central directory).
+/// Failure: sets `*out_pos = 0` before any check; returns
+/// [`HOST_ERR_INVALID_INPUT`] on null/unaligned `out_pos`, invalid `whence`, or
+/// negative `offset` with [`BN_SEEK_START`]; [`HOST_ERR_BROKEN_PIPE`] for an
+/// unknown, closed, or another library's handle; or the mapped `HOST_ERR_*`.
+pub type BnFileSeek = extern "C" fn(*mut c_void, u64, i64, i32, *mut u64) -> i32;
+
+/// Creates `path` and any missing parent directories under the live host write
+/// policy without traversing symbolic links.
+///
+/// Consumer: native providers extracting directory trees under host policy.
+/// Ownership/lifetime: consumes no file handle.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on null/empty/invalid path;
+/// [`HOST_ERR_PERMISSION_DENIED`] when the write policy refuses the path or
+/// encounters a symlink; or the mapped `HOST_ERR_*`.
+pub type BnDirCreateAll = extern "C" fn(*mut c_void, *const c_char) -> i32;
+
+/// Stages a new owner-only regular file for `path` under the live host write
+/// policy and writes its handle into `*out_file`. `replace = 0` matches
+/// [`BnFileCreatePrivate`]; `replace = 1` atomically replaces an existing
+/// regular file on `file_close` while still refusing symbolic links and
+/// directories.
+pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -329,6 +362,9 @@ pub struct bn_host_v1 {
     pub file_create_private: BnFileCreatePrivate,
     pub file_discard: BnFileDiscard,
     pub path_authorize: BnPathAuthorize,
+    pub file_seek: BnFileSeek,
+    pub dir_create_all: BnDirCreateAll,
+    pub file_create_staged: BnFileCreateStaged,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -392,6 +428,9 @@ impl bn_host_v1 {
         file_create_private: BnFileCreatePrivate,
         file_discard: BnFileDiscard,
         path_authorize: BnPathAuthorize,
+        file_seek: BnFileSeek,
+        dir_create_all: BnDirCreateAll,
+        file_create_staged: BnFileCreateStaged,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -416,6 +455,9 @@ impl bn_host_v1 {
             file_create_private,
             file_discard,
             path_authorize,
+            file_seek,
+            dir_create_all,
+            file_create_staged,
         }
     }
 }

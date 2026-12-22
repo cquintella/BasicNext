@@ -147,6 +147,29 @@ extern "C" fn path_authorize(_host: *mut c_void, _path: *const c_char, _write: i
     BN_OK
 }
 
+extern "C" fn file_seek(
+    _host: *mut c_void,
+    _file: u64,
+    _offset: i64,
+    _whence: i32,
+    _out_pos: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn dir_create_all(_host: *mut c_void, _path: *const c_char) -> i32 {
+    BN_OK
+}
+
+extern "C" fn file_create_staged(
+    _host: *mut c_void,
+    _path: *const c_char,
+    _replace: i32,
+    _out_file: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -169,6 +192,9 @@ fn host_table() -> bn_host_v1 {
         file_create_private,
         file_discard,
         path_authorize,
+        file_seek,
+        dir_create_all,
+        file_create_staged,
     )
 }
 

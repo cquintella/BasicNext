@@ -382,11 +382,16 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().open(path, mode)
     }
 
-    fn create_private_path(
+    fn create_staged_path(
         &self,
         path: &Path,
+        replace: bool,
     ) -> io::Result<(File, bn_rt::secure_fs::PrivateOutput)> {
-        self.policy.fs().stage_private_output(path)
+        self.policy.fs().stage_output(path, replace)
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.policy.fs().create_dir_all(path)
     }
 
     fn publish_private_path(

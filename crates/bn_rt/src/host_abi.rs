@@ -69,11 +69,16 @@ impl HostServices for ProgramHost {
         crate::policy::open_path(path, mode)
     }
 
-    fn create_private_path(
+    fn create_staged_path(
         &self,
         path: &Path,
+        replace: bool,
     ) -> io::Result<(File, crate::secure_fs::PrivateOutput)> {
-        crate::policy::current().fs().stage_private_output(path)
+        crate::policy::current().fs().stage_output(path, replace)
+    }
+
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        crate::policy::current().fs().create_dir_all(path)
     }
 
     fn publish_private_path(
