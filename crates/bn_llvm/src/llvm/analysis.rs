@@ -299,10 +299,13 @@ pub(crate) fn analyze_function<'a>(
                     ty,
                     ..
                 } => {
-                    if operator == "Plus" && *ty == Type::String {
+                    if *operator == bn_ir::BinaryOp::Plus && *ty == Type::String {
                         uses_string_concat = true;
                     }
-                    if matches!(operator.as_str(), "Equal" | "Assign" | "NotEqual") {
+                    if matches!(
+                        operator,
+                        bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
+                    ) {
                         if [left, right].into_iter().any(|side| {
                             values
                                 .get(side)
@@ -618,7 +621,7 @@ pub(crate) fn analyze_function<'a>(
             else {
                 continue;
             };
-            if operator != "Plus" || *ty != Type::String || left == right {
+            if *operator != bn_ir::BinaryOp::Plus || *ty != Type::String || left == right {
                 continue;
             }
             let next_store_overwrites_loaded_symbol = idx > 0

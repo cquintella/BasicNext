@@ -97,7 +97,7 @@ pub(crate) fn validate_instruction(
             operand,
             ty,
             ..
-        } => unary_supported(operator, values.get(operand), ty),
+        } => unary_supported(operator.as_str(), values.get(operand), ty),
         Instruction::Binary {
             destination,
             operator,
@@ -122,15 +122,16 @@ pub(crate) fn validate_instruction(
                     "unknown value type",
                 ));
             };
-            if let Some(intrinsic) = checked_intrinsic(left_ty, operator) {
+            let operator_name = operator.as_str();
+            if let Some(intrinsic) = checked_intrinsic(left_ty, operator_name) {
                 intrinsics.insert(intrinsic);
             }
-            if operator == "Power"
+            if *operator == bn_ir::BinaryOp::Power
                 && let Some(intrinsic) = pow_intrinsic(ty)
             {
                 intrinsics.insert(intrinsic);
             }
-            if operator == "IS" {
+            if *operator == bn_ir::BinaryOp::Is {
                 // The emitter decides which `IS` forms it lowers; asking it
                 // on a scratch buffer keeps one rule and makes an unlowered
                 // form a support diagnostic here (W4), not at emission.
@@ -160,7 +161,7 @@ pub(crate) fn validate_instruction(
                 }
                 matches!(ty, Type::Boolean)
             } else {
-                binary_supported(operator, left_ty, right_ty, ty)
+                binary_supported(operator_name, left_ty, right_ty, ty)
             }
         }
         Instruction::Cast { value, ty, .. } => {

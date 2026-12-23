@@ -290,7 +290,12 @@ impl Builder<'_> {
             }
             ExpressionKind::Unary { operator, operand } => Instruction::Unary {
                 destination,
-                operator: operator.clone(),
+                operator: bn_ir::UnaryOp::from_name(operator).ok_or_else(|| {
+                    ir_error(
+                        format!("unknown unary operator `{operator}`"),
+                        expression.span,
+                    )
+                })?,
                 operand: self.expression(operand)?,
                 ty,
                 span: expression.span,
@@ -303,15 +308,21 @@ impl Builder<'_> {
                 if matches!(operator.as_str(), "AND" | "OR") && ty == Type::Boolean {
                     return self.short_circuit(destination, operator, left, right, expression.span);
                 }
+                let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
+                    ir_error(
+                        format!("unknown binary operator `{operator}`"),
+                        expression.span,
+                    )
+                })?;
                 let left = self.expression(left)?;
-                let right = if operator == "IS" {
+                let right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
                 } else {
                     self.expression(right)?
                 };
                 Instruction::Binary {
                     destination,
-                    operator: operator.clone(),
+                    operator: binary_op,
                     left,
                     right,
                     ty,
@@ -684,7 +695,11 @@ impl Builder<'_> {
         let new = self.value();
         self.emit(Instruction::Binary {
             destination: new,
-            operator: if delta > 0 { "Plus" } else { "Minus" }.into(),
+            operator: if delta > 0 {
+                bn_ir::BinaryOp::Plus
+            } else {
+                bn_ir::BinaryOp::Minus
+            },
             left: old,
             right: one,
             ty: ty.clone(),

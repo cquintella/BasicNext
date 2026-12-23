@@ -394,13 +394,13 @@ fn validate_instruction_types(
             let Some(operand_type) = value_types.get(operand) else {
                 return Err(invalid_ir("unary operand has no type", span));
             };
-            let valid = match operator.as_str() {
-                "Minus" => is_numeric_type(operand_type) && is_numeric_type(ty),
-                "NOT" => {
+            let valid = match operator {
+                super::UnaryOp::Minus => is_numeric_type(operand_type) && is_numeric_type(ty),
+                super::UnaryOp::Not => {
                     (is_boolean_type(operand_type) && is_boolean_type(ty))
                         || (is_integer_type(operand_type) && is_integer_type(ty))
                 }
-                _ => false,
+                super::UnaryOp::Plus => false,
             };
             if !valid {
                 return Err(invalid_ir(
@@ -421,7 +421,7 @@ fn validate_instruction_types(
             else {
                 return Err(invalid_ir("binary operand has no type", span));
             };
-            if !valid_binary_types(operator, left_type, right_type, ty) {
+            if !valid_binary_types(*operator, left_type, right_type, ty) {
                 return Err(invalid_ir(
                     format!("binary operator {operator} has incompatible operand/result types"),
                     span,
@@ -816,30 +816,32 @@ fn constant_matches_type(value: &super::Constant, ty: &Type) -> bool {
     }
 }
 
-fn valid_binary_types(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
+fn valid_binary_types(operator: super::BinaryOp, left: &Type, right: &Type, result: &Type) -> bool {
+    use super::BinaryOp;
     match operator {
-        "Assign" | "NotEqual" => is_comparable(left, right) && is_boolean_type(result),
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" => {
+        BinaryOp::Assign | BinaryOp::NotEqual => {
+            is_comparable(left, right) && is_boolean_type(result)
+        }
+        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
             is_boolean_type(result)
                 && (is_numeric_pair(left, right) || (is_string_type(left) && is_string_type(right)))
         }
-        "AND" | "OR" | "XOR" => {
+        BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
             (is_boolean_type(left) && is_boolean_type(right) && is_boolean_type(result))
                 || (is_integer_pair(left, right) && is_integer_type(result))
         }
-        "DIV" | "Percent" | "SHL" | "SHR" => {
+        BinaryOp::Div | BinaryOp::Percent | BinaryOp::Shl | BinaryOp::Shr => {
             is_integer_pair(left, right) && is_integer_type(result)
         }
-        "Plus" if is_string_type(left) || is_string_type(right) => {
+        BinaryOp::Plus if is_string_type(left) || is_string_type(right) => {
             is_string_type(left) && is_string_type(right) && is_string_type(result)
         }
-        "Plus" | "Minus" | "Star" | "Power" => {
+        BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Star | BinaryOp::Power => {
             is_numeric_pair(left, right) && is_numeric_type(result)
         }
-        "Slash" => is_numeric_pair(left, right) && is_float_type(result),
+        BinaryOp::Slash => is_numeric_pair(left, right) && is_float_type(result),
         // `IS` receives a type constant as its right operand after lowering.
-        "IS" => is_type_test_type(right) && is_boolean_type(result),
-        _ => false,
+        BinaryOp::Is => is_type_test_type(right) && is_boolean_type(result),
     }
 }
 

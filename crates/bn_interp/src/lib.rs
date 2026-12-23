@@ -83,7 +83,7 @@ use compare::is_value;
 use compare::{
     equals, host_file_member, is_host_file_type, is_value_in_module, value_matches_type,
 };
-use frame_storage::{FramePool, IdMap, IdSet, ValueSlots};
+use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots};
 use helpers::{
     constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,
 };
@@ -97,8 +97,8 @@ use temporal_ops::{is_temporal_builtin, temporal_call};
 use bn_diag::Diagnostic;
 pub use bn_ir::Module;
 use bn_ir::{
-    Function, Instruction, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
-    validate_module,
+    BinaryOp, Function, Instruction, ModuleId, SymbolId, Terminator, UnaryOp, ValidatedModule,
+    ValueId, validate_module,
 };
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
@@ -369,12 +369,21 @@ impl<'a> OwnershipFrame<'a> {
         }
     }
 
+    #[inline]
     fn is_released(&self, symbol: SymbolId) -> bool {
-        self.released_symbols.contains(&symbol)
+        !self.released_symbols.is_empty() && self.released_symbols.contains(&symbol)
+    }
+
+    #[inline]
+    fn clear_released(&mut self, symbol: SymbolId) {
+        if !self.released_symbols.is_empty() {
+            self.released_symbols.remove(&symbol);
+        }
     }
 
     /// Most functions have no `AS WEAK` local; their empty set answers
     /// without hashing.
+    #[inline]
     fn is_weak(&self, symbol: SymbolId) -> bool {
         !self.weak_symbols.is_empty() && self.weak_symbols.contains(&symbol)
     }

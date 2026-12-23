@@ -1,8 +1,8 @@
-use super::{default_span, division_by_zero};
+use super::{BinaryOp, default_span, division_by_zero};
 
 #[test]
 fn division_by_zero_preserves_operator_fact() {
-    let diagnostic = division_by_zero("Percent", default_span());
+    let diagnostic = division_by_zero(BinaryOp::Percent, default_span());
     let spec = diagnostic
         .structured
         .expect("division-by-zero must use the structured catalog");

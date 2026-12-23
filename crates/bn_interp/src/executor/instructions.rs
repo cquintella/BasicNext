@@ -7,7 +7,7 @@ impl Executor<'_, '_> {
     pub fn instruction(
         &mut self,
         instruction: &Instruction,
-        symbols: &mut IdMap<SymbolId, Value>,
+        symbols: &mut SymbolSlots,
         values: &mut ValueSlots,
     ) -> Result<(), Diagnostic> {
         match instruction {
@@ -28,7 +28,7 @@ impl Executor<'_, '_> {
             } => {
                 // An emptied binding (taken by `RELEASE` earlier on this
                 // path) yields NULL, which holds no reference.
-                let taken = symbols.remove(symbol).unwrap_or(Value::Null);
+                let taken = symbols.remove(*symbol).unwrap_or(Value::Null);
                 set(values, *destination, taken);
             }
             Instruction::TakeMember {
@@ -158,25 +158,25 @@ impl Executor<'_, '_> {
                 }
                 if self.emitter.is_none()
                     && !weak
-                    && let Some(loaded) = symbols.get(symbol)
+                    && let Some(loaded) = symbols.get(*symbol)
                 {
                     match loaded {
                         Value::Integer(i, k) => {
-                            set(values, *destination, Value::Integer(*i, *k));
+                            values.set_int(*destination, *i, *k);
                             return Ok(());
                         }
                         Value::Float(f, k) => {
-                            set(values, *destination, Value::Float(*f, *k));
+                            values.set_float(*destination, *f, *k);
                             return Ok(());
                         }
                         Value::Boolean(b) => {
-                            set(values, *destination, Value::Boolean(*b));
+                            values.set_bool(*destination, *b);
                             return Ok(());
                         }
                         _ => {}
                     }
                 }
-                let loaded = symbols.get(symbol).cloned().ok_or_else(|| {
+                let loaded = symbols.get(*symbol).cloned().ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -207,23 +207,22 @@ impl Executor<'_, '_> {
                     && let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty)
                     && ik == tk
                 {
-                    let stored = Value::Integer(*i, *ik);
+                    let (val, kind) = (*i, *ik);
                     if self.call_depth == 0
                         && let Some(captured) = &mut self.session_captured_symbols
                     {
-                        captured.insert(*symbol, stored.clone());
+                        captured.insert(*symbol, Value::Integer(val, kind));
                     }
-                    symbols.insert(*symbol, stored);
+                    symbols.set_int(*symbol, val, kind);
                     self.ownership_frames
                         .last_mut()
                         .expect("instruction executes in an ownership frame")
-                        .released_symbols
-                        .remove(symbol);
+                        .clear_released(*symbol);
                     return Ok(());
                 }
                 let stored = self.coerce_to(source_val.clone(), ty, *span)?;
                 if let (Some(Value::Vector(previous)), Value::Vector(next)) =
-                    (symbols.get(symbol), &stored)
+                    (symbols.get(*symbol), &stored)
                     && previous.len() != next.len()
                 {
                     return Err(runtime_error(
@@ -254,8 +253,7 @@ impl Executor<'_, '_> {
                 self.ownership_frames
                     .last_mut()
                     .expect("instruction executes in an ownership frame")
-                    .released_symbols
-                    .remove(symbol);
+                    .clear_released(*symbol);
             }
             Instruction::Copy {
                 destination,
@@ -273,7 +271,7 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                let result = unary(operator, value(values, *operand, *span)?, ty, *span)?;
+                let result = unary(*operator, value(values, *operand, *span)?, ty, *span)?;
                 set(values, *destination, result);
             }
             Instruction::Binary {
@@ -286,52 +284,42 @@ impl Executor<'_, '_> {
             } => {
                 let left_value = value(values, *left, *span)?;
                 let right_value = value(values, *right, *span)?;
-                // Fast path: two operands of one machine integer kind (INT32 or
-                // INT64). A result that leaves the kind takes the general path,
-                // which reports the overflow.
-                if let (Value::Integer(l, left_kind), Value::Integer(r, right_kind)) =
-                    (left_value, right_value)
-                    && left_kind == right_kind
-                    && matches!(
-                        left_kind,
-                        bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64
-                    )
-                {
-                    let kind = *left_kind;
-                    if matches!(ty, Type::Integer(result_kind) if *result_kind == kind)
+                // Fast path: two integer operands whose result is INT32, INT64,
+                // or BOOLEAN. A result that overflows falls back to the general
+                // path, which reports the diagnostic.
+                if let (Value::Integer(l, _), Value::Integer(r, _)) = (left_value, right_value) {
+                    if let Type::Integer(
+                        kind @ (bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64),
+                    ) = *ty
                         && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
                     {
-                        let result = match operator.as_str() {
-                            "Plus" => l64.checked_add(r64),
-                            "Minus" => l64.checked_sub(r64),
-                            "Star" => l64.checked_mul(r64),
-                            "Percent" if r64 != 0 => Some(l64.rem_euclid(r64)),
+                        let result = match operator {
+                            BinaryOp::Plus => l64.checked_add(r64),
+                            BinaryOp::Minus => l64.checked_sub(r64),
+                            BinaryOp::Star => l64.checked_mul(r64),
+                            BinaryOp::Percent if r64 != 0 => Some(l64.rem_euclid(r64)),
                             _ => None,
                         };
                         if let Some(result) = result
                             && (kind == bn_types::IntegerType::Int64
                                 || i32::try_from(result).is_ok())
                         {
-                            set(
-                                values,
-                                *destination,
-                                Value::Integer(i128::from(result), kind),
-                            );
+                            values.set_int(*destination, i128::from(result), kind);
                             return Ok(());
                         }
                     }
                     if matches!(ty, Type::Boolean) {
-                        let cmp = match operator.as_str() {
-                            "Less" => Some(*l < *r),
-                            "LessEqual" => Some(*l <= *r),
-                            "Greater" => Some(*l > *r),
-                            "GreaterEqual" => Some(*l >= *r),
-                            "Assign" => Some(*l == *r),
-                            "NotEqual" => Some(*l != *r),
+                        let cmp = match operator {
+                            BinaryOp::Less => Some(*l < *r),
+                            BinaryOp::LessEqual => Some(*l <= *r),
+                            BinaryOp::Greater => Some(*l > *r),
+                            BinaryOp::GreaterEqual => Some(*l >= *r),
+                            BinaryOp::Assign => Some(*l == *r),
+                            BinaryOp::NotEqual => Some(*l != *r),
                             _ => None,
                         };
                         if let Some(b) = cmp {
-                            set(values, *destination, Value::Boolean(b));
+                            values.set_bool(*destination, b);
                             return Ok(());
                         }
                     }
@@ -342,7 +330,7 @@ impl Executor<'_, '_> {
                     None
                 };
                 let result = binary(
-                    operator,
+                    *operator,
                     left_value,
                     right_value,
                     ty,
@@ -605,7 +593,7 @@ impl Executor<'_, '_> {
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
                     .collect::<Result<Vec<_>, _>>()?;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
-                let target = symbols.get(symbol).ok_or_else(|| {
+                let target = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -616,7 +604,7 @@ impl Executor<'_, '_> {
                     Some(_) => Some(self.element_at(target, &indices, *span)?),
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_index(target, &indices, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
@@ -686,7 +674,7 @@ impl Executor<'_, '_> {
                         *span,
                     )
                 })?;
-                let root = symbols.get(symbol).ok_or_else(|| {
+                let root = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -700,7 +688,7 @@ impl Executor<'_, '_> {
                     }
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_field_index_path(target, path, fields, &indices, source, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
@@ -895,7 +883,7 @@ impl Executor<'_, '_> {
                         *span,
                     )
                 })?;
-                let root = symbols.get(symbol).ok_or_else(|| {
+                let root = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -906,7 +894,7 @@ impl Executor<'_, '_> {
                     Some(_) => Some(self.field_at(root, fields, *span)?),
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_field_path(target, path, fields, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);

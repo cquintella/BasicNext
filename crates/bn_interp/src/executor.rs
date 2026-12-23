@@ -28,12 +28,14 @@ mod print_output;
 mod values;
 pub(crate) use function_execution::FunctionExecution;
 
-fn unary(operator: &str, operand: &Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
+fn unary(operator: UnaryOp, operand: &Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
     match (operator, operand) {
-        ("Minus", Value::Integer(value, _)) => checked_integer(value.checked_neg(), ty, span),
-        ("Minus", Value::Float(value, _)) => Ok(float_value(-value, float_kind(ty))),
-        ("NOT", Value::Boolean(value)) => Ok(Value::Boolean(!value)),
-        ("NOT", Value::Integer(value, _)) => checked_integer(Some(!value), ty, span),
+        (UnaryOp::Minus, Value::Integer(value, _)) => {
+            checked_integer(value.checked_neg(), ty, span)
+        }
+        (UnaryOp::Minus, Value::Float(value, _)) => Ok(float_value(-value, float_kind(ty))),
+        (UnaryOp::Not, Value::Boolean(value)) => Ok(Value::Boolean(!value)),
+        (UnaryOp::Not, Value::Integer(value, _)) => checked_integer(Some(!value), ty, span),
         _ => Err(super::type_mismatch(
             "numeric or BOOLEAN operand",
             "incompatible value",
@@ -45,7 +47,7 @@ fn unary(operator: &str, operand: &Value, ty: &Type, span: Span) -> Result<Value
 
 #[allow(clippy::too_many_lines)] // Operator behavior is intentionally explicit and centralized.
 fn binary(
-    operator: &str,
+    operator: BinaryOp,
     left: &Value,
     right: &Value,
     ty: &Type,
@@ -53,7 +55,7 @@ fn binary(
     module: &bn_ir::Module,
     pointer_len: Option<u64>,
 ) -> Result<Value, Diagnostic> {
-    if operator == "IS" {
+    if operator == BinaryOp::Is {
         let Value::Type(test) = right else {
             return Err(runtime_error(
                 bn_diag::DiagId::INVALID_IR,
@@ -69,9 +71,9 @@ fn binary(
             pointer_len,
         )));
     }
-    if matches!(operator, "Assign" | "NotEqual") {
+    if matches!(operator, BinaryOp::Assign | BinaryOp::NotEqual) {
         let equal = equals(left, right);
-        return Ok(Value::Boolean(if operator == "Assign" {
+        return Ok(Value::Boolean(if operator == BinaryOp::Assign {
             equal
         } else {
             !equal
@@ -79,12 +81,12 @@ fn binary(
     }
     if let (Value::Boolean(left), Value::Boolean(right)) = (left, right) {
         return match operator {
-            "AND" => Ok(Value::Boolean(*left && *right)),
-            "OR" => Ok(Value::Boolean(*left || *right)),
-            "XOR" => Ok(Value::Boolean(*left ^ *right)),
+            BinaryOp::And => Ok(Value::Boolean(*left && *right)),
+            BinaryOp::Or => Ok(Value::Boolean(*left || *right)),
+            BinaryOp::Xor => Ok(Value::Boolean(*left ^ *right)),
             _ => Err(super::type_mismatch(
                 "AND, OR or XOR",
-                operator,
+                operator.as_str(),
                 "BOOLEAN operation",
                 span,
             )),
@@ -95,25 +97,25 @@ fn binary(
         // compare without decoding; only an ordering operator asks for it.
         let order = || left.as_bytes().cmp(right.as_bytes());
         return match operator {
-            "Plus" => {
+            BinaryOp::Plus => {
                 let mut joined = String::with_capacity(left.len() + right.len());
                 joined.push_str(left);
                 joined.push_str(right);
                 Ok(Value::String(shared_string(joined)))
             }
-            "Less" => Ok(Value::Boolean(order().is_lt())),
-            "LessEqual" => Ok(Value::Boolean(order().is_le())),
-            "Greater" => Ok(Value::Boolean(order().is_gt())),
-            "GreaterEqual" => Ok(Value::Boolean(order().is_ge())),
+            BinaryOp::Less => Ok(Value::Boolean(order().is_lt())),
+            BinaryOp::LessEqual => Ok(Value::Boolean(order().is_le())),
+            BinaryOp::Greater => Ok(Value::Boolean(order().is_gt())),
+            BinaryOp::GreaterEqual => Ok(Value::Boolean(order().is_ge())),
             _ => Err(super::type_mismatch(
                 bn_catalog::text("frontend", "msg.plus_or_an_ordering_operator"),
-                operator,
+                operator.as_str(),
                 "STRING operation",
                 span,
             )),
         };
     }
-    if operator == "Power" && matches!(ty, Type::Float(_)) {
+    if operator == BinaryOp::Power && matches!(ty, Type::Float(_)) {
         let left = number_as_float(left, span)?;
         let right = number_as_float(right, span)?;
         return Ok(float_value(left.powf(right), float_kind(ty)));
@@ -124,22 +126,22 @@ fn binary(
     if let (Value::Time(left), Value::Time(right)) = (left, right) {
         return ordered(operator, left, right, span);
     }
-    if is_float_value(left) || is_float_value(right) || operator == "Slash" {
+    if is_float_value(left) || is_float_value(right) || operator == BinaryOp::Slash {
         let left = number_as_float(left, span)?;
         let right = number_as_float(right, span)?;
         return match operator {
-            "Plus" => Ok(float_value(left + right, float_kind(ty))),
-            "Minus" => Ok(float_value(left - right, float_kind(ty))),
-            "Star" => Ok(float_value(left * right, float_kind(ty))),
-            "Slash" => Ok(float_value(left / right, float_kind(ty))),
-            "Power" => Ok(float_value(left.powf(right), float_kind(ty))),
-            "Less" => Ok(Value::Boolean(left < right)),
-            "LessEqual" => Ok(Value::Boolean(left <= right)),
-            "Greater" => Ok(Value::Boolean(left > right)),
-            "GreaterEqual" => Ok(Value::Boolean(left >= right)),
+            BinaryOp::Plus => Ok(float_value(left + right, float_kind(ty))),
+            BinaryOp::Minus => Ok(float_value(left - right, float_kind(ty))),
+            BinaryOp::Star => Ok(float_value(left * right, float_kind(ty))),
+            BinaryOp::Slash => Ok(float_value(left / right, float_kind(ty))),
+            BinaryOp::Power => Ok(float_value(left.powf(right), float_kind(ty))),
+            BinaryOp::Less => Ok(Value::Boolean(left < right)),
+            BinaryOp::LessEqual => Ok(Value::Boolean(left <= right)),
+            BinaryOp::Greater => Ok(Value::Boolean(left > right)),
+            BinaryOp::GreaterEqual => Ok(Value::Boolean(left >= right)),
             _ => Err(super::type_mismatch(
                 "numeric operator",
-                operator,
+                operator.as_str(),
                 "floating operation",
                 span,
             )),
@@ -148,13 +150,15 @@ fn binary(
     let (left, _) = integer(left, span)?;
     let (right, _) = integer(right, span)?;
     match operator {
-        "Plus" => checked_integer(left.checked_add(right), ty, span),
-        "Minus" => checked_integer(left.checked_sub(right), ty, span),
-        "Star" => checked_integer(left.checked_mul(right), ty, span),
-        "DIV" if right != 0 => checked_integer(left.checked_div_euclid(right), ty, span),
-        "Percent" if right != 0 => checked_integer(left.checked_rem_euclid(right), ty, span),
-        "DIV" | "Percent" => Err(division_by_zero(operator, span)),
-        "Power" if right >= 0 => checked_integer(
+        BinaryOp::Plus => checked_integer(left.checked_add(right), ty, span),
+        BinaryOp::Minus => checked_integer(left.checked_sub(right), ty, span),
+        BinaryOp::Star => checked_integer(left.checked_mul(right), ty, span),
+        BinaryOp::Div if right != 0 => checked_integer(left.checked_div_euclid(right), ty, span),
+        BinaryOp::Percent if right != 0 => {
+            checked_integer(left.checked_rem_euclid(right), ty, span)
+        }
+        BinaryOp::Div | BinaryOp::Percent => Err(division_by_zero(operator, span)),
+        BinaryOp::Power if right >= 0 => checked_integer(
             left.checked_pow(u32::try_from(right).map_err(|_| {
                 runtime_error(
                     bn_diag::DiagId::INVALID_EXPONENT,
@@ -165,35 +169,35 @@ fn binary(
             ty,
             span,
         ),
-        "Power" => Err(runtime_error(
+        BinaryOp::Power => Err(runtime_error(
             bn_diag::DiagId::INVALID_EXPONENT,
             bn_diag::trap_texts::EXPONENT_NEGATIVE,
             span,
         )),
-        "AND" => checked_integer(Some(left & right), ty, span),
-        "OR" => checked_integer(Some(left | right), ty, span),
-        "XOR" => checked_integer(Some(left ^ right), ty, span),
-        "SHL" => shift(left, right, ty, true, span),
-        "SHR" => shift(left, right, ty, false, span),
-        "Less" => Ok(Value::Boolean(left < right)),
-        "LessEqual" => Ok(Value::Boolean(left <= right)),
-        "Greater" => Ok(Value::Boolean(left > right)),
-        "GreaterEqual" => Ok(Value::Boolean(left >= right)),
+        BinaryOp::And => checked_integer(Some(left & right), ty, span),
+        BinaryOp::Or => checked_integer(Some(left | right), ty, span),
+        BinaryOp::Xor => checked_integer(Some(left ^ right), ty, span),
+        BinaryOp::Shl => shift(left, right, ty, true, span),
+        BinaryOp::Shr => shift(left, right, ty, false, span),
+        BinaryOp::Less => Ok(Value::Boolean(left < right)),
+        BinaryOp::LessEqual => Ok(Value::Boolean(left <= right)),
+        BinaryOp::Greater => Ok(Value::Boolean(left > right)),
+        BinaryOp::GreaterEqual => Ok(Value::Boolean(left >= right)),
         _ => Err(super::type_mismatch(
             "integer operator",
-            operator,
+            operator.as_str(),
             "integer operation",
             span,
         )),
     }
 }
 
-fn division_by_zero(operator: &str, span: Span) -> Diagnostic {
+fn division_by_zero(operator: BinaryOp, span: Span) -> Diagnostic {
     Diagnostic::structured(
         bn_diag::DiagId::DIVISION_BY_ZERO,
         vec![(
             "operation".into(),
-            bn_types::operator_spelling(operator).into(),
+            bn_types::operator_spelling(operator.as_str()).into(),
         )],
         vec![bn_diag::Label {
             span,

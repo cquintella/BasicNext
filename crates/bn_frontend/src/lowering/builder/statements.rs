@@ -242,9 +242,11 @@ impl Builder<'_> {
         let current = self.read_place_as(&place, read)?;
         let operand = self.expression(right)?;
         let result = self.value();
+        let binary_op = bn_ir::BinaryOp::from_name(operator)
+            .ok_or_else(|| ir_error(format!("unknown binary operator `{operator}`"), span))?;
         self.emit(Instruction::Binary {
             destination: result,
-            operator: operator.clone(),
+            operator: binary_op,
             left: current,
             right: operand,
             ty: expression_type(self.model, value)?,
@@ -531,7 +533,7 @@ impl Builder<'_> {
                 let next = self.value();
                 self.emit(Instruction::Binary {
                     destination: next,
-                    operator: "Plus".into(),
+                    operator: bn_ir::BinaryOp::Plus,
                     left: current,
                     right: step,
                     ty: variable_type.clone(),
@@ -632,7 +634,7 @@ impl Builder<'_> {
         let condition = self.value();
         self.emit(Instruction::Binary {
             destination: condition,
-            operator: "Less".into(),
+            operator: bn_ir::BinaryOp::Less,
             left: cursor.loop_index,
             right: length,
             ty: Type::Boolean,
@@ -748,7 +750,7 @@ impl Builder<'_> {
         let one = self.integer_one(index_ty.clone(), span);
         self.emit(Instruction::Binary {
             destination: cursor.next_index,
-            operator: "Plus".into(),
+            operator: bn_ir::BinaryOp::Plus,
             left: cursor.loop_index,
             right: one,
             ty: index_ty.clone(),

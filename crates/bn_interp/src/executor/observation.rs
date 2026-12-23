@@ -74,7 +74,7 @@ impl Executor<'_, '_> {
         &mut self,
         function: &Function,
         instruction: &Instruction,
-        symbols: &IdMap<SymbolId, Value>,
+        symbols: &SymbolSlots,
         values: &ValueSlots,
     ) -> Result<(), Diagnostic> {
         if let Some(hook) = self.debug_hook.as_deref_mut() {
@@ -124,7 +124,7 @@ impl Executor<'_, '_> {
         &mut self,
         function: &Function,
         span: bn_source::Span,
-        symbols: &IdMap<SymbolId, Value>,
+        symbols: &SymbolSlots,
         values: &ValueSlots,
         error: &Diagnostic,
     ) {

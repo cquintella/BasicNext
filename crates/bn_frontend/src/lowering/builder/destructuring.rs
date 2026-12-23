@@ -248,7 +248,7 @@ impl Builder<'_> {
         let differs = self.value();
         self.emit(Instruction::Binary {
             destination: differs,
-            operator: "NotEqual".into(),
+            operator: bn_ir::BinaryOp::NotEqual,
             left: length,
             right: expected,
             ty: Type::Boolean,

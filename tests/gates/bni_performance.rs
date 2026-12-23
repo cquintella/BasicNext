@@ -94,9 +94,11 @@ fn bni_performance_user_call_is_linear() {
 /// The per-iteration program of the instruction-loop budget.
 const LOOP_ADD: &str = "tests/bench/loop_add.bn";
 /// Median wall-clock budget of `LOOP_ADD` on the reference host (an Apple
-/// M-series laptop, release build): 5 000 000 iterations at 300 ns each.
-/// At `ae7c41d` it took 1 390 ms; with the observer-free loop, 1 210 ms.
-const LOOP_ADD_BUDGET_MS: f64 = 1500.0;
+/// M-series laptop, release build): 5 000 000 iterations at 80 ns each.
+/// At `ae7c41d` it took 1 390 ms; with the observer-free loop, 1 210 ms;
+/// with typed IR operators, dense symbol slots and the unobserved fast loop,
+/// 240 ms (48 ns per iteration).
+const LOOP_ADD_BUDGET_MS: f64 = 400.0;
 
 #[test]
 #[ignore = "wall-clock measurement; run in release (module doc)"]

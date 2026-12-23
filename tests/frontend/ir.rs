@@ -30,7 +30,7 @@ fn factorial_lowers_to_typed_control_flow() {
             | Terminator::Stop { .. }
     )));
     assert!(factorial.blocks.iter().any(|block| block.instructions.iter().any(
-        |instruction| matches!(instruction, Instruction::Binary { operator, .. } if operator == "Assign")
+        |instruction| matches!(instruction, Instruction::Binary { operator, .. } if *operator == bn_ir::BinaryOp::Assign)
     )));
 }
 

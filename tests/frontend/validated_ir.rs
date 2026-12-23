@@ -777,7 +777,7 @@ fn validator_rejects_an_operator_with_incompatible_types() {
             },
             Instruction::Binary {
                 destination: bn_ir::ValueId(2),
-                operator: "Plus".into(),
+                operator: bn_ir::BinaryOp::Plus,
                 left: bn_ir::ValueId(0),
                 right: bn_ir::ValueId(1),
                 ty: bn_types::Type::Boolean,

@@ -29,9 +29,9 @@ mod validate;
 
 pub use capability::capability_ceiling;
 pub use model::{
-    BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath, FieldRef,
-    FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module, ModuleId,
-    OutputStream, StaticRef, SymbolId, Terminator, ValueId,
+    BasicBlock, BinaryOp, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath,
+    FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module,
+    ModuleId, OutputStream, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
 };
 pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
 

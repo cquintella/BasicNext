@@ -757,24 +757,23 @@ pub(crate) fn lower_scalar_instruction(
             ty,
             ..
         } => {
-            if let Some(result) = fold_unary(operator, block_state.constants.get(operand), ty) {
+            if let Some(result) =
+                fold_unary(operator.as_str(), block_state.constants.get(operand), ty)
+            {
                 block_state.constants.insert(*destination, result.clone());
                 emit_constant_value(text, *destination, ty, &result);
                 return Ok(());
             }
             block_state.constants.remove(destination);
-            match (
-                operator.as_str(),
-                llvm_type(ty).expect("validated unary LLVM type"),
-            ) {
-                ("Plus", T::I8 | T::I16 | T::I32 | T::I64) => {
+            match (operator, llvm_type(ty).expect("validated unary LLVM type")) {
+                (bn_ir::UnaryOp::Plus, T::I8 | T::I16 | T::I32 | T::I64) => {
                     let operand_ty = analysis.values.get(operand).unwrap_or(ty);
                     let operand_op = coerce_to_type(text, module, *operand, operand_ty, ty);
                     let layout = llvm_type(ty).expect("validated integer unary type");
                     let plus = I::binary(BinaryOp::Add, layout, O::int(0), operand_op);
                     text.assign(format!("v{}", destination.0), plus);
                 }
-                ("Minus", T::I8 | T::I16 | T::I32 | T::I64) => {
+                (bn_ir::UnaryOp::Minus, T::I8 | T::I16 | T::I32 | T::I64) => {
                     let operand_ty = analysis.values.get(operand).unwrap_or(ty);
                     emit_checked_integer_op(
                         text,
@@ -790,8 +789,11 @@ pub(crate) fn lower_scalar_instruction(
                         state,
                     );
                 }
-                (sign @ ("Plus" | "Minus"), layout @ (T::Float | T::Double)) => {
-                    let op = if sign == "Plus" {
+                (
+                    sign @ (bn_ir::UnaryOp::Plus | bn_ir::UnaryOp::Minus),
+                    layout @ (T::Float | T::Double),
+                ) => {
+                    let op = if *sign == bn_ir::UnaryOp::Plus {
                         BinaryOp::FAdd
                     } else {
                         BinaryOp::FSub
@@ -804,7 +806,7 @@ pub(crate) fn lower_scalar_instruction(
                     );
                     text.assign(format!("v{}", destination.0), value);
                 }
-                ("NOT", T::I1) => {
+                (bn_ir::UnaryOp::Not, T::I1) => {
                     let not = I::binary(
                         BinaryOp::Xor,
                         T::I1,
@@ -813,7 +815,7 @@ pub(crate) fn lower_scalar_instruction(
                     );
                     text.assign(format!("v{}", destination.0), not);
                 }
-                ("NOT", T::I8 | T::I16 | T::I32 | T::I64) => {
+                (bn_ir::UnaryOp::Not, T::I8 | T::I16 | T::I32 | T::I64) => {
                     emit_integer_not(text, block_id, *destination, *operand, ty, state);
                 }
                 _ => unreachable!("validated unary operator"),
@@ -827,8 +829,9 @@ pub(crate) fn lower_scalar_instruction(
             ty,
             ..
         } => {
+            let operator_name = operator.as_str();
             if let Some(result) = fold_binary(
-                operator,
+                operator_name,
                 block_state.constants.get(left),
                 block_state.constants.get(right),
                 ty,
@@ -840,17 +843,19 @@ pub(crate) fn lower_scalar_instruction(
             block_state.constants.remove(destination);
             let left_ty = analysis.values.get(left).expect("validated left type");
             let right_ty = analysis.values.get(right).expect("validated right type");
-            if operator == "IS" {
+            if *operator == bn_ir::BinaryOp::Is {
                 let lowered = emit_is(text, *destination, *left, left_ty, right_ty);
                 assert!(lowered, "target validation accepted this IS form");
-            } else if matches!(operator.as_str(), "Assign" | "NotEqual")
-                && let Some((alternative, members, other, other_ty, left_is_alt)) =
-                    general_alternative::comparable_alternative(left_ty)
-                        .map(|members| (*left, members, *right, right_ty, true))
-                        .or_else(|| {
-                            general_alternative::comparable_alternative(right_ty)
-                                .map(|members| (*right, members, *left, left_ty, false))
-                        })
+            } else if matches!(
+                operator,
+                bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
+            ) && let Some((alternative, members, other, other_ty, left_is_alt)) =
+                general_alternative::comparable_alternative(left_ty)
+                    .map(|members| (*left, members, *right, right_ty, true))
+                    .or_else(|| {
+                        general_alternative::comparable_alternative(right_ty)
+                            .map(|members| (*right, members, *left, left_ty, false))
+                    })
             {
                 let (lhs, lhs_ty, rhs, rhs_ty) = if left_is_alt {
                     (alternative, left_ty, other, other_ty)
@@ -866,7 +871,7 @@ pub(crate) fn lower_scalar_instruction(
                         members,
                         right: rhs,
                         right_ty: rhs_ty,
-                        not_equal: operator == "NotEqual",
+                        not_equal: *operator == bn_ir::BinaryOp::NotEqual,
                     },
                 );
             } else {
@@ -875,7 +880,7 @@ pub(crate) fn lower_scalar_instruction(
                     module,
                     block_id,
                     *destination,
-                    operator,
+                    operator_name,
                     *left,
                     *right,
                     left_ty,

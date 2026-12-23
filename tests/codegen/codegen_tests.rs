@@ -215,7 +215,7 @@ fn lower_module_emits_i32_overflow_trap() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "Plus".into(),
+                operator: bn_ir::BinaryOp::Plus,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -247,7 +247,7 @@ fn lower_module_folds_euclidean_div_and_remainder() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "DIV".into(),
+                operator: bn_ir::BinaryOp::Div,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -267,7 +267,7 @@ fn lower_module_folds_euclidean_div_and_remainder() {
             },
             Instruction::Binary {
                 destination: ValueId(5),
-                operator: "Percent".into(),
+                operator: bn_ir::BinaryOp::Percent,
                 left: ValueId(3),
                 right: ValueId(4),
                 ty: Type::Integer(IntegerType::Int32),
@@ -302,7 +302,7 @@ fn lower_module_emits_euclidean_div_for_non_constant_i32() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "DIV".into(),
+                operator: bn_ir::BinaryOp::Div,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -337,7 +337,7 @@ fn lower_module_emits_unsigned_div_and_traps_min_div_neg_one() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "Percent".into(),
+                operator: bn_ir::BinaryOp::Percent,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Byte),
@@ -367,7 +367,7 @@ fn lower_module_emits_unsigned_div_and_traps_min_div_neg_one() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "DIV".into(),
+                operator: bn_ir::BinaryOp::Div,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -406,7 +406,7 @@ fn lower_module_folds_int32_min_euclidean_remainder() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "Percent".into(),
+                operator: bn_ir::BinaryOp::Percent,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -439,7 +439,7 @@ fn lower_module_folds_power_shift_and_integer_not() {
             },
             Instruction::Binary {
                 destination: ValueId(2),
-                operator: "Power".into(),
+                operator: bn_ir::BinaryOp::Power,
                 left: ValueId(0),
                 right: ValueId(1),
                 ty: Type::Integer(IntegerType::Int32),
@@ -459,7 +459,7 @@ fn lower_module_folds_power_shift_and_integer_not() {
             },
             Instruction::Binary {
                 destination: ValueId(5),
-                operator: "SHL".into(),
+                operator: bn_ir::BinaryOp::Shl,
                 left: ValueId(3),
                 right: ValueId(4),
                 ty: Type::Integer(IntegerType::Int32),
@@ -473,7 +473,7 @@ fn lower_module_folds_power_shift_and_integer_not() {
             },
             Instruction::Unary {
                 destination: ValueId(7),
-                operator: "NOT".into(),
+                operator: bn_ir::UnaryOp::Not,
                 operand: ValueId(6),
                 ty: Type::Integer(IntegerType::Int32),
                 span: span(),

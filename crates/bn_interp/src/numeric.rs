@@ -121,19 +121,19 @@ pub(super) fn exit_code(code: i128, span: Span) -> Result<u8, Diagnostic> {
 }
 
 pub(super) fn ordered<T: Ord>(
-    operator: &str,
+    operator: bn_ir::BinaryOp,
     left: &T,
     right: &T,
     span: Span,
 ) -> Result<Value, Diagnostic> {
     match operator {
-        "Less" => Ok(Value::Boolean(left < right)),
-        "LessEqual" => Ok(Value::Boolean(left <= right)),
-        "Greater" => Ok(Value::Boolean(left > right)),
-        "GreaterEqual" => Ok(Value::Boolean(left >= right)),
+        bn_ir::BinaryOp::Less => Ok(Value::Boolean(left < right)),
+        bn_ir::BinaryOp::LessEqual => Ok(Value::Boolean(left <= right)),
+        bn_ir::BinaryOp::Greater => Ok(Value::Boolean(left > right)),
+        bn_ir::BinaryOp::GreaterEqual => Ok(Value::Boolean(left >= right)),
         _ => Err(type_mismatch(
             "ordered comparison operator",
-            operator,
+            operator.as_str(),
             "numeric ordered comparison",
             span,
         )),

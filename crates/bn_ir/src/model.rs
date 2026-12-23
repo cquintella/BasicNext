@@ -3,9 +3,128 @@
 // License, v. 2.0.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 
 use bn_source::Span;
 use bn_types::{Type, class_model::ClassModel};
+
+/// Typed unary IR operator.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum UnaryOp {
+    Plus,
+    Minus,
+    Not,
+}
+
+impl UnaryOp {
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Plus" => Some(Self::Plus),
+            "Minus" => Some(Self::Minus),
+            "NOT" => Some(Self::Not),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plus => "Plus",
+            Self::Minus => "Minus",
+            Self::Not => "NOT",
+        }
+    }
+}
+
+impl fmt::Display for UnaryOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed binary IR operator.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BinaryOp {
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Div,
+    Percent,
+    Power,
+    Assign,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+    Is,
+}
+
+impl BinaryOp {
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Plus" => Some(Self::Plus),
+            "Minus" => Some(Self::Minus),
+            "Star" => Some(Self::Star),
+            "Slash" => Some(Self::Slash),
+            "DIV" => Some(Self::Div),
+            "Percent" => Some(Self::Percent),
+            "Power" => Some(Self::Power),
+            "Assign" => Some(Self::Assign),
+            "NotEqual" => Some(Self::NotEqual),
+            "Less" => Some(Self::Less),
+            "LessEqual" => Some(Self::LessEqual),
+            "Greater" => Some(Self::Greater),
+            "GreaterEqual" => Some(Self::GreaterEqual),
+            "AND" => Some(Self::And),
+            "OR" => Some(Self::Or),
+            "XOR" => Some(Self::Xor),
+            "SHL" => Some(Self::Shl),
+            "SHR" => Some(Self::Shr),
+            "IS" => Some(Self::Is),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plus => "Plus",
+            Self::Minus => "Minus",
+            Self::Star => "Star",
+            Self::Slash => "Slash",
+            Self::Div => "DIV",
+            Self::Percent => "Percent",
+            Self::Power => "Power",
+            Self::Assign => "Assign",
+            Self::NotEqual => "NotEqual",
+            Self::Less => "Less",
+            Self::LessEqual => "LessEqual",
+            Self::Greater => "Greater",
+            Self::GreaterEqual => "GreaterEqual",
+            Self::And => "AND",
+            Self::Or => "OR",
+            Self::Xor => "XOR",
+            Self::Shl => "SHL",
+            Self::Shr => "SHR",
+            Self::Is => "IS",
+        }
+    }
+}
+
+impl fmt::Display for BinaryOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockId(pub u32);
@@ -324,14 +443,14 @@ pub enum Instruction {
     },
     Unary {
         destination: ValueId,
-        operator: String,
+        operator: UnaryOp,
         operand: ValueId,
         ty: Type,
         span: Span,
     },
     Binary {
         destination: ValueId,
-        operator: String,
+        operator: BinaryOp,
         left: ValueId,
         right: ValueId,
         ty: Type,
