@@ -281,7 +281,7 @@ impl<'a> Executor<'a, '_> {
                                                     if l64 >= 0 && r64 > 0 {
                                                         Some(l64 % r64)
                                                     } else {
-                                                        Some(l64.rem_euclid(r64))
+                                                        l64.checked_rem_euclid(r64)
                                                     }
                                                 }
                                                 _ => None,
