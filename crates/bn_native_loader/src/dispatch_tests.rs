@@ -427,9 +427,23 @@ fn supports_signature_accepts_abi0_shapes_and_refuses_unhandled_combinations() {
         ResultShape::Int64OrNaOrError
     ));
 
-    assert!(!supports_signature(&[Word::Callback], ResultShape::Void));
+    assert!(supports_signature(
+        &[Word::Handle, Word::Callback],
+        ResultShape::HandleOrError
+    ));
+    assert!(supports_signature(
+        &[Word::Handle, Word::String, Word::Callback],
+        ResultShape::VoidOrError
+    ));
+    assert!(supports_signature(
+        &[Word::Handle, Word::String, Word::String, Word::Callback],
+        ResultShape::VoidOrError
+    ));
+    assert!(supports_signature(
+        &[Word::Handle, Word::Int64],
+        ResultShape::CallbackValue
+    ));
     assert!(!supports_signature(&[Word::Struct("E")], ResultShape::Void));
-    assert!(!supports_signature(&[], ResultShape::CallbackValue));
     assert!(!supports_signature(&[Word::Int32; 9], ResultShape::Void));
 }
 

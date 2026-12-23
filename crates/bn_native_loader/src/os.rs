@@ -950,6 +950,7 @@ unsafe fn invoke_plan(
         P::A5UIIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, i, u]),
         P::A5IIIIU => dispatch_arm!(ptr, ctx, ret, args, [i, i, i, i, u]),
 
+        P::A6UUUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, i]),
         P::A6UIIIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, i, i, u]),
         P::A6UUUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u]),
         P::A6UIIUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i]),
@@ -964,6 +965,8 @@ unsafe fn invoke_plan(
         P::A6UUIUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, u, i, u]),
         P::A6IIIIIU => dispatch_arm!(ptr, ctx, ret, args, [i, i, i, i, i, u]),
 
+        P::A7UUUUUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, i, u]),
+        P::A7UUUUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, i]),
         P::A7UIIUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i, u]),
         P::A7UUUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u]),
         P::A7UUUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u, u]),
@@ -971,6 +974,7 @@ unsafe fn invoke_plan(
         P::A7UUUUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, i, i, u]),
         P::A7UIIUUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, u, i, i]),
 
+        P::A8UUUUUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u, i]),
         P::A8UUIIUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, u, i, i, u]),
         P::A8UUUUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u, u]),
         P::A8UIIUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i, u, u]),

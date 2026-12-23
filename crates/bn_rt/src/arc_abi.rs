@@ -904,6 +904,62 @@ pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
     task()
 }
 
+struct TaskCopyToken {
+    copy_prev: *mut c_void,
+    core_guard: FreshCoreGuard,
+}
+
+/// Saves the current thread's module copy and ARC core and installs fresh ones
+/// for an isolated `ASYNC` / library-dispatched task trampoline.
+///
+/// Must be paired with [`bn_rt_task_copy_leave`] on the same thread.
+#[allow(unsafe_code)] // C ABI: allocates an opaque state token for the trampoline.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_copy_enter() -> *mut c_void {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: paired with `bn_copy_abi_leave` inside `bn_rt_task_copy_leave`.
+        let copy_prev = unsafe { bn_copy_abi::bn_copy_abi_enter() };
+        let (outer, outer_statics, outer_visits, outer_boxes) = CORE.with(|thread| {
+            (
+                thread.core.replace(new_core()),
+                thread.static_refs.replace(HashMap::new()),
+                thread.accounted_visits.replace(BTreeSet::new()),
+                thread.live_boxes.replace(BTreeSet::new()),
+            )
+        });
+        let core_guard = FreshCoreGuard {
+            outer: Some(outer),
+            outer_statics: Some(outer_statics),
+            outer_visits: Some(outer_visits),
+            outer_boxes: Some(outer_boxes),
+        };
+        Box::into_raw(Box::new(TaskCopyToken {
+            copy_prev,
+            core_guard,
+        }))
+        .cast::<c_void>()
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+/// Restores the thread's module copy and ARC core saved by
+/// [`bn_rt_task_copy_enter`], dropping the finished task's copy tables and ARC
+/// core.
+#[allow(unsafe_code)] // C ABI: reclaims the validated opaque token from `bn_rt_task_copy_enter`.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_copy_leave(token: *mut c_void) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if token.is_null() || !token.cast::<TaskCopyToken>().is_aligned() {
+            return;
+        }
+        // SAFETY: `token` was allocated by `bn_rt_task_copy_enter` on this thread.
+        let boxed = unsafe { Box::from_raw(token.cast::<TaskCopyToken>()) };
+        drop(boxed.core_guard);
+        // SAFETY: `copy_prev` came from `bn_copy_abi_enter` on this thread.
+        unsafe { bn_copy_abi::bn_copy_abi_leave(boxed.copy_prev) };
+    }));
+}
+
 /// Frees the memory of an object of a finished copy.
 #[allow(unsafe_code)] // Releases a C allocation; no safe API frees it.
 fn free_object(address: u64) {

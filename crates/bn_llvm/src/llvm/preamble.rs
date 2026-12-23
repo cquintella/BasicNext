@@ -242,6 +242,12 @@ pub(crate) fn emit_preamble(
             }
         }
     }
+    if !trampolines.is_empty() {
+        write_declarations(
+            text,
+            &[&runtime_abi::TASK_COPY_ENTER, &runtime_abi::TASK_COPY_LEAVE],
+        );
+    }
     if may_stop && !trampolines.is_empty() {
         write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
@@ -325,6 +331,10 @@ fn emit_trampoline(
         T::I32,
         params,
     ));
+    text.assign(
+        "dispatch_copy_token",
+        I::call(T::Ptr, runtime_abi::TASK_COPY_ENTER.name, Vec::new()),
+    );
     if resets_statics {
         text.emit(super::statics::reset_call());
     }
@@ -488,6 +498,11 @@ fn emit_trampoline(
             r("dispatch_error_message"),
             r("dispatch_error_message_slot"),
         );
+        text.emit(I::call(
+            T::Void,
+            runtime_abi::TASK_COPY_LEAVE.name,
+            vec![(T::Ptr, r("dispatch_copy_token"))],
+        ));
         text.emit(I::Ret {
             val: Some((T::I32, O::int(1))),
         });
@@ -531,6 +546,11 @@ fn emit_trampoline(
             store(text, T::I64, r("dispatch_value"), payload);
         }
     }
+    text.emit(I::call(
+        T::Void,
+        runtime_abi::TASK_COPY_LEAVE.name,
+        vec![(T::Ptr, r("dispatch_copy_token"))],
+    ));
     text.emit(I::Ret {
         val: Some((T::I32, O::int(0))),
     });

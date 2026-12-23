@@ -87,6 +87,11 @@ pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
             ],
         ),
     );
+    text.emit(LlvmInst::call(
+        LlvmType::Void,
+        crate::runtime_abi::TASK_COPY_LEAVE.name,
+        vec![(LlvmType::Ptr, reg("dispatch_copy_token"))],
+    ));
     text.emit(LlvmInst::Ret {
         val: Some((LlvmType::I32, reg("dispatch_stop_status"))),
     });

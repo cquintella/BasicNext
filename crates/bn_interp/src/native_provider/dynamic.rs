@@ -176,7 +176,8 @@ fn word_for_abi(abi: AbiType, declared: &str) -> Option<Word> {
             }
             Word::Region(element)
         }
-        AbiType::Callback | AbiType::Bytes | AbiType::Struct => return None,
+        AbiType::Callback => Word::Callback,
+        AbiType::Bytes | AbiType::Struct => return None,
     })
 }
 

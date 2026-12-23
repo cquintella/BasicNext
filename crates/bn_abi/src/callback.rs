@@ -78,6 +78,51 @@ impl BnCallbackValue {
             payload: BnCallbackPayload { integer: 0 },
         }
     }
+
+    /// Reads the active payload field matching `self.kind` as `(kind, bits, ptr)`
+    /// for [`crate::thunk::Value::CallbackResult`].
+    #[must_use]
+    #[allow(
+        unsafe_code,
+        reason = "reads only the C union field matching `self.kind`"
+    )]
+    pub fn unpack_bits(self) -> (BnCallbackValueKind, u64, *mut c_void) {
+        let (bits, ptr) = match self.kind {
+            BnCallbackValueKind::Boolean => {
+                // SAFETY: `self.kind` is `Boolean`, so `payload.boolean` is active.
+                let flag = unsafe { self.payload.boolean };
+                (u64::from(flag), std::ptr::null_mut())
+            }
+            BnCallbackValueKind::Integer => {
+                // SAFETY: `self.kind` is `Integer`, so `payload.integer` is active.
+                let value = unsafe { self.payload.integer };
+                (value.cast_unsigned(), std::ptr::null_mut())
+            }
+            BnCallbackValueKind::Float => {
+                // SAFETY: `self.kind` is `Float`, so `payload.floating` is active.
+                let value = unsafe { self.payload.floating };
+                (value.to_bits(), std::ptr::null_mut())
+            }
+            BnCallbackValueKind::Handle => {
+                // SAFETY: `self.kind` is `Handle`, so `payload.handle` is active.
+                let handle = unsafe { self.payload.handle };
+                (handle, std::ptr::null_mut())
+            }
+            BnCallbackValueKind::String => {
+                // SAFETY: `self.kind` is `String`, so `payload.bytes` is active.
+                let bytes = unsafe { self.payload.bytes };
+                (
+                    u64::from(bytes.length),
+                    bytes.data.cast_mut().cast::<c_void>(),
+                )
+            }
+            BnCallbackValueKind::Null
+            | BnCallbackValueKind::Bytes
+            | BnCallbackValueKind::NotAvailable
+            | BnCallbackValueKind::EndOfFile => (0, std::ptr::null_mut()),
+        };
+        (self.kind, bits, ptr)
+    }
 }
 
 /// Failure payload written by a [`BnCallbackFn`].

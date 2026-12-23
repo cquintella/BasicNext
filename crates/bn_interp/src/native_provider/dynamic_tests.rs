@@ -62,12 +62,12 @@ fn dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupport
         symbol: "bn_cb".to_owned(),
         parameters: vec![AbiType::Callback],
         declared_parameters: vec![String::new()],
-        result: ResultConvention::Void,
-        receiver: Receiver::Static,
+        result: ResultConvention::VoidOrError,
+        receiver: Receiver::Instance,
         stops: Vec::new(),
         declared_result: String::new(),
     };
-    assert!(dynamic_shape(&callback, &no_structs).is_none());
+    assert!(dynamic_shape(&callback, &no_structs).is_some());
 
     let unsupported_arity = NativeBinding {
         symbol: "bn_too_many_args".to_owned(),

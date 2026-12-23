@@ -58,6 +58,13 @@ pub(crate) fn emit_dynamic_providers(
         for HandleBinding::Arc { destructor } in table.handles.values() {
             required_symbols.push(destructor.clone());
         }
+        if required_symbols
+            .iter()
+            .any(|symbol| symbol == "bn_rt_dispatch_submit")
+            && referenced.contains("bn_rt_dispatch_await")
+        {
+            required_symbols.push("bn_rt_dispatch_await".to_string());
+        }
         required_symbols.sort();
         required_symbols.dedup();
 

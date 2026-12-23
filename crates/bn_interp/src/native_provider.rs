@@ -49,7 +49,7 @@ pub struct NativeProviderInner {
     members: HashMap<String, Member>,
     thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
-    thunks: ThunkLookup,
+    await_entry: Option<EntryTarget>,
     fields: FieldLookup,
     pinned_regions: std::sync::Mutex<Vec<PinnedRegion>>,
 }
@@ -154,13 +154,14 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
+        let await_entry = (thunks)("bn_rt_dispatch_await").map(EntryTarget::Static);
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks,
-            thunks,
+            await_entry,
             fields,
             pinned_regions: std::sync::Mutex::new(Vec::new()),
         })))
@@ -180,9 +181,6 @@ impl NativeProvider {
         loaded: &bn_native_loader::LoadedProvider,
         structs: &StructLayouts,
     ) -> Result<Self, Diagnostic> {
-        fn no_thunks(_: &str) -> Option<&'static Entry> {
-            None
-        }
         fn no_fields(_: &str) -> Option<&'static [FieldKind]> {
             None
         }
@@ -213,13 +211,23 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
+        let await_entry = loaded
+            .symbol("bn_rt_dispatch_await")
+            .map(|ptr| EntryTarget::Dynamic {
+                symbol: "bn_rt_dispatch_await".to_owned(),
+                ptr,
+                parameters: vec![Word::Handle, Word::Int64],
+                spreads: vec![None, None],
+                result: ResultShape::CallbackValue,
+                declared: String::new(),
+            });
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks: HashMap::new(),
-            thunks: no_thunks,
+            await_entry,
             fields: no_fields,
             pinned_regions: std::sync::Mutex::new(Vec::new()),
         })))
@@ -620,7 +628,7 @@ impl NativeProvider {
         ty: &bn_types::Type,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let await_entry = (self.thunks)("bn_rt_dispatch_await")?;
+        let await_entry = self.await_entry.as_ref()?;
         let ticket_id = match handle_argument(ticket, span) {
             Ok(bn_abi::thunk::Argument::Handle(id)) => id,
             Ok(_) => return None,

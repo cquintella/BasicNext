@@ -853,6 +853,8 @@ bn_rt_sqlite_open_existing
 bn_rt_sqlite_open_read_only
 bn_rt_sqlite_query
 bn_rt_sqlite_rollback
+bn_rt_task_copy_enter
+bn_rt_task_copy_leave
 bn_rt_task_stopped
 bn_rt_temporal_date_parse
 bn_rt_temporal_time_parse
