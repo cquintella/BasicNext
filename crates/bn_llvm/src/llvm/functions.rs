@@ -19,6 +19,10 @@ pub(crate) fn dispatch_trampoline_symbol(name: &str) -> String {
     format!("bn_async_trampoline_{}", llvm_function_symbol(name))
 }
 
+pub(crate) fn callback_trampoline_symbol(name: &str) -> String {
+    format!("bn_cb_trampoline_{}", llvm_function_symbol(name))
+}
+
 pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,

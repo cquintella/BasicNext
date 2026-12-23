@@ -55,7 +55,7 @@ pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
 /// ends that task only (0.7.md, "`STOP`"). Its chain already released its
 /// locals; the flag is cleared for the worker's next task and the trampoline
 /// returns the `STOPPED` outcome `bn_rt_task_stopped` writes to `error`.
-pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
+pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule, leave_copy: bool) {
     use crate::ir::InstSink;
     text.assign(
         "dispatch_stopping",
@@ -87,11 +87,13 @@ pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
             ],
         ),
     );
-    text.emit(LlvmInst::call(
-        LlvmType::Void,
-        crate::runtime_abi::TASK_COPY_LEAVE.name,
-        vec![(LlvmType::Ptr, reg("dispatch_copy_token"))],
-    ));
+    if leave_copy {
+        text.emit(LlvmInst::call(
+            LlvmType::Void,
+            crate::runtime_abi::TASK_COPY_LEAVE.name,
+            vec![(LlvmType::Ptr, reg("dispatch_copy_token"))],
+        ));
+    }
     text.emit(LlvmInst::Ret {
         val: Some((LlvmType::I32, reg("dispatch_stop_status"))),
     });

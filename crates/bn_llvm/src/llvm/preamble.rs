@@ -230,6 +230,7 @@ pub(crate) fn emit_preamble(
         .collect();
     write_declarations(text, &intrinsics);
     let mut trampolines = BTreeSet::new();
+    let mut callback_trampolines = BTreeSet::new();
     for (function, analysis) in functions {
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -238,6 +239,23 @@ pub(crate) fn emit_preamble(
                     && !name.starts_with("@super:")
                 {
                     trampolines.insert(name.to_string());
+                } else if let Instruction::Call {
+                    callee, arguments, ..
+                } = instruction
+                    && let Some(&callee_name) = analysis.functions.get(callee)
+                    && let Some(binding) = crate::native_call::native_binding(module, callee_name)
+                {
+                    let offset =
+                        usize::from(binding.receiver == bn_ir::binding::Receiver::Instance);
+                    for (param_idx, param) in binding.parameters.iter().enumerate() {
+                        if *param == bn_ir::binding::AbiType::Callback
+                            && let Some(arg_id) = arguments.get(offset + param_idx)
+                            && let Some(&cb_name) = analysis.functions.get(arg_id)
+                            && !cb_name.starts_with("@super:")
+                        {
+                            callback_trampolines.insert(cb_name.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -245,16 +263,20 @@ pub(crate) fn emit_preamble(
     if !trampolines.is_empty() {
         write_declarations(
             text,
+            &[&runtime_abi::TASK_COPY_ENTER, &runtime_abi::TASK_COPY_LEAVE],
+        );
+    }
+    if !trampolines.is_empty() || !callback_trampolines.is_empty() {
+        write_declarations(
+            text,
             &[
-                &runtime_abi::TASK_COPY_ENTER,
-                &runtime_abi::TASK_COPY_LEAVE,
                 &runtime_abi::ERROR_FIELD,
                 &runtime_abi::STR_RETAIN,
                 &runtime_abi::STR_RELEASE,
             ],
         );
     }
-    if may_stop && !trampolines.is_empty() {
+    if may_stop && (!trampolines.is_empty() || !callback_trampolines.is_empty()) {
         write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
     for task in trampolines {
@@ -274,6 +296,28 @@ pub(crate) fn emit_preamble(
             &wrapper,
             may_stop,
             resets_statics,
+            true,
+        );
+    }
+    for callback in callback_trampolines {
+        let Some((cb_fn, cb_analysis)) = functions
+            .iter()
+            .find(|(function, _)| function.name == callback)
+        else {
+            continue;
+        };
+        let symbol = llvm_function_symbol(&callback);
+        let wrapper = super::functions::callback_trampoline_symbol(&callback);
+        emit_trampoline(
+            text,
+            module,
+            cb_fn,
+            cb_analysis,
+            &symbol,
+            &wrapper,
+            may_stop,
+            false,
+            false,
         );
     }
     let _ = uses_exit;
@@ -312,6 +356,7 @@ fn emit_trampoline(
     wrapper: &str,
     may_stop: bool,
     resets_statics: bool,
+    isolate_copy: bool,
 ) {
     let ret = match &task_fn.return_type {
         Type::Alternative(alternatives) if integer_or_error(alternatives) => T::I32,
@@ -337,10 +382,12 @@ fn emit_trampoline(
         T::I32,
         params,
     ));
-    text.assign(
-        "dispatch_copy_token",
-        I::call(T::Ptr, runtime_abi::TASK_COPY_ENTER.name, Vec::new()),
-    );
+    if isolate_copy {
+        text.assign(
+            "dispatch_copy_token",
+            I::call(T::Ptr, runtime_abi::TASK_COPY_ENTER.name, Vec::new()),
+        );
+    }
     if resets_statics {
         text.emit(super::statics::reset_call());
     }
@@ -379,16 +426,17 @@ fn emit_trampoline(
         let load_raw = |text: &mut crate::ir::LlvmModule, ty: T| {
             text.assign(raw.to_string(), I::load(ty, payload.clone()));
         };
-        let is_handle = match parameter_ty {
-            Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
-                dispatch_handle_name(name)
-            }
-            Type::Named(name) | Type::TypeName(name) => {
-                dispatch_handle_name(name)
-                    || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name))
-            }
-            _ => false,
-        };
+        let is_handle = arc_ops::library_ownership::is_counted_library_handle(module, parameter_ty)
+            || match parameter_ty {
+                Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
+                    dispatch_handle_name(name)
+                }
+                Type::Named(name) | Type::TypeName(name) => {
+                    dispatch_handle_name(name)
+                        || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name))
+                }
+                _ => false,
+            };
         let is_date_time = matches!(
             parameter_ty,
             Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")
@@ -457,7 +505,7 @@ fn emit_trampoline(
     }
     let stop_check = |text: &mut crate::ir::LlvmModule| {
         if may_stop {
-            super::arc_runtime::stop_task_check(text);
+            super::arc_runtime::stop_task_check(text, isolate_copy);
         }
     };
     let store = |text: &mut crate::ir::LlvmModule, ty: T, value: O, slot: O| {
@@ -522,11 +570,13 @@ fn emit_trampoline(
             r("dispatch_error_message"),
             r("dispatch_error_message_slot"),
         );
-        text.emit(I::call(
-            T::Void,
-            runtime_abi::TASK_COPY_LEAVE.name,
-            vec![(T::Ptr, r("dispatch_copy_token"))],
-        ));
+        if isolate_copy {
+            text.emit(I::call(
+                T::Void,
+                runtime_abi::TASK_COPY_LEAVE.name,
+                vec![(T::Ptr, r("dispatch_copy_token"))],
+            ));
+        }
         text.emit(I::Ret {
             val: Some((T::I32, O::int(1))),
         });
@@ -570,11 +620,13 @@ fn emit_trampoline(
             store(text, T::I64, r("dispatch_value"), payload);
         }
     }
-    text.emit(I::call(
-        T::Void,
-        runtime_abi::TASK_COPY_LEAVE.name,
-        vec![(T::Ptr, r("dispatch_copy_token"))],
-    ));
+    if isolate_copy {
+        text.emit(I::call(
+            T::Void,
+            runtime_abi::TASK_COPY_LEAVE.name,
+            vec![(T::Ptr, r("dispatch_copy_token"))],
+        ));
+    }
     text.emit(I::Ret {
         val: Some((T::I32, O::int(0))),
     });

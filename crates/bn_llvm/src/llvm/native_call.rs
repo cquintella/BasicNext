@@ -381,7 +381,18 @@ pub(crate) fn lower_native_call_into(
                 call_args.push((T::Ptr, addr_ptr));
             }
             AbiType::Callback => {
-                call_args.push((T::Ptr, O::reg(format!("v{}", val_id.0))));
+                let fn_ptr = if let Some(&name) = analysis.functions.get(&val_id)
+                    && !name.starts_with("@super:")
+                {
+                    O::global(super::functions::callback_trampoline_symbol(name))
+                } else {
+                    O::reg(format!("v{}", val_id.0))
+                };
+                call_args.push((T::Ptr, fn_ptr));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::I32, O::int(0)));
             }
             AbiType::Bytes => {
                 let (ptr, len) = extract_bytes_parts(text, dest, p_idx, val_id, analysis);
