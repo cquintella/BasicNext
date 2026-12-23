@@ -14,6 +14,8 @@ pub(crate) struct AsyncTaskContext {
     pub(crate) module: Module,
     pub(crate) task: String,
     pub(crate) arguments: Vec<bn_value::Value>,
+    /// The library object of each argument that names one, held for the task.
+    pub(crate) shares: Vec<Option<bn_rt::arc::LibraryShare>>,
     pub(crate) host: crate::HostEnv,
     pub(crate) output_sink: Option<crate::task_output::TaskOutput>,
 }
@@ -151,6 +153,7 @@ pub(crate) fn run_async_task(
             &task_ctx.module,
             &task_ctx.task,
             task_ctx.arguments.clone(),
+            &task_ctx.shares,
             &mut input,
             &mut output,
             &task_ctx.host,

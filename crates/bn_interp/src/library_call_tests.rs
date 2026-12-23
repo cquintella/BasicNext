@@ -324,6 +324,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
         bn_ir::Module::default(),
         TASK.to_owned(),
         Vec::new(),
+        &bn_rt::arc::ArcCore::new(),
         HostEnv::system(Vec::new()),
         None,
     );

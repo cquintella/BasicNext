@@ -417,6 +417,28 @@ pub(crate) fn resolve_library(id: u64, class: &str) -> Option<u64> {
     try_with_core(|core| core.resolve_library(ObjectId::from_bits(id), class)).flatten()
 }
 
+/// One more holder of the library object `id` of this thread's ARC core, for
+/// a task that will run on another core.
+pub(crate) fn share_library(id: u64) -> Option<crate::arc::LibraryShare> {
+    try_with_core(|core| core.share_library(ObjectId::from_bits(id))).flatten()
+}
+
+/// Registers the object of `share` in this thread's ARC core: its id, or `0`
+/// after recording the failure.
+pub(crate) fn adopt_library(share: &crate::arc::LibraryShare) -> u64 {
+    match try_with_core(|core| core.adopt_library(share, site(0, 0))) {
+        Some(Ok(id)) => id.bits(),
+        Some(Err(error)) => {
+            report_arc_failure(error);
+            0
+        }
+        None => {
+            report_core_unavailable();
+            0
+        }
+    }
+}
+
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
 /// released, or belongs to another class.
 /// Runtime-internal: the task handles call it with a C class name; no
@@ -551,7 +573,7 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
         let Some(outcome) = try_with_core(|core| {
             let last = core.release(id, at)?;
             let library = if last {
-                core.library_destructor_and_box(id)
+                core.end_library_object_with_box(id)
             } else {
                 None
             };

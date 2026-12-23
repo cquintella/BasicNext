@@ -24,7 +24,7 @@ pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
 const CORE_TASK_WORKERS: usize = 8;
 const CORE_TASK_MAX_PENDING: usize = 256;
-const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
+pub(crate) const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
 const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
 const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
 
@@ -811,6 +811,77 @@ fn await_result(
     }
     STATUS_OK
 }
+
+/// The library objects among the arguments of a compiled task, by position
+/// (`0.7.md`, "Isolation and conformance"): the task's context. The submitting
+/// thread packs it, the trampoline registers each object in the task's own ARC
+/// core, and whoever runs or cancels the task drops it.
+struct TaskShares(Vec<Option<crate::arc::LibraryShare>>);
+
+/// Shares the library objects named by the `count` arguments at `arguments`
+/// from this thread's ARC core: the context of the task, or null for
+/// arguments that cannot be read.
+#[allow(unsafe_code, reason = "C ABI export reading the task's argument cells")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_share(arguments: *const BnCallbackValue, count: u32) -> *mut c_void {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        if arguments.is_null() || !arguments.is_aligned() || count > CORE_TASK_MAX_ARGUMENTS {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the emitted code passes `count` initialized cells that live for this call.
+        let arguments = unsafe { std::slice::from_raw_parts(arguments, count as usize) };
+        let shares = arguments
+            .iter()
+            .map(|argument| {
+                if argument.kind != BnCallbackValueKind::Handle {
+                    return None;
+                }
+                // SAFETY: a `Handle` cell holds an integer payload.
+                let id = unsafe { argument.payload.integer };
+                crate::arc_abi::share_library(id.cast_unsigned())
+            })
+            .collect();
+        Box::into_raw(Box::new(TaskShares(shares))).cast()
+    })
+}
+
+/// Registers the library object of argument `index` in this thread's ARC core,
+/// the task's own: its id there, or `0` when the argument named no live object.
+#[allow(unsafe_code, reason = "C ABI export reading the task's context")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_adopt(context: *const c_void, index: u32) -> u64 {
+    crate::ffi_boundary_abi::guarded(0, || {
+        let shares = context.cast::<TaskShares>();
+        if shares.is_null() || !shares.is_aligned() {
+            return 0;
+        }
+        // SAFETY: `context` came from `bn_rt_task_share` and lives until the task ends.
+        let shares = unsafe { &*shares };
+        shares
+            .0
+            .get(index as usize)
+            .and_then(Option::as_ref)
+            .map_or(0, crate::arc_abi::adopt_library)
+    })
+}
+
+/// Drops the context of a task that ended or never ran.
+#[allow(unsafe_code, reason = "C ABI export reclaiming the task's context")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_share_drop(context: *mut c_void) {
+    let shares = context.cast::<TaskShares>();
+    if shares.is_null() || !shares.is_aligned() {
+        return;
+    }
+    crate::ffi_boundary_abi::guarded((), || {
+        // SAFETY: `context` came from `bn_rt_task_share`, and its one owner drops it once.
+        drop(unsafe { Box::from_raw(shares) });
+    });
+}
+
+#[cfg(test)]
+#[path = "task_share_tests.rs"]
+mod task_share_tests;
 
 #[cfg(test)]
 #[path = "task_abi_tests.rs"]

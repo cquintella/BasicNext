@@ -345,7 +345,8 @@ fn prints_null(function: &Function, analysis: &LoweringAnalysis<'_>) -> bool {
 /// `BnCallbackValue` argument cells, calls the task, and writes its result
 /// (`kind` at field 0, the payload at field 2) or its `Error` (`code` at
 /// field 0, `message` at field 1). A task starts on its own fresh copy of the
-/// `STATIC` fields (`statics.rs`).
+/// `STATIC` fields (`statics.rs`), and takes the library objects its caller
+/// passed from the context `bn_rt_task_share` built.
 #[allow(clippy::too_many_arguments)]
 fn emit_trampoline(
     text: &mut crate::ir::LlvmModule,
@@ -442,7 +443,14 @@ fn emit_trampoline(
             Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")
         );
         if is_handle {
-            load_raw(text, T::I64);
+            if isolate_copy {
+                write_declarations(text, &[&runtime_abi::TASK_ADOPT]);
+                let shared = vec![(T::Ptr, r("context")), (T::I32, O::uint(index as u64))];
+                let adopt = I::call(T::I64, runtime_abi::TASK_ADOPT.name, shared);
+                text.assign(raw.to_string(), adopt);
+            } else {
+                load_raw(text, T::I64);
+            }
             if llvm_ty == T::Ptr {
                 if let Some(class_name) =
                     crate::type_names::boxed_library_handle_class(module, parameter_ty)

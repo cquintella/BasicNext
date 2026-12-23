@@ -255,6 +255,7 @@ impl<'a> Executor<'a, '_> {
             self.module.clone(),
             task.to_owned(),
             arguments,
+            &self.arc,
             self.host.fork_for_task(),
             Some(sink),
         );

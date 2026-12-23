@@ -470,7 +470,7 @@ impl<'a> HostServices for Frame<'a> {
         match arc.release(id, Site::default()) {
             Err(_) => ArcRelease::Done(ARC_FAILED),
             Ok(false) => ArcRelease::Done(ARC_OK),
-            Ok(true) => match arc.library_destructor(id) {
+            Ok(true) => match arc.end_library_object(id) {
                 Some((destructor, payload)) => ArcRelease::Destroy {
                     destructor,
                     payload,
@@ -718,19 +718,31 @@ extern "C" fn interp_callback_trampoline(
 }
 
 /// Builds a [`BnCallback`] that executes `task` in an isolated interpreter on
-/// a worker thread.
+/// a worker thread. A library object among the arguments, alive in `arc`, is
+/// held until the task ends or is cancelled.
 #[must_use]
 pub(crate) fn build_async_callback(
     module: Module,
     task: String,
     arguments: Vec<bn_value::Value>,
+    arc: &ArcCore,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,
 ) -> BnCallback {
+    let shares = arguments
+        .iter()
+        .map(|argument| match argument {
+            bn_value::Value::LibraryHandle { id, .. } => {
+                arc.share_library(ObjectId::from_bits(*id))
+            }
+            _ => None,
+        })
+        .collect();
     let context = Box::into_raw(Box::new(AsyncTaskContext {
         module,
         task,
         arguments,
+        shares,
         host,
         output_sink,
     }))

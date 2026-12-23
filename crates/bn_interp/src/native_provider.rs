@@ -596,11 +596,13 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let output_sink = core.register_async_output();
+        let (module, host) = (core.module().clone(), core.host().fork_for_task());
         let callback = crate::library_call::build_async_callback(
-            core.module().clone(),
+            module,
             task.to_owned(),
             arguments,
-            core.host().fork_for_task(),
+            core.output_and_arc().1,
+            host,
             Some(output_sink),
         );
         let policy = core.policy().clone();

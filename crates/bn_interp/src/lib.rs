@@ -549,7 +549,7 @@ pub fn execute_named_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
-    match execute_named_flow_with_host(module, name, arguments, input, output, host)? {
+    match execute_named_flow_with_host(module, name, arguments, &[], input, output, host)? {
         Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
         Flow::Stop(code) => {
             let code = i32::try_from(code).unwrap_or(i32::MAX);
@@ -561,10 +561,13 @@ pub fn execute_named_with_host(
     }
 }
 
+/// Runs `name` on a fresh module copy. The argument at the position of each of
+/// `shares` names that library object in the copy.
 fn execute_named_flow_with_host(
     module: &Module,
     name: &str,
-    arguments: Vec<Value>,
+    mut arguments: Vec<Value>,
+    shares: &[Option<bn_rt::arc::LibraryShare>],
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
@@ -586,6 +589,21 @@ fn execute_named_flow_with_host(
     // "Isolation and conformance").
     bn_copy_abi::run(|| {
         let mut executor = Executor::new(module, input, output, host, None, None, None);
+        for (argument, share) in arguments.iter_mut().zip(shares) {
+            if let (Value::LibraryHandle { id, .. }, Some(share)) = (argument, share) {
+                *id = executor
+                    .arc
+                    .adopt_library(share, bn_rt::arc::Site::default())
+                    .map_err(|error| {
+                        runtime_error(
+                            bn_diag::DiagId::INVALID_IR,
+                            error.to_string(),
+                            default_span(),
+                        )
+                    })?
+                    .bits();
+            }
+        }
         let outcome = executor.function(function, arguments);
         executor.drain_library_objects();
         outcome

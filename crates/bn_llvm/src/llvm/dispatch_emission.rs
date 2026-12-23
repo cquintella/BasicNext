@@ -32,6 +32,7 @@ pub(crate) fn lower_dispatch_emission(
                 text.assign(format!("dispatchqueue{d}"), queue);
             }
             text.entry_alloca(format!("dispatchticket{d}"), T::I64);
+            let mut has_handle = false;
             let (arg_ptr, arg_count) = if arguments.is_empty() {
                 (O::null(), 0)
             } else {
@@ -71,6 +72,7 @@ pub(crate) fn lower_dispatch_emission(
                         }
                         _ => false,
                     };
+                    has_handle |= is_handle;
                     let is_date_time = matches!(argument_ty, Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP"));
                     let kind = if is_handle {
                         6
@@ -145,6 +147,22 @@ pub(crate) fn lower_dispatch_emission(
                 }
                 (r("argbase"), arguments.len())
             };
+            // The task runs on its own ARC core, where the ids of this one mean
+            // nothing: its context holds the objects they name.
+            let (context, drop_context) = if has_handle {
+                crate::ir::write_declarations(
+                    text,
+                    &[&runtime_abi::TASK_SHARE, &runtime_abi::TASK_SHARE_DROP],
+                );
+                let shared = vec![(T::Ptr, r("argbase")), (T::I32, O::uint(arg_count as u64))];
+                text.assign(
+                    format!("dispatchshares{d}"),
+                    I::call(T::Ptr, runtime_abi::TASK_SHARE.name, shared),
+                );
+                (r("shares"), O::global(runtime_abi::TASK_SHARE_DROP.name))
+            } else {
+                (O::null(), O::null())
+            };
             let ctx_arg =
                 crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
             let submit = if queue.is_some() {
@@ -152,8 +170,8 @@ pub(crate) fn lower_dispatch_emission(
                     ctx_arg,
                     (T::I64, r("queue")),
                     (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
-                    (T::Ptr, O::null()),
-                    (T::Ptr, O::null()),
+                    (T::Ptr, context),
+                    (T::Ptr, drop_context),
                     (T::Ptr, arg_ptr),
                     (T::I32, O::uint(arg_count as u64)),
                     (T::Ptr, r("ticket")),
@@ -178,8 +196,8 @@ pub(crate) fn lower_dispatch_emission(
                 let args = vec![
                     ctx_arg,
                     (T::Ptr, O::global(dispatch_trampoline_symbol(task_name))),
-                    (T::Ptr, O::null()),
-                    (T::Ptr, O::null()),
+                    (T::Ptr, context),
+                    (T::Ptr, drop_context),
                     (T::Ptr, arg_ptr),
                     (T::I32, O::uint(arg_count as u64)),
                     (T::Ptr, r("ticket")),
