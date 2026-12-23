@@ -287,3 +287,18 @@ fn coff_archive_reads_symbols_and_library_info() {
     );
     let _ = fs::remove_file(&path);
 }
+
+#[test]
+fn bsd_archive_accepts_more_than_65536_symbols_via_seek() {
+    let count = 65_600usize;
+    let names: Vec<String> = (0..count).map(|i| format!("_s{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let archive = make_bsd_archive("many.o", b"obj", &refs);
+    let path = std::env::temp_dir().join("bn-test-macho-many-symbols.a");
+    fs::write(&path, archive).expect("write large symdef archive");
+    let syms = archive_defined_symbols(&path).expect("read >65536 symbols");
+    assert_eq!(syms.len(), count);
+    assert_eq!(syms.get("s0").map(String::as_str), Some("many.o"));
+    assert_eq!(syms.get("s65599").map(String::as_str), Some("many.o"));
+    let _ = fs::remove_file(&path);
+}
