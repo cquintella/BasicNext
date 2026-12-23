@@ -95,6 +95,9 @@ fn resolve_used_providers(
         for HandleBinding::Arc { destructor } in table.handles.values() {
             symbols.push(destructor.as_str());
         }
+        if symbols.contains(&"bn_dispatch_queue_async") {
+            symbols.push("bn_dispatch_ticket_await");
+        }
         symbols.sort_unstable();
         symbols.dedup();
         let request = ProviderRequest {
