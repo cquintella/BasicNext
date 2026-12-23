@@ -613,7 +613,7 @@ pub(crate) fn execute_callback_with_host(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
-) -> Result<Value, Diagnostic> {
+) -> Result<Flow, Diagnostic> {
     let mut executor = Executor::new(module, input, output, host, None, None, None);
     let mut arguments = Vec::with_capacity(resolved_arguments.len());
     for arg in resolved_arguments {
@@ -653,11 +653,7 @@ pub(crate) fn execute_callback_with_host(
     }
     let outcome = executor.function(function, arguments);
     executor.drain_library_objects();
-    match outcome? {
-        Flow::Return(Some(value)) => Ok(value),
-        Flow::Return(None) => Ok(Value::Null),
-        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
-    }
+    outcome
 }
 
 /// Executes a module after the language validator has produced its proof

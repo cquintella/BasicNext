@@ -28,6 +28,7 @@ pub(crate) fn call_instruction_supported(
                 native_call::call_arity_matches(name, binding, arguments.len())
                     && native_call::lowering_supported(binding)
                     && native_call::struct_arguments_supported(module, binding, arguments, values)
+                    && native_call::callback_arguments_supported(binding, arguments, functions)
             });
             if !lowered {
                 return Err(unsupported_instruction(

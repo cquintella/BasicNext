@@ -194,6 +194,29 @@ fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> External
     }
 }
 
+/// Whether every `AbiType::Callback` parameter of `binding` receives a direct
+/// non-`@super:` function constant so `bn_llvm` can emit its 5-argument
+/// `BnCallback` trampoline instead of passing an incompatible raw pointer.
+#[must_use]
+pub(crate) fn callback_arguments_supported(
+    binding: &NativeBinding,
+    arguments: &[ValueId],
+    functions: &HashMap<ValueId, &str>,
+) -> bool {
+    let offset = usize::from(binding.receiver == Receiver::Instance);
+    binding
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| **parameter == AbiType::Callback)
+        .all(|(index, _)| {
+            arguments
+                .get(offset + index)
+                .and_then(|val_id| functions.get(val_id))
+                .is_some_and(|name| !name.starts_with("@super:"))
+        })
+}
+
 /// Whether every `struct` parameter of `binding` receives a `STRUCT` whose
 /// fields this emitter passes: `STRING` and integer fields.
 #[must_use]
@@ -386,7 +409,7 @@ pub(crate) fn lower_native_call_into(
                 {
                     O::global(super::functions::callback_trampoline_symbol(name))
                 } else {
-                    O::reg(format!("v{}", val_id.0))
+                    O::null()
                 };
                 call_args.push((T::Ptr, fn_ptr));
                 call_args.push((T::Ptr, O::null()));
@@ -957,4 +980,48 @@ pub(crate) fn assign_value_or_na(
         format!("v{dest}"),
         I::insert(layout, O::reg(&s1), T::I64, O::reg(&final_pay), 2),
     );
+}
+
+#[cfg(test)]
+mod callback_tests {
+    use super::*;
+    use bn_ir::binding::{AbiType, NativeBinding, Receiver, ResultConvention};
+
+    fn callback_binding(receiver: Receiver) -> NativeBinding {
+        NativeBinding {
+            symbol: "bn_web_server_use".into(),
+            receiver,
+            parameters: vec![AbiType::Callback],
+            result: ResultConvention::VoidOrError,
+            stops: Vec::new(),
+            declared_parameters: Vec::new(),
+            declared_result: String::new(),
+        }
+    }
+
+    #[test]
+    fn callback_arguments_supported_requires_direct_non_super_function_constant() {
+        let binding = callback_binding(Receiver::Instance);
+        let recv = ValueId(1);
+        let cb = ValueId(2);
+
+        let mut functions = HashMap::new();
+        functions.insert(cb, "GuardFilter");
+        assert!(callback_arguments_supported(
+            &binding,
+            &[recv, cb],
+            &functions
+        ));
+
+        let empty: HashMap<ValueId, &str> = HashMap::new();
+        assert!(!callback_arguments_supported(&binding, &[recv, cb], &empty));
+
+        let mut super_fn = HashMap::new();
+        super_fn.insert(cb, "@super:Base.Handle");
+        assert!(!callback_arguments_supported(
+            &binding,
+            &[recv, cb],
+            &super_fn
+        ));
+    }
 }

@@ -698,11 +698,18 @@ extern "C" fn interp_callback_trampoline(
                 resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
             }
         }
-        write_callback_outcome(
-            run_library_callback(task_ctx, resolved_args),
-            out_result,
-            out_error,
-        )
+        match run_library_callback(task_ctx, resolved_args) {
+            Ok(crate::Flow::Stop(code)) => bn_rt::task_abi::bn_rt_task_stopped(
+                out_error,
+                i32::try_from(code).unwrap_or(i32::MAX),
+            ),
+            Ok(crate::Flow::Return(value)) => write_callback_outcome(
+                Ok(value.unwrap_or(bn_value::Value::Null)),
+                out_result,
+                out_error,
+            ),
+            Err(diagnostic) => write_callback_outcome(Err(diagnostic), out_result, out_error),
+        }
     })
 }
 

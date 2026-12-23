@@ -163,7 +163,7 @@ pub(crate) fn run_async_task(
 pub(crate) fn run_library_callback(
     task_ctx: &CallbackContext,
     resolved_args: Vec<crate::CallbackArgument>,
-) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+) -> Result<crate::Flow, bn_diag::Diagnostic> {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
