@@ -475,13 +475,14 @@ fn lower_graph_unvalidated(
         // one dispatches on the receiver's runtime class.
         interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
         if let Some(binding) = loaded.binding.as_ref() {
-            // Its STRUCTs are values programs build (`Log.Event`); its classes
-            // are native resources with no fields.
+            // Bound modules may declare STRUCT values and regular BN classes
+            // (such as wrapper classes with fields/destructors alongside
+            // `HOST.NativeHandle` classes); collect layouts for both.
             collect_layouts(
                 &loaded.program,
                 model,
                 &prefix,
-                &[DeclarationKind::Struct],
+                USER_LAYOUT_KINDS,
                 &mut pending_layouts,
             );
             let declared = qualify::declared_type_names(&loaded.program);

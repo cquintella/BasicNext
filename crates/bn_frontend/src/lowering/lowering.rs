@@ -767,6 +767,20 @@ pub(crate) fn lower_standard_module_data(
                     *span,
                     method_names,
                 )?);
+                if binding.handle(name).is_none() {
+                    functions.push(lower_field_release(
+                        model,
+                        module_id,
+                        &ClassBody {
+                            prefix,
+                            name,
+                            base: None,
+                            statements,
+                            span: *span,
+                        },
+                        method_names,
+                    )?);
+                }
                 lower_standard_class_methods(
                     &mut functions,
                     model,
