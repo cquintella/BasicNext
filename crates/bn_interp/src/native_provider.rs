@@ -154,7 +154,9 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
-        let await_entry = (thunks)("bn_rt_dispatch_await").map(EntryTarget::Static);
+        let await_entry = (thunks)("bn_dispatch_ticket_await")
+            .or_else(|| (thunks)("bn_rt_dispatch_await"))
+            .map(EntryTarget::Static);
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
@@ -211,16 +213,17 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
-        let await_entry = loaded
-            .symbol("bn_rt_dispatch_await")
-            .map(|ptr| EntryTarget::Dynamic {
-                symbol: "bn_rt_dispatch_await".to_owned(),
-                ptr,
-                parameters: vec![Word::Handle, Word::Int64],
-                spreads: vec![None, None],
-                result: ResultShape::CallbackValue,
-                declared: String::new(),
-            });
+        let await_entry =
+            loaded
+                .symbol("bn_dispatch_ticket_await")
+                .map(|ptr| EntryTarget::Dynamic {
+                    symbol: "bn_dispatch_ticket_await".to_owned(),
+                    ptr,
+                    parameters: vec![Word::Handle, Word::Int64],
+                    spreads: vec![None, None],
+                    result: ResultShape::CallbackValue,
+                    declared: String::new(),
+                });
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),

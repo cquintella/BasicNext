@@ -159,7 +159,7 @@ pub(crate) fn lower_dispatch_emission(
                     (T::Ptr, r("ticket")),
                 ];
                 text.declare_external(crate::ir::ExternalSignature {
-                    name: "bn_rt_dispatch_submit".to_string(),
+                    name: "bn_dispatch_queue_async".to_string(),
                     ret: T::I32,
                     params: vec![
                         T::Ptr,
@@ -173,7 +173,7 @@ pub(crate) fn lower_dispatch_emission(
                     ],
                     variadic: false,
                 });
-                I::call(T::I32, "bn_rt_dispatch_submit", args)
+                I::call(T::I32, "bn_dispatch_queue_async", args)
             } else {
                 let args = vec![
                     ctx_arg,
@@ -245,7 +245,7 @@ pub(crate) fn lower_dispatch_emission(
                 }
             } else {
                 args.push((T::Ptr, r("result")));
-                "bn_rt_dispatch_await"
+                "bn_dispatch_ticket_await"
             };
             args.push((T::Ptr, r("error")));
             text.declare_external(crate::ir::ExternalSignature {
