@@ -245,7 +245,13 @@ pub(crate) fn emit_preamble(
     if !trampolines.is_empty() {
         write_declarations(
             text,
-            &[&runtime_abi::TASK_COPY_ENTER, &runtime_abi::TASK_COPY_LEAVE],
+            &[
+                &runtime_abi::TASK_COPY_ENTER,
+                &runtime_abi::TASK_COPY_LEAVE,
+                &runtime_abi::ERROR_FIELD,
+                &runtime_abi::STR_RETAIN,
+                &runtime_abi::STR_RELEASE,
+            ],
         );
     }
     if may_stop && !trampolines.is_empty() {
@@ -479,7 +485,25 @@ fn emit_trampoline(
         text.label("dispatch_error");
         let error_ty = crate::layout::callback_error_ty();
         store(text, error_ty.clone(), O::zero_initializer(), r("error"));
-        text.assign("dispatch_error_message", field(1));
+        text.assign("dispatch_error_record", field(1));
+        text.assign(
+            "dispatch_error_message",
+            I::call(
+                T::Ptr,
+                runtime_abi::ERROR_FIELD.name,
+                vec![(T::Ptr, r("dispatch_error_record")), (T::I32, O::int(0))],
+            ),
+        );
+        text.emit(I::call(
+            T::I32,
+            runtime_abi::STR_RETAIN.name,
+            vec![(T::Ptr, r("dispatch_error_message"))],
+        ));
+        text.emit(I::call(
+            T::I32,
+            runtime_abi::STR_RELEASE.name,
+            vec![(T::Ptr, r("dispatch_error_record"))],
+        ));
         text.assign("dispatch_error_code64", field(2));
         let code = I::cast(CastOp::Trunc, T::I64, r("dispatch_error_code64"), T::I32);
         text.assign("dispatch_error_code", code);
