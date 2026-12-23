@@ -677,15 +677,23 @@ extern "C" fn interp_callback_trampoline(
                 };
                 // SAFETY: caller passes a handle payload when kind == Handle.
                 let handle_id = unsafe { item.payload.handle };
-                let qualified = format!("{provider}.{kind}");
-                let Some(address) = resolve_callback_handle(handle_id, &qualified) else {
+                if handle_id == 0 {
                     return CALLBACK_FAILED;
-                };
-                resolved_args.push(crate::CallbackArgument::LibraryHandle {
-                    provider: provider.clone(),
-                    kind: kind.clone(),
-                    address,
-                });
+                }
+                let qualified = format!("{provider}.{kind}");
+                if let Some(address) = resolve_callback_handle(handle_id, &qualified) {
+                    resolved_args.push(crate::CallbackArgument::LibraryHandle {
+                        provider: provider.clone(),
+                        kind: kind.clone(),
+                        address,
+                    });
+                } else {
+                    resolved_args.push(crate::CallbackArgument::OpaqueHandle {
+                        provider: provider.clone(),
+                        kind: kind.clone(),
+                        id: handle_id,
+                    });
+                }
             } else {
                 resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
             }

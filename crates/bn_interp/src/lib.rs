@@ -434,6 +434,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Handles owned by an isolated native provider and borrowed for the
+    /// duration of one callback invocation (no host ARC slot or destructor).
+    pub(crate) borrowed_callback_handles: HashMap<u64, u32>,
 }
 
 impl<'a, 'debug> Executor<'a, 'debug> {
@@ -475,6 +478,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             objects: Heap::default(),
             memory: Heap::default(),
             pinned_dispatch: Vec::new(),
+            borrowed_callback_handles: HashMap::new(),
             libraries: host.libraries.instantiate(),
             hosts: host.hosts.instantiate(),
             debug_hook,
@@ -595,6 +599,11 @@ pub(crate) enum CallbackArgument {
         kind: String,
         address: u64,
     },
+    OpaqueHandle {
+        provider: String,
+        kind: String,
+        id: u64,
+    },
 }
 
 pub(crate) fn execute_callback_with_host(
@@ -625,6 +634,15 @@ pub(crate) fn execute_callback_with_host(
                         bn_rt::arc::Site::default(),
                     )
                     .bits();
+                arguments.push(Value::library_handle(
+                    shared_string(provider),
+                    shared_string(kind),
+                    id,
+                ));
+            }
+            CallbackArgument::OpaqueHandle { provider, kind, id } => {
+                let count = executor.borrowed_callback_handles.entry(id).or_insert(0);
+                *count = count.saturating_add(1);
                 arguments.push(Value::library_handle(
                     shared_string(provider),
                     shared_string(kind),

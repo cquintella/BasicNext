@@ -283,6 +283,7 @@ impl InteractiveSession {
             session_bindings,
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
+            borrowed_callback_handles: HashMap::new(),
         };
 
         let _keyboard_guard = KeyboardTurnGuard;
