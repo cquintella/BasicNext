@@ -320,9 +320,21 @@ fn return_type(result: Return) -> &'static str {
 /// The C parameter types of `thunk`'s symbol, the context typed as
 /// `ctx_type` first, and its return clause (empty for `void`).
 fn c_signature(thunk: &Thunk, ctx_type: &str) -> (Vec<String>, String) {
+    let cb_prefix = ctx_type
+        .strip_suffix("::bn_ctx")
+        .filter(|prefix| *prefix != "::bn_abi")
+        .unwrap_or("::bn_abi::callback");
     let mut params = vec![format!("*const {ctx_type}")];
     for param in &thunk.params {
-        params.extend(c_types(param).into_iter().map(str::to_owned));
+        if matches!(param, Param::Callback) {
+            params.push(format!("Option<{cb_prefix}::BnCallbackFn>"));
+            params.push("*mut ::std::ffi::c_void".to_owned());
+            params.push(format!("{cb_prefix}::BnCallbackDropFn"));
+            params.push(format!("*const {cb_prefix}::BnCallbackValue"));
+            params.push("u32".to_owned());
+        } else {
+            params.extend(c_types(param).into_iter().map(str::to_owned));
+        }
     }
     if let Some(out) = out_of(thunk.result) {
         params.push(format!("*mut {}", out.ty));

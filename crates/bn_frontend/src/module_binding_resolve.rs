@@ -522,6 +522,13 @@ fn canonical_const_value(initializer: &crate::ast::Expression) -> String {
 }
 
 fn derive_param_type(context: &ModuleContext, type_ref: &TypeReference) -> Result<AbiType, String> {
+    if type_ref
+        .alternatives
+        .first()
+        .is_some_and(|a| a.name == "FUNCTION")
+    {
+        return Ok(AbiType::Callback);
+    }
     if type_ref.alternatives.len() == 2
         && type_ref.alternatives.iter().any(|a| a.name == "STRING")
         && type_ref.alternatives.iter().any(|a| a.name == "NULL")
@@ -610,6 +617,7 @@ fn derive_declared_param(type_ref: &TypeReference, abi: AbiType) -> String {
     };
     match abi {
         AbiType::Vector | AbiType::Struct => atom.name.clone(),
+        AbiType::Callback => "FUNCTION()".to_owned(),
         AbiType::Region if atom.name == "POINTER" => {
             if atom.parts.first().is_some_and(|part| part == "TO") {
                 atom.parts.get(1).cloned().unwrap_or_default()
