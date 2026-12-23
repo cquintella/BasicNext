@@ -169,10 +169,15 @@ pub(crate) enum DispatchPlan {
     A7UIIUUII,
     // Arity 8
     A8UUUUUUUI,
+    A8UUUUUUIU,
     A8UUIIUIIU,
     A8UUUUUUUU,
     A8UIIUIIUU,
     A8UUUIIUII,
+    // Arity 9
+    A9UUUUUIIIU,
+    // Arity 19 (BNWeb.ServerOptions.New / CONSTRUCTOR)
+    A19IIIIIIIIIIIIIIIIIIU,
 }
 
 #[rustfmt::skip]
@@ -284,10 +289,16 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, I, I, U, U, I, I] => DispatchPlan::A7UIIUUII,
 
         [U, U, U, U, U, U, U, I] => DispatchPlan::A8UUUUUUUI,
+        [U, U, U, U, U, U, I, U] => DispatchPlan::A8UUUUUUIU,
         [U, U, I, I, U, I, I, U] => DispatchPlan::A8UUIIUIIU,
         [U, U, U, U, U, U, U, U] => DispatchPlan::A8UUUUUUUU,
         [U, I, I, U, I, I, U, U] => DispatchPlan::A8UIIUIIUU,
         [U, U, U, I, I, U, I, I] => DispatchPlan::A8UUUIIUII,
+
+        [U, U, U, U, U, I, I, I, U] => DispatchPlan::A9UUUUUIIIU,
+        [I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, U] => {
+            DispatchPlan::A19IIIIIIIIIIIIIIIIIIU
+        }
         _ => return None,
     })
 }

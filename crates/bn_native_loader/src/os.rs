@@ -856,6 +856,42 @@ macro_rules! dispatch_arm {
             (dispatch_arm!(@ty $t7), dispatch_arm!(@val $t7, $args, 7))
         ))
     };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt, $t5:tt, $t6:tt, $t7:tt, $t8:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4)),
+            (dispatch_arm!(@ty $t5), dispatch_arm!(@val $t5, $args, 5)),
+            (dispatch_arm!(@ty $t6), dispatch_arm!(@val $t6, $args, 6)),
+            (dispatch_arm!(@ty $t7), dispatch_arm!(@val $t7, $args, 7)),
+            (dispatch_arm!(@ty $t8), dispatch_arm!(@val $t8, $args, 8))
+        ))
+    };
+    ($ptr:expr, $ctx:expr, $ret:expr, $args:expr, [$t0:tt, $t1:tt, $t2:tt, $t3:tt, $t4:tt, $t5:tt, $t6:tt, $t7:tt, $t8:tt, $t9:tt, $t10:tt, $t11:tt, $t12:tt, $t13:tt, $t14:tt, $t15:tt, $t16:tt, $t17:tt, $t18:tt]) => {
+        invoke_exact!($ptr, $ctx, $ret, (
+            (dispatch_arm!(@ty $t0), dispatch_arm!(@val $t0, $args, 0)),
+            (dispatch_arm!(@ty $t1), dispatch_arm!(@val $t1, $args, 1)),
+            (dispatch_arm!(@ty $t2), dispatch_arm!(@val $t2, $args, 2)),
+            (dispatch_arm!(@ty $t3), dispatch_arm!(@val $t3, $args, 3)),
+            (dispatch_arm!(@ty $t4), dispatch_arm!(@val $t4, $args, 4)),
+            (dispatch_arm!(@ty $t5), dispatch_arm!(@val $t5, $args, 5)),
+            (dispatch_arm!(@ty $t6), dispatch_arm!(@val $t6, $args, 6)),
+            (dispatch_arm!(@ty $t7), dispatch_arm!(@val $t7, $args, 7)),
+            (dispatch_arm!(@ty $t8), dispatch_arm!(@val $t8, $args, 8)),
+            (dispatch_arm!(@ty $t9), dispatch_arm!(@val $t9, $args, 9)),
+            (dispatch_arm!(@ty $t10), dispatch_arm!(@val $t10, $args, 10)),
+            (dispatch_arm!(@ty $t11), dispatch_arm!(@val $t11, $args, 11)),
+            (dispatch_arm!(@ty $t12), dispatch_arm!(@val $t12, $args, 12)),
+            (dispatch_arm!(@ty $t13), dispatch_arm!(@val $t13, $args, 13)),
+            (dispatch_arm!(@ty $t14), dispatch_arm!(@val $t14, $args, 14)),
+            (dispatch_arm!(@ty $t15), dispatch_arm!(@val $t15, $args, 15)),
+            (dispatch_arm!(@ty $t16), dispatch_arm!(@val $t16, $args, 16)),
+            (dispatch_arm!(@ty $t17), dispatch_arm!(@val $t17, $args, 17)),
+            (dispatch_arm!(@ty $t18), dispatch_arm!(@val $t18, $args, 18))
+        ))
+    };
 }
 
 #[allow(
@@ -975,9 +1011,19 @@ unsafe fn invoke_plan(
         P::A7UIIUUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, u, i, i]),
 
         P::A8UUUUUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u, i]),
+        P::A8UUUUUUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, i, u]),
         P::A8UUIIUIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, u, i, i, u]),
         P::A8UUUUUUUU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, u, u]),
         P::A8UIIUIIUU => dispatch_arm!(ptr, ctx, ret, args, [u, i, i, u, i, i, u, u]),
         P::A8UUUIIUII => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, u, i, i]),
+
+        P::A9UUUUUIIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, i, i, i, u]),
+        P::A19IIIIIIIIIIIIIIIIIIU => dispatch_arm!(
+            ptr,
+            ctx,
+            ret,
+            args,
+            [i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, i, u]
+        ),
     }
 }
