@@ -443,30 +443,45 @@ fn emit_trampoline(
         );
         if is_handle {
             load_raw(text, T::I64);
-            let head = I::insert(
-                crate::layout::handle_result_ty(),
-                O::undef(),
-                T::I1,
-                O::bool(false),
-                0,
-            );
-            text.assign(format!("dispatch_handle_agg0_{index}"), head);
-            let null = I::insert(
-                crate::layout::handle_result_ty(),
-                O::reg(format!("dispatch_handle_agg0_{index}")),
-                T::Ptr,
-                O::null(),
-                1,
-            );
-            text.assign(format!("dispatch_handle_agg1_{index}"), null);
-            let handle = I::insert(
-                crate::layout::handle_result_ty(),
-                O::reg(format!("dispatch_handle_agg1_{index}")),
-                T::I64,
-                raw.clone(),
-                2,
-            );
-            text.assign(&arg, handle);
+            if llvm_ty == T::Ptr {
+                if let Some(class_name) =
+                    crate::type_names::boxed_library_handle_class(module, parameter_ty)
+                {
+                    arc_ops::library_ownership::emit_box_library_handle(
+                        text,
+                        &class_name,
+                        raw.clone(),
+                        &arg,
+                    );
+                } else {
+                    text.assign(&arg, I::cast(CastOp::IntToPtr, T::I64, raw.clone(), T::Ptr));
+                }
+            } else {
+                let head = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::undef(),
+                    T::I1,
+                    O::bool(false),
+                    0,
+                );
+                text.assign(format!("dispatch_handle_agg0_{index}"), head);
+                let null = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::reg(format!("dispatch_handle_agg0_{index}")),
+                    T::Ptr,
+                    O::null(),
+                    1,
+                );
+                text.assign(format!("dispatch_handle_agg1_{index}"), null);
+                let handle = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::reg(format!("dispatch_handle_agg1_{index}")),
+                    T::I64,
+                    raw.clone(),
+                    2,
+                );
+                text.assign(&arg, handle);
+            }
         } else if is_date_time {
             if llvm_ty == T::I32 {
                 load_raw(text, T::I64);
