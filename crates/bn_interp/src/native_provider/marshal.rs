@@ -240,9 +240,11 @@ fn region_argument(
 }
 
 /// An `int64_t` argument. A `UINT64` crosses as its bits, as a compiled
-/// program passes it and as [`integer_result`] reads it back.
+/// program passes it and as [`integer_result`] reads it back. Only a `UINT64`
+/// parameter accepts a value above the `INT64` maximum, and a literal keeps
+/// its own kind, so the value alone decides.
 pub(super) fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
-    let Value::Integer(number, kind) = value else {
+    let Value::Integer(number, _) = value else {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
@@ -250,11 +252,7 @@ pub(super) fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagno
             span,
         ));
     };
-    let narrow = if *kind == IntegerType::UInt64 {
-        u64::try_from(*number).map(|bits| i64::from_ne_bytes(bits.to_ne_bytes()))
-    } else {
-        i64::try_from(*number)
-    };
+    let narrow = i64::try_from(*number).or_else(|_| u64::try_from(*number).map(u64::cast_signed));
     let Ok(narrow) = narrow else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
@@ -735,3 +733,7 @@ pub(crate) fn error_value(library: &str, report: &crate::library_call::ReportTex
         report.cause.as_str(),
     )
 }
+
+#[cfg(test)]
+#[path = "marshal_tests.rs"]
+mod tests;
