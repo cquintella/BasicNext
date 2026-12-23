@@ -291,22 +291,10 @@ impl Executor<'_, '_> {
                     if let Type::Integer(
                         kind @ (bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64),
                     ) = *ty
-                        && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
+                        && let Some(result) = fast_integer(*operator, *l, *r, kind)
                     {
-                        let result = match operator {
-                            BinaryOp::Plus => l64.checked_add(r64),
-                            BinaryOp::Minus => l64.checked_sub(r64),
-                            BinaryOp::Star => l64.checked_mul(r64),
-                            BinaryOp::Percent if r64 != 0 => Some(l64.rem_euclid(r64)),
-                            _ => None,
-                        };
-                        if let Some(result) = result
-                            && (kind == bn_types::IntegerType::Int64
-                                || i32::try_from(result).is_ok())
-                        {
-                            values.set_int(*destination, i128::from(result), kind);
-                            return Ok(());
-                        }
+                        values.set_int(*destination, i128::from(result), kind);
+                        return Ok(());
                     }
                     if matches!(ty, Type::Boolean) {
                         let cmp = match operator {

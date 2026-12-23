@@ -45,6 +45,28 @@ fn unary(operator: UnaryOp, operand: &Value, ty: &Type, span: Span) -> Result<Va
     }
 }
 
+/// The INT32 or INT64 result of `left operator right`, for operands that fit
+/// 64 bits. `None` sends the caller to [`binary`], which computes in 128 bits
+/// and reports overflow and division by zero.
+#[inline]
+fn fast_integer(
+    operator: BinaryOp,
+    left: i128,
+    right: i128,
+    kind: bn_types::IntegerType,
+) -> Option<i64> {
+    let (left, right) = (i64::try_from(left).ok()?, i64::try_from(right).ok()?);
+    let result = match operator {
+        BinaryOp::Plus => left.checked_add(right),
+        BinaryOp::Minus => left.checked_sub(right),
+        BinaryOp::Star => left.checked_mul(right),
+        BinaryOp::Percent if left >= 0 && right > 0 => Some(left % right),
+        BinaryOp::Percent => left.checked_rem_euclid(right),
+        _ => None,
+    }?;
+    (kind == bn_types::IntegerType::Int64 || i32::try_from(result).is_ok()).then_some(result)
+}
+
 #[allow(clippy::too_many_lines)] // Operator behavior is intentionally explicit and centralized.
 fn binary(
     operator: BinaryOp,

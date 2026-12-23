@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_interp::test/remainder_overflow::the_int64_minimum_modulo_minus_one_is_zero_on_every_path",
     "bn_web::rlib/bn_web::web_abi::tests::binding_descriptor_is_version_2_abi_0_without_policy_surface",
     "bn_web::test/web_logger_parity::bn_web_client_and_server_log_to_real_bnlog_file_in_all_three_modes",
     "bn_web::test/web_provider_abi::bn_web_client_and_server_round_trip_in_all_three_modes",

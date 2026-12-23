@@ -269,35 +269,11 @@ impl<'a> Executor<'a, '_> {
                                         kind @ (bn_types::IntegerType::Int32
                                         | bn_types::IntegerType::Int64),
                                     ) = *ty
+                                        && let Some(result) =
+                                            super::fast_integer(*operator, *l, *r, kind)
                                     {
-                                        #[allow(clippy::cast_possible_truncation)]
-                                        let (l64, r64) = (*l as i64, *r as i64);
-                                        if i128::from(l64) == *l && i128::from(r64) == *r {
-                                            let result = match operator {
-                                                BinaryOp::Plus => l64.checked_add(r64),
-                                                BinaryOp::Minus => l64.checked_sub(r64),
-                                                BinaryOp::Star => l64.checked_mul(r64),
-                                                BinaryOp::Percent if r64 != 0 => {
-                                                    if l64 >= 0 && r64 > 0 {
-                                                        Some(l64 % r64)
-                                                    } else {
-                                                        l64.checked_rem_euclid(r64)
-                                                    }
-                                                }
-                                                _ => None,
-                                            };
-                                            if let Some(result) = result
-                                                && (kind == bn_types::IntegerType::Int64
-                                                    || i32::try_from(result).is_ok())
-                                            {
-                                                values.set_int(
-                                                    *destination,
-                                                    i128::from(result),
-                                                    kind,
-                                                );
-                                                continue;
-                                            }
-                                        }
+                                        values.set_int(*destination, i128::from(result), kind);
+                                        continue;
                                     }
                                 }
                                 BinaryOp::Less
