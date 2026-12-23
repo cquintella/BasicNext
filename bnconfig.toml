@@ -50,6 +50,10 @@ max_workers = -1
 # Config.Get(key) and Config.Set(key, value). Program access is confined to
 # [registry]. Writes are atomic and preserve the HOST policies and comments.
 
-# Pending FFI policy: direct dynamic library loading through BNFfi would use
-# operator-defined aliases and a separate list of allowed directories. The OS
+# [host.libraries]
+# native_roots = ["providers"] # Native providers of BN libraries.
+# ffi_paths = ["clibs"] # C libraries a program names without a path.
+
+# Pending FFI policy: operator-defined aliases and a list of the only
+# directories allowed. The OS
 # resolves transitive native dependencies. Signature verification remains open.

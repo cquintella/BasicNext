@@ -335,6 +335,16 @@ pub type BnDirCreateAll = extern "C" fn(*mut c_void, *const c_char) -> i32;
 /// directories.
 pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
 
+/// Writes the `index`-th directory in which a library that loads C shared
+/// objects by name searches, as a host-owned `STRING`, into `*out`; the empty
+/// text marks the end of the list.
+///
+/// Consumer: a native provider that calls C libraries the program names.
+/// Ownership/lifetime: as [`BnStringNew`]; the caller releases the text.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null `out` or a directory whose
+/// name is not valid UTF-8 (`*out` null); [`HOST_ERR_OTHER`] otherwise.
+pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -365,6 +375,7 @@ pub struct bn_host_v1 {
     pub file_seek: BnFileSeek,
     pub dir_create_all: BnDirCreateAll,
     pub file_create_staged: BnFileCreateStaged,
+    pub ffi_path: BnFfiPath,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -431,6 +442,7 @@ impl bn_host_v1 {
         file_seek: BnFileSeek,
         dir_create_all: BnDirCreateAll,
         file_create_staged: BnFileCreateStaged,
+        ffi_path: BnFfiPath,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -458,6 +470,7 @@ impl bn_host_v1 {
             file_seek,
             dir_create_all,
             file_create_staged,
+            ffi_path,
         }
     }
 }

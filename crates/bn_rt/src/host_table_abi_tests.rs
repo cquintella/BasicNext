@@ -52,3 +52,52 @@ fn host_files_hold_at_most_the_bound_counting_opens_in_flight() {
     );
     assert_eq!(files.len(), super::MAX_OPEN_LIBRARY_FILES);
 }
+
+/// The search directories of a library that loads C shared objects by name
+/// come one by one, and the empty text ends the list.
+#[allow(
+    unsafe_code,
+    reason = "the test calls the published host table and reads the STRING it returned"
+)]
+#[test]
+fn ffi_path_lists_the_directories_of_the_policy_in_order() {
+    let guard = crate::policy::reset_for_tests();
+    let root = std::env::temp_dir();
+    let mut policy = crate::policy::Policy::unrestricted();
+    policy.set_ffi_option_paths(&[root.join("first"), root.join("second")]);
+    crate::policy::install(&policy);
+    // SAFETY: the program context and its host table live for the process.
+    let (table, context) = unsafe {
+        let ctx = &*crate::host_abi::bn_abi_program_context();
+        (*ctx.host, ctx.host_context)
+    };
+
+    for (index, expected) in [
+        (0, root.join("first").display().to_string()),
+        (1, root.join("second").display().to_string()),
+        (2, String::new()),
+        (u32::MAX, String::new()),
+    ] {
+        let mut text = std::ptr::null_mut();
+        assert_eq!(
+            (table.ffi_path)(context, index, &raw mut text),
+            bn_abi::BN_OK
+        );
+        let mut bytes = std::ptr::null();
+        let mut length = 0;
+        assert_eq!(
+            (table.string_bytes)(context, text, &raw mut bytes, &raw mut length),
+            bn_abi::BN_OK
+        );
+        let length = i64::try_from(length).expect("a directory name fits");
+        // SAFETY: `bytes` borrows the live `text` for `length` bytes.
+        let read = unsafe { bn_abi::string_slice(bytes, length) }.expect("a STRING view");
+        assert_eq!(read, expected.as_bytes());
+        assert_eq!((table.string_release)(context, text), bn_abi::BN_OK);
+    }
+    assert_eq!(
+        (table.ffi_path)(context, 0, std::ptr::null_mut()),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    drop(guard);
+}

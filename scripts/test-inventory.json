@@ -27,6 +27,8 @@
     "bn::test/programs::compiler_parity::a_method_returning_an_imported_class_releases_its_result",
     "bn_native_loader::lib/bn_native_loader::dispatch::tests::call_symbol_dispatches_integer_runs_after_handles",
     "bn_interp::lib/bn_interp::native_provider::dynamic::tests::dynamic_shape_spreads_a_struct_parameter_into_its_fields",
+    "bn_interp::lib/bn_interp::native_provider::marshal::tests::an_integer_argument_crosses_as_its_bits_up_to_the_uint64_maximum",
+    "bn_rt::lib/bn_rt::host_table_abi::tests::ffi_path_lists_the_directories_of_the_policy_in_order",
     "bn::test/programs::abi_c_library::a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_void_stop_result",
     "bn_rt::lib/bn_rt::console::tests::shadow_screen_tracks_writes_clears_and_preserves_resize_intersection",

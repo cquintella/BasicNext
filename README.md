@@ -94,7 +94,8 @@ The interpreter and compiled executables read `bnconfig.toml` from the
 working directory when present. Set `BN_HOST_CONFIG` to select a file
 explicitly. Use the file to restrict HOST capabilities, provide string
 settings through `HOST.Config`, and configure authorized native provider roots
-with `[host.libraries]` (`native_roots = [...]`). Registry writes require an
+and separate C library directories with `[host.libraries]`
+(`native_roots = [...]`, `ffi_paths = [...]`). Registry writes require an
 explicit file and permission from the host.
 [HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
 

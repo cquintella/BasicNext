@@ -49,6 +49,13 @@ impl HostEnv {
         Ok(self)
     }
 
+    /// Sets the `--ffi-path` directories, searched before the configured ones.
+    #[must_use]
+    pub fn with_ffi_paths(mut self, paths: &[std::path::PathBuf]) -> Self {
+        self.policy.set_ffi_option_paths(paths);
+        self
+    }
+
     /// Replaces the library providers this host offers (CLI features, tests).
     #[must_use]
     pub fn with_libraries(mut self, libraries: provider::Providers) -> Self {

@@ -97,6 +97,10 @@ impl HostServices for ProgramHost {
         crate::policy::current().fs().authorize(path, write)
     }
 
+    fn ffi_path(&self, index: usize) -> Option<std::path::PathBuf> {
+        crate::policy::current().ffi_path(index).map(Path::to_owned)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         body(&mut program_files(), self.owner)
     }

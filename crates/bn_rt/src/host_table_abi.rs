@@ -144,6 +144,9 @@ pub trait HostServices {
     ///
     /// `PermissionDenied` when the policy refuses the path.
     fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()>;
+    /// The `index`-th directory a library searches for a C shared object it
+    /// loads by name (`ffi_path`), or `None` past the last one.
+    fn ffi_path(&self, index: usize) -> Option<PathBuf>;
     /// Runs `body` with this host's file table and the owner of the call:
     /// the archive of the calling library (empty outside a library call).
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
@@ -201,6 +204,7 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         file_seek::<S>,
         dir_create_all::<S>,
         file_create_staged::<S>,
+        ffi_path::<S>,
     )
 }
 
@@ -1052,6 +1056,26 @@ extern "C" fn host_string_new(
         // SAFETY: `out` was checked non-null and is owned by the caller.
         unsafe { out.write(allocated) };
         BN_OK
+    })
+}
+
+/// `ffi_path`: one search directory as a `STRING`, empty past the last one. A
+/// directory whose name is not UTF-8 is refused by `host_string_new`.
+extern "C" fn ffi_path<S: HostServices>(
+    host: *mut c_void,
+    index: u32,
+    out: *mut *mut c_char,
+) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let directory = usize::try_from(index)
+            .ok()
+            .and_then(|index| with_services::<S, _>(host, |services| services.ffi_path(index)))
+            .unwrap_or_default();
+        let text = directory.as_os_str().as_encoded_bytes();
+        let Ok(length) = i64::try_from(text.len()) else {
+            return bn_abi::HOST_ERR_INVALID_INPUT;
+        };
+        host_string_new(host, text.as_ptr(), length, out)
     })
 }
 

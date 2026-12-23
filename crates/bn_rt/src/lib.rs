@@ -54,6 +54,7 @@ pub mod library_stop_abi;
 mod stack_abi;
 #[cfg(feature = "net")]
 pub use bn_core_net as net;
+mod library_dirs;
 #[cfg(feature = "net")]
 mod net_abi;
 pub mod policy;

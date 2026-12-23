@@ -8,7 +8,7 @@
 //! without a feature simply does not register that library, and a program
 //! importing it gets `LIBRARY_PROVIDER_UNAVAILABLE` at the first call.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub use bn_interp::provider::Providers;
 
@@ -37,23 +37,9 @@ pub(crate) fn prepare_program(entry: Option<&String>) {
     }
 }
 
-static CURRENT_FFI_PATHS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
-
-/// The active `--ffi-path` search directories passed on the command line.
-#[must_use]
-pub fn current_ffi_paths() -> Vec<PathBuf> {
-    CURRENT_FFI_PATHS
-        .read()
-        .map(|paths| paths.clone())
-        .unwrap_or_default()
-}
-
 /// The libraries this build of `bn` ships.
 #[must_use]
-pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
-    if let Ok(mut current) = CURRENT_FFI_PATHS.write() {
-        *current = ffi_paths.to_vec();
-    }
+pub(crate) fn default_libraries() -> Providers {
     #[allow(unused_mut)] // With no library feature the registry stays empty.
     let mut libraries = Providers::default();
     #[cfg(feature = "native-libraries")]

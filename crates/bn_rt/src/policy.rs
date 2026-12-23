@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use super::library_dirs::LibraryDirectories;
 use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
 pub use bn_core_fs::FsEntryPolicy;
 
@@ -30,7 +31,7 @@ pub use bn_capability::{
 };
 use bn_core_config::{
     ConfigDocument, ConfigErrorKind, ENV_MODE, EXEC_CAPTURE, EXEC_MODE, EXEC_TIMEOUT,
-    FILESYSTEM_MODE, FilesystemMode, HostConfig, NATIVE_ROOTS, NET_MODE, RegistryWrite,
+    FILESYSTEM_MODE, FilesystemMode, HostConfig, NET_MODE, RegistryWrite,
 };
 
 #[cfg(test)]
@@ -340,7 +341,9 @@ pub struct Policy {
     startup_keyboard_denied: bool,
     config_path: Option<PathBuf>,
     registry_write_enabled: bool,
-    native_roots: Vec<PathBuf>,
+    libraries: LibraryDirectories,
+    /// `--ffi-path` directories, searched before the configured ones.
+    ffi_option_paths: Vec<PathBuf>,
 }
 
 impl Policy {
@@ -357,7 +360,8 @@ impl Policy {
             startup_keyboard_denied: false,
             config_path: None,
             registry_write_enabled: false,
-            native_roots: Vec::new(),
+            libraries: LibraryDirectories::none(),
+            ffi_option_paths: Vec::new(),
         }
     }
 
@@ -458,7 +462,28 @@ impl Policy {
     /// Validated native library roots configured by `host.libraries.native_roots`.
     #[must_use]
     pub fn native_roots(&self) -> &[PathBuf] {
-        &self.native_roots
+        &self.libraries.native_roots
+    }
+
+    /// Sets the `--ffi-path` directories, in order. A relative one is taken
+    /// from the current directory now, so a later change does not move it.
+    pub fn set_ffi_option_paths(&mut self, paths: &[PathBuf]) {
+        self.ffi_option_paths = paths
+            .iter()
+            .map(|path| std::path::absolute(path).unwrap_or_else(|_| path.clone()))
+            .collect();
+    }
+
+    /// The `index`-th directory in which a library that loads C shared objects
+    /// by name searches: the `--ffi-path` options, then
+    /// `host.libraries.ffi_paths`.
+    #[must_use]
+    pub fn ffi_path(&self, index: usize) -> Option<&Path> {
+        self.ffi_option_paths
+            .iter()
+            .chain(&self.libraries.ffi_paths)
+            .nth(index)
+            .map(PathBuf::as_path)
     }
 
     /// Reads validated startup settings and narrows the policy in one step.
@@ -467,11 +492,11 @@ impl Policy {
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        let (config, path, explicit, native_roots) = load_startup()?;
+        let (config, path, explicit, libraries) = load_startup()?;
         self.apply_config(&config);
         self.config_path = path;
         self.registry_write_enabled = explicit && config.registry_write == RegistryWrite::Enabled;
-        self.native_roots = native_roots;
+        self.libraries = libraries;
         Ok(())
     }
 
@@ -600,7 +625,7 @@ pub fn allows_path(path: &Path, write: bool) -> bool {
 /// Validated `host.libraries.native_roots` directories of the live policy.
 #[must_use]
 pub fn native_roots() -> Vec<PathBuf> {
-    current().native_roots.clone()
+    current().libraries.native_roots.clone()
 }
 
 /// Runs `f` against the effective filesystem policy.
@@ -823,7 +848,7 @@ const LEGACY_POLICIES: [(&str, &str); 6] = [
 ///
 /// A nonempty legacy input, or a selected file that is not bounded, regular
 /// UTF-8 TOML with valid settings.
-fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, Vec<PathBuf>), ConfigError> {
+fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, LibraryDirectories), ConfigError> {
     let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
     let path = explicit
         .as_deref()
@@ -845,7 +870,12 @@ fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, Vec<PathBuf>), C
                     metadata_error.kind() == io::ErrorKind::NotFound
                 }) =>
         {
-            return Ok((HostConfig::default(), None, false, Vec::new()));
+            return Ok((
+                HostConfig::default(),
+                None,
+                false,
+                LibraryDirectories::default(),
+            ));
         }
         Err(_) => return Err(invalid(ConfigErrorKind::Read)),
     };
@@ -854,62 +884,8 @@ fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, Vec<PathBuf>), C
         .map_err(invalid)?;
     let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let roots = resolve_native_roots(base_dir, &config.native_roots).map_err(invalid)?;
-    Ok((config, Some(path), explicit.is_some(), roots))
-}
-
-fn is_symlink_or_reparse(metadata: &std::fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt as _;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        return (metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
-}
-
-fn resolve_native_roots(
-    base_dir: &Path,
-    raw_roots: &[String],
-) -> Result<Vec<PathBuf>, ConfigErrorKind> {
-    let mut resolved = Vec::with_capacity(raw_roots.len());
-    for entry in raw_roots {
-        let raw_path = Path::new(entry);
-        let candidate = if raw_path.is_relative() {
-            let mut walked = base_dir.to_path_buf();
-            for component in raw_path.components() {
-                walked.push(component);
-                if matches!(component, std::path::Component::Normal(_)) {
-                    let meta = std::fs::symlink_metadata(&walked)
-                        .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
-                    if is_symlink_or_reparse(&meta) || !meta.is_dir() {
-                        return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
-                    }
-                }
-            }
-            walked
-        } else {
-            raw_path.to_path_buf()
-        };
-        // Strip trailing path separators and `.` components so `symlink_metadata`
-        // inspects the root entry itself rather than following it via `/` or `/.`.
-        let normalized: PathBuf = candidate.components().collect();
-        let meta = std::fs::symlink_metadata(&normalized)
-            .map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
-        if is_symlink_or_reparse(&meta) || !meta.is_dir() {
-            return Err(ConfigErrorKind::Field(NATIVE_ROOTS));
-        }
-        let canonical =
-            std::fs::canonicalize(&normalized).map_err(|_| ConfigErrorKind::Field(NATIVE_ROOTS))?;
-        resolved.push(canonical);
-    }
-    Ok(resolved)
+    let libraries = LibraryDirectories::resolve(base_dir, &config).map_err(invalid)?;
+    Ok((config, Some(path), explicit.is_some(), libraries))
 }
 
 fn read_registry(path: Option<&Path>, key: &str) -> Result<String, RegistryError> {

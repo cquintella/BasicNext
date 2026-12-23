@@ -170,6 +170,10 @@ extern "C" fn file_create_staged(
     BN_OK
 }
 
+extern "C" fn ffi_path(_host: *mut c_void, _index: u32, _out: *mut *mut c_char) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -195,6 +199,7 @@ fn host_table() -> bn_host_v1 {
         file_seek,
         dir_create_all,
         file_create_staged,
+        ffi_path,
     )
 }
 

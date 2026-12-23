@@ -408,6 +408,10 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().authorize(path, write)
     }
 
+    fn ffi_path(&self, index: usize) -> Option<std::path::PathBuf> {
+        self.policy.ffi_path(index).map(Path::to_owned)
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         let mut files = self
             .files
