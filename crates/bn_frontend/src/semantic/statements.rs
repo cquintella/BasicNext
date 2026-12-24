@@ -341,7 +341,7 @@ impl Analyzer {
                 Statement::Print { values, .. } => {
                     let context = bn_catalog::text("frontend", "msg.print_value");
                     for value in values {
-                        self.expression(value, locals)?;
+                        self.untargeted_expression(value, locals)?;
                         self.settle_integer_constant(value, context)?;
                     }
                 }

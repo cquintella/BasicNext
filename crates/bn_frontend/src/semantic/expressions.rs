@@ -45,26 +45,8 @@ impl ExpressionTyping for Analyzer {
         // An opaque task handle leaves the result type to the surrounding
         // context. Record it before lowering so a call operand is typed just
         // as a binding initializer is.
-        if actual == Type::Unknown
-            && let Some(handle) = awaited_handle(expression)
-            && let Some(receiver) = self.recorded_type(handle.id)
-        {
-            let result_context = matches!(expected, Type::Alternative(arms) if arms.len() == 2
-                && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")));
-            if is_core_task_type(&receiver)
-                || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
-            {
-                if !result_context || !expected.is_task_result() {
-                    return Err(type_mismatch(
-                        display(expected),
-                        bn_catalog::text("frontend", "msg.await_result"),
-                        "AWAIT",
-                        expression.span,
-                    ));
-                }
-                self.record_expression(expression.id, expression.span, expected, None);
-                return Ok(expected.clone());
-            }
+        if actual == Type::Unknown && self.awaits_task(expression) {
+            return self.await_as(expression, expected);
         }
         Ok(actual)
     }
@@ -92,6 +74,51 @@ fn awaited_handle(expression: &Expression) -> Option<&Expression> {
 }
 
 impl Analyzer {
+    /// Whether `expression`, already typed, waits for the result of a task.
+    fn awaits_task(&self, expression: &Expression) -> bool {
+        awaited_handle(expression)
+            .and_then(|handle| self.recorded_type(handle.id))
+            .is_some_and(|receiver| {
+                is_core_task_type(&receiver)
+                    || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
+            })
+    }
+
+    /// Gives the `AWAIT` `expression` the type `expected`, a `T OR Error`.
+    fn await_as(&mut self, expression: &Expression, expected: &Type) -> Result<Type, Diagnostic> {
+        let has_error = matches!(expected, Type::Alternative(arms) if arms.len() == 2
+            && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")));
+        if !has_error || !expected.is_task_result() {
+            return Err(type_mismatch(
+                display(expected),
+                bn_catalog::text("frontend", "msg.await_result"),
+                "AWAIT",
+                expression.span,
+            ));
+        }
+        self.record_expression(expression.id, expression.span, expected, None);
+        Ok(expected.clone())
+    }
+
+    /// The type of a value that goes to no declared type: an `AWAIT` there has
+    /// to name its own with `AS`.
+    pub(super) fn untargeted_expression(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        let actual = self.expression(expression, locals)?;
+        if actual == Type::Unknown && self.awaits_task(expression) {
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.await_type_wanted"),
+                bn_catalog::text("frontend", "msg.await_without_type"),
+                "AWAIT",
+                expression.span,
+            ));
+        }
+        Ok(actual)
+    }
+
     #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     fn unbounded_expression(
         &mut self,
@@ -612,6 +639,12 @@ impl Analyzer {
             ExpressionKind::Cast { type_ref, value } => {
                 let source = self.expression(value, locals)?;
                 let target = self.resolve_reference(type_ref);
+                if source == Type::Unknown && self.awaits_task(value) {
+                    let awaited = Type::Alternative(vec![target, Type::Named("Error".into())]);
+                    let awaited = self.await_as(value, &awaited)?;
+                    self.record_expression(expression.id, expression.span, &awaited, None);
+                    return Ok(awaited);
+                }
                 if !conversion_allowed(&source, &target) {
                     // C3: name what AS STRING accepts, not its target.
                     let expected = if target == Type::String {

@@ -221,3 +221,50 @@ END FUNCTION
 "#;
     all_modes(source, "item-four:4:-7:3.0\n3.0\n");
 }
+
+#[test]
+fn await_as_a_type_is_that_type_or_error_in_any_expression() {
+    let source = r#"
+ASYNC FUNCTION Number() AS INTEGER OR Error
+    RETURN 7
+END FUNCTION
+
+ASYNC FUNCTION Word(fail AS BOOLEAN) AS STRING OR Error
+    IF fail THEN
+        RETURN NEW Error("Example.Word", 3, "Word", "no word", "asked to fail")
+    END IF
+    RETURN "se" + "ven"
+END FUNCTION
+
+ASYNC FUNCTION Ratio() AS FLOAT OR Error
+    RETURN 2.5
+END FUNCTION
+
+ASYNC FUNCTION Answer() AS BOOLEAN OR Error
+    RETURN TRUE
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET number AS Task OR Error = ASYNC Number()
+    LET word AS Task OR Error = ASYNC Word(FALSE)
+    LET failed AS Task OR Error = ASYNC Word(TRUE)
+    LET ratio AS Task OR Error = ASYNC Ratio()
+    LET answer AS Task OR Error = ASYNC Answer()
+    IF number IS Error OR word IS Error OR failed IS Error OR ratio IS Error OR answer IS Error THEN
+        STOP 1
+    END IF
+    PRINT AWAIT number(5000) AS INTEGER, AWAIT word(5000) AS STRING
+    PRINT AWAIT ratio(5000) AS FLOAT, AWAIT answer(5000) AS BOOLEAN
+    PRINT number.Wait(5000) AS INTEGER, (AWAIT word(5000)) AS STRING
+    PRINT AWAIT failed(5000) AS STRING IS Error, AWAIT number(5000) AS STRING IS Error
+    PRINT TYPEOF(AWAIT number(5000) AS INTEGER)
+    LET kept AS STRING OR Error = AWAIT word(5000) AS STRING
+    PRINT kept
+    AWAIT number(5000)
+END FUNCTION
+"#;
+    all_modes(
+        source,
+        "7 seven\n2.5 TRUE\n7 seven\nTRUE TRUE\nINT32 OR Error\nseven\n",
+    );
+}

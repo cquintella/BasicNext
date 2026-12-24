@@ -35,6 +35,12 @@ impl Builder<'_> {
         {
             return self.struct_literal(expression, values, &ty);
         }
+        if let ExpressionKind::Cast { value, .. } = &expression.kind
+            && matches!(ty, Type::Alternative(_))
+        {
+            // `AWAIT … AS T` names the result of the task and converts nothing.
+            return self.expression(value);
+        }
         let destination = self.value();
         if let Some(value) = folded_constant(expression, &ty) {
             self.emit(Instruction::Constant {

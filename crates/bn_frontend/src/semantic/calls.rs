@@ -271,7 +271,7 @@ impl Analyzer {
                     span,
                 ));
             }
-            self.expression(&arguments[0], locals)?;
+            self.untargeted_expression(&arguments[0], locals)?;
             self.settle_integer_constant(
                 &arguments[0],
                 bn_catalog::text("frontend", "msg.typeof_argument"),
