@@ -16,6 +16,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     let mut output = Vec::new();
     {
         let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         call.console(b"hi").expect("console write");
         assert!(call.allows("Console"));
         assert!(!call.allows("FileSystem"));
@@ -40,6 +41,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     {
         let allowed_policy = HostEnv::system(Vec::new()).policy().clone();
         let mut call = LibraryCall::new(&mut output, allowed_policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         let missing = std::env::temp_dir()
             .join(format!("bn-libcall-notfound-{}", std::process::id()))
             .join("nested.log");
@@ -54,6 +56,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     }
     {
         let mut call = LibraryCall::new(&mut output, host.policy().clone(), 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
 
         let mut outcome = 0;
         let args = [42u64];
@@ -84,6 +87,7 @@ fn reentrant_invoke_can_call_host_without_aliasing() {
     let mut output = Vec::new();
     {
         let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         let mut ctx_ptr: *const bn_abi::bn_ctx = std::ptr::null();
         call.with_context(|ctx| {
             ctx_ptr = std::ptr::from_ref(ctx);
@@ -163,6 +167,7 @@ fn library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_de
     let mut out = Vec::new();
     let mut arc = bn_rt::arc::ArcCore::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.set_arc(&mut arc);
 
     let destroyed = AtomicUsize::new(0);
@@ -236,6 +241,7 @@ fn library_call_file_open_and_read_obey_policy_without_leaking_handles() {
     ro_policy.fs_mut().set_read_only();
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, ro_policy, 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -289,6 +295,7 @@ fn library_call_console_write_and_flush_refuse_when_console_policy_is_denied() {
     policy.deny_console();
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, policy, 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     assert!(!call.allows("Console"));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
@@ -335,6 +342,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
         HostEnv::system(Vec::new()).policy().clone(),
         crate::LibraryFiles::default(),
     );
+    frame.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     frame.set_arc(&mut arc);
     let mut task = 0_u64;
     let submitted = frame.with_context(|ctx| {
@@ -390,6 +398,7 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
 
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
@@ -487,6 +496,7 @@ fn library_call_private_file_is_discarded_only_by_the_library_that_created_it() 
         .expect("cstr path");
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     let mut kept = 0_u64;
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
@@ -546,6 +556,7 @@ fn library_call_private_file_creation_obeys_the_write_policy() {
     for policy in [read_only, denied] {
         let mut out = Vec::new();
         let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         call.with_context(|ctx| {
             // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
             let table = unsafe { *ctx.host };
@@ -579,6 +590,7 @@ fn library_call_private_file_creation_refuses_existing_entries_and_invalid_input
     std::os::unix::fs::symlink(&existing, dir.join("link.txt")).expect("symlink");
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -647,6 +659,7 @@ fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() 
     let ask = |policy: bn_rt::Policy, path: &std::ffi::CString, write: i32| {
         let mut out = Vec::new();
         let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         call.with_context(|ctx| {
             // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
             let table = unsafe { *ctx.host };
@@ -675,6 +688,7 @@ fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() 
     );
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -749,6 +763,7 @@ fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
 
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -816,6 +831,7 @@ fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
     let mut ro = bn_rt::Policy::unrestricted();
     ro.fs_mut().set_read_only();
     let mut call_ro = LibraryCall::new(&mut out, ro, 0);
+    call_ro.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call_ro.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };

@@ -1,5 +1,11 @@
 use super::{OpenMode, RootedDir};
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
+use std::io;
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::path::PathBuf;
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
@@ -206,4 +212,50 @@ fn concurrent_intermediate_symlink_swap_never_reads_outside() {
     }
     attacker.join().unwrap();
     std::fs::remove_dir_all(base).unwrap();
+}
+
+/// Stages an output and puts another file in the place of its entry.
+#[cfg(unix)]
+fn stage_with_a_foreign_entry(label: &str) -> (PathBuf, File, super::PrivateOutput, PathBuf) {
+    let directory = std::env::temp_dir().join(format!("bn-stage-{label}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).expect("create the directory");
+    let target = directory.join("result.bin");
+    let (file, output) = crate::policy::FsPolicy::unrestricted()
+        .stage_private_output(&target)
+        .expect("stage the output");
+    let stage = std::fs::read_dir(&directory)
+        .expect("list")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| path.is_dir())
+        .expect("the staging directory");
+    let entry = stage.join("output");
+    std::fs::remove_file(&entry).expect("take the staged file away");
+    std::fs::write(&entry, "foreign").expect("put another file there");
+    (target, file, output, entry)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_discard_leaves_a_file_that_is_not_the_staged_one() {
+    let (target, file, output, entry) = stage_with_a_foreign_entry("discard");
+    drop(file);
+    let refused = output.discard().expect_err("another file");
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(std::fs::read_to_string(&entry).expect("read"), "foreign");
+    assert!(!target.exists());
+    let _ = std::fs::remove_dir_all(target.parent().expect("parent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_is_not_the_staged_one_is_never_published() {
+    let (target, file, output, entry) = stage_with_a_foreign_entry("publish");
+    let refused = crate::policy::FsPolicy::unrestricted()
+        .publish_private_output(&target, file, output)
+        .expect_err("another file");
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(!target.exists(), "nothing is published");
+    assert_eq!(std::fs::read_to_string(&entry).expect("read"), "foreign");
+    let _ = std::fs::remove_dir_all(target.parent().expect("parent"));
 }

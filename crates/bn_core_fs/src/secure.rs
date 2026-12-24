@@ -97,11 +97,29 @@ impl Anchor {
         self.create_private_file_with_access(libc::O_RDWR)
     }
 
-    /// Publishes the staged entry only if the destination is vacant.
+    /// Checks that the staged entry still names `owned`, the open file it was
+    /// created as. The system removes and links by name only; the staging
+    /// directory is owner-only, so no other user can change the entry between
+    /// this check and the use of the name.
+    fn check_stage_file(&self, owned: &File) -> io::Result<()> {
+        // Opens the entry itself, never through a link, so both identities come
+        // from open files.
+        let named = self.open_read()?.metadata()?;
+        let owned = owned.metadata()?;
+        if named.dev() == owned.dev() && named.ino() == owned.ino() {
+            Ok(())
+        } else {
+            Err(denied(bn_catalog::text("file", "entry.stage_changed")))
+        }
+    }
+
+    /// Publishes the staged entry only if it is still `owned` and the
+    /// destination is vacant.
     ///
     /// # Errors
-    /// The destination is occupied or the filesystem refuses the link.
-    pub fn publish_stage(&self, target: &Self) -> io::Result<()> {
+    /// The staged entry is another file, the destination is occupied or the filesystem refuses the link.
+    pub fn publish_stage(&self, owned: &File, target: &Self) -> io::Result<()> {
+        self.check_stage_file(owned)?;
         let source = self.name()?;
         let destination = target.name()?;
         // SAFETY: both directories are pinned, the names are single
@@ -122,13 +140,14 @@ impl Anchor {
         }
     }
 
-    /// Atomically publishes the staged entry over an existing regular file (or
+    /// Atomically publishes the staged entry, if it is still `owned`, over an existing regular file (or
     /// into a vacant destination), refusing symbolic links and directories.
     ///
     /// # Errors
-    /// The destination is a symbolic link or directory, or the filesystem
-    /// refuses the rename.
-    pub fn publish_stage_replace(&self, target: &Self) -> io::Result<()> {
+    /// The staged entry is another file, the destination is a symbolic link or
+    /// directory, or the filesystem refuses the rename.
+    pub fn publish_stage_replace(&self, owned: &File, target: &Self) -> io::Result<()> {
+        self.check_stage_file(owned)?;
         match target.kind() {
             Ok(crate::EntryKind::File) => {}
             Ok(crate::EntryKind::Directory) => {
@@ -172,11 +191,14 @@ impl Anchor {
         Ok(self.name == other.name && first.dev() == second.dev() && first.ino() == second.ino())
     }
 
-    /// Removes the private staging entry in its pinned directory.
+    /// Removes the private staging entry in its pinned directory, if it is
+    /// still `owned`.
     ///
     /// # Errors
-    /// The filesystem refuses removal.
-    pub fn remove_stage_file(&self) -> io::Result<()> {
+    /// The entry is another file, which stays, or the filesystem refuses
+    /// removal.
+    pub fn remove_stage_file(&self, owned: &File) -> io::Result<()> {
+        self.check_stage_file(owned)?;
         self.unlink(self.name()?, 0)
     }
 

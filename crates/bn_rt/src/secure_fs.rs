@@ -49,6 +49,10 @@ impl crate::policy::FsPolicy {
 #[cfg(unix)]
 #[derive(Debug)]
 pub struct PrivateOutput {
+    /// The staged file, open until this value ends: the entry is published and
+    /// removed only while it names this file, and an open file keeps its inode
+    /// number from being given to another.
+    owned: File,
     target: Anchor,
     directory: Anchor,
     entry: Anchor,
@@ -93,7 +97,7 @@ impl PrivateOutput {
         let name = private_output_name(destination);
         let directory = target.sibling(std::ffi::OsStr::new(&name))?;
         let entry = directory.create_stage(std::ffi::OsStr::new("output"))?;
-        let file = match entry.create_stage_file() {
+        let owned = match entry.create_stage_file() {
             Ok(file) => file,
             Err(error) => {
                 let _ = entry.remove_stage_directory(&directory);
@@ -101,6 +105,7 @@ impl PrivateOutput {
             }
         };
         let staged = Self {
+            owned,
             target,
             directory,
             entry,
@@ -108,7 +113,8 @@ impl PrivateOutput {
             entry_present: true,
             cleaned: false,
         };
-        Ok((file, staged))
+        // A failure here drops `staged`, which removes the entry.
+        Ok((staged.owned.try_clone()?, staged))
     }
 
     pub(crate) fn publish(mut self, file: File, current_target: &Anchor) -> io::Result<()> {
@@ -118,10 +124,11 @@ impl PrivateOutput {
         file.sync_all()?;
         drop(file);
         if self.replace {
-            self.entry.publish_stage_replace(&self.target)?;
+            self.entry
+                .publish_stage_replace(&self.owned, &self.target)?;
             self.entry_present = false;
         } else {
-            self.entry.publish_stage(&self.target)?;
+            self.entry.publish_stage(&self.owned, &self.target)?;
         }
         // Publication is final. Cleanup must never remove the destination or
         // turn a published output into a reported publication failure.
@@ -135,7 +142,7 @@ impl PrivateOutput {
 
     fn clean(&mut self) -> io::Result<()> {
         if self.entry_present {
-            self.entry.remove_stage_file()?;
+            self.entry.remove_stage_file(&self.owned)?;
             self.entry_present = false;
         }
         self.entry.remove_stage_directory(&self.directory)?;

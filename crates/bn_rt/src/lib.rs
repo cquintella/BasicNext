@@ -49,14 +49,12 @@ pub mod file_abi;
 mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
-mod host_files;
 pub mod host_table_abi;
 pub mod keyboard_abi;
 pub mod library_stop_abi;
 mod stack_abi;
 #[cfg(feature = "net")]
 pub use bn_core_net as net;
-mod library_dirs;
 #[cfg(feature = "net")]
 mod net_abi;
 pub mod policy;

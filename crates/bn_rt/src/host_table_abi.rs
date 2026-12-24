@@ -25,8 +25,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_OTHER, bn_host_v1};
 
 use crate::ffi_boundary_abi::guarded;
-use crate::host_files::NO_FILE;
-pub use crate::host_files::{HostFiles, MAX_OPEN_LIBRARY_FILES};
+use bn_core_fs::NO_FILE;
+
+/// The library files of a program, with the staged output of a private one.
+pub type HostFiles = bn_core_fs::HostFiles<crate::secure_fs::PrivateOutput>;
 use crate::policy::{POLICY_CONSOLE, POLICY_FILESYSTEM};
 use crate::secure_fs::OpenMode;
 
@@ -358,28 +360,15 @@ fn open_entry<S: HostServices>(
         if !services.allows(POLICY_FILESYSTEM) {
             return Err(error(io::ErrorKind::PermissionDenied));
         }
-        services.with_files(|files, _| files.reserve())?;
+        let place = services.with_files(|files, owner| files.reserve(owner))?;
         let opened = match opening {
             Opening::Mode(mode) => services.open_path(&path, mode).map(|file| (file, None)),
             Opening::Staged { replace } => services
                 .create_staged_path(&path, replace)
                 .map(|(file, stage)| (file, Some(stage))),
         };
-        let opened = match opened {
-            Ok(opened) => opened,
-            Err(failure) => {
-                services.with_files(|files, _| files.unreserve());
-                return Err(failure);
-            }
-        };
-        let (file, stage) = opened;
-        services.with_files(|files, owner| {
-            files.unreserve();
-            match stage {
-                None => files.insert_for(owner, file),
-                Some(stage) => files.insert_private_for(owner, file, path, stage),
-            }
-        })
+        let (file, stage) = opened?;
+        services.with_files(|files, _| files.insert(place, file, stage.map(|stage| (path, stage))))
     })
 }
 
@@ -535,8 +524,7 @@ extern "C" fn file_discard<S: HostServices>(host: *mut c_void, file: u64) -> i32
         };
         drop(opened.take_file());
         let outcome = opened
-            .private
-            .take()
+            .take_private()
             .ok_or_else(|| error(io::ErrorKind::BrokenPipe))
             .and_then(|(_, stage)| stage.discard());
         finish::<S>(host, outcome)
@@ -672,7 +660,7 @@ extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
             return HOST_REFUSED;
         };
         let file = opened.take_file();
-        let outcome = match opened.private.take() {
+        let outcome = match opened.take_private() {
             None => Ok(()),
             Some((path, stage)) => with_services::<S, _>(host, |services| {
                 if !services.allows(POLICY_FILESYSTEM) {

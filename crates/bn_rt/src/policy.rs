@@ -18,8 +18,8 @@ use std::{
     time::Duration,
 };
 
-use super::library_dirs::LibraryDirectories;
 use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
+use bn_core_config::LibraryDirectories;
 pub use bn_core_fs::FsEntryPolicy;
 
 use bn_capability::CapabilitySet;
@@ -465,7 +465,7 @@ impl Policy {
     /// Validated native library roots configured by `host.libraries.native_roots`.
     #[must_use]
     pub fn native_roots(&self) -> &[PathBuf] {
-        &self.libraries.native_roots
+        self.libraries.native_roots()
     }
 
     /// Sets the `--ffi-path` directories, in order. A relative one is taken
@@ -484,7 +484,7 @@ impl Policy {
     pub fn ffi_path(&self, index: usize) -> Option<&Path> {
         self.ffi_option_paths
             .iter()
-            .chain(&self.libraries.ffi_paths)
+            .chain(self.libraries.ffi_paths())
             .nth(index)
             .map(PathBuf::as_path)
     }
@@ -643,7 +643,7 @@ pub fn allows_path(path: &Path, write: bool) -> bool {
 /// Validated `host.libraries.native_roots` directories of the live policy.
 #[must_use]
 pub fn native_roots() -> Vec<PathBuf> {
-    current().libraries.native_roots.clone()
+    current().libraries.native_roots().to_vec()
 }
 
 /// Runs `f` against the effective filesystem policy.

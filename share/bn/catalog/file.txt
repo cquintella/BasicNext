@@ -21,6 +21,7 @@ policy.outside_roots.cause = the path is outside the directories the execution p
 
 # Entry operations.
 entry.root_not_target = the policy root itself is not a write target
+entry.stage_changed = the private output was replaced by another file
 entry.replace_not_regular = refusing to replace non-regular destination
 entry.not_private = the new entry kept group or other permission bits after it was made owner-only
 entry.get_current_directory.message = cannot read the current directory
@@ -38,4 +39,5 @@ entry.already_exists.cause = the path already exists, and an existing entry is n
 entry.not_regular_source.cause = the source is a symbolic link or not a regular file, and a link is not followed
 entry.cross_device.cause = the source and the destination are on different file systems, and a move does not copy
 entry.path_not_text.cause = the path of the current directory is not valid text
+library.no_owner.message = a library opens files only inside one of its calls
 library.open_files_bound.message = the program already holds the most open library files it may

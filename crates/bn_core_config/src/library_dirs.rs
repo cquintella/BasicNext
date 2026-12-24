@@ -7,25 +7,47 @@
 
 use std::path::{Path, PathBuf};
 
-use bn_core_config::{ConfigErrorKind, FFI_PATHS, HostConfig, NATIVE_ROOTS};
+use crate::{ConfigErrorKind, FFI_PATHS, HostConfig, NATIVE_ROOTS};
 
-/// The validated directories of the `host.libraries` table.
+/// The validated directories of the `host.libraries` table. Only [`resolve`]
+/// fills one, so a directory it holds passed every check.
+///
+/// [`resolve`]: LibraryDirectories::resolve
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct LibraryDirectories {
-    pub(crate) native_roots: Vec<PathBuf>,
-    pub(crate) ffi_paths: Vec<PathBuf>,
+pub struct LibraryDirectories {
+    native_roots: Vec<PathBuf>,
+    ffi_paths: Vec<PathBuf>,
 }
 
 impl LibraryDirectories {
-    pub(crate) const fn none() -> Self {
+    /// No directory.
+    #[must_use]
+    pub const fn none() -> Self {
         Self {
             native_roots: Vec::new(),
             ffi_paths: Vec::new(),
         }
     }
 
+    /// Where native providers are loaded from.
+    #[must_use]
+    pub fn native_roots(&self) -> &[PathBuf] {
+        &self.native_roots
+    }
+
+    /// Where the C libraries a program names are searched: never a source of
+    /// providers.
+    #[must_use]
+    pub fn ffi_paths(&self) -> &[PathBuf] {
+        &self.ffi_paths
+    }
+
     /// Resolves the directories `config` names, relative ones from `base_dir`.
-    pub(crate) fn resolve(base_dir: &Path, config: &HostConfig) -> Result<Self, ConfigErrorKind> {
+    ///
+    /// # Errors
+    ///
+    /// The key whose directory is missing, is not a directory or is a link.
+    pub fn resolve(base_dir: &Path, config: &HostConfig) -> Result<Self, ConfigErrorKind> {
         Ok(Self {
             native_roots: resolve_directories(base_dir, &config.native_roots, NATIVE_ROOTS)?,
             ffi_paths: resolve_directories(base_dir, &config.ffi_paths, FFI_PATHS)?,

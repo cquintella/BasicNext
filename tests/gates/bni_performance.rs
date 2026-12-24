@@ -120,21 +120,34 @@ const OBSERVERS: [&str; 4] = [
 ];
 const INSTRUCTION_LOOP: &str = "crates/bn_interp/src/executor/functions.rs";
 
-/// The text of the loop over a block's instructions in `source`.
-fn instruction_loop(source: &str) -> Option<&str> {
-    let start = source.find("for (index, instruction) in current.instructions")?;
-    let end = start + source[start..].find("match &current.terminator")?;
-    Some(&source[start..end])
+/// The loops over a block's instructions: the one a watched run takes and the
+/// one a plain run takes.
+const INSTRUCTION_LOOPS: usize = 2;
+
+/// The text of each loop over a block's instructions in `source`.
+fn instruction_loops(source: &str) -> Vec<&str> {
+    source
+        .match_indices("for (index, instruction) in current.instructions")
+        .filter_map(|(start, _)| {
+            let end = start + source[start..].find("match &current.terminator")?;
+            Some(&source[start..end])
+        })
+        .collect()
 }
 
 #[test]
 fn bni_performance_instruction_loop_reads_no_observer() {
     let source = std::fs::read_to_string(crate::support::gate_root().join(INSTRUCTION_LOOP))
         .expect("read the instruction loop");
-    let body = instruction_loop(&source).expect("the instruction loop");
+    let loops = instruction_loops(&source);
+    assert_eq!(
+        loops.len(),
+        INSTRUCTION_LOOPS,
+        "the instruction loops of {INSTRUCTION_LOOP}"
+    );
     let read = OBSERVERS
         .iter()
-        .filter(|observer| body.contains(**observer))
+        .filter(|observer| loops.iter().any(|body| body.contains(**observer)))
         .collect::<Vec<_>>();
     assert!(
         read.is_empty(),

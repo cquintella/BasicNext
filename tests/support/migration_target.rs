@@ -67,6 +67,12 @@ pub fn assert_matches_ledger(target: &str) {
         mapped.remove(unix_only);
         ignored.remove(unix_only);
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let macos_only = "bn::test/programs::copy_end::the_storage_of_a_finished_task_is_reclaimed";
+        mapped.remove(macos_only);
+        ignored.remove(macos_only);
+    }
     assert!(!mapped.is_empty(), "no mapped tests for {target}");
     assert_eq!(
         mapped,

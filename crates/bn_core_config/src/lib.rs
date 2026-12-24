@@ -3,6 +3,10 @@
 //! registry. Safe Rust with no file system, environment or policy access; the
 //! adapter opens, locks and replaces the file under its own policy.
 
+mod library_dirs;
+
+pub use library_dirs::LibraryDirectories;
+
 use std::{io::Read, path::PathBuf};
 
 use toml_edit::TableLike;

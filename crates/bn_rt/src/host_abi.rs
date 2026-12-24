@@ -160,8 +160,9 @@ thread_local! {
 
 /// Names the library the context just made by [`bn_abi_program_context_init`]
 /// is for: `owner` is the address of the private NUL-terminated archive name
-/// the compiled program holds, or null for a runtime call. Compiled code runs
-/// no BN code inside a library call, so the name stays right for the call.
+/// the compiled program holds, or null for a runtime call. BN code a library
+/// call runs is a callback, which sets the name aside ([`CallerLibrary`]), so
+/// the name stays right for the call.
 #[allow(
     unsafe_code,
     reason = "reads the archive name constant of the compiled program image"
@@ -630,7 +631,24 @@ pub extern "C" fn bn_rt_native_load_provider(
 /// alignment is at least that of any of them.
 type StaticsUnit = u128;
 
+/// The library whose call the callback runs in, back when the copy ends: the
+/// callback may call other libraries on this thread.
+struct CallerLibrary(&'static [u8]);
+
+impl CallerLibrary {
+    fn set_aside() -> Self {
+        Self(CALLING_LIBRARY.replace(&[]))
+    }
+}
+
+impl Drop for CallerLibrary {
+    fn drop(&mut self) {
+        CALLING_LIBRARY.set(self.0);
+    }
+}
+
 struct CallbackCopy {
+    library: CallerLibrary,
     copy: crate::arc_abi::ModuleCopy,
     /// The library objects the caller passed, held while the callback runs.
     shares: Option<TaskShares>,
@@ -665,6 +683,7 @@ pub extern "C" fn bn_rt_callback_copy_enter(
         let shares = TaskShares::of(arguments, count);
         let statics = statics_block(bytes);
         Box::into_raw(Box::new(CallbackCopy {
+            library: CallerLibrary::set_aside(),
             copy: crate::arc_abi::ModuleCopy::enter(),
             shares,
             statics,
@@ -730,11 +749,17 @@ pub extern "C" fn bn_rt_callback_copy_leave(token: *mut c_void) {
     crate::ffi_boundary_abi::guarded((), || {
         // SAFETY: `token` came from `bn_rt_callback_copy_enter` on this
         // thread, and its trampoline ends it once.
-        let CallbackCopy { copy, shares, .. } = *unsafe { Box::from_raw(token) };
+        let CallbackCopy {
+            library,
+            copy,
+            shares,
+            ..
+        } = *unsafe { Box::from_raw(token) };
         drop(copy);
         // Last: this may be the last holder, whose destructor runs in the
         // caller's copy.
         drop(shares);
+        drop(library);
     });
 }
 
@@ -775,3 +800,7 @@ mod callback_tests;
 #[cfg(test)]
 #[path = "host_abi_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "host_abi_library_tests.rs"]
+mod library_tests;

@@ -1,37 +1,9 @@
 use std::ffi::CString;
 
-/// A write holds only its own file: while one file is busy (its lock
-/// held, as by a slow write), a write to another file goes through.
-#[test]
-fn a_busy_file_does_not_hold_up_a_write_to_another() {
-    let directory = std::env::temp_dir().join(format!("bn-rt-files-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("create directory");
-    let open = |name: &str| {
-        let file = std::fs::File::create(directory.join(name)).expect("create file");
-        super::program_files().insert(file).expect("a file handle")
-    };
-    let (busy, other) = (open("busy.log"), open("other.log"));
-    let held = super::program_files().get(busy).expect("the busy file");
-    let busy_guard = held.lock().expect("hold the busy file");
-    let (sent, received) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let bytes = b"line\n";
-        let status = (super::PROGRAM_HOST.file_write)(
-            std::ptr::null_mut(),
-            other,
-            bytes.as_ptr(),
-            i64::try_from(bytes.len()).expect("length"),
-        );
-        let _ = sent.send(status);
-    });
-    let status = received
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the other file's write went through");
-    assert_eq!(status, BN_OK);
-    drop(busy_guard);
-    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), busy);
-    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), other);
-    let _ = std::fs::remove_dir_all(&directory);
+/// Makes this thread's host calls those of the library `bn_test`, as emitted
+/// code does before each library call.
+pub(super) fn name_a_library() {
+    super::bn_abi_program_context_owner(c"bn_test".as_ptr());
 }
 
 use crate::bn_report_set;
@@ -134,6 +106,7 @@ fn program_context_init_clears_stale_error_report() {
 #[test]
 fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
     let guard = crate::policy::reset_for_tests();
+    name_a_library();
     let path = std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));
     let text = CString::new(path.to_string_lossy().as_bytes()).expect("path");
     assert_eq!(
@@ -206,6 +179,7 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
 fn program_context_allows_console_and_refuses_an_unknown_name() {
     let _guard = crate::policy::reset_for_tests();
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let console = CString::new("Console").expect("capability");
     let unknown = CString::new("Other").expect("capability");
     assert_eq!(call_allows(ctx, &console), BN_OK);
@@ -286,6 +260,7 @@ fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
 )]
 fn check_host_string_services() {
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
     let before = crate::string::live_string_count();
@@ -408,6 +383,7 @@ fn host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handl
     }
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
     let destroyed = AtomicUsize::new(0);
@@ -490,9 +466,10 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     let path_cstr = CString::new(target.to_string_lossy().as_bytes()).expect("cstr path");
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::program_files().len();
+    let open_before = super::program_files().open_count();
 
     // Authorized read succeeds and closes cleanly.
     let mut handle = 0_u64;
@@ -515,7 +492,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     assert_eq!(read_count, 5);
     assert_eq!(&buf[..5], b"hello");
     assert_eq!((table.file_close)(context, handle), BN_OK);
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // Invalid mode clears handle and refuses without opening.
     handle = 777;
@@ -524,7 +501,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
         bn_abi::HOST_ERR_INVALID_INPUT
     );
     assert_eq!(handle, 0);
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // Deny ceiling refuses both read and write with zero handle and unchanged file.
     assert_eq!(
@@ -541,7 +518,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
             bn_abi::HOST_ERR_PERMISSION_DENIED
         );
         assert_eq!(handle, 0);
-        assert_eq!(super::program_files().len(), open_before);
+        assert_eq!(super::program_files().open_count(), open_before);
     }
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
     let _ = std::fs::remove_dir_all(&dir);
@@ -555,7 +532,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
 fn host_private_file_is_published_only_by_close() {
     let _guard = crate::policy::reset_for_tests();
     let mut dir = None;
-    for index in 0..crate::host_table_abi::MAX_OPEN_LIBRARY_FILES {
+    for index in 0..bn_core_fs::MAX_OPEN_LIBRARY_FILES {
         let candidate = std::env::temp_dir().join(format!(
             "bn-host-abi-publish-{}-{index}",
             std::process::id()
@@ -573,6 +550,7 @@ fn host_private_file_is_published_only_by_close() {
     let path = dir.join("result.bin");
     let destination = CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
     let mut file = 0;
@@ -626,9 +604,10 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
         |name: &str| CString::new(dir.join(name).to_string_lossy().as_bytes()).expect("cstr");
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::program_files().len();
+    let open_before = super::program_files().open_count();
 
     let mut handle = 777_u64;
     let path = cstr("sealed.bin");
@@ -655,7 +634,7 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
         std::fs::read_to_string(dir.join("occupied.bin")).expect("read existing"),
         "keep"
     );
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // A file_open handle is refused by file_discard and the file stays.
     std::fs::write(dir.join("plain.txt"), "keep").expect("seed");
@@ -682,7 +661,7 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
 
     // The bound of 256 library files: past it, nothing is created.
     let mut held = Vec::new();
-    for index in 0..(crate::host_table_abi::MAX_OPEN_LIBRARY_FILES - open_before) {
+    for index in 0..(bn_core_fs::MAX_OPEN_LIBRARY_FILES - open_before) {
         let mut slot = 0_u64;
         let name = cstr(&format!("f{index}.bin"));
         assert_eq!(
@@ -702,7 +681,7 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
     for slot in held {
         assert_eq!((table.file_discard)(context, slot), BN_OK);
     }
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // A filesystem-denying ceiling refuses creation.
     assert_eq!(
@@ -742,16 +721,17 @@ fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
         |path: &std::path::Path| CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::program_files().len();
+    let open_before = super::program_files().open_count();
     let database = cstr(&inside.join("app.db"));
 
     // Unrestricted: read and write are allowed; nothing is created or held.
     assert_eq!((table.path_authorize)(context, database.as_ptr(), 0), BN_OK);
     assert_eq!((table.path_authorize)(context, database.as_ptr(), 1), BN_OK);
     assert!(!inside.join("app.db").exists());
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // Malformed input.
     let empty = CString::new("").expect("cstr");
@@ -815,7 +795,7 @@ fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
         (table.path_authorize)(context, database.as_ptr(), 0),
         bn_abi::HOST_ERR_PERMISSION_DENIED
     );
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
     drop(guard);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -841,6 +821,7 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
         std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
     };
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
 
