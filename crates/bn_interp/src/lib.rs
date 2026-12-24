@@ -403,6 +403,8 @@ pub(crate) struct Executor<'a, 'debug> {
     /// What finished tasks wrote, until it is forwarded; one bound for all
     /// of them (0.7.md, "Isolation and conformance").
     pub(crate) async_output: crate::task_output::TaskOutput,
+    /// What callbacks of the library call in progress wrote.
+    pub(crate) callback_output: crate::task_output::TaskOutput,
     pub(crate) host: &'a HostEnv,
     /// The host policy narrowed to the program's capability ceiling
     /// ([`HostEnv::policy_for`]): what every library call carries.
@@ -463,6 +465,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             input,
             output,
             async_output: crate::task_output::TaskOutput::default(),
+            callback_output: crate::task_output::TaskOutput::default(),
             host,
             stop_code: None,
             unwinding: None,

@@ -259,6 +259,7 @@ impl InteractiveSession {
             input,
             output,
             async_output: crate::task_output::TaskOutput::default(),
+            callback_output: crate::task_output::TaskOutput::default(),
             host: &self.host,
             stop_code: None,
             unwinding: None,

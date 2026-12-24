@@ -509,13 +509,7 @@ pub(crate) fn validate_instruction(
                         || integer_or_error(alternatives)
                         || float_or_error(alternatives)
                         || string_or_error(alternatives)
-                        || boolean_or_error(alternatives)
-                        || alternatives.iter().any(|alt| match alt {
-                            Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => dispatch_handle_name(name),
-                            Type::Named(name) | Type::TypeName(name) => dispatch_handle_name(name) || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name)),
-                            _ => false,
-                        })
-                        || alternatives.iter().any(|alt| matches!(alt, Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")))))
+                        || boolean_or_error(alternatives)))
         }
         Instruction::SizeOf { value, .. } => values.get(value) == Some(&Type::String),
         Instruction::ClearScreen { .. } | Instruction::Beep { .. } => false,

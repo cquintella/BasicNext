@@ -66,6 +66,7 @@ pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32)
                 code: STATUS_STOPPED.cast_unsigned(),
                 message: text,
                 message_length: length,
+                ..BnCallbackError::empty()
             };
         }
     }
@@ -148,14 +149,16 @@ fn result_string(value: &BnCallbackValue) -> *mut c_char {
 }
 
 /// Releases the one reference a task holds on its string result and its
-/// error message (a BN string or an `Error` record; both are refcounted).
+/// error texts (BN strings or an `Error` record; both are refcounted).
 fn release_owned(result: &BnCallbackValue, error: &BnCallbackError) {
     let text = result_string(result);
     if !text.is_null() {
         bn_rt_str_release(text);
     }
-    if !error.message.is_null() {
-        bn_rt_str_release(error.message);
+    for text in error.texts() {
+        if !text.is_null() {
+            bn_rt_str_release(text);
+        }
     }
 }
 

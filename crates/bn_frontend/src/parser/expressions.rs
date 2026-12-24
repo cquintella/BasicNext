@@ -389,20 +389,12 @@ impl<'a> ExpressionParser<'a> {
         self.expect_symbol(Symbol::LeftParen)?;
         let timeout = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightParen)?.end();
-        let member = Expression {
-            id: ExprId::fresh(),
-            span: ticket.span,
-            kind: ExpressionKind::Member {
-                object: Box::new(ticket),
-                name: "Wait".into(),
-            },
-        };
         Ok(Expression {
             id: ExprId::fresh(),
             span: Span::new(start, end),
-            kind: ExpressionKind::Call {
-                callee: Box::new(member),
-                arguments: vec![timeout],
+            kind: ExpressionKind::Await {
+                handle: Box::new(ticket),
+                timeout: Box::new(timeout),
             },
         })
     }

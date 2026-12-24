@@ -125,6 +125,10 @@ impl CoreContext for TestCore {
     fn register_async_output(&mut self) -> bn_interp::task_output::TaskOutput {
         bn_interp::task_output::TaskOutput::default()
     }
+
+    fn register_callback_output(&mut self) -> bn_interp::task_output::TaskOutput {
+        bn_interp::task_output::TaskOutput::default()
+    }
 }
 
 fn s(text: impl Into<String>) -> Value {

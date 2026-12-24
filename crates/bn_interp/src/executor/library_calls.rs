@@ -82,21 +82,15 @@ impl<'a> Executor<'a, '_> {
 
     pub(crate) fn call_library_await(
         &mut self,
-        callee_name: &str,
         ticket: &Value,
         timeout: &Value,
         ty: &bn_types::Type,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let library = {
-            let callees = std::rc::Rc::clone(self.callees());
-            let Some(bn_ir::callee::Callee::Library { module, .. }) = callees.callee(callee_name)
-            else {
-                return None;
-            };
-            let program: &'a Module = self.module;
-            program.standard_library_of(*module)?
+        let Value::LibraryHandle { class, .. } = ticket else {
+            return None;
         };
+        let library: &str = &class.provider;
         if let Some(native) = self.libraries.get(library).and_then(|p| p.as_native()) {
             return native.call_await_shared(self, ticket, timeout, ty, span);
         }

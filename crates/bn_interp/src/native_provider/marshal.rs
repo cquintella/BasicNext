@@ -722,11 +722,16 @@ fn float_result(number: f64, entry: &EntryTarget) -> Value {
     }
 }
 
-/// The `Error` of a failed library call: its report's texts and the code
+/// The `Error` of a failed library call: the domain of an `Error` it forwards,
+/// else its own (`library`), its report's texts, and the code
 /// [`bn_abi::error_code`] gives, never the status the member returned.
 pub(crate) fn error_value(library: &str, report: &crate::library_call::ReportTexts) -> Value {
     Value::domain_error(
-        library,
+        if report.domain.is_empty() {
+            library
+        } else {
+            report.domain.as_str()
+        },
         bn_abi::error_code(report.code),
         report.operation.as_str(),
         report.message.as_str(),

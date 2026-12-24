@@ -108,11 +108,16 @@ pub trait CoreContext {
     /// Puts a provider (back) into the registry under `library`.
     fn library_insert(&mut self, library: &'static str, provider: Box<dyn Provider>);
 
-    /// Registers a buffer that captures an `ASYNC` task's `PRINT` output.
+    /// The buffer that keeps what `ASYNC` tasks write until an `AWAIT`
+    /// forwards it or the program ends.
     fn register_async_output(&mut self) -> crate::task_output::TaskOutput;
 
-    /// Flushes any captured `ASYNC` or callback `PRINT` output into the executor's output stream.
-    fn flush_async_outputs(&mut self) {}
+    /// The buffer that takes what a function a library runs (a server
+    /// handler) writes; the end of the library call forwards it.
+    fn register_callback_output(&mut self) -> crate::task_output::TaskOutput;
+
+    /// Forwards what callbacks wrote; the output of tasks stays held.
+    fn forward_callback_output(&mut self) {}
 }
 
 /// One HOST capability or one `BN*` library, as seen by the core.

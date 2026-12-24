@@ -52,10 +52,22 @@ pub fn set_error_report(
     message: impl Into<String>,
     cause: impl Into<String>,
 ) {
+    set_forwarded_report("", code, operation, message, cause);
+}
+
+/// Records the full `Error` of the current ABI call, of `domain` when it is
+/// not empty: an `Error` a library forwards keeps its own (`error.md`).
+pub(crate) fn set_forwarded_report(
+    domain: &str,
+    code: i32,
+    operation: &str,
+    message: impl Into<String>,
+    cause: impl Into<String>,
+) {
     let _ = LAST_ERROR.try_with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Report {
-                domain: None,
+                domain: (!domain.is_empty()).then(|| domain.to_owned()),
                 code,
                 operation: operation.to_owned(),
                 message: message.into(),
@@ -202,7 +214,8 @@ pub extern "C" fn bn_rt_error_new(
 }
 
 /// The compiler supplies the binding's canonical module after adopting the
-/// report, even when a failed native call provided no report.
+/// report, even when a failed native call provided no report. An `Error` the
+/// library forwarded keeps its own domain.
 #[allow(
     unsafe_code,
     reason = "compiler runtime export for native call metadata"
@@ -213,7 +226,7 @@ pub extern "C" fn bn_rt_error_owner(status: i32, owner: *const c_char) {
         if status != 0 {
             let _ = LAST_ERROR.try_with(|slot| {
                 if let Ok(mut report) = slot.try_borrow_mut() {
-                    report.domain = Some(text(owner).to_owned());
+                    report.domain.get_or_insert_with(|| text(owner).to_owned());
                 }
             });
         }

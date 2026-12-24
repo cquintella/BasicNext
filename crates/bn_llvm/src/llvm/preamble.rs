@@ -557,19 +557,42 @@ fn emit_trampoline(
         let error_ty = crate::layout::callback_error_ty();
         store(text, error_ty.clone(), O::zero_initializer(), r("error"));
         text.assign("dispatch_error_record", field(1));
-        text.assign(
-            "dispatch_error_message",
-            I::call(
-                T::Ptr,
-                runtime_abi::ERROR_FIELD.name,
-                vec![(T::Ptr, r("dispatch_error_record")), (T::I32, O::int(0))],
-            ),
-        );
-        text.emit(I::call(
-            T::I32,
-            runtime_abi::STR_RETAIN.name,
-            vec![(T::Ptr, r("dispatch_error_message"))],
-        ));
+        // The C ABI error field of each text and its `bn_rt_error_field` index.
+        // The receiver owns one reference to each.
+        for (name, slot, record_field) in [
+            ("message", 1, 0),
+            ("domain", 3, 3),
+            ("operation", 4, 1),
+            ("cause", 5, 2),
+        ] {
+            let value = format!("dispatch_error_{name}");
+            text.assign(
+                &value,
+                I::call(
+                    T::Ptr,
+                    runtime_abi::ERROR_FIELD.name,
+                    vec![
+                        (T::Ptr, r("dispatch_error_record")),
+                        (T::I32, O::int(record_field)),
+                    ],
+                ),
+            );
+            text.emit(I::call(
+                T::I32,
+                runtime_abi::STR_RETAIN.name,
+                vec![(T::Ptr, r(&value))],
+            ));
+            let address = format!("{value}_slot");
+            text.assign(
+                &address,
+                I::gep(
+                    error_ty.clone(),
+                    r("error"),
+                    vec![(T::I64, O::int(0)), (T::I32, O::int(slot))],
+                ),
+            );
+            store(text, T::Ptr, r(&value), r(&address));
+        }
         text.emit(I::call(
             T::I32,
             runtime_abi::STR_RELEASE.name,
@@ -579,20 +602,6 @@ fn emit_trampoline(
         let code = I::cast(CastOp::Trunc, T::I64, r("dispatch_error_code64"), T::I32);
         text.assign("dispatch_error_code", code);
         store(text, T::I32, r("dispatch_error_code"), r("error"));
-        text.assign(
-            "dispatch_error_message_slot",
-            I::gep(
-                error_ty,
-                r("error"),
-                vec![(T::I64, O::int(0)), (T::I32, O::int(1))],
-            ),
-        );
-        store(
-            text,
-            T::Ptr,
-            r("dispatch_error_message"),
-            r("dispatch_error_message_slot"),
-        );
         if isolate_copy {
             text.emit(I::call(
                 T::Void,

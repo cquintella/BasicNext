@@ -79,8 +79,30 @@ pub(crate) fn emit_library_report(
     }) else {
         return;
     };
+    emit_report_domain(text, *id, format!("nbrc{dest}"));
+}
+
+/// The domain of a failed call of `symbol`, whose status is in `status`, when
+/// the library gave none.
+pub(crate) fn emit_symbol_domain(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    symbol: &str,
+    status: String,
+) {
+    let owner = module
+        .library_bindings
+        .iter()
+        .find(|(_, table)| table.passes_context(symbol));
+    if let Some((id, _)) = owner {
+        crate::ir::write_declarations(text, &[&crate::runtime_abi::ERROR_OWNER]);
+        emit_report_domain(text, *id, status);
+    }
+}
+
+fn emit_report_domain(text: &mut crate::ir::LlvmModule, id: bn_ir::ModuleId, status: String) {
     let domain = crate::layout::string_payload(&format!("bn.domain.{}", id.0));
-    text.emit(crate::runtime_abi::ERROR_OWNER.call([O::reg(format!("nbrc{dest}")), domain]));
+    text.emit(crate::runtime_abi::ERROR_OWNER.call([O::reg(status), domain]));
 }
 
 /// Whether `symbol` is a native or handle hook of a version-0 library ABI.
@@ -102,7 +124,7 @@ pub(crate) fn emit_program_context(
     owner: Option<&str>,
 ) -> (T, O) {
     let report_reg = format!("{reg}_report");
-    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
+    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
     let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
     text.entry_alloca(&report_reg, report_ty);
     text.entry_alloca(reg, ctx_ty);

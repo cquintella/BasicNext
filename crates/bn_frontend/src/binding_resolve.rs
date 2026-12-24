@@ -6,7 +6,7 @@
 //! Public AST-backed `binding 2` extraction and resolution interface.
 //!
 //! Used by `bn_thunk_build` so build-time thunk generation and `bn_frontend`
-//! compilation share one lexer, parser, and `bn-interface-1` resolver.
+//! compilation share one lexer, parser, and `bn-interface-2` resolver.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

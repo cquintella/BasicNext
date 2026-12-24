@@ -44,6 +44,7 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
     metric("bn_report.operation", offset_of!(bn_report, operation)),
     metric("bn_report.message", offset_of!(bn_report, message)),
     metric("bn_report.cause", offset_of!(bn_report, cause)),
+    metric("bn_report.domain", offset_of!(bn_report, domain)),
     metric("bn_library_info.sizeof", size_of::<bn_library_info>()),
     metric("bn_library_info.alignof", align_of::<bn_library_info>()),
     metric(

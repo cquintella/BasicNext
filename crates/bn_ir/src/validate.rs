@@ -510,10 +510,10 @@ fn validate_instruction_types(
             ticket, timeout, ..
         } => {
             if let Some(ticket_type) = value_types.get(ticket)
-                && !is_dispatch_wait_handle(ticket_type)
+                && !is_awaitable_handle(ticket_type)
             {
                 return Err(invalid_ir(
-                    "dispatch wait requires a synchronization handle",
+                    bn_catalog::text("frontend", "ir.await_handle"),
                     span,
                 ));
             }
@@ -907,8 +907,8 @@ fn contains_named_type(ty: &Type, name: &str) -> bool {
     }
 }
 
-fn is_dispatch_wait_handle(ty: &Type) -> bool {
-    ["Task", "Ticket", "Group", "Barrier", "Semaphore", "Mutex"]
+fn is_awaitable_handle(ty: &Type) -> bool {
+    ["Task", "Ticket"]
         .iter()
         .any(|name| contains_named_type(ty, name))
 }

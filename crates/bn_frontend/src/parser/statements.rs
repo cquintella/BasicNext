@@ -327,7 +327,10 @@ impl<'a> Parser<'a> {
             ))
         } else {
             let expression = self.expression_in(line)?;
-            if !matches!(expression.kind, ExpressionKind::Call { .. }) {
+            if !matches!(
+                expression.kind,
+                ExpressionKind::Call { .. } | ExpressionKind::Await { .. }
+            ) {
                 return Err(self.error("expected a call statement"));
             }
             Ok(Statement::Call { expression, span })

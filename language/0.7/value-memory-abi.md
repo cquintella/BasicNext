@@ -53,7 +53,7 @@ closed by its owning `*_close` operation.
 | BN `STRING` passed to `bn_rt` | LLVM `ptr` to a payload. A 16-byte header precedes it: atomic count, then byte length. A trailing NUL follows the payload. The length is authoritative | The buffer count is the value copy. `bn_rt_str_retain` / `bn_rt_str_release` adjust it. A count of `u64::MAX` is immortal. The callee borrows the payload for the call | A count past `i64::MAX`, or a release of zero, traps with a catalog sentence. A boundary that forbids U+0000 returns `Error` | `crates/bn_rt/src/string.rs`; `crates/bn_llvm/src/llvm/layout.rs` |
 | `INPUT()` result stored in a local variable | Heap STRING from `bn_rt_input_line`, or the payload of the static `@.bn_eof` sentinel | The assignment releases the previous STRING. End of input does not free a buffer; the sentinel is immortal | A null return from the runtime selects the EOF payload; when `bn_rt_input_failed` reports a failed read instead, the program stops at the `INPUT` with `INPUT_ERROR`, as on `bni` | `crates/bn_llvm/src/llvm/input_runtime.rs`; `crates/bn_rt/src/string.rs` |
 | `BNValue` dispatch argument/result | `#[repr(C)] { kind: u32, flags: u32, payload: union }`; byte payload is `(const u8*, u32)` | Task copies the value; pointer payload is borrowed for task duration; result storage is caller-owned | `BNDispatchStatus`, distinct from language `Error` | `crates/bn_rt/src/dispatch_abi.rs` layout tests |
-| `BNDispatchError` | `#[repr(C)] { code: u32, message: char*, message_length: u32 }` | Runtime owns allocated message until freed (runtime exports `bn_rt_dispatch_error_free`; emitted AWAIT call-site free pending); null is accepted | Dispatch/tool failure, not a BN `Error` value | `crates/bn_rt/src/dispatch_abi.rs` |
+| `BnCallbackError` | `#[repr(C)] { code: u32, message: char*, message_length: u32, domain: char*, operation: char*, cause: char* }`, 48 bytes | The receiver owns one reference to each non-null text and releases it with `string_release` | The `Error` a task or callback returned; null texts when it failed without returning one | `crates/bn_abi/src/callback.rs` |
 | Opaque network/dispatch handles | LLVM/C `i64` handle | Owning close operation invalidates the handle; use-after-close returns status/diagnostic | Runtime handle failure, never undefined behaviour | `src/llvm/runtime.rs`; `tests/runtime.rs` handle fixtures |
 | BNData structural frame handles | `BNDataFrameHandle = u64`; borrowed `BNDataFrameColumnView` inputs are copied into the runtime registry | `create` copies names/values; `append_*`/`select` return new owning handles; `bn_rt_dataframe_close` invalidates exactly one handle; input views are never retained | `BNDataFrameStatus`: invalid argument, invalid handle, or contract error; no undefined behavior for rejected bounds/layout | `crates/bn_rt/src/dataframe_abi.rs` ABI test; empty-frame lifecycle lowered in `crates/bn_llvm/src/llvm/vectors.rs` |
 | BNMath scalar and reduction ops | Scalar: `i64`/`double` values passed and returned by value; Vector reduction: borrowed buffer `ptr` + element count `i32` | Callee borrows array slice for duration of reduction call; does not retain or free buffer | Return status/NaN on empty or domain errors | `crates/bn_rt/src/stats.rs`; `crates/bn_llvm/src/llvm/math.rs` |
@@ -267,12 +267,12 @@ One rule holds for every such member: **a non-zero status is never data**
   (`stop<TAB>Member`) the member still crosses with a status: its failures
   stop with `LIBRARY_CONTRACT_BROKEN`, so a provider never has to answer a
   failure with a value (BDFL decision, 2026-12-16). Its result word in the
-  `bn-interface-1` hash is `T|stop:` with no ids. A `VOID` member with a `stop` record
+  `bn-interface-2` hash is `T|stop:` with no ids. A `VOID` member with a `stop` record
   crosses with the status alone, no out-parameter; its result word is
   `void|stop:` followed by its declared ids.
 - Both backends and both loading modes (static archive, shared object)
   apply the same reading. The result word of a `FLOAT OR NA` member in the
-  `bn-interface-1` hash is `f64|na|stop:` followed by its declared stop ids
+  `bn-interface-2` hash is `f64|na|stop:` followed by its declared stop ids
   joined by `+` (possibly none), so a provider built for an earlier result
   layout fails the interface check when it loads.
 
@@ -859,6 +859,7 @@ bn_rt_sqlite_rollback
 bn_rt_task_adopt
 bn_rt_task_copy_enter
 bn_rt_task_copy_leave
+bn_rt_task_output_forward
 bn_rt_task_share
 bn_rt_task_share_drop
 bn_rt_task_stopped

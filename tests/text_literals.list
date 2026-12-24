@@ -511,7 +511,6 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.FileSyste
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Net
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Random
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	ASYNC submission has invalid operands
-crates/bn_frontend/src/lowering/builder/expressions.rs	prose	AWAIT has invalid operands
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	NEW is lowered as an allocation sequence
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no receiver
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no resolved base class
@@ -1306,7 +1305,6 @@ crates/bn_ir/src/validate.rs	prose	destructor name cannot be empty
 crates/bn_ir/src/validate.rs	prose	dispatch await timeout must have an integer type
 crates/bn_ir/src/validate.rs	prose	dispatch submission requires a Queue
 crates/bn_ir/src/validate.rs	prose	dispatch submission task must be a function
-crates/bn_ir/src/validate.rs	prose	dispatch wait requires a synchronization handle
 crates/bn_ir/src/validate.rs	prose	dynamic vector dimensions must have integer type
 crates/bn_ir/src/validate.rs	prose	field store type does not match its field layout
 crates/bn_ir/src/validate.rs	prose	function entry block does not exist

@@ -143,7 +143,8 @@ const fn record_size<T>() -> u32 {
     std::mem::size_of::<T>() as u32
 }
 
-/// Failure recorded for one call. The host owns the three strings.
+/// Failure recorded for one call. The host copies the texts when the call
+/// returns.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_report")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +153,9 @@ pub struct bn_report {
     pub operation: *mut c_char,
     pub message: *mut c_char,
     pub cause: *mut c_char,
+    /// `Error.Domain` of a forwarded `Error`; null for a failure of the library
+    /// itself, whose domain the host supplies.
+    pub domain: *mut c_char,
 }
 
 /// Interface identity exported by a native provider as `bn_<lib>_library_info`.
@@ -407,6 +411,7 @@ impl bn_report {
             operation: std::ptr::null_mut(),
             message: std::ptr::null_mut(),
             cause: std::ptr::null_mut(),
+            domain: std::ptr::null_mut(),
         }
     }
 }

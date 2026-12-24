@@ -329,6 +329,11 @@ pub enum ExpressionKind {
         target: Box<Expression>,
         arguments: Vec<Expression>,
     },
+    /// `AWAIT handle(timeoutMs)`; `ticket.Wait(timeoutMs)` is a call.
+    Await {
+        handle: Box<Expression>,
+        timeout: Box<Expression>,
+    },
     Member {
         object: Box<Expression>,
         name: String,
@@ -452,6 +457,10 @@ fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
         ExpressionKind::AsyncCoreSubmit { target, arguments } => {
             pending.push(take_operand(target));
             pending.append(arguments);
+        }
+        ExpressionKind::Await { handle, timeout } => {
+            pending.push(take_operand(handle));
+            pending.push(take_operand(timeout));
         }
         ExpressionKind::Vector { values } => pending.append(values),
         ExpressionKind::New { arguments, .. } => pending.append(arguments),

@@ -25,27 +25,31 @@ pub(super) fn require_console(value: &Value, span: Span) -> Result<(), Diagnosti
 }
 
 impl Executor<'_, '_> {
-    /// Forwards what the tasks wrote, each part to its stream in order;
-    /// standard output is flushed before a standard-error part (console.md).
+    /// Forwards what callbacks and finished tasks wrote.
     pub(crate) fn drain_async_outputs(&mut self) {
-        {
-            let taken = self.async_output.take();
-            // In a task, everything joins the task's own output, the count
-            // of dropped lines included.
-            let Err(taken) = crate::task_output::TaskOutput::extend_current(taken) else {
-                return;
-            };
-            if let Some(notice) = taken.dropped_notice() {
+        for held in [self.callback_output.take(), self.async_output.take()] {
+            self.forward_output(held);
+        }
+    }
+
+    /// Writes each part to its stream in order; standard output is flushed
+    /// before a standard-error part (console.md).
+    pub(super) fn forward_output(&mut self, taken: bn_core_text::output_tail::TakenOutput) {
+        // In a task, everything joins the task's own output, the count
+        // of dropped lines included.
+        let Err(taken) = crate::task_output::TaskOutput::extend_current(taken) else {
+            return;
+        };
+        if let Some(notice) = taken.dropped_notice() {
+            let _ = self.output.flush();
+            let _ = self.host.error_stream().write_line(&notice);
+        }
+        for (error, bytes) in taken.parts {
+            if error {
                 let _ = self.output.flush();
-                let _ = self.host.error_stream().write_line(&notice);
-            }
-            for (error, bytes) in taken.parts {
-                if error {
-                    let _ = self.output.flush();
-                    let _ = self.host.error_stream().write_bytes(&bytes);
-                } else {
-                    let _ = self.output.write_all(&bytes);
-                }
+                let _ = self.host.error_stream().write_bytes(&bytes);
+            } else {
+                let _ = self.output.write_all(&bytes);
             }
         }
     }

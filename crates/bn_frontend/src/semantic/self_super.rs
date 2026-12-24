@@ -174,6 +174,9 @@ fn expression_uses_self_unguarded(expression: &Expression) -> bool {
         ExpressionKind::AsyncCoreSubmit { target, arguments } => {
             expression_uses_self(target) || arguments.iter().any(expression_uses_self)
         }
+        ExpressionKind::Await { handle, timeout } => {
+            expression_uses_self(handle) || expression_uses_self(timeout)
+        }
         ExpressionKind::Member { object, .. } => expression_uses_self(object),
         ExpressionKind::Index { object, index } => {
             expression_uses_self(object) || expression_uses_self(index)
@@ -209,6 +212,9 @@ fn expression_uses_super_unguarded(expression: &Expression) -> bool {
         ExpressionKind::AsyncCoreSubmit { target, arguments } => {
             expression_uses_super(target) || arguments.iter().any(expression_uses_super)
         }
+        ExpressionKind::Await { handle, timeout } => {
+            expression_uses_super(handle) || expression_uses_super(timeout)
+        }
         ExpressionKind::Member { object, .. } => expression_uses_super(object),
         ExpressionKind::Index { object, index } => {
             expression_uses_super(object) || expression_uses_super(index)
@@ -240,6 +246,9 @@ fn expression_invalid_super_unguarded(expression: &Expression) -> Option<Span> {
         }
         ExpressionKind::AsyncCoreSubmit { target, arguments } => {
             expression_invalid_super(target).or_else(|| any(arguments))
+        }
+        ExpressionKind::Await { handle, timeout } => {
+            expression_invalid_super(handle).or_else(|| expression_invalid_super(timeout))
         }
         ExpressionKind::Member { object, .. } => {
             if matches!(object.kind, ExpressionKind::Super) {

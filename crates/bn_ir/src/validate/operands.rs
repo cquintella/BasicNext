@@ -86,17 +86,8 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
             used
         }
         crate::Instruction::DispatchAwait {
-            callee,
-            ticket,
-            timeout,
-            ..
-        } => {
-            let mut used = Vec::new();
-            used.extend(*callee);
-            used.push(*ticket);
-            used.push(*timeout);
-            used
-        }
+            ticket, timeout, ..
+        } => vec![*ticket, *timeout],
         crate::Instruction::Vector { values, .. } | crate::Instruction::Print { values, .. } => {
             values.clone()
         }

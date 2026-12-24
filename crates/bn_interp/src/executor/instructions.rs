@@ -428,7 +428,6 @@ impl Executor<'_, '_> {
             }
             Instruction::DispatchAwait {
                 destination,
-                callee,
                 ticket,
                 timeout,
                 ty,
@@ -436,34 +435,13 @@ impl Executor<'_, '_> {
             } => {
                 let ticket_val = value(values, *ticket, *span)?.clone();
                 let timeout_val = value(values, *timeout, *span)?.clone();
-                if let Some(callee_id) = callee {
-                    if let Value::Function(callee_name) = value(values, *callee_id, *span)? {
-                        let callee_name = std::sync::Arc::clone(callee_name);
-                        if let Some(outcome) = self.call_library_await(
-                            &callee_name,
-                            &ticket_val,
-                            &timeout_val,
-                            ty,
-                            *span,
-                        ) {
-                            self.drain_async_outputs();
-                            set(values, *destination, outcome?);
-                            return Ok(());
-                        }
-                    }
-                    let call = Instruction::Call {
-                        destination: *destination,
-                        callee: *callee_id,
-                        arguments: vec![*ticket, *timeout],
-                        ty: ty.clone(),
-                        span: *span,
-                    };
-                    self.instruction(&call, symbols, values)?;
-                } else {
-                    let outcome = self.call_core_await(&ticket_val, &timeout_val, ty, *span)?;
-                    self.drain_async_outputs();
-                    set(values, *destination, outcome);
-                }
+                // A core `Task` belongs to no library.
+                let outcome = match self.call_library_await(&ticket_val, &timeout_val, ty, *span) {
+                    Some(outcome) => outcome,
+                    None => self.call_core_await(&ticket_val, &timeout_val, ty, *span),
+                };
+                self.drain_async_outputs();
+                set(values, *destination, outcome?);
             }
             Instruction::Input {
                 destination,

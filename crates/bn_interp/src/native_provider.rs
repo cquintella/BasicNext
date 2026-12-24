@@ -443,7 +443,7 @@ impl NativeProvider {
             (
                 core.module().clone(),
                 core.host().fork_for_task(),
-                core.register_async_output(),
+                core.register_callback_output(),
             )
         });
         let callback_host = callback_env
@@ -517,7 +517,7 @@ impl NativeProvider {
             value
         };
         self.flush_pinned_regions(core.memory_mut(), span)?;
-        core.flush_async_outputs();
+        core.forward_callback_output();
         Ok(value)
     }
     /// Statelessly invokes a member by optional index or name (`&self`).

@@ -46,24 +46,22 @@ impl ExpressionTyping for Analyzer {
         // context. Record it before lowering so a call operand is typed just
         // as a binding initializer is.
         if actual == Type::Unknown
-            && let ExpressionKind::Call { callee, .. } = &expression.kind
-            && let ExpressionKind::Member { object, name } = &callee.kind
-            && name == "Wait"
-            && let Some(receiver) = self.recorded_type(object.id)
+            && let Some(handle) = awaited_handle(expression)
+            && let Some(receiver) = self.recorded_type(handle.id)
         {
             let result_context = matches!(expected, Type::Alternative(arms) if arms.len() == 2
                 && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")));
-            let core_task = is_core_task_type(&receiver);
-            if core_task && (!result_context || !expected.is_task_result()) {
-                return Err(error(
-                    DiagId::TYPE_MISMATCH,
-                    bn_catalog::text("frontend", "msg.await_expected_result"),
-                    expression.span,
-                ));
-            }
-            if result_context
-                && (core_task || is_dispatch_class(&receiver, &self.standard_modules, "Ticket"))
+            if is_core_task_type(&receiver)
+                || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
             {
+                if !result_context || !expected.is_task_result() {
+                    return Err(type_mismatch(
+                        display(expected),
+                        bn_catalog::text("frontend", "msg.await_result"),
+                        "AWAIT",
+                        expression.span,
+                    ));
+                }
                 self.record_expression(expression.id, expression.span, expected, None);
                 return Ok(expected.clone());
             }
@@ -77,6 +75,19 @@ impl ExpressionTyping for Analyzer {
         locals: &HashMap<String, Symbol>,
     ) -> Result<Type, Diagnostic> {
         crate::stack::guarded(|| self.unbounded_expression(expression, locals))
+    }
+}
+
+/// The handle of an `AWAIT`, or of the `Wait` of a core `Task`: that call is
+/// an `AWAIT`, and any other `Wait` is an ordinary method.
+fn awaited_handle(expression: &Expression) -> Option<&Expression> {
+    match &expression.kind {
+        ExpressionKind::Await { handle, .. } => Some(handle),
+        ExpressionKind::Call { callee, .. } => match &callee.kind {
+            ExpressionKind::Member { object, name } if name == "Wait" => Some(object),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -482,6 +493,23 @@ impl Analyzer {
             }
             ExpressionKind::AsyncCoreSubmit { target, arguments } => {
                 self.core_async_submit(target, arguments, locals, expression.span)
+            }
+            ExpressionKind::Await { handle, timeout } => {
+                let handle_type = self.expression(handle, locals)?;
+                if !is_core_task_type(&handle_type) {
+                    // An alternative holds no ticket yet: the member lookup
+                    // refuses it as it does for every other member.
+                    self.member_type(&handle_type, "Wait", handle.span)?;
+                    if !is_dispatch_class(&handle_type, &self.standard_modules, "Ticket") {
+                        return Err(type_mismatch(
+                            bn_catalog::text("frontend", "msg.await_expected_handle"),
+                            display(&handle_type),
+                            "AWAIT",
+                            handle.span,
+                        ));
+                    }
+                }
+                self.validate_await_timeout(timeout, locals)
             }
             ExpressionKind::Member { object, name }
                 if matches!(object.kind, ExpressionKind::Super) =>

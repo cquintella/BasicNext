@@ -687,7 +687,7 @@ fn vector_versus_region_hash_mismatch_is_refused_in_bni_and_dynamic_bnc() {
     assert_ne!(
         bad_hash,
         table.interface_hash.expect("original hash"),
-        "Region vs Vector must change bn-interface-1 hash"
+        "Region vs Vector must change bn-interface-2 hash"
     );
 
     let bad_c = root.join("bad_hash.c");

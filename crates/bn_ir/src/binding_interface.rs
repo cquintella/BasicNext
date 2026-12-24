@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Native symbol naming rules and canonical `bn-interface-1` SHA-256 hashing
+//! Native symbol naming rules and canonical `bn-interface-2` SHA-256 hashing
 //! shared by the frontend, `bn_thunk_build`, `bni` and `bnc`.
 
 use std::fmt::Write as _;
@@ -14,8 +14,10 @@ use super::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
 
-/// Prefix line of the canonical interface hash input (`bn-interface-1`).
-pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-1";
+/// Prefix line of the canonical interface hash input (`bn-interface-2`). Its
+/// number changes with the layout of any record that crosses the boundary, so a
+/// library built for another layout is refused when it loads.
+pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-2";
 
 /// Converts a Basic Next identifier (`AddInt32`, `ArcHandleBox`, `TOHOUR`) to
 /// its deterministic lowercase `snake_case` C symbol component.
@@ -142,7 +144,7 @@ fn stop_ids(stops: &[bn_diag::DiagId]) -> String {
         .join("+")
 }
 
-/// Canonical `bn-interface-1` text hashed for `bn_<lib>_library_info`.
+/// Canonical `bn-interface-2` text hashed for `bn_<lib>_library_info`.
 ///
 /// Includes the ABI version, sorted exported constants `(name, type, value)`,
 /// sorted native handle destroy symbols, and sorted native member shapes;

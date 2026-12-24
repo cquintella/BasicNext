@@ -114,6 +114,7 @@ signatures! {
     TASK_ADOPT = "bn_rt_task_adopt"(Ptr, I32) -> I64;
     TASK_COPY_ENTER = "bn_rt_task_copy_enter"() -> Ptr;
     TASK_COPY_LEAVE = "bn_rt_task_copy_leave"(Ptr) -> Void;
+    TASK_OUTPUT_FORWARD = "bn_rt_task_output_forward"() -> Void;
     TASK_SHARE = "bn_rt_task_share"(Ptr, I32) -> Ptr;
     TASK_SHARE_DROP = "bn_rt_task_share_drop"(Ptr) -> Void;
     TASK_STOPPED = "bn_rt_task_stopped"(Ptr, I32) -> I32;

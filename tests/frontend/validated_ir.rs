@@ -432,7 +432,6 @@ fn dispatch_await_requires_a_ticket_and_integer_timeout() {
             },
             Instruction::DispatchAwait {
                 destination: bn_ir::ValueId(2),
-                callee: Some(bn_ir::ValueId(0)),
                 ticket: bn_ir::ValueId(0),
                 timeout: bn_ir::ValueId(1),
                 ty: bn_types::Type::Unknown,

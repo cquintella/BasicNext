@@ -5,6 +5,9 @@ use crate::ir::{
 };
 use crate::layout::{callback_error_ty, callback_value_ty, handle_result_ty};
 
+/// The entry point of a queue submission.
+const QUEUE_ASYNC: &str = "bn_dispatch_queue_async";
+
 pub(crate) fn lower_dispatch_emission(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
@@ -177,7 +180,7 @@ pub(crate) fn lower_dispatch_emission(
                     (T::Ptr, r("ticket")),
                 ];
                 text.declare_external(crate::ir::ExternalSignature {
-                    name: "bn_dispatch_queue_async".to_string(),
+                    name: QUEUE_ASYNC.to_string(),
                     ret: T::I32,
                     params: vec![
                         T::Ptr,
@@ -191,7 +194,7 @@ pub(crate) fn lower_dispatch_emission(
                     ],
                     variadic: false,
                 });
-                I::call(T::I32, "bn_dispatch_queue_async", args)
+                I::call(T::I32, QUEUE_ASYNC, args)
             } else {
                 let args = vec![
                     ctx_arg,
@@ -212,6 +215,14 @@ pub(crate) fn lower_dispatch_emission(
             };
             text.assign(format!("dispatchrc{d}"), submit);
             crate::native_call::emit_adopt_report(text, d);
+            if queue.is_some() {
+                crate::native_args::emit_symbol_domain(
+                    text,
+                    analysis.module,
+                    QUEUE_ASYNC,
+                    format!("dispatchrc{d}"),
+                );
+            }
             text.assign(format!("dispatchhandle{d}"), I::load(T::I64, r("ticket")));
             emit_handle_result(
                 text,
@@ -262,7 +273,9 @@ pub(crate) fn lower_dispatch_emission(
                     "bn_rt_core_async_await_typed"
                 }
             } else {
-                args.push((T::Ptr, r("result")));
+                // A discarded result is not handed over.
+                let discards = *ty == Type::Unknown;
+                args.push((T::Ptr, if discards { O::null() } else { r("result") }));
                 "bn_dispatch_ticket_await"
             };
             args.push((T::Ptr, r("error")));
@@ -281,24 +294,8 @@ pub(crate) fn lower_dispatch_emission(
                 }
                 _ => &[],
             };
-            let is_handle_result = alternatives.iter().any(|ty| match ty {
-                Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
-                    dispatch_handle_name(name)
-                }
-                Type::Named(name) | Type::TypeName(name) => {
-                    dispatch_handle_name(name)
-                        || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name))
-                }
-                _ => false,
-            });
-            let is_date_time_result = alternatives.iter().any(|ty| {
-                matches!(
-                    ty,
-                    Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")
-                )
-            });
             // The `bn_rt` value kind of the result and the type of its payload.
-            let kind = if integer_or_error(alternatives) || is_date_time_result {
+            let kind = if integer_or_error(alternatives) {
                 Some((2, T::I64))
             } else if float_or_error(alternatives) {
                 Some((3, T::Double))
@@ -306,13 +303,15 @@ pub(crate) fn lower_dispatch_emission(
                 Some((4, T::Ptr))
             } else if boolean_or_error(alternatives) {
                 Some((1, T::I64))
-            } else if is_handle_result {
-                Some((6, T::I64))
             } else {
                 None
             };
             text.assign(format!("dispatchrc{d}"), call);
             crate::native_call::emit_adopt_report(text, d);
+            if !is_core_task {
+                crate::ir::write_declarations(text, &[&crate::runtime_abi::TASK_OUTPUT_FORWARD]);
+                text.emit(crate::runtime_abi::TASK_OUTPUT_FORWARD.call([]));
+            }
             match kind {
                 Some((kind, payload)) => {
                     emit_dispatch_result(

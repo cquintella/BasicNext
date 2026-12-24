@@ -301,6 +301,23 @@ END FUNCTION
     }
 
     #[test]
+    fn await_result_type() {
+        let source = "\
+ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Task THEN
+        LET x AS INTEGER = AWAIT t(5)
+    END IF
+END FUNCTION
+";
+        let diagnostic = analyze_err("await_result_type.bn", source);
+        assert_diagnostic(&diagnostic, DiagId::TYPE_MISMATCH, (7, 28), "type-mismatch");
+    }
+
+    #[test]
     fn await_timeout() {
         let source = "\
 ASYNC FUNCTION Work() AS VOID

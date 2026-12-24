@@ -345,6 +345,17 @@ impl Builder<'_> {
                     span: expression.span,
                 }
             }
+            ExpressionKind::Await { handle, timeout } => {
+                let ticket = self.expression(handle)?;
+                let timeout = self.expression(timeout)?;
+                Instruction::DispatchAwait {
+                    destination,
+                    ticket,
+                    timeout,
+                    ty,
+                    span: expression.span,
+                }
+            }
             ExpressionKind::Call { callee, arguments } => {
                 if matches!(callee.kind, ExpressionKind::Super) {
                     let owner = self
@@ -373,8 +384,8 @@ impl Builder<'_> {
                         span: expression.span,
                     }
                 } else {
-                    // Only a standard library `Queue.Async` / `Ticket.Wait` is a dispatch
-                    // submission or `AWAIT`; any other `Async` or `Wait` is a call.
+                    // Only a standard library `Queue.Async` is a dispatch
+                    // submission; any other `Async` is a call.
                     let dispatch_member = |member: &str, class: &str| match &callee.kind {
                         ExpressionKind::Member { object, name } if name == member => {
                             expression_type(self.model, object).is_ok_and(|ty| {
@@ -388,7 +399,6 @@ impl Builder<'_> {
                         _ => false,
                     };
                     let is_async = dispatch_member("Async", "Queue");
-                    let is_await = dispatch_member("Wait", "Ticket");
                     let core_await_target = match &callee.kind {
                         ExpressionKind::Member { object, name }
                             if name == "Wait"
@@ -410,7 +420,6 @@ impl Builder<'_> {
                         let timeout = self.expression(timeout_expr)?;
                         Instruction::DispatchAwait {
                             destination,
-                            callee: None,
                             ticket,
                             timeout,
                             ty,
@@ -458,21 +467,6 @@ impl Builder<'_> {
                                 queue: Some(*queue),
                                 task: *task,
                                 arguments: rest.into(),
-                                ty,
-                                span: expression.span,
-                            }
-                        } else if is_await {
-                            let [ticket, timeout] = arguments.as_slice() else {
-                                return Err(ir_error(
-                                    "AWAIT has invalid operands",
-                                    expression.span,
-                                ));
-                            };
-                            Instruction::DispatchAwait {
-                                destination,
-                                callee: Some(callee),
-                                ticket: *ticket,
-                                timeout: *timeout,
                                 ty,
                                 span: expression.span,
                             }

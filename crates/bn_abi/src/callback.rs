@@ -125,13 +125,19 @@ impl BnCallbackValue {
     }
 }
 
-/// Failure payload written by a [`BnCallbackFn`].
+/// Failure payload written by a [`BnCallbackFn`]. Each text is null or a BN
+/// `STRING` payload of which the receiver owns one reference.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct BnCallbackError {
     pub code: u32,
     pub message: *mut c_char,
     pub message_length: u32,
+    /// `Error.Domain` of the `Error` the callback returned; null when it failed
+    /// without returning one.
+    pub domain: *mut c_char,
+    pub operation: *mut c_char,
+    pub cause: *mut c_char,
 }
 
 impl BnCallbackError {
@@ -142,7 +148,18 @@ impl BnCallbackError {
             code: 0,
             message: std::ptr::null_mut(),
             message_length: 0,
+            domain: std::ptr::null_mut(),
+            operation: std::ptr::null_mut(),
+            cause: std::ptr::null_mut(),
         }
+    }
+}
+
+impl BnCallbackError {
+    /// The texts, for a receiver that releases or reads them all.
+    #[must_use]
+    pub const fn texts(&self) -> [*mut c_char; 4] {
+        [self.message, self.domain, self.operation, self.cause]
     }
 }
 
@@ -177,9 +194,12 @@ const _: () = {
     let _: [(); 0] = [(); offset_of!(BnCallbackValue, kind)];
     let _: [(); 4] = [(); offset_of!(BnCallbackValue, flags)];
     let _: [(); 8] = [(); offset_of!(BnCallbackValue, payload)];
-    let _: [(); 24] = [(); size_of::<BnCallbackError>()];
+    let _: [(); 48] = [(); size_of::<BnCallbackError>()];
     let _: [(); 8] = [(); align_of::<BnCallbackError>()];
     let _: [(); 0] = [(); offset_of!(BnCallbackError, code)];
     let _: [(); 8] = [(); offset_of!(BnCallbackError, message)];
     let _: [(); 16] = [(); offset_of!(BnCallbackError, message_length)];
+    let _: [(); 24] = [(); offset_of!(BnCallbackError, domain)];
+    let _: [(); 32] = [(); offset_of!(BnCallbackError, operation)];
+    let _: [(); 40] = [(); offset_of!(BnCallbackError, cause)];
 };

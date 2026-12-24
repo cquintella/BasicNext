@@ -61,8 +61,13 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         self.async_output.clone()
     }
 
-    fn flush_async_outputs(&mut self) {
-        self.drain_async_outputs();
+    fn register_callback_output(&mut self) -> crate::task_output::TaskOutput {
+        self.callback_output.clone()
+    }
+
+    fn forward_callback_output(&mut self) {
+        let taken = self.callback_output.take();
+        self.forward_output(taken);
     }
 
     fn allocate_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {

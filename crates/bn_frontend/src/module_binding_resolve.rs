@@ -10,7 +10,7 @@
 //!   convention and default C symbol (with `symbol`, `stop`, and `native`
 //!   overrides cross-checked against the BN signature);
 //! - rejects extra or mismatched descriptor records;
-//! - computes the canonical `bn-interface-1` SHA-256 hash.
+//! - computes the canonical `bn-interface-2` SHA-256 hash.
 
 use std::collections::{BTreeMap, BTreeSet};
 

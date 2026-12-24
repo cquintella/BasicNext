@@ -283,6 +283,7 @@ fn store_report(report: *mut bn_report, code: i32, owned: &OwnedReport) {
     slot.operation = owned.operation.as_ptr().cast_mut();
     slot.message = owned.message.as_ptr().cast_mut();
     slot.cause = owned.cause.as_ptr().cast_mut();
+    slot.domain = std::ptr::null_mut();
 }
 
 /// Records `code` and the three texts on the report `ctx` points at.
@@ -430,6 +431,7 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
         let operation_ptr = field_operation(report);
         let message_ptr = field_message(report);
         let cause_ptr = field_cause(report);
+        let domain = report_text(field_domain(report));
         if code == BN_OK && operation_ptr.is_null() && message_ptr.is_null() && cause_ptr.is_null()
         {
             // SAFETY: `report` is non-null, aligned, and owned by the caller's frame.
@@ -440,7 +442,7 @@ pub extern "C" fn bn_abi_adopt_report(ctx: *const bn_ctx) {
         let message = report_text(message_ptr);
         let cause = report_text(cause_ptr);
         if code != BN_OK || !operation.is_empty() || !message.is_empty() || !cause.is_empty() {
-            crate::set_error_report(code, &operation, message, cause);
+            crate::error_abi::set_forwarded_report(&domain, code, &operation, message, cause);
         }
         // SAFETY: `report` is non-null, aligned, and owned by the caller's frame.
         unsafe { bn_report_clear(report) };
@@ -475,6 +477,12 @@ fn field_message(report: *mut bn_report) -> *const c_char {
 fn field_cause(report: *mut bn_report) -> *const c_char {
     // SAFETY: the caller checked that `report` is non-null.
     unsafe { (*report).cause }
+}
+
+#[allow(unsafe_code, reason = "reads one string pointer of a non-null report")]
+fn field_domain(report: *mut bn_report) -> *const c_char {
+    // SAFETY: the caller checked that `report` is non-null.
+    unsafe { (*report).domain }
 }
 
 /// The report text, or empty when the pointer is null, unterminated, or not UTF-8.

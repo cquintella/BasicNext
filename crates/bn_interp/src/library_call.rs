@@ -45,6 +45,8 @@ pub type LibraryOwner = std::sync::Arc<[u8]>;
 /// Copied texts from a [`bn_report`] so callers need no raw-pointer reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReportTexts {
+    /// The domain of a forwarded `Error`, else empty.
+    pub domain: String,
     pub code: i32,
     pub operation: String,
     pub message: String,
@@ -251,6 +253,8 @@ impl<'a> LibraryCall<'a> {
     )]
     pub fn report_texts(&self) -> ReportTexts {
         ReportTexts {
+            // SAFETY: `self.report.domain` was written by the library or is null.
+            domain: unsafe { bn_abi::bounded_text(self.report.domain) }.unwrap_or_default(),
             code: self.report.code,
             // SAFETY: `self.report.operation` was written by `bn_report_set` or is null.
             operation: unsafe { bn_abi::bounded_text(self.report.operation) }.unwrap_or_default(),
@@ -528,18 +532,29 @@ extern "C" fn drop_callback_context(context: *mut c_void) {
     unsafe_code,
     reason = "writes error payload to caller-owned BnCallbackError pointer"
 )]
-unsafe fn write_callback_error(out_error: *mut BnCallbackError, code: u32, message: &str) {
+unsafe fn write_callback_error(
+    out_error: *mut BnCallbackError,
+    code: u32,
+    message: &str,
+    detail: Option<&bn_value::ErrorDetail>,
+) {
     if out_error.is_null() {
         return;
     }
-    let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+    let owned = |text: &str| bn_rt::string::c_string_from_bytes(text.as_bytes());
+    let field = |read: fn(&bn_value::ErrorDetail) -> &str| {
+        detail.map_or(std::ptr::null_mut(), |detail| owned(read(detail)))
+    };
     let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
     // SAFETY: caller guarantees `out_error` is valid for writes when non-null.
     unsafe {
         *out_error = BnCallbackError {
             code,
-            message: text,
+            message: owned(message),
             message_length: len,
+            domain: field(|detail| &detail.domain),
+            operation: field(|detail| &detail.operation),
+            cause: field(|detail| &detail.cause),
         };
     };
 }
@@ -557,10 +572,19 @@ fn write_callback_outcome(
     out_error: *mut BnCallbackError,
 ) -> u32 {
     match outcome {
-        Ok(bn_value::Value::Error { code, message, .. }) => {
+        Ok(bn_value::Value::Error {
+            code,
+            message,
+            detail,
+        }) => {
             // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
             unsafe {
-                write_callback_error(out_error, u32::try_from(code).unwrap_or(1), &message);
+                write_callback_error(
+                    out_error,
+                    u32::try_from(code).unwrap_or(1),
+                    &message,
+                    detail.as_deref(),
+                );
             }
             1
         }
@@ -575,7 +599,7 @@ fn write_callback_outcome(
         Err(diag) => {
             // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
             unsafe {
-                write_callback_error(out_error, 1, diag.message.as_ref());
+                write_callback_error(out_error, 1, diag.message.as_ref(), None);
             }
             1
         }
@@ -606,10 +630,21 @@ extern "C" fn interp_async_trampoline(
                 out_error,
                 i32::try_from(code).unwrap_or(i32::MAX),
             ),
-            Ok(crate::Flow::Return(Some(bn_value::Value::Error { code, message, .. }))) => {
+            Ok(crate::Flow::Return(Some(bn_value::Value::Error {
+                code,
+                message,
+                detail,
+            }))) => {
                 let end = message.floor_char_boundary(bn_abi::MAX_REPORT_TEXT_BYTES - 1);
                 // SAFETY: the core runtime provides a writable error slot, or null.
-                unsafe { write_callback_error(out_error, code.cast_unsigned(), &message[..end]) };
+                unsafe {
+                    write_callback_error(
+                        out_error,
+                        code.cast_unsigned(),
+                        &message[..end],
+                        detail.as_deref(),
+                    );
+                };
                 CALLBACK_FAILED
             }
             Ok(crate::Flow::Return(value)) => write_callback_outcome(
@@ -797,7 +832,7 @@ pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value 
 
 #[allow(
     unsafe_code,
-    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-1 hash"
+    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-2 hash"
 )]
 pub(crate) fn invoke_dynamic_symbol(
     ptr: bn_native_loader::SymbolPtr,
@@ -806,7 +841,7 @@ pub(crate) fn invoke_dynamic_symbol(
     result: bn_abi::thunk::ResultShape,
 ) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
     // SAFETY: `NativeProvider::load_dynamic` verified the provider's 32-byte
-    // `bn-interface-1` hash against the descriptor, and arguments were marshalled
+    // `bn-interface-2` hash against the descriptor, and arguments were marshalled
     // against that descriptor's exact parameter and result shapes.
     unsafe { bn_native_loader::call_symbol(ptr, ctx, args, result) }
 }

@@ -929,10 +929,12 @@ pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
 struct TaskCopyToken {
     copy_prev: *mut c_void,
     core_guard: FreshCoreGuard,
+    output: crate::console::TaskOutputScope,
 }
 
 /// Saves the current thread's module copy and ARC core and installs fresh ones
-/// for an isolated `ASYNC` / library-dispatched task trampoline.
+/// for an isolated `ASYNC` / library-dispatched task trampoline, and starts
+/// holding what the task writes (0.7.md, "Isolation and conformance").
 ///
 /// Must be paired with [`bn_rt_task_copy_leave`] on the same thread.
 #[allow(unsafe_code)] // C ABI: allocates an opaque state token for the trampoline.
@@ -958,6 +960,7 @@ pub extern "C" fn bn_rt_task_copy_enter() -> *mut c_void {
         Box::into_raw(Box::new(TaskCopyToken {
             copy_prev,
             core_guard,
+            output: crate::console::TaskOutputScope::enter(),
         }))
         .cast::<c_void>()
     }));
@@ -979,6 +982,7 @@ pub extern "C" fn bn_rt_task_copy_leave(token: *mut c_void) {
         drop(boxed.core_guard);
         // SAFETY: `copy_prev` came from `bn_copy_abi_enter` on this thread.
         unsafe { bn_copy_abi::bn_copy_abi_leave(boxed.copy_prev) };
+        drop(boxed.output);
     }));
 }
 

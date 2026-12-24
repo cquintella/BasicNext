@@ -53,8 +53,9 @@ stops produce no `Error` value and have no observable `Domain` field.
 
 For HOST failures the domain is the canonical capability name (for example,
 `HOST.FileSystem`). For native modules the call boundary supplies the canonical
-module owning the codes, even when the report is absent. The native report
-format is unchanged. A forwarded error keeps its original domain.
+module owning the codes, even when the report is absent. A native report carries a
+domain only for an `Error` the library received and gives back: a forwarded
+error keeps its original domain.
 
 ### Field stability and output
 

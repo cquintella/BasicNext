@@ -480,7 +480,6 @@ pub enum Instruction {
     },
     DispatchAwait {
         destination: ValueId,
-        callee: Option<ValueId>,
         ticket: ValueId,
         timeout: ValueId,
         ty: Type,
