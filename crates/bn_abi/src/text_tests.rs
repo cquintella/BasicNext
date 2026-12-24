@@ -25,3 +25,15 @@ fn bounded_static_str_borrows_valid_and_rejects_invalid() {
     let overlong = unsafe { bounded_static_str(OVERLONG.as_ptr().cast()) };
     assert_eq!(overlong, None);
 }
+
+#[test]
+fn a_report_text_is_cut_between_characters_before_its_terminator() {
+    let exact = "a".repeat(MAX_REPORT_TEXT_BYTES - 1);
+    assert_eq!(crate::report_prefix(&exact), exact);
+    let wide = "é".repeat(MAX_REPORT_TEXT_BYTES);
+    assert_eq!(
+        crate::report_prefix(&wide).len(),
+        MAX_REPORT_TEXT_BYTES - 2,
+        "a two-byte character does not fit in the last byte"
+    );
+}

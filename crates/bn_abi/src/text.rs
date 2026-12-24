@@ -231,3 +231,10 @@ pub unsafe fn string_slice<'a>(bytes: *const u8, length: i64) -> Option<&'a [u8]
 #[cfg(test)]
 #[path = "text_tests.rs"]
 mod tests;
+
+/// What a report or a task outcome keeps of `text`: the bytes that fit before
+/// the terminator of [`MAX_REPORT_TEXT_BYTES`], cut between characters.
+#[must_use]
+pub fn report_prefix(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MAX_REPORT_TEXT_BYTES - 1)]
+}

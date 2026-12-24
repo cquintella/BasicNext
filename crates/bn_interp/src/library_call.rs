@@ -636,13 +636,12 @@ extern "C" fn interp_async_trampoline(
                 message,
                 detail,
             }))) => {
-                let end = message.floor_char_boundary(bn_abi::MAX_REPORT_TEXT_BYTES - 1);
                 // SAFETY: the core runtime provides a writable error slot, or null.
                 unsafe {
                     write_callback_error(
                         out_error,
                         code.cast_unsigned(),
-                        &message[..end],
+                        bn_abi::report_prefix(&message),
                         detail.as_deref(),
                     );
                 };

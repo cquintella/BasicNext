@@ -65,6 +65,7 @@
     "bn_interp::lib/bn_interp::native_provider::dynamic::tests::dynamic_shape_spreads_a_struct_parameter_into_its_fields",
     "bn_interp::lib/bn_interp::native_provider::marshal::tests::an_integer_argument_crosses_as_its_bits_up_to_the_uint64_maximum",
     "bn_rt::lib/bn_rt::host_table_abi::tests::ffi_path_lists_the_directories_of_the_policy_in_order",
+    "bn_abi::lib/bn_abi::text::tests::a_report_text_is_cut_between_characters_before_its_terminator",
     "bn_rt::lib/bn_rt::host_table_abi::tests::a_library_learns_the_end_of_the_copy_that_calls_it",
     "bn_copy_abi::lib/bn_copy_abi::tests::a_copy_keeps_one_id_that_no_other_copy_gets",
     "bn_copy_abi::lib/bn_copy_abi::tests::the_actions_of_a_copy_run_once_when_it_ends_even_by_a_panic",

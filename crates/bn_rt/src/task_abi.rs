@@ -791,14 +791,12 @@ fn await_result(
             "msg.core_task_failure_cause",
             &[("code", &record_code), ("message", &msg)],
         );
-        let max = bn_abi::MAX_REPORT_TEXT_BYTES - 1;
-        let cause = &cause[..cause.floor_char_boundary(max)];
         return report_failure(
             ctx,
             STATUS_TASK_FAILED,
             OPERATION,
             bn_catalog::text("frontend", "msg.core_task_failed"),
-            cause,
+            bn_abi::report_prefix(&cause),
         );
     }
     if expected_tag != bn_types::task_result::DISCARD && result.kind as i32 != expected_tag {

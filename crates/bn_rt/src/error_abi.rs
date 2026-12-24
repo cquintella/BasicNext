@@ -355,9 +355,8 @@ pub fn code_and_message(error: *const c_char, fallback_code: i64) -> (i64, Strin
     } else {
         fallback_code
     };
-    let message = text(bn_rt_error_field(error, 0));
-    let end = message.floor_char_boundary(bn_abi::MAX_REPORT_TEXT_BYTES - 1);
-    (code, message[..end].to_owned())
+    let message = bn_abi::report_prefix(text(bn_rt_error_field(error, 0)));
+    (code, message.to_owned())
 }
 
 /// `PRINT` of an `Error` with `code` and pointer `error`, in the shared text
