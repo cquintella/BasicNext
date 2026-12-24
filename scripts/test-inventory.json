@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_server_limits::past_the_burst_every_request_of_the_client_is_refused",
+    "bn_web::test/web_server_limits::a_body_past_its_limit_is_refused_before_it_is_read",
     "bn::test/programs::closed_pipe::a_program_whose_output_nobody_reads_ends_on_both_backends",
     "bn::test/programs::closed_pipe::a_write_to_a_pipe_without_reader_is_an_error_under_bnc",
     "bn::test/programs::closed_pipe::a_write_to_a_pipe_without_reader_is_an_error_under_bni",
