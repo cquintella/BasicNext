@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::tests::a_server_whose_start_failed_can_be_started_again",
     "bn_web::test/web_cookie_jar::a_program_cannot_put_one_cookie_inside_another",
     "bn_web::test/web_cookie_jar::a_cookie_holds_no_control_character",
     "bn_web::test/web_cookie_jar::the_longest_path_comes_first_and_then_the_oldest_cookie",
