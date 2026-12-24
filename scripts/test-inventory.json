@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_scraper_linear::a_script_without_end_hides_the_rest",
+    "bn_web::test/web_scraper_linear::twice_the_scripts_take_at_most_three_times_as_long",
     "bn_web::test/web_stop_drain::a_handler_past_the_timeout_is_cut_and_stop_says_so",
     "bn_web::test/web_stop_drain::a_queued_handler_answers_before_stop_returns",
     "bn_web::test/web_stop_drain::a_running_handler_answers_before_stop_returns",
