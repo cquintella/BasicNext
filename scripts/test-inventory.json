@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_retry::a_policy_has_one_to_eight_attempts",
+    "bn_web::test/web_retry::only_an_idempotent_request_is_sent_again",
     "bn_web::test/web_request_options::a_pinned_certificate_without_its_key_is_refused",
     "bn_web::test/web_request_options::a_pin_is_the_digest_of_the_public_key",
     "bn_web::test/web_request_options::request_goes_through_the_proxy_with_the_cookies_of_the_client",
