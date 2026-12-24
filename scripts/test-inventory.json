@@ -146,6 +146,8 @@
     "bn_core_fs::lib/bn_core_fs::library_files::tests::an_open_that_panics_gives_its_place_back",
     "bn_core_fs::lib/bn_core_fs::library_files::tests::a_caller_that_names_no_library_opens_no_file",
     "bn_core_fs::lib/bn_core_fs::library_files::tests::a_library_reaches_no_file_of_another_library",
+    "bn_rt::lib/bn_rt::net_abi::panic_tests::a_panic_is_an_error_of_the_operation_and_not_the_one_before_it",
+    "bn_rt::lib/bn_rt::net_abi::panic_tests::an_entry_that_cannot_fail_ends_the_program_with_a_diagnostic",
     "bn_core_fs::lib/bn_core_fs::library_files::tests::host_files_hold_at_most_the_bound_counting_opens_in_flight",
     "bn::test/programs::abi_c_library::host_file_bound_refuses_the_open_past_256_on_both_backends",
     "bn::test/programs::abi_c_library::host_file_owner_refuses_another_library_on_both_backends",

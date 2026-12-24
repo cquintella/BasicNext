@@ -368,6 +368,20 @@ pub(crate) fn abort_retain_overflow() -> ! {
     abort_recorded_failure();
 }
 
+/// Ends the program: an entry of `capability` panicked and has no way to report
+/// a failure. A made-up answer would be taken for a fact.
+#[cfg(feature = "net")]
+pub(crate) fn abort_host_failure(capability: &str) -> ! {
+    record_failure(RuntimeFailure {
+        code: bn_catalog::text("console", "code.host_capability_unavailable"),
+        facts: vec![(
+            "detail",
+            bn_catalog::fill("memory", "host.panicked", &[("capability", &capability)]),
+        )],
+    });
+    abort_recorded_failure();
+}
+
 /// Registers a library payload of `class` with its `destructor` in this
 /// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
 /// empty, unterminated, not UTF-8, or if slots are exhausted).

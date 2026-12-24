@@ -28,6 +28,7 @@ socket.limit.cause = the process already holds {max} sockets, the quota
 
 # Members `bnc` lowers through `bn_rt` (host-net.md, "Addressing and
 # resolution", "TCP"); the LLVM backend matches a call by these names.
+capability = HOST.Net
 member.address.is_ipv4 = HOST.Net.Address.IsIPv4
 member.address.is_ipv6 = HOST.Net.Address.IsIPv6
 member.address.is_loopback = HOST.Net.Address.IsLoopback
@@ -92,4 +93,6 @@ action.tcp_connect = connect
 action.tcp_read = read from the TCP stream
 action.tcp_write = write to the TCP stream
 action.tcp_accept = accept a connection
+action.panicked = finish the operation
+msg.panicked = the runtime failed inside the operation
 msg.datagram_size_range = a datagram holds 0..{maximum} bytes; got {length}

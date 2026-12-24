@@ -37,6 +37,34 @@ fn failed(error: &NetError) -> i32 {
     }
 }
 
+/// What an entry does when its body panics.
+#[derive(Clone, Copy)]
+enum OnPanic {
+    /// Records an `Error` of the operation (its key in the `net` catalog) and
+    /// answers this status, which the emitted code reads as a failure.
+    Fail(&'static str, i32),
+    /// Ends the program with a diagnostic: the entry has no way to report a
+    /// failure, and a made-up answer would be taken for a fact.
+    End,
+}
+
+/// Runs the body of an entry inside the panic boundary.
+fn guarded(on_panic: OnPanic, body: impl FnOnce() -> i32 + std::panic::UnwindSafe) -> i32 {
+    use crate::ffi_boundary_abi::guarded as contained;
+    let answer = contained(None, || Some(body()));
+    answer.unwrap_or_else(|| match on_panic {
+        OnPanic::Fail(member, status) => contained(status, || {
+            failed(&NetError::new(
+                bn_catalog::text("net", member),
+                bn_catalog::text("net", "action.panicked"),
+                Failure::Unavailable(bn_catalog::text("net", "msg.panicked").to_owned()),
+            ));
+            status
+        }),
+        OnPanic::End => crate::arc_abi::abort_host_failure(bn_catalog::text("net", "capability")),
+    })
+}
+
 /// `Net.POLICY_DENIED` unless the execution policy allows `HOST.Net`.
 fn authorized(operation: &'static str, action: &str) -> Result<(), NetError> {
     if policy::allows(policy::POLICY_NET) {
@@ -103,3 +131,7 @@ fn write_out<T>(out: *mut T, value: T) {
         unsafe { out.write(value) };
     }
 }
+
+#[cfg(test)]
+#[path = "panic_tests.rs"]
+mod panic_tests;
