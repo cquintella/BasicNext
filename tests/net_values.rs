@@ -193,6 +193,80 @@ FUNCTION Start() AS VOID
 END FUNCTION
 "#;
 
+/// Each value of the host, before and after `IS` tells it from an `Error`.
+const PRINTED: &str = r#"IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Net AS Net
+
+ASYNC FUNCTION One() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    LET prefix AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
+    LET found AS Net.Addresses OR Error = Net.Resolve("localhost", 5000)
+    PRINT address, prefix, found
+    IF address IS Error OR prefix IS Error OR found IS Error THEN
+        STOP 1
+    END IF
+    PRINT address, prefix, found, address.ToString()
+    LET place AS Net.Endpoint OR Error = Net.Endpoint.Create(address, 0)
+    PRINT place
+    IF place IS Error THEN
+        STOP 2
+    END IF
+    PRINT place
+    LET socket AS Net.UDPSocket OR Error = Net.UDPBind(place)
+    LET listener AS Net.TCPListener OR Error = Net.TCPListen([place], 4)
+    PRINT socket, listener
+    IF socket IS Error OR listener IS Error THEN
+        STOP 3
+    END IF
+    PRINT socket, listener
+    LET here AS Net.Endpoint OR Error = listener.LocalEndpoint()
+    LET own AS Net.Endpoint OR Error = socket.LocalEndpoint()
+    IF here IS Error OR own IS Error THEN
+        STOP 4
+    END IF
+    LET stream AS Net.TCPStream OR Error = Net.TCPConnect(here, 5000)
+    PRINT stream
+    IF stream IS Error THEN
+        STOP 5
+    END IF
+    PRINT stream
+    LET data AS POINTER TO BYTE[] = NEW BYTE[4]
+    LET sent AS INTEGER OR Error = socket.SendTo(own, data, 4)
+    LET packet AS Net.UDPPacket OR Error = socket.Receive(16, 5000)
+    PRINT sent, packet
+    IF packet IS Error THEN
+        STOP 6
+    END IF
+    PRINT packet
+    LET reply AS Net.PingReply OR Error = Net.Ping(address, 2000)
+    IF reply IS Net.PingReply THEN
+        PRINT reply
+    ELSE
+        PRINT "HOST.Net.PingReply"
+    END IF
+    LET file AS FS.File OR Error = FS.Open("__SOURCE__", FS.READ)
+    PRINT file
+    IF file IS Error THEN
+        STOP 7
+    END IF
+    PRINT file
+    file.Close()
+    LET task AS Task OR Error = ASYNC One()
+    PRINT task
+    IF task IS Error THEN
+        STOP 8
+    END IF
+    PRINT task
+    LET result AS INTEGER OR Error = AWAIT task(5000)
+    PRINT result
+    PRINT Net.Address.Parse("none"), Net.Resolve("", 5000)
+END FUNCTION
+"#;
+
 /// Makes and drops one of each value per turn, the failures included.
 #[cfg(unix)]
 const LOOP: &str = r#"IMPORT HOST.Net AS Net
@@ -309,6 +383,27 @@ fn a_datagram_stays_readable_while_something_holds_it() {
     let program = DATAGRAMS.replace("__TURNS__", "300");
     for (mode, output) in outputs("net-datagrams", &program) {
         assert_eq!(output, "2400\n", "{mode}");
+    }
+}
+
+#[test]
+fn print_of_a_host_value_writes_its_type_name() {
+    let directory = TestDir::new("net-print-file").expect("directory");
+    let file = directory.join("file.txt");
+    fs::write(&file, "text").expect("write the file");
+    let path = file.display().to_string().replace('\\', "/");
+    let printed = outputs("net-print", &PRINTED.replace("__SOURCE__", &path));
+    let (_, interpreted) = &printed[0];
+    let names = "HOST.Net.Address HOST.Net.CIDR HOST.Net.Addresses\n\
+        HOST.Net.Address HOST.Net.CIDR HOST.Net.Addresses 127.0.0.1\n\
+        HOST.Net.Endpoint\nHOST.Net.Endpoint\n\
+        HOST.Net.UDPSocket HOST.Net.TCPListener\nHOST.Net.UDPSocket HOST.Net.TCPListener\n\
+        HOST.Net.TCPStream\nHOST.Net.TCPStream\n\
+        4 HOST.Net.UDPPacket\nHOST.Net.UDPPacket\nHOST.Net.PingReply\nFS.File\nFS.File\nTask\nTask\n1\n\
+        Error 1 in HOST.Net.Address.Parse: ";
+    for (mode, output) in &printed {
+        assert!(output.starts_with(names), "{mode}: {output}");
+        assert_eq!(output, interpreted, "{mode}");
     }
 }
 
