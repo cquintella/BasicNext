@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::bounded_load::tests::a_failure_is_not_kept_and_a_panic_is_a_failure",
+    "bn_web::rlib/bn_web::bounded_load::tests::a_wait_ends_before_the_load_and_a_later_request_uses_its_value",
+    "bn_web::test/web_socket_quota::a_place_goes_from_the_program_to_the_server_and_back",
+    "bn_interp::lib/bn_interp::library_call::tests::a_program_directory_is_that_of_the_entry_file",
+    "bn_rt::lib/bn_rt::host_table_abi::tests::a_library_and_the_program_share_the_socket_quota",
+    "bn_rt::lib/bn_rt::host_table_abi::tests::a_compiled_program_names_the_directory_of_its_executable",
     "bn_web::test/web_isolation::what_a_handler_leaves_is_reclaimed",
     "bn_web::test/web_isolation::a_handler_run_in_process_leaves_the_state_of_its_caller",
     "bn_web::test/web_isolation::a_handler_without_a_queue_reads_nothing_of_an_earlier_request",

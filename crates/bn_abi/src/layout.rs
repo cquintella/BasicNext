@@ -132,6 +132,18 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
         "bn_host_v1.copy_at_end",
         offset_of!(bn_host_v1, copy_at_end),
     ),
+    metric(
+        "bn_host_v1.program_directory",
+        offset_of!(bn_host_v1, program_directory),
+    ),
+    metric(
+        "bn_host_v1.socket_reserve",
+        offset_of!(bn_host_v1, socket_reserve),
+    ),
+    metric(
+        "bn_host_v1.socket_release",
+        offset_of!(bn_host_v1, socket_release),
+    ),
     metric("bn_ctx.sizeof", size_of::<bn_ctx>()),
     metric("bn_ctx.alignof", align_of::<bn_ctx>()),
     metric("bn_ctx.abi_version", offset_of!(bn_ctx, abi_version)),

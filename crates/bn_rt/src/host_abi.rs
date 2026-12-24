@@ -103,6 +103,12 @@ impl HostServices for ProgramHost {
         crate::policy::current().ffi_path(index).map(Path::to_owned)
     }
 
+    fn program_directory(&self) -> Option<std::path::PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_owned))
+    }
+
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
         body(&mut program_files(), self.owner)
     }

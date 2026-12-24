@@ -363,6 +363,28 @@ pub type BnCopyEndAction = extern "C" fn(u64);
 /// Failure: [`HOST_ERR_INVALID_INPUT`] on a null `action`.
 pub type BnCopyAtEnd = extern "C" fn(*mut c_void, Option<BnCopyEndAction>, u64) -> i32;
 
+/// Writes the directory of the program, as a host-owned `STRING`, into `*out`:
+/// that of the entry `.bn` file, or that of the compiled executable. The empty
+/// text means a program with no file.
+///
+/// Consumer: a native provider that looks for a file beside the program.
+/// Ownership/lifetime: as [`BnStringNew`]; the caller releases the text.
+/// Failure: as [`BnFfiPath`].
+pub type BnProgramDirectory = extern "C" fn(*mut c_void, *mut *mut c_char) -> i32;
+
+/// Takes one place in the process's socket quota, for a socket the library is
+/// about to open.
+///
+/// Consumer: a native provider that opens sockets itself.
+/// Ownership/lifetime: the place is held until [`BnSocketRelease`]. Both slots
+/// ignore the host context, may be called on any thread and outside a library
+/// call, and stay valid for the life of the process.
+/// Failure: [`HOST_ERR_OTHER`] when no place is free.
+pub type BnSocketReserve = extern "C" fn(*mut c_void) -> i32;
+
+/// Gives back one place [`BnSocketReserve`] took, once its socket is closed.
+pub type BnSocketRelease = extern "C" fn(*mut c_void) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -395,6 +417,9 @@ pub struct bn_host_v1 {
     pub file_create_staged: BnFileCreateStaged,
     pub ffi_path: BnFfiPath,
     pub copy_at_end: BnCopyAtEnd,
+    pub program_directory: BnProgramDirectory,
+    pub socket_reserve: BnSocketReserve,
+    pub socket_release: BnSocketRelease,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -467,6 +492,9 @@ impl bn_host_v1 {
         file_create_staged: BnFileCreateStaged,
         ffi_path: BnFfiPath,
         copy_at_end: BnCopyAtEnd,
+        program_directory: BnProgramDirectory,
+        socket_reserve: BnSocketReserve,
+        socket_release: BnSocketRelease,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -496,6 +524,9 @@ impl bn_host_v1 {
             file_create_staged,
             ffi_path,
             copy_at_end,
+            program_directory,
+            socket_reserve,
+            socket_release,
         }
     }
 }

@@ -147,6 +147,9 @@ pub trait HostServices {
     /// The `index`-th directory a library searches for a C shared object it
     /// loads by name (`ffi_path`), or `None` past the last one.
     fn ffi_path(&self, index: usize) -> Option<PathBuf>;
+    /// The directory of the program (`program_directory`), or `None` for a
+    /// program with no file.
+    fn program_directory(&self) -> Option<PathBuf>;
     /// Runs `body` with this host's file table and the owner of the call:
     /// the archive of the calling library (empty outside a library call).
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
@@ -206,6 +209,9 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         file_create_staged::<S>,
         ffi_path::<S>,
         crate::copy_end_abi::copy_at_end,
+        program_directory::<S>,
+        crate::socket_quota_abi::socket_reserve,
+        crate::socket_quota_abi::socket_release,
     )
 }
 
@@ -1072,12 +1078,25 @@ extern "C" fn ffi_path<S: HostServices>(
             .ok()
             .and_then(|index| with_services::<S, _>(host, |services| services.ffi_path(index)))
             .unwrap_or_default();
-        let text = directory.as_os_str().as_encoded_bytes();
-        let Ok(length) = i64::try_from(text.len()) else {
-            return bn_abi::HOST_ERR_INVALID_INPUT;
-        };
-        host_string_new(host, text.as_ptr(), length, out)
+        directory_text(host, &directory, out)
     })
+}
+
+/// `program_directory`: a `STRING`, empty for a program with no file.
+extern "C" fn program_directory<S: HostServices>(host: *mut c_void, out: *mut *mut c_char) -> i32 {
+    guarded(HOST_ERR_OTHER, || {
+        let directory = with_services::<S, _>(host, |services| services.program_directory())
+            .unwrap_or_default();
+        directory_text(host, &directory, out)
+    })
+}
+
+fn directory_text(host: *mut c_void, directory: &Path, out: *mut *mut c_char) -> i32 {
+    let text = directory.as_os_str().as_encoded_bytes();
+    let Ok(length) = i64::try_from(text.len()) else {
+        return bn_abi::HOST_ERR_INVALID_INPUT;
+    };
+    host_string_new(host, text.as_ptr(), length, out)
 }
 
 /// Host-table `string_release` implementation shared by `bnc` and `bni`.

@@ -835,3 +835,28 @@ fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The directory a library looks in is that of the entry `.bn` file, never
+/// that of `bni`; source with no file has none.
+#[test]
+fn a_program_directory_is_that_of_the_entry_file() {
+    let directory = std::env::temp_dir().join(format!("bn-program-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create directory");
+    let file = directory.join("main.bn");
+    std::fs::write(&file, "").expect("write main.bn");
+    let entry = |argument: &str| crate::HostEnv::fixed(vec![argument.to_owned()], 0, 0);
+    assert_eq!(
+        entry(&file.display().to_string())
+            .policy()
+            .program_directory(),
+        Some(directory.canonicalize().expect("canonical").as_path())
+    );
+    assert_eq!(entry("<eval>").policy().program_directory(), None);
+    assert_eq!(
+        crate::HostEnv::fixed(Vec::new(), 0, 0)
+            .policy()
+            .program_directory(),
+        None
+    );
+    std::fs::remove_dir_all(&directory).expect("remove directory");
+}

@@ -344,6 +344,8 @@ pub struct Policy {
     libraries: LibraryDirectories,
     /// `--ffi-path` directories, searched before the configured ones.
     ffi_option_paths: Vec<PathBuf>,
+    /// Of an interpreted program with a file: the directory of that file.
+    program_directory: Option<PathBuf>,
 }
 
 impl Policy {
@@ -362,6 +364,7 @@ impl Policy {
             registry_write_enabled: false,
             libraries: LibraryDirectories::none(),
             ffi_option_paths: Vec::new(),
+            program_directory: None,
         }
     }
 
@@ -484,6 +487,21 @@ impl Policy {
             .chain(&self.libraries.ffi_paths)
             .nth(index)
             .map(PathBuf::as_path)
+    }
+
+    /// Names the entry `.bn` file of an interpreted program. One that does not
+    /// exist (source given on the command line) leaves the program without a
+    /// directory.
+    pub fn set_program_file(&mut self, file: Option<&Path>) {
+        self.program_directory = file
+            .and_then(|file| file.canonicalize().ok())
+            .and_then(|file| file.parent().map(Path::to_owned));
+    }
+
+    /// The directory of the interpreted program, if it has a file.
+    #[must_use]
+    pub fn program_directory(&self) -> Option<&Path> {
+        self.program_directory.as_deref()
     }
 
     /// Reads validated startup settings and narrows the policy in one step.

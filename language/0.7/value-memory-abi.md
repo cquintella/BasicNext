@@ -207,6 +207,11 @@ Interpret and compile must agree on these observables for the support subset.
   - `bn_ctx.copy` is the id of the module copy that makes the call, carried as an address nobody may read: every call of one copy has the same id, and no other copy of the process ever has it. Null means a host without module copies.
   - `copy_at_end(host, action, data) -> i32`, the slot after `ffi_path`, runs `action(data)` once when the module copy of this call ends: a task or a library callback when it returns, stops, or fails; the last action registered runs first, on the thread of the copy, after its code. `data` is a word the host only hands back. A null `action` returns `HOST_ERR_INVALID_INPUT`.
   - A library checks the table's `abi_version` and readable `size` before calling the slot; without it, a library must refuse what depends on the end of a copy.
+- **Program directory and socket quota.** Three slots appended to `bn_host_v1` after `copy_at_end` give a native library two facts only the host has.
+  - `program_directory(host, out) -> i32` writes the directory of the program into `*out` as a host-owned `STRING` the library releases with `string_release`: that of the entry `.bn` file under `bni`, that of the executable a `bnc` build produced. The empty text means a program with no file (source given on the command line, an interactive session). A null `out`, or a directory whose name is not valid UTF-8, returns `HOST_ERR_INVALID_INPUT` with nothing to release.
+  - `socket_reserve(host) -> i32` takes one place in the socket-handle quota of the process ([0.7.md](0.7.md)) for a socket the library is about to open, or returns `HOST_ERR_OTHER` when none is free. `socket_release(host) -> i32` gives the place back once the socket is closed. A library image has a counter of its own, so a library that opens sockets itself counts them here and nowhere else.
+  - A library may keep `socket_reserve` and `socket_release` and call them with a null `host`, on any thread and outside a library call: they are valid for the life of the process.
+  - A library checks the table's `abi_version` and readable `size` before calling a slot.
 
 ### 3. Method dispatch, interfaces, and static initialization
 

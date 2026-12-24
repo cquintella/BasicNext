@@ -191,7 +191,13 @@ impl HostEnv {
         Self::with(arguments, ClockKind::System, host_random_seed(), policy)
     }
 
-    fn with(arguments: Vec<String>, clock: ClockKind, seed: u64, policy: bn_rt::Policy) -> Self {
+    fn with(
+        arguments: Vec<String>,
+        clock: ClockKind,
+        seed: u64,
+        mut policy: bn_rt::Policy,
+    ) -> Self {
+        policy.set_program_file(arguments.first().map(std::path::Path::new));
         Self {
             arguments,
             clock,

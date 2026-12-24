@@ -182,6 +182,14 @@ extern "C" fn copy_at_end(
     BN_OK
 }
 
+extern "C" fn program_directory(_host: *mut c_void, _out: *mut *mut c_char) -> i32 {
+    BN_OK
+}
+
+extern "C" fn socket_place(_host: *mut c_void) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -209,6 +217,9 @@ fn host_table() -> bn_host_v1 {
         file_create_staged,
         ffi_path,
         copy_at_end,
+        program_directory,
+        socket_place,
+        socket_place,
     )
 }
 

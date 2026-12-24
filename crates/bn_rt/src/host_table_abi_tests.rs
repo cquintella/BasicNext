@@ -136,3 +136,66 @@ fn a_library_learns_the_end_of_the_copy_that_calls_it() {
     assert_ne!(program, task);
     assert_eq!(*ENDED.lock().unwrap(), [task], "the program goes on");
 }
+
+/// Reads what a slot of the program's host table wrote as a `STRING`.
+#[allow(unsafe_code, reason = "reads the program context and its host table")]
+#[test]
+fn a_compiled_program_names_the_directory_of_its_executable() {
+    // SAFETY: the program context lives for the process.
+    let ctx = unsafe { *crate::host_abi::bn_abi_program_context() };
+    // SAFETY: so does its host table.
+    let table = unsafe { *ctx.host };
+    let host = ctx.host_context;
+    let mut text = std::ptr::null_mut();
+    assert_eq!(
+        (table.program_directory)(host, &raw mut text),
+        bn_abi::BN_OK
+    );
+    let directory =
+        std::str::from_utf8(crate::string::slice_from_raw(text).expect("a live STRING"))
+            .expect("UTF-8");
+    let executable = std::env::current_exe().expect("this executable");
+    assert_eq!(Some(std::path::Path::new(directory)), executable.parent());
+    assert_eq!((table.string_release)(host, text), bn_abi::BN_OK);
+    assert_eq!(
+        (table.program_directory)(host, std::ptr::null_mut()),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+}
+
+/// A library's sockets and the program's own share the places, from any
+/// thread and with no library call under way; a release too many adds none.
+#[cfg(feature = "net")]
+#[allow(unsafe_code, reason = "reads the program's host table")]
+#[test]
+fn a_library_and_the_program_share_the_socket_quota() {
+    let _network = crate::network_test_lock();
+    // SAFETY: the program context lives for the process.
+    let ctx = unsafe { *crate::host_abi::bn_abi_program_context() };
+    // SAFETY: so does its host table.
+    let table = unsafe { *ctx.host };
+    let null = std::ptr::null_mut();
+    let own = bn_core_net::SocketPermit::acquire().expect("a free place");
+    let mut taken = 0;
+    while (table.socket_reserve)(null) == bn_abi::BN_OK {
+        taken += 1;
+    }
+    assert!(bn_core_net::SocketPermit::acquire().is_err());
+    drop(own);
+    assert_eq!((table.socket_reserve)(null), bn_abi::BN_OK);
+    let release = table.socket_release;
+    std::thread::spawn(move || {
+        for _ in 0..=taken {
+            assert_eq!(release(std::ptr::null_mut()), bn_abi::BN_OK);
+        }
+        assert_eq!(release(std::ptr::null_mut()), bn_abi::BN_OK);
+    })
+    .join()
+    .expect("release from another thread");
+    let free: Vec<_> = std::iter::from_fn(|| bn_core_net::SocketPermit::acquire().ok()).collect();
+    assert_eq!(
+        free.len(),
+        taken + 1,
+        "every place is free again, and no other"
+    );
+}

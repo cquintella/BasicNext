@@ -41,7 +41,6 @@ pub fn host_env(
     interpreter: &crate::options::InterpreterOptions,
     arguments: Vec<String>,
 ) -> Result<HostEnv, String> {
-    crate::libraries::prepare_program(arguments.first());
     let host = if options.sandbox {
         HostEnv::system(arguments)
             .with_default_providers()

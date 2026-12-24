@@ -33,7 +33,6 @@ pub struct Protocols {
     pub lsp: fn() -> Result<ExitCode, String>,
     pub dap: fn() -> Result<(), String>,
     pub libraries: fn(&mut bn_interp::provider::Providers),
-    pub program_entry: fn(Option<&std::path::Path>),
 }
 
 /// The whole help, printed by `--help` and after an option error.
@@ -95,7 +94,6 @@ fn protocol(name: &str, result: Result<ExitCode, String>) -> ExitCode {
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
     crate::libraries::compose(protocols.libraries);
-    crate::libraries::configure_program_hook(protocols.program_entry);
     bn_interp::spawn_program_thread("bni", move || command(version, arguments, protocols))
         .map_or_else(
             |error| {
