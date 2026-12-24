@@ -17,9 +17,9 @@ use crate::ir::{
 use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
-    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
-    extract_address_ptr, extract_bytes_parts, extract_cidr_parts, extract_endpoint_parts,
-    extract_handle, extract_int32, extract_int64,
+    CallSite, assign_address_result, assign_float_result, assign_handle_result,
+    assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
+    extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
 };
 pub(crate) use crate::native_args::{
     context_owner, emit_adopt_report, emit_library_owners, emit_program_context,
@@ -584,23 +584,8 @@ pub(crate) fn lower_native_call_into(
                 );
             }
             AbiType::Address => {
-                let ptr_reg = format!("nbaddr{dest}");
-                text.assign(&ptr_reg, I::call(T::Ptr, &binding.symbol, call_args));
-                let status_ty = crate::layout::handle_result_ty();
-                let s0 = format!("nbaddrs0_{dest}");
-                let s1 = format!("nbaddrs1_{dest}");
-                text.assign(
-                    &s0,
-                    I::insert(status_ty.clone(), O::undef(), T::I1, O::bool(false), 0),
-                );
-                text.assign(
-                    &s1,
-                    I::insert(status_ty.clone(), O::reg(s0), T::Ptr, O::reg(ptr_reg), 1),
-                );
-                text.assign(
-                    format!("v{dest}"),
-                    I::insert(status_ty, O::reg(s1), T::I64, O::int(0), 2),
-                );
+                let call = I::call(T::Ptr, &binding.symbol, call_args);
+                assign_address_result(text, dest, call);
             }
             AbiType::String
             | AbiType::Callback

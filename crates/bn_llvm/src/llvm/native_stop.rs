@@ -20,7 +20,8 @@ use crate::ir::{
     ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
 use crate::native_args::{
-    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
+    CallSite, assign_address_result, assign_float_result, assign_handle_result,
+    assign_integer_result,
 };
 
 /// Records the failure of a `stop` call (`bn_rt::library_stop_abi`).
@@ -199,6 +200,7 @@ pub(crate) fn lower_stop_call(
             let handle = format!("nbh{dest}");
             assign_handle_result(text, dest, O::reg(handle), destination, analysis);
         }
+        AbiType::Address => assign_address_result(text, dest, load),
         _ => text.assign(format!("v{dest}"), load),
     }
 }

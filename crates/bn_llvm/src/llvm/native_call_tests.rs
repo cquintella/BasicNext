@@ -73,6 +73,36 @@ fn str_construct_1_stop_constructor_rejects_zero_handle_after_success() {
 }
 
 #[test]
+fn an_address_is_the_same_value_whether_its_member_stops_or_not() {
+    for result in [
+        ResultConvention::Value(AbiType::Address),
+        ResultConvention::ValueOrStop(AbiType::Address),
+    ] {
+        let module = Module::default();
+        let analysis = test_analysis(&module, HashMap::new());
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            result,
+            ..static_binding(vec![])
+        };
+        lower_in_test(&mut text, ValueId(7), &binding, &[], &analysis);
+        let rendered = text.render();
+        assert!(
+            rendered.contains("ptr %nbaddr7, 1"),
+            "{result:?}: {rendered}"
+        );
+        let value = rendered
+            .lines()
+            .find(|line| line.trim_start().starts_with("%v7 ="))
+            .expect("the value of the call");
+        assert!(
+            value.contains("insertvalue { i1, ptr, i64 }"),
+            "{result:?}: {value}"
+        );
+    }
+}
+
+#[test]
 fn native_lowering_refuses_the_forms_it_has_no_marshaling_for() {
     let with = |parameters: Vec<AbiType>, result| NativeBinding {
         symbol: "bn_test_member".into(),

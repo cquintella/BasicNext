@@ -247,6 +247,28 @@ fn assign_at_width(
     }
 }
 
+/// The `Net.Address` whose text `source` gives: the layout of `Net.Address OR
+/// Error`, with no error.
+pub(crate) fn assign_address_result(text: &mut crate::ir::LlvmModule, dest: u32, source: I) {
+    let address = format!("nbaddr{dest}");
+    text.assign(&address, source);
+    let layout = handle_result_ty();
+    let tagged = format!("nbaddrs0_{dest}");
+    let named = format!("nbaddrs1_{dest}");
+    text.assign(
+        &tagged,
+        I::insert(layout.clone(), O::undef(), T::I1, O::bool(false), 0),
+    );
+    text.assign(
+        &named,
+        I::insert(layout.clone(), O::reg(tagged), T::Ptr, O::reg(address), 1),
+    );
+    text.assign(
+        format!("v{dest}"),
+        I::insert(layout, O::reg(named), T::I64, O::int(0), 2),
+    );
+}
+
 pub(crate) fn assign_handle_result(
     text: &mut crate::ir::LlvmModule,
     dest: u32,
