@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_cookie_domain::a_reply_over_http_neither_sets_nor_replaces_a_secure_cookie",
+    "bn_web::test/web_connections::a_full_server_closes_the_connection_that_waits_longest_for_its_client",
+    "bn_web::test/web_tls_material::from_pem_names_an_encrypted_key_in_the_three_modes",
+    "bn_web::test/web_tls_material::a_text_that_is_not_the_material_is_refused_without_its_content",
+    "bn_web::test/web_tls_material::the_whole_chain_reaches_a_client_that_trusts_the_root",
+    "bn_web::test/web_redirects::a_location_is_read_as_a_url_reference",
+    "bn_web::test/web_redirects::a_redirect_keeps_the_method_its_status_says",
     "bn_web::test/web_framing::a_handler_does_not_answer_with_an_interim_status",
     "bn_web::test/web_framing::a_handler_does_not_say_where_its_reply_ends",
     "bn_web::test/web_head::head_is_answered_by_the_get_route_without_its_body",
