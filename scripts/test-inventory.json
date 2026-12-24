@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_resume::a_file_over_the_maximum_stays",
+    "bn_web::test/web_resume::any_other_part_is_refused_and_the_file_stays",
+    "bn_web::test/web_resume::the_part_that_follows_is_joined_and_a_whole_file_replaces",
     "bn_web::test/web_retry::a_policy_has_one_to_eight_attempts",
     "bn_web::test/web_retry::only_an_idempotent_request_is_sent_again",
     "bn_web::test/web_request_options::a_pinned_certificate_without_its_key_is_refused",
