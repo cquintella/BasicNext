@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::sessions_tests::a_rotation_without_entropy_keeps_the_session_and_its_values",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_later_request_that_does_not_arrive_whole_is_closed",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_connection_may_be_idle_for_longer_than_a_request_may_take_to_arrive",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_connection_idle_past_idle_keep_alive_ms_is_closed",
     "bn_web::test/web_dispatch_parity::a_dispatched_request_is_answered_as_one_from_the_network",
     "bn_web::rlib/bn_web::web::full_server_tests::a_full_server_over_tls_closes_the_session_that_waits_longest",
     "bn_web::rlib/bn_web::web::full_server_tests::a_full_server_that_owes_every_answer_refuses_the_next_connection",
