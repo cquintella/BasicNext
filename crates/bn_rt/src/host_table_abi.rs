@@ -42,6 +42,8 @@ pub const ARC_FAILED: i32 = -1;
 const CAPABILITY_CONSOLE: &str = "Console";
 /// Capability a descriptor names with `uses FileSystem`.
 const CAPABILITY_FILESYSTEM: &str = "FileSystem";
+/// Capability a descriptor names with `uses Net`.
+const CAPABILITY_NET: &str = "Net";
 /// Most arguments one `invoke` passes to a callback.
 const INVOKE_ARGUMENTS_MAX: usize = 256;
 /// The handle `arc_register` returns when it registers nothing, and that
@@ -283,6 +285,7 @@ extern "C" fn allows<S: HostServices>(host: *mut c_void, capability: *const c_ch
         let granted = with_services::<S, _>(host, |services| match name.as_str() {
             CAPABILITY_CONSOLE => services.allows(POLICY_CONSOLE),
             CAPABILITY_FILESYSTEM => services.allows_filesystem(),
+            CAPABILITY_NET => services.allows(crate::policy::POLICY_NET),
             _ => false,
         });
         if granted { BN_OK } else { HOST_REFUSED }

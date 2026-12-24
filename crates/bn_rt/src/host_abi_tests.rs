@@ -966,3 +966,18 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
     drop(guard);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A native library that uses the network asks first (`uses Net`).
+#[test]
+fn allows_answers_for_the_network() {
+    let _guard = crate::policy::reset_for_tests();
+    let asked = || (super::PROGRAM_HOST.allows)(std::ptr::null_mut(), c"Net".as_ptr());
+    let init = |ceiling| super::bn_rt_policy_init(crate::policy::POLICY_VERSION, ceiling);
+    assert_eq!(init(crate::policy::POLICY_ALL), crate::policy::POLICY_OK);
+    assert_eq!(asked(), BN_OK, "inside the ceiling");
+    assert_eq!(
+        init(crate::policy::POLICY_ALL & !crate::POLICY_NET),
+        crate::policy::POLICY_OK
+    );
+    assert_ne!(asked(), BN_OK, "outside it");
+}
