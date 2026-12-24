@@ -7,6 +7,11 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_dispatch_filters::filters_that_pass_leave_the_route_its_answer",
+    "bn_web::test/web_dispatch_filters::a_committed_answer_stays_and_its_failure_counts",
+    "bn_web::test/web_dispatch_filters::a_handler_that_stops_is_a_500_without_its_text",
+    "bn_web::test/web_dispatch_filters::a_filter_that_stops_is_a_500_without_its_text",
+    "bn_web::test/web_dispatch_filters::a_filter_that_commits_is_the_answer",
     "bn_web::test/web_transport_options::every_tls_configuration_reaches_an_https_server",
     "bn_web::test/web_transport_options::a_proxy_url_that_is_not_http_is_refused",
     "bn_web::test/web_transport_options::a_tunnel_the_proxy_refuses_is_the_status_it_gave",
