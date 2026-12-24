@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_cookie_domain::expires_decides_when_max_age_does_not",
+    "bn_web::test/web_scraper_names::only_a_script_element_is_left_out",
+    "bn_web::test/web_scraper_names::a_selector_names_the_whole_element",
     "bn_web::test/web_civil_time::a_time_after_9999_is_written_as_the_last_one",
     "bn_web::test/web_civil_time::a_date_that_does_not_exist_is_ignored",
     "bn_web::test/web_civil_time::file_dates_agree_with_the_core_from_1970_to_9999",
