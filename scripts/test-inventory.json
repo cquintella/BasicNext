@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_framing::a_handler_does_not_answer_with_an_interim_status",
+    "bn_web::test/web_framing::a_handler_does_not_say_where_its_reply_ends",
+    "bn_web::test/web_head::head_is_answered_by_the_get_route_without_its_body",
     "bn_web::test/web_dispatch_filters::a_handler_that_sets_no_status_answers_200",
     "bn_web::test/web_client_address::a_client_does_not_choose_the_address_the_rate_limit_counts",
     "bn_web::test/web_client_address::without_a_trusted_proxy_the_header_says_nothing",
