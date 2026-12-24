@@ -914,19 +914,17 @@ pub fn await_type_texts() -> [&'static str; 2] {
 /// (`0.7.md`, "Isolation and conformance"): the task's context. The submitting
 /// thread packs it, the trampoline registers each object in the task's own ARC
 /// core, and whoever runs or cancels the task drops it.
-struct TaskShares(Vec<Option<crate::arc::LibraryShare>>);
+pub(crate) struct TaskShares(Vec<Option<crate::arc::LibraryShare>>);
 
-/// Shares the library objects named by the `count` arguments at `arguments`
-/// from this thread's ARC core: the context of the task, or null for
-/// arguments that cannot be read.
-#[allow(unsafe_code, reason = "C ABI export reading the task's argument cells")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_task_share(arguments: *const BnCallbackValue, count: u32) -> *mut c_void {
-    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+impl TaskShares {
+    /// Shares the library objects the `count` cells at `arguments` name in this
+    /// thread's ARC core; `None` for cells that cannot be read.
+    #[allow(unsafe_code, reason = "reads the argument cells of a C ABI call")]
+    pub(crate) fn of(arguments: *const BnCallbackValue, count: u32) -> Option<Self> {
         if arguments.is_null() || !arguments.is_aligned() || count > CORE_TASK_MAX_ARGUMENTS {
-            return std::ptr::null_mut();
+            return None;
         }
-        // SAFETY: the emitted code passes `count` initialized cells that live for this call.
+        // SAFETY: the caller passes `count` initialized cells that live for this call.
         let arguments = unsafe { std::slice::from_raw_parts(arguments, count as usize) };
         let shares = arguments
             .iter()
@@ -939,7 +937,27 @@ pub extern "C" fn bn_rt_task_share(arguments: *const BnCallbackValue, count: u32
                 crate::arc_abi::share_library(id.cast_unsigned())
             })
             .collect();
-        Box::into_raw(Box::new(TaskShares(shares))).cast()
+        Some(Self(shares))
+    }
+
+    /// Registers the object of argument `index` in this thread's ARC core: its
+    /// id there, or `None` when the argument named no live object.
+    pub(crate) fn adopt(&self, index: u32) -> Option<u64> {
+        let share = self.0.get(index as usize)?.as_ref()?;
+        Some(crate::arc_abi::adopt_library(share))
+    }
+}
+
+/// Shares the library objects named by the `count` arguments at `arguments`
+/// from this thread's ARC core: the context of the task, or null for
+/// arguments that cannot be read.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_share(arguments: *const BnCallbackValue, count: u32) -> *mut c_void {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        TaskShares::of(arguments, count).map_or(std::ptr::null_mut(), |shares| {
+            Box::into_raw(Box::new(shares)).cast()
+        })
     })
 }
 
@@ -955,11 +973,7 @@ pub extern "C" fn bn_rt_task_adopt(context: *const c_void, index: u32) -> u64 {
         }
         // SAFETY: `context` came from `bn_rt_task_share` and lives until the task ends.
         let shares = unsafe { &*shares };
-        shares
-            .0
-            .get(index as usize)
-            .and_then(Option::as_ref)
-            .map_or(0, crate::arc_abi::adopt_library)
+        shares.adopt(index).unwrap_or_default()
     })
 }
 

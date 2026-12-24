@@ -16,6 +16,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use bn_abi::callback::BnCallbackValue;
 use bn_abi::{
     ABI_LAYOUT_METRICS, BN_LAYOUT_MISMATCH, BN_NULL_ARGUMENT, BN_OK, BnLibraryDestructor,
     MAX_LAYOUT_METRICS, bn_ctx, bn_host_v1, bn_report, copy_terminated, first_layout_mismatch,
@@ -23,6 +24,7 @@ use bn_abi::{
 
 use crate::host_table_abi::{ARC_FAILED, ArcRelease, HostFiles, HostServices};
 use crate::secure_fs::OpenMode;
+use crate::task_abi::TaskShares;
 
 /// The services of a compiled program's host: process stdout, the live
 /// runtime policy, one file table for the process and the thread's ARC core.
@@ -611,6 +613,158 @@ pub extern "C" fn bn_rt_native_load_provider(
         std::process::exit(LOAD_REFUSED_EXIT);
     }
 }
+
+// ---- The program copy a library callback runs in (0.7.md, "Isolation and
+// conformance"). Unlike a task, a callback may run on the thread of the program
+// that called the library: that program's `STATIC` fields are set aside while it
+// runs and are back when it returns. What the callback writes goes to its
+// caller's output, for nothing awaits it.
+
+/// The unit of the block that keeps the caller's `STATIC` fields: its
+/// alignment is at least that of any of them.
+type StaticsUnit = u128;
+
+struct CallbackCopy {
+    copy: crate::arc_abi::ModuleCopy,
+    /// The library objects the caller passed, held while the callback runs.
+    shares: Option<TaskShares>,
+    /// The caller's `STATIC` fields, which the emitted code writes and reads.
+    statics: Vec<StaticsUnit>,
+}
+
+/// A block of at least `bytes` bytes.
+fn statics_block(bytes: usize) -> Vec<StaticsUnit> {
+    vec![StaticsUnit::default(); bytes.div_ceil(size_of::<StaticsUnit>())]
+}
+
+/// Begins the copy of a callback that takes the `count` cells at `arguments`,
+/// with room for `statics_bytes` of its caller's `STATIC` fields. The token,
+/// or null when the copy could not begin; [`bn_rt_callback_copy_leave`] ends it
+/// on the same thread.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export returning an opaque token to the trampoline"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_callback_copy_enter(
+    arguments: *const BnCallbackValue,
+    count: u32,
+    statics_bytes: u64,
+) -> *mut c_void {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        let Ok(bytes) = usize::try_from(statics_bytes) else {
+            return std::ptr::null_mut();
+        };
+        // Read in the caller's core, before the copy has its own.
+        let shares = TaskShares::of(arguments, count);
+        let statics = statics_block(bytes);
+        Box::into_raw(Box::new(CallbackCopy {
+            copy: crate::arc_abi::ModuleCopy::enter(),
+            shares,
+            statics,
+        }))
+        .cast()
+    })
+}
+
+/// The block of the token that keeps the caller's `STATIC` fields.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export reading the trampoline's opaque token"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_callback_copy_statics(token: *mut c_void) -> *mut c_void {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        let token = token.cast::<CallbackCopy>();
+        if token.is_null() || !token.is_aligned() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `token` came from `bn_rt_callback_copy_enter` and has not ended;
+        // only its trampoline, on this thread, uses it.
+        unsafe { (*token).statics.as_mut_ptr().cast() }
+    })
+}
+
+/// The library object of argument `index` in the callback's own ARC core: its
+/// id there. `id`, the caller's, stays as it is when it names no object of the
+/// caller's core: a library may pass a handle only it can read.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export reading the trampoline's opaque token"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_callback_adopt(token: *const c_void, index: u32, id: u64) -> u64 {
+    crate::ffi_boundary_abi::guarded(0, || {
+        let token = token.cast::<CallbackCopy>();
+        if token.is_null() || !token.is_aligned() {
+            return 0;
+        }
+        // SAFETY: `token` came from `bn_rt_callback_copy_enter` and has not
+        // ended; only its trampoline, on this thread, uses it.
+        let shares = unsafe { &(*token).shares };
+        shares
+            .as_ref()
+            .and_then(|shares| shares.adopt(index))
+            .unwrap_or(id)
+    })
+}
+
+/// Ends the copy [`bn_rt_callback_copy_enter`] began: what the callback still
+/// holds ceases to exist, and the caller's own objects are current again.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export reclaiming the trampoline's opaque token"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_callback_copy_leave(token: *mut c_void) {
+    let token = token.cast::<CallbackCopy>();
+    if token.is_null() || !token.is_aligned() {
+        return;
+    }
+    crate::ffi_boundary_abi::guarded((), || {
+        // SAFETY: `token` came from `bn_rt_callback_copy_enter` on this
+        // thread, and its trampoline ends it once.
+        let CallbackCopy { copy, shares, .. } = *unsafe { Box::from_raw(token) };
+        drop(copy);
+        // Last: this may be the last holder, whose destructor runs in the
+        // caller's copy.
+        drop(shares);
+    });
+}
+
+/// Releases what a finished copy still holds, before its memory is reclaimed:
+/// `statics` releases the values of its `STATIC` fields and `fields` those of
+/// one object. Every live object has one more owner meanwhile, so none is
+/// destroyed and no `DESTRUCTOR` runs, not even when objects hold each other.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export for the trampolines, and reads the objects' addresses"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_copy_release(
+    statics: Option<extern "C" fn()>,
+    fields: Option<extern "C" fn(*mut c_void)>,
+) {
+    crate::ffi_boundary_abi::guarded((), || {
+        let held = crate::arc_abi::hold_live_objects();
+        if let Some(statics) = statics {
+            statics();
+        }
+        let Some(fields) = fields else {
+            return;
+        };
+        for address in held {
+            // Registered from a `usize` (`bn_rt_arc_register`), so it always fits.
+            if let Ok(address) = usize::try_from(address) {
+                fields(std::ptr::with_exposed_provenance_mut(address));
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+#[path = "host_abi_callback_tests.rs"]
+mod callback_tests;
 
 #[cfg(test)]
 #[path = "host_abi_tests.rs"]

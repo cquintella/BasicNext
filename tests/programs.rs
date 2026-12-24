@@ -45,6 +45,8 @@ mod compiler_parity;
 mod compound_assignment;
 #[path = "programs/conformance.rs"]
 mod conformance;
+#[path = "programs/copy_end.rs"]
+mod copy_end;
 #[path = "programs/core_case_removed.rs"]
 mod core_case_removed;
 #[path = "programs/core_val_and_str.rs"]

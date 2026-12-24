@@ -215,16 +215,26 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
 /// when it returns — or unwinds — its tables are dropped and the thread's
 /// own copy comes back.
 pub fn run<R>(task: impl FnOnce() -> R) -> R {
-    let _copy = FreshCopy {
-        // SAFETY: bn_copy_abi_enter captures outer copy tables and resets thread state.
-        outer: unsafe { bn_copy_abi_enter() },
-    };
+    let _copy = FreshCopy::enter();
     task()
 }
 
-/// Puts the outer copy back when the task's copy ends.
-struct FreshCopy {
+/// A fresh module copy on this thread, from `enter` until it is dropped: what
+/// its tables hold ends then, and the outer copy is current again.
+#[derive(Debug)]
+pub struct FreshCopy {
     outer: *mut c_void,
+}
+
+impl FreshCopy {
+    #[must_use]
+    pub fn enter() -> Self {
+        Self {
+            // SAFETY: paired with `bn_copy_abi_leave` in `drop`; the pointer
+            // field keeps the guard on this thread.
+            outer: unsafe { bn_copy_abi_enter() },
+        }
+    }
 }
 
 impl Drop for FreshCopy {

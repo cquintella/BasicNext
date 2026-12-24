@@ -511,6 +511,8 @@ use type_names::{
 };
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
+#[path = "llvm/copy_end.rs"]
+mod copy_end;
 #[path = "llvm/counted_loop.rs"]
 mod counted_loop;
 

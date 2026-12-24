@@ -508,6 +508,21 @@ impl ArcCore {
             .collect()
     }
 
+    /// Adds one strong reference to every object still alive and returns their
+    /// addresses: while a finished copy releases what they hold, none is
+    /// destroyed.
+    pub(crate) fn hold_live_objects(&mut self) -> Vec<u64> {
+        let live = |slot: &&mut Slot| slot.strong > 0 && matches!(slot.kind, SlotKind::Object);
+        self.slots
+            .iter_mut()
+            .filter(live)
+            .map(|slot| {
+                slot.strong = slot.strong.saturating_add(1);
+                slot.address
+            })
+            .collect()
+    }
+
     /// Drains `(destructor, address)` for every still-live library object so a
     /// finished task's module copy can destroy what it held (for example in
     /// `STATIC` fields) when the copy ends.

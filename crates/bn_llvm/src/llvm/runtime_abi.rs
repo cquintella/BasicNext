@@ -112,6 +112,11 @@ signatures! {
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
+    COPY_RELEASE = "bn_rt_copy_release"(Ptr, Ptr) -> Void;
+    CALLBACK_ADOPT = "bn_rt_callback_adopt"(Ptr, I32, I64) -> I64;
+    CALLBACK_COPY_ENTER = "bn_rt_callback_copy_enter"(Ptr, I32, I64) -> Ptr;
+    CALLBACK_COPY_LEAVE = "bn_rt_callback_copy_leave"(Ptr) -> Void;
+    CALLBACK_COPY_STATICS = "bn_rt_callback_copy_statics"(Ptr) -> Ptr;
     TASK_ADOPT = "bn_rt_task_adopt"(Ptr, I32) -> I64;
     TASK_COPY_ENTER = "bn_rt_task_copy_enter"() -> Ptr;
     TASK_COPY_LEAVE = "bn_rt_task_copy_leave"(Ptr) -> Void;

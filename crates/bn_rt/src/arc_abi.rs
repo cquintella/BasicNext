@@ -156,6 +156,11 @@ thread_local! {
 #[path = "arc_abi/account.rs"]
 mod account;
 
+#[path = "arc_abi/module_copy.rs"]
+mod module_copy;
+pub use module_copy::run_in_fresh_core;
+pub(crate) use module_copy::{ModuleCopy, hold_live_objects};
+
 #[allow(
     unsafe_code,
     reason = "C ABI export for bounded STATIC accounting work"
@@ -825,111 +830,10 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
     .unwrap_or(-1)
 }
 
-/// Drop guard that tears down a task's fresh ARC core and restores the outer
-/// core on every exit path, including unwinds.
-struct FreshCoreGuard {
-    outer: Option<ArcCore>,
-    outer_statics: Option<HashMap<u64, u64>>,
-    outer_visits: Option<BTreeSet<u64>>,
-    outer_boxes: Option<BTreeSet<usize>>,
-}
-
-impl Drop for FreshCoreGuard {
-    fn drop(&mut self) {
-        // Run library destructors while the task's own core is still installed
-        // so any reentrant ARC calls inside a destructor target the task core,
-        // never the outer core.
-        loop {
-            let drained =
-                try_with_core(ArcCore::drain_live_library_objects_with_boxes).unwrap_or_default();
-            if drained.is_empty() {
-                break;
-            }
-            for (destructor, address, box_address) in drained {
-                bn_abi::run_library_destructor(destructor, address);
-                if box_address != 0 {
-                    free_object(box_address);
-                }
-            }
-        }
-        let outer = self.outer.take();
-        let outer_statics = self.outer_statics.take();
-        let outer_visits = self.outer_visits.take();
-        let outer_boxes = self.outer_boxes.take();
-        let finished = CORE
-            .try_with(|thread| {
-                if let Some(statics) = outer_statics
-                    && let Ok(mut slot) = thread.static_refs.try_borrow_mut()
-                {
-                    *slot = statics;
-                }
-                if let Some(visits) = outer_visits
-                    && let Ok(mut slot) = thread.accounted_visits.try_borrow_mut()
-                {
-                    *slot = visits;
-                }
-                let finished_boxes = outer_boxes
-                    .and_then(|boxes| {
-                        thread
-                            .live_boxes
-                            .try_borrow_mut()
-                            .ok()
-                            .map(|mut slot| std::mem::replace(&mut *slot, boxes))
-                    })
-                    .unwrap_or_default();
-                let finished_core = outer.and_then(|outer_core| {
-                    thread
-                        .core
-                        .try_borrow_mut()
-                        .ok()
-                        .map(|mut slot| std::mem::replace(&mut *slot, outer_core))
-                });
-                (finished_core, finished_boxes)
-            })
-            .ok();
-        if let Some((finished_core, finished_boxes)) = finished {
-            if let Some(finished_core) = finished_core {
-                for address in finished_core.live_addresses() {
-                    free_object(address);
-                }
-            }
-            for address in finished_boxes {
-                if let Ok(address) = u64::try_from(address) {
-                    free_object(address);
-                }
-            }
-        }
-    }
-}
-
-/// Runs `task`, an `ASYNC` task's trampoline call, on a fresh core: its
-/// module copy's objects. When it returns (or unwinds), the end of the task is
-/// the end of that program (`0.7.md`, "Isolation and conformance"): what the
-/// copy still holds — through its `STATIC` fields or a cycle — ceases to exist
-/// with no `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's
-/// core. The worker's own core comes back afterwards.
-pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
-    let (outer, outer_statics, outer_visits, outer_boxes) = CORE.with(|thread| {
-        (
-            thread.core.replace(new_core()),
-            thread.static_refs.replace(HashMap::new()),
-            thread.accounted_visits.replace(BTreeSet::new()),
-            thread.live_boxes.replace(BTreeSet::new()),
-        )
-    });
-    let _guard = FreshCoreGuard {
-        outer: Some(outer),
-        outer_statics: Some(outer_statics),
-        outer_visits: Some(outer_visits),
-        outer_boxes: Some(outer_boxes),
-    };
-    task()
-}
-
+/// Dropped in this order: the copy ends, then its output is handed over.
 struct TaskCopyToken {
-    copy_prev: *mut c_void,
-    core_guard: FreshCoreGuard,
-    output: crate::console::TaskOutputScope,
+    _copy: ModuleCopy,
+    _output: crate::console::TaskOutputScope,
 }
 
 /// Saves the current thread's module copy and ARC core and installs fresh ones
@@ -941,26 +845,9 @@ struct TaskCopyToken {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_task_copy_enter() -> *mut c_void {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: paired with `bn_copy_abi_leave` inside `bn_rt_task_copy_leave`.
-        let copy_prev = unsafe { bn_copy_abi::bn_copy_abi_enter() };
-        let (outer, outer_statics, outer_visits, outer_boxes) = CORE.with(|thread| {
-            (
-                thread.core.replace(new_core()),
-                thread.static_refs.replace(HashMap::new()),
-                thread.accounted_visits.replace(BTreeSet::new()),
-                thread.live_boxes.replace(BTreeSet::new()),
-            )
-        });
-        let core_guard = FreshCoreGuard {
-            outer: Some(outer),
-            outer_statics: Some(outer_statics),
-            outer_visits: Some(outer_visits),
-            outer_boxes: Some(outer_boxes),
-        };
         Box::into_raw(Box::new(TaskCopyToken {
-            copy_prev,
-            core_guard,
-            output: crate::console::TaskOutputScope::enter(),
+            _copy: ModuleCopy::enter(),
+            _output: crate::console::TaskOutputScope::enter(),
         }))
         .cast::<c_void>()
     }));
@@ -978,11 +865,7 @@ pub extern "C" fn bn_rt_task_copy_leave(token: *mut c_void) {
             return;
         }
         // SAFETY: `token` was allocated by `bn_rt_task_copy_enter` on this thread.
-        let boxed = unsafe { Box::from_raw(token.cast::<TaskCopyToken>()) };
-        drop(boxed.core_guard);
-        // SAFETY: `copy_prev` came from `bn_copy_abi_enter` on this thread.
-        unsafe { bn_copy_abi::bn_copy_abi_leave(boxed.copy_prev) };
-        drop(boxed.output);
+        drop(unsafe { Box::from_raw(token.cast::<TaskCopyToken>()) });
     }));
 }
 
