@@ -7,6 +7,13 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::full_server_tests::a_full_server_over_tls_closes_the_session_that_waits_longest",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_full_server_that_owes_every_answer_refuses_the_next_connection",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_request_being_answered_keeps_its_connection_on_a_full_server",
+    "bn_web::rlib/bn_web::web::seats::tests::a_connection_owed_an_answer_keeps_its_place",
+    "bn_web::rlib/bn_web::web::seats::tests::the_place_goes_from_the_connection_that_waits_longest",
+    "bn_web::rlib/bn_web::http::tests::a_redirect_goes_to_http_and_https_only",
+    "bn_web::rlib/bn_web::http::tests::a_redirect_resolves_as_the_examples_of_rfc_3986",
     "bn_web::test/web_cookie_domain::a_reply_over_http_neither_sets_nor_replaces_a_secure_cookie",
     "bn_web::test/web_connections::a_full_server_closes_the_connection_that_waits_longest_for_its_client",
     "bn_web::test/web_tls_material::from_pem_names_an_encrypted_key_in_the_three_modes",
