@@ -33,7 +33,7 @@ impl<'a> Executor<'a, '_> {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         const STACK_ARGS: usize = 16;
-        let callees = std::rc::Rc::clone(self.callees());
+        let callees = self.callees();
         // One lookup of `name` serves the library case here and the rest of
         // the dispatch in `call_named_resolved`.
         let resolved = callees.callee(name);
@@ -71,7 +71,7 @@ impl<'a> Executor<'a, '_> {
             .iter()
             .map(|id| value(values, *id, span).cloned())
             .collect::<Result<Vec<_>, _>>()?;
-        self.call_named_resolved(name, arguments, span, &callees, resolved)
+        self.call_named_resolved(name, arguments, span, callees, resolved)
     }
 
     pub(crate) fn call_named(
@@ -80,9 +80,9 @@ impl<'a> Executor<'a, '_> {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let callees = std::rc::Rc::clone(self.callees());
+        let callees = self.callees();
         let resolved = callees.callee(name);
-        self.call_named_resolved(name, arguments, span, &callees, resolved)
+        self.call_named_resolved(name, arguments, span, callees, resolved)
     }
 
     /// `call_named` with the callee of `name` already looked up in `callees`.
@@ -91,7 +91,7 @@ impl<'a> Executor<'a, '_> {
         name: &str,
         arguments: Vec<Value>,
         span: Span,
-        callees: &std::rc::Rc<bn_ir::callee::CalleeTable>,
+        callees: &bn_ir::callee::CalleeTable,
         resolved: Option<&bn_ir::callee::Callee>,
     ) -> Result<Value, Diagnostic> {
         // The language intrinsics first: a counted FOR calls two of them on

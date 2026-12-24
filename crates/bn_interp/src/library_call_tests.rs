@@ -328,7 +328,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
     const TASK: &str = "a_task_panic_probe";
     super::callbacks::panic_test::arm(TASK);
     let callback = super::build_async_callback(
-        bn_ir::Module::default(),
+        bn_ir::validate_module(bn_ir::Module::default()).expect("a valid module"),
         TASK.to_owned(),
         Vec::new(),
         &bn_rt::arc::ArcCore::new(),

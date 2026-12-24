@@ -275,6 +275,7 @@ fn the_arc_verifier_reports_a_count_without_references() {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let mut output = Vec::new();
     let host = HostEnv::system(Vec::new());
+    let module = bn_ir::validate_module(module).expect("a valid module");
     let mut executor = Executor::new(&module, &mut input, &mut output, &host, None, None, None);
     let held = executor.register_allocation("Box", default_span());
     executor
@@ -366,6 +367,7 @@ fn a_default_for_a_type_without_one_is_an_uninitialized_value() {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let mut output = Vec::new();
     let host = HostEnv::system(Vec::new());
+    let module = bn_ir::validate_module(module).expect("a valid module");
     let mut executor = Executor::new(&module, &mut input, &mut output, &host, None, None, None);
     let pointer = Type::Pointer {
         element: Box::new(Type::Integer(IntegerType::Int32)),

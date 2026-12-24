@@ -17,7 +17,7 @@ use bn_diag::Diagnostic;
 use bn_source::Span;
 use bn_value::Value;
 
-use bn_ir::Module;
+use bn_ir::ValidatedModule;
 
 use crate::HostEnv;
 use bn_runtime::{Handle, Heap};
@@ -67,7 +67,7 @@ pub trait CoreContext {
 
     /// The validated IR being executed (import facts such as
     /// `filesystem_import`).
-    fn module(&self) -> &Module;
+    fn module(&self) -> &ValidatedModule;
 
     /// The host environment (policy view).
     fn host(&self) -> &HostEnv;

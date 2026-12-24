@@ -19,7 +19,6 @@ use std::path::Path;
 
 use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackValueKind};
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
-use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
 use bn_rt::host_table_abi::{
     ARC_FAILED, ARC_OK, ArcRelease, HostFiles, HostServices, NO_HANDLE as NO_OBJECT,
@@ -754,7 +753,7 @@ extern "C" fn interp_callback_trampoline(
 /// held until the task ends or is cancelled.
 #[must_use]
 pub(crate) fn build_async_callback(
-    module: Module,
+    module: bn_ir::ValidatedModule,
     task: String,
     arguments: Vec<bn_value::Value>,
     arc: &ArcCore,
@@ -792,7 +791,7 @@ pub(crate) fn build_async_callback(
 /// interpreter.
 #[must_use]
 pub(crate) fn build_callback(
-    module: Module,
+    module: bn_ir::ValidatedModule,
     task: String,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,

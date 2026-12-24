@@ -45,7 +45,7 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         (self.output, &mut self.arc)
     }
 
-    fn module(&self) -> &Module {
+    fn module(&self) -> &ValidatedModule {
         self.module
     }
 

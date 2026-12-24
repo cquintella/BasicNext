@@ -108,7 +108,7 @@ impl std::fmt::Debug for CallHost<'_> {
 }
 
 pub(crate) type CallbackHost<'a> = (
-    &'a bn_ir::Module,
+    &'a bn_ir::ValidatedModule,
     &'a crate::HostEnv,
     crate::task_output::TaskOutput,
 );

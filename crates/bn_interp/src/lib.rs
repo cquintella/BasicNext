@@ -404,9 +404,7 @@ type TextPositions = bn_core_text::scalar_cursor::ScalarCursors<std::sync::Weak<
 
 pub(crate) struct Executor<'a, 'debug> {
     text_position: std::cell::RefCell<TextPositions>,
-    pub(crate) module: &'a Module,
-    /// Every callee of the module, resolved on the first call (`bn_ir::callee`).
-    pub(crate) callees: std::cell::OnceCell<std::rc::Rc<bn_ir::callee::CalleeTable>>,
+    pub(crate) module: &'a ValidatedModule,
     pub(crate) stack_base: usize,
     pub(crate) stack_budget: usize,
     pub(crate) input: &'a mut dyn BufRead,
@@ -454,7 +452,7 @@ pub(crate) struct Executor<'a, 'debug> {
 
 impl<'a, 'debug> Executor<'a, 'debug> {
     fn new(
-        module: &'a Module,
+        module: &'a ValidatedModule,
         input: &'a mut dyn BufRead,
         output: &'a mut dyn Write,
         host: &'a HostEnv,
@@ -470,7 +468,6 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             text_position: std::cell::RefCell::new(TextPositions::new()),
             module,
             policy,
-            callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
@@ -563,7 +560,8 @@ pub fn execute_named_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
-    match execute_named_flow_with_host(module, name, arguments, &[], input, output, host)? {
+    let module = validate_module(module.clone())?;
+    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host)? {
         Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
         Flow::Stop(code) => {
             let code = i32::try_from(code).unwrap_or(i32::MAX);
@@ -578,7 +576,7 @@ pub fn execute_named_with_host(
 /// Runs `name` on a fresh module copy. The argument at the position of each of
 /// `shares` names that library object in the copy.
 fn execute_named_flow_with_host(
-    module: &Module,
+    module: &ValidatedModule,
     name: &str,
     mut arguments: Vec<Value>,
     shares: &[Option<bn_rt::arc::LibraryShare>],
@@ -586,8 +584,6 @@ fn execute_named_flow_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Flow, Diagnostic> {
-    let validated = validate_module(module.clone())?;
-    let module = validated.as_module();
     let function = module
         .functions
         .iter()
@@ -639,7 +635,7 @@ pub(crate) enum CallbackArgument {
 }
 
 pub(crate) fn execute_callback_with_host(
-    module: &Module,
+    module: &ValidatedModule,
     function: &bn_ir::Function,
     resolved_arguments: Vec<CallbackArgument>,
     input: &mut dyn BufRead,
@@ -702,7 +698,7 @@ pub fn execute_validated_with_host(
     host: &HostEnv,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -728,7 +724,7 @@ pub fn execute_validated_with_host_emitter(
     emitter: Option<&mut EventEmitter>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -771,7 +767,7 @@ pub(crate) fn execute_validated_with_host_debug(
     debug_hook: DebugHook<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -820,7 +816,7 @@ pub fn execute_validated_with_host_debug_control(
     debug_control: DebugControl<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -851,7 +847,7 @@ pub fn execute_validated_with_host_debugger(
     debug_trap: DebugTrap<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -874,7 +870,7 @@ struct Observers<'debug> {
 }
 
 fn execute_with_host_inner(
-    module: &Module,
+    module: &ValidatedModule,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
@@ -962,7 +958,7 @@ fn execute_with_host_inner(
 /// and discarded output. Libraries use it to run BN code off the main
 /// executor (library request callbacks).
 pub fn run_isolated<R>(
-    module: &Module,
+    module: &ValidatedModule,
     host: &HostEnv,
     f: impl FnOnce(&mut dyn provider::CoreContext) -> R,
 ) -> R {

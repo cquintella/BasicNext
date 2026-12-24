@@ -63,7 +63,7 @@ impl<'a> Executor<'a, '_> {
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
         let library = {
-            let callees = std::rc::Rc::clone(self.callees());
+            let callees = self.callees();
             let Some(bn_ir::callee::Callee::Library { module, .. }) = callees.callee(callee_name)
             else {
                 return None;

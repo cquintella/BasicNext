@@ -3,7 +3,7 @@ use std::io::Write;
 use bn_diag::DiagId;
 use bn_interp::HostEnv;
 use bn_interp::provider::{CoreContext, Provider};
-use bn_ir::Module;
+use bn_ir::{Module, ValidatedModule};
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
 use bn_types::IntegerType;
@@ -14,7 +14,7 @@ use super::NetProvider;
 struct TestCore {
     host: HostEnv,
     memory: Heap<Value>,
-    module: Module,
+    module: ValidatedModule,
     output: Vec<u8>,
     arc: bn_rt::arc::ArcCore,
 }
@@ -24,7 +24,7 @@ impl TestCore {
         Self {
             host,
             memory: Heap::default(),
-            module: Module::default(),
+            module: bn_ir::validate_module(Module::default()).expect("a valid module"),
             output: Vec::new(),
             arc: bn_rt::arc::ArcCore::default(),
         }
@@ -83,7 +83,7 @@ impl CoreContext for TestCore {
         (&mut self.output, &mut self.arc)
     }
 
-    fn module(&self) -> &Module {
+    fn module(&self) -> &ValidatedModule {
         &self.module
     }
 

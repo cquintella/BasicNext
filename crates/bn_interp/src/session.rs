@@ -255,9 +255,8 @@ impl InteractiveSession {
 
         let mut executor = Executor {
             text_position: std::cell::RefCell::new(crate::TextPositions::new()),
-            module,
+            module: validated,
             policy,
-            callees: std::cell::OnceCell::new(),
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
