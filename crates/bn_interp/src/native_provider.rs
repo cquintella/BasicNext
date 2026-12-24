@@ -662,8 +662,14 @@ impl NativeProvider {
         let report = frame.report_texts();
         let value = match outcome {
             Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
+                // Unpacked first: it takes over the `STRING` the library gave.
                 let raw = crate::library_call::unpack_callback_result(kind, bits, ptr);
-                coerce_await_result(raw, ty)
+                let expected = bn_types::task_result::expected_tag(ty);
+                if expected == bn_types::task_result::DISCARD || kind as i32 == expected {
+                    coerce_await_result(raw, ty)
+                } else {
+                    await_type_error()
+                }
             }
             Ok(_) => Value::Null,
             Err(_) => error_value(&self.library, &report),
@@ -739,6 +745,18 @@ impl Provider for NativeProvider {
     ) -> Option<Result<Value, Diagnostic>> {
         self.call_await_shared(core, ticket, timeout, ty, span)
     }
+}
+
+/// The `Error` of an `AWAIT` into a type that is not the task's (`0.7.md`,
+/// "Result type `T`"), as `bn_rt_await_result_check` records it for `bnc`.
+fn await_type_error() -> Value {
+    Value::domain_error(
+        bn_types::error_codes::TASK_DOMAIN,
+        bn_rt::task_abi::STATUS_INVALID_ARGUMENT,
+        bn_rt::task_abi::OPERATION_AWAIT,
+        bn_catalog::text("frontend", "msg.await_result_type"),
+        bn_catalog::text("frontend", "msg.await_result_type_cause"),
+    )
 }
 
 pub(crate) fn coerce_await_result(value: Value, expected: &bn_types::Type) -> Value {

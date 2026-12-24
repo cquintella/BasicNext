@@ -349,6 +349,20 @@ pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mu
 /// name is not valid UTF-8 (`*out` null); [`HOST_ERR_OTHER`] otherwise.
 pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
 
+/// Calls an action with its word when the module copy of this call ends.
+pub type BnCopyEndAction = extern "C" fn(u64);
+
+/// Registers `action` to run with `data` when the module copy that makes this
+/// call ends: a task or a library callback when it returns, the program at its
+/// end.
+///
+/// Consumer: a native provider whose state names the copy that holds it
+/// ([`bn_ctx::copy`]), as a lock does.
+/// Ownership/lifetime: `data` is a word, not a pointer the host keeps alive;
+/// the action runs once, on the thread of the copy, after its code.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null `action`.
+pub type BnCopyAtEnd = extern "C" fn(*mut c_void, Option<BnCopyEndAction>, u64) -> i32;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -380,6 +394,7 @@ pub struct bn_host_v1 {
     pub dir_create_all: BnDirCreateAll,
     pub file_create_staged: BnFileCreateStaged,
     pub ffi_path: BnFfiPath,
+    pub copy_at_end: BnCopyAtEnd,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -398,6 +413,9 @@ pub struct bn_ctx {
     pub size: u32,
     pub host: *const bn_host_v1,
     pub host_context: *mut c_void,
+    /// The id of the module copy that makes the call, as an address nobody may
+    /// read: two calls of one copy have the same, no other copy ever has it.
+    /// Null from a host without module copies.
     pub copy: *mut c_void,
     pub report: *mut bn_report,
 }
@@ -448,6 +466,7 @@ impl bn_host_v1 {
         dir_create_all: BnDirCreateAll,
         file_create_staged: BnFileCreateStaged,
         ffi_path: BnFfiPath,
+        copy_at_end: BnCopyAtEnd,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -476,12 +495,13 @@ impl bn_host_v1 {
             dir_create_all,
             file_create_staged,
             ffi_path,
+            copy_at_end,
         }
     }
 }
 
 impl bn_ctx {
-    /// A context at version 0. `copy` is null until a host has a module copy.
+    /// A context at version 0, with no module copy ([`Self::of_copy`]).
     #[must_use]
     pub const fn new(
         host: *const bn_host_v1,
@@ -496,6 +516,13 @@ impl bn_ctx {
             copy: std::ptr::null_mut(),
             report,
         }
+    }
+
+    /// The same context for a call of the module copy `id`.
+    #[must_use]
+    pub fn of_copy(mut self, id: u64) -> Self {
+        self.copy = std::ptr::without_provenance_mut(usize::try_from(id).unwrap_or(0));
+        self
     }
 }
 

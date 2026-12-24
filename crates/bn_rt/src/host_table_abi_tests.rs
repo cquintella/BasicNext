@@ -101,3 +101,37 @@ fn ffi_path_lists_the_directories_of_the_policy_in_order() {
     );
     drop(guard);
 }
+
+/// A library names the copy that holds something by `bn_ctx.copy`, and learns
+/// its end by `copy_at_end`.
+#[allow(unsafe_code, reason = "reads the program context and its host table")]
+#[test]
+fn a_library_learns_the_end_of_the_copy_that_calls_it() {
+    static ENDED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+    extern "C" fn ended(copy: u64) {
+        ENDED.lock().unwrap().push(copy);
+    }
+    let call = || {
+        // SAFETY: the program context and its host table live for the process.
+        let (table, ctx) = unsafe {
+            let ctx = &*crate::host_abi::bn_abi_program_context();
+            (*ctx.host, *ctx)
+        };
+        let copy = u64::try_from(ctx.copy.addr()).expect("an id fits");
+        assert_eq!(
+            (table.copy_at_end)(ctx.host_context, Some(ended), copy),
+            bn_abi::BN_OK
+        );
+        assert_eq!(
+            (table.copy_at_end)(ctx.host_context, None, copy),
+            bn_abi::HOST_ERR_INVALID_INPUT
+        );
+        copy
+    };
+    let task = bn_copy_abi::run(call);
+    assert_ne!(task, 0);
+    assert_eq!(*ENDED.lock().unwrap(), [task]);
+    let program = call();
+    assert_ne!(program, task);
+    assert_eq!(*ENDED.lock().unwrap(), [task], "the program goes on");
+}

@@ -128,6 +128,10 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
         offset_of!(bn_host_v1, file_create_staged),
     ),
     metric("bn_host_v1.ffi_path", offset_of!(bn_host_v1, ffi_path)),
+    metric(
+        "bn_host_v1.copy_at_end",
+        offset_of!(bn_host_v1, copy_at_end),
+    ),
     metric("bn_ctx.sizeof", size_of::<bn_ctx>()),
     metric("bn_ctx.alignof", align_of::<bn_ctx>()),
     metric("bn_ctx.abi_version", offset_of!(bn_ctx, abi_version)),

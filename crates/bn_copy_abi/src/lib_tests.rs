@@ -46,3 +46,46 @@ fn each_thread_runs_its_own_copy() {
         .unwrap();
     assert_eq!(other, 0);
 }
+
+#[test]
+fn a_copy_keeps_one_id_that_no_other_copy_gets() {
+    let program = bn_copy_abi_id();
+    assert_ne!(program, 0);
+    assert_eq!(bn_copy_abi_id(), program);
+    let (first, nested) = run(|| {
+        let own = bn_copy_abi_id();
+        let nested = run(|| bn_copy_abi_id());
+        assert_eq!(bn_copy_abi_id(), own, "the nested copy gave the id back");
+        (own, nested)
+    });
+    let second = run(|| bn_copy_abi_id());
+    let elsewhere = std::thread::spawn(|| bn_copy_abi_id()).join().unwrap();
+    assert_eq!(bn_copy_abi_id(), program);
+    let ids = std::collections::BTreeSet::from([program, first, nested, second, elsewhere]);
+    assert_eq!(ids.len(), 5, "{ids:?}");
+}
+
+static ENDED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+extern "C" fn note_end(data: u64) {
+    ENDED.lock().unwrap().push(data);
+}
+
+#[test]
+fn the_actions_of_a_copy_run_once_when_it_ends_even_by_a_panic() {
+    run(|| {
+        at_end(note_end, 1);
+        run(|| at_end(note_end, 2));
+        assert_eq!(*ENDED.lock().unwrap(), [2], "only the inner copy ended");
+        at_end(note_end, 3);
+    });
+    assert_eq!(*ENDED.lock().unwrap(), [2, 3, 1]);
+    let unwound = std::panic::catch_unwind(|| {
+        run(|| {
+            at_end(note_end, 4);
+            panic!("the task panics");
+        });
+    });
+    assert!(unwound.is_err());
+    assert_eq!(*ENDED.lock().unwrap(), [2, 3, 1, 4]);
+}

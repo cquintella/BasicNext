@@ -38,6 +38,7 @@ signatures! {
     ARC_REGISTER = "bn_rt_arc_register"(Ptr, Ptr, I32, I32) -> I64;
     ARC_RELEASE = "bn_rt_arc_release"(I64, I32, I32) -> I32;
     ARC_RETAIN = "bn_rt_arc_retain"(I64, I32, I32) -> I32;
+    AWAIT_RESULT_CHECK = "bn_rt_await_result_check"(I32, Ptr, I32) -> I32;
     BOXED_ALLOC = "bn_rt_boxed_alloc"(I64) -> Ptr;
     BOXED_RELEASE = "bn_rt_boxed_release"(Ptr) -> I32;
     BOXED_RETAIN = "bn_rt_boxed_retain"(Ptr) -> I32;

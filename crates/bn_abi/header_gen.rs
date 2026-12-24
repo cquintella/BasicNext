@@ -44,7 +44,7 @@ fn generate_header(source: &str) -> String {
     header.push_str("#define BN_HOST_ERR_INTERRUPTED (-8)\n");
     header.push_str("#define BN_HOST_ERR_WRITE_ZERO (-9)\n");
     header.push_str("#define BN_HOST_ERR_OTHER (-10)\n\n");
-    header.push_str("typedef void (*BnLibraryDestructor)(void *);\n\n");
+    header.push_str("typedef void (*BnLibraryDestructor)(void *);\ntypedef void (*BnCopyEndAction)(uint64_t);\n\n");
     for record in &records {
         write_header(
             &mut header,
@@ -275,6 +275,7 @@ fn c_type(ty: &str) -> String {
         "*const bn_ctx" => "const bn_ctx *",
         "*mut bn_ctx" => "bn_ctx *",
         "BnLibraryDestructor" | "Option<BnLibraryDestructor>" => "BnLibraryDestructor",
+        "Option<BnCopyEndAction>" => "BnCopyEndAction",
         other => panic!("no C spelling for ABI type {other}"),
     }
     .to_owned()

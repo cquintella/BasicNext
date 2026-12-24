@@ -11,6 +11,7 @@ fn embedded_registry_has_accepted_defaults() {
     assert_eq!(dispatch.worker_count, 8);
     assert_eq!(dispatch.worker_count_max, 64);
     assert_eq!(dispatch.pending_tickets_max, 1_024);
+    assert_eq!(dispatch.queue_threads_max, 256);
     assert_eq!(dispatch.timeout_max_ms, 60_000);
 }
 

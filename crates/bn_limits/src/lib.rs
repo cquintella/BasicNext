@@ -86,9 +86,10 @@ pub struct DispatchLimits {
     pub worker_count_max: usize,
     pub pending_tickets: usize,
     pub pending_tickets_max: usize,
+    /// Worker threads of all the live queues of a program.
+    pub queue_threads_max: usize,
     pub timeout_min_ms: i128,
     pub timeout_max_ms: i128,
-    pub output_max_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -121,9 +122,9 @@ fn core_limits() -> &'static CoreLimits {
                 worker_count_max: 64,
                 pending_tickets: 1_024,
                 pending_tickets_max: 4_096,
+                queue_threads_max: 256,
                 timeout_min_ms: 1,
                 timeout_max_ms: 60_000,
-                output_max_bytes: 8_388_608,
             },
         })
     })
@@ -176,9 +177,9 @@ fn parse_registry(text: &str) -> Result<CoreLimits, String> {
             worker_count_max: get_usize("dispatch", "worker_count_max")?,
             pending_tickets: get_usize("dispatch", "pending_tickets_default")?,
             pending_tickets_max: get_usize("dispatch", "pending_tickets_max")?,
+            queue_threads_max: get_usize("dispatch", "queue_threads_max")?,
             timeout_min_ms: get_i128("dispatch", "timeout_min_ms")?,
             timeout_max_ms: get_i128("dispatch", "timeout_max_ms")?,
-            output_max_bytes: get_usize("dispatch", "output_max_bytes")?,
         },
     };
 
@@ -188,7 +189,7 @@ fn parse_registry(text: &str) -> Result<CoreLimits, String> {
         || limits.dispatch.worker_count > limits.dispatch.worker_count_max
         || limits.dispatch.pending_tickets > limits.dispatch.pending_tickets_max
         || limits.dispatch.timeout_min_ms > limits.dispatch.timeout_max_ms
-        || limits.dispatch.output_max_bytes == 0
+        || limits.dispatch.worker_count_max > limits.dispatch.queue_threads_max
     {
         return Err("registry default exceeds maximum".into());
     }

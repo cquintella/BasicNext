@@ -174,6 +174,14 @@ extern "C" fn ffi_path(_host: *mut c_void, _index: u32, _out: *mut *mut c_char) 
     BN_OK
 }
 
+extern "C" fn copy_at_end(
+    _host: *mut c_void,
+    _action: Option<bn_abi::BnCopyEndAction>,
+    _data: u64,
+) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -200,6 +208,7 @@ fn host_table() -> bn_host_v1 {
         dir_create_all,
         file_create_staged,
         ffi_path,
+        copy_at_end,
     )
 }
 

@@ -29,7 +29,9 @@ const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
 const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
 
 const STATUS_OK: i32 = 0;
-const STATUS_INVALID_ARGUMENT: i32 = 1;
+pub const STATUS_INVALID_ARGUMENT: i32 = 1;
+/// `Error.Operation` of a failure of `AWAIT` itself.
+pub const OPERATION_AWAIT: &str = "AWAIT";
 const STATUS_TIMEOUT: i32 = 2;
 const STATUS_SATURATED: i32 = 4;
 /// A task failed: its body reported an error or panicked.
@@ -719,7 +721,7 @@ fn await_result(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> i32 {
-    const OPERATION: &str = "AWAIT";
+    const OPERATION: &str = OPERATION_AWAIT;
     if !initialize_await_slots(out_result, out_error) {
         return record_error(
             ctx,
@@ -800,11 +802,12 @@ fn await_result(
         );
     }
     if expected_tag != bn_types::task_result::DISCARD && result.kind as i32 != expected_tag {
-        return record_error(
+        return report_failure(
             ctx,
             STATUS_INVALID_ARGUMENT,
             OPERATION,
             bn_catalog::text("frontend", "msg.await_result_type"),
+            bn_catalog::text("frontend", "msg.await_result_type_cause"),
         );
     }
     if !out_result.is_null() {
@@ -813,6 +816,50 @@ fn await_result(
         unsafe { out_result.write(result) };
     }
     STATUS_OK
+}
+
+/// `status`, or the failure of an `AWAIT` whose result a library gave in a type
+/// other than the program's (`0.7.md`, "Result type `T`"): `expected` is its
+/// [`bn_types::task_result::expected_tag`]. The caller owns `result`, so a
+/// refused `STRING` is released here and the slot left empty.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export reading and clearing the caller's result slot"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_await_result_check(
+    status: i32,
+    result: *mut BnCallbackValue,
+    expected: i32,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(STATUS_INVALID_ARGUMENT, || {
+        if status != STATUS_OK
+            || expected == bn_types::task_result::DISCARD
+            || result.is_null()
+            || !result.is_aligned()
+        {
+            return status;
+        }
+        // SAFETY: `result` is non-null and aligned, and a zero status means the library wrote it.
+        let value = unsafe { result.read() };
+        if value.kind as i32 == expected {
+            return status;
+        }
+        let text = result_string(&value);
+        if !text.is_null() {
+            bn_rt_str_release(text);
+        }
+        // SAFETY: the slot is the caller's and writable.
+        unsafe { result.write(BnCallbackValue::null()) };
+        crate::error_abi::set_forwarded_report(
+            bn_types::error_codes::TASK_DOMAIN,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION_AWAIT,
+            bn_catalog::text("frontend", "msg.await_result_type"),
+            bn_catalog::text("frontend", "msg.await_result_type_cause"),
+        );
+        STATUS_INVALID_ARGUMENT
+    })
 }
 
 /// The library objects among the arguments of a compiled task, by position

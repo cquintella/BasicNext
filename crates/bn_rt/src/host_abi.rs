@@ -211,11 +211,10 @@ pub extern "C" fn bn_abi_program_context_init(ctx: *mut bn_ctx, report: *mut bn_
         unsafe { report.write(bn_report::empty()) };
         // SAFETY: `ctx` was checked non-null and aligned, and is owned by the caller's frame.
         unsafe {
-            ctx.write(bn_ctx::new(
-                &raw const PROGRAM_HOST,
-                std::ptr::null_mut(),
-                report,
-            ));
+            ctx.write(
+                bn_ctx::new(&raw const PROGRAM_HOST, std::ptr::null_mut(), report)
+                    .of_copy(bn_copy_abi::bn_copy_abi_id()),
+            );
         }
     });
 }
@@ -232,6 +231,7 @@ pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
             let slot = &mut *slot.borrow_mut();
             slot.ctx.host = &raw const PROGRAM_HOST;
             slot.ctx.report = &raw mut slot.report;
+            slot.ctx = slot.ctx.of_copy(bn_copy_abi::bn_copy_abi_id());
             &raw const slot.ctx
         })
     })

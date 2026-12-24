@@ -205,6 +205,7 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         dir_create_all::<S>,
         file_create_staged::<S>,
         ffi_path::<S>,
+        crate::copy_end_abi::copy_at_end,
     )
 }
 

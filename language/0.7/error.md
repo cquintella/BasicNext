@@ -63,6 +63,11 @@ The fields are immutable. `Domain`, `Code`, `Operation`, and `Message` are ident
 every backend and host for the same failure; `Cause` may carry
 operating-system text, which differs between hosts.
 
+An `Error` a task or a library callback returns crosses to its caller with each
+text field cut to its first 4,095 bytes of UTF-8, at a character boundary, the
+same on every backend (BDFL decision, 2026-12-23). Shorter texts, and an
+`Error` that stays in its copy of the program, are unchanged.
+
 `PRINT` of an `Error` writes
 `Error <Code> in <Operation>: <Message> (cause: <Cause>)`.
 

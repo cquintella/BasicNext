@@ -38,6 +38,7 @@ pub mod arc_abi;
 pub mod civil;
 mod clock;
 mod console;
+mod copy_end_abi;
 pub mod cpu;
 pub mod env;
 pub mod error_abi;

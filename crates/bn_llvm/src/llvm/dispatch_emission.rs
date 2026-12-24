@@ -294,41 +294,35 @@ pub(crate) fn lower_dispatch_emission(
                 }
                 _ => &[],
             };
-            // The `bn_rt` value kind of the result and the type of its payload.
-            let kind = if integer_or_error(alternatives) {
-                Some((2, T::I64))
+            // The type of the payload; `VOID` has none.
+            let payload = if integer_or_error(alternatives) || boolean_or_error(alternatives) {
+                Some(T::I64)
             } else if float_or_error(alternatives) {
-                Some((3, T::Double))
+                Some(T::Double)
             } else if string_or_error(alternatives) {
-                Some((4, T::Ptr))
-            } else if boolean_or_error(alternatives) {
-                Some((1, T::I64))
+                Some(T::Ptr)
             } else {
                 None
             };
             text.assign(format!("dispatchrc{d}"), call);
             crate::native_call::emit_adopt_report(text, d);
-            if !is_core_task {
-                crate::ir::write_declarations(text, &[&crate::runtime_abi::TASK_OUTPUT_FORWARD]);
-                text.emit(crate::runtime_abi::TASK_OUTPUT_FORWARD.call([]));
-            }
-            match kind {
-                Some((kind, payload)) => {
-                    emit_dispatch_result(
-                        text,
-                        d,
-                        &O::reg(format!("dispatchrc{d}")),
-                        kind,
-                        &payload,
-                        block_id,
-                        state,
-                    );
-                }
-                None => crate::host_results::emit_void_result(
-                    text,
-                    *destination,
-                    &O::reg(format!("dispatchrc{d}")),
-                ),
+            // The core task checks the type itself, before it hands the value over.
+            let status = if is_core_task {
+                r("rc")
+            } else {
+                use crate::runtime_abi::{AWAIT_RESULT_CHECK, TASK_OUTPUT_FORWARD};
+                crate::ir::write_declarations(text, &[&TASK_OUTPUT_FORWARD, &AWAIT_RESULT_CHECK]);
+                text.emit(TASK_OUTPUT_FORWARD.call([]));
+                let expected = bn_types::task_result::expected_tag(ty);
+                text.assign(
+                    format!("dispatchchecked{d}"),
+                    AWAIT_RESULT_CHECK.call([r("rc"), r("result"), O::int(i64::from(expected))]),
+                );
+                r("checked")
+            };
+            match payload {
+                Some(payload) => emit_dispatch_result(text, d, &status, &payload, block_id, state),
+                None => crate::host_results::emit_void_result(text, *destination, &status),
             }
         }
         _ => return false,
@@ -336,14 +330,13 @@ pub(crate) fn lower_dispatch_emission(
     true
 }
 
-/// The `T OR Error` of an `AWAIT`: `%dispatchresult{d}` holds the value of
-/// `kind` 8 bytes in. On failure slot 1 is the `Error` the runtime recorded
+/// The `T OR Error` of an `AWAIT`: `%dispatchresult{d}` holds the value, of the
+/// type of `T`, 8 bytes in when `rc` is 0. On failure slot 1 is the `Error` the runtime recorded
 /// and slot 2 its code, as `emit_status_result` builds them.
 fn emit_dispatch_result(
     text: &mut crate::ir::LlvmModule,
     d: u32,
     rc: &O,
-    kind: i64,
     payload: &T,
     block_id: BlockId,
     state: &mut EmissionState,
@@ -365,11 +358,6 @@ fn emit_dispatch_result(
     state.control_flow.label(text, failure.clone());
     text.emit(I::Br { dest: join.clone() });
     state.control_flow.label(text, success.clone());
-    text.assign(format!("dispatchkind{d}"), I::load(T::I32, r("result")));
-    text.assign(
-        format!("dispatchok{d}"),
-        I::icmp(ICmpCond::Eq, T::I32, r("kind"), O::int(kind)),
-    );
     let at = vec![(T::I64, O::int(0)), (T::I32, O::int(2))];
     text.assign(
         format!("dispatchpayload{d}"),
@@ -388,16 +376,6 @@ fn emit_dispatch_result(
     };
     text.emit(I::Br { dest: join.clone() });
     state.control_flow.label(text, join);
-    text.assign(
-        format!("dispatchgood{d}"),
-        I::Phi {
-            ty: T::I1,
-            incoming: vec![
-                (r("ok"), success.clone()),
-                (O::bool(false), failure.clone()),
-            ],
-        },
-    );
     let payload_type = if *payload == T::Ptr { T::Ptr } else { T::I64 };
     text.assign(
         format!("dispatchsafevalue{d}"),
@@ -407,7 +385,7 @@ fn emit_dispatch_result(
         },
     );
     let value = r("safevalue");
-    let flag = I::binary(BinaryOp::Xor, T::I1, r("good"), O::bool(true));
+    let flag = I::binary(BinaryOp::Xor, T::I1, r("rcok"), O::bool(true));
     text.assign(format!("dispatcherrorflag{d}"), flag);
     let wide = I::cast(CastOp::ZExt, T::I1, r("errorflag"), T::I32);
     text.assign(format!("dispatcherrint{d}"), wide);

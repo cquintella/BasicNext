@@ -201,6 +201,10 @@ Interpret and compile must agree on these observables for the support subset.
 - **C library directories** (BDFL decision, 2026-12-23). One slot appended to `bn_host_v1` after `file_create_staged` gives a native library that loads C shared objects by name the directories to search, in order: the `--ffi-path` options of `bni run`, then `host.libraries.ffi_paths` ([0.7.md](0.7.md#c-library-directories)).
   - `ffi_path(host, index, out) -> i32` writes the directory at `index`, counted from `0`, into `*out` as a host-owned `STRING` the library releases with `string_release`; the empty text marks the end of the list. A null `out`, or a directory whose name is not valid UTF-8, returns `HOST_ERR_INVALID_INPUT` with nothing to release.
   - A library checks the table's `abi_version` and readable `size` before calling the slot; a host without it has no such directories.
+- **End of a module copy** (BDFL decision, 2026-12-23). A library whose state belongs to the program that holds it (a lock, for example) names the holder by its module copy, never by its thread: one thread runs many copies ([0.7.md](0.7.md), "Isolation and conformance").
+  - `bn_ctx.copy` is the id of the module copy that makes the call, carried as an address nobody may read: every call of one copy has the same id, and no other copy of the process ever has it. Null means a host without module copies.
+  - `copy_at_end(host, action, data) -> i32`, the slot after `ffi_path`, runs `action(data)` once when the module copy of this call ends: a task or a library callback when it returns, stops, or fails; the last action registered runs first, on the thread of the copy, after its code. `data` is a word the host only hands back. A null `action` returns `HOST_ERR_INVALID_INPUT`.
+  - A library checks the table's `abi_version` and readable `size` before calling the slot; without it, a library must refuse what depends on the end of a copy.
 
 ### 3. Method dispatch, interfaces, and static initialization
 
@@ -856,6 +860,7 @@ bn_rt_sqlite_open_existing
 bn_rt_sqlite_open_read_only
 bn_rt_sqlite_query
 bn_rt_sqlite_rollback
+bn_rt_await_result_check
 bn_rt_task_adopt
 bn_rt_task_copy_enter
 bn_rt_task_copy_leave

@@ -288,6 +288,7 @@ impl<'a> LibraryCall<'a> {
         self.ctx.host = &raw const self.host;
         self.ctx.host_context = host_context;
         self.ctx.report = &raw mut self.report;
+        self.ctx = self.ctx.of_copy(bn_copy_abi::bn_copy_abi_id());
         (host_context, self.host)
     }
 
