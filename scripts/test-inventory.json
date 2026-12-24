@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::answer_tests::the_start_of_a_next_request_does_not_cut_the_answer_being_sent",
+    "bn_web::rlib/bn_web::web::answer_tests::an_answer_being_sent_is_no_idle_connection",
     "bn::test/frontend::diagnostic_codes::semantic::await_without_a_type",
     "bn::test/programs::task_parity::await_as_a_type_is_that_type_or_error_in_any_expression",
     "bn_web::rlib/bn_web::web::sessions_tests::a_rotation_without_entropy_keeps_the_session_and_its_values",
