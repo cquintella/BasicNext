@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_replies::a_reply_without_a_body_is_not_above_the_maximum",
     "bn_web::test/web_connections::silent_connections_do_not_keep_the_others_waiting",
     "bn_web::rlib/bn_web::http::deadline_tests::a_connection_without_a_whole_request_ends_at_the_header_timeout",
     "bn_web::rlib/bn_web::web::tests::a_listener_that_panics_leaves_the_server_failed",
