@@ -750,12 +750,13 @@ impl Provider for NativeProvider {
 /// The `Error` of an `AWAIT` into a type that is not the task's (`0.7.md`,
 /// "Result type `T`"), as `bn_rt_await_result_check` records it for `bnc`.
 fn await_type_error() -> Value {
+    let [message, cause] = bn_rt::task_abi::await_type_texts();
     Value::domain_error(
         bn_types::error_codes::TASK_DOMAIN,
         bn_rt::task_abi::STATUS_INVALID_ARGUMENT,
         bn_rt::task_abi::OPERATION_AWAIT,
-        bn_catalog::text("frontend", "msg.await_result_type"),
-        bn_catalog::text("frontend", "msg.await_result_type_cause"),
+        message,
+        cause,
     )
 }
 

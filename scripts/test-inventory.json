@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_stop::a_diagnostic_in_a_handler_fails_its_request_and_stays_out_of_the_reply",
     "bn::test/programs::destructor_stop::a_store_over_the_last_reference",
     "bn::test/programs::destructor_stop::the_end_of_a_block",
     "bn::test/programs::destructor_stop::a_temporary_of_a_call_a_condition_and_a_short_circuit",

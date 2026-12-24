@@ -846,13 +846,8 @@ fn await_result(
         );
     }
     if expected_tag != bn_types::task_result::DISCARD && result.kind as i32 != expected_tag {
-        return report_failure(
-            ctx,
-            STATUS_INVALID_ARGUMENT,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.await_result_type"),
-            bn_catalog::text("frontend", "msg.await_result_type_cause"),
-        );
+        let [message, cause] = await_type_texts();
+        return report_failure(ctx, STATUS_INVALID_ARGUMENT, OPERATION, message, cause);
     }
     if !out_result.is_null() {
         retain_await_result(result);
@@ -895,15 +890,24 @@ pub extern "C" fn bn_rt_await_result_check(
         }
         // SAFETY: the slot is the caller's and writable.
         unsafe { result.write(BnCallbackValue::null()) };
+        let [message, cause] = await_type_texts();
         crate::error_abi::set_forwarded_report(
             bn_types::error_codes::TASK_DOMAIN,
             STATUS_INVALID_ARGUMENT,
             OPERATION_AWAIT,
-            bn_catalog::text("frontend", "msg.await_result_type"),
-            bn_catalog::text("frontend", "msg.await_result_type_cause"),
+            message,
+            cause,
         );
         STATUS_INVALID_ARGUMENT
     })
+}
+
+/// `Message` and `Cause` of an `AWAIT` into a type that is not the task's
+/// (`0.7.md`, "Result type `T`"), in both backends.
+#[must_use]
+pub fn await_type_texts() -> [&'static str; 2] {
+    ["msg.await_result_type", "msg.await_result_type_cause"]
+        .map(|key| bn_catalog::text("frontend", key))
 }
 
 /// The library objects among the arguments of a compiled task, by position
