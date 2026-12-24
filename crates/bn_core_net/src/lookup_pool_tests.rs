@@ -122,10 +122,6 @@ fn the_ceiling_refuses_lookups_past_the_places_in_flight() {
 fn an_answer_in_time_is_returned_and_gives_its_place_back() {
     let pool = LookupPool::new(WORKERS, IN_FLIGHT_MAX).expect("start the pool");
     assert_eq!(pool.run(Duration::from_secs(5), || 42), Ok(Some(42)));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while pool.in_flight() > 0 && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(1));
-    }
     // The place is given back when the worker drops the job, just after it
     // sends the answer: wait for that instead of racing it.
     let deadline = Instant::now() + Duration::from_secs(5);
