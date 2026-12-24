@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_entry_failures::a_resume_refuses_a_local_file_it_cannot_take",
+    "bn_web::test/web_entry_failures::a_session_store_refuses_an_idle_time_out_of_range",
+    "bn_web::test/web_entry_failures::an_object_made_from_unusable_input_reports_it_at_its_first_use",
+    "bn_web::test/web_entry_failures::every_default_at_the_boundary_says_why",
     "bn_web::test/web_log_fields::access_records_carry_duration_request_id_and_safe_headers",
     "bn_ir::lib/bn_ir::binding::tests::a_library_runs_tasks_only_through_a_queue_that_takes_a_callback",
     "bn_rt::lib/bn_rt::host_abi::tests::file_seek_dir_create_all_and_file_create_staged_follow_policy",
