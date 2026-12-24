@@ -159,6 +159,13 @@ impl ReplSession {
         // An interrupt that came while no turn ran does not cancel this one.
         self.cancel_token
             .store(false, std::sync::atomic::Ordering::Release);
+        let source_file = SourceFile::new("<session>", source);
+        self.session
+            .show_run_diagnostics(bn_interpret_driver::run::run_diagnostics(
+                source_file.clone(),
+                None,
+                options.clone(),
+            ));
         let outcome = match terminal {
             Some((input, output)) => InteractiveCoordinator::execute_turn_with_io(
                 &mut self.accumulator,
@@ -176,7 +183,6 @@ impl ReplSession {
 
         match outcome {
             TurnOutcome::CompilationFailure(diag) => {
-                let source_file = SourceFile::new("<session>", source);
                 let formatted = present_diagnostic(&diag, &source_file, None, options);
                 ExecutionOutcome::Failure {
                     stdout: String::new(),
@@ -184,7 +190,6 @@ impl ReplSession {
                 }
             }
             TurnOutcome::RuntimeFailure { stdout, diagnostic } => {
-                let source_file = SourceFile::new("<session>", source);
                 let formatted = present_diagnostic(&diagnostic, &source_file, None, options);
                 ExecutionOutcome::Failure {
                     stdout,

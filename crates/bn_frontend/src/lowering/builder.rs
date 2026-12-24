@@ -78,6 +78,7 @@ impl<'a> Builder<'a> {
             session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),
+            checks_releases: true,
             value_types: HashMap::new(),
             weak_locals: HashSet::new(),
             parameters: HashSet::new(),

@@ -775,13 +775,15 @@ pub extern "C" fn bn_rt_str_char_utf8(code: i64) -> u64 {
 
 mod scalar_index;
 
-/// Returns `STRING[index]` as one NUL-terminated UTF-8 scalar packed in native byte order.
+/// What [`bn_rt_str_index_utf8`] returns outside the text. No character packs to
+/// it: a UTF-8 byte is never `0xFF`.
+const NO_CHARACTER: u64 = u64::MAX;
+
+/// Returns `STRING[index]` as one NUL-terminated UTF-8 scalar packed in native
+/// byte order; outside the text, prints the site's diagnostic (`trap`) and
+/// returns [`NO_CHARACTER`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-#[expect(
-    clippy::exit,
-    reason = "a runtime trap ends the program: the language's defined outcome of this failure"
-)]
 pub extern "C" fn bn_rt_str_index_utf8(
     text: *const c_char,
     index: i32,
@@ -795,7 +797,7 @@ pub extern "C" fn bn_rt_str_index_utf8(
         let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
         let length = i128::try_from(valid_text.chars().count()).unwrap_or(i128::MAX);
         trap_abi::report(trap, [index.into(), length]);
-        std::process::exit(1);
+        return NO_CHARACTER;
     };
     pack_utf8(character)
 }

@@ -93,10 +93,28 @@ impl Builder<'_> {
         }
     }
 
-    /// After a call that may have stopped (0.7.md, "`STOP`"): when it did,
-    /// release this function's temporaries and open scopes, and stop with
-    /// the same code, so every running function releases its locals,
-    /// innermost first. The values stay owned on the path that goes on.
+    /// Whether releasing `value` may run a `DESTRUCTOR` of the program, which
+    /// may `STOP`: a class object, or a value that holds one. A program
+    /// without a `DESTRUCTOR` has no such release.
+    fn release_may_run_destructor(&self, value: ValueId) -> bool {
+        self.methods.has_destructors()
+            && self
+                .value_types
+                .get(&value)
+                .is_some_and(|ty| self.is_arc(ty) && may_hold_object(ty))
+    }
+
+    /// Turns off the check after each release, for a body that must finish
+    /// its releases whatever a `DESTRUCTOR` does: the caller checks.
+    pub(crate) const fn defer_release_checks(&mut self) {
+        self.checks_releases = false;
+    }
+
+    /// After a call or a release that may have stopped (0.7.md, "`STOP`"):
+    /// when it did, release this function's temporaries and open scopes, and
+    /// stop with the same code, so every running function releases its
+    /// locals, innermost first. The values stay owned on the path that goes
+    /// on.
     pub(crate) fn stop_check(&mut self, span: Span) {
         let stopping = self.value();
         let callee = self.function_constant(bn_ir::names::STOPPING, span);
@@ -117,6 +135,8 @@ impl Builder<'_> {
             else_block: next,
         });
         self.current = landing;
+        // This path already stops, so its own releases need no check.
+        let checks_releases = std::mem::replace(&mut self.checks_releases, false);
         for (value, span) in self.owned.clone().into_iter().rev() {
             self.emit(Instruction::Release {
                 value,
@@ -144,6 +164,7 @@ impl Builder<'_> {
             span,
         });
         self.blocks[self.current.0 as usize].terminator = Some(Terminator::Stop { code });
+        self.checks_releases = checks_releases;
         self.current = next;
     }
 
@@ -224,47 +245,49 @@ impl Builder<'_> {
     /// Releases held `FOR EACH` collections pushed since `from` without
     /// draining `self.held`, for `EXIT`/`CONTINUE` jumping past inner loops.
     pub(crate) fn release_held_from(&mut self, from: usize) {
-        let pending = self.held[from..].to_vec();
-        for (value, span) in pending.into_iter().rev() {
+        let held = self.held.clone();
+        while self.held.len() > from
+            && let Some((value, span)) = self.held.pop()
+        {
             self.emit(Instruction::Release {
                 value,
                 destructor: None,
                 span,
             });
         }
+        self.held = held;
     }
 
     /// Releases values a loop is holding, except `keep` (a `RETURN` of the
     /// vector itself). The loop's exit blocks are not on this path.
     pub(crate) fn release_held(&mut self, keep: Option<ValueId>) {
         // Other exits from the same loop still need this cleanup.
-        let pending = self.held.clone();
-        for (value, span) in pending {
-            if Some(value) == keep {
-                continue;
-            }
+        let held = self.held.clone();
+        while let Some(index) = position_except(&self.held, keep) {
+            let (value, span) = self.held.remove(index);
             self.emit(Instruction::Release {
                 value,
                 destructor: None,
                 span,
             });
         }
+        self.held = held;
     }
 
     /// Releases the owned values nothing consumed (temporaries), except
     /// `keep` (the value a `RETURN` hands to the caller).
     pub(crate) fn release_temporaries(&mut self, keep: Option<ValueId>) {
-        let pending = std::mem::take(&mut self.owned);
-        for (value, span) in pending {
-            if Some(value) == keep {
-                continue;
-            }
+        // One at a time: a `DESTRUCTOR` that stops leaves the others to the
+        // path that stops.
+        while let Some(index) = position_except(&self.owned, keep) {
+            let (value, span) = self.owned.remove(index);
             self.emit(Instruction::Release {
                 value,
                 destructor: None,
                 span,
             });
         }
+        self.owned.clear();
     }
 
     /// Records an ARC local of the innermost scope.
@@ -316,6 +339,11 @@ impl Builder<'_> {
             Instruction::Call { callee, span, .. } if self.may_run_program_code(*callee) => {
                 Some(*span)
             }
+            Instruction::Release { value, span, .. }
+                if self.checks_releases && self.release_may_run_destructor(*value) =>
+            {
+                Some(*span)
+            }
             _ => None,
         };
         self.blocks[self.current.0 as usize]
@@ -326,19 +354,34 @@ impl Builder<'_> {
         }
     }
 
+    /// Releases the temporaries pushed since `owned_from`. A `DESTRUCTOR` among
+    /// them may end the current block, so a caller that names its block reads
+    /// `current` after this.
+    pub(crate) fn release_owned_since(&mut self, owned_from: usize) {
+        while self.owned.len() > owned_from {
+            let (value, span) = self.owned.remove(owned_from);
+            self.emit(Instruction::Release {
+                value,
+                destructor: None,
+                span,
+            });
+        }
+    }
+
+    /// Checks a release that `release_on_arrival` put at the start of the
+    /// current block.
+    pub(crate) fn check_arrival(&mut self, value: ValueId, span: Span) {
+        if self.checks_releases && self.release_may_run_destructor(value) {
+            self.stop_check(span);
+        }
+    }
+
     /// Ends the current block while releasing only temporaries pushed since
     /// `owned_from`, preserving enclosing expression temporaries across
     /// internal control-flow diamonds (such as short-circuit `AND`/`OR`).
     pub(crate) fn terminate_releasing_since(&mut self, terminator: Terminator, owned_from: usize) {
         if !self.terminated() {
-            let pending = self.owned.drain(owned_from..).collect::<Vec<_>>();
-            for (value, span) in pending {
-                self.emit(Instruction::Release {
-                    value,
-                    destructor: None,
-                    span,
-                });
-            }
+            self.release_owned_since(owned_from);
         }
         self.blocks[self.current.0 as usize].terminator = Some(terminator);
     }
@@ -380,5 +423,24 @@ impl Builder<'_> {
             span,
         });
         destination
+    }
+}
+
+/// The first value of `values` other than `keep`.
+fn position_except(values: &[(ValueId, Span)], keep: Option<ValueId>) -> Option<usize> {
+    values.iter().position(|(value, _)| Some(*value) != keep)
+}
+
+/// Whether a counted value of `ty` is an object or may hold one: not a
+/// `STRING`, an `Error`, a `Task`, or a `HOST` handle.
+fn may_hold_object(ty: &Type) -> bool {
+    match ty {
+        Type::String => false,
+        Type::Named(name) => {
+            name != "Error" && name != "Task" && !bn_ir::names::is_counted_host_handle(name)
+        }
+        Type::Vector { element, .. } => may_hold_object(element),
+        Type::Alternative(members) => members.iter().any(may_hold_object),
+        _ => true,
     }
 }

@@ -135,6 +135,11 @@ struct EmissionState {
     /// lowering itself introduces (a member extracted to be printed) takes one
     /// from here, so it never collides with a real value.
     next_synthetic_value: u32,
+    /// The module has a task or a callback, which a diagnostic ends alone
+    /// (`run_exits`).
+    contains_runs: bool,
+    /// Some site of this function leaves through the exit of `run_exits`.
+    leaves_run: bool,
 }
 
 impl EmissionState {
@@ -155,6 +160,8 @@ impl EmissionState {
             synchronize_prints: false,
             return_llvm: crate::ir::LlvmType::Void,
             next_synthetic_value: 0,
+            contains_runs: false,
+            leaves_run: false,
         }
     }
 
@@ -320,14 +327,19 @@ pub fn lower_validated_module_with_link_metadata(
         let name = format!(".bn_policy_root{index}");
         text.global(crate::ir::LlvmGlobal::text(name, root, false));
     }
-    emit_preamble(&mut text, module, &functions, true, false, true);
+    let runs = run_exits::RunEntries::of(module, &functions);
+    emit_preamble(&mut text, module, &functions, &runs, true, false, true);
+    let owned = (!runs.is_empty()).then(|| bn_ir::OwnedValues::new(module));
     for (function, analysis) in &functions {
+        let frame = owned
+            .as_ref()
+            .map(|owned| run_exits::FrameOwnership::of(owned, module, function, analysis));
         emit_function(
             &mut text,
             module,
             function,
             analysis,
-            true,
+            frame.as_ref(),
             policy,
             debug.is_some(),
         )?;
@@ -510,6 +522,8 @@ mod arc_ops;
 mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
+#[path = "llvm/run_exits.rs"]
+mod run_exits;
 #[path = "llvm/vtables.rs"]
 mod vtables;
 use layout::llvm_type;

@@ -66,11 +66,10 @@ fn ffi_path_lists_the_directories_of_the_policy_in_order() {
     let mut policy = crate::policy::Policy::unrestricted();
     policy.set_ffi_option_paths(&[root.join("first"), root.join("second")]);
     crate::policy::install(&policy);
-    // SAFETY: the program context and its host table live for the process.
-    let (table, context) = unsafe {
-        let ctx = &*crate::host_abi::bn_abi_program_context();
-        (*ctx.host, ctx.host_context)
-    };
+    // SAFETY: the program context lives for the process.
+    let ctx = unsafe { *crate::host_abi::bn_abi_program_context() };
+    // SAFETY: so does its host table.
+    let table = unsafe { *ctx.host };
 
     for (index, expected) in [
         (0, root.join("first").display().to_string()),
@@ -80,23 +79,26 @@ fn ffi_path_lists_the_directories_of_the_policy_in_order() {
     ] {
         let mut text = std::ptr::null_mut();
         assert_eq!(
-            (table.ffi_path)(context, index, &raw mut text),
+            (table.ffi_path)(ctx.host_context, index, &raw mut text),
             bn_abi::BN_OK
         );
         let mut bytes = std::ptr::null();
         let mut length = 0;
         assert_eq!(
-            (table.string_bytes)(context, text, &raw mut bytes, &raw mut length),
+            (table.string_bytes)(ctx.host_context, text, &raw mut bytes, &raw mut length),
             bn_abi::BN_OK
         );
         let length = i64::try_from(length).expect("a directory name fits");
         // SAFETY: `bytes` borrows the live `text` for `length` bytes.
         let read = unsafe { bn_abi::string_slice(bytes, length) }.expect("a STRING view");
         assert_eq!(read, expected.as_bytes());
-        assert_eq!((table.string_release)(context, text), bn_abi::BN_OK);
+        assert_eq!(
+            (table.string_release)(ctx.host_context, text),
+            bn_abi::BN_OK
+        );
     }
     assert_eq!(
-        (table.ffi_path)(context, 0, std::ptr::null_mut()),
+        (table.ffi_path)(ctx.host_context, 0, std::ptr::null_mut()),
         bn_abi::HOST_ERR_INVALID_INPUT
     );
     drop(guard);
@@ -112,11 +114,10 @@ fn a_library_learns_the_end_of_the_copy_that_calls_it() {
         ENDED.lock().unwrap().push(copy);
     }
     let call = || {
-        // SAFETY: the program context and its host table live for the process.
-        let (table, ctx) = unsafe {
-            let ctx = &*crate::host_abi::bn_abi_program_context();
-            (*ctx.host, *ctx)
-        };
+        // SAFETY: the program context lives for the process.
+        let ctx = unsafe { *crate::host_abi::bn_abi_program_context() };
+        // SAFETY: so does its host table.
+        let table = unsafe { *ctx.host };
         let copy = u64::try_from(ctx.copy.addr()).expect("an id fits");
         assert_eq!(
             (table.copy_at_end)(ctx.host_context, Some(ended), copy),

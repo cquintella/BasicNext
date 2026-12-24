@@ -44,6 +44,7 @@ mod native_vector;
 mod numeric;
 pub mod provider;
 mod render;
+pub mod run_failure;
 pub mod session;
 mod stack;
 mod static_table;
@@ -120,6 +121,8 @@ pub struct HostEnv {
     hosts: provider::Providers,
     /// Where `EPRINT` writes.
     error_stream: error_stream::ErrorStream,
+    /// How a diagnostic ends a task or a callback; shared with them.
+    run_failures: run_failure::RunFailures,
     /// Files libraries hold open until `file_close`; shared with the program's tasks.
     library_files: LibraryFiles,
 }
@@ -146,6 +149,7 @@ impl Clone for HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            run_failures: self.run_failures.clone(),
             library_files: std::sync::Arc::clone(&self.library_files),
         }
     }
@@ -196,6 +200,7 @@ impl HostEnv {
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
             error_stream: error_stream::ErrorStream::standard(),
+            run_failures: run_failure::RunFailures::default(),
             library_files: LibraryFiles::default(),
         }
     }
@@ -900,7 +905,10 @@ fn execute_with_host_inner(
         emitter,
     );
     executor.debug_trap = debug_trap;
-    let flow = match executor.function(start, Vec::new()) {
+    let flow = match executor
+        .function(start, Vec::new())
+        .and_then(|flow| host.run_failures.check_program().map(|()| flow))
+    {
         Ok(flow) => flow,
         Err(diag) => {
             // What finished tasks wrote comes before the error report.

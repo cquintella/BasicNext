@@ -15,6 +15,7 @@ pub(crate) fn emit_preamble(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     functions: &[(&Function, LoweringAnalysis<'_>)],
+    runs: &super::run_exits::RunEntries,
     synchronize_prints: bool,
     needs_na: bool,
     calls_policy: bool,
@@ -33,9 +34,11 @@ pub(crate) fn emit_preamble(
                     .iter()
                     .any(|block| matches!(block.terminator, Terminator::Stop { .. }))
     });
-    if may_stop {
-        super::arc_runtime::emit_stop_globals(text);
-    }
+    let exits = super::arc_runtime::EarlyExits {
+        stops: may_stop || !runs.is_empty(),
+        contains: !runs.is_empty(),
+    };
+    super::arc_runtime::emit_stop_globals(text, exits);
     let mut uses_concat = false;
     // `Start` of a module that imports a capability calls the policy entry
     // points (`functions.rs`), which live in bn_rt.
@@ -183,7 +186,7 @@ pub(crate) fn emit_preamble(
         BTreeSet::new()
     };
     if uses_arc {
-        super::arc_runtime::emit_glue(text, module, &allocated);
+        super::arc_runtime::emit_glue(text, module, &allocated, exits);
     } else {
         super::arc_runtime::emit_witness_glue(text, module);
     }
@@ -229,64 +232,38 @@ pub(crate) fn emit_preamble(
         .map(|intrinsic| -> &dyn crate::ir::Declaration { intrinsic })
         .collect();
     write_declarations(text, &intrinsics);
-    let mut trampolines = BTreeSet::new();
-    let mut callback_trampolines = BTreeSet::new();
-    for (function, analysis) in functions {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                if let Instruction::DispatchSubmit { task, .. } = instruction
-                    && let Some(&name) = analysis.functions.get(task)
-                    && !name.starts_with("@super:")
-                {
-                    trampolines.insert(name.to_string());
-                } else if let Instruction::Call {
-                    callee, arguments, ..
-                } = instruction
-                    && let Some(&callee_name) = analysis.functions.get(callee)
-                    && let Some(binding) = crate::native_call::native_binding(module, callee_name)
-                {
-                    let offset =
-                        usize::from(binding.receiver == bn_ir::binding::Receiver::Instance);
-                    for (param_idx, param) in binding.parameters.iter().enumerate() {
-                        if *param == bn_ir::binding::AbiType::Callback
-                            && let Some(arg_id) = arguments.get(offset + param_idx)
-                            && let Some(&cb_name) = analysis.functions.get(arg_id)
-                            && !cb_name.starts_with("@super:")
-                        {
-                            callback_trampolines.insert(cb_name.to_string());
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if !trampolines.is_empty() {
+    if !runs.tasks.is_empty() {
         write_declarations(
             text,
             &[&runtime_abi::TASK_COPY_ENTER, &runtime_abi::TASK_COPY_LEAVE],
         );
     }
-    if !trampolines.is_empty() || !callback_trampolines.is_empty() {
+    if !runs.is_empty() {
         write_declarations(
             text,
             &[
                 &runtime_abi::ERROR_FIELD,
                 &runtime_abi::STR_RETAIN,
                 &runtime_abi::STR_RELEASE,
+                &runtime_abi::RUN_ENTER,
+                &runtime_abi::RUN_LEAVE,
+                &runtime_abi::RUN_ENDED,
+                &runtime_abi::TASK_FAILED,
             ],
         );
     }
-    if may_stop && (!trampolines.is_empty() || !callback_trampolines.is_empty()) {
+    if may_stop && !runs.is_empty() {
         write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
-    for task in trampolines {
-        let Some((task_fn, task_analysis)) =
-            functions.iter().find(|(function, _)| function.name == task)
+    for task in &runs.tasks {
+        let Some((task_fn, task_analysis)) = functions
+            .iter()
+            .find(|(function, _)| function.name == *task)
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(&task);
-        let wrapper = dispatch_trampoline_symbol(&task);
+        let symbol = llvm_function_symbol(task);
+        let wrapper = dispatch_trampoline_symbol(task);
         emit_trampoline(
             text,
             module,
@@ -299,15 +276,15 @@ pub(crate) fn emit_preamble(
             true,
         );
     }
-    for callback in callback_trampolines {
+    for callback in &runs.callbacks {
         let Some((cb_fn, cb_analysis)) = functions
             .iter()
-            .find(|(function, _)| function.name == callback)
+            .find(|(function, _)| function.name == *callback)
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(&callback);
-        let wrapper = super::functions::callback_trampoline_symbol(&callback);
+        let symbol = llvm_function_symbol(callback);
+        let wrapper = super::functions::callback_trampoline_symbol(callback);
         emit_trampoline(
             text,
             module,
@@ -383,6 +360,7 @@ fn emit_trampoline(
         T::I32,
         params,
     ));
+    text.emit(runtime_abi::RUN_ENTER.call([]));
     if isolate_copy {
         text.assign(
             "dispatch_copy_token",
@@ -526,9 +504,17 @@ fn emit_trampoline(
         }
         dispatch_arguments.push((llvm_ty, O::reg(arg)));
     }
+    // Every way out of the trampoline ends the run, last of all.
+    let leave = |text: &mut crate::ir::LlvmModule| {
+        if isolate_copy {
+            text.emit(runtime_abi::TASK_COPY_LEAVE.call([O::reg("dispatch_copy_token")]));
+        }
+        text.emit(runtime_abi::RUN_LEAVE.call([]));
+    };
     let stop_check = |text: &mut crate::ir::LlvmModule| {
+        super::run_exits::emit_trampoline_check(text, &leave);
         if may_stop {
-            super::arc_runtime::stop_task_check(text, isolate_copy);
+            super::arc_runtime::stop_task_check(text, &leave);
         }
     };
     let store = |text: &mut crate::ir::LlvmModule, ty: T, value: O, slot: O| {
@@ -602,13 +588,7 @@ fn emit_trampoline(
         let code = I::cast(CastOp::Trunc, T::I64, r("dispatch_error_code64"), T::I32);
         text.assign("dispatch_error_code", code);
         store(text, T::I32, r("dispatch_error_code"), r("error"));
-        if isolate_copy {
-            text.emit(I::call(
-                T::Void,
-                runtime_abi::TASK_COPY_LEAVE.name,
-                vec![(T::Ptr, r("dispatch_copy_token"))],
-            ));
-        }
+        leave(text);
         text.emit(I::Ret {
             val: Some((T::I32, O::int(1))),
         });
@@ -652,13 +632,7 @@ fn emit_trampoline(
             store(text, T::I64, r("dispatch_value"), payload);
         }
     }
-    if isolate_copy {
-        text.emit(I::call(
-            T::Void,
-            runtime_abi::TASK_COPY_LEAVE.name,
-            vec![(T::Ptr, r("dispatch_copy_token"))],
-        ));
-    }
+    leave(text);
     text.emit(I::Ret {
         val: Some((T::I32, O::int(0))),
     });

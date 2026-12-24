@@ -4,192 +4,108 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Civil date and time arithmetic of `DATE`, `TIME`, and `TIMESTAMP`, the
-//! one implementation both backends use: `bn_interp::temporal` maps its
-//! failures to diagnostics, and the C ABI ends the program with the call
-//! site's diagnostic.
+//! one implementation both backends use: `bn_interp::temporal` maps a failure
+//! to its diagnostic, and the C ABI records it for the call site to report
+//! (`bn_rt_failed`).
 
 pub use bn_core_text::civil::{
     CivilDate, DAY_MS, MAX_YEAR, MIN_YEAR, civil_from_days, civil_time, days_from_civil,
     format_date, format_time, in_range, rfc3339, split, totimestamp,
 };
 
-/// [`rfc3339`] for a timestamp known to be in range (the wall clock); ends
-/// the program outside it.
+use bn_core_text::temporal::{self, TemporalFailure};
+use std::ffi::c_char;
+
+use crate::trap_abi::{RuntimeFailure, value_or_failure};
+use crate::{c_str, c_string};
+
+/// [`rfc3339`] for a timestamp known to be in range (the wall clock).
 #[must_use]
 pub fn format_rfc3339(timestamp: i64) -> String {
-    split_at(timestamp, std::ptr::null());
     rfc3339(timestamp).unwrap_or_default()
 }
 
-use std::ffi::c_char;
-
-use crate::{c_str, c_string};
-
-/// [`split`], ending the program outside the civil range with the calling
-/// site's diagnostic (`trap`, rendered by `bnc`).
-pub fn split_at(timestamp: i64, trap: *const std::ffi::c_char) -> (i32, u32) {
-    split(timestamp).unwrap_or_else(|| {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.format_out_of_range"),
-            bn_core_text::civil::RANGE_ERROR,
-        )
-    })
+/// The result of a temporal operation of the program, or the default once its
+/// failure is recorded.
+fn checked<T: Default>(outcome: Result<T, TemporalFailure>) -> T {
+    value_or_failure(outcome.map_err(|failure| RuntimeFailure {
+        code: failure.code,
+        facts: vec![(failure.argument, failure.text)],
+    }))
 }
 
-/// `Date.Parse(str)`: returns days since 1970-01-01, or ends with the site's trap.
-#[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_date_parse(text: *const c_char, trap: *const c_char) -> i32 {
-    let s = c_str(text).unwrap_or("");
-    let Some(days) = bn_core_text::temporal::parse_date(s) else {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.invalid_date"),
-            bn_catalog::text("temporal", "msg.invalid_date_2"),
-        );
-    };
-    days
+/// [`checked`] for a text: null once the failure is recorded.
+fn checked_text(outcome: Result<String, TemporalFailure>) -> *mut c_char {
+    checked(outcome.map(Some)).map_or(std::ptr::null_mut(), |text| c_string(&text))
 }
 
-/// `Time.Parse(str)`: returns milliseconds since midnight, or ends with the site's trap.
+/// `Date.Parse(str)`: returns days since 1970-01-01; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_time_parse(text: *const c_char, trap: *const c_char) -> i32 {
-    let s = c_str(text).unwrap_or("");
-    let Some(millis) = bn_core_text::temporal::parse_hms(s, true) else {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.invalid_time"),
-            bn_catalog::text("temporal", "msg.invalid_time_2"),
-        );
-    };
+pub extern "C" fn bn_rt_temporal_date_parse(text: *const c_char) -> i32 {
+    checked(temporal::date(c_str(text).unwrap_or("")))
+}
+
+/// `Time.Parse(str)`: returns milliseconds since midnight; a failure is recorded for the site.
+#[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_temporal_time_parse(text: *const c_char) -> i32 {
+    let millis = checked(temporal::time(c_str(text).unwrap_or("")));
     i32::try_from(millis).unwrap_or(0)
 }
 
-/// `Timestamp.Parse(str)`: returns epoch milliseconds, or ends with the site's trap.
+/// `Timestamp.Parse(str)`: returns epoch milliseconds; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_timestamp_parse(text: *const c_char, trap: *const c_char) -> i64 {
-    let s = c_str(text).unwrap_or("");
-    let Some(ts) = bn_core_text::temporal::parse_rfc3339(s) else {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.parse_error"),
-            bn_catalog::text("temporal", "msg.invalid_timestamp"),
-        );
-    };
-    ts
+pub extern "C" fn bn_rt_temporal_timestamp_parse(text: *const c_char) -> i64 {
+    checked(temporal::timestamp(c_str(text).unwrap_or("")))
 }
 
-/// `Timestamp.Format(ts)`: returns owned RFC 3339 string, or ends with the site's trap.
+/// `Timestamp.Format(ts)`: returns owned RFC 3339 string; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code allocating NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_timestamp_format(
-    timestamp: i64,
-    trap: *const c_char,
-) -> *mut c_char {
-    let s = bn_core_text::civil::rfc3339(timestamp).unwrap_or_else(|| {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.format_out_of_range"),
-            bn_core_text::civil::RANGE_ERROR,
-        )
-    });
-    c_string(&s)
+pub extern "C" fn bn_rt_temporal_timestamp_format(timestamp: i64) -> *mut c_char {
+    checked_text(temporal::format(timestamp))
 }
 
-/// `TimeZone.Offset(tz, ts)`: returns offset in seconds, or ends with the site's trap.
+/// `TimeZone.Offset(tz, ts)`: returns offset in seconds; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_timezone_offset(
-    tz: *const c_char,
-    timestamp: i64,
-    trap: *const c_char,
-) -> i32 {
-    let s = c_str(tz).unwrap_or("");
-    let Some(offset) = bn_core_text::timezone::timezone_offset(s, timestamp) else {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.invalid_timezone"),
-            bn_catalog::text("temporal", "msg.invalid_timezone_2"),
-        );
-    };
-    offset
+pub extern "C" fn bn_rt_temporal_timezone_offset(tz: *const c_char, timestamp: i64) -> i32 {
+    checked(temporal::zone_offset(c_str(tz).unwrap_or(""), timestamp))
 }
 
-/// `TimeZone.IsDST(tz, ts)`: returns 1 if DST is active, 0 otherwise, or ends with the site's trap.
+/// `TimeZone.IsDST(tz, ts)`: returns 1 if DST is active, 0 otherwise; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_temporal_timezone_is_dst(
-    tz: *const c_char,
-    timestamp: i64,
-    trap: *const c_char,
-) -> i32 {
-    let s = c_str(tz).unwrap_or("");
-    let Some(is_dst) = bn_core_text::timezone::timezone_is_dst(s, timestamp) else {
-        super::trap_abi::fail_at(
-            trap,
-            bn_catalog::text("temporal", "msg.invalid_timezone"),
-            bn_catalog::text("temporal", "msg.invalid_timezone_2"),
-        );
-    };
-    i32::from(is_dst)
+pub extern "C" fn bn_rt_temporal_timezone_is_dst(tz: *const c_char, timestamp: i64) -> i32 {
+    i32::from(checked(temporal::zone_is_dst(
+        c_str(tz).unwrap_or(""),
+        timestamp,
+    )))
 }
 
-/// `Timestamp.AtZone(ts, tz)`: returns RFC 3339 text in zone, or ends with the site's trap.
+/// `Timestamp.AtZone(ts, tz)`: returns RFC 3339 text in zone; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code allocating NUL-terminated strings.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_temporal_timestamp_at_zone(
     timestamp: i64,
     tz: *const c_char,
-    trap: *const c_char,
 ) -> *mut c_char {
-    let s = c_str(tz).unwrap_or("");
-    let formatted = bn_core_text::timezone::format_at_zone(timestamp, s).unwrap_or_else(|| {
-        if bn_core_text::timezone::is_known_timezone(s) {
-            super::trap_abi::fail_at(
-                trap,
-                bn_catalog::text("temporal", "msg.format_out_of_range"),
-                bn_core_text::civil::RANGE_ERROR,
-            );
-        } else {
-            super::trap_abi::fail_at(
-                trap,
-                bn_catalog::text("temporal", "msg.invalid_timezone"),
-                bn_catalog::text("temporal", "msg.invalid_timezone_2"),
-            );
-        }
-    });
-    c_string(&formatted)
+    let zone = c_str(tz).unwrap_or("");
+    checked_text(temporal::at_zone(timestamp, zone))
 }
 
-/// `Timestamp.FromLocal(date, time, tz)`: returns UTC timestamp, or ends with the site's trap.
+/// `Timestamp.FromLocal(date, time, tz)`: returns UTC timestamp; a failure is recorded for the site.
 #[allow(unsafe_code)] // SAFETY: C ABI export for LLVM-emitted code reading NUL-terminated strings.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_temporal_timestamp_from_local(
     days: i32,
     millis: i32,
     tz: *const c_char,
-    trap: *const c_char,
 ) -> i64 {
-    let s = c_str(tz).unwrap_or("");
-    let Some(ts) = bn_core_text::timezone::timestamp_from_local(days, millis, s) else {
-        if bn_core_text::timezone::is_known_timezone(s) {
-            super::trap_abi::fail_at(
-                trap,
-                bn_catalog::text("temporal", "msg.format_out_of_range"),
-                bn_core_text::civil::RANGE_ERROR,
-            );
-        } else {
-            super::trap_abi::fail_at(
-                trap,
-                bn_catalog::text("temporal", "msg.invalid_timezone"),
-                bn_catalog::text("temporal", "msg.invalid_timezone_2"),
-            );
-        }
-    };
-    ts
+    let zone = c_str(tz).unwrap_or("");
+    checked(temporal::from_local(days, millis, zone))
 }
 
 #[cfg(test)]

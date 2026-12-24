@@ -101,6 +101,10 @@ impl InteractiveSession {
         &self.host
     }
 
+    pub(crate) const fn host_env_mut(&mut self) -> &mut HostEnv {
+        &mut self.host
+    }
+
     /// Registers the provider of a library loaded after the session began (a
     /// dynamic provider a later turn imports): the host keeps its factory, so
     /// [`Self::reset`] restores it, and the session holds an instance from

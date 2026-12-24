@@ -140,9 +140,8 @@ pub(crate) fn callback_handle_params(module: &Module, task: &str) -> Vec<Option<
         .collect()
 }
 
-pub(crate) fn run_async_task(
-    task_ctx: &AsyncTaskContext,
-) -> Result<crate::Flow, bn_diag::Diagnostic> {
+/// Runs a task; `Err` holds the `Cause` of the diagnostic that ended it.
+pub(crate) fn run_async_task(task_ctx: &AsyncTaskContext) -> Result<crate::Flow, String> {
     #[cfg(test)]
     panic_test::fire(&task_ctx.task);
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
@@ -159,18 +158,21 @@ pub(crate) fn run_async_task(
             &task_ctx.host,
         )
     });
+    let outcome =
+        outcome.map_err(|diagnostic| task_ctx.host.run_failures.end_run(diagnostic, &captured));
     flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
     outcome
 }
 
+/// Runs a callback; `Err` holds the `Cause` of the diagnostic that ended it.
 pub(crate) fn run_library_callback(
     task_ctx: &CallbackContext,
     resolved_args: Vec<crate::CallbackArgument>,
-) -> Result<crate::Flow, bn_diag::Diagnostic> {
+) -> Result<crate::Flow, String> {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
-    crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
+    let outcome = crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
         let Some(function) = validated
             .as_module()
             .functions
@@ -187,7 +189,7 @@ pub(crate) fn run_library_callback(
                 crate::default_span(),
             ));
         };
-        let res = captured.capture(|| {
+        captured.capture(|| {
             crate::execute_callback_with_host(
                 validated.as_module(),
                 function,
@@ -196,10 +198,12 @@ pub(crate) fn run_library_callback(
                 &mut output,
                 &task_ctx.host,
             )
-        });
-        flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
-        res
-    })
+        })
+    });
+    let outcome =
+        outcome.map_err(|diagnostic| task_ctx.host.run_failures.end_run(diagnostic, &captured));
+    flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
+    outcome
 }
 
 /// Converts a [`BnCallbackValueKind`] result from a callback wait back into

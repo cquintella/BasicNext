@@ -16,7 +16,7 @@ use bn_abi::{BN_STOP, bn_ctx, bn_report};
 use crate::trap_abi::{RuntimeFailure, record_failure};
 
 /// The diagnostic of a library that breaks the convention.
-const CONTRACT_BROKEN: &str = "LIBRARY_CONTRACT_BROKEN";
+pub(crate) const CONTRACT_BROKEN: &str = "LIBRARY_CONTRACT_BROKEN";
 /// Separates the member from its declared ids in the constant `bnc` passes:
 /// `BNAbiShapes.Scale\u{1f}A+B`.
 const MEMBER_END: char = '\u{1f}';

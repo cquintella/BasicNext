@@ -479,6 +479,7 @@ pub(crate) fn lower_field_release(
     let owner = qualified_class_name(prefix, class_name);
     let self_type = Type::Named(class_name.into());
     let mut builder = Builder::new(model, method_names, prefix, module_id);
+    builder.defer_release_checks();
     let receiver = builder.load(SYNTHETIC_SELF, self_type, span);
     for statement in statements.iter().rev() {
         let Statement::Binding {

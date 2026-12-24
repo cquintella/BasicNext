@@ -195,13 +195,24 @@ impl Executor<'_, '_> {
         ] {
             if let Some(function) = self.module.function_of_kind(kind, class) {
                 let name = function.name.clone();
-                let result = self
+                // A `STOP` already on its way is put aside for the call, or the
+                // checks inside the `DESTRUCTOR` would take it as theirs.
+                let stopping = if kind == bn_ir::FunctionKind::Destructor {
+                    self.stop_code.take()
+                } else {
+                    None
+                };
+                destroyed = self
                     .call_named(&name, vec![target.clone()], span)
                     .map(|_| ());
-                destroyed = destroyed.and(result);
+                self.stop_code = self.stop_code.or(stopping);
             }
             if kind == bn_ir::FunctionKind::Destructor {
                 self.notify_object_destroyed(handle);
+            }
+            // A diagnostic ends the run: no other `DESTRUCTOR` runs (0.7.md).
+            if destroyed.is_err() {
+                break;
             }
         }
         self.objects.remove(handle);

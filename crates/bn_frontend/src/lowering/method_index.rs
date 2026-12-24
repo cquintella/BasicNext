@@ -9,6 +9,9 @@
 
 use std::collections::HashSet;
 
+/// How the lowered name of every `DESTRUCTOR` ends.
+const DESTRUCTOR_SUFFIX: &str = ".DESTRUCTOR";
+
 /// The method names of a module graph and their owners.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct MethodIndex {
@@ -16,6 +19,8 @@ pub(crate) struct MethodIndex {
     /// Every text that a name continues with a `.` (`A` and `A.B` for
     /// `A.B.Run`).
     owners: HashSet<String>,
+    /// Whether a class of the graph declares or inherits a `DESTRUCTOR`.
+    destructors: bool,
 }
 
 impl MethodIndex {
@@ -30,6 +35,7 @@ impl MethodIndex {
         let mut names: Vec<String> = names.into_iter().collect();
         names.sort_unstable();
         for name in names {
+            self.destructors |= name.ends_with(DESTRUCTOR_SUFFIX);
             for (position, _) in name.match_indices('.') {
                 self.owners.insert(name[..position].to_string());
             }
@@ -40,6 +46,11 @@ impl MethodIndex {
     /// Whether `name` is a lowered method name.
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
+    }
+
+    /// Whether a release may run code of the program.
+    pub(crate) const fn has_destructors(&self) -> bool {
+        self.destructors
     }
 
     /// Whether some method name is `owner` followed by a `.`.

@@ -48,6 +48,35 @@ pub fn stopped_message(code: i32) -> String {
     bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
 }
 
+/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
+/// failing status its trampoline returns: `TASK_FAILED`, which no returned
+/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
+/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
+    let text = crate::trap_abi::take_ended().unwrap_or_default();
+    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+}
+
+/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
+#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
+pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
+    if !out_error.is_null() && out_error.is_aligned() {
+        let text =
+            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
+        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_TASK_FAILED.cast_unsigned(),
+                cause: text(cause),
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_TASK_FAILED.cast_unsigned()
+}
+
 /// Writes the `STOPPED` outcome of a task that ran `STOP code` to
 /// `out_error` and returns the failing status a task trampoline returns.
 /// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
@@ -119,19 +148,21 @@ impl Drop for ContextGuard {
 }
 
 /// Where a core task is: Pending in the queue, Running on a worker, then one
-/// terminal state, Completed, Failed or Stopped, published once.
+/// terminal state, published once: Completed, Failed (it returned an `Error`, or
+/// panicked), Interrupted (a run-time diagnostic ended it) or Stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TaskState {
     Pending,
     Running,
     Completed,
     Failed,
+    Interrupted,
     Stopped,
 }
 
 impl TaskState {
     const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed | Self::Stopped)
+        !matches!(self, Self::Pending | Self::Running)
     }
 }
 
@@ -286,6 +317,10 @@ impl TaskPublisher {
     /// Completed, or Failed when `error` holds a code.
     fn publish(self, result: BnCallbackValue, error: BnCallbackError) {
         self.finish(result, error, TaskState::Failed);
+    }
+
+    fn interrupt(self, result: BnCallbackValue, error: BnCallbackError) {
+        self.finish(result, error, TaskState::Interrupted);
     }
 
     fn stop(self, result: BnCallbackValue, error: BnCallbackError) {
@@ -596,6 +631,8 @@ pub extern "C" fn bn_rt_core_async_submit(
         }
         if status == STATUS_STOPPED.cast_unsigned() {
             publisher.stop(result, error);
+        } else if status == STATUS_TASK_FAILED.cast_unsigned() {
+            publisher.interrupt(result, error);
         } else {
             publisher.publish(result, error);
         }
@@ -773,6 +810,15 @@ fn await_result(
         if !out_error.is_null() {
             // SAFETY: this slot is non-null, aligned (checked at entry), and writable.
             unsafe { out_error.write(error) };
+        }
+        if state == TaskState::Interrupted {
+            return report_failure(
+                ctx,
+                STATUS_TASK_FAILED,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.core_task_failed"),
+                crate::c_str(error.cause).unwrap_or(""),
+            );
         }
         let (record_code, message) =
             crate::error_abi::code_and_message(error.message, i64::from(error.code.cast_signed()));

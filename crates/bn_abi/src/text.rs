@@ -236,5 +236,6 @@ mod tests;
 /// the terminator of [`MAX_REPORT_TEXT_BYTES`], cut between characters.
 #[must_use]
 pub fn report_prefix(text: &str) -> &str {
-    &text[..text.floor_char_boundary(MAX_REPORT_TEXT_BYTES - 1)]
+    text.get(..text.floor_char_boundary(MAX_REPORT_TEXT_BYTES - 1))
+        .unwrap_or_default()
 }

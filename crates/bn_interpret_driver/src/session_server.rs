@@ -209,6 +209,12 @@ fn handle_submit(
     let errors = TurnErrors::default();
     let previous =
         session.replace_error_stream(bn_interp::error_stream::ErrorStream::new(errors.clone()));
+    let source_file = SourceFile::new("<session>", source);
+    session.show_run_diagnostics(crate::run::run_diagnostics(
+        source_file.clone(),
+        None,
+        options.clone(),
+    ));
     let outcome = InteractiveCoordinator::execute_turn_with_io(
         accumulator,
         session,
@@ -218,7 +224,6 @@ fn handle_submit(
     );
     session.replace_error_stream(previous);
     let stderr = errors.text();
-    let source_file = SourceFile::new("<session>", source);
 
     match outcome {
         TurnOutcome::CompilationFailure(diag) => {

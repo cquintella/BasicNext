@@ -291,6 +291,9 @@ struct Builder<'a> {
     /// Owned values a loop still uses after the jump that would release a
     /// temporary. Released on `RETURN`/`STOP`, or by the loop when it ends.
     held: Vec<(ValueId, Span)>,
+    /// Whether a release that may run a `DESTRUCTOR` is followed by the check
+    /// for a `STOP` (see `stop_check`).
+    checks_releases: bool,
     /// The type of every value emitted so far.
     value_types: HashMap<ValueId, Type>,
     /// `AS WEAK` locals: never retained, never released.

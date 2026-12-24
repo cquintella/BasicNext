@@ -66,6 +66,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
         let mut block = function.entry;
         let mut previous_block = None;
         loop {
+            self.host.run_failures.check_program()?;
             let current = find_block(function, block)?;
             for (index, instruction) in current.instructions.iter().enumerate() {
                 if observed {
@@ -115,6 +116,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 // handled by the IR, which releases this function's locals
                 // first (0.7.md, "`STOP`"); any other one stops at once.
                 if self.stop_code.is_some()
+                    && stops_at_once(function)
                     && !is_stop_check(instruction)
                     && !current
                         .instructions
@@ -202,6 +204,7 @@ impl<'a> Executor<'a, '_> {
         let mut previous_block = None;
         let mut any_released = false;
         loop {
+            self.host.run_failures.check_program()?;
             let current = if dense_blocks && (block.0 as usize) < blocks.len() {
                 &blocks[block.0 as usize]
             } else {
@@ -400,6 +403,7 @@ impl<'a> Executor<'a, '_> {
             }
         }
         if self.stop_code.is_some()
+            && stops_at_once(function)
             && !is_stop_check(instruction)
             && !current
                 .instructions
@@ -411,4 +415,10 @@ impl<'a> Executor<'a, '_> {
         }
         Ok(None)
     }
+}
+
+/// Whether a `STOP` no `$stopping` check follows ends `function` there. The
+/// release of an object's fields goes on: its caller checks.
+fn stops_at_once(function: &Function) -> bool {
+    function.kind != bn_ir::FunctionKind::ReleaseFields
 }

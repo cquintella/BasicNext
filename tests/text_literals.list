@@ -1229,12 +1229,8 @@ crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/render.rs	identifier	HOST.Net.UDPSocket
 crates/bn_interp/src/temporal.rs	prose	'{text}' is not a canonical IANA time-zone identifier
-crates/bn_interp/src/temporal.rs	prose	'{text}' is not an RFC 3339 TIMESTAMP
-crates/bn_interp/src/temporal.rs	prose	DATE must be YYYY-MM-DD
-crates/bn_interp/src/temporal.rs	prose	TIME must be HH:MM:SS.mmm
 crates/bn_interp/src/temporal.rs	prose	TIME must be in 00:00:00.000..23:59:59.999
 crates/bn_interp/src/temporal.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
-crates/bn_interp/src/temporal.rs	prose	{text} is not a valid DATE
 crates/bn_interp/src/temporal_ops.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value

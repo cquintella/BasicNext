@@ -33,7 +33,10 @@ pub use model::{
     FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module,
     ModuleId, OutputStream, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
 };
-pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
+pub use validate::{
+    OwnedValues, defined_value_types, instruction_result, instruction_uses, validate,
+    yields_new_string,
+};
 
 pub use bn_types::{FloatType, IntegerType, PointerLength, Type, class_model::ClassModel};
 

@@ -48,7 +48,7 @@ pub struct EvalMapping {
     pub expression_prefix: Option<(usize, usize)>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)] // CLI flags map directly to independent policies.
 pub struct Options {
     pub path: String,

@@ -115,18 +115,19 @@ signatures! {
     TASK_ADOPT = "bn_rt_task_adopt"(Ptr, I32) -> I64;
     TASK_COPY_ENTER = "bn_rt_task_copy_enter"() -> Ptr;
     TASK_COPY_LEAVE = "bn_rt_task_copy_leave"(Ptr) -> Void;
+    TASK_FAILED = "bn_rt_task_failed"(Ptr) -> I32;
     TASK_OUTPUT_FORWARD = "bn_rt_task_output_forward"() -> Void;
     TASK_SHARE = "bn_rt_task_share"(Ptr, I32) -> Ptr;
     TASK_SHARE_DROP = "bn_rt_task_share_drop"(Ptr) -> Void;
     TASK_STOPPED = "bn_rt_task_stopped"(Ptr, I32) -> I32;
-    TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr, Ptr) -> I32;
-    TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr, Ptr) -> I32;
-    TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr, Ptr) -> I64;
-    TEMPORAL_TIMESTAMP_FORMAT = "bn_rt_temporal_timestamp_format"(I64, Ptr) -> Ptr;
-    TEMPORAL_TIMEZONE_OFFSET = "bn_rt_temporal_timezone_offset"(Ptr, I64, Ptr) -> I32;
-    TEMPORAL_TIMEZONE_IS_DST = "bn_rt_temporal_timezone_is_dst"(Ptr, I64, Ptr) -> I32;
-    TEMPORAL_TIMESTAMP_AT_ZONE = "bn_rt_temporal_timestamp_at_zone"(I64, Ptr, Ptr) -> Ptr;
-    TEMPORAL_TIMESTAMP_FROM_LOCAL = "bn_rt_temporal_timestamp_from_local"(I32, I32, Ptr, Ptr) -> I64;
+    TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr) -> I32;
+    TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr) -> I32;
+    TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr) -> I64;
+    TEMPORAL_TIMESTAMP_FORMAT = "bn_rt_temporal_timestamp_format"(I64) -> Ptr;
+    TEMPORAL_TIMEZONE_OFFSET = "bn_rt_temporal_timezone_offset"(Ptr, I64) -> I32;
+    TEMPORAL_TIMEZONE_IS_DST = "bn_rt_temporal_timezone_is_dst"(Ptr, I64) -> I32;
+    TEMPORAL_TIMESTAMP_AT_ZONE = "bn_rt_temporal_timestamp_at_zone"(I64, Ptr) -> Ptr;
+    TEMPORAL_TIMESTAMP_FROM_LOCAL = "bn_rt_temporal_timestamp_from_local"(I32, I32, Ptr) -> I64;
     NET_ADDRESS_IS_IPV4 = "bn_rt_net_address_is_ipv4"(Ptr) -> I32;
     NET_ADDRESS_IS_IPV6 = "bn_rt_net_address_is_ipv6"(Ptr) -> I32;
     NET_ADDRESS_IS_LINK_LOCAL = "bn_rt_net_address_is_link_local"(Ptr) -> I32;
@@ -205,6 +206,10 @@ signatures! {
     TEXT_UINT = "bn_rt_text_uint"(I64) -> Ptr;
     TRAP_REPORT = "bn_rt_trap_report"(Ptr, I64, I64, I64, I64) -> Void;
     TRAP_REPORT_FAILURE = "bn_rt_trap_report_failure"(Ptr) -> Void;
+    FAILED = "bn_rt_failed"() -> I32;
+    RUN_ENDED = "bn_rt_run_ended"() -> I32;
+    RUN_ENTER = "bn_rt_run_enter"() -> Void;
+    RUN_LEAVE = "bn_rt_run_leave"() -> Void;
     LIBRARY_CALL_SITE = "bn_rt_library_call_site"(Ptr) -> Ptr;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
@@ -243,6 +248,7 @@ declarations! {
     TEMPORAL_DECLARATIONS =
     TEMPORAL_DATE_PARSE TEMPORAL_TIME_PARSE TEMPORAL_TIMESTAMP_PARSE TEMPORAL_TIMESTAMP_FORMAT
     TEMPORAL_TIMEZONE_OFFSET TEMPORAL_TIMEZONE_IS_DST TEMPORAL_TIMESTAMP_AT_ZONE TEMPORAL_TIMESTAMP_FROM_LOCAL
+    FAILED
     ;
     STRING_CONCAT_DECLARATIONS =
     STR_CONCAT STR_CONCAT_OWNED MALLOC LLVM_MEMCPY_P0_P0_I64

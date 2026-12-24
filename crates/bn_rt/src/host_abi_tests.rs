@@ -825,6 +825,11 @@ fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
     reason = "tests file_seek, dir_create_all, and file_create_staged slots of a compiled program"
 )]
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::disallowed_methods,
+    reason = "one file through its whole life; the test reads what the policy let the host write"
+)]
 fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
     use crate::policy::Policy;
 
@@ -857,7 +862,12 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
     assert_ne!(handle, 0);
     let payload = b"abcdefghij";
     assert_eq!(
-        (table.file_write)(context, handle, payload.as_ptr(), payload.len() as i64),
+        (table.file_write)(
+            context,
+            handle,
+            payload.as_ptr(),
+            i64::try_from(payload.len()).expect("a short buffer")
+        ),
         BN_OK
     );
     let mut pos = 999u64;
@@ -873,7 +883,7 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
             context,
             handle,
             buf.as_mut_ptr(),
-            buf.len() as i64,
+            i64::try_from(buf.len()).expect("a short buffer"),
             &raw mut read_len
         ),
         BN_OK
@@ -913,7 +923,12 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
     );
     let discarded = b"discarded";
     assert_eq!(
-        (table.file_write)(context, handle2, discarded.as_ptr(), discarded.len() as i64),
+        (table.file_write)(
+            context,
+            handle2,
+            discarded.as_ptr(),
+            i64::try_from(discarded.len()).expect("a short buffer")
+        ),
         BN_OK
     );
     assert_eq!((table.file_discard)(context, handle2), BN_OK);
@@ -926,7 +941,12 @@ fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
     );
     let replaced = b"NEW-CONTENT";
     assert_eq!(
-        (table.file_write)(context, handle3, replaced.as_ptr(), replaced.len() as i64),
+        (table.file_write)(
+            context,
+            handle3,
+            replaced.as_ptr(),
+            i64::try_from(replaced.len()).expect("a short buffer")
+        ),
         BN_OK
     );
     assert_eq!((table.file_close)(context, handle3), BN_OK);

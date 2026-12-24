@@ -45,3 +45,54 @@ fn slots_take_the_runtime_facts() {
     );
     assert_eq!(fill("no slots", [0, 0]), "no slots");
 }
+
+/// The call site this thread has, left as it was.
+fn call_site() -> *const std::ffi::c_char {
+    let site = super::bn_rt_library_call_site(std::ptr::null());
+    super::bn_rt_library_call_site(site);
+    site
+}
+
+#[test]
+fn a_diagnostic_in_a_run_ends_the_innermost_one_only() {
+    super::bn_rt_run_enter();
+    super::bn_rt_run_enter();
+    assert_eq!(super::bn_rt_run_ended(), 0);
+    super::report(
+        c"error[INVALID_DATE]: Invalid date: x\n --> file".as_ptr(),
+        [0; 2],
+    );
+    assert_eq!(super::bn_rt_run_ended(), 1);
+    assert_eq!(
+        super::take_ended().as_deref().map(super::diagnostic_cause),
+        Some("INVALID_DATE: Invalid date: x".into())
+    );
+    super::bn_rt_run_leave();
+    assert_eq!(super::bn_rt_run_ended(), 0, "the outer run goes on");
+    super::bn_rt_run_leave();
+    assert!(!super::has_trapped(), "the program goes on");
+}
+
+/// A run that ends inside a library member leaves its call site behind.
+#[test]
+fn a_run_begins_without_a_call_site_and_gives_the_callers_back() {
+    let outer = c"outer".as_ptr();
+    super::bn_rt_library_call_site(outer);
+    super::bn_rt_run_enter();
+    assert!(call_site().is_null());
+    super::bn_rt_library_call_site(c"inner".as_ptr());
+    super::bn_rt_run_leave();
+    assert_eq!(call_site(), outer);
+    super::bn_rt_library_call_site(std::ptr::null());
+}
+
+#[test]
+fn a_cause_names_no_source_and_holds_no_terminator() {
+    use super::diagnostic_cause;
+    assert_eq!(
+        diagnostic_cause("error[A]: b: c\0]: d\n --> main.bn:1:1"),
+        "A: b: c\\0]: d"
+    );
+    assert_eq!(diagnostic_cause("no code"), "no code");
+    assert_eq!(diagnostic_cause(""), "");
+}

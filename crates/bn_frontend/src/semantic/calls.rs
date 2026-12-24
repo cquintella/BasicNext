@@ -333,27 +333,28 @@ impl Analyzer {
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
-        if let ExpressionKind::Member { name, .. } = &callee.kind {
-            if name == "Async" && on_queue {
-                let Some((target, rest)) = arguments.split_first() else {
-                    return Err(type_mismatch(
-                        "FUNCTION target",
-                        "missing target",
-                        "Async",
-                        span,
-                    ));
-                };
-                self.validate_async_submit_args(target, rest, locals, span)?;
-                let Type::Function { return_type, .. } = callee_type.clone() else {
-                    return Err(type_mismatch(
-                        "callable Async provider",
-                        display(&callee_type),
-                        "Async provider",
-                        span,
-                    ));
-                };
-                return Ok(*return_type);
-            }
+        if let ExpressionKind::Member { name, .. } = &callee.kind
+            && name == "Async"
+            && on_queue
+        {
+            let Some((target, rest)) = arguments.split_first() else {
+                return Err(type_mismatch(
+                    "FUNCTION target",
+                    "missing target",
+                    "Async",
+                    span,
+                ));
+            };
+            self.validate_async_submit_args(target, rest, locals, span)?;
+            let Type::Function { return_type, .. } = callee_type.clone() else {
+                return Err(type_mismatch(
+                    "callable Async provider",
+                    display(&callee_type),
+                    "Async provider",
+                    span,
+                ));
+            };
+            return Ok(*return_type);
         }
         let Type::Function {
             parameters,

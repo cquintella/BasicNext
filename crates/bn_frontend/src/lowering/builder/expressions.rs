@@ -747,6 +747,7 @@ impl Builder<'_> {
             ty: Type::Boolean,
             span,
         });
+        self.release_owned_since(owned_before);
         let right_end = self.current;
         self.terminate_releasing_since(Terminator::Jump { target: join }, owned_before);
         self.current = join;

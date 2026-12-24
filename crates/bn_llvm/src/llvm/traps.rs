@@ -348,6 +348,19 @@ pub(crate) fn emit_set_trap(
     state.needs_bn_rt_trap = true;
 }
 
+/// Branches to `trap_bn_rt` when `failed` holds: the runtime function already
+/// printed this site's diagnostic.
+pub(crate) fn emit_reported_trap(
+    text: &mut crate::ir::LlvmModule,
+    state: &mut EmissionState,
+    failed: &O,
+    ok: String,
+) {
+    emit_branch_to_site(text, failed, "trap_bn_rt", &ok);
+    state.control_flow.label(text, ok);
+    state.needs_bn_rt_trap = true;
+}
+
 fn hex(text: &str) -> String {
     text.bytes().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");

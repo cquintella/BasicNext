@@ -130,6 +130,7 @@ impl HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            run_failures: self.run_failures.clone(),
             library_files: std::sync::Arc::clone(&self.library_files),
         }
     }

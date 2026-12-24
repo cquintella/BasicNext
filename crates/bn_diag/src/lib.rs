@@ -887,6 +887,14 @@ impl Diagnostic {
         render_catalog_diagnostic(source, &rendered)
     }
 
+    /// The first line of the rendered diagnostic, which names no source.
+    #[must_use]
+    pub fn headline(&self, catalog: &Catalog) -> String {
+        let rendered = self.spec().and_then(|spec| catalog.render(&spec).ok());
+        let plain = || format!("error[{}]: {}", self.code, self.message);
+        rendered.map_or_else(plain, |rendered| headline(&rendered))
+    }
+
     /// Applies the effective warning level before rendering a catalog-backed
     /// diagnostic. Hard errors remain renderable at `Level::Error`.
     #[must_use]
@@ -920,19 +928,19 @@ impl Diagnostic {
     }
 }
 
+fn headline(rendered: &RenderedDiagnostic) -> String {
+    let severity = match rendered.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    let (code, title) = (&rendered.code, &rendered.title);
+    format!("{severity}[{code}]: {title}: {}", rendered.message)
+}
+
 fn render_catalog_diagnostic(source: &SourceFile, rendered: &RenderedDiagnostic) -> String {
     if rendered.labels.is_empty() {
         // A tool diagnostic (no source position): no excerpt.
-        return format!(
-            "{severity}[{code}]: {title}: {message}",
-            severity = match rendered.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-            },
-            code = rendered.code,
-            title = rendered.title,
-            message = rendered.message,
-        ) + &explanation(rendered, 1);
+        return headline(rendered) + &explanation(rendered, 1);
     }
     let position = rendered.labels.first().map_or(
         Position {
@@ -950,17 +958,7 @@ fn render_catalog_diagnostic(source: &SourceFile, rendered: &RenderedDiagnostic)
         .and_then(|label| label.text.as_deref())
         .unwrap_or("");
     let (excerpt, width) = excerpt(source, position, label);
-    format!(
-        "{severity}[{code}]: {title}: {message}",
-        severity = match rendered.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-        },
-        code = rendered.code,
-        title = rendered.title,
-        message = rendered.message,
-    ) + &excerpt
-        + &explanation(rendered, width)
+    headline(rendered) + &excerpt + &explanation(rendered, width)
 }
 
 /// The source excerpt under a diagnostic's first line, and its gutter width: as

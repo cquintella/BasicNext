@@ -34,7 +34,7 @@ struct ThreadCore {
     live_boxes: RefCell<BTreeSet<usize>>,
 }
 
-const INVALID_IR_CODE: &str = "INVALID_IR";
+pub(crate) const INVALID_IR_CODE: &str = "INVALID_IR";
 
 impl ThreadCore {
     /// Returns live objects whose strong counts are not accounted for by

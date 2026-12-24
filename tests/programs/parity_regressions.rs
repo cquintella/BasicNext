@@ -1009,7 +1009,10 @@ fn arc_audit_member_temporary_receiver_preserves_owned_fields() {
     }
 }
 
-fn run_inline_arc_parity(name: &str, source: &str) -> [(&'static str, support::ProcessOutput); 3] {
+pub(super) fn run_inline_arc_parity(
+    name: &str,
+    source: &str,
+) -> [(&'static str, support::ProcessOutput); 3] {
     let directory = TestDir::new(name).expect("create directory");
     let path = directory.join("main.bn");
     std::fs::write(&path, source).expect("write test program");

@@ -49,6 +49,8 @@ mod conformance;
 mod core_case_removed;
 #[path = "programs/core_val_and_str.rs"]
 mod core_val_and_str;
+#[path = "programs/destructor_stop.rs"]
+mod destructor_stop;
 #[path = "programs/destructuring.rs"]
 mod destructuring;
 #[path = "programs/diagnostic_codes.rs"]
@@ -103,7 +105,11 @@ mod source_limits;
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]
 mod struct_vector_literals;
+#[path = "programs/task_diagnostics.rs"]
+mod task_diagnostics;
 #[path = "programs/task_parity.rs"]
 mod task_parity;
+#[path = "programs/temporal_failures.rs"]
+mod temporal_failures;
 #[path = "programs/use_version.rs"]
 mod use_version;

@@ -306,6 +306,10 @@ fn invalid_directory_cases(
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one configuration, one case per refusal"
+)]
 fn host_config_libraries_key_validates_native_roots_before_start() {
     let directory = TestDir::new("host-config-libraries-key").expect("create test directory");
     let source = directory.join("main.bn");

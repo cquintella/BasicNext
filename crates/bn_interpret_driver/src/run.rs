@@ -6,6 +6,7 @@ use std::{
     fs,
     io::{self, BufRead, Read, Write},
     process::ExitCode,
+    sync::Arc,
 };
 
 use bn_cli::{
@@ -15,8 +16,8 @@ use bn_cli::{
     output::{language_error, log, module_index, tokens_text, tool_error},
 };
 use bn_diag::{DiagId, Diagnostic, Level};
-use bn_frontend::token::Token;
-use bn_interp::execute_validated_with_host_emitter;
+use bn_frontend::{module_graph::ModuleGraph, token::Token};
+use bn_interp::{execute_validated_with_host_emitter, run_failure::DiagnosticText};
 use bn_source::SourceFile;
 
 use crate::options::InterpreterOptions;
@@ -40,6 +41,17 @@ pub(crate) fn eval_json_error(
         })
     );
     ExitCode::from(exit_code)
+}
+
+/// How a diagnostic that ends a task or a library callback is shown: as the one
+/// that ends the program, against the module of `graph` it names, or `source`.
+#[must_use]
+pub fn run_diagnostics(
+    source: SourceFile,
+    graph: Option<Arc<ModuleGraph>>,
+    options: Options,
+) -> DiagnosticText {
+    Arc::new(move |diagnostic| present_diagnostic(diagnostic, &source, graph.as_deref(), &options))
 }
 
 /// Prepares `options.path` and executes it.
@@ -163,6 +175,11 @@ pub fn run_loaded(
         eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
         return tool_error();
     }
+    let host = host.with_run_diagnostics(run_diagnostics(
+        source.clone(),
+        Some(Arc::clone(&frontend.graph)),
+        options.clone(),
+    ));
     let stdin = io::stdin();
     let (mut emitter, profiler_stats) = {
         let needs_emitter = interpreter.trace_events.is_some() || interpreter.profile.is_some();

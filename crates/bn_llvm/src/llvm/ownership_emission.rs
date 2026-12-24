@@ -105,6 +105,7 @@ pub(crate) fn lower_ownership_emission(
             if let Some(init) = module.function_of_kind(FunctionKind::Init, class) {
                 let init = llvm_function_symbol(&init.name);
                 text.emit(I::call(T::Void, &init, vec![]));
+                super::run_exits::emit_check(text, block_id, state);
             }
             text.emit(I::br(format!("initdone{tag}")));
             state.control_flow.label(text, format!("initdone{tag}"));

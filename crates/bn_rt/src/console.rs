@@ -650,6 +650,14 @@ fn to_task(error: bool, bytes: &[u8]) -> bool {
     .unwrap_or(false)
 }
 
+/// Writes a diagnostic to the standard error of the task this thread runs, or
+/// to the program's in a callback, whose output is not held.
+pub(crate) fn write_task_error(bytes: &[u8]) {
+    if !to_task(true, bytes) {
+        let _ = write_standard_error(bytes);
+    }
+}
+
 /// Keeps the output of the task this thread runs from [`Self::enter`] until
 /// it is dropped: it then puts back the output it replaced, also when the
 /// task unwinds, and hands the task's output to [`FINISHED`].

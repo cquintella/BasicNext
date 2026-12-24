@@ -568,16 +568,16 @@ const CALLBACK_FAILED: u32 = 1;
     reason = "writes the outcome of an interpreter callback to caller-owned C ABI pointers"
 )]
 fn write_callback_outcome(
-    outcome: Result<bn_value::Value, bn_diag::Diagnostic>,
+    outcome: bn_value::Value,
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
     match outcome {
-        Ok(bn_value::Value::Error {
+        bn_value::Value::Error {
             code,
             message,
             detail,
-        }) => {
+        } => {
             // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
             unsafe {
                 write_callback_error(
@@ -589,20 +589,13 @@ fn write_callback_outcome(
             }
             1
         }
-        Ok(value) => {
+        value => {
             if !out_result.is_null() {
                 let packed = pack_callback_value(&value);
                 // SAFETY: `out_result` was checked non-null and is owned by the caller.
                 unsafe { *out_result = packed };
             }
             0
-        }
-        Err(diag) => {
-            // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
-            unsafe {
-                write_callback_error(out_error, 1, diag.message.as_ref(), None);
-            }
-            1
         }
     }
 }
@@ -648,11 +641,11 @@ extern "C" fn interp_async_trampoline(
                 CALLBACK_FAILED
             }
             Ok(crate::Flow::Return(value)) => write_callback_outcome(
-                Ok(value.unwrap_or(bn_value::Value::Null)),
+                value.unwrap_or(bn_value::Value::Null),
                 out_result,
                 out_error,
             ),
-            Err(diagnostic) => write_callback_outcome(Err(diagnostic), out_result, out_error),
+            Err(cause) => bn_rt::task_abi::write_task_failure(out_error, &cause),
         }
     })
 }
@@ -743,11 +736,11 @@ extern "C" fn interp_callback_trampoline(
                 i32::try_from(code).unwrap_or(i32::MAX),
             ),
             Ok(crate::Flow::Return(value)) => write_callback_outcome(
-                Ok(value.unwrap_or(bn_value::Value::Null)),
+                value.unwrap_or(bn_value::Value::Null),
                 out_result,
                 out_error,
             ),
-            Err(diagnostic) => write_callback_outcome(Err(diagnostic), out_result, out_error),
+            Err(cause) => bn_rt::task_abi::write_task_failure(out_error, &cause),
         }
     })
 }

@@ -41,6 +41,7 @@ fn counts_only_string_buffers(types: &ArcTypes<'_>, ty: &Type) -> bool {
 }
 
 /// The module and its canonical ownership lookup table.
+#[derive(Debug)]
 pub(super) struct ArcTypes<'a> {
     module: &'a Module,
     ownership: ModuleOwnership<'a>,
@@ -178,6 +179,45 @@ fn produces_owned(
     }
 }
 
+/// Which owned values an instruction ends and begins, by the rule this module
+/// validates: a backend that leaves a function early releases what is owned
+/// there.
+#[derive(Debug)]
+pub struct OwnedValues<'a> {
+    types: ArcTypes<'a>,
+}
+
+impl<'a> OwnedValues<'a> {
+    #[must_use]
+    pub fn new(module: &'a Module) -> Self {
+        Self {
+            types: ArcTypes::new(module),
+        }
+    }
+
+    /// The owned values `instruction` consumes.
+    #[must_use]
+    pub fn consumed(
+        &self,
+        function: &Function,
+        instruction: &Instruction,
+        value_types: &HashMap<ValueId, Type>,
+    ) -> Vec<ValueId> {
+        consumed(&self.types, function, instruction, value_types)
+    }
+
+    /// The owned value `instruction` defines, if it defines one.
+    #[must_use]
+    pub fn produced(
+        &self,
+        instruction: &Instruction,
+        value_types: &HashMap<ValueId, Type>,
+    ) -> Option<ValueId> {
+        instruction_defines(instruction)
+            .filter(|_| produces_owned(&self.types, instruction, value_types))
+    }
+}
+
 /// Checks every function of `module`.
 pub(super) fn validate_ownership(module: &Module) -> Result<(), Diagnostic> {
     let types = ArcTypes::new(module);
@@ -201,7 +241,9 @@ struct State {
     consumed: BTreeSet<u32>,
 }
 
-fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Diagnostic> {
+/// The type of every value `function` defines.
+#[must_use]
+pub fn defined_value_types(function: &Function) -> HashMap<ValueId, Type> {
     let mut value_types = HashMap::new();
     for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
         if let (Some(value), Some(ty)) = (
@@ -211,6 +253,11 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
             value_types.insert(value, ty.clone());
         }
     }
+    value_types
+}
+
+fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Diagnostic> {
+    let value_types = defined_value_types(function);
     // The first block of an id, as a scan would find it (ids are checked
     // dense later, by `validate`).
     let mut positions: HashMap<u32, usize> = HashMap::new();

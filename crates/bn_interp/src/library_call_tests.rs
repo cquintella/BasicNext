@@ -731,6 +731,10 @@ fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() 
     reason = "tests interpreter LibraryCall file_seek, dir_create_all, and file_create_staged slots"
 )]
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test reads what the policy let the host write"
+)]
 fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
     let dir = std::env::temp_dir().join(format!("bn-interp-file-slots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -763,7 +767,12 @@ fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
         );
         let data = b"0123456789";
         assert_eq!(
-            (table.file_write)(host, handle, data.as_ptr(), data.len() as i64),
+            (table.file_write)(
+                host,
+                handle,
+                data.as_ptr(),
+                i64::try_from(data.len()).expect("a short buffer")
+            ),
             bn_abi::BN_OK
         );
         let mut pos = 0u64;
@@ -790,7 +799,12 @@ fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
         );
         let updated = b"UPDATED";
         assert_eq!(
-            (table.file_write)(host, handle2, updated.as_ptr(), updated.len() as i64),
+            (table.file_write)(
+                host,
+                handle2,
+                updated.as_ptr(),
+                i64::try_from(updated.len()).expect("a short buffer")
+            ),
             bn_abi::BN_OK
         );
         assert_eq!((table.file_close)(host, handle2), bn_abi::BN_OK);

@@ -169,6 +169,16 @@ impl Builder<'_> {
                 // The caller receives an owned reference; then every open
                 // scope releases its locals.
                 value = value.map(|value| self.owned_value(value, *span));
+                // It stays this function's until the return: a `DESTRUCTOR` of
+                // a local may stop first.
+                if let Some(value) = value
+                    && self
+                        .value_types
+                        .get(&value)
+                        .is_some_and(|ty| self.is_arc(ty))
+                {
+                    self.owned.push((value, *span));
+                }
                 self.release_scopes(0);
                 self.terminate(Terminator::Return { value });
             }
@@ -297,7 +307,6 @@ impl Builder<'_> {
             return Ok(());
         }
         let destructor = destructor_name(self.model, value, self.methods, &self.prefix);
-        let may_destroy = owner || destructor.is_some();
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,
@@ -310,10 +319,6 @@ impl Builder<'_> {
             destructor: if owner { None } else { destructor },
             span,
         });
-        if may_destroy {
-            // A destructor can stop before control returns to the next statement.
-            self.stop_check(span);
-        }
         Ok(())
     }
 
@@ -573,7 +578,6 @@ impl Builder<'_> {
                     span,
                 };
                 self.for_each_over(vector, &vector_ty, exit, &each)?;
-                self.current = exit;
             }
         }
         Ok(())
@@ -616,6 +620,8 @@ impl Builder<'_> {
             vector,
             span: each.span,
         });
+        // Before `preheader` is read: a release may end the current block.
+        self.release_temporaries(None);
         let condition_block = self.block();
         let body_block = self.block();
         let next_block = self.block();
@@ -665,7 +671,11 @@ impl Builder<'_> {
         };
         self.finish_index_loop(&cursor, &index_ty, continues, each.span);
         self.current = finished;
+        let held = self.held.len();
         self.held.retain(|(held, _)| *held != vector);
+        if self.held.len() < held {
+            self.check_arrival(vector, each.span);
+        }
         Ok(())
     }
 
