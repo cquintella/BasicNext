@@ -1,0 +1,23 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Writes to the pipe HOST.Args[1] until its reader leaves; the next write must
+// be an Error the program reads, not the end of the program.
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION Start() AS VOID
+    LET pipe AS FS.File OR Error = FS.Open(HOST.Args[1], FS.WRITE)
+    IF pipe IS Error THEN
+        PRINT pipe
+        RETURN
+    END IF
+    WHILE TRUE
+        LET written AS VOID OR Error = pipe.Write("line")
+        IF written IS Error THEN
+            PRINT "the write failed"
+            RETURN
+        END IF
+    END WHILE
+END FUNCTION

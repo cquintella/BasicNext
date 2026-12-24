@@ -561,8 +561,17 @@ pub fn libc_fflush() -> io::Result<()> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(io::Error::last_os_error())
+        Err(lost_output(io::Error::last_os_error()))
     }
+}
+
+/// `error` of a write to standard output or standard error. A closed pipe
+/// ends a compiled program here: nobody reads what it prints.
+fn lost_output(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        crate::terminal::end_by_broken_pipe();
+    }
+    error
 }
 
 /// Writes `buf` to the standard output after flushing the C library's
@@ -612,7 +621,7 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
         ));
         if next <= 0 {
             return Err(if next < 0 {
-                io::Error::last_os_error()
+                lost_output(io::Error::last_os_error())
             } else {
                 io::Error::other("write to stdout returned 0")
             });
@@ -751,8 +760,10 @@ fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
     let _ = flush_process_console();
     libc_fflush()?;
     let mut error = io::stderr().lock();
-    error.write_all(bytes)?;
-    error.flush()
+    error
+        .write_all(bytes)
+        .and_then(|()| error.flush())
+        .map_err(lost_output)
 }
 
 /// Text a print helper produced: part of the open `PRINT`/`EPRINT` line,
@@ -844,8 +855,9 @@ pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
         let _ = flush_pending_console_if_any();
         // SAFETY: `bytes` is borrowed for the call and `stdout` is the C
         // library's standard output stream the caller loaded.
-        unsafe {
-            libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout);
+        let written = unsafe { libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) };
+        if written < bytes.len() {
+            let _ = lost_output(io::Error::last_os_error());
         }
     }
 }

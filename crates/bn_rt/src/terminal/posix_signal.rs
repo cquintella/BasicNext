@@ -6,6 +6,7 @@
 //! Async-signal-safe restoration of the terminal while `HOST.Keyboard` holds it
 //! in keyboard mode: termination signals restore it before their default
 //! action, and `SIGTSTP` restores it, stops, and re-applies it on `SIGCONT`.
+//! Also `SIGPIPE`, which a compiled program ignores as `bni` does.
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
@@ -65,6 +66,31 @@ static SAVED: SavedModes = SavedModes(UnsafeCell::new(MaybeUninit::uninit()));
 /// Signals whose default action ends the process; their handler restores first.
 const TERMINATION_SIGNALS: [libc::c_int; 4] =
     [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+/// This program set `SIGPIPE` aside itself: its parent did not ask for that.
+static BROKEN_PIPE_SET_ASIDE: AtomicBool = AtomicBool::new(false);
+
+/// Ignores `SIGPIPE`, so a write to a pipe or a socket whose other end left is
+/// an error its caller receives, not the silent end of the program. The main
+/// of a Rust program does this; the main `bnc` emits is not one. A disposition
+/// inherited from the parent other than the default stays.
+pub(super) fn ignore_broken_pipe() {
+    // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
+    let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+    // SAFETY: a null new action only reads the disposition into the local.
+    let read = unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &raw mut current) };
+    if read == 0 && current.sa_sigaction == libc::SIG_DFL {
+        set_disposition(libc::SIGPIPE, libc::SIG_IGN);
+        BROKEN_PIPE_SET_ASIDE.store(true, Ordering::Release);
+    }
+}
+
+/// Ends the program by `SIGPIPE` if [`ignore_broken_pipe`] set it aside.
+pub(super) fn end_by_broken_pipe() {
+    if BROKEN_PIPE_SET_ASIDE.load(Ordering::Acquire) {
+        raise_default(libc::SIGPIPE);
+    }
+}
 
 /// Moves `STATE` to `to` from whichever state of `from` it holds; `None` when
 /// it holds none, else the state it left. One read, then a compare-exchange on
@@ -185,12 +211,17 @@ fn install(
 
 /// Restores the default disposition of `sig` (async-signal-safe).
 fn set_default(sig: libc::c_int) {
+    set_disposition(sig, libc::SIG_DFL);
+}
+
+/// Sets `sig` to `SIG_DFL` or `SIG_IGN` (async-signal-safe).
+fn set_disposition(sig: libc::c_int, disposition: libc::sighandler_t) {
     // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
     let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-    sa.sa_sigaction = libc::SIG_DFL;
+    sa.sa_sigaction = disposition;
     // SAFETY: `sa.sa_mask` is a valid stack-local `sigset_t`.
     unsafe { libc::sigemptyset(&raw mut sa.sa_mask) };
-    // SAFETY: `sigaction` is async-signal-safe; resets `sig` to `SIG_DFL`.
+    // SAFETY: `sigaction` is async-signal-safe; `sa` is fully initialized.
     let _ = unsafe { libc::sigaction(sig, &raw const sa, std::ptr::null_mut()) };
 }
 
