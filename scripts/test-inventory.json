@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::tests::a_listener_that_panics_leaves_the_server_failed",
+    "bn_web::test/web_connections::a_server_goes_on_after_a_connection_no_socket_was_left_for",
     "bn_rt::lib/bn_rt::host_abi::tests::allows_answers_for_the_network",
     "bn_web::test/web_static_policy::every_mount_of_a_running_server_serves_its_directory",
     "bn_web::test/web_net_policy::a_denied_network_keeps_the_client_from_connecting",
