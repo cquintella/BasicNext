@@ -48,7 +48,7 @@ fn with_socket_ref<T>(
 /// Runs `f` on the packet behind `handle` (packets do no I/O).
 fn with_packet<T>(handle: i64, f: impl FnOnce(&net::UdpPacket) -> T) -> Option<T> {
     handles::with(handle, |value| match value {
-        Handle::UdpPacket(packet) => Some(f(packet)),
+        Handle::UdpPacket(held) => Some(f(&held.packet)),
         _ => None,
     })
     .ok()
@@ -154,8 +154,8 @@ fn receive(handle: i64, maximum: i32, timeout_ms: i32) -> Result<net::UdpPacket,
     })
 }
 
-/// `HOST.Net.UDPSocket.Receive`: `out` receives a packet handle, released
-/// with `bn_rt_net_handle_close`.
+/// `HOST.Net.UDPSocket.Receive`: `out` receives a packet handle with one
+/// holder, released with `bn_rt_net_udp_packet_release`.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_udp_receive_handle(
@@ -168,13 +168,62 @@ pub extern "C" fn bn_rt_net_udp_receive_handle(
         receive(handle, maximum, timeout_ms)
             .and_then(|packet| {
                 store(
-                    Handle::UdpPacket(packet),
+                    Handle::UdpPacket(handles::HeldPacket::new(packet)),
                     bn_catalog::modules::OPERATION_NET_UDP_SOCKET_RECEIVE,
                     "keep the datagram",
                 )
             })
             .map(|packet| write_out(out, packet)),
     )
+}
+
+/// The id of a slot whose packet was moved out: it holds nothing.
+const NO_PACKET: i64 = 0;
+
+/// One more binding holds the packet `handle`; 1 when it is unknown.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_net_udp_packet_retain(handle: i64) -> i32 {
+    if handle == NO_PACKET {
+        return 0;
+    }
+    let held = crate::ffi_boundary_abi::guarded(None, || {
+        handles::with_mut(handle, |value| match value {
+            Handle::UdpPacket(held) => Some(held.retain()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+        .flatten()
+    });
+    match held {
+        Some(true) => 0,
+        Some(false) => crate::arc_abi::abort_retain_overflow(),
+        None => 1,
+    }
+}
+
+/// One binding fewer holds the packet `handle`; the last one frees it. 1 when
+/// it is unknown.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_net_udp_packet_release(handle: i64) -> i32 {
+    if handle == NO_PACKET {
+        return 0;
+    }
+    crate::ffi_boundary_abi::guarded(1, || {
+        let last = handles::with_mut(handle, |value| match value {
+            Handle::UdpPacket(held) => Some(held.release()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+        .flatten();
+        if last == Some(true) {
+            drop(handles::remove(handle));
+        }
+        i32::from(last.is_none())
+    })
 }
 
 /// `HOST.Net.UDPPacket.Size` (-1 for an unknown packet handle).

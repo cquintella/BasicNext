@@ -204,7 +204,12 @@ impl NetMember {
                 boolean(text, NET_CIDR_CONTAINS.call([network, prefix, address]));
             }
             Self::CidrNetwork => {
+                // The prefix owns this text: the address is a new reference.
                 let network = field(text, "netcidr", 0, ADDRESS_TEXT_FIELD);
+                text.assign(
+                    format!("netretain{dest}"),
+                    STR_RETAIN.call([network.clone()]),
+                );
                 text.assign(
                     format!("netaddr0{dest}"),
                     LlvmInst::insert(

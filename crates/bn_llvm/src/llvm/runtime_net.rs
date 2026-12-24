@@ -295,6 +295,11 @@ pub(crate) fn lower_net_call(
         "HOST.Net.Endpoint.Create" => {
             let address = net_payload_ptr(text, arguments[0]);
             let port = i32_argument(text, 1, "validated port");
+            // The endpoint holds the text of the address beside the address.
+            text.assign(
+                format!("netretain{dest}"),
+                STR_RETAIN.call([address.clone()]),
+            );
             let endpoint = LlvmType::struct_of([I1, Ptr, I32]);
             text.assign(
                 format!("netep0{dest}"),
@@ -617,9 +622,14 @@ fn load_handle_result(text: &mut crate::ir::LlvmModule, destination: ValueId) {
     );
 }
 
-/// Wraps the address in `%netaddr<dest>` as a successful `Address` result.
+/// Wraps the address in `%netaddr<dest>`, which another value owns, as a new
+/// reference in an `Address` result.
 fn lower_address_result(text: &mut crate::ir::LlvmModule, dest: u32) {
     let reg = LlvmOperand::reg;
+    text.assign(
+        format!("netretain{dest}"),
+        STR_RETAIN.call([reg(format!("netaddr{dest}"))]),
+    );
     text.assign(
         format!("netfat0{dest}"),
         LlvmInst::insert(

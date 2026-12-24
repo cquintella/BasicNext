@@ -665,6 +665,8 @@ bn_rt_net_udp_local_endpoint
 bn_rt_net_udp_packet_copy_to
 bn_rt_net_udp_packet_size
 bn_rt_net_udp_packet_source
+bn_rt_net_udp_packet_retain
+bn_rt_net_udp_packet_release
 bn_rt_net_udp_packet_truncated
 bn_rt_net_udp_receive_handle
 bn_rt_net_udp_send_to

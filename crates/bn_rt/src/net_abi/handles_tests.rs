@@ -61,7 +61,8 @@ fn udp_packets_do_not_exhaust_socket_quota() {
     // Insert more packets than socket_handles_max into the handle table.
     for _ in 0..(max + 10) {
         let packet = crate::net::UdpPacket::new(endpoint, vec![1, 2, 3], false);
-        let handle = insert(Handle::UdpPacket(packet)).expect("insert packet");
+        let handle =
+            insert(Handle::UdpPacket(super::HeldPacket::new(packet))).expect("insert packet");
         packets.push(handle);
     }
     for handle in packets {
