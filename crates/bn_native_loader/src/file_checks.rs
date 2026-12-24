@@ -56,6 +56,14 @@ pub(crate) fn not_regular(archive: &str, path: &Path) -> LoadRefusal {
     }
 }
 
+pub(crate) fn open_failed(archive: &str, path: &Path, error: &std::io::Error) -> LoadRefusal {
+    LoadRefusal::OpenFailed {
+        archive: archive.to_owned(),
+        path: path.to_owned(),
+        detail: error.to_string(),
+    }
+}
+
 pub(crate) fn symlink_refusal(archive: &str, path: &Path) -> LoadRefusal {
     LoadRefusal::Symlink {
         archive: archive.to_owned(),

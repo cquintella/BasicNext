@@ -427,6 +427,9 @@ pub(crate) fn validate_instruction(
             llvm_type(ty) == Some(crate::layout::handle_result_ty())
                 && queue.is_none_or(|queue| {
                     values.get(&queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                        && values.get(&queue).is_some_and(|ty| {
+                            crate::dispatch_emission::library_task_symbols(module, ty).is_some()
+                        })
                 })
                 && signature.is_some_and(|parameters| {
                     parameters.len() == arguments.len()
@@ -499,6 +502,10 @@ pub(crate) fn validate_instruction(
             ..
         } => {
             values.get(ticket).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                && values.get(ticket).is_some_and(|ty| {
+                    crate::dispatch_emission::is_core_task(ty)
+                        || crate::dispatch_emission::library_task_symbols(module, ty).is_some()
+                })
                 && values
                     .get(timeout)
                     .and_then(llvm_type)

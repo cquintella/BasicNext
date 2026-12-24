@@ -137,7 +137,7 @@ impl Anchor {
             Ok(crate::EntryKind::Symlink | crate::EntryKind::Other) => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "refusing to replace non-regular destination",
+                    bn_catalog::text("file", "entry.replace_not_regular"),
                 ));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

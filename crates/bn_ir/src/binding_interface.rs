@@ -81,6 +81,42 @@ pub fn default_member_symbol(archive: &str, class: Option<&str>, member: &str) -
     }
 }
 
+/// The member of a library that submits a task (`Queue.Async`), and the class
+/// and operation that wait for its result: `AWAIT` of a `Ticket` calls the
+/// default symbol of `Ticket.Await`, which is no member of the module.
+pub const TASK_SUBMIT_MEMBER: &str = "Queue.Async";
+const TASK_HANDLE_CLASS: &str = "Ticket";
+const TASK_AWAIT_OPERATION: &str = "Await";
+
+/// The symbols through which a library runs tasks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskSymbols<'a> {
+    pub submit: &'a str,
+    pub wait: String,
+}
+
+impl BindingTable {
+    /// The task symbols of a library that takes a callback in
+    /// [`TASK_SUBMIT_MEMBER`]; `None` for a library that runs no task.
+    #[must_use]
+    pub fn task_symbols(&self) -> Option<TaskSymbols<'_>> {
+        let MemberBinding::Native(submit) = self.member(TASK_SUBMIT_MEMBER)? else {
+            return None;
+        };
+        submit
+            .parameters
+            .contains(&AbiType::Callback)
+            .then(|| TaskSymbols {
+                submit: &submit.symbol,
+                wait: default_member_symbol(
+                    &self.archive,
+                    Some(TASK_HANDLE_CLASS),
+                    TASK_AWAIT_OPERATION,
+                ),
+            })
+    }
+}
+
 /// Default C destroy symbol name for a class extending `HOST.NativeHandle`.
 #[must_use]
 pub fn default_destroy_symbol(archive: &str, class: &str) -> String {

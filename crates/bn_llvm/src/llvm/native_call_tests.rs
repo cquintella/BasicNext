@@ -7,7 +7,7 @@
 //! the forms the backend refuses.
 
 use super::*;
-use bn_ir::binding::BindingTable;
+use bn_ir::binding::{AbiType, BindingTable, NativeBinding, Receiver, ResultConvention};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `lower_native_call` at block 0 of a fresh function.
@@ -469,4 +469,42 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
         .expect("adopt");
     let take = rendered.find("call ptr @bn_rt_error_take").expect("take");
     assert!(adopt < take);
+}
+
+fn callback_binding(receiver: Receiver) -> NativeBinding {
+    NativeBinding {
+        symbol: "bn_sample_server_use".into(),
+        receiver,
+        parameters: vec![AbiType::Callback],
+        result: ResultConvention::VoidOrError,
+        stops: Vec::new(),
+        declared_parameters: Vec::new(),
+        declared_result: String::new(),
+    }
+}
+
+#[test]
+fn callback_arguments_supported_requires_direct_non_super_function_constant() {
+    let binding = callback_binding(Receiver::Instance);
+    let recv = ValueId(1);
+    let cb = ValueId(2);
+
+    let mut functions = HashMap::new();
+    functions.insert(cb, "GuardFilter");
+    assert!(callback_arguments_supported(
+        &binding,
+        &[recv, cb],
+        &functions
+    ));
+
+    let empty: HashMap<ValueId, &str> = HashMap::new();
+    assert!(!callback_arguments_supported(&binding, &[recv, cb], &empty));
+
+    let mut super_fn = HashMap::new();
+    super_fn.insert(cb, "@super:Base.Handle");
+    assert!(!callback_arguments_supported(
+        &binding,
+        &[recv, cb],
+        &super_fn
+    ));
 }

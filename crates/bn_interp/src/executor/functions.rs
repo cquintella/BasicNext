@@ -79,24 +79,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                     ..
                 } = instruction
                 {
-                    let predecessor = previous_block.ok_or_else(|| {
-                        runtime_error(
-                            bn_diag::DiagId::INVALID_IR,
-                            "Phi cannot execute in the function entry block",
-                            *span,
-                        )
-                    })?;
-                    let source = incoming
-                        .iter()
-                        .find(|(candidate, _)| *candidate == predecessor)
-                        .map(|(_, source)| *source)
-                        .ok_or_else(|| {
-                            runtime_error(
-                                bn_diag::DiagId::INVALID_IR,
-                                "Phi has no incoming value for the predecessor block",
-                                *span,
-                            )
-                        })?;
+                    let source = phi_source(incoming, previous_block, *span)?;
                     let selected = value(&values, source, *span)?.clone();
                     set(&mut values, *destination, selected);
                 } else if let Err(error) = self.instruction(instruction, &mut symbols, &mut values)
@@ -371,24 +354,7 @@ impl<'a> Executor<'a, '_> {
             ..
         } = instruction
         {
-            let predecessor = previous_block.ok_or_else(|| {
-                runtime_error(
-                    bn_diag::DiagId::INVALID_IR,
-                    "Phi cannot execute in the function entry block",
-                    *span,
-                )
-            })?;
-            let source = incoming
-                .iter()
-                .find(|(candidate, _)| *candidate == predecessor)
-                .map(|(_, source)| *source)
-                .ok_or_else(|| {
-                    runtime_error(
-                        bn_diag::DiagId::INVALID_IR,
-                        "Phi has no incoming value for the predecessor block",
-                        *span,
-                    )
-                })?;
+            let source = phi_source(incoming, previous_block, *span)?;
             let selected = value(values, source, *span)?.clone();
             set(values, *destination, selected);
         } else {
@@ -421,4 +387,25 @@ impl<'a> Executor<'a, '_> {
 /// release of an object's fields goes on: its caller checks.
 fn stops_at_once(function: &Function) -> bool {
     function.kind != bn_ir::FunctionKind::ReleaseFields
+}
+
+/// The value a `Phi` takes from the block control came from.
+fn phi_source(
+    incoming: &[(bn_ir::BlockId, ValueId)],
+    previous_block: Option<bn_ir::BlockId>,
+    span: Span,
+) -> Result<ValueId, Diagnostic> {
+    let invalid = |key| {
+        runtime_error(
+            bn_diag::DiagId::INVALID_IR,
+            bn_catalog::text("modules", key),
+            span,
+        )
+    };
+    let predecessor = previous_block.ok_or_else(|| invalid("phi.in_entry_block"))?;
+    incoming
+        .iter()
+        .find(|(candidate, _)| *candidate == predecessor)
+        .map(|(_, source)| *source)
+        .ok_or_else(|| invalid("phi.no_incoming_value"))
 }

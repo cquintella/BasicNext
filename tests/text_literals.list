@@ -1144,8 +1144,6 @@ crates/bn_interp/src/executor/fields.rs	prose	record value disappeared
 crates/bn_interp/src/executor/fields.rs	prose	record/object member lacks a resolved field slot
 crates/bn_interp/src/executor/fields.rs	prose	value without fields
 crates/bn_interp/src/executor/fields.rs	prose	value without fields
-crates/bn_interp/src/executor/functions.rs	prose	Phi cannot execute in the function entry block
-crates/bn_interp/src/executor/functions.rs	prose	Phi has no incoming value for the predecessor block
 crates/bn_interp/src/executor/host_calls.rs	identifier	HOST.Console
 crates/bn_interp/src/executor/host_calls.rs	prose	HOST.{capability} is not provided by this host
 crates/bn_interp/src/executor/host_calls.rs	prose	available processor count exceeds INTEGER range

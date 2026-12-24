@@ -9,7 +9,7 @@
 use super::{
     AbiType, BindingError, BindingErrorReason, BindingTable, LinkKind, LinkRequirement,
     MAX_BINDING_BYTES, MemberBinding, NativeBinding, Platform, Receiver, ResultConvention,
-    WordCategory,
+    TASK_SUBMIT_MEMBER, WordCategory,
 };
 
 const FULL: &str = "\
@@ -917,4 +917,33 @@ fn binding_refuses_a_stop_record_with_extra_fields() {
         matches!(error.reason, BindingErrorReason::FieldCount { .. }),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_library_runs_tasks_only_through_a_queue_that_takes_a_callback() {
+    let submit = |parameters: Vec<AbiType>| {
+        MemberBinding::Native(NativeBinding {
+            symbol: "sample_submit".to_owned(),
+            receiver: Receiver::Instance,
+            parameters,
+            result: ResultConvention::VoidOrError,
+            stops: Vec::new(),
+            declared_parameters: Vec::new(),
+            declared_result: String::new(),
+        })
+    };
+    let table = |member: &str, binding| BindingTable {
+        archive: "sample".to_owned(),
+        members: std::iter::once((member.to_owned(), binding)).collect(),
+        ..BindingTable::default()
+    };
+    let queue = table(TASK_SUBMIT_MEMBER, submit(vec![AbiType::Callback]));
+    let symbols = queue.task_symbols().expect("a task library");
+    assert_eq!(symbols.submit, "sample_submit");
+    assert_eq!(symbols.wait, "bn_sample_ticket_await");
+
+    let no_callback = table(TASK_SUBMIT_MEMBER, submit(vec![AbiType::Int64]));
+    assert_eq!(no_callback.task_symbols(), None);
+    let other = table("Queue.Push", submit(vec![AbiType::Callback]));
+    assert_eq!(other.task_symbols(), None);
 }

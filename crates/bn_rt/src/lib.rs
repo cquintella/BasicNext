@@ -49,6 +49,7 @@ pub mod file_abi;
 mod file_error;
 pub mod handle_table_abi;
 pub mod host_abi;
+mod host_files;
 pub mod host_table_abi;
 pub mod keyboard_abi;
 pub mod library_stop_abi;

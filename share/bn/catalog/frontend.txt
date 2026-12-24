@@ -152,3 +152,5 @@ msg.require_live_expected = one BOOLEAN argument
 msg.require_live_actual = incompatible arguments
 msg.require_live_direct = direct call
 msg.value_consumed = the value was consumed
+msg.unknown_binary_operator = unknown binary operator `{operator}`
+msg.unknown_unary_operator = unknown unary operator `{operator}`

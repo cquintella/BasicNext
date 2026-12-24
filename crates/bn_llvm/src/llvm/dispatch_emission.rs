@@ -5,8 +5,57 @@ use crate::ir::{
 };
 use crate::layout::{callback_error_ty, callback_value_ty, handle_result_ty};
 
-/// The entry point of a queue submission.
-const QUEUE_ASYNC: &str = "bn_dispatch_queue_async";
+/// The task symbols of the library that declares `handle`, the type of a queue
+/// or a ticket.
+pub(crate) fn library_task_symbols<'a>(
+    module: &'a Module,
+    handle: &Type,
+) -> Option<bn_ir::binding::TaskSymbols<'a>> {
+    declaring_module(handle)
+        .and_then(|id| module.library_bindings.get(&id))
+        .and_then(|table| table.task_symbols())
+        .or_else(|| {
+            // Inside the library itself its own classes carry no module.
+            module
+                .library_bindings
+                .values()
+                .find_map(|table| table.task_symbols())
+        })
+}
+
+fn declaring_module(ty: &Type) -> Option<bn_ir::ModuleId> {
+    match ty {
+        Type::ImportedNamed { module, .. } | Type::ImportedTypeName { module, .. } => {
+            Some(bn_ir::ModuleId(module.0))
+        }
+        Type::Alternative(members) => members.iter().find_map(declaring_module),
+        _ => None,
+    }
+}
+
+/// [`library_task_symbols`] of a value the support check admitted.
+fn task_symbols<'a>(
+    analysis: &LoweringAnalysis<'a>,
+    handle: ValueId,
+) -> bn_ir::binding::TaskSymbols<'a> {
+    let symbols = analysis
+        .values
+        .get(&handle)
+        .and_then(|ty| library_task_symbols(analysis.module, ty));
+    let Some(symbols) = symbols else {
+        unreachable!()
+    };
+    symbols
+}
+
+/// Whether `ty` is the `Task` of an `ASYNC` call with no queue.
+pub(crate) fn is_core_task(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => name == "Task",
+        Type::Alternative(members) => members.iter().any(is_core_task),
+        _ => false,
+    }
+}
 
 pub(crate) fn lower_dispatch_emission(
     text: &mut crate::ir::LlvmModule,
@@ -168,7 +217,8 @@ pub(crate) fn lower_dispatch_emission(
             };
             let ctx_arg =
                 crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
-            let submit = if queue.is_some() {
+            let submit_symbol = queue.map(|queue| task_symbols(analysis, queue).submit);
+            let submit = if let Some(submit_symbol) = submit_symbol {
                 let args = vec![
                     ctx_arg,
                     (T::I64, r("queue")),
@@ -180,7 +230,7 @@ pub(crate) fn lower_dispatch_emission(
                     (T::Ptr, r("ticket")),
                 ];
                 text.declare_external(crate::ir::ExternalSignature {
-                    name: QUEUE_ASYNC.to_string(),
+                    name: submit_symbol.to_string(),
                     ret: T::I32,
                     params: vec![
                         T::Ptr,
@@ -194,7 +244,7 @@ pub(crate) fn lower_dispatch_emission(
                     ],
                     variadic: false,
                 });
-                I::call(T::I32, QUEUE_ASYNC, args)
+                I::call(T::I32, submit_symbol, args)
             } else {
                 let args = vec![
                     ctx_arg,
@@ -215,11 +265,11 @@ pub(crate) fn lower_dispatch_emission(
             };
             text.assign(format!("dispatchrc{d}"), submit);
             crate::native_call::emit_adopt_report(text, d);
-            if queue.is_some() {
+            if let Some(submit_symbol) = submit_symbol {
                 crate::native_args::emit_symbol_domain(
                     text,
                     analysis.module,
-                    QUEUE_ASYNC,
+                    submit_symbol,
                     format!("dispatchrc{d}"),
                 );
             }
@@ -233,18 +283,19 @@ pub(crate) fn lower_dispatch_emission(
         }
         Instruction::DispatchAwait {
             destination,
-            ticket,
+            ticket: ticket_value,
             timeout,
             ty,
             ..
         } => {
             let d = destination.0;
             let r = |name: &str| O::reg(format!("dispatch{name}{d}"));
-            let is_core_task = analysis.values.get(ticket).is_some_and(|handle_ty| {
-                matches!(handle_ty, Type::Named(name) if name == "Task")
-                    || matches!(handle_ty, Type::Alternative(alts) if alts.iter().any(|t| matches!(t, Type::Named(name) if name == "Task")))
-            });
-            let ticket = I::extract(handle_result_ty(), O::reg(format!("v{}", ticket.0)), 2);
+            let is_core_task = analysis.values.get(ticket_value).is_some_and(is_core_task);
+            let ticket = I::extract(
+                handle_result_ty(),
+                O::reg(format!("v{}", ticket_value.0)),
+                2,
+            );
             text.assign(format!("dispatchticket{d}"), ticket);
             let timeout_ty = analysis
                 .values
@@ -262,6 +313,11 @@ pub(crate) fn lower_dispatch_emission(
             let ctx_arg =
                 crate::native_call::emit_program_context(text, &format!("abictx{d}"), None);
             let mut args = vec![ctx_arg, (T::I64, r("ticket")), (T::I64, timeout)];
+            let library_await = if is_core_task {
+                String::new()
+            } else {
+                task_symbols(analysis, *ticket_value).wait
+            };
             let await_fn = if is_core_task {
                 let expected = bn_types::task_result::expected_tag(ty);
                 if expected == bn_types::task_result::DISCARD {
@@ -276,7 +332,7 @@ pub(crate) fn lower_dispatch_emission(
                 // A discarded result is not handed over.
                 let discards = *ty == Type::Unknown;
                 args.push((T::Ptr, if discards { O::null() } else { r("result") }));
-                "bn_dispatch_ticket_await"
+                &*library_await
             };
             args.push((T::Ptr, r("error")));
             text.declare_external(crate::ir::ExternalSignature {

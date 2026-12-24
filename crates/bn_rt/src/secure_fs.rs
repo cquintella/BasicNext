@@ -83,7 +83,7 @@ impl PrivateOutput {
             Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "refusing to replace non-regular destination",
+                    bn_catalog::text("file", "entry.replace_not_regular"),
                 ));
             }
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -805,7 +805,7 @@ mod windows_private_output {
                 Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
-                        "refusing to replace non-regular destination",
+                        bn_catalog::text("file", "entry.replace_not_regular"),
                     ));
                 }
                 Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -847,7 +847,7 @@ mod windows_private_output {
                     Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) => {
                         return Err(io::Error::new(
                             io::ErrorKind::PermissionDenied,
-                            "refusing to replace non-regular destination",
+                            bn_catalog::text("file", "entry.replace_not_regular"),
                         ));
                     }
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}

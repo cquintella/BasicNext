@@ -292,7 +292,7 @@ impl Builder<'_> {
                 destination,
                 operator: bn_ir::UnaryOp::from_name(operator).ok_or_else(|| {
                     ir_error(
-                        format!("unknown unary operator `{operator}`"),
+                        unknown_operator("msg.unknown_unary_operator", operator),
                         expression.span,
                     )
                 })?,
@@ -310,7 +310,7 @@ impl Builder<'_> {
                 }
                 let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
                     ir_error(
-                        format!("unknown binary operator `{operator}`"),
+                        unknown_operator("msg.unknown_binary_operator", operator),
                         expression.span,
                     )
                 })?;

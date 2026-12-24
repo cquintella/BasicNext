@@ -58,12 +58,10 @@ pub(crate) fn emit_dynamic_providers(
         for HandleBinding::Arc { destructor } in table.handles.values() {
             required_symbols.push(destructor.clone());
         }
-        if required_symbols
-            .iter()
-            .any(|symbol| symbol == "bn_dispatch_queue_async")
-            && referenced.contains("bn_dispatch_ticket_await")
+        if let Some(tasks) = table.task_symbols()
+            && referenced.contains(&tasks.wait)
         {
-            required_symbols.push("bn_dispatch_ticket_await".to_string());
+            required_symbols.push(tasks.wait);
         }
         required_symbols.sort();
         required_symbols.dedup();

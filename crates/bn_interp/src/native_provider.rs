@@ -154,8 +154,9 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
-        let await_entry = (thunks)("bn_dispatch_ticket_await")
-            .or_else(|| (thunks)("bn_rt_dispatch_await"))
+        let await_entry = table
+            .task_symbols()
+            .and_then(|symbols| (thunks)(&symbols.wait))
             .map(EntryTarget::Static);
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
@@ -213,17 +214,18 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
-        let await_entry =
+        let await_entry = table.task_symbols().and_then(|symbols| {
             loaded
-                .symbol("bn_dispatch_ticket_await")
+                .symbol(&symbols.wait)
                 .map(|ptr| EntryTarget::Dynamic {
-                    symbol: "bn_dispatch_ticket_await".to_owned(),
+                    symbol: symbols.wait,
                     ptr,
                     parameters: vec![Word::Handle, Word::Int64],
                     spreads: vec![None, None],
                     result: ResultShape::CallbackValue,
                     declared: String::new(),
-                });
+                })
+        });
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
@@ -581,7 +583,7 @@ impl NativeProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let ready = self.members.get("Queue.Async")?;
+        let ready = self.members.get(bn_ir::binding::TASK_SUBMIT_MEMBER)?;
         if !ready
             .entry
             .parameters()

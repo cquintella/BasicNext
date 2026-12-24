@@ -13,7 +13,8 @@ use std::ffi::{c_char, c_void};
 use bn_abi::thunk::Failure;
 use bn_abi::{bn_ctx, bn_library_info};
 
-use crate::dispatch::{DispatchPlan, ERR_UNSUPPORTED_SIGNATURE, FlatArg, FlatRet, FlatRetValue};
+use crate::dispatch::{DispatchPlan, FlatArg, FlatRet, FlatRetValue};
+use crate::flat_args::{flat_f64, flat_i32, flat_u64};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SymbolPtr(*const c_void);
@@ -57,7 +58,7 @@ mod platform {
     use super::SymbolPtr;
     use crate::LoadRefusal;
     use crate::file_checks::{
-        PreparedFile, not_regular, read_bounded, symlink_refusal, unsafe_perm,
+        PreparedFile, not_regular, open_failed, read_bounded, symlink_refusal, unsafe_perm,
     };
 
     const GROUP_OR_OTHER_WRITE: u32 = 0o022;
@@ -142,18 +143,12 @@ mod platform {
                 if error.raw_os_error() == Some(libc::ELOOP) {
                     symlink_refusal(archive, candidate)
                 } else {
-                    LoadRefusal::OpenFailed {
-                        archive: archive.to_owned(),
-                        path: candidate.to_owned(),
-                        detail: error.to_string(),
-                    }
+                    open_failed(archive, candidate, &error)
                 }
             })?;
-        let fstat = file.metadata().map_err(|error| LoadRefusal::OpenFailed {
-            archive: archive.to_owned(),
-            path: candidate.to_owned(),
-            detail: error.to_string(),
-        })?;
+        let fstat = file
+            .metadata()
+            .map_err(|error| open_failed(archive, candidate, &error))?;
         if !fstat.is_file() || (lstat.dev(), lstat.ino()) != (fstat.dev(), fstat.ino()) {
             return Err(not_regular(archive, candidate));
         }
@@ -250,7 +245,7 @@ mod platform {
     use super::SymbolPtr;
     use crate::LoadRefusal;
     use crate::file_checks::{
-        PreparedFile, not_regular, read_bounded, symlink_refusal, unsafe_perm,
+        PreparedFile, not_regular, open_failed, read_bounded, symlink_refusal, unsafe_perm,
     };
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
@@ -584,16 +579,10 @@ mod platform {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(candidate)
-            .map_err(|error| LoadRefusal::OpenFailed {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-                detail: error.to_string(),
-            })?;
-        let meta = file.metadata().map_err(|error| LoadRefusal::OpenFailed {
-            archive: archive.to_owned(),
-            path: candidate.to_owned(),
-            detail: error.to_string(),
-        })?;
+            .map_err(|error| open_failed(archive, candidate, &error))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| open_failed(archive, candidate, &error))?;
         if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
             return Err(symlink_refusal(archive, candidate));
         }
@@ -631,11 +620,7 @@ mod platform {
         drop(prepared);
         if handle.is_null() {
             let error = std::io::Error::last_os_error();
-            return Err(LoadRefusal::OpenFailed {
-                archive: archive.to_owned(),
-                path: candidate.to_owned(),
-                detail: error.to_string(),
-            });
+            return Err(open_failed(archive, candidate, &error));
         }
         Ok(NativeLibrary { handle })
     }
@@ -751,33 +736,6 @@ macro_rules! invoke_exact {
             }
         }
     }};
-}
-
-fn flat_i32(args: &[FlatArg], idx: usize) -> Result<i32, Failure> {
-    match args.get(idx) {
-        Some(FlatArg::I32(v)) => Ok(*v),
-        _ => Err(Failure {
-            status: ERR_UNSUPPORTED_SIGNATURE,
-        }),
-    }
-}
-
-fn flat_u64(args: &[FlatArg], idx: usize) -> Result<u64, Failure> {
-    match args.get(idx) {
-        Some(FlatArg::U64(v)) => Ok(*v),
-        _ => Err(Failure {
-            status: ERR_UNSUPPORTED_SIGNATURE,
-        }),
-    }
-}
-
-fn flat_f64(args: &[FlatArg], idx: usize) -> Result<f64, Failure> {
-    match args.get(idx) {
-        Some(FlatArg::F64(v)) => Ok(*v),
-        _ => Err(Failure {
-            status: ERR_UNSUPPORTED_SIGNATURE,
-        }),
-    }
 }
 
 macro_rules! dispatch_arm {

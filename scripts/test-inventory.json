@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::test/web_log_fields::access_records_carry_duration_request_id_and_safe_headers",
+    "bn_ir::lib/bn_ir::binding::tests::a_library_runs_tasks_only_through_a_queue_that_takes_a_callback",
+    "bn_rt::lib/bn_rt::host_abi::tests::file_seek_dir_create_all_and_file_create_staged_follow_policy",
+    "bn_llvm::lib/bn_llvm::native_call::tests::callback_arguments_supported_requires_direct_non_super_function_constant",
+    "bn_interp::lib/bn_interp::library_call::tests::library_call_file_seek_dir_create_all_and_staged_replace_work",
+    "bn_cli::lib/bn_cli::native_archive::tests::bsd_archive_accepts_more_than_65536_symbols_via_seek",
     "bn_web::rlib/bn_web::bounded_load::tests::a_failure_is_not_kept_and_a_panic_is_a_failure",
     "bn_web::rlib/bn_web::bounded_load::tests::a_wait_ends_before_the_load_and_a_later_request_uses_its_value",
     "bn_web::test/web_socket_quota::a_place_goes_from_the_program_to_the_server_and_back",

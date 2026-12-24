@@ -55,7 +55,7 @@ impl Executor<'_, '_> {
                     if *count == 0 {
                         Err(runtime_error(
                             bn_diag::DiagId::INVALID_IR,
-                            "use after release of borrowed callback handle",
+                            bn_catalog::text("modules", "callback_handle.used_after_release"),
                             span,
                         ))
                     } else if let Some(next) = count.checked_add(1) {
@@ -64,7 +64,7 @@ impl Executor<'_, '_> {
                     } else {
                         Err(runtime_error(
                             bn_diag::DiagId::INVALID_IR,
-                            "reference count overflow on borrowed callback handle",
+                            bn_catalog::text("modules", "callback_handle.count_overflow"),
                             span,
                         ))
                     }
@@ -73,7 +73,7 @@ impl Executor<'_, '_> {
                     if *count == 0 {
                         Err(runtime_error(
                             bn_diag::DiagId::INVALID_IR,
-                            "double release of borrowed callback handle",
+                            bn_catalog::text("modules", "callback_handle.released_twice"),
                             span,
                         ))
                     } else {

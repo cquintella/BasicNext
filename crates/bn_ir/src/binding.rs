@@ -21,10 +21,10 @@ mod interface;
 #[path = "binding_parse.rs"]
 mod parse;
 pub use interface::{
-    INTERFACE_HASH_PREFIX, canonical_interface_text, compute_interface_hash,
-    default_destroy_symbol, default_member_symbol, format_interface_hash, library_info_symbol,
-    library_symbol_prefix, params_word, receiver_word, result_word, to_snake_case,
-    typed_overload_declared_parameters, typed_overload_declared_result,
+    INTERFACE_HASH_PREFIX, TASK_SUBMIT_MEMBER, TaskSymbols, canonical_interface_text,
+    compute_interface_hash, default_destroy_symbol, default_member_symbol, format_interface_hash,
+    library_info_symbol, library_symbol_prefix, params_word, receiver_word, result_word,
+    to_snake_case, typed_overload_declared_parameters, typed_overload_declared_result,
 };
 
 /// The descriptor format this toolchain reads.

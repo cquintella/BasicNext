@@ -252,8 +252,12 @@ impl Builder<'_> {
         let current = self.read_place_as(&place, read)?;
         let operand = self.expression(right)?;
         let result = self.value();
-        let binary_op = bn_ir::BinaryOp::from_name(operator)
-            .ok_or_else(|| ir_error(format!("unknown binary operator `{operator}`"), span))?;
+        let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
+            ir_error(
+                unknown_operator("msg.unknown_binary_operator", operator),
+                span,
+            )
+        })?;
         self.emit(Instruction::Binary {
             destination: result,
             operator: binary_op,

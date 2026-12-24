@@ -21,6 +21,7 @@ policy.outside_roots.cause = the path is outside the directories the execution p
 
 # Entry operations.
 entry.root_not_target = the policy root itself is not a write target
+entry.replace_not_regular = refusing to replace non-regular destination
 entry.not_private = the new entry kept group or other permission bits after it was made owner-only
 entry.get_current_directory.message = cannot read the current directory
 entry.set_current_directory.message = cannot change the current directory to "{path}"

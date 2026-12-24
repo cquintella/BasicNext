@@ -176,7 +176,7 @@ pub(crate) enum DispatchPlan {
     A8UUUIIUII,
     // Arity 9
     A9UUUUUIIIU,
-    // Arity 19 (BNWeb.ServerOptions.New / CONSTRUCTOR)
+    // Arity 19 (a constructor of numeric options)
     A19IIIIIIIIIIIIIIIIIIU,
 }
 

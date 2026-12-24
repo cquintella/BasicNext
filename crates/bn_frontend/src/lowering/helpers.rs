@@ -100,6 +100,11 @@ pub(crate) fn module_constant(value: &crate::semantic::ConstantValue) -> Constan
     }
 }
 
+/// The text `key` of an operator the IR does not have.
+pub(crate) fn unknown_operator(key: &str, operator: &str) -> String {
+    bn_catalog::text("frontend", key).replace("{operator}", operator)
+}
+
 pub(crate) fn ir_error(message: impl Into<String>, span: Span) -> Diagnostic {
     Diagnostic::structured(
         bn_diag::DiagId::IR_LOWERING,
