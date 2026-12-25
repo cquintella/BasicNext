@@ -16,6 +16,14 @@
 #                                               an identical catalog is embedded)
 #   $PREFIX/share/man/man1/{bni,bnc,bnr}.1      Unix manual pages
 #
+# With the standard libraries (BNMath, BNWeb and the others), which have
+# releases of their own:
+#
+#   $PREFIX/share/bn/modules/bn/                their modules
+#   $PREFIX/share/bn/lib/                       static archives, for `bnc`
+#   $PREFIX/lib/<os>-<arch>/                    shared objects, for `bni` and
+#                                               `bnc --dynamic-libraries`
+#
 # `bni` finds modules/bn and the catalog by walking upward from its own location,
 # and finds libbn_rt.a next to the binary, in $PREFIX/, or in $PREFIX/lib/
 # (override with BN_RT_LIB). Do not point BN_RT_LIB at a source-tree
@@ -35,6 +43,17 @@
 #   ./scripts/install.sh --prefix DIR     # non-interactive prefix
 #   PREFIX=DIR ./scripts/install.sh       # same (skips the menu)
 #   ./scripts/install.sh --no-build       # install already-built target/release binaries
+#   ./scripts/install.sh --with-bnstd     # with the standard libraries, without asking
+#   ./scripts/install.sh --without-bnstd  # the language only, without asking
+#
+# Without either option the script asks on the terminal, and the default is
+# yes; without a terminal it installs the language only. The package of the
+# libraries is checked before it is installed: its SHA-256, its list of files
+# and the version of Basic Next it needs. When a check fails, nothing of the
+# libraries is installed, the script says why, and the language is installed;
+# with --with-bnstd the script then ends with status 1. BNSTD_VERSION selects a
+# release (the latest by default) and BNSTD_RELEASE_BASE another place for its
+# files, a directory or a URL.
 #
 # Install-location menu (when PREFIX / --prefix are unset):
 #   1) $HOME/basicnext
@@ -66,6 +85,13 @@ else
 fi
 BUILD=1
 REPO="cquintella/BasicNext"
+BNSTD_REPO="cquintella/bnstd"
+# The record of the libraries' package: its version, the version of Basic Next
+# it was built with and its files.
+BNSTD_RECORD="share/bn/bnstd.release"
+# Install the libraries: `required` (an option), `wanted` (an answer), `no`, or
+# `ask` on the terminal.
+BNSTD=ask
 BN_STATE_DIR="${BN_STATE_DIR:-$HOME/.basicnext}"
 INSTALL_LOG="$BN_STATE_DIR/install.log"
 UNINSTALL_SCRIPT="$BN_STATE_DIR/uninstall.sh"
@@ -228,15 +254,111 @@ ask_prefix() {
   echo "Installing to $PREFIX" > /dev/tty
 }
 
+ask_bnstd() {
+  local answer
+  # The device may exist without a terminal behind it.
+  if ! { : > /dev/tty; } 2>/dev/null; then
+    BNSTD=no
+    log "note: no terminal to ask on; the standard libraries are not installed (use --with-bnstd)"
+    return 0
+  fi
+  while true; do
+    printf 'Install the standard libraries (BNMath, BNString, BNWeb, ...)? [Y/n]: ' > /dev/tty
+    IFS= read -r answer < /dev/tty || answer=n
+    case "$answer" in
+      "" | y | Y | yes | Yes | YES) BNSTD=wanted; break ;;
+      n | N | no | No | NO) BNSTD=no; break ;;
+      *) echo "Please answer y or n." > /dev/tty ;;
+    esac
+  done
+}
+
+# The value of the field $2 of the package record $1.
+bnstd_field() {
+  awk -F '\t' -v key="$2" '$1 == key { print $2; exit }' "$1"
+}
+
+# Whether a package built with version $1 fits the version $2: the same
+# MAJOR.MINOR, and no older PATCH.
+bnstd_fits() {
+  local wanted="$1" have="$2" number='^[0-9]+\.[0-9]+\.[0-9]+$'
+  [[ "$wanted" =~ $number && "$have" =~ $number ]] || return 1
+  [[ "${wanted%.*}" == "${have%.*}" ]] && ((10#${have##*.} >= 10#${wanted##*.}))
+}
+
+# Downloads the package of the libraries into $1 and checks it, for the
+# interpreter $2. Prints why and fails when it may not be installed.
+prepare_bnstd() {
+  local dir="$1" interpreter="$2" os arch asset base expected actual path places record wanted have
+  case "$(uname -s)" in
+    Darwin) os=macos ;;
+    Linux) os=linux ;;
+    *) echo "there is no package for this system"; return 1 ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64 ;;
+    arm64 | aarch64) arch=aarch64 ;;
+    *) echo "there is no package for this processor"; return 1 ;;
+  esac
+  asset="bnstd-$os-$arch.tar.gz"
+  base="https://github.com/$BNSTD_REPO/releases/latest/download"
+  [[ -z "${BNSTD_VERSION:-}" ]] || base="https://github.com/$BNSTD_REPO/releases/download/$BNSTD_VERSION"
+  base="${BNSTD_RELEASE_BASE:-$base}"
+  mkdir -p "$dir/files"
+  fetch_release_asset "$base" SHA256SUMS "$dir/SHA256SUMS" 2>/dev/null \
+    || { echo "no SHA256SUMS at $base"; return 1; }
+  expected=$(awk -v n="$asset" '$2 == n { print tolower($1); exit }' "$dir/SHA256SUMS")
+  [[ -n "$expected" ]] || { echo "$asset is absent from SHA256SUMS"; return 1; }
+  fetch_release_asset "$base" "$asset" "$dir/$asset" 2>/dev/null \
+    || { echo "no $asset at $base"; return 1; }
+  actual=$(compute_sha256 "$dir/$asset")
+  [[ "$expected" == "$actual" ]] \
+    || { echo "SHA-256 mismatch for $asset (expected $expected, got $actual)"; return 1; }
+  tar -xzf "$dir/$asset" -C "$dir/files" 2>/dev/null \
+    || { echo "$asset cannot be unpacked"; return 1; }
+  # Only what the record lists is installed: plain files in the places of the
+  # libraries. A package with any other file is refused.
+  record="$dir/files/$BNSTD_RECORD"
+  [[ -f "$record" && ! -L "$record" ]] || { echo "$asset has no $BNSTD_RECORD"; return 1; }
+  awk -F '\t' '$1 == "file" { print $2 }' "$record" | LC_ALL=C sort > "$dir/listed"
+  (cd "$dir/files" && find . ! -type d) | sed 's|^\./||' \
+    | awk -v record="$BNSTD_RECORD" '$0 != record' | LC_ALL=C sort > "$dir/found"
+  cmp -s "$dir/listed" "$dir/found" || { echo "the files of $asset differ from its list"; return 1; }
+  places="^(share/bn/modules/bn|share/bn/lib|lib/$os-$arch)/[A-Za-z0-9_]+\.(bn|binding|a|so|dylib)$"
+  while IFS= read -r path; do
+    [[ "$path" =~ $places && ! -L "$dir/files/$path" ]] \
+      || { echo "$asset holds an unexpected file: $path"; return 1; }
+  done < "$dir/listed"
+  wanted=$(bnstd_field "$record" core)
+  have=$("$interpreter" --version | awk '{ print $2; exit }')
+  bnstd_fits "$wanted" "$have" \
+    || { echo "the package was built with Basic Next ${wanted:-<unknown>} and does not fit $have"; return 1; }
+}
+
+# Installs the package that prepare_bnstd left in $1.
+install_bnstd() {
+  local dir="$1" path count=0
+  while IFS= read -r path; do
+    # The loader refuses a directory that others may write to.
+    $SUDO install -d -m 0755 "$PREFIX/$(dirname "$path")"
+    $SUDO install -m 0644 "$dir/files/$path" "$PREFIX/$path"
+    record "$PREFIX/$path"
+    count=$((count + 1))
+  done < <(cat "$dir/listed"; echo "$BNSTD_RECORD")
+  log "    standard libraries $(bnstd_field "$dir/files/$BNSTD_RECORD" version): $count files"
+}
+
 while (($# > 0)); do
   case "$1" in
     --prefix)
       [[ $# -ge 2 ]] || { echo "error: --prefix needs a path" >&2; exit 2; }
       PREFIX="$2"; PREFIX_SET=1; shift 2 ;;
     --no-build) BUILD=0; shift ;;
+    --with-bnstd) BNSTD=required; shift ;;
+    --without-bnstd) BNSTD=no; shift ;;
     -h|--help)
-      if [[ -f "$0" ]]; then sed -n '2,57p' "$0" | sed 's/^# \{0,1\}//'
-      else echo "usage: install.sh [--prefix DIR] [--no-build]  (PREFIX, BN_VERSION, BN_STATE_DIR env also honoured)"; fi
+      if [[ -f "$0" ]]; then sed -n '2,/^set -euo/p' "$0" | sed -e '/^set -euo/d' -e 's/^# \{0,1\}//'
+      else echo "usage: install.sh [--prefix DIR] [--no-build] [--with-bnstd | --without-bnstd]  (PREFIX, BN_VERSION, BNSTD_VERSION, BN_STATE_DIR env also honoured)"; fi
       exit 0 ;;
     *) echo "error: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -253,6 +375,10 @@ mkdir -p "$BN_STATE_DIR"
   echo "user=$(id -un) host=$(uname -n) os=$(uname -s) arch=$(uname -m)"
   echo "PREFIX=$PREFIX BN_STATE_DIR=$BN_STATE_DIR BUILD=$BUILD BN_VERSION=${BN_VERSION:-}"
 } >>"$INSTALL_LOG"
+
+if [[ "$BNSTD" == ask ]]; then
+  ask_bnstd
+fi
 
 # --- bootstrap: not running from a checkout (curl | bash) ----------------------
 # When piped (`curl | bash`), $0 is often "bash" and BASH_SOURCE[0] is empty or a
@@ -441,6 +567,17 @@ if [[ -e "$PREFIX" && ! -w "$PREFIX" ]] || [[ ! -e "$PREFIX" && ! -w "$parent_of
   fi
 fi
 
+# The package of the libraries is checked before anything is installed.
+bnstd_refused=""
+if [[ "$BNSTD" != no ]]; then
+  log "==> Checking the package of the standard libraries"
+  bnstd_dir=$(mktemp -d)
+  trap 'rm -rf "$bnstd_dir" ${work:+"$work"}; rm -f "$MANIFEST"' EXIT
+  if ! bnstd_refused=$(prepare_bnstd "$bnstd_dir" "$repo_root/target/release/$interpreter"); then
+    log "warning: the standard libraries are not installed: $bnstd_refused"
+  fi
+fi
+
 bindir="$PREFIX/bin"
 libdir="$PREFIX/lib"
 moddir="$PREFIX/share/bn/modules/bn"
@@ -500,6 +637,10 @@ for page in bni bnc bnr bn; do
     fi
   done
 done
+
+if [[ "$BNSTD" != no && -z "$bnstd_refused" ]]; then
+  install_bnstd "$bnstd_dir"
+fi
 
 log "==> Installed:"
 log "    $(for name in $binaries; do printf '%s ' "$bindir/$name"; done)($layout layout)"
@@ -562,8 +703,10 @@ EOS
       "$path" "$path" "$path" "$path"
   done <<<"$rev_list"
   printf 'rm -f %q\n' "$INSTALLED_MANIFEST"
-  printf 'for d in %q %q %q %q %q; do\n' \
-    "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn" "$mandir"
+  printf 'for d in'
+  printf ' %q' "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn/lib" \
+    "$PREFIX/share/bn" "$mandir" "$PREFIX/lib/"{macos,linux}-{x86_64,aarch64}
+  printf '; do\n'
   cat <<'EOS'
   [[ -d "$d" ]] || continue
   if [[ -z "$(ls -A "$d" 2>/dev/null || true)" ]]; then
@@ -588,3 +731,7 @@ case ":$PATH:" in
 esac
 log "==> Done."
 echo "===== end install $(date '+%Y-%m-%d %H:%M:%S %z') =====" >>"$INSTALL_LOG"
+if [[ "$BNSTD" == required && -n "$bnstd_refused" ]]; then
+  echo "error: --with-bnstd: $bnstd_refused" >&2
+  exit 1
+fi

@@ -18,6 +18,14 @@
         <Prefix>\share\bn\diagnostics\en-US\*.ftl diagnostics catalog (optional;
                                                   an identical catalog is embedded)
 
+    With the standard libraries (BNMath, BNWeb and the others), which have
+    releases of their own:
+
+        <Prefix>\share\bn\modules\bn\             their modules
+        <Prefix>\share\bn\lib\                    static archives, for `bnc`
+        <Prefix>\lib\windows-x86_64\              shared objects, for `bni` and
+                                                  `bnc --dynamic-libraries`
+
     bni finds modules\bn and the catalog by walking upward from its own location,
     and finds bn_rt.lib next to the binary, in <Prefix>\, or in <Prefix>\lib\
     (override with BN_RT_LIB). Do not point BN_RT_LIB at a source-tree
@@ -40,6 +48,21 @@
 .PARAMETER NoBuild
     Install already-built target\release binaries instead of rebuilding.
 
+.PARAMETER WithBnstd
+    Install the standard libraries without asking. --with-bnstd does the same.
+
+.PARAMETER WithoutBnstd
+    Install the language only, without asking. --without-bnstd does the same.
+
+    Without either the script asks, and the default is yes; without a console
+    it installs the language only. The package of the libraries is checked
+    before it is installed: its SHA-256, its list of files and the version of
+    Basic Next it needs. When a check fails, nothing of the libraries is
+    installed, the script says why, and the language is installed; with
+    -WithBnstd the script then ends with status 1. $env:BNSTD_VERSION selects a
+    release (the latest by default) and $env:BNSTD_RELEASE_BASE another place
+    for its files, a directory or a URL.
+
 .PARAMETER NoPathUpdate
     Do not add the installed bin directory to the current user's PATH.
 
@@ -58,13 +81,33 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Prefix C:\Tools\BasicNext
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Prefix C:\Tools\BasicNext -WithBnstd
 #>
 param(
     [string]$Prefix = $(if ($env:BN_PREFIX) { $env:BN_PREFIX } elseif ($env:PREFIX) { $env:PREFIX } else { "$env:LOCALAPPDATA\Programs\BasicNext" }),
     [switch]$NoBuild = [bool]($env:BN_NO_BUILD -eq '1' -or $env:NO_BUILD -eq '1'),
-    [switch]$NoPathUpdate = [bool]($env:BN_NO_PATH_UPDATE -eq '1')
+    [switch]$NoPathUpdate = [bool]($env:BN_NO_PATH_UPDATE -eq '1'),
+    [switch]$WithBnstd,
+    [switch]$WithoutBnstd,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Options = @()
 )
 $ErrorActionPreference = 'Stop'
+# The spelling of install.sh.
+foreach ($option in $Options) {
+    switch ($option) {
+        '--with-bnstd' { $WithBnstd = $true }
+        '--without-bnstd' { $WithoutBnstd = $true }
+        default { throw "unknown argument '$option'" }
+    }
+}
+if ($WithBnstd -and $WithoutBnstd) { throw 'choose one of -WithBnstd and -WithoutBnstd' }
+$BnstdRepo = 'cquintella/bnstd'
+# The record of the libraries' package: its version, the version of Basic Next
+# it was built with and its files.
+$BnstdRecord = 'share/bn/bnstd.release'
+$BnstdTarget = 'windows-x86_64'
 # Windows PowerShell 5.1 renders a progress bar per downloaded chunk, which
 # makes Invoke-WebRequest very slow on multi-megabyte assets.
 $ProgressPreference = 'SilentlyContinue'
@@ -191,9 +234,105 @@ function Receive-ReleaseAsset(
     Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $Destination
 }
 
+# Whether to install the libraries when no option says it.
+function Read-BnstdAnswer {
+    if ([Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
+        Write-Log 'note: no console to ask on; the standard libraries are not installed (use -WithBnstd)'
+        return $false
+    }
+    while ($true) {
+        $answer = Read-Host 'Install the standard libraries (BNMath, BNString, BNWeb, ...)? [Y/n]'
+        if ($answer -match '^\s*(y|yes)?\s*$') { return $true }
+        if ($answer -match '^\s*(n|no)\s*$') { return $false }
+        Write-Host 'Please answer y or n.'
+    }
+}
+
+# Whether a package built with version $Wanted fits the version $Have: the same
+# MAJOR.MINOR, and no older PATCH.
+function Test-BnstdFits([string]$Wanted, [string]$Have) {
+    $number = '^\d+\.\d+\.\d+$'
+    if ($Wanted -notmatch $number -or $Have -notmatch $number) { return $false }
+    $need = [version]$Wanted
+    $got = [version]$Have
+    return $need.Major -eq $got.Major -and $need.Minor -eq $got.Minor -and $got.Build -ge $need.Build
+}
+
+# Downloads the package of the libraries into $Directory, checks it for the
+# interpreter $Interpreter and returns its files. Throws why when it may not be
+# installed.
+function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
+    if ($env:PROCESSOR_ARCHITECTURE -notin @('AMD64', 'x86_64')) {
+        throw "there is no package for architecture '$env:PROCESSOR_ARCHITECTURE'"
+    }
+    $asset = "bnstd-$BnstdTarget.tar.gz"
+    $base = if ($env:BNSTD_RELEASE_BASE) {
+        $env:BNSTD_RELEASE_BASE
+    } elseif ($env:BNSTD_VERSION) {
+        "https://github.com/$BnstdRepo/releases/download/$($env:BNSTD_VERSION)"
+    } else {
+        "https://github.com/$BnstdRepo/releases/latest/download"
+    }
+    $files = Join-Path $Directory 'files'
+    New-Item -ItemType Directory -Force -Path $files | Out-Null
+    $sums = Join-Path $Directory 'SHA256SUMS'
+    $archive = Join-Path $Directory $asset
+    foreach ($item in @(@('SHA256SUMS', $sums), @($asset, $archive))) {
+        try { Receive-ReleaseAsset $base $item[0] $item[1] } catch { throw "no $($item[0]) at $base" }
+    }
+    Assert-ReleaseAsset $sums $archive $asset
+    # The tar of Windows by its path: another in PATH reads `C:` as a host.
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { throw "$tar is needed to unpack $asset" }
+    & $tar -xzf $archive -C $files
+    if ($LASTEXITCODE -ne 0) { throw "$asset cannot be unpacked" }
+    # Only what the record lists is installed: plain files in the places of the
+    # libraries. A package with any other file is refused.
+    $record = Join-Path $files $BnstdRecord
+    if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { throw "$asset has no $BnstdRecord" }
+    $fields = @(Get-Content -LiteralPath $record | ForEach-Object { , ($_ -split "`t", 2) })
+    $listed = @($fields | Where-Object { $_[0] -ceq 'file' } | ForEach-Object { $_[1] })
+    $root = (Get-Item -LiteralPath $files).FullName
+    $entries = @(Get-ChildItem -LiteralPath $files -Recurse -Force)
+    if ($entries | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+        throw "$asset holds a link"
+    }
+    $found = @($entries | Where-Object { -not $_.PSIsContainer } |
+        ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } |
+        Where-Object { $_ -cne $BnstdRecord })
+    if (Compare-Object -CaseSensitive $listed $found) { throw "the files of $asset differ from its list" }
+    $places = "^(share/bn/modules/bn|share/bn/lib|lib/$BnstdTarget)/[A-Za-z0-9_]+\.(bn|binding|lib|dll)$"
+    foreach ($path in $listed) {
+        if ($path -cnotmatch $places) { throw "$asset holds an unexpected file: $path" }
+    }
+    $wanted = [string]($fields | Where-Object { $_[0] -ceq 'core' } | ForEach-Object { $_[1] } | Select-Object -First 1)
+    $have = ([string](& $Interpreter --version | Select-Object -First 1) -split ' ')[1]
+    if (-not (Test-BnstdFits $wanted $have)) {
+        throw "the package was built with Basic Next $wanted and does not fit $have"
+    }
+    $version = [string]($fields | Where-Object { $_[0] -ceq 'version' } | ForEach-Object { $_[1] } | Select-Object -First 1)
+    return @{ Root = $root; Version = $version; Files = $listed + $BnstdRecord }
+}
+
+# Installs what Get-BnstdPackage returned.
+function Install-BnstdPackage($Package) {
+    foreach ($path in $Package.Files) {
+        $relative = $path.Replace('/', '\')
+        $dest = Join-Path $Prefix $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Package.Root $relative) $dest -Force
+        Record-Installed $dest
+    }
+    Write-Log "    standard libraries $($Package.Version): $($Package.Files.Count) files"
+}
+
 $InitialLocation = Get-Location
+$BnstdDir = $null
+$BnstdRefused = $null
 $BootstrapDir = $null
 try {
+$InstallBnstd = [bool]$WithBnstd
+if (-not $WithBnstd -and -not $WithoutBnstd) { $InstallBnstd = Read-BnstdAnswer }
 # A checkout is scripts\install.ps1 next to ..\Cargo.toml. Anything else
 # (a downloaded copy, or no script path at all) bootstraps from a release.
 $repoRoot = $null
@@ -344,6 +483,19 @@ if (-not (Test-Path $bnRtLib)) {
     throw "missing '$bnRtLib' (needed for bnc). Build with cargo -p bn_rt --release."
 }
 
+# The package of the libraries is checked before anything is installed.
+$BnstdPackage = $null
+if ($InstallBnstd) {
+    Write-Log '==> Checking the package of the standard libraries'
+    $BnstdDir = Join-Path ([System.IO.Path]::GetTempPath()) ("bnstd-install-" + [System.Guid]::NewGuid().ToString('N'))
+    try {
+        $BnstdPackage = Get-BnstdPackage $BnstdDir $bniBin
+    } catch {
+        $BnstdRefused = $_.Exception.Message
+        Write-Log "warning: the standard libraries are not installed: $BnstdRefused"
+    }
+}
+
 $binDir  = Join-Path $Prefix 'bin'
 $libDir  = Join-Path $Prefix 'lib'
 $modDir  = Join-Path $Prefix 'share\bn\modules\bn'
@@ -384,6 +536,8 @@ Get-ChildItem $diagSrc -Recurse -File -ErrorAction SilentlyContinue | ForEach-Ob
     Copy-Item $_.FullName $dest -Force
     Record-Installed $dest
 }
+
+if ($BnstdPackage) { Install-BnstdPackage $BnstdPackage }
 
 Write-Log "==> Installed:"
 Write-Log "    $bniDest, $bncDest"
@@ -451,7 +605,9 @@ foreach ($d in @(
         $modDir,
         (Join-Path $Prefix 'share\bn\modules'),
         $diagDir,
-        (Join-Path $Prefix 'share\bn')
+        (Join-Path $Prefix 'share\bn\lib'),
+        (Join-Path $Prefix 'share\bn'),
+        (Join-Path $Prefix "lib\$BnstdTarget")
     )) {
     $qd = $d.Replace("'", "''")
     [void]$lines.Add("if ((Test-Path -LiteralPath '$qd') -and -not (Get-ChildItem -LiteralPath '$qd' -Force -ErrorAction SilentlyContinue | Select-Object -First 1)) {")
@@ -479,4 +635,11 @@ Add-Content -Path $InstallLog -Value ("===== end install $(Get-Date -Format 'yyy
     if ($BootstrapDir -and (Test-Path $BootstrapDir)) {
         Remove-Item -LiteralPath $BootstrapDir -Recurse -Force
     }
+    if ($BnstdDir -and (Test-Path -LiteralPath $BnstdDir)) {
+        Remove-Item -LiteralPath $BnstdDir -Recurse -Force
+    }
+}
+if ($WithBnstd -and $BnstdRefused) {
+    Write-Host "error: -WithBnstd: $BnstdRefused"
+    exit 1
 }

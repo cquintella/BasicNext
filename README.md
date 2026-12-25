@@ -105,21 +105,21 @@ Download the installer, verify its SHA-256 checksum before running it, and then 
 
 | Installer | SHA-256 |
 | --- | --- |
-| [`scripts/install.sh`](scripts/install.sh) | `308c1adf58f48b1918eb9d4ff8e6be69c3b56d126090e9472f0fe765dc9e7cc6` |
-| [`scripts/install.ps1`](scripts/install.ps1) | `bee4b84a3091f20f8273f701d985f696a13a150167d627c9cb4a78827b45836b` |
+| [`scripts/install.sh`](scripts/install.sh) | `22e2a4a74014652ffee7ca0a09a48efaffd1cd94256ab4cf2345c1d5bc327415` |
+| [`scripts/install.ps1`](scripts/install.ps1) | `afb3578e6866bd9bbebc757305a06c1167f5719f6baad5338fe0b6622c498ca1` |
 
 **Linux / macOS**
 
 ```shell
 curl -fsSL -o install.sh https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.sh
-echo "308c1adf58f48b1918eb9d4ff8e6be69c3b56d126090e9472f0fe765dc9e7cc6  install.sh" | shasum -a 256 -c -
+echo "22e2a4a74014652ffee7ca0a09a48efaffd1cd94256ab4cf2345c1d5bc327415  install.sh" | shasum -a 256 -c -
 bash install.sh
 ```
 
 On Linux distributions without `shasum`, use `sha256sum -c -` instead:
 
 ```shell
-echo "308c1adf58f48b1918eb9d4ff8e6be69c3b56d126090e9472f0fe765dc9e7cc6  install.sh" | sha256sum -c -
+echo "22e2a4a74014652ffee7ca0a09a48efaffd1cd94256ab4cf2345c1d5bc327415  install.sh" | sha256sum -c -
 ```
 
 The script asks for a prefix (`$HOME/basicnext`, `/opt/basicnext`,
@@ -133,11 +133,18 @@ release has no binary for your platform. Skip the menu with `--prefix DIR`;
 pin a release with `BN_VERSION=v0.7.6`. The install writes
 `$HOME/.basicnext/uninstall.sh`.
 
+The script also offers the standard libraries (BNMath, BNString, BNWeb and the
+others), which have releases of their own: `--with-bnstd` installs them without
+asking and `--without-bnstd` leaves them out. Their package is checked first
+(SHA-256, list of files, and the version of Basic Next it needs); if a check
+fails, or no release is available, the script says why and installs the
+language only. On Windows the options are `-WithBnstd` and `-WithoutBnstd`.
+
 **Windows (PowerShell)**
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 -OutFile install.ps1
-$expected = 'bee4b84a3091f20f8273f701d985f696a13a150167d627c9cb4a78827b45836b'
+$expected = 'afb3578e6866bd9bbebc757305a06c1167f5719f6baad5338fe0b6622c498ca1'
 $actual = (Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "install.ps1 SHA-256 mismatch: $actual" }
 powershell -ExecutionPolicy Bypass -File .\install.ps1

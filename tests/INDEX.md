@@ -193,6 +193,13 @@ Type: source gate. When: bucket close and CI. Status: wired. Each code of the
 registry of `bn_diag` has a place of the toolchain that emits it and a test that
 names it.
 
+### `installer_bnstd` — the installer and the standard libraries
+
+Type: end-to-end test. When: a change of an installer, bucket close and CI.
+Status: wired. The installer of the system under test installs a package of a
+small library that fits, and refuses one that is changed, incomplete, for another
+version or with a file out of place; the uninstall leaves no file.
+
 ### `submatrix_store` — a matrix stored into a bigger one
 
 Type: parity. When: bucket close and CI. Status: wired. A store of a whole
