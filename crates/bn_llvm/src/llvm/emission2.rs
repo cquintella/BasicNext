@@ -175,7 +175,9 @@ pub(crate) fn lower_terminator(
                         storage
                     }
                     Some(super::return_storage::ReturnStorage::Struct(owner)) => {
-                        let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
+                        // The function gives its references to the caller: the
+                        // copy counts none.
+                        let copy_witness = arc_runtime::struct_copy_storage_witness_name(&owner);
                         text.emit(LlvmInst::call(
                             LlvmType::Void,
                             &copy_witness,

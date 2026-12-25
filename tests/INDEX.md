@@ -175,6 +175,12 @@ Type: parity. When: bucket close and CI. Status: wired. Stores through its
 indices, copies, replacements and the end of its objects, in a `STRUCT`, an
 object and a `STATIC`.
 
+### `struct_return` — the objects of a returned `STRUCT`
+
+Type: parity. When: bucket close and CI. Status: wired. The objects of a
+vector field end once when a function returns the `STRUCT` to a binding, an
+assignment, an argument, a loop or nowhere.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket
