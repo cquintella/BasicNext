@@ -103,6 +103,13 @@ impl Checker {
         // An explicit PATH makes Windows search it before System32, whose
         // `bash.exe` is the WSL launcher, not the Git Bash that runs CI.
         command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        // A folder of its own: a checker that is killed, or mutated, leaves its
+        // scan files there. Git Bash reads a path with `/` separators only.
+        let temporary = TestDir::new("checker")?;
+        command.env(
+            "TMPDIR",
+            temporary.path().to_string_lossy().replace('\\', "/"),
+        );
         if self.inside {
             command.current_dir(tree).arg(&self.script);
         } else {

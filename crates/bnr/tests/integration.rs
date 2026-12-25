@@ -21,6 +21,11 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[path = "../../../tests/support/test_directory.rs"]
+mod test_directory;
+
+use test_directory::TestDirectory;
+
 fn bnr_cmd() -> Command {
     Command::new(env!("CARGO_BIN_EXE_bnr"))
 }
@@ -256,9 +261,9 @@ fn bnr_doc_symbol_lookup() {
 
 #[test]
 fn bnr_export_and_native_compilation() {
-    let temp_dir = std::env::temp_dir();
-    let export_path = temp_dir.join(format!("bnr_test_export_{}.bn", std::process::id()));
-    let bin_path = temp_dir.join(format!("bnr_test_export_bin_{}", std::process::id()));
+    let directory = TestDirectory::new("bnr-export");
+    let export_path = directory.join("session.bn");
+    let bin_path = directory.join("session");
 
     let input = format!(
         "FUNCTION AddTen(n AS INTEGER) AS INTEGER\n    RETURN n + 10\nEND FUNCTION\nPRINT AddTen(32)\n:export {}\n:quit\n",
@@ -312,9 +317,6 @@ fn bnr_export_and_native_compilation() {
     assert_eq!(run_out.status.code(), Some(0));
     let run_stdout = String::from_utf8_lossy(&run_out.stdout);
     assert_eq!(run_stdout.trim(), "42");
-
-    let _ = std::fs::remove_file(&export_path);
-    let _ = std::fs::remove_file(&bin_path);
 }
 
 #[test]

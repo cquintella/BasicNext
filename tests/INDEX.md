@@ -126,6 +126,13 @@ A change to one crate selects its transitive workspace dependents (a member
 added later included) and the root package; a dependency graph that cannot be
 read fails the run instead of selecting nothing.
 
+### `temporary_files` — tests leave nothing behind
+
+Type: integration, runs `scripts/check-change.sh` on a small package of its own.
+When: bucket close and CI. Status: wired. The script runs the tests with an
+empty temporary folder of their own; a passing test that leaves a file there
+fails the check, and one that removes its file passes.
+
 ### `gate_mutations` — mutation tests of the gate checkers
 
 Type: integration, mutates the checker copies of an isolated tree. When:

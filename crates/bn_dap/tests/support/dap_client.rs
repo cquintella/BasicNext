@@ -22,34 +22,18 @@ pub(crate) const END_WAIT: Duration = Duration::from_secs(5);
 /// How long a looping program runs before the client goes away.
 pub(crate) const RUN_BEFORE_DISCONNECT: Duration = Duration::from_millis(300);
 
-#[path = "../../../../tests/support/unique_directory.rs"]
-mod unique_directory;
+#[path = "../../../../tests/support/test_directory.rs"]
+mod test_directory;
 
-/// A directory under the system temporary folder, removed with its
-/// content when the value drops, also when the test fails.
-pub(crate) struct TestDirectory(pub(crate) PathBuf);
+pub(crate) use test_directory::TestDirectory;
 
 impl TestDirectory {
-    pub(crate) fn new(label: &str) -> Self {
-        Self(unique_directory::create(label).expect("create test directory"))
-    }
-
     /// Writes `source` to `name` and returns its canonical path, the
     /// path the adapter reports for the module.
     pub(crate) fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
+        let path = self.join(name);
         std::fs::write(&path, source).expect("write program");
         path.canonicalize().expect("canonical program path")
-    }
-}
-
-impl Drop for TestDirectory {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && !std::thread::panicking()
-        {
-            panic!("remove test directory {}: {error}", self.0.display());
-        }
     }
 }
 

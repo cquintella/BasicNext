@@ -24,6 +24,11 @@ const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 #[path = "../../../tests/support/prerequisites.rs"]
 mod prerequisites;
 
+#[path = "../../../tests/support/test_directory.rs"]
+mod test_directory;
+
+use test_directory::TestDirectory;
+
 fn bnc() -> Command {
     prerequisites::ensure_fresh(std::path::Path::new(WORKSPACE));
     let path = std::env::var_os("BN_COMPILER")
@@ -135,7 +140,8 @@ fn bnc_defaults_to_compiling_native_executable_when_output_is_omitted() {
 
 #[test]
 fn bnc_builds_and_runs_a_native_executable() {
-    let artifact = std::env::temp_dir().join(format!("bnc-native-{}", std::process::id()));
+    let directory = TestDirectory::new("bnc-native");
+    let artifact = directory.join("program");
     let built = bnc()
         .args(["tests/grammar/valid/print-integer.bn", "-o"])
         .arg(&artifact)
@@ -147,7 +153,6 @@ fn bnc_builds_and_runs_a_native_executable() {
         String::from_utf8_lossy(&built.stderr)
     );
     let ran = Command::new(&artifact).output().expect("run the artifact");
-    let _ = std::fs::remove_file(&artifact);
     assert!(ran.status.success());
     assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "42");
 }
@@ -158,7 +163,8 @@ fn bnc_builds_and_runs_a_native_executable() {
 #[cfg(unix)]
 #[test]
 fn bnc_links_only_the_runtime_a_program_reaches() {
-    let artifact = std::env::temp_dir().join(format!("bnc-dead-strip-{}", std::process::id()));
+    let directory = TestDirectory::new("bnc-dead-strip");
+    let artifact = directory.join("program");
     let built = bnc()
         .args(["examples/hello.bn", "-o"])
         .arg(&artifact)
@@ -170,7 +176,6 @@ fn bnc_links_only_the_runtime_a_program_reaches() {
         String::from_utf8_lossy(&built.stderr)
     );
     let symbols = Command::new("nm").arg(&artifact).output().expect("run nm");
-    let _ = std::fs::remove_file(&artifact);
     let listing = String::from_utf8_lossy(&symbols.stdout);
     assert!(listing.contains("bn_rt_"), "the program links the runtime");
     assert!(!listing.contains("bn_rt_arc_dump"), "{listing}");
@@ -381,6 +386,8 @@ fn a_native_debugger_reads_the_arc_core() {
     // Stop where the program releases its object, then ask the core.
     let session = if cfg!(target_os = "macos") {
         Command::new("lldb")
+            // LLDB leaves an `lldb` folder in the temporary folder.
+            .env("TMPDIR", &directory)
             .args([
                 "--batch",
                 "-o",

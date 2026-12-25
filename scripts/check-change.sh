@@ -48,9 +48,10 @@
 #   fixtures     every changed .bn under tests/grammar/valid, tests/conformance
 #                or tests/runtime-traps passes `bni check`; every changed one
 #                under tests/grammar/invalid fails it
-#   tree, tmp    warnings only (other agents share the tree and $TMPDIR): the
-#                git status changed during the tests, or new entries appeared
-#                in $TMPDIR (a passing test must remove its temporary files)
+#   temporary    the tests, run with an empty temporary folder of their own,
+#                left nothing in it
+#   tree         a warning only (other agents share the tree): the git status
+#                changed during the tests
 #
 # Examples
 #   scripts/check-change.sh
@@ -101,7 +102,8 @@ done
 grep -q '^\[workspace\]' "$workspace/Cargo.toml" || die "'$workspace' is not a Cargo workspace root"
 git -C "$workspace" rev-parse --verify --quiet "$since^{commit}" >/dev/null || die "unknown revision '$since'"
 
-log_dir="${TMPDIR:-/tmp}/bn-check-change/$(date +%Y%m%d-%H%M%S)-$$"
+tmp_root=${TMPDIR:-/tmp}
+log_dir="${tmp_root%/}/bn-check-change/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$log_dir"
 
 # The package that owns `file` (a path relative to the workspace): the name in
@@ -176,6 +178,17 @@ failed_tests() {
   grep -aE '^test .* \.\.\. FAILED$' "$1" 2>/dev/null | sed 's/^test //; s/ \.\.\. FAILED$//' | sort -u
 }
 
+# The temporary folder of the tests, theirs alone: what stays in it was left by a
+# test, not by another run on this machine. The name is short because the path of
+# a Unix socket is limited.
+tests_tmp=$(mktemp -d "${tmp_root%/}/bn-ct.XXXXXX") || die "cannot create a temporary folder in '$tmp_root'"
+trap 'rm -rf "$tests_tmp"' EXIT
+native_tests_tmp=$tests_tmp
+command -v cygpath >/dev/null 2>&1 && native_tests_tmp=$(cygpath -m "$tests_tmp")
+with_tests_tmp() {
+  TMPDIR=$native_tests_tmp TMP=$native_tests_tmp TEMP=$native_tests_tmp "$@"
+}
+
 # Runs every test step in `dir` and writes the logs under `prefix`.
 run_tests() {
   local dir=$1 prefix=$2 entry target filter
@@ -184,16 +197,16 @@ run_tests() {
   fi
   if [ -n "$package_args" ]; then
     # shellcheck disable=SC2086
-    step "cargo test$package_args" "$dir" "$prefix-packages.log" cargo test $package_args --no-fail-fast
+    step "cargo test$package_args" "$dir" "$prefix-packages.log" with_tests_tmp cargo test $package_args --no-fail-fast
   fi
   for entry in $tests; do
     target=${entry%%:*}
     filter=""
     [ "$entry" != "$target" ] && filter=${entry#*:}
     if [ -n "$filter" ]; then
-      step "cargo test --test $target $filter" "$dir" "$prefix-test-$target.log" cargo test --test "$target" "$filter" --no-fail-fast
+      step "cargo test --test $target $filter" "$dir" "$prefix-test-$target.log" with_tests_tmp cargo test --test "$target" "$filter" --no-fail-fast
     else
-      step "cargo test --test $target" "$dir" "$prefix-test-$target.log" cargo test --test "$target" --no-fail-fast
+      step "cargo test --test $target" "$dir" "$prefix-test-$target.log" with_tests_tmp cargo test --test "$target" --no-fail-fast
     fi
   done
 }
@@ -234,10 +247,8 @@ fi
 lint_status=$status
 status=0
 
-# Before the tests: the tree's status and the entries of $TMPDIR.
-tmp_root=${TMPDIR:-/tmp}
+# Before the tests: the tree's status.
 git -C "$workspace" status --porcelain > "$log_dir/tree-before.txt"
-ls -A "$tmp_root" | sort > "$log_dir/tmp-before.txt"
 
 run_tests "$workspace" "$log_dir/change"
 for log in "$log_dir"/change-*.log; do
@@ -273,17 +284,17 @@ if [ -n "$fixtures" ]; then
   fi
 fi
 
-# Warnings only: other agents share the tree and $TMPDIR.
+# A warning only: other agents share the tree.
 git -C "$workspace" status --porcelain > "$log_dir/tree-after.txt"
 if ! cmp -s "$log_dir/tree-before.txt" "$log_dir/tree-after.txt"; then
   summary WARNING "the tree changed during the tests (a test wrote into it, or another agent edited it):"
   diff "$log_dir/tree-before.txt" "$log_dir/tree-after.txt" | grep '^[<>]' | sed 's/^/  /' | head -10
 fi
-ls -A "$tmp_root" | sort > "$log_dir/tmp-after.txt"
-left=$(comm -13 "$log_dir/tmp-before.txt" "$log_dir/tmp-after.txt" | grep -v '^bn-check-change$' | sed -E 's/[-_.][0-9][0-9a-zA-Z_.-]*$//' | sort | uniq -c | sed 's/^ */  /')
+left=$(ls -A "$tests_tmp" | sort | tee "$log_dir/temporary-left.txt" | sed -E 's/[-_.][0-9][0-9a-zA-Z_.-]*$//' | sort | uniq -c | sed 's/^ */  /')
 if [ -n "$left" ]; then
-  summary WARNING "new entries in \$TMPDIR after the tests (a passing test removes its temporary files):"
+  summary FAILED "the tests left files in their temporary folder (log: $log_dir/temporary-left.txt):"
   printf '%s\n' "$left" | head -10
+  lint_status=1
 fi
 
 if [ -z "$baseline" ]; then
