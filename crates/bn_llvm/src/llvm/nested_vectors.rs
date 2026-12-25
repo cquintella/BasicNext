@@ -153,11 +153,7 @@ impl Nest<'_> {
         let storage = self.storage();
         let base = O::reg(format!("vecdefault{destination}"));
         text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
-        text.emit(I::store(
-            storage.clone(),
-            O::zero_initializer(),
-            base.clone(),
-        ));
+        crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
         for index in (0..self.leaves()).filter(|_| strings) {
             let at = vec![
@@ -187,8 +183,7 @@ impl Nest<'_> {
         let (rows, leaves) = (format!("vgrows{tag}"), format!("vgleaves{tag}"));
         let storage = self.storage();
         text.entry_alloca(&rows, storage.clone());
-        let zero = I::store(storage.clone(), O::zero_initializer(), O::reg(&rows));
-        text.emit(zero);
+        crate::vectors::emit_zero(text, &storage, O::reg(&rows));
         self.emit_copy(text, &O::reg(&rows), source);
         let field = vec![(T::I32, O::int(0)), (T::I32, O::int(NEST_ELEMENTS_FIELD))];
         text.assign(&leaves, I::gep(storage, O::reg(rows), field));

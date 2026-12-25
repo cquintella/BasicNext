@@ -185,7 +185,7 @@ impl Elements<'_> {
     /// Zeroes and links the storage at `storage`, whose bytes are undefined.
     pub(crate) fn emit_new(&self, text: &mut LlvmModule, storage: &O) {
         let ty = self.storage();
-        text.emit(I::store(ty.clone(), O::zero_initializer(), storage.clone()));
+        vectors::emit_zero(text, &ty, storage.clone());
         if let Some(nest) = vectors::nest(self.ty) {
             nest.emit_copy(text, storage, O::null());
         }
@@ -299,8 +299,8 @@ impl Elements<'_> {
         let T::Struct(parts) = self.storage() else {
             unreachable!()
         };
-        if let Some(words) = parts.into_iter().nth(1) {
-            text.emit(I::store(words, O::zero_initializer(), O::reg(bytes)));
+        if let Some(words) = parts.get(1) {
+            vectors::emit_zero(text, words, O::reg(bytes));
         }
         let default = module
             .function_of_kind(FunctionKind::Default, &self.owner)

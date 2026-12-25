@@ -162,6 +162,12 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `large_vectors` — the length of a fixed vector and `bnc`
+
+Type: parity, and the emitted LLVM text. When: bucket close and CI. Status:
+wired. A large vector, local or `STATIC`, compiles at once and prints what
+`bni` prints.
+
 ### `print_failure` — a program that cannot print
 
 Type: parity, in the three modes, Unix only. When: bucket close and CI. Status:

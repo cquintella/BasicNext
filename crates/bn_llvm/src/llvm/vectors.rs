@@ -26,6 +26,8 @@ pub(crate) use is_emission::emit_is;
 /// The register of a value (`%v<id>`).
 use crate::names::value_reg as v;
 
+const MEMSET: &str = "llvm.memset.p0.i64";
+
 pub(crate) fn free(text: &mut crate::ir::LlvmModule, pointer: O) {
     text.emit(I::call(T::Void, "free", vec![(T::Ptr, pointer)]));
 }
@@ -777,8 +779,8 @@ pub(crate) fn emit_store_elements(
     }
 }
 
-/// Moves the bytes of one `block`.
-pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, source: O) {
+/// The size of one `block`, which the target decides.
+fn emit_size(text: &mut crate::ir::LlvmModule, block: &T) -> O {
     let tag = text.fresh_tag();
     let size = I::gep(block.clone(), O::null(), vec![(T::I32, O::int(1))]);
     text.assign(format!("vsize{tag}"), size);
@@ -787,7 +789,12 @@ pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, 
         format!("vbytes{tag}"),
         I::cast(CastOp::PtrToInt, T::Ptr, size, T::I64),
     );
-    let bytes = O::reg(format!("vbytes{tag}"));
+    O::reg(format!("vbytes{tag}"))
+}
+
+/// Moves the bytes of one `block`.
+pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, source: O) {
+    let bytes = emit_size(text, block);
     let args = vec![
         (T::Ptr, target),
         (T::Ptr, source),
@@ -795,6 +802,25 @@ pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, 
         (T::I1, O::bool(false)),
     ];
     text.emit(I::call(T::Void, crate::runtime_abi::memmove().name, args));
+}
+
+/// Zeroes the bytes of the `block` at `target`. A type of the program decides
+/// how large a block is, and LLVM takes minutes over a `store` of a large one.
+pub(crate) fn emit_zero(text: &mut crate::ir::LlvmModule, block: &T, target: O) {
+    let bytes = emit_size(text, block);
+    text.declare_external(crate::ir::abi::ExternalSignature {
+        name: MEMSET.to_owned(),
+        ret: T::Void,
+        params: vec![T::Ptr, T::I8, T::I64, T::I1],
+        variadic: false,
+    });
+    let args = vec![
+        (T::Ptr, target),
+        (T::I8, O::int(0)),
+        (T::I64, bytes),
+        (T::I1, O::bool(false)),
+    ];
+    text.emit(I::call(T::Void, MEMSET, args));
 }
 
 /// The elements a vector slot owns: a fixed vector is a value (`0.7.md`,
@@ -820,11 +846,7 @@ pub(crate) fn emit_vector_storage(
         }
     } else {
         text.entry_alloca(name, array.clone());
-        text.emit(I::store(
-            array.clone(),
-            O::zero_initializer(),
-            storage.clone(),
-        ));
+        emit_zero(text, &array, storage.clone());
         if let Some(nest) = nest(ty) {
             nest.emit_copy(text, &storage, O::null());
         }

@@ -75,7 +75,7 @@ pub(crate) fn caller_storage_argument(
             let destroy = arc_runtime::struct_destroy_storage_witness_name(owner);
             text.emit(I::call(T::Void, &destroy, vec![(T::Ptr, O::reg(previous))]));
             let storage = struct_storage_type(module, owner);
-            text.emit(I::store(storage, O::zero_initializer(), slot.clone()));
+            crate::vectors::emit_zero(text, &storage, slot.clone());
             text.emit(I::store(T::Ptr, slot.clone(), held));
             (T::Ptr, slot)
         }

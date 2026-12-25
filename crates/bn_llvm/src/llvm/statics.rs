@@ -93,19 +93,25 @@ impl StaticState {
         }
         let mut reset = LlvmFunction::new_definition(STATICS_RESET, T::Void, Vec::new());
         reset.set_linkage("private");
-        let entry = reset.add_block("entry");
-        for (name, ty, initial) in &self.globals {
+        for (name, ty, _) in &self.globals {
             let global = LlvmGlobal::variable(name, ty.clone(), O::zero_initializer());
             text.global(
                 global
                     .with_linkage(crate::ir::Linkage::Internal)
                     .thread_local(),
             );
-            entry.push(I::store(ty.clone(), initial.clone(), O::global(name)));
         }
-        entry.terminate(I::Ret { val: None });
         text.blank();
-        text.function(reset);
+        text.begin_function(reset);
+        for (name, ty, initial) in &self.globals {
+            if matches!((ty, initial), (T::Array(..), O::ZeroInitializer)) {
+                vectors::emit_zero(text, ty, O::global(name));
+            } else {
+                text.emit(I::store(ty.clone(), initial.clone(), O::global(name)));
+            }
+        }
+        text.emit(I::Ret { val: None });
+        text.end_function();
 
         if self.has_counted_library_roots() {
             self.emit_account(text, module);
