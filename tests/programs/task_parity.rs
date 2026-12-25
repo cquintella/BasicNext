@@ -309,3 +309,28 @@ END FUNCTION
         "-2147483648 -1.5\ntext 7 text 7\nTRUE FALSE\nTRUE\n",
     );
 }
+
+/// `FALSE` crosses the task boundary as `FALSE`, as an argument and as a result.
+#[test]
+fn a_false_result_of_a_task_stays_false() {
+    all_modes(
+        "
+ASYNC FUNCTION Same(value AS BOOLEAN) AS BOOLEAN OR Error
+    PRINT value
+    RETURN value
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    FOR n AS INTEGER = 1 TO 4
+        LET task AS Task OR Error = ASYNC Same(n % 2 = 0)
+        IF task IS Error THEN
+            STOP 1
+        END IF
+        LET given AS BOOLEAN OR Error = AWAIT task(5000)
+        PRINT given
+    END FOR
+END FUNCTION
+",
+        &"FALSE\nFALSE\nTRUE\nTRUE\n".repeat(2),
+    );
+}

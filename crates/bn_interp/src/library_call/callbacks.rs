@@ -69,8 +69,9 @@ pub(crate) fn pack_callback_value(value: &bn_value::Value) -> BnCallbackValue {
         bn_value::Value::Boolean(flag) => BnCallbackValue {
             kind: BnCallbackValueKind::Boolean,
             flags: 0,
+            // The whole word: a receiver may read more than the first byte.
             payload: BnCallbackPayload {
-                boolean: u8::from(*flag),
+                integer: i64::from(*flag),
             },
         },
         bn_value::Value::Integer(number, _) => BnCallbackValue {

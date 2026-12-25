@@ -814,16 +814,9 @@ pub(crate) fn build_callback(
     }
 }
 
-#[allow(
-    unsafe_code,
-    reason = "reads a scalar or string payload from a BnCallbackValue union"
-)]
 pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value {
-    // SAFETY: `value` was populated by a task trampoline with matching `kind` and `payload`.
-    let bits = unsafe { value.payload.integer }.cast_unsigned();
-    // SAFETY: union bytes pointer is read only when `value.kind` is `String`.
-    let ptr = unsafe { value.payload.bytes }.data.cast_mut().cast();
-    unpack_callback_result(value.kind, bits, ptr)
+    let (kind, bits, ptr) = value.unpack_bits();
+    unpack_callback_result(kind, bits, ptr)
 }
 
 #[allow(
