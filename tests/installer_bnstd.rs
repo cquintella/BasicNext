@@ -528,18 +528,62 @@ fn a_package_that_holds_a_module_of_the_language_is_refused() {
     let own = setup.path("checkout/modules/bn");
     fs::create_dir_all(&own).expect("the language's modules");
     fs::write(own.join("VendorSum.bn"), "EXPORT CLASS Other\nEND CLASS\n").expect("a module");
-    let output = setup.install(&[WITH]);
-    let said = text(&output.stdout);
-    assert_eq!(output.status.code(), Some(1), "{said}");
-    assert!(
-        said.contains("holds an unexpected file: share/bn/modules/bn/VendorSum.bn"),
-        "{said}"
-    );
+    let refused = |name: &str| {
+        let output = setup.install(&[WITH]);
+        let said = text(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{said}");
+        let reason = format!("holds an unexpected file: share/bn/modules/bn/{name}");
+        assert!(said.contains(&reason), "{said}");
+    };
+    refused("VendorSum.");
+    // The descriptor alone would tell the language's module what to load.
+    let source = "share/bn/modules/bn/VendorSum.bn";
+    fs::remove_file(setup.path("package").join(source)).expect("the package's module");
+    let record = setup.path("package").join(RECORD);
+    let listed = fs::read_to_string(&record).expect("the record");
+    fs::write(&record, listed.replace(&format!("file\t{source}\n"), "")).expect("the record");
+    setup.archive();
+    refused("VendorSum.binding");
     let installed = fs::read_to_string(setup.path("prefix/share/bn/modules/bn/VendorSum.bn"));
     assert!(
         installed.expect("the module").contains("Other"),
         "it was replaced"
     );
+    setup.uninstall();
+}
+
+/// A folder of the package that nobody may write is no reason to leave it
+/// behind, and a variable of the caller names no folder of the installer.
+#[cfg(unix)]
+#[test]
+fn the_installer_removes_its_own_folders_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let setup = Setup::new("installer-cleaning");
+    let folder = setup.path("package/share/bn/lib");
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode));
+    allow(0o555).expect("the mode of the folder");
+    setup.archive();
+    allow(0o755).expect("the mode of the folder");
+    let of_the_caller = setup.path("of-the-caller");
+    fs::create_dir_all(&of_the_caller).expect("a folder");
+    fs::write(of_the_caller.join("notes"), "kept").expect("a file");
+    let temporary = setup.path("temporary");
+    fs::create_dir_all(&temporary).expect("a folder");
+    let mut installer = setup.installer(&[WITH]);
+    installer
+        .env("work", &of_the_caller)
+        .env("bnstd_dir", &of_the_caller)
+        .env("TMPDIR", &temporary);
+    let output = run(&mut installer, None, TIMEOUT).expect("run the installer");
+    assert!(of_the_caller.join("notes").exists(), "it was removed");
+    let left: Vec<_> = fs::read_dir(&temporary).expect("the folder").collect();
+    // What is left has the folder's mode; the test's own cleaning needs another.
+    let mut open = Command::new("chmod");
+    let opened = run(open.args(["-R", "u+rwx"]).arg(&temporary), None, TIMEOUT);
+    assert!(opened.expect("run chmod").status.success());
+    assert!(left.is_empty(), "{left:?}");
+    assert!(output.status.success(), "{}", text(&output.stderr));
     setup.uninstall();
 }
 

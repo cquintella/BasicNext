@@ -289,7 +289,7 @@ bnstd_fits() {
 # Downloads the package of the libraries into $1 and checks it, for the
 # interpreter $2. Prints why and fails when it may not be installed.
 prepare_bnstd() {
-  local dir="$1" interpreter="$2" os arch asset base expected actual path places record wanted have
+  local dir="$1" interpreter="$2" os arch asset base expected actual path own places record wanted have
   case "$(uname -s)" in
     Darwin) os=macos ;;
     Linux) os=linux ;;
@@ -327,8 +327,9 @@ prepare_bnstd() {
   cmp -s "$dir/listed" "$dir/found" || { echo "the files of $asset differ from its list"; return 1; }
   places="^(share/bn/modules/bn|share/bn/lib|lib/$os-$arch)/[A-Za-z0-9_]+\.(bn|binding|a|so|dylib)$"
   while IFS= read -r path; do
+    own="$repo_root/modules/bn/$(basename "${path%.*}")"
     [[ "$path" =~ $places && -f "$dir/files/$path" && ! -L "$dir/files/$path" \
-      && ! -e "$repo_root/modules/bn/${path#share/bn/modules/bn/}" ]] \
+      && ! -e "$own.bn" && ! -e "$own.binding" ]] \
       || { echo "$asset holds an unexpected file: $path"; return 1; }
   done < "$dir/listed"
   wanted=$(bnstd_field "$record" core)
@@ -569,12 +570,20 @@ if [[ -e "$PREFIX" && ! -w "$PREFIX" ]] || [[ ! -e "$PREFIX" && ! -w "$parent_of
   fi
 fi
 
+# A folder of the package keeps its mode, which may refuse the removal.
+remove_temporary() {
+  chmod -R u+rwx "$bnstd_dir" || true
+  rm -rf "$bnstd_dir"
+  if ((_bootstrap)); then rm -rf "$work"; fi
+  rm -f "$MANIFEST"
+}
+
 # The package of the libraries is checked before anything is installed.
 bnstd_refused=""
 if [[ "$BNSTD" != no ]]; then
   log "==> Checking the package of the standard libraries"
   bnstd_dir=$(mktemp -d)
-  trap 'rm -rf "$bnstd_dir" ${work:+"$work"}; rm -f "$MANIFEST"' EXIT
+  trap remove_temporary EXIT
   if ! bnstd_refused=$(prepare_bnstd "$bnstd_dir" "$repo_root/target/release/$interpreter"); then
     log "warning: the standard libraries are not installed: $bnstd_refused"
   fi

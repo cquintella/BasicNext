@@ -314,8 +314,9 @@ function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
     if (Compare-Object -CaseSensitive $listed $found) { throw "the files of $asset differ from its list" }
     $places = "^(share/bn/modules/bn|share/bn/lib|lib/$BnstdTarget)/[A-Za-z0-9_]+\.(bn|binding|lib|dll)$"
     foreach ($path in $listed) {
-        $own = Join-Path $repoRoot ('modules\bn\' + ($path -creplace '^share/bn/modules/bn/', ''))
-        if ($path -cnotmatch $places -or (Test-Path -LiteralPath $own)) {
+        $own = Join-Path $repoRoot ('modules\bn\' + [IO.Path]::GetFileNameWithoutExtension($path))
+        if ($path -cnotmatch $places -or (Test-Path -LiteralPath "$own.bn") -or
+            (Test-Path -LiteralPath "$own.binding")) {
             throw "$asset holds an unexpected file: $path"
         }
     }
