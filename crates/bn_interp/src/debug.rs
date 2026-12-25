@@ -7,7 +7,7 @@
 //! the executor calls, the views of a frame, and the frames a runtime
 //! error leaves.
 
-use crate::KeptBindings;
+use crate::{KeptBindings, KeptView};
 use bn_diag::Diagnostic;
 use bn_ir::watch::{OperationType, Watch};
 
@@ -54,7 +54,7 @@ pub struct DebugAnswer {
 /// program.
 pub trait DebugPause {
     /// The bindings of the frame and the live objects.
-    fn view(&self) -> DebugView;
+    fn view(&self) -> KeptView;
 
     /// The bindings alone, to be shown later or never.
     fn bindings(&self) -> KeptBindings;
@@ -86,12 +86,12 @@ pub(crate) type DebugViewControl<'a> =
 /// One frame a runtime error left, as it was when the error left it: its
 /// function, call depth, the statement that failed or the call that led
 /// to the failure, and its bindings.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct DebugTrapFrame {
     pub function: String,
     pub depth: usize,
     pub span: bn_source::Span,
-    pub view: DebugView,
+    pub view: KeptView,
 }
 
 /// Frames a runtime error keeps for a debugger, the innermost first; a

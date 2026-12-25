@@ -15,7 +15,7 @@ use super::threads::{Numbers, START, SharedStack, Standing, Thread, line_of};
 use super::{LOG_CATEGORY, SessionState, SharedSession, StepMode, headline};
 use bn_frontend::binding_scopes::BindingScopes;
 use bn_frontend::prepare::Prepared;
-use bn_interp::{DebugDecision, DebugPause, DebugRun, DebugTrapFrame, DebugView, Debugger};
+use bn_interp::{DebugDecision, DebugPause, DebugRun, DebugTrapFrame, Debugger, KeptView};
 use bn_limits::debug::THREAD_EVENTS_PENDING;
 use bn_source::{SourceId, Span};
 use serde_json::json;
@@ -208,7 +208,7 @@ impl Run {
     }
 
     /// Keeps `view` as what the innermost frame shows.
-    fn show(&self, view: DebugView) {
+    fn show(&self, view: KeptView) {
         if let Some(frame) = self.stack.lock().frame.as_mut() {
             frame.view = Some(view);
         }

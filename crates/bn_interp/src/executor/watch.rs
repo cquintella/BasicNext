@@ -28,6 +28,10 @@ struct Operand {
     ty: Type,
 }
 
+/// Stack an expression may use past what the calls of the program may: half of
+/// what `stack.rs` leaves free on the smallest thread that runs BN code.
+const WATCH_STACK: usize = 512 * 1024;
+
 impl Operand {
     fn new(value: Value) -> Self {
         let ty = scalar_type(&value).unwrap_or(Type::Unknown);
@@ -68,7 +72,7 @@ impl Executor<'_, '_> {
         scope: &WatchScope<'_>,
     ) -> Result<crate::DebugAnswer, Diagnostic> {
         let value = self.watched(watch, scope)?.value;
-        let shown = self.debug_variable(String::new(), &value, false).value;
+        let shown = self.debug_value(&value);
         Ok(crate::DebugAnswer {
             printed: match &value {
                 Value::Object { .. } => shown.clone(),
@@ -84,6 +88,11 @@ impl Executor<'_, '_> {
 
     fn watched(&self, watch: &Watch, scope: &WatchScope<'_>) -> Result<Operand, Diagnostic> {
         let span = scope.span;
+        // The program may stop with all the stack its calls may use taken.
+        let used = self.stack_base.abs_diff(crate::stack_address());
+        if used > self.stack_budget.saturating_add(WATCH_STACK) {
+            return Err(crate::stack_overflow("debugger", span));
+        }
         match watch {
             Watch::Constant { value, ty } => watched_constant(value, ty, span),
             Watch::Name(name) => self

@@ -81,7 +81,7 @@ struct PausedFrame<'a, 'module, 'debug> {
 }
 
 impl crate::DebugPause for PausedFrame<'_, '_, '_> {
-    fn view(&self) -> DebugView {
+    fn view(&self) -> crate::KeptView {
         self.executor
             .debug_view(self.function, self.symbols, self.span)
     }
@@ -207,7 +207,8 @@ impl Executor<'_, '_> {
 
     /// Keeps `function`'s frame as `error` leaves it, when a debugger trap
     /// watches the run: its bindings are those the frame holds at the
-    /// failure, since nothing runs between the failure and here. At most
+    /// failure, since nothing runs between the failure and here; the innermost one
+    /// has the live objects too. At most
     /// [`DEBUG_TRAP_FRAMES`] frames are kept, the innermost first; an end the
     /// debugger asked for is not kept.
     #[cold]
@@ -224,7 +225,15 @@ impl Executor<'_, '_> {
         {
             return;
         }
-        let view = self.debug_view(function, symbols, span);
+        // The live objects are those of the program, not of a frame.
+        let view = if self.trap_frames.is_empty() {
+            self.debug_view(function, symbols, span)
+        } else {
+            crate::KeptView {
+                variables: self.debug_bindings(function, symbols, span),
+                arc: Vec::new(),
+            }
+        };
         self.trap_frames.push(crate::DebugTrapFrame {
             function: function.name.clone(),
             depth: self.call_depth,

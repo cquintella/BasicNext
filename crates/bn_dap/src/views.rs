@@ -80,6 +80,7 @@ fn frame_view(session: &SharedSession, id: u64) -> bn_interp::DebugView {
         .ok()
         .and_then(|state| state.read_frame(id, |frame, _| frame.view.clone()))
         .flatten()
+        .map(|kept| kept.shown())
         .unwrap_or_default()
 }
 

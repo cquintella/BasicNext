@@ -9,7 +9,7 @@
 
 use super::views::MessageList;
 use super::{DebugFrame, SessionState, SharedSession};
-use bn_interp::{DebugView, KeptBindings};
+use bn_interp::{KeptBindings, KeptView};
 use bn_limits::debug::THREAD_STOP_MILLISECONDS;
 use bn_source::Span;
 use serde_json::{Value, json};
@@ -80,8 +80,8 @@ impl Stack {
     /// Shows the bindings kept for a run that waits.
     fn show_waiting(&mut self) {
         if let (Some(frame), Some(kept)) = (self.frame.as_mut(), self.waiting.take()) {
-            frame.view = Some(DebugView {
-                variables: kept.shown(),
+            frame.view = Some(KeptView {
+                variables: kept,
                 arc: Vec::new(),
             });
         }
@@ -166,8 +166,9 @@ pub(super) fn threads_response(session: &SharedSession) -> Value {
 /// ones: 1 is its innermost frame.
 #[derive(Debug, Default)]
 pub(super) struct Numbers {
-    /// The number of the innermost frame of each thread the client asked for.
-    first: BTreeMap<u64, u64>,
+    /// The threads the client asked for and how many frames each had, by the
+    /// number of its innermost frame.
+    first: BTreeMap<u64, (u64, usize)>,
     /// The last number given.
     last: u64,
     /// The frames whose variables the client asked for.
@@ -176,22 +177,29 @@ pub(super) struct Numbers {
 
 impl Numbers {
     /// The number of the innermost frame of `thread`, which has `depth` frames;
-    /// the run the program stopped in has `taken`.
+    /// the run the program stopped in has `taken`. A thread read before it stood
+    /// still may have another depth now: it gets other numbers, and those it had
+    /// name no frame.
     fn innermost(&mut self, thread: u64, depth: usize, taken: usize) -> u64 {
-        if let Some((number, _)) = self.first.iter().find(|(_, known)| **known == thread) {
-            return *number;
+        let known = self.first.iter().find(|(_, (known, _))| *known == thread);
+        if let Some((&number, &(_, frames))) = known {
+            if frames == depth {
+                return number;
+            }
+            self.first.remove(&number);
         }
         let number = self.last.max(count(taken)) + 1;
-        self.first.insert(number, thread);
+        self.first.insert(number, (thread, depth));
         self.last = number + count(depth).saturating_sub(1);
         number
     }
 
     /// The thread of frame `number`, and how many calls out the frame is;
-    /// `None` for a frame of the run the program stopped in.
+    /// `None` for a number of no other thread.
     pub(super) fn thread_of(&self, number: u64) -> Option<(u64, usize)> {
-        let (first, thread) = self.first.range(..=number).next_back()?;
-        Some((*thread, usize::try_from(number - first).ok()?))
+        let (first, (thread, depth)) = self.first.range(..=number).next_back()?;
+        let index = usize::try_from(number - first).ok()?;
+        (index < *depth).then_some((*thread, index))
     }
 
     /// The place of frame `number` among those whose variables the client
@@ -300,3 +308,7 @@ pub(super) fn still(session: &SharedSession, thread: u64) -> Option<MutexGuard<'
         .ok()?;
     state.paused.then_some(state)
 }
+
+#[cfg(test)]
+#[path = "threads_tests.rs"]
+mod tests;

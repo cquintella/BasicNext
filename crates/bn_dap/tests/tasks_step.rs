@@ -226,3 +226,48 @@ fn a_runtime_error_stops_in_its_task_and_ends_only_it() {
         assert_eq!(code, 0, "filters {filters}");
     }
 }
+
+/// A task that calls itself without end, with an expression evaluated at each
+/// call: the last ones have little stack left.
+const ENDLESS: &str = "ASYNC FUNCTION Worker(own AS INTEGER) AS INTEGER OR Error
+    RETURN Down(own)
+END FUNCTION
+FUNCTION Down(n AS INTEGER) AS INTEGER
+    LET next AS INTEGER = n + 1
+    RETURN Down(next)
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET task AS Task OR Error = ASYNC Worker(0)
+    IF task IS Task THEN
+        LET ended AS INTEGER OR Error = AWAIT task(60000)
+        PRINT ended IS Error
+    END IF
+END FUNCTION
+";
+
+#[test]
+fn a_deep_condition_in_a_deep_task_does_not_end_the_adapter() {
+    const LEVELS: usize = 200;
+    let condition = format!("{}n < 0{}", "(TRUE AND ".repeat(LEVELS), ")".repeat(LEVELS));
+    let points = json!([{"line": 6, "condition": condition}]);
+    let (mut client, _directory) = launched(ENDLESS, &points);
+    let mut printed = String::new();
+    loop {
+        let kept = client.events.pop_front();
+        let event = kept.unwrap_or_else(|| client.next_message());
+        let body = &event["body"];
+        match event["event"].as_str() {
+            Some("stopped") => {
+                let why = body["text"].as_str().unwrap_or_default();
+                assert!(why.contains("stack"), "the condition was refused: {event}");
+                client.request("continue", &json!({"threadId": body["threadId"]}));
+            }
+            Some("output") if body["category"] == "stdout" => {
+                printed.push_str(body["output"].as_str().expect("a text"));
+            }
+            Some("terminated") => break,
+            _ => {}
+        }
+    }
+    assert_eq!(printed, "TRUE\n", "only the task fails");
+}

@@ -80,7 +80,7 @@ struct DebugFrame {
     source: bn_source::SourceId,
     /// The bindings, captured only when the program stops: a running program
     /// does not copy them at every statement.
-    view: Option<bn_interp::DebugView>,
+    view: Option<bn_interp::KeptView>,
 }
 
 #[allow(clippy::struct_excessive_bools)]

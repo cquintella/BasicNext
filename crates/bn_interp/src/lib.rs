@@ -41,7 +41,7 @@ pub use debug::{
     DebugVariable, DebugView, Debugger,
 };
 
-pub use executor::KeptBindings;
+pub use executor::{KeptBindings, KeptView};
 
 mod diagnostics;
 pub mod error_stream;
@@ -836,7 +836,7 @@ pub fn execute_validated_with_host_debug_control(
     debug_control: DebugViewControl<'_>,
 ) -> Result<u8, Diagnostic> {
     let mut control = |function: &str, depth: usize, span: Span, pause: &dyn DebugPause| {
-        debug_control(function, depth, span, &pause.view())
+        debug_control(function, depth, span, &pause.view().shown())
     };
     execute_with_host_inner(
         validated,
