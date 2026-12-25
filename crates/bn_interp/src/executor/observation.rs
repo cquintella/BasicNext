@@ -74,7 +74,7 @@ impl crate::DebugPause for PausedFrame<'_, '_, '_> {
         &self,
         watch: &bn_ir::watch::Watch,
         operation: bn_ir::watch::OperationType,
-    ) -> Result<DebugVariable, Diagnostic> {
+    ) -> Result<crate::DebugAnswer, Diagnostic> {
         self.executor.watch(
             watch,
             &super::watch::WatchScope {

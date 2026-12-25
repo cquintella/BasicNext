@@ -66,9 +66,20 @@ impl Executor<'_, '_> {
         &self,
         watch: &Watch,
         scope: &WatchScope<'_>,
-    ) -> Result<DebugVariable, Diagnostic> {
-        let operand = self.watched(watch, scope)?;
-        Ok(self.debug_variable(String::new(), &operand.value, false))
+    ) -> Result<crate::DebugAnswer, Diagnostic> {
+        let value = self.watched(watch, scope)?.value;
+        let shown = self.debug_variable(String::new(), &value, false).value;
+        Ok(crate::DebugAnswer {
+            printed: match &value {
+                Value::Object { .. } => shown.clone(),
+                other => crate::render::render(other),
+            },
+            truth: match value {
+                Value::Boolean(truth) => Some(truth),
+                _ => None,
+            },
+            shown,
+        })
     }
 
     fn watched(&self, watch: &Watch, scope: &WatchScope<'_>) -> Result<Operand, Diagnostic> {

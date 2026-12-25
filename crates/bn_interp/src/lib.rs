@@ -35,7 +35,8 @@ pub(crate) use debug::{
     BindingReach, DebugControl, DebugHook, DebugTrap, DebugViewControl, Observers,
 };
 pub use debug::{
-    DEBUG_TRAP_FRAMES, DebugDecision, DebugPause, DebugTrapFrame, DebugVariable, DebugView,
+    DEBUG_TRAP_FRAMES, DebugAnswer, DebugDecision, DebugPause, DebugTrapFrame, DebugVariable,
+    DebugView,
 };
 
 mod diagnostics;

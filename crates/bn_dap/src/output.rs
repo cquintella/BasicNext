@@ -67,7 +67,7 @@ impl ProgramOutput {
 
     /// Queues `text` in events of at most [`OUTPUT_EVENT_BYTES`], each once
     /// the client holds room for it; an ending session drops it.
-    fn send(&self, text: &str) {
+    pub(super) fn send(&self, text: &str) {
         let (lock, condvar) = &*self.session;
         let mut rest = text;
         while !rest.is_empty() {

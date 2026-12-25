@@ -12,7 +12,7 @@
 )]
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::BTreeMap,
     io::{self, BufRead, Write},
     sync::{
         Arc, Condvar, Mutex,
@@ -34,13 +34,18 @@ mod output;
 use output::{ProgramOutput, output_bytes, output_sent, push_output};
 
 mod breakpoints;
-use breakpoints::{breakpoint_keys, breakpoint_response};
+use breakpoints::{Registry, arrive, breakpoint_keys, breakpoint_response};
+mod conditions;
+use conditions::Arrival;
 mod evaluation;
 use evaluation::{Evaluation, answer_asked, evaluate};
 mod views;
 use views::{
     RUNTIME_ERROR_FILTER, exception_info, scopes_response, stop_at_exception, variables_response,
 };
+
+/// The category of what a breakpoint logs, apart from the program's output.
+const LOG_CATEGORY: &str = "console";
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Bytes reserved for the DAP response envelope around a list.
@@ -133,7 +138,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
 ) -> Result<(), String> {
     let output = Arc::new(Mutex::new(output_writer));
     let sequence = Arc::new(AtomicU64::new(1));
-    let breakpoints = Arc::new(Mutex::new(HashMap::<String, BTreeSet<u64>>::new()));
+    let breakpoints = Arc::new(Mutex::new(Registry::new()));
     let mut launched = false;
     let mut configured = false;
     let mut terminated = false;
@@ -350,6 +355,9 @@ fn capabilities() -> Value {
         "supportsTerminateRequest": true,
         "supportsEvaluateForHovers": true,
         "supportsExceptionInfoRequest": true,
+        "supportsConditionalBreakpoints": true,
+        "supportsHitConditionalBreakpoints": true,
+        "supportsLogPoints": true,
         "exceptionBreakpointFilters": [{
             "filter": RUNTIME_ERROR_FILTER,
             "label": bn_catalog::text("protocol", "debug.runtime_error_filter"),
@@ -437,7 +445,7 @@ fn prepare_program(path: &str) -> Result<Prepared, PrepareError> {
 fn execute_program(
     path: &str,
     session: &SharedSession,
-    breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+    breakpoints: &Arc<Mutex<Registry>>,
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
     execute_prepared(&prepared, path, session, breakpoints, None)
@@ -445,7 +453,8 @@ fn execute_program(
 }
 
 /// Moves `frame` to the statement the hook reports and tells whether that is
-/// a new line, depth or function. The frame is updated in place: the name is
+/// a new line, depth or function, and whether a call only came back to the line
+/// that made it. The frame is updated in place: the name is
 /// copied only when the function changes, the bindings only when the program
 /// stops.
 fn advance_frame(
@@ -453,7 +462,7 @@ fn advance_frame(
     function: &str,
     depth: usize,
     span: bn_source::Span,
-) -> bool {
+) -> (bool, bool) {
     let line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
     let source = span.start().source_id;
     if state
@@ -465,12 +474,12 @@ fn advance_frame(
         caller.view = None;
         state.callers.push(caller);
     }
-    while state
-        .callers
-        .last()
-        .is_some_and(|caller| caller.depth >= depth)
-    {
-        state.callers.pop();
+    let mut returned = false;
+    while let Some(caller) = state.callers.pop_if(|caller| caller.depth >= depth) {
+        returned = caller.depth == depth
+            && caller.line == line
+            && caller.source == source
+            && caller.function == function;
     }
     let frame = &mut state.frame;
     if let Some(current) = frame.as_mut() {
@@ -486,7 +495,7 @@ fn advance_frame(
         current.line = line;
         current.source = source;
         current.view = None;
-        return changed;
+        return (changed, returned);
     }
     *frame = Some(DebugFrame {
         function: function.to_owned(),
@@ -495,7 +504,7 @@ fn advance_frame(
         source,
         view: None,
     });
-    true
+    (true, false)
 }
 
 /// Starts the program `launch` prepared on a BN program thread, as `bni run`
@@ -505,7 +514,7 @@ fn start_program(
     prepared: Prepared,
     program: String,
     session: SharedSession,
-    breakpoints: Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+    breakpoints: Arc<Mutex<Registry>>,
     terminal: Option<Channel>,
 ) -> io::Result<thread::JoinHandle<()>> {
     bn_interp::spawn_program_thread("bni-dap", move || {
@@ -540,13 +549,37 @@ fn start_program(
     })
 }
 
+/// Pauses the program at its statement and tells the client `reason` and,
+/// for a condition that failed, `why`.
+fn stop(
+    state: &mut SessionState,
+    reason: &str,
+    why: Option<String>,
+    pause: &dyn bn_interp::DebugPause,
+) {
+    state.started = true;
+    state.step = None;
+    state.pause_requested = false;
+    state.paused = true;
+    if let Some(frame) = state.frame.as_mut() {
+        frame.view = Some(pause.view());
+    }
+    let mut body = json!({"reason": reason, "threadId": 1});
+    if let Some(why) = why {
+        body["text"] = json!(why);
+    }
+    state
+        .events
+        .push(json!({"type": "event", "event": "stopped", "body": body}));
+}
+
 /// Runs a program `launch` already prepared, under the debug hook: it stops
 /// at breakpoints of any of its sources, at steps and on pause requests.
 fn execute_prepared(
     prepared: &Prepared,
     path: &str,
     session: &SharedSession,
-    breakpoints: &Arc<Mutex<HashMap<String, BTreeSet<u64>>>>,
+    breakpoints: &Arc<Mutex<Registry>>,
     console: Option<std::net::TcpStream>,
 ) -> Result<u8, bn_diag::Diagnostic> {
     let module = &prepared.validated;
@@ -558,6 +591,8 @@ fn execute_prepared(
     }
     let (mut input, mut output) = program_streams(session, console);
     let session_for_hook = Arc::clone(session);
+    let log = ProgramOutput::new(Arc::clone(session), LOG_CATEGORY);
+    let breakpoints = Arc::clone(breakpoints);
     let mut control = move |function: &str,
                             depth: usize,
                             span: bn_source::Span,
@@ -568,17 +603,22 @@ fn execute_prepared(
         };
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
         let cur_line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
-        let line_changed = advance_frame(&mut state, function, depth, span);
-        let at_breakpoint = line_changed
-            && keys.get(&span.start().source_id).is_some_and(|keys| {
-                breakpoints.lock().is_ok_and(|registry| {
-                    keys.iter().any(|key| {
-                        registry
-                            .get(key)
-                            .is_some_and(|lines| lines.contains(&cur_line))
-                    })
-                })
-            });
+        let (line_changed, returned) = advance_frame(&mut state, function, depth, span);
+        let arrival = match keys.get(&span.start().source_id) {
+            Some(keys) if line_changed && !returned => {
+                arrive(&breakpoints, keys, span, prepared, pause)
+            }
+            _ => Arrival::Pass,
+        };
+        if let Arrival::Log(line) = &arrival {
+            drop(state);
+            log.send(line);
+            let Ok(relocked) = lock.lock() else {
+                return bn_interp::DebugDecision::Terminate;
+            };
+            state = relocked;
+        }
+        let at_breakpoint = matches!(arrival, Arrival::Stop(_));
         let pause_requested = state.pause_requested;
         let step_pause = match state.step {
             Some(StepMode::Next(target)) => {
@@ -593,13 +633,6 @@ fn execute_prepared(
         };
         let should_stop_entry = state.stop_on_entry && !state.started;
         if should_stop_entry || step_pause || at_breakpoint || pause_requested {
-            state.started = true;
-            state.step = None;
-            state.pause_requested = false;
-            state.paused = true;
-            if let Some(frame) = state.frame.as_mut() {
-                frame.view = Some(pause.view());
-            }
             let reason = if at_breakpoint {
                 "breakpoint"
             } else if pause_requested {
@@ -609,11 +642,11 @@ fn execute_prepared(
             } else {
                 "step"
             };
-            state.events.push(json!({
-                "type": "event",
-                "event": "stopped",
-                "body": {"reason": reason, "threadId": 1}
-            }));
+            let why = match arrival {
+                Arrival::Stop(why) => why,
+                _ => None,
+            };
+            stop(&mut state, reason, why, pause);
             condvar.notify_all();
         } else if !state.started {
             state.started = true;

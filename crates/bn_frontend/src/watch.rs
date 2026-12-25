@@ -7,7 +7,7 @@
 //! of the language, then a closed subset with no call
 //! (`language/0.7/ide-tooling.md`, "Expressions in the debugger").
 
-use bn_ir::watch::Watch;
+pub use bn_ir::watch::Watch;
 use bn_ir::{BinaryOp, Constant, UnaryOp};
 use bn_limits::debug::{EXPRESSION_BYTES, EXPRESSION_DEPTH};
 

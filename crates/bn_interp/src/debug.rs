@@ -37,6 +37,17 @@ pub struct DebugView {
     pub arc: Vec<DebugVariable>,
 }
 
+/// The value of a debugger's expression.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DebugAnswer {
+    /// As a variable is shown, with its type.
+    pub shown: String,
+    /// As `PRINT` writes it; an object, as it is shown.
+    pub printed: String,
+    /// The value of a `BOOLEAN`.
+    pub truth: Option<bool>,
+}
+
 /// The program at an instruction boundary: what a debugger may ask before it
 /// decides. Nothing is copied until it asks, and asking runs no code of the
 /// program.
@@ -51,11 +62,7 @@ pub trait DebugPause {
     ///
     /// Returns the diagnostic the same expression gives in the program: an
     /// overflow, an index out of bounds, a name the frame does not hold.
-    fn evaluate(
-        &self,
-        watch: &Watch,
-        operation: OperationType,
-    ) -> Result<DebugVariable, Diagnostic>;
+    fn evaluate(&self, watch: &Watch, operation: OperationType) -> Result<DebugAnswer, Diagnostic>;
 }
 
 /// Interactive debugger callback. It is invoked before each executable

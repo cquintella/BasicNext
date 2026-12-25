@@ -7,9 +7,22 @@
 //! source is filed (ide-tooling.md).
 
 use super::MAX_SOURCE_BYTES;
+use super::conditions::{Arrival, Breakpoint};
+use super::evaluation::cut_at;
 use bn_frontend::prepare::Prepared;
+use bn_interp::DebugPause;
+use bn_limits::debug::REFUSAL_BYTES;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
+
+/// The breakpoints of a source, by line.
+type Points = BTreeMap<u64, Breakpoint>;
+/// The breakpoints of each source, by its key.
+pub(super) type Registry = HashMap<String, Points>;
+
+/// The most breakpoints one source holds.
+const BREAKPOINTS_MAX: usize = 1024;
 
 /// The breakpoint keys of each source of the program: the canonical path the
 /// loader resolved (the key [`breakpoint_response`] files under) and, for the
@@ -45,51 +58,76 @@ fn breakpoint_key(path: &str) -> String {
     )
 }
 
-pub(super) fn breakpoint_response(
-    message: &Value,
-    registry: &mut HashMap<String, BTreeSet<u64>>,
-) -> Value {
-    let arguments = message.get("arguments").and_then(Value::as_object);
+pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> Value {
+    let arguments = message.get("arguments");
     let source = arguments
         .and_then(|arguments| arguments.get("source"))
-        .and_then(Value::as_object)
         .and_then(|source| source.get("path"))
         .and_then(Value::as_str)
         .unwrap_or("<unknown>")
         .to_owned();
-    let requested = arguments
-        .and_then(|arguments| arguments.get("breakpoints"))
-        .and_then(Value::as_array)
-        .map(|points| {
-            points
-                .iter()
-                .filter_map(|point| point.get("line").and_then(Value::as_u64))
-                .filter(|line| *line > 0)
-                .take(1024)
-                .collect::<BTreeSet<_>>()
-        })
-        .unwrap_or_default();
     let executable = bn_frontend::module_graph::read_source_text(std::path::Path::new(&source))
         .ok()
         .flatten()
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
-    let accepted = requested
-        .iter()
-        .copied()
-        .filter(|line| executable.as_ref().is_none_or(|lines| lines.contains(line)))
-        .collect::<BTreeSet<_>>();
-    registry.insert(breakpoint_key(&source), accepted.clone());
-    json!({"breakpoints": requested.into_iter().map(|line| {
-        let verified = executable.as_ref().is_some_and(|lines| lines.contains(&line));
-        let message = if verified {
-            text("debug.breakpoint_mapped")
-        } else if executable.is_some() {
-            text("debug.breakpoint_not_executable")
-        } else {
-            text("debug.breakpoint_no_source")
+    let key = breakpoint_key(&source);
+    let mut before = registry.remove(&key).unwrap_or_default();
+    let mut accepted = Points::new();
+    let mut asked = BTreeSet::new();
+    let mut answers = Vec::new();
+    let points = arguments
+        .and_then(|arguments| arguments.get("breakpoints"))
+        .and_then(Value::as_array);
+    for point in points.into_iter().flatten() {
+        let line = point.get("line").and_then(Value::as_u64).unwrap_or(0);
+        if line == 0 || asked.len() == BREAKPOINTS_MAX || !asked.insert(line) {
+            continue;
+        }
+        let (verified, message) = match (Breakpoint::new(point), &executable) {
+            (Err(refusal), _) => (false, cut_at(refusal, REFUSAL_BYTES)),
+            (Ok(_), Some(lines)) if !lines.contains(&line) => {
+                (false, text("debug.breakpoint_not_executable"))
+            }
+            (Ok(mut breakpoint), lines) => {
+                if let Some(before) = before.remove(&line) {
+                    breakpoint.keep_count(&before);
+                }
+                accepted.insert(line, breakpoint);
+                match lines {
+                    Some(_) => (true, text("debug.breakpoint_mapped")),
+                    None => (false, text("debug.breakpoint_no_source")),
+                }
+            }
         };
-        json!({"verified": verified, "line": line, "message": message})
-    }).collect::<Vec<_>>()})
+        answers.push(json!({"verified": verified, "line": line, "message": message}));
+    }
+    registry.insert(key, accepted);
+    json!({"breakpoints": answers})
+}
+
+/// What the program does at `span`, which it just came to: a breakpoint filed
+/// under one of the `keys` of the source decides.
+pub(super) fn arrive(
+    registry: &Mutex<Registry>,
+    keys: &[String],
+    span: bn_source::Span,
+    prepared: &Prepared,
+    pause: &dyn DebugPause,
+) -> Arrival {
+    let (Ok(line), Ok(mut registry)) = (u64::try_from(span.start().line), registry.lock()) else {
+        return Arrival::Pass;
+    };
+    let Some(key) = keys.iter().find(|key| {
+        registry
+            .get(*key)
+            .is_some_and(|points| points.contains_key(&line))
+    }) else {
+        return Arrival::Pass;
+    };
+    registry
+        .get_mut(key)
+        .and_then(|points| points.get_mut(&line))
+        .map_or(Arrival::Pass, |point| point.arrive(span, prepared, pause))
 }
 
 pub(super) fn executable_lines_from_source(

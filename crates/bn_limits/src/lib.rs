@@ -70,6 +70,10 @@ pub mod debug {
     /// fits the 1 MiB message bound.
     pub const ANSWER_BYTES: usize = 64 * 1024;
 
+    /// Bytes of the reason a breakpoint is refused: those of every breakpoint
+    /// of a request fit one message (ide-tooling.md).
+    pub const REFUSAL_BYTES: usize = 256;
+
     /// Seconds a launched program waits for `bni dap-console` to connect
     /// before it runs with output events instead (ide-tooling.md).
     pub const CONSOLE_CONNECT_SECONDS: u64 = 30;

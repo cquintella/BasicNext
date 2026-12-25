@@ -79,6 +79,28 @@ Only the frame the program is paused in answers; `frameId` of a caller is
 refused. After a runtime error that ends the program only the name of a kept
 binding is answered.
 
+### Breakpoints with a condition
+
+A breakpoint of `setBreakpoints` may carry `condition`, `hitCondition` and
+`logMessage` (BDFL decision, 2026-12-25). Each is checked when it is set; one
+that cannot be read is answered `verified: false` with the reason, and the
+breakpoint does not exist.
+
+- `condition` is a [debugger expression](#expressions-in-the-debugger) of type
+  `BOOLEAN`: the program stops only when it is `TRUE`. One that fails, or gives
+  another type, stops the program, and `text` of the `stopped` event says why.
+- `hitCondition` is a whole number above 0, alone (`3`, the third hit only),
+  after `>=` (`>= 3`, the third and each one after) or after `%` (`% 3`, every
+  third). A hit counts when the condition is `TRUE` or absent.
+- `logMessage` does not stop the program: when the other two allow it, the
+  message goes to the client as an `output` event of category `console`, one
+  line of at most 64 KiB. Each debugger expression between braces becomes what
+  `PRINT` writes for it, or its error message when it fails.
+
+The program hits a breakpoint when it comes to the line; coming back from a call
+the line made is not another hit. A source holds at most 1024 breakpoints, one a
+line. Setting again a breakpoint that asks for the same keeps its count.
+
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category
 `stdout` for `PRINT` (BDFL decision, 2026-12-05), `stderr` for `EPRINT`

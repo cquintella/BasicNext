@@ -9,14 +9,14 @@
 
 use super::{SessionState, SharedSession, views};
 use bn_frontend::prepare::Prepared;
-use bn_frontend::watch::{module_constant_named, operation_type, read};
+use bn_frontend::watch::{Watch, module_constant_named, operation_type, read};
 use bn_interp::DebugPause;
 use bn_limits::debug::ANSWER_BYTES;
 use serde_json::{Value, json};
 
 /// The prefix of the console's commands about the live objects.
 const ARC_COMMAND: &str = ":arc";
-/// What replaces the rest of an answer past [`ANSWER_BYTES`].
+/// What replaces the rest of a text that is cut.
 pub(super) const CUT: &str = "…";
 
 /// The text of an answer, or why the expression has none.
@@ -97,37 +97,58 @@ pub(super) fn answer_asked(
             return false;
         }
     };
-    let source = state.frame.as_ref().map(|frame| frame.source);
-    state.evaluation = Evaluation::Answered(answer(&expression, source, prepared, pause));
+    let answer = state.frame.as_ref().map_or_else(
+        || Err(refusal("debug.not_paused")),
+        |frame| answer(&expression, frame.source, prepared, pause),
+    );
+    state.evaluation = Evaluation::Answered(answer);
     true
 }
 
 fn answer(
     expression: &str,
-    source: Option<bn_source::SourceId>,
+    source: bn_source::SourceId,
     prepared: &Prepared,
     pause: &dyn DebugPause,
 ) -> Answer {
-    let paused = prepared
+    let watch = resolve(expression, source, prepared)?;
+    Ok(cut(match pause.evaluate(&watch, operation_type) {
+        Ok(answer) => answer.shown,
+        Err(error) => failure(&error, prepared),
+    }))
+}
+
+/// The code and the message of an expression that fails.
+pub(super) fn failure(error: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
+    format!("{}: {}", error.code, super::headline(error, prepared))
+}
+
+/// Reads `expression` with the `CONST`s of the module of `source`.
+pub(super) fn resolve(
+    expression: &str,
+    source: bn_source::SourceId,
+    prepared: &Prepared,
+) -> Result<Watch, String> {
+    let module = prepared
         .graph
         .modules
         .iter()
         .zip(&prepared.models)
-        .find(|(module, _)| Some(module.source.source_id) == source);
-    let constants = |name: &str| {
-        paused.and_then(|(module, model)| module_constant_named(model, module.id, name))
-    };
-    let watch = read(expression, &constants)?;
-    Ok(cut(match pause.evaluate(&watch, operation_type) {
-        Ok(variable) => variable.value,
-        Err(error) => format!("{}: {}", error.code, super::headline(&error, prepared)),
-    }))
+        .find(|(module, _)| module.source.source_id == source);
+    read(expression, &|name| {
+        module.and_then(|(module, model)| module_constant_named(model, module.id, name))
+    })
 }
 
 /// `text` within [`ANSWER_BYTES`], cut between characters.
-pub(super) fn cut(mut text: String) -> String {
-    if text.len() > ANSWER_BYTES {
-        text.truncate(text.floor_char_boundary(ANSWER_BYTES - CUT.len()));
+pub(super) fn cut(text: String) -> String {
+    cut_at(text, ANSWER_BYTES)
+}
+
+/// `text` within `limit` bytes, cut between characters.
+pub(super) fn cut_at(mut text: String, limit: usize) -> String {
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit - CUT.len()));
         text.push_str(CUT);
     }
     text
