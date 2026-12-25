@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_os_process::test/concurrent_spawns::two_hundred_programs_at_once_never_hold_the_pipes_of_another",
     "bni::test/test_directory::a_directory_left_by_a_run_of_the_same_process_number_is_not_used",
     "bn_web::rlib/bn_web::web::seats::tests::the_client_that_takes_nothing_of_several_answers_loses_its_place_first",
     "bn_web::rlib/bn_web::web::answer_tests::downloads_past_the_limit_are_all_served_whole",

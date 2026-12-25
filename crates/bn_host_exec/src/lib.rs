@@ -25,6 +25,7 @@ use std::{
     io::{self, Read},
     process::{Child, Command, Stdio},
     sync::{
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -369,6 +370,17 @@ fn end_tree(
     })
 }
 
+/// Held while a child is started on Apple systems. There a pipe is created first
+/// and marked close-on-exec after it, so a child another thread starts between the
+/// two gets its ends and keeps them open while it lives: the program the pipe
+/// belongs to ends, and its output never does. The other systems create the pipe
+/// already marked.
+fn one_spawn_at_a_time() -> Option<MutexGuard<'static, ()>> {
+    static SPAWN: Mutex<()> = Mutex::new(());
+    // The lock guards no data, so a thread that panicked with it left nothing wrong.
+    cfg!(target_vendor = "apple").then(|| SPAWN.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
 #[allow(clippy::too_many_lines)]
 fn run_checked(
     program: &str,
@@ -396,6 +408,7 @@ fn run_checked(
             0x0000_0004, // CREATE_SUSPENDED
         );
     }
+    let one_at_a_time = one_spawn_at_a_time();
     // Held until the child is contained: a signal that would end the
     // program meanwhile is acted on once the child's group can be reached.
     let spawn_window = control.open_spawn_window().map_err(|refusal| {
@@ -418,6 +431,7 @@ fn run_checked(
         }
         Err(error) => return Err(Failure::new(SPAWN_FAILED, error.to_string())),
     };
+    drop(one_at_a_time);
     let tree = match control.contain(&child) {
         Ok(tree) => tree,
         Err(error) => {
