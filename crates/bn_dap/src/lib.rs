@@ -21,12 +21,17 @@ use std::{
     thread,
 };
 
+use bn_cli::options::{Options, parse_options};
 use bn_frontend::{
     frontend_session::FrontendSession,
     module_graph::ModuleGraph,
     prepare::{PrepareError, Prepared, prepare},
 };
 use bn_interp::DebugRun;
+use bn_interpret_driver::{
+    environment::{HostRefusal, program_env},
+    options::InterpreterOptions,
+};
 use serde_json::{Value, json};
 
 mod terminal;
@@ -531,8 +536,15 @@ fn execute_prepared(
         Arc::clone(session),
         Arc::clone(breakpoints),
     ));
-    let host = debugged_host(path, session, &prepared.graph)
-        .with_debugger(Arc::new(Runs(Arc::clone(&debuggee))));
+    let host = match debugged_host(path, session, prepared) {
+        Ok(host) => host.with_debugger(Arc::new(Runs(Arc::clone(&debuggee)))),
+        Err(refusal) => {
+            if let Ok(mut state) = session.0.lock() {
+                push_output(&mut state, "stderr", &format!("{refusal}\n"));
+            }
+            return Ok(bn_cli::output::TOOL_ERROR_STATUS);
+        }
+    };
     let start = Run::new(debuggee, START);
     bn_interp::execute_validated_with_host_debugger(
         &prepared.validated,
@@ -545,23 +557,30 @@ fn execute_prepared(
     )
 }
 
-/// The host a debugged program runs with. `EPRINT` and the diagnostics of its
-/// tasks are `output` events with category `stderr`, with or without the
-/// program terminal (ide-tooling.md).
+/// The host a debugged program runs with, that of `bni run`. `EPRINT` and the
+/// diagnostics of its tasks are `output` events with category `stderr`, with or
+/// without the program terminal (ide-tooling.md).
 fn debugged_host(
     path: &str,
     session: &SharedSession,
-    graph: &Arc<ModuleGraph>,
-) -> bn_interp::HostEnv {
+    prepared: &Prepared,
+) -> Result<bn_interp::HostEnv, HostRefusal> {
     let errors = output::ProgramOutput::new(Arc::clone(session), "stderr");
-    let graph = Arc::clone(graph);
-    bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
-        bn_interp::HostEnv::system(vec![path.to_owned()])
-            .with_error_stream(bn_interp::error_stream::ErrorStream::new(errors)),
-    )
-    .with_run_diagnostics(Arc::new(move |diagnostic| {
-        diagnostic_text(diagnostic, &graph)
-    }))
+    let graph = Arc::clone(&prepared.graph);
+    let (options, interpreter) =
+        run_options(path.to_owned()).map_err(HostRefusal::Configuration)?;
+    let host = program_env(&options, &interpreter, vec![path.to_owned()], prepared)?;
+    Ok(host
+        .with_error_stream(bn_interp::error_stream::ErrorStream::new(errors))
+        .with_run_diagnostics(Arc::new(move |diagnostic| {
+            diagnostic_text(diagnostic, &graph)
+        })))
+}
+
+/// The options of `bni run program`.
+fn run_options(program: String) -> Result<(Options, InterpreterOptions), String> {
+    let mut interpreter = InterpreterOptions::default();
+    parse_options(std::iter::once(program), &mut interpreter).map(|options| (options, interpreter))
 }
 
 /// The path of each source of the program, by source id.
@@ -582,13 +601,10 @@ fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) ->
 }
 
 fn diagnostic_text(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) -> String {
-    let mut interpreter = bn_interpret_driver::options::InterpreterOptions::default();
     let root = graph.modules.first();
-    let program = root.map(|root| root.path.display().to_string());
-    let options = program
-        .map(|program| bn_cli::options::parse_options(std::iter::once(program), &mut interpreter));
+    let options = root.map(|root| run_options(root.path.display().to_string()));
     match (options, root) {
-        (Some(Ok(options)), Some(root)) => {
+        (Some(Ok((options, _))), Some(root)) => {
             bn_cli::diagnostics::present_diagnostic(diagnostic, &root.source, Some(graph), &options)
         }
         _ => diagnostic.message.to_string(),

@@ -153,6 +153,11 @@ in every case. `EPRINT` stays an `output` event with category `stderr`
 whether or not the console connected (BDFL decision, 2026-12-06). The console ends when the program does; the program's
 diagnostic, status and end still arrive as DAP events.
 
+A debugged program has the host `bni run` gives it: the HOST runtime
+configuration with its execution policy, and the native libraries it uses. One
+that `bni run` does not start sends the same message in an `output` event with
+category `stderr` and ends with status 2.
+
 A debugged program that stops with an error it did not handle sends, before
 it ends, one `output` event with category `stderr` whose text is that
 diagnostic as `bni run` writes it to standard error: code, message, location,

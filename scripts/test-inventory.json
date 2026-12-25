@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bni::test/debugged_host::a_debugged_program_does_not_start_under_an_invalid_configuration",
+    "bni::test/debugged_host::a_debugged_program_has_the_configured_policy",
     "bn_dap::test/tasks_run::the_end_of_start_ends_a_task_nobody_awaits",
     "bn_dap::test/tasks_run::a_pause_stops_the_program_in_a_task_and_the_end_ends_it",
     "bn_dap::test/tasks_run::a_count_of_hits_adds_those_of_every_thread",
