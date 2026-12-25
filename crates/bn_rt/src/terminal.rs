@@ -400,6 +400,7 @@ pub(crate) fn terminal_dimensions() -> Option<(i128, i128)> {
 
 /// Supported color count from standard environment variables (`NO_COLOR`,
 /// `COLORTERM`, `TERM`): `0`, `16`, `256`, or `16777216`.
+#[cfg(any(unix, test))]
 #[must_use]
 pub(crate) fn num_colors_from_env(
     no_color: Option<&str>,
@@ -480,7 +481,9 @@ pub(crate) fn terminal_num_colors() -> i32 {
 }
 
 // Flags 1 (disambiguate) | 2 (report event types) | 4 (report alternate keys) | 8 (report all keys).
+#[cfg(unix)]
 const KITTY_PUSH_EVENTS: &[u8] = b"\x1b[>15u";
+#[cfg(unix)]
 const KITTY_POP_EVENTS: &[u8] = b"\x1b[<u";
 
 #[cfg(unix)]
@@ -554,6 +557,10 @@ pub(crate) struct RawKeyboardMode {
 impl RawKeyboardMode {
     /// Takes the input read while the mode was being entered, for the decoder.
     #[must_use]
+    #[cfg_attr(
+        not(unix),
+        expect(clippy::unused_self, reason = "only the Unix mode reads input early")
+    )]
     pub(crate) fn take_early_input(&mut self) -> Vec<u8> {
         #[cfg(unix)]
         {
@@ -566,6 +573,13 @@ impl RawKeyboardMode {
     }
 
     #[must_use]
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::unused_self,
+            reason = "only a Unix terminal decides it per mode"
+        )
+    )]
     pub(crate) const fn supports_key_up(&self) -> bool {
         #[cfg(unix)]
         {

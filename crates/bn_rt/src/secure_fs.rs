@@ -765,14 +765,22 @@ mod windows_private_output {
         let info = buffer.as_mut_ptr().cast::<RenameInfo>();
         let win_size = u32::try_from(len).map_err(|_| io::ErrorKind::InvalidInput)?;
         let win_name_size = u32::try_from(name_bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
-        // SAFETY: buffer has pointer alignment, the full header and room for
-        // the entire UTF-16 name. `flags = 1` enables replacement, `0` forbids it.
+        // Each field is written alone, so the padding keeps the zeros of the buffer.
+        let field = |offset: usize| info.wrapping_byte_add(offset);
+        let flags = field(offset_of!(RenameInfo, flags)).cast::<u32>();
+        // SAFETY: the buffer is aligned for the header and holds all of it.
+        // `1` enables replacement, `0` forbids it.
+        unsafe { flags.write(u32::from(replace)) };
+        let stored_bytes = field(offset_of!(RenameInfo, name_bytes)).cast::<u32>();
+        // SAFETY: as above.
+        unsafe { stored_bytes.write(win_name_size) };
+        let stored_name = field(offset_of!(RenameInfo, name)).cast::<u16>();
+        // SAFETY: `len` leaves room for the entire UTF-16 name at that offset, which
+        // is aligned for it, and `name` is not part of the buffer.
+        unsafe { stored_name.copy_from_nonoverlapping(name.as_ptr(), name.len()) };
+        // SAFETY: `file` is open, and `info` holds `win_size` initialized bytes for
+        // the whole call.
         let ok = unsafe {
-            (&raw mut (*info).flags).write(u32::from(replace));
-            (&raw mut (*info).name_bytes).write(win_name_size);
-            (&raw mut (*info).name)
-                .cast::<u16>()
-                .copy_from_nonoverlapping(name.as_ptr(), name.len());
             SetFileInformationByHandle(
                 file.as_raw_handle(),
                 FILE_RENAME_INFO,

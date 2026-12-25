@@ -148,6 +148,13 @@ jobs:
         shell: bash
         run: cargo test --locked --workspace --doc --no-fail-fast
 
+      - name: Clippy (Windows)
+        # The quality job lints on Linux, which never reads cfg(windows) code.
+        # It runs after a failed test too: neither result hides the other.
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: bash
+        run: cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings
+
       - name: Tests leave the source tree clean
         shell: bash
         # A test that writes an artifact into the checkout (instead of a

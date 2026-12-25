@@ -26,16 +26,20 @@ impl ProcessControl for DirectProcessControl {
     }
 }
 
+#[cfg(unix)]
 struct FailingControl;
 
+#[cfg(unix)]
 impl ProcessControl for FailingControl {
     fn contain(&self, _child: &Child) -> io::Result<Box<dyn ContainedTree>> {
         Err(io::Error::other("containment unavailable"))
     }
 }
 
+#[cfg(unix)]
 struct FailingWaitTree;
 
+#[cfg(unix)]
 impl ContainedTree for FailingWaitTree {
     fn kill(&self) -> io::Result<()> {
         Ok(())
@@ -48,8 +52,10 @@ impl ContainedTree for FailingWaitTree {
     fn release(&self) {}
 }
 
+#[cfg(unix)]
 struct FailingWaitControl;
 
+#[cfg(unix)]
 impl ProcessControl for FailingWaitControl {
     fn contain(&self, _child: &Child) -> io::Result<Box<dyn ContainedTree>> {
         Ok(Box::new(FailingWaitTree))
