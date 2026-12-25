@@ -287,10 +287,14 @@ END FUNCTION
 }
 
 #[test]
-fn struct_multidimensional_vector_field_is_rejected_on_native() {
+fn a_struct_field_with_a_matrix_of_structs_is_rejected_on_native() {
     let source = r"
+STRUCT Pair
+    left AS INTEGER
+END STRUCT
+
 STRUCT Grid
-    cells AS INTEGER[2][2]
+    cells AS Pair[2][2]
 END STRUCT
 
 FUNCTION Start() AS VOID
@@ -304,7 +308,7 @@ END FUNCTION
     let models = analyze_modules(&graph).expect("analyze the program");
     let validated = lower_graph_validated(&graph, &models).expect("lower the program");
     let err = crate::lower_validated_module_for_target(&validated)
-        .expect_err("2D vector in STRUCT must fail on native");
+        .expect_err("a matrix of STRUCT in a STRUCT must fail on native");
     assert!(
         err.contains("multidimensional vector field in STRUCT"),
         "{err}"

@@ -8,14 +8,21 @@
 #![allow(clippy::wildcard_imports, clippy::match_same_arms)]
 use super::*;
 
-fn contains_multidimensional_vector(ty: &Type) -> bool {
+/// Whether `ty` holds a vector of two or more dimensions whose elements are
+/// `STRUCT`s: each is a pointer to storage that the nested shape does not have.
+fn contains_struct_matrix(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::Vector {
             dimensions,
             element,
-        } => dimensions.len() >= 2 || contains_multidimensional_vector(element),
-        Type::Alternative(members) => members.iter().any(contains_multidimensional_vector),
-        Type::Pointer { element, .. } => contains_multidimensional_vector(element),
+        } => {
+            (dimensions.len() >= 2 && struct_owner(module, element).is_some())
+                || contains_struct_matrix(module, element)
+        }
+        Type::Alternative(members) => members
+            .iter()
+            .any(|member| contains_struct_matrix(module, member)),
+        Type::Pointer { element, .. } => contains_struct_matrix(module, element),
         _ => false,
     }
 }
@@ -28,7 +35,7 @@ pub(crate) fn validate_struct_layouts(
             && layout
                 .fields
                 .iter()
-                .any(|field| contains_multidimensional_vector(&field.ty))
+                .any(|field| contains_struct_matrix(module, &field.ty))
         {
             return Err(crate::lowering_error::LoweringError::at(
                 bn_diag::DiagId::TARGET_UNSUPPORTED_OP,

@@ -312,22 +312,19 @@ pub(crate) fn lower_ownership_emission(
                     .expect("validated indexed field path reference"),
                 state.continuation_count,
             );
-            let index = indices[0];
-            emit_field_set_index(
+            emit_vector_set_indices(
                 text,
                 module,
                 block_id,
                 fieldptr,
-                index,
-                analysis.values.get(&index).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_index_type"))
-                }),
+                indices,
                 *value,
                 analysis.values.get(value).unwrap_or_else(|| {
                     panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
                 }),
                 ty,
                 *previous,
+                analysis,
                 state,
             );
         }
@@ -356,23 +353,28 @@ pub(crate) fn lower_ownership_emission(
                     bn_catalog::text("llvm", "msg.validated_member_field_slot")
                 )
             });
-            let index = indices[0];
-            indexed_store::emit_member_set_index(
+            let slot = format!("mbrsetptr{}", state.continuation_count);
+            text.assign(
+                &slot,
+                I::gep(
+                    T::I8,
+                    O::reg(format!("v{}", object.0)),
+                    vec![(T::I32, O::uint(u64::from(offset)))],
+                ),
+            );
+            emit_vector_set_indices(
                 text,
                 module,
                 block_id,
-                *object,
-                offset,
-                index,
-                analysis.values.get(&index).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_index_type"))
-                }),
+                O::reg(slot),
+                indices,
                 *value,
                 analysis.values.get(value).unwrap_or_else(|| {
                     panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
                 }),
                 ty,
                 *previous,
+                analysis,
                 state,
             );
         }
@@ -385,23 +387,19 @@ pub(crate) fn lower_ownership_emission(
             ..
         } => {
             let bn_ir::StaticRef { class, field } = &**target;
-            let index = indices[0];
-            indexed_store::emit_static_set_index(
+            emit_vector_set_indices(
                 text,
                 module,
                 block_id,
-                class,
-                field,
-                index,
-                analysis.values.get(&index).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_index_type"))
-                }),
+                O::global(static_global_name(class, field)),
+                indices,
                 *value,
                 analysis.values.get(value).unwrap_or_else(|| {
                     panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
                 }),
                 ty,
                 *previous,
+                analysis,
                 state,
             );
         }

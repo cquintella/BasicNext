@@ -51,3 +51,21 @@ pub(super) fn index_result_matches(object: &Type, result: &Type) -> bool {
         _ => false,
     }
 }
+
+/// As [`index_result_matches`], for a store through `count` indices: each one
+/// but the last takes a row of the vector `object`.
+pub(super) fn indexed_store_matches(object: &Type, count: usize, stored: &Type) -> bool {
+    match object {
+        Type::Vector {
+            element,
+            dimensions,
+        } if (2..=dimensions.len()).contains(&count) => {
+            let row = Type::Vector {
+                element: element.clone(),
+                dimensions: dimensions[count - 1..].to_vec(),
+            };
+            index_result_matches(&row, stored)
+        }
+        _ => index_result_matches(object, stored),
+    }
+}

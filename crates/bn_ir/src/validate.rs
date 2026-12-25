@@ -24,7 +24,7 @@ use fields::{
     receiver_matches_owner, validate_class_bases, validate_field_layouts, validate_field_reference,
     validate_resolved_field_path,
 };
-use index::index_result_matches;
+use index::{index_result_matches, indexed_store_matches};
 pub use operands::instruction_result;
 pub use operands::instruction_uses;
 use operands::{instruction_defines, instruction_type};
@@ -627,7 +627,7 @@ fn validate_instruction_types(
                     span,
                 ));
             }
-            if !index_result_matches(field_ty, ty) {
+            if !indexed_store_matches(field_ty, indices.len(), ty) {
                 return Err(invalid_ir(
                     "indexed member store type does not match its field layout",
                     span,
@@ -732,7 +732,7 @@ fn validate_instruction_types(
             } = &**target;
             let field_ty =
                 validate_resolved_field_path(module, root_owner, path, fields.as_deref(), span)?;
-            if !index_result_matches(&field_ty, ty) {
+            if !indexed_store_matches(&field_ty, indices.len(), ty) {
                 return Err(invalid_ir(
                     "indexed field store type does not match its field layout",
                     span,

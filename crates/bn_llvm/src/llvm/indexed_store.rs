@@ -3,9 +3,6 @@ use super::*;
 use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::vector_ty;
 
-/// The register of a value (`%v<id>`).
-use crate::names::value_reg as v;
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_pointer_set_index(
     text: &mut crate::ir::LlvmModule,
@@ -124,12 +121,14 @@ fn emit_element_store(
     }
 }
 
+/// Stores `value` through `indices` into the vector whose fat pointer is at
+/// `place`: a binding, a field or a `STATIC`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_vector_set_indices(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
-    symbol_slot: usize,
+    place: O,
     indices: &[ValueId],
     value: ValueId,
     value_ty: &Type,
@@ -143,10 +142,7 @@ pub(crate) fn emit_vector_set_indices(
     let llvm_elem = llvm_type(elem_ty).expect("validated indexed-store element");
     let first_row = format!("mdsetfat{base_tag}_0");
     let mut fat_pointer = O::reg(&first_row);
-    text.assign(
-        &first_row,
-        I::load(vector_ty(), O::reg(format!("s{symbol_slot}"))),
-    );
+    text.assign(&first_row, I::load(vector_ty(), place));
 
     for (depth, index) in indices.iter().enumerate() {
         let tag = state.continuation_count;
@@ -183,136 +179,6 @@ pub(crate) fn emit_vector_set_indices(
         }
     }
     state.needs_numeric_overflow_trap = true;
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_field_set_index(
-    text: &mut crate::ir::LlvmModule,
-    module: &Module,
-    block_id: BlockId,
-    fieldptr: O,
-    index: ValueId,
-    index_ty: &Type,
-    value: ValueId,
-    value_ty: &Type,
-    elem_ty: &Type,
-    previous: Option<ValueId>,
-    state: &mut EmissionState,
-) {
-    let tag = state.continuation_count;
-    let index_op = lower_index(text, index, index_ty);
-    let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
-    let ok = take_continuation(block_id, state);
-    let llvm_elem = llvm_type(elem_ty).expect("validated indexed-field element");
-    text.assign(format!("fieldsetfat{tag}"), I::load(vector_ty(), fieldptr));
-    emit_fat_pointer_store(
-        text,
-        module,
-        elem_ty,
-        block_id,
-        "vector",
-        tag,
-        &O::reg(format!("fieldsetfat{tag}")),
-        &index_op,
-        &value_op,
-        llvm_elem,
-        previous,
-        ok,
-        state,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_member_set_index(
-    text: &mut crate::ir::LlvmModule,
-    module: &Module,
-    block_id: BlockId,
-    object: ValueId,
-    field_offset: u32,
-    index: ValueId,
-    index_ty: &Type,
-    value: ValueId,
-    value_ty: &Type,
-    elem_ty: &Type,
-    previous: Option<ValueId>,
-    state: &mut EmissionState,
-) {
-    let tag = state.continuation_count;
-    let index_op = lower_index(text, index, index_ty);
-    let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
-    let ok = take_continuation(block_id, state);
-    let llvm_elem = llvm_type(elem_ty).unwrap_or_else(|| {
-        panic!(
-            "{}",
-            bn_catalog::text("llvm", "msg.validated_member_indexed_element")
-        )
-    });
-    let r = |name: &str| O::reg(format!("mbrset{name}{tag}"));
-    let offset = vec![(T::I32, O::uint(u64::from(field_offset)))];
-    text.assign(format!("mbrsetptr{tag}"), I::gep(T::I8, v(object), offset));
-    text.assign(format!("mbrsetfat{tag}"), I::load(vector_ty(), r("ptr")));
-    emit_fat_pointer_store(
-        text,
-        module,
-        elem_ty,
-        block_id,
-        "vector",
-        tag,
-        &O::reg(format!("mbrsetfat{tag}")),
-        &index_op,
-        &value_op,
-        llvm_elem,
-        previous,
-        ok,
-        state,
-    );
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn emit_static_set_index(
-    text: &mut crate::ir::LlvmModule,
-    module: &Module,
-    block_id: BlockId,
-    class: &str,
-    field: &str,
-    index: ValueId,
-    index_ty: &Type,
-    value: ValueId,
-    value_ty: &Type,
-    elem_ty: &Type,
-    previous: Option<ValueId>,
-    state: &mut EmissionState,
-) {
-    let tag = state.continuation_count;
-    let index_op = lower_index(text, index, index_ty);
-    let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
-    let ok = take_continuation(block_id, state);
-    let llvm_elem = llvm_type(elem_ty).unwrap_or_else(|| {
-        panic!(
-            "{}",
-            bn_catalog::text("llvm", "msg.validated_static_indexed_element")
-        )
-    });
-    let global = static_global_name(class, field);
-    text.assign(
-        format!("staticsetfat{tag}"),
-        I::load(vector_ty(), O::global(global)),
-    );
-    emit_fat_pointer_store(
-        text,
-        module,
-        elem_ty,
-        block_id,
-        "vector",
-        tag,
-        &O::reg(format!("staticsetfat{tag}")),
-        &index_op,
-        &value_op,
-        llvm_elem,
-        previous,
-        ok,
-        state,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -166,7 +166,7 @@ pub(crate) fn lower_access_emission(
                     text,
                     module,
                     block_id,
-                    symbols[symbol],
+                    crate::ir::LlvmOperand::reg(format!("s{}", symbols[symbol])),
                     indices,
                     *value,
                     value_ty,

@@ -533,7 +533,7 @@ fn weak_read() -> LlvmFunction {
 mod arc_witness;
 pub(crate) use arc_witness::{
     emit_witness_glue, struct_copy_storage_witness_name, struct_copy_witness_name,
-    struct_destroy_storage_witness_name, struct_destroy_witness_name,
+    struct_destroy_storage_witness_name, struct_destroy_witness_name, witnesses_use_arc,
 };
 
 /// The ARC glue of a module whose objects and regions use the core;

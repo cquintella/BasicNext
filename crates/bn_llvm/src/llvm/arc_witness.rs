@@ -7,13 +7,16 @@
 
 use super::super::{
     arc_ops::{Ownership, emit_ownership, holds_references},
-    counted_loop, layout, sanitize_symbol,
+    counted_loop, layout, sanitize_symbol, vectors,
 };
 use super::reg;
 use crate::ir::{
     BinaryOp, ICmpCond, InstSink, LlvmFunction, LlvmInst, LlvmModule, LlvmOperand, LlvmType,
 };
 use bn_ir::{FieldSlot, Module};
+
+#[path = "matrix_witness.rs"]
+mod matrix_witness;
 
 pub(crate) use crate::names::{struct_copy_witness_name, struct_destroy_witness_name};
 
@@ -160,6 +163,22 @@ fn copy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) -> Ll
         );
 
         match &field.ty {
+            matrix if vectors::nest(matrix).is_some() => {
+                let name = matrix_witness::witness_name(
+                    owner,
+                    field.reference.slot,
+                    true,
+                    ownership == WitnessOwnership::Elements,
+                );
+                curr_blk.push(LlvmInst::call(
+                    LlvmType::Void,
+                    &name,
+                    vec![
+                        (LlvmType::Ptr, reg(&dst_field)),
+                        (LlvmType::Ptr, reg(&src_field)),
+                    ],
+                ));
+            }
             bn_types::Type::Vector {
                 element,
                 dimensions,
@@ -429,6 +448,19 @@ fn destroy_witness(module: &Module, owner: &str, ownership: WitnessOwnership) ->
         );
 
         match &field.ty {
+            matrix if vectors::nest(matrix).is_some() => {
+                let name = matrix_witness::witness_name(
+                    owner,
+                    field.reference.slot,
+                    false,
+                    ownership == WitnessOwnership::Elements,
+                );
+                curr_blk.push(LlvmInst::call(
+                    LlvmType::Void,
+                    &name,
+                    vec![(LlvmType::Ptr, reg(&field_ptr))],
+                ));
+            }
             bn_types::Type::Vector {
                 element,
                 dimensions,
@@ -616,6 +648,7 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
             text.function(destroy_witness(module, &owner, ownership));
         }
         for field in layout::struct_managed_fields(module, &owner) {
+            emit_matrix_witnesses(text, module, &owner, &field);
             if let bn_types::Type::Vector {
                 element,
                 dimensions,
@@ -636,6 +669,49 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
                     emit_vector_elements_witness(text, module, name, element, count, op);
                 }
             }
+        }
+    }
+}
+
+/// Whether the functions of some `STRUCT` count references with the ARC core,
+/// which they do even when the program never makes the `STRUCT`. A `STRING` has
+/// functions of its own.
+pub(crate) fn witnesses_use_arc(module: &Module) -> bool {
+    layout::all_struct_owners(module).iter().any(|owner| {
+        layout::struct_managed_fields(module, owner)
+            .iter()
+            .any(|field| match &field.ty {
+                bn_types::Type::Vector { element, .. } => {
+                    **element != bn_types::Type::String
+                        && layout::struct_owner(module, element).is_none()
+                        && holds_references(module, element)
+                }
+                _ => false,
+            })
+    })
+}
+
+/// The four functions of a field of two or more dimensions: its copy and its
+/// end, with the references of the elements and without.
+fn emit_matrix_witnesses(
+    text: &mut LlvmModule,
+    module: &Module,
+    owner: &str,
+    field: &layout::LayoutField,
+) {
+    let (slot, bn_types::Type::Vector { element, .. }) = (field.reference.slot, &field.ty) else {
+        return;
+    };
+    if vectors::nest(&field.ty).is_none() {
+        return;
+    }
+    for (copy, op) in [(true, Ownership::Retain), (false, Ownership::Release)] {
+        for elements in [true, false] {
+            let references = (elements && holds_references(module, element))
+                .then(|| vector_elements_witness_name(owner, slot, op));
+            text.blank();
+            let name = matrix_witness::witness_name(owner, slot, copy, elements);
+            matrix_witness::emit(text, name, &field.ty, copy, references);
         }
     }
 }

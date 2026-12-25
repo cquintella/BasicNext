@@ -643,7 +643,7 @@ use vectors::{
 };
 #[path = "llvm/indexed_store.rs"]
 mod indexed_store;
-use indexed_store::{emit_field_set_index, emit_pointer_set_index, emit_vector_set_indices};
+use indexed_store::{emit_pointer_set_index, emit_vector_set_indices};
 #[path = "llvm/calls.rs"]
 mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};

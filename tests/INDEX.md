@@ -169,6 +169,12 @@ wired. A stream closed before the start, a reader that left and a full output
 end the program with an error; the null device, and a program that prints
 nothing, do not.
 
+### `struct_matrix` — a field with a vector of two or more dimensions
+
+Type: parity. When: bucket close and CI. Status: wired. Stores through its
+indices, copies, replacements and the end of its objects, in a `STRUCT`, an
+object and a `STATIC`.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket
