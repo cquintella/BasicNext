@@ -119,9 +119,12 @@ breakpoint does not exist.
 
 The program hits a breakpoint when it comes to the line; coming back from a call
 the line made is not another hit. A source holds at most 1024 breakpoints, one a
-line, and those of a session take at most 16 MiB of memory; one past that is
-answered `verified: false` with the reason. Setting again a breakpoint that asks
-for the same keeps its count.
+line, and those of a session take at most 16 MiB of memory. Each breakpoint of a
+request is answered, in the order of the request; one without a line above 0, a
+second one of a line and one past those limits are answered `verified: false`
+with the reason. A request whose answer does not fit the message bound fails and
+changes no breakpoint. Setting again a breakpoint that asks for the same keeps
+its count.
 
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category

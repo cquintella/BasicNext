@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_dap::test/conditional_breakpoints::a_breakpoint_stays_when_the_next_request_has_no_answer",
+    "bn_dap::test/conditional_breakpoints::a_breakpoint_past_the_most_of_a_source_is_refused",
+    "bn_dap::test/conditional_breakpoints::every_breakpoint_asked_has_an_answer_in_its_place",
     "bni::test/debugged_host::a_debugged_program_does_not_start_under_an_invalid_configuration",
     "bni::test/debugged_host::a_debugged_program_has_the_configured_policy",
     "bn_dap::test/tasks_run::the_end_of_start_ends_a_task_nobody_awaits",

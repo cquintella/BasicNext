@@ -15,7 +15,7 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, Write},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread,
@@ -308,11 +308,11 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "setBreakpoints" => {
-                let response = breakpoints.lock().map_or_else(
-                    |_| json!({"breakpoints": []}),
-                    |mut registry| breakpoint_response(&message, &mut registry),
-                );
-                (true, response, None)
+                let mut registry = breakpoints.lock().unwrap_or_else(PoisonError::into_inner);
+                match breakpoint_response(&message, &mut registry) {
+                    Ok(body) => (true, body, None),
+                    Err(reason) => (false, json!({}), Some(reason)),
+                }
             }
             "setExceptionBreakpoints" => {
                 let on = message
