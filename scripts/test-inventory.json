@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_web::rlib/bn_web::web::seats::tests::the_client_that_takes_nothing_of_several_answers_loses_its_place_first",
+    "bn_web::rlib/bn_web::web::answer_tests::downloads_past_the_limit_are_all_served_whole",
+    "bn_web::rlib/bn_web::web::answer_tests::an_http2_client_under_the_limit_gets_every_answer",
+    "bn_web::rlib/bn_web::web::answer_tests::an_http2_client_that_takes_no_answer_is_closed_at_the_limit",
     "bn::test/gates::web_surface::the_bnweb_contract_names_every_member_of_the_module",
     "bn_web::test/web_counters::the_duration_of_a_request_includes_its_handler",
     "bn_web::rlib/bn_web::web::full_server_tests::a_request_is_active_until_its_answer_is_made",
