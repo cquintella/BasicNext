@@ -133,6 +133,15 @@ pub(crate) fn lower_scalar_instruction(
         }
         Instruction::Default {
             destination, ty, ..
+        } if struct_elements::elements(module, ty).is_some() => {
+            let Some(elements) = struct_elements::elements(module, ty) else {
+                unreachable!()
+            };
+            elements.emit_default(text, module, destination.0, state);
+            super::run_exits::emit_check(text, block_id, state);
+        }
+        Instruction::Default {
+            destination, ty, ..
         } if vectors::nest(ty).is_some() => {
             let strings = matches!(ty, Type::Vector { element, .. } if **element == Type::String);
             let Some(nest) = vectors::nest(ty) else {
@@ -363,54 +372,7 @@ pub(crate) fn lower_scalar_instruction(
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
             text.entry_alloca(format!("vecdefault{dest}"), array.clone());
-            if let Some(owner) = struct_owner(module, element) {
-                let bytes = class_instance_bytes(module, &owner);
-                let total_bytes = (len as u64).saturating_mul(bytes);
-                let struct_bytes = T::Array(
-                    usize::try_from(total_bytes).unwrap_or_else(|_| {
-                        panic!("{}", bn_catalog::text("llvm", "msg.fits_usize"))
-                    }),
-                    Box::new(T::I8),
-                );
-                let struct_data = format!("vecdefstructdata{dest}");
-                text.entry_alloca(struct_data.clone(), struct_bytes.clone());
-                text.emit(I::store(
-                    struct_bytes,
-                    O::zero_initializer(),
-                    O::reg(struct_data.clone()),
-                ));
-                // One loop: each element points at its block of the data.
-                let data = O::reg(struct_data);
-                let (array_ty, base_ptr) = (array.clone(), base.clone());
-                let tag = format!("vecdefstruct{dest}");
-                super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
-                    let offset = format!("{tag}_offset");
-                    text.assign(
-                        &offset,
-                        I::Binary {
-                            op: crate::ir::BinaryOp::Mul,
-                            ty: T::I64,
-                            lhs: at.clone(),
-                            rhs: O::uint(bytes),
-                        },
-                    );
-                    let elem_ptr = format!("{tag}_element");
-                    text.assign(
-                        &elem_ptr,
-                        I::gep(T::I8, data.clone(), vec![(T::I64, O::reg(&offset))]),
-                    );
-                    let slot = format!("{tag}_slot");
-                    text.assign(
-                        &slot,
-                        I::gep(
-                            array_ty.clone(),
-                            base_ptr.clone(),
-                            vec![(T::I32, O::int(0)), (T::I64, at.clone())],
-                        ),
-                    );
-                    text.emit(I::store(T::Ptr, O::reg(elem_ptr), O::reg(slot)));
-                });
-            } else if **element == Type::String {
+            if **element == Type::String {
                 // A STRING element defaults to "", as a scalar STRING does:
                 // one loop stores the empty payload in every slot.
                 let (array_ty, base_ptr) = (array.clone(), base.clone());

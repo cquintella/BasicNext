@@ -705,7 +705,7 @@ int32_t bn_abi_shapes_string_round_trip_or_na_or_error(const bn_ctx *ctx, const 
     return fail(ctx, "BNAbiShapes.Shapes.StringRoundTripOrNaOrError");
 }
 
-/* Host-table policy-governed file operations (DEC-76). */
+/* Host-table policy-governed file operations. */
 #define HOST_FS_DENIED_CODE 13
 #define HOST_FS_CLOSED_CODE 32
 #define HOST_FS_HANDLE_LEAK_CODE 99

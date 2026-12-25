@@ -56,9 +56,14 @@ fn random_hex(bytes: usize) -> io::Result<String> {
 
 /// A new directory only the user can open, under the temporary directory.
 fn private_directory() -> io::Result<PathBuf> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let builder = {
+        let mut builder = std::fs::DirBuilder::new();
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let builder = std::fs::DirBuilder::new();
     let mut last = io::Error::from(io::ErrorKind::AlreadyExists);
     for _ in 0..DIRECTORY_ATTEMPTS {
         let name = format!("bn-dap-{}-{}", std::process::id(), random_hex(8)?);

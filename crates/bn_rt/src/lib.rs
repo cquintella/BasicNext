@@ -24,7 +24,7 @@
     clippy::string_slice,
     clippy::expect_used,
     clippy::panic,
-    reason = "DEC-55: native"
+    reason = "third-tier lint"
 )]
 
 use std::{
@@ -69,8 +69,9 @@ pub mod trap_abi;
 mod vector_abi;
 
 pub use console::{
-    bn_rt_print_begin, bn_rt_print_byte, bn_rt_print_cstr, bn_rt_print_end, bn_rt_print_int,
-    bn_rt_print_uint, libc_fflush, libc_write_stdout, write_print_bytes,
+    StandardStream, bn_rt_print_begin, bn_rt_print_byte, bn_rt_print_cstr, bn_rt_print_end,
+    bn_rt_print_int, bn_rt_print_uint, libc_fflush, libc_write_stdout, report_lost_output,
+    write_print_bytes,
 };
 pub use console::{cannot_read_input, cannot_write_output};
 pub use host_abi::{

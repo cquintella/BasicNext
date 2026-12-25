@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -23,36 +22,18 @@ pub(crate) const END_WAIT: Duration = Duration::from_secs(5);
 /// How long a looping program runs before the client goes away.
 pub(crate) const RUN_BEFORE_DISCONNECT: Duration = Duration::from_millis(300);
 
-pub(crate) static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
+#[path = "../../../../tests/support/test_directory.rs"]
+mod test_directory;
 
-/// A directory under the system temporary folder, removed with its
-/// content when the value drops, also when the test fails.
-pub(crate) struct TestDirectory(pub(crate) PathBuf);
+pub(crate) use test_directory::TestDirectory;
 
 impl TestDirectory {
-    pub(crate) fn new(label: &str) -> Self {
-        let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{label}-{}-{id}", std::process::id()));
-        std::fs::create_dir(&path).expect("create test directory");
-        Self(path)
-    }
-
     /// Writes `source` to `name` and returns its canonical path, the
     /// path the adapter reports for the module.
     pub(crate) fn write(&self, name: &str, source: &str) -> PathBuf {
-        let path = self.0.join(name);
+        let path = self.join(name);
         std::fs::write(&path, source).expect("write program");
         path.canonicalize().expect("canonical program path")
-    }
-}
-
-impl Drop for TestDirectory {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_dir_all(&self.0)
-            && !std::thread::panicking()
-        {
-            panic!("remove test directory {}: {error}", self.0.display());
-        }
     }
 }
 
@@ -127,6 +108,19 @@ impl Client {
             if message["type"] == "response" && message["request_seq"] == sequence {
                 assert_eq!(message["success"], true, "{command} failed: {message}");
                 return message;
+            }
+            self.events.push_back(message);
+        }
+    }
+
+    /// Sends `command`, which the adapter must refuse, and returns why.
+    pub(crate) fn refused(&mut self, command: &str, arguments: &Value) -> String {
+        let sequence = self.send(command, arguments);
+        loop {
+            let message = self.next_message();
+            if message["type"] == "response" && message["request_seq"] == sequence {
+                assert_eq!(message["success"], false, "{command} succeeded: {message}");
+                return message["message"].as_str().expect("a message").to_owned();
             }
             self.events.push_back(message);
         }

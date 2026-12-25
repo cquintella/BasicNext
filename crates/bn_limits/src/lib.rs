@@ -49,7 +49,7 @@ pub mod session {
         super::source::SOURCE_BYTES * JSON_ESCAPE_BYTES + ENVELOPE_BYTES;
 }
 
-/// Limits of the debug adapter (`bni dap`, DEC-71).
+/// Limits of the debug adapter (`bni dap`).
 pub mod debug {
     /// Bytes of program output one `output` event carries: escaped six
     /// times over it still fits the 1 MiB message bound.
@@ -58,6 +58,25 @@ pub mod debug {
     /// Bytes of program output the adapter holds before the program waits
     /// for the client to read (ide-tooling.md).
     pub const OUTPUT_PENDING_BYTES: usize = 1024 * 1024;
+
+    /// Bytes of an expression `evaluate` reads (ide-tooling.md).
+    pub const EXPRESSION_BYTES: usize = 4096;
+
+    /// Levels of an expression `evaluate` reads: evaluating one is a
+    /// recursion on the stack of the paused program (ide-tooling.md).
+    pub const EXPRESSION_DEPTH: usize = 256;
+
+    /// Bytes of an answer of `evaluate`: escaped six times over it still
+    /// fits the 1 MiB message bound.
+    pub const ANSWER_BYTES: usize = 64 * 1024;
+
+    /// Bytes of the reason a breakpoint is refused: those of every breakpoint
+    /// of a request fit one message (ide-tooling.md).
+    pub const REFUSAL_BYTES: usize = 256;
+
+    /// Bytes the breakpoints of a session take, those of a source that is not a
+    /// file yet too (ide-tooling.md).
+    pub const BREAKPOINTS_BYTES: usize = 16 * 1024 * 1024;
 
     /// Seconds a launched program waits for `bni dap-console` to connect
     /// before it runs with output events instead (ide-tooling.md).

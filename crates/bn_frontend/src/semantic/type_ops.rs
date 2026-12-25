@@ -17,63 +17,57 @@ pub(crate) fn binary_type(
         )
     };
 
+    // A constant exponent below zero makes `**` FLOAT64 whatever its type
+    // (0.7.md, operators).
+    if operator == "Power"
+        && matches!(&expression.kind, ExpressionKind::Binary { right, .. } if constant_integer(right).is_some_and(|exponent| exponent < 0))
+        && is_integer(left)
+        && is_integer(right)
+    {
+        return Ok(Type::Float(FloatType::Float64));
+    }
+    if matches!(operator, "SHL" | "SHR")
+        && is_integer(left)
+        && let Some(count) = constant_integer_from_type(right)
+        && (count < 0 || count >= i128::from(integer_width(&default_literal_type(left.clone()))))
+    {
+        return Err(error(
+            DiagId::INVALID_SHIFT_COUNT,
+            "shift count must be non-negative and smaller than the left operand width",
+            expression.span,
+        ));
+    }
+    operator_type(operator, left, right).ok_or_else(invalid)
+}
+
+/// The type of `left operator right` for operands of these types, or `None`
+/// when the operator does not take them.
+pub(crate) fn operator_type(operator: &str, left: &Type, right: &Type) -> Option<Type> {
+    let both = |ty: &Type| left == ty && right == ty;
     match operator {
-        "Assign" | "NotEqual" => {
-            if comparable(left, right) {
-                Ok(Type::Boolean)
-            } else {
-                Err(invalid())
-            }
-        }
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual"
-            if left == &Type::String && right == &Type::String =>
-        {
-            Ok(Type::Boolean)
-        }
+        "Assign" | "NotEqual" => comparable(left, right).then_some(Type::Boolean),
         "Less" | "LessEqual" | "Greater" | "GreaterEqual" => {
-            numeric_result(left, right).map_or_else(|| Err(invalid()), |_| Ok(Type::Boolean))
+            (both(&Type::String) || numeric_result(left, right).is_some()).then_some(Type::Boolean)
         }
-        "AND" | "OR" | "XOR" if left == &Type::Boolean && right == &Type::Boolean => {
-            Ok(Type::Boolean)
+        "AND" | "OR" | "XOR" if both(&Type::Boolean) => Some(Type::Boolean),
+        "AND" | "OR" | "XOR" | "DIV" | "Percent" => {
+            folded_integer(operator, left, right).or_else(|| integer_result(left, right))
         }
-        "AND" | "OR" | "XOR" | "DIV" | "Percent" => folded_integer(left, right, expression)
-            .or_else(|| integer_result(left, right))
-            .ok_or_else(invalid),
         "SHL" | "SHR" => {
-            if !is_integer(left) || !is_integer(right) {
-                return Err(invalid());
-            }
-            let result = default_literal_type(left.clone());
-            if let Some(count) = constant_integer_from_type(right)
-                && (count < 0 || count >= i128::from(integer_width(&result)))
-            {
-                return Err(error(
-                    DiagId::INVALID_SHIFT_COUNT,
-                    "shift count must be non-negative and smaller than the left operand width",
-                    expression.span,
-                ));
-            }
-            Ok(result)
+            (is_integer(left) && is_integer(right)).then(|| default_literal_type(left.clone()))
         }
-        "Plus" if left == &Type::String && right == &Type::String => Ok(Type::String),
-        "Slash" => numeric_result(left, right)
-            .map(|_| Type::Float(FloatType::Float64))
-            .ok_or_else(invalid),
+        "Plus" if both(&Type::String) => Some(Type::String),
+        "Slash" => numeric_result(left, right).map(|_| Type::Float(FloatType::Float64)),
+        "Power"
+            if is_integer(left)
+                && constant_integer_from_type(right).is_some_and(|exponent| exponent < 0) =>
+        {
+            Some(Type::Float(FloatType::Float64))
+        }
         "Plus" | "Minus" | "Star" | "Power" => {
-            // A negative constant exponent makes `**` FLOAT64 (0.7.md, operators).
-            if operator == "Power"
-                && matches!(&expression.kind, ExpressionKind::Binary { right, .. } if constant_integer(right).is_some_and(|exponent| exponent < 0))
-                && is_integer(left)
-                && is_integer(right)
-            {
-                return Ok(Type::Float(FloatType::Float64));
-            }
-            if let Some(folded) = folded_integer(left, right, expression) {
-                return Ok(folded);
-            }
-            numeric_result(left, right).ok_or_else(invalid)
+            folded_integer(operator, left, right).or_else(|| numeric_result(left, right))
         }
-        _ => Err(invalid()),
+        _ => None,
     }
 }
 
@@ -84,11 +78,8 @@ pub(crate) fn binary_type(
 /// An `IntegerLiteral` type carries its operand's constant value (a literal,
 /// or an operation already folded), so the fold reads the two operand types
 /// instead of walking the operands again: a chain of n terms folds in O(n).
-fn folded_integer(left: &Type, right: &Type, expression: &Expression) -> Option<Type> {
+fn folded_integer(operator: &str, left: &Type, right: &Type) -> Option<Type> {
     let (Type::IntegerLiteral(left), Type::IntegerLiteral(right)) = (left, right) else {
-        return None;
-    };
-    let ExpressionKind::Binary { operator, .. } = &expression.kind else {
         return None;
     };
     fold_integer(operator, parse_integer(left)?, parse_integer(right)?)

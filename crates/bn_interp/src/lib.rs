@@ -10,7 +10,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3: interp"
+    reason = "third-tier lint"
 )]
 
 use std::{
@@ -31,8 +31,13 @@ mod class_reach;
 mod collections;
 mod compare;
 mod debug;
-pub use debug::{DEBUG_TRAP_FRAMES, DebugDecision, DebugTrapFrame, DebugVariable, DebugView};
-pub(crate) use debug::{DebugControl, DebugHook, DebugTrap};
+pub(crate) use debug::{
+    BindingReach, DebugControl, DebugHook, DebugTrap, DebugViewControl, Observers,
+};
+pub use debug::{
+    DEBUG_TRAP_FRAMES, DebugAnswer, DebugDecision, DebugPause, DebugTrapFrame, DebugVariable,
+    DebugView,
+};
 
 mod diagnostics;
 pub mod error_stream;
@@ -431,6 +436,7 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) debug_hook: Option<DebugHook<'debug>>,
     pub(crate) debug_control: Option<DebugControl<'debug>>,
     pub(crate) debug_trap: Option<DebugTrap<'debug>>,
+    pub(crate) debug_reach: Option<BindingReach<'debug>>,
     /// The frames a runtime error left so far, when a trap watches the run.
     pub(crate) trap_frames: Vec<DebugTrapFrame>,
     pub(crate) emitter: Option<&'debug mut EventEmitter>,
@@ -495,6 +501,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             debug_hook,
             debug_control,
             debug_trap: None,
+            debug_reach: None,
             trap_frames: Vec::new(),
             emitter,
             call_depth: 0,
@@ -707,6 +714,7 @@ pub fn execute_validated_with_host(
             control: None,
             emitter: None,
             trap: None,
+            reach: None,
         },
     )
 }
@@ -733,6 +741,7 @@ pub fn execute_validated_with_host_emitter(
             control: None,
             emitter,
             trap: None,
+            reach: None,
         },
     )
 }
@@ -776,6 +785,7 @@ pub(crate) fn execute_validated_with_host_debug(
             control: None,
             emitter: None,
             trap: None,
+            reach: None,
         },
     )
 }
@@ -796,7 +806,7 @@ pub fn execute_with_host_debug_control(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
-    debug_control: DebugControl<'_>,
+    debug_control: DebugViewControl<'_>,
 ) -> Result<u8, Diagnostic> {
     let validated = validate_module(module.clone())?;
     execute_validated_with_host_debug_control(&validated, input, output, host, debug_control)
@@ -813,8 +823,11 @@ pub fn execute_validated_with_host_debug_control(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
-    debug_control: DebugControl<'_>,
+    debug_control: DebugViewControl<'_>,
 ) -> Result<u8, Diagnostic> {
+    let mut control = |function: &str, depth: usize, span: Span, pause: &dyn DebugPause| {
+        debug_control(function, depth, span, &pause.view())
+    };
     execute_with_host_inner(
         validated,
         input,
@@ -822,9 +835,10 @@ pub fn execute_validated_with_host_debug_control(
         host,
         Observers {
             hook: None,
-            control: Some(debug_control),
+            control: Some(&mut control),
             emitter: None,
             trap: None,
+            reach: None,
         },
     )
 }
@@ -845,6 +859,7 @@ pub fn execute_validated_with_host_debugger(
     host: &HostEnv,
     debug_control: DebugControl<'_>,
     debug_trap: DebugTrap<'_>,
+    reach: BindingReach<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
         validated,
@@ -856,17 +871,9 @@ pub fn execute_validated_with_host_debugger(
             control: Some(debug_control),
             emitter: None,
             trap: Some(debug_trap),
+            reach: Some(reach),
         },
     )
-}
-
-/// Who watches a run: a read-only hook, a debugger's control and trap, a
-/// tracer.
-struct Observers<'debug> {
-    hook: Option<DebugHook<'debug>>,
-    control: Option<DebugControl<'debug>>,
-    emitter: Option<&'debug mut EventEmitter>,
-    trap: Option<DebugTrap<'debug>>,
 }
 
 fn execute_with_host_inner(
@@ -881,6 +888,7 @@ fn execute_with_host_inner(
         control: debug_control,
         emitter,
         trap: debug_trap,
+        reach,
     } = observers;
     host.refuse_unprovided(module)?;
     let start = module.entry().ok_or_else(|| {
@@ -907,6 +915,7 @@ fn execute_with_host_inner(
         emitter,
     );
     executor.debug_trap = debug_trap;
+    executor.debug_reach = reach;
     let flow = match executor
         .function(start, Vec::new())
         .and_then(|flow| host.run_failures.check_program().map(|()| flow))

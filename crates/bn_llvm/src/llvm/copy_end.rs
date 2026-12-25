@@ -130,6 +130,10 @@ fn emit_statics_release(
             // The buffers of the vectors inside the `STRUCT`.
             let dispose = struct_destroy_storage_witness_name(&owner);
             text.emit(I::call(T::Void, &dispose, vec![(T::Ptr, held)]));
+        } else if let Some(elements) = super::struct_elements::elements(module, ty) {
+            let start = format!("static{index}_elements");
+            text.assign(&start, I::extract(crate::layout::vector_ty(), held, 0));
+            elements.emit_end(text, &O::reg(start));
         }
     }
     text.emit(I::Ret { val: None });

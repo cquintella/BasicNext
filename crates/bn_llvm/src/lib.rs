@@ -17,7 +17,7 @@
     clippy::string_slice,
     clippy::expect_used,
     clippy::panic,
-    reason = "DEC-55: native"
+    reason = "third-tier lint"
 )]
 
 use std::{
@@ -140,6 +140,8 @@ struct EmissionState {
     contains_runs: bool,
     /// Some site of this function leaves through the exit of `run_exits`.
     leaves_run: bool,
+    /// The vectors of `STRUCT`s in this function's frame, ended at its exits.
+    element_storages: Vec<struct_elements::FrameStorage>,
 }
 
 impl EmissionState {
@@ -162,6 +164,7 @@ impl EmissionState {
             next_synthetic_value: 0,
             contains_runs: false,
             leaves_run: false,
+            element_storages: Vec::new(),
         }
     }
 
@@ -643,7 +646,9 @@ use vectors::{
 };
 #[path = "llvm/indexed_store.rs"]
 mod indexed_store;
-use indexed_store::{emit_field_set_index, emit_pointer_set_index, emit_vector_set_indices};
+#[path = "llvm/struct_elements.rs"]
+mod struct_elements;
+use indexed_store::{emit_pointer_set_index, emit_vector_set_indices};
 #[path = "llvm/calls.rs"]
 mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};

@@ -665,10 +665,6 @@ pub fn open_path(path: &Path, mode: OpenMode) -> io::Result<File> {
 /// A malformed input is reported on stderr, returns `POLICY_INVALID`, and
 /// leaves the policy unchanged. Emitted `Start` then calls
 /// [`bn_rt_policy_check`], which stops the process.
-#[expect(
-    clippy::print_stderr,
-    reason = "execution policy init failure is reported on stderr before immediate process exit"
-)]
 pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
     let Some(ceiling) = CapabilitySet::from_bits(ceiling).filter(|_| version == POLICY_VERSION)
     else {
@@ -680,7 +676,7 @@ pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
                 &bn_catalog::text("config", "policy.invalid_ceiling"),
             )],
         );
-        eprintln!("{message}");
+        crate::trap_abi::write_report(&message);
         return POLICY_INVALID;
     };
     let mut guard = current_mut();
@@ -689,7 +685,7 @@ pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
     if let Err(error) = next.narrow_from_startup() {
         // The text `bni` prints for the same input.
         let message = bn_catalog::fill("config", "policy.config_invalid", &[("error", &error)]);
-        eprintln!("{message}");
+        crate::trap_abi::write_report(&message);
         return POLICY_INVALID;
     }
     *guard = next;

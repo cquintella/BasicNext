@@ -581,15 +581,21 @@ fn field_globals(
     let suffix = slot.trim_start_matches("bn_st_").to_owned();
     let (storage, kept) = (format!("bn_sv_{suffix}"), format!("bn_svp_{suffix}"));
     let zero = O::zero_initializer;
-    if let Some((array, count)) = vectors::fixed_vector_array(ty) {
-        let rows = vectors::nest(ty).map_or_else(zero, |nest| nest.linked_constant(&storage));
+    if let Some((array, count)) = struct_elements::storage_of(module, ty) {
+        let linked = |global: &str| match struct_elements::elements(module, ty) {
+            Some(elements) => elements.linked_constant(global),
+            None => {
+                vectors::nest(ty).map_or_else(zero, |nest| nest.linked_constant(global, zero()))
+            }
+        };
+        let (rows, kept_rows) = (linked(&storage), linked(&kept));
         let fat = O::ConstStruct(vec![
             (T::Ptr, O::global(&storage)),
             (T::I32, O::uint(count)),
         ]);
         return Some(vec![
             (storage, array.clone(), rows),
-            (kept, array, zero()),
+            (kept, array, kept_rows),
             (slot, crate::layout::vector_ty(), fat),
         ]);
     }

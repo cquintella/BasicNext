@@ -11,7 +11,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -126,8 +126,6 @@ diagnostic_registry! {
     IR_LOWERING { code: "IR_LOWERING", fluent: "ir-lowering", severity: Error, schema: DETAIL },
     MODULE_NOT_FOUND { code: "MODULE_NOT_FOUND", fluent: "module-not-found", severity: Error, schema: PATH },
     BINDING_INVALID { fluent: "binding-invalid", severity: Error, schema: PATH_DETAIL },
-    BNC { code: "BNC", fluent: "bnc", severity: Error, schema: DETAIL },
-    BNC_ENGINE { code: "BNC_ENGINE", fluent: "bnc-engine", severity: Error, schema: DETAIL },
     DOUBLE_RELEASE { code: "DOUBLE_RELEASE", fluent: "double-release", severity: Error, schema: DETAIL },
     FUNCTION_NOT_FOUND { code: "FUNCTION_NOT_FOUND", fluent: "function-not-found", severity: Error, schema: DETAIL },
     USE_AFTER_RELEASE { code: "USE_AFTER_RELEASE", fluent: "use-after-release", severity: Error, schema: DETAIL },
@@ -155,7 +153,6 @@ diagnostic_registry! {
     EVAL_START_PROMOTED { code: "EVAL_START_PROMOTED", fluent: "EVAL_START_PROMOTED", severity: Warning, schema: LEGACY_MESSAGE },
     EXECUTION_POLICY_DENIED { code: "EXECUTION_POLICY_DENIED", fluent: "EXECUTION_POLICY_DENIED", severity: Error, schema: DETAIL },
     FORMAT_OUT_OF_RANGE { code: "FORMAT_OUT_OF_RANGE", fluent: "FORMAT_OUT_OF_RANGE", severity: Error, schema: LEGACY_MESSAGE },
-    HANDLER_NOT_FOUND { code: "HANDLER_NOT_FOUND", fluent: "HANDLER_NOT_FOUND", severity: Error, schema: LEGACY_MESSAGE },
     HOST_START_SCOPE { code: "HOST_START_SCOPE", fluent: "HOST_START_SCOPE", severity: Error, schema: LEGACY_MESSAGE },
     HOST_CAPABILITY_UNAVAILABLE { code: "HOST_CAPABILITY_UNAVAILABLE", fluent: "HOST_CAPABILITY_UNAVAILABLE", severity: Error, schema: DETAIL },
     LIBRARY_CONTRACT_BROKEN { code: "LIBRARY_CONTRACT_BROKEN", fluent: "LIBRARY_CONTRACT_BROKEN", severity: Error, schema: DETAIL },
@@ -195,7 +192,6 @@ diagnostic_registry! {
     INVALID_VALUE { code: "INVALID_VALUE", fluent: "INVALID_VALUE", severity: Error, schema: DETAIL },
     INVALID_VECTOR_DIMENSION { code: "INVALID_VECTOR_DIMENSION", fluent: "INVALID_VECTOR_DIMENSION", severity: Error, schema: LEGACY_MESSAGE },
     INVALID_VECTOR_TYPE { code: "INVALID_VECTOR_TYPE", fluent: "INVALID_VECTOR_TYPE", severity: Error, schema: LEGACY_MESSAGE },
-    IO { code: "IO", fluent: "IO", severity: Error, schema: LEGACY_MESSAGE },
     LIMIT { code: "LIMIT", fluent: "LIMIT", severity: Error, schema: LEGACY_MESSAGE },
     MISSING_RETURN { code: "MISSING_RETURN", fluent: "MISSING_RETURN", severity: Error, schema: LEGACY_MESSAGE },
     MODULE_LIMIT { code: "MODULE_LIMIT", fluent: "MODULE_LIMIT", severity: Error, schema: DETAIL },
@@ -214,23 +210,15 @@ diagnostic_registry! {
     PRIVATE_ACCESS { code: "PRIVATE_ACCESS", fluent: "PRIVATE_ACCESS", severity: Error, schema: LEGACY_MESSAGE },
     PROTECTED_ACCESS { code: "PROTECTED_ACCESS", fluent: "PROTECTED_ACCESS", severity: Error, schema: LEGACY_MESSAGE },
     PROCESS_LOG_WRITE { code: "PROCESS_LOG_WRITE", fluent: "PROCESS_LOG_WRITE", severity: Error, schema: LEGACY_MESSAGE },
-    REQUEST_INVALID { code: "REQUEST_INVALID", fluent: "REQUEST_INVALID", severity: Error, schema: LEGACY_MESSAGE },
-    RESOURCE_LIMIT { code: "RESOURCE_LIMIT", fluent: "RESOURCE_LIMIT", severity: Error, schema: LEGACY_MESSAGE },
     RETAIN_OVERFLOW { code: "RETAIN_OVERFLOW", fluent: "RETAIN_OVERFLOW", severity: Error, schema: LEGACY_MESSAGE },
-    SCRAPER_INPUT { code: "SCRAPER_INPUT", fluent: "SCRAPER_INPUT", severity: Error, schema: LEGACY_MESSAGE },
-    SERVER_STATE { code: "SERVER_STATE", fluent: "SERVER_STATE", severity: Error, schema: LEGACY_MESSAGE },
-    SESSION_CONFIG { code: "SESSION_CONFIG", fluent: "SESSION_CONFIG", severity: Error, schema: LEGACY_MESSAGE },
     SESSION_REDEFINITION_IN_USE { code: "SESSION_REDEFINITION_IN_USE", fluent: "SESSION_REDEFINITION_IN_USE", severity: Error, schema: NAME_CONTEXT_RELEASE },
-    STALE_HANDLE { code: "STALE_HANDLE", fluent: "STALE_HANDLE", severity: Error, schema: LEGACY_MESSAGE },
     START_NOT_FOUND { code: "START_NOT_FOUND", fluent: "START_NOT_FOUND", severity: Error, schema: LEGACY_MESSAGE },
     STATIC_INITIALIZATION_CYCLE { code: "STATIC_INITIALIZATION_CYCLE", fluent: "STATIC_INITIALIZATION_CYCLE", severity: Error, schema: LEGACY_MESSAGE },
-    TLS_PROVIDER_UNAVAILABLE { code: "TLS_PROVIDER_UNAVAILABLE", fluent: "TLS_PROVIDER_UNAVAILABLE", severity: Error, schema: LEGACY_MESSAGE },
     TYPE_NAME_AS_VALUE { code: "TYPE_NAME_AS_VALUE", fluent: "TYPE_NAME_AS_VALUE", severity: Error, schema: LEGACY_MESSAGE },
     UNINITIALIZED_VALUE { code: "UNINITIALIZED_VALUE", fluent: "UNINITIALIZED_VALUE", severity: Error, schema: LEGACY_MESSAGE },
     UNKNOWN_TYPE { code: "UNKNOWN_TYPE", fluent: "UNKNOWN_TYPE", severity: Error, schema: LEGACY_MESSAGE },
     UNRESOLVED_TYPE { code: "UNRESOLVED_TYPE", fluent: "UNRESOLVED_TYPE", severity: Error, schema: LEGACY_MESSAGE },
     VECTOR_LENGTH_MISMATCH { code: "VECTOR_LENGTH_MISMATCH", fluent: "VECTOR_LENGTH_MISMATCH", severity: Error, schema: LEGACY_MESSAGE },
-    WEB_LISTEN { code: "WEB_LISTEN", fluent: "WEB_LISTEN", severity: Error, schema: LEGACY_MESSAGE },
     STACK_OVERFLOW { fluent: "stack-overflow", severity: Error, schema: NAME },
 }
 

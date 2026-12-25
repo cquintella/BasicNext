@@ -56,6 +56,37 @@ fn instruction_kind_name(instruction: &Instruction) -> &'static str {
     }
 }
 
+/// The frame that is about to execute the instruction at `span`.
+struct PausedFrame<'a, 'module, 'debug> {
+    executor: &'a Executor<'module, 'debug>,
+    function: &'a Function,
+    symbols: &'a SymbolSlots,
+    span: Span,
+}
+
+impl crate::DebugPause for PausedFrame<'_, '_, '_> {
+    fn view(&self) -> DebugView {
+        self.executor
+            .debug_view(self.function, self.symbols, self.span)
+    }
+
+    fn evaluate(
+        &self,
+        watch: &bn_ir::watch::Watch,
+        operation: bn_ir::watch::OperationType,
+    ) -> Result<crate::DebugAnswer, Diagnostic> {
+        self.executor.watch(
+            watch,
+            &super::watch::WatchScope {
+                function: self.function,
+                symbols: self.symbols,
+                operation,
+                span: self.span,
+            },
+        )
+    }
+}
+
 impl Executor<'_, '_> {
     /// Whether a debugger hook, a tracer, a debug controller or a cancel flag
     /// watches this run.
@@ -75,7 +106,6 @@ impl Executor<'_, '_> {
         function: &Function,
         instruction: &Instruction,
         symbols: &SymbolSlots,
-        values: &ValueSlots,
     ) -> Result<(), Diagnostic> {
         if let Some(hook) = self.debug_hook.as_deref_mut() {
             hook(&function.name, instruction.span());
@@ -97,18 +127,24 @@ impl Executor<'_, '_> {
                 instruction.span(),
             ));
         }
-        let view = self
-            .debug_control
-            .is_some()
-            .then(|| self.debug_view(function, symbols, values));
-        if let (Some(control), Some(view)) = (self.debug_control.as_deref_mut(), view)
-            && control(&function.name, self.call_depth, instruction.span(), &view)
-                == DebugDecision::Terminate
-        {
+        // The controller leaves its place while it reads the executor.
+        let Some(control) = self.debug_control.take() else {
+            return Ok(());
+        };
+        let span = instruction.span();
+        let pause = PausedFrame {
+            executor: self,
+            function,
+            symbols,
+            span,
+        };
+        let decision = control(&function.name, self.call_depth, span, &pause);
+        self.debug_control = Some(control);
+        if decision == DebugDecision::Terminate {
             return Err(runtime_error(
                 bn_diag::DiagId::DEBUG_TERMINATED,
                 "execution terminated by debugger",
-                instruction.span(),
+                span,
             ));
         }
         Ok(())
@@ -125,7 +161,6 @@ impl Executor<'_, '_> {
         function: &Function,
         span: bn_source::Span,
         symbols: &SymbolSlots,
-        values: &ValueSlots,
         error: &Diagnostic,
     ) {
         if self.debug_trap.is_none()
@@ -134,7 +169,7 @@ impl Executor<'_, '_> {
         {
             return;
         }
-        let view = self.debug_view(function, symbols, values);
+        let view = self.debug_view(function, symbols, span);
         self.trap_frames.push(crate::DebugTrapFrame {
             function: function.name.clone(),
             depth: self.call_depth,

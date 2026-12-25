@@ -197,7 +197,7 @@ const REPOSITORY: &str = "bash scripts/repository-gates.sh";
 const GATES_TARGET: &str = "cargo test --test gates";
 const DOC_TARGETS: &str = "cargo test --test doc_isolation --test doc_library_ownership --test doc_modules --test doc_ownership";
 /// The C1-C6 cases, the harness and the selection tests, run by the gate battery.
-const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability --test gate_baselines";
+const CASE_TARGETS: &str = "cargo test --test gate_index --test gate_cases --test gate_runner --test gate_arch --test gate_policy --test gate_impact --test gate_mutations --test gate_repeatability --test gate_baselines --test gate_members";
 
 /// A target of the gate battery that holds no rule: its tests are cases of the
 /// harness (inventory, evidence, runner, the C1-C6 benches, selection).
@@ -280,6 +280,7 @@ const fn rust(
 const SHARED_CORES_CASES: &[&str] = &[
     "the_shared_cores_gate_rejects_a_second_arc_mechanism",
     "the_shared_cores_gate_rejects_a_second_env_reader",
+    "the_shared_cores_gate_lets_process_control_prepare_a_command_only",
     "the_shared_cores_gate_rejects_a_second_dispatch_worker_pool",
     "the_shared_cores_gate_rejects_duplicated_civil_calendar_arithmetic",
     "the_shared_cores_gate_rejects_duplicated_statistical_reductions",
@@ -451,7 +452,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
     shell(
         "DEPS-BACKEND-FRONTEND",
         DEPS_CHECKER,
-        "backend paths named in the checker",
+        "every workspace member but the frontend users named in the checker",
         DEPS_ALLOWLIST,
         DEPS_DRIVER,
         &[],
@@ -505,8 +506,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
     shell(
         "DEPS-SCOPE-STALE",
         DEPS_CHECKER,
-        "workspace members, backend and frontend scope lists",
-        "backend_members and frontend_side_members in the checker",
+        "workspace members and the frontend users",
+        "frontend_users in the checker",
         DEPS_DRIVER,
         &[],
     )
@@ -552,6 +553,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         "DEPS-RT-SERDE-JSON",
         DEPS_GATE,
         "cargo tree of bn_rt",
+        "Cargo.lock",
+        DEPS_DRIVER,
+        &[],
+    )
+    .with_evidence(ARCH_EVIDENCE),
+    shell(
+        "DEPS-RUNTIME-FRONTEND",
+        DEPS_GATE,
+        "cargo tree of bn_rt, bn_interp, bn_llvm and bn_distribution",
         "Cargo.lock",
         DEPS_DRIVER,
         &[],
@@ -666,6 +676,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         .with_evidence(POLICY_EVIDENCE)
     },
     // Rust rules of the gates target.
+    rust(
+        "ABI-EXPORTS-REACHED",
+        "tests/gates/abi_exports.rs",
+        "every_bn_rt_export_is_reached_or_listed",
+        GATES_TARGET,
+        "exports of the bn_rt archive, emitted code and host table",
+        "tests/abi_exports.list",
+        &[],
+    ),
     rust(
         "ABI-SDK-PUBLIC-SERVICES",
         "tests/gates/abi_sdk.rs",
@@ -945,6 +964,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart",
             "a_nonzero_exit_without_a_rule_and_a_rule_with_a_zero_exit_are_checker_failures",
             "a_copy_without_git_lists_the_same_source_files",
+            "the_build_folder_of_bnc_is_not_a_source",
+            "only_an_untracked_file_may_vanish_while_the_tree_is_copied",
         ],
     ),
     harness(
@@ -994,6 +1015,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "parallel_and_serial_runs_from_fresh_paths_agree",
             "a_cold_and_a_warm_build_cache_agree",
             "a_checker_that_names_its_tree_is_told_apart",
+        ],
+    ),
+    harness(
+        "HARNESS-MEMBERS",
+        "tests/gate_members.rs",
+        "the frontend boundary, planted in every workspace member",
+        &[
+            "every_member_outside_the_frontend_users_is_refused_its_name",
+            "no_runtime_member_reaches_the_frontend_through_another_crate",
         ],
     ),
     harness(

@@ -19,6 +19,7 @@ use wait_timeout::ChildExt;
 pub mod matrix;
 pub mod native_provider;
 pub mod prerequisites;
+mod unique_directory;
 
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -29,16 +30,8 @@ pub struct TestDir {
 
 impl TestDir {
     pub fn new(label: &str) -> io::Result<Self> {
-        let root = env::temp_dir();
-        loop {
-            let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-            let path = root.join(format!("basicnext-{label}-{}-{id}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self { path }),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
+        let path = unique_directory::create(&format!("basicnext-{label}"))?;
+        Ok(Self { path })
     }
 
     pub fn path(&self) -> &Path {

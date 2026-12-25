@@ -6,8 +6,7 @@
 //! Unit tests of the diagnostic registry, catalog and sink.
 
 /// One line per registered identity: `code\tfluent_id\tseverity\tschema`.
-/// Frozen before the registry refactor; the refactor
-/// must reproduce it byte for byte.
+/// A change of the registry changes the frozen copy in the same commit.
 fn registry_dump() -> String {
     let mut lines: Vec<String> = super::DiagId::all()
         .map(|id| {
@@ -210,14 +209,8 @@ fn registry_exposes_stable_codes_and_severities() {
 }
 
 #[test]
-fn registry_classifies_current_runtime_and_bnc_codes() {
-    for code in [
-        "BNC",
-        "BNC_ENGINE",
-        "DOUBLE_RELEASE",
-        "FUNCTION_NOT_FOUND",
-        "USE_AFTER_RELEASE",
-    ] {
+fn registry_classifies_current_runtime_codes() {
+    for code in ["DOUBLE_RELEASE", "FUNCTION_NOT_FOUND", "USE_AFTER_RELEASE"] {
         let id = DiagId::from_code(code)
             .unwrap_or_else(|| panic!("current producer code {code} must be registered"));
         assert_eq!(id.code(), code);

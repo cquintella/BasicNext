@@ -388,7 +388,7 @@ impl Loader<'_> {
     }
 
     /// Refuses the importing edge once the graph already holds `MAX_MODULES`
-    /// modules, before the next file is read (DEC-78).
+    /// modules, before the next file is read.
     fn check_module_limit(&self, importer: Option<(&SourceFile, Span)>) -> Result<(), ModuleError> {
         if self.states.len() < bn_limits::source::MAX_MODULES {
             return Ok(());

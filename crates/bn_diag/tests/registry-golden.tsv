@@ -4,8 +4,6 @@ ASYNC_RETURN_TYPE	ASYNC_RETURN_TYPE	Error	message:Text
 ASYNC_TARGET	ASYNC_TARGET	Error	message:Text
 AWAIT_TIMEOUT	AWAIT_TIMEOUT	Error	message:Text
 BINDING_INVALID	binding-invalid	Error	path:Text,detail:Text
-BNC	bnc	Error	detail:Text
-BNC_ENGINE	bnc-engine	Error	detail:Text
 BUILD_EMISSION_FAILED	BUILD_EMISSION_FAILED	Error	message:Text
 BUILD_TOOLCHAIN_UNAVAILABLE	BUILD_TOOLCHAIN_UNAVAILABLE	Error	message:Text
 CONFIG_INVALID	CONFIG_INVALID	Error	message:Text
@@ -22,7 +20,6 @@ EVAL_START_PROMOTED	EVAL_START_PROMOTED	Warning	message:Text
 EXECUTION_POLICY_DENIED	EXECUTION_POLICY_DENIED	Error	detail:Text
 FORMAT_OUT_OF_RANGE	FORMAT_OUT_OF_RANGE	Error	message:Text
 FUNCTION_NOT_FOUND	function-not-found	Error	detail:Text
-HANDLER_NOT_FOUND	HANDLER_NOT_FOUND	Error	message:Text
 HOST_CAPABILITY_UNAVAILABLE	HOST_CAPABILITY_UNAVAILABLE	Error	detail:Text
 HOST_IMPORT_SCOPE	HOST_IMPORT_SCOPE	Error	message:Text
 HOST_START_SCOPE	HOST_START_SCOPE	Error	message:Text
@@ -59,7 +56,6 @@ INVALID_TIMEZONE	INVALID_TIMEZONE	Error	detail:Text
 INVALID_VALUE	INVALID_VALUE	Error	detail:Text
 INVALID_VECTOR_DIMENSION	INVALID_VECTOR_DIMENSION	Error	message:Text
 INVALID_VECTOR_TYPE	INVALID_VECTOR_TYPE	Error	message:Text
-IO	IO	Error	message:Text
 IR_LOWERING	ir-lowering	Error	detail:Text
 LANGUAGE_VERSION	language-version	Warning	path:Text,detail:Text
 LIBRARY_CONTRACT_BROKEN	LIBRARY_CONTRACT_BROKEN	Error	detail:Text
@@ -86,16 +82,10 @@ POINTER_TYPE_MISMATCH	POINTER_TYPE_MISMATCH	Error	message:Text
 PRIVATE_ACCESS	PRIVATE_ACCESS	Error	message:Text
 PROCESS_LOG_WRITE	PROCESS_LOG_WRITE	Error	message:Text
 PROTECTED_ACCESS	PROTECTED_ACCESS	Error	message:Text
-REQUEST_INVALID	REQUEST_INVALID	Error	message:Text
-RESOURCE_LIMIT	RESOURCE_LIMIT	Error	message:Text
 RETAIN_OVERFLOW	RETAIN_OVERFLOW	Error	message:Text
-SCRAPER_INPUT	SCRAPER_INPUT	Error	message:Text
-SERVER_STATE	SERVER_STATE	Error	message:Text
-SESSION_CONFIG	SESSION_CONFIG	Error	message:Text
 SESSION_REDEFINITION_IN_USE	SESSION_REDEFINITION_IN_USE	Error	name:Text,context:Text,release:Text
 SOURCE_TOO_LARGE	source-too-large	Error	path:Text,limit:Text
 STACK_OVERFLOW	stack-overflow	Error	name:Text
-STALE_HANDLE	STALE_HANDLE	Error	message:Text
 START_ERROR	start-error	Error	detail:Text
 START_NOT_FOUND	START_NOT_FOUND	Error	message:Text
 STATIC_INITIALIZATION_CYCLE	STATIC_INITIALIZATION_CYCLE	Error	message:Text
@@ -103,7 +93,6 @@ TARGET_UNSUPPORTED_ENTRYPOINT	target-unsupported-entrypoint	Error	target:Text,de
 TARGET_UNSUPPORTED_HOST	target-unsupported-host	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_OP	target-unsupported-op	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_TYPE	target-unsupported-type	Error	target:Text,detail:Text
-TLS_PROVIDER_UNAVAILABLE	TLS_PROVIDER_UNAVAILABLE	Error	message:Text
 TYPE_MISMATCH	type-mismatch	Error	expected:Text,actual:Text,context:Text
 TYPE_NAME_AS_VALUE	TYPE_NAME_AS_VALUE	Error	message:Text
 UNINITIALIZED_VALUE	UNINITIALIZED_VALUE	Error	message:Text
@@ -114,4 +103,3 @@ UNUSED_BINDING	unused-binding	Warning	name:Text
 UNUSED_IMPORT	unused-import	Warning	module:Text
 USE_AFTER_RELEASE	use-after-release	Error	detail:Text
 VECTOR_LENGTH_MISMATCH	VECTOR_LENGTH_MISMATCH	Error	message:Text
-WEB_LISTEN	WEB_LISTEN	Error	message:Text

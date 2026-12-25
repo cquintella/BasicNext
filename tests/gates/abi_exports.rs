@@ -20,7 +20,7 @@
 //! listed export that is now reached, or no longer exists, fails (remove its
 //! line).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -92,11 +92,11 @@ fn exports() -> BTreeSet<String> {
 }
 
 /// Every word of the code that can reach an export.
-fn reaching_words() -> BTreeSet<String> {
+fn reaching_words(root: &Path) -> BTreeSet<String> {
     let mut sources = Vec::new();
-    files(Path::new("crates/bn_llvm/src"), &["rs"], &mut sources);
-    files(Path::new("bin"), &["rs", "js", "mjs"], &mut sources);
-    sources.push(PathBuf::from("crates/bn_rt/src/host_abi.rs"));
+    files(&root.join("crates/bn_llvm/src"), &["rs"], &mut sources);
+    files(&root.join("bin"), &["rs", "js", "mjs"], &mut sources);
+    sources.push(root.join("crates/bn_rt/src/host_abi.rs"));
     sources
         .iter()
         .flat_map(|path| {
@@ -112,10 +112,12 @@ fn reaching_words() -> BTreeSet<String> {
 
 #[test]
 fn every_bn_rt_export_is_reached_or_listed() {
+    let root = crate::support::gate_root();
     let exports = exports();
-    let reached = reaching_words();
-    let listed_text = fs::read_to_string(LIST).expect("read the list");
-    let mut listed = BTreeMap::new();
+    let reached = reaching_words(&root);
+    let listed_text = fs::read_to_string(root.join(LIST)).expect("read the list");
+    let mut report = Vec::new();
+    let mut listed = BTreeSet::new();
     for entry in listed_text
         .lines()
         .filter(|entry| !entry.is_empty() && !entry.starts_with('#'))
@@ -124,23 +126,26 @@ fn every_bn_rt_export_is_reached_or_listed() {
         let (Some(symbol), Some(category), Some(reason)) =
             (parts.next(), parts.next(), parts.next())
         else {
-            panic!("{LIST}: `{entry}` is not `symbol<TAB>category<TAB>reason`");
+            report.push(format!("`{entry}` is not `symbol<TAB>category<TAB>reason`"));
+            continue;
         };
-        assert!(
-            matches!(category, "debugger" | "library" | "pending") && !reason.trim().is_empty(),
-            "{LIST}: `{entry}` needs a category (debugger, library, pending) and a reason"
-        );
-        listed.insert(symbol.to_owned(), category.to_owned());
+        if !matches!(category, "debugger" | "library" | "pending") || reason.trim().is_empty() {
+            report.push(format!(
+                "`{entry}` needs a category (debugger, library, pending) and a reason"
+            ));
+        }
+        if !listed.insert(symbol.to_owned()) {
+            report.push(format!("{symbol}: listed twice; remove the copy"));
+        }
     }
-    let mut report = Vec::new();
     for symbol in &exports {
-        if !reached.contains(symbol) && !listed.contains_key(symbol) {
+        if !reached.contains(symbol) && !listed.contains(symbol) {
             report.push(format!(
                 "{symbol}: no emitted code or Wasm host reaches it; remove it or wire it"
             ));
         }
     }
-    for symbol in listed.keys() {
+    for symbol in &listed {
         if !exports.contains(symbol) {
             report.push(format!(
                 "{symbol}: listed but no longer exported; remove its line"
@@ -151,5 +156,9 @@ fn every_bn_rt_export_is_reached_or_listed() {
             ));
         }
     }
-    assert!(report.is_empty(), "{}", report.join("\n"));
+    assert!(
+        report.is_empty(),
+        "gate rule ABI-EXPORTS-REACHED: {LIST}:\n{}",
+        report.join("\n")
+    );
 }

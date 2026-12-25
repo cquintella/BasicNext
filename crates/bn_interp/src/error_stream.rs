@@ -19,7 +19,7 @@ impl ErrorStream {
     /// The process's standard error.
     #[must_use]
     pub fn standard() -> Self {
-        Self::new(io::stderr())
+        Self::new(bn_rt::StandardStream::Error)
     }
 
     /// `writer` in place of standard error.

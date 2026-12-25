@@ -30,7 +30,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::io;
@@ -53,6 +53,11 @@ type KillResult = io::Result<()>;
 pub struct OsProcessControl;
 
 impl ProcessControl for OsProcessControl {
+    #[cfg(target_vendor = "apple")]
+    fn keep_only_streams(&self, command: &mut std::process::Command) {
+        descriptors::keep_only_streams(command);
+    }
+
     fn contain(&self, child: &Child) -> io::Result<Box<dyn ContainedTree>> {
         Ok(Box::new(ProcessTree::adopt(child)?))
     }
@@ -102,13 +107,75 @@ pub fn cancel_on_interrupt(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) 
 #[cfg(unix)]
 mod group_members;
 
+/// The descriptors a child gets on Apple systems. There a socket or a pipe is
+/// created first and marked close-on-exec after it, so a child another thread
+/// starts between the two gets it and keeps it open while it lives: a connection
+/// this program closed does not end, and neither does the output of another child.
+#[cfg(target_vendor = "apple")]
+mod descriptors {
+    use std::io;
+    use std::os::unix::process::CommandExt as _;
+    use std::process::Command;
+
+    /// Makes the child of `command` close, when it runs its program, every
+    /// descriptor but its three streams.
+    #[allow(unsafe_code)]
+    pub(super) fn keep_only_streams(command: &mut Command) {
+        // SAFETY: the closure runs in the child between `fork` and `exec`, where
+        // only async-signal-safe work is allowed: it makes system calls, and
+        // neither allocates nor takes a lock.
+        unsafe { command.pre_exec(close_on_exec) };
+    }
+
+    /// Marks every descriptor of this process but its three streams. The child
+    /// has one thread, so its descriptors do not change meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// The operating-system error.
+    #[allow(unsafe_code)]
+    fn close_on_exec() -> io::Result<()> {
+        for descriptor in libc::STDERR_FILENO + 1..table_size() {
+            // SAFETY: `fcntl` with F_SETFD takes integers and touches no memory.
+            if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+                let error = io::Error::last_os_error();
+                // A number that is not in use.
+                if error.raw_os_error() != Some(libc::EBADF) {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A number above every descriptor of this process. Asked for a list with no
+    /// room for it, the system answers with the size of the descriptor table,
+    /// not with how many are open; a test holds it to that.
+    #[allow(unsafe_code)]
+    fn table_size() -> libc::c_int {
+        // SAFETY: `getpid` takes nothing and touches no memory.
+        let process = unsafe { libc::getpid() };
+        // SAFETY: the buffer is null and its size 0, so nothing is written.
+        let bytes = unsafe {
+            libc::proc_pidinfo(process, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)
+        };
+        if bytes > 0 {
+            return bytes / libc::PROC_PIDLISTFD_SIZE;
+        }
+        // A sandbox may withhold it. The limit of the process bounds its
+        // descriptors too, unless it was lowered after they were opened.
+        // SAFETY: `getdtablesize` takes nothing and touches no memory.
+        unsafe { libc::getdtablesize() }
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use super::group_members;
     use super::{Child, KillResult};
 
     /// Rounds of one-by-one signals before a group that keeps refilling
-    /// its listing is a failure (DEC-70: bounded).
+    /// its listing is a failure (bounded).
     const MEMBER_ROUNDS: usize = 16;
     use bn_host_exec::SpawnRefusal;
     use std::io;

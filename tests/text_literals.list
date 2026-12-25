@@ -134,7 +134,6 @@ crates/bn_core_text/src/civil.rs	prose	civil time must be in years 0001 through 
 crates/bn_dap/src/lib.rs	prose	DAP message exceeds 1 MiB
 crates/bn_dap/src/lib.rs	prose	DAP output lock poisoned
 crates/bn_dap/src/lib.rs	prose	DAP response exceeds 1 MiB
-crates/bn_dap/src/lib.rs	prose	breakpoint mapped to an executable statement
 crates/bn_dap/src/lib.rs	prose	cannot load launch program: {}
 crates/bn_dap/src/lib.rs	prose	cannot open launch program: {error}
 crates/bn_dap/src/lib.rs	prose	configurationDone requires launch
@@ -149,11 +148,8 @@ crates/bn_dap/src/lib.rs	prose	launch program must have a .bn extension
 crates/bn_dap/src/lib.rs	prose	launch requires a program path
 crates/bn_dap/src/lib.rs	prose	launch requires a program path
 crates/bn_dap/src/lib.rs	prose	launch semantic analysis failed: {}
-crates/bn_dap/src/lib.rs	prose	line is not an executable statement
 crates/bn_dap/src/lib.rs	prose	missing Content-Length
 crates/bn_dap/src/lib.rs	prose	request is not implemented
-crates/bn_dap/src/lib.rs	prose	source exceeds 8 MiB
-crates/bn_dap/src/lib.rs	prose	source is unavailable for breakpoint mapping
 crates/bn_diag/src/catalog.rs	identifier	BN_DIAGNOSTICS_DIR
 crates/bn_diag/src/catalog.rs	prose	Fluent code attribute cannot be multiline
 crates/bn_diag/src/catalog.rs	prose	Fluent code does not match registry: {value}
@@ -197,8 +193,6 @@ crates/bn_diag/src/lib.rs	identifier	ASYNC_TARGET
 crates/bn_diag/src/lib.rs	identifier	ASYNC_TARGET
 crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
 crates/bn_diag/src/lib.rs	identifier	AWAIT_TIMEOUT
-crates/bn_diag/src/lib.rs	identifier	BNC
-crates/bn_diag/src/lib.rs	identifier	BNC_ENGINE
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_EMISSION_FAILED
 crates/bn_diag/src/lib.rs	identifier	BUILD_TOOLCHAIN_UNAVAILABLE
@@ -221,8 +215,6 @@ crates/bn_diag/src/lib.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_diag/src/lib.rs	identifier	FORMAT_OUT_OF_RANGE
 crates/bn_diag/src/lib.rs	identifier	FORMAT_OUT_OF_RANGE
 crates/bn_diag/src/lib.rs	identifier	FUNCTION_NOT_FOUND
-crates/bn_diag/src/lib.rs	identifier	HANDLER_NOT_FOUND
-crates/bn_diag/src/lib.rs	identifier	HANDLER_NOT_FOUND
 crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
 crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
 crates/bn_diag/src/lib.rs	identifier	HOST_CAPABILITY_UNAVAILABLE
@@ -330,23 +322,11 @@ crates/bn_diag/src/lib.rs	identifier	PROCESS_LOG_WRITE
 crates/bn_diag/src/lib.rs	identifier	PROCESS_LOG_WRITE
 crates/bn_diag/src/lib.rs	identifier	PROTECTED_ACCESS
 crates/bn_diag/src/lib.rs	identifier	PROTECTED_ACCESS
-crates/bn_diag/src/lib.rs	identifier	REQUEST_INVALID
-crates/bn_diag/src/lib.rs	identifier	REQUEST_INVALID
-crates/bn_diag/src/lib.rs	identifier	RESOURCE_LIMIT
-crates/bn_diag/src/lib.rs	identifier	RESOURCE_LIMIT
 crates/bn_diag/src/lib.rs	identifier	RETAIN_OVERFLOW
 crates/bn_diag/src/lib.rs	identifier	RETAIN_OVERFLOW
-crates/bn_diag/src/lib.rs	identifier	SCRAPER_INPUT
-crates/bn_diag/src/lib.rs	identifier	SCRAPER_INPUT
-crates/bn_diag/src/lib.rs	identifier	SERVER_STATE
-crates/bn_diag/src/lib.rs	identifier	SERVER_STATE
-crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
-crates/bn_diag/src/lib.rs	identifier	SESSION_CONFIG
 crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
 crates/bn_diag/src/lib.rs	identifier	SESSION_REDEFINITION_IN_USE
 crates/bn_diag/src/lib.rs	identifier	SOURCE_TOO_LARGE
-crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
-crates/bn_diag/src/lib.rs	identifier	STALE_HANDLE
 crates/bn_diag/src/lib.rs	identifier	START_NOT_FOUND
 crates/bn_diag/src/lib.rs	identifier	START_NOT_FOUND
 crates/bn_diag/src/lib.rs	identifier	STATIC_INITIALIZATION_CYCLE
@@ -355,8 +335,6 @@ crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_ENTRYPOINT
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_HOST
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_OP
 crates/bn_diag/src/lib.rs	identifier	TARGET_UNSUPPORTED_TYPE
-crates/bn_diag/src/lib.rs	identifier	TLS_PROVIDER_UNAVAILABLE
-crates/bn_diag/src/lib.rs	identifier	TLS_PROVIDER_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	TYPE_MISMATCH
 crates/bn_diag/src/lib.rs	identifier	TYPE_NAME_AS_VALUE
 crates/bn_diag/src/lib.rs	identifier	TYPE_NAME_AS_VALUE
@@ -372,8 +350,6 @@ crates/bn_diag/src/lib.rs	identifier	UNUSED_IMPORT
 crates/bn_diag/src/lib.rs	identifier	USE_AFTER_RELEASE
 crates/bn_diag/src/lib.rs	identifier	VECTOR_LENGTH_MISMATCH
 crates/bn_diag/src/lib.rs	identifier	VECTOR_LENGTH_MISMATCH
-crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
-crates/bn_diag/src/lib.rs	identifier	WEB_LISTEN
 crates/bn_diag/src/lib.rs	prose	DiagId index is u16
 crates/bn_diag/src/lib.rs	prose	a valid Basic Next token
 crates/bn_diag/src/lib.rs	prose	allowed diagnostics return before storage

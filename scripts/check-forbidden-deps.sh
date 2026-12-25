@@ -91,26 +91,14 @@ scan() {
 # conversion, which would turn a lone `/` into the Git install directory.
 export MSYS2_ARG_CONV_EXCL="--path-separator="
 
-# Backend scope. A backend member never names the frontend. Every workspace
-# member is backend unless it is listed as frontend side below, so a new
-# member is scanned by default. Legacy guard paths are scanned only if they
-# come back. In a workspace (a root Cargo.toml), a listed member that is not
-# a workspace member, or a backend member without its source, is stale.
-declare -a backend_members=(
-  crates/bn_rt crates/bn_runtime crates/bn_value crates/bn_llvm crates/bn_interp
-  crates/bn_host_exec crates/bn_host_fs crates/bn_host_net crates/bn_limits
-  libraries/bn_distribution
-)
-# Not scanned by this rule today; the list keeps the current policy and
-# only shrinks.
-declare -a frontend_side_members=(
-  crates/bn_abi crates/bn_duplication_gate crates/bn_capability crates/bn_catalog
-  crates/bn_catalog_build crates/bn_thunk_build crates/bn_copy_abi crates/bn_core_config
-  crates/bn_core_fs crates/bn_core_memory crates/bn_core_net crates/bn_core_text
-  crates/bn_native_loader crates/bn_source crates/bn_types crates/bn_diag crates/bn_ir
-  crates/bn_frontend crates/bn_runtime_instrumentation crates/bn_host_env
-  crates/bn_os_process crates/bn_cli crates/bn_interpret_driver crates/bn_lsp crates/bn_dap
-  crates/bn_compile_driver crates/bnc crates/bni crates/bnr
+# Backend scope. Only the members that work on the source of a program name the
+# frontend; every other workspace member is backend and never does, so a new
+# member is scanned by default. In a workspace (a root Cargo.toml), a listed
+# member that is not a workspace member, or a scanned one without its source,
+# is stale. Legacy guard paths are scanned only if they come back.
+declare -a frontend_users=(
+  crates/bn_frontend crates/bn_cli crates/bn_interpret_driver crates/bn_lsp
+  crates/bn_dap crates/bn_thunk_build crates/bnr
 )
 declare -a backend_guard_paths=(
   src/runtime_impl.rs src/runtime src/runtime.rs src/hosts.rs src/hosts
@@ -133,36 +121,41 @@ is_member() {
   for member in "${workspace_members[@]}"; do [[ $member == "$wanted" ]] && return 0; done
   return 1
 }
-listed() {
+uses_frontend() {
   local wanted=$1 member
-  for member in "${backend_members[@]}" "${frontend_side_members[@]}"; do [[ $member == "$wanted" ]] && return 0; done
+  for member in "${frontend_users[@]}"; do [[ $member == "$wanted" ]] && return 0; done
   return 1
 }
 
 backend_scan=()
 if ((${#workspace_members[@]} > 0)); then
-  for member in "${backend_members[@]}" "${frontend_side_members[@]}"; do
-    is_member "$member" || gate_reject DEPS-SCOPE-STALE "backend scope lists a path that is not a workspace member: $member"
+  for member in "${frontend_users[@]}"; do
+    is_member "$member" || gate_reject DEPS-SCOPE-STALE "frontend scope lists a path that is not a workspace member: $member"
   done
-  for member in "${backend_members[@]}"; do
+  for member in "${workspace_members[@]}"; do
+    uses_frontend "$member" && continue
     if [[ -d "$repo_root/$member/src" ]]; then
       backend_scan+=("$member/src")
     else
       gate_reject DEPS-SCOPE-STALE "backend member has no source directory: $member/src"
     fi
   done
-  for member in "${workspace_members[@]}"; do
-    listed "$member" && continue
-    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$member/src")
-  done
-else
-  for member in "${backend_members[@]}"; do
-    [[ -d "$repo_root/$member/src" ]] && backend_scan+=("$member/src")
-  done
 fi
 for path in "${backend_guard_paths[@]}"; do
   [[ -e "$repo_root/$path" ]] && backend_scan+=("$path")
 done
+
+# How source names the frontend: its crate, or a module it holds.
+declare -a frontend_names=(
+  -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::'
+  -e '(^|[^[:alnum:]_])(semantic|ast|module_graph|frontend_session|lowering|keyword_registry)::'
+  -e '(^|[^[:alnum:]_])super::(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::'
+  -e 'use[[:space:]]+(crate|super)::\{[^}]*\b(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)\b'
+  -e '(^|[^[:alnum:]_])bn_frontend(::|[[:space:]]*;)'
+  -e '(^|[^[:alnum:]_])ir::lower(_graph|_validated|_graph_validated)?\b'
+)
+# The public IR model has a rule of its own below, with the same patterns.
+ir_model_file=crates/bn_ir/src/model.rs
 
 check_matches() {
   local path rel line text record
@@ -178,12 +171,7 @@ check_matches() {
   # cannot reach because Cargo does not link it into the library.
   done < <(scan rg --path-separator=/ -n --with-filename --no-heading --glob '*.rs' \
     --glob '!*_tests.rs' --glob '!tests.rs' \
-    -e '(^|[^[:alnum:]_])(crate::|use[[:space:]]+)(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \
-    -e '(^|[^[:alnum:]_])(semantic|ast|module_graph|frontend_session|lowering|keyword_registry)::' \
-    -e '(^|[^[:alnum:]_])super::(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)::' \
-    -e 'use[[:space:]]+(crate|super)::\{[^}]*\b(parser|lexer|semantic|ast|module_graph|token|frontend_session|lowering|keyword_registry)\b' \
-    -e '(^|[^[:alnum:]_])bn_frontend(::|[[:space:]]*;)' \
-    -e '(^|[^[:alnum:]_])ir::lower(_graph|_validated|_graph_validated)?\b' \
+    --glob "!$ir_model_file" "${frontend_names[@]}" \
     "$@")
 }
 
@@ -257,7 +245,7 @@ fi
 # legacy path while the compatibility facade is still present). Any semantic
 # or module-graph import in either model is a contract violation.
 ir_models=()
-for candidate in crates/bn_ir/src/model.rs src/ir/model.rs; do
+for candidate in "$ir_model_file" src/ir/model.rs; do
   [[ -f "$candidate" ]] && ir_models+=("$candidate")
 done
 if ((${#ir_models[@]} > 0)); then
@@ -270,8 +258,7 @@ if ((${#ir_models[@]} > 0)); then
         gate_reject DEPS-IR-MODEL-W5 "forbidden dependency (public IR model W5): $record"
       fi
     done < <(scan rg --path-separator=/ -n --with-filename --no-heading --glob '*.rs' \
-      -e '(^|[^[:alnum:]_])semantic::' \
-      -e '(^|[^[:alnum:]_])module_graph::' \
+      "${frontend_names[@]}" \
       "$ir_model")
   done
 fi

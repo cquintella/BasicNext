@@ -28,7 +28,7 @@ impl RegionFailure {
     }
 }
 
-// Basic Next targets 64-bit hosts only (DEC-80): a count that fits `INTEGER`
+// Basic Next targets 64-bit hosts only: a count that fits `INTEGER`
 // fits `usize`, and a `usize` converts to `u64` without loss.
 const _: [(); 64] = [(); usize::BITS as usize];
 

@@ -32,6 +32,11 @@ const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 #[path = "../../../tests/support/prerequisites.rs"]
 mod prerequisites;
 
+#[path = "../../../tests/support/test_directory.rs"]
+mod test_directory;
+
+use test_directory::TestDirectory;
+
 /// Runs `bnc` from the workspace root (the fixtures use workspace-relative
 /// paths; crate integration tests start in the crate directory).
 fn bnc() -> Command {
@@ -668,7 +673,8 @@ fn build_escapes_string_literal_for_llvm() {
 
 #[test]
 fn build_emits_native_artifact_when_output_is_given() {
-    let output_path = std::env::temp_dir().join(format!("basicnext-test-{}", std::process::id()));
+    let directory = TestDirectory::new("basicnext-test");
+    let output_path = directory.join("program");
     let output = bnc()
         .args([
             "tests/grammar/valid/print-integer.bn",
@@ -682,7 +688,6 @@ fn build_emits_native_artifact_when_output_is_given() {
         .output()
         .expect("run native artifact");
     assert_eq!(run.stdout, b"42\n");
-    let _ = std::fs::remove_file(output_path);
 }
 
 #[test]
@@ -698,8 +703,8 @@ fn build_eliminates_constant_false_loop() {
 
 #[test]
 fn build_emits_input_runtime_and_preserves_eof() {
-    let output_path = std::env::temp_dir().join(format!("basicnext-input-{}", std::process::id()));
-    let _ = std::fs::remove_file(&output_path);
+    let directory = TestDirectory::new("basicnext-input");
+    let output_path = directory.join("program");
     let output = bnc()
         .args([
             "tests/grammar/valid/build-input.bn",
@@ -733,7 +738,6 @@ fn build_emits_input_runtime_and_preserves_eof() {
         .expect("run native input artifact at eof");
     assert_eq!(eof.status.code(), Some(0));
     assert_eq!(eof.stdout, b"EOF\n");
-    let _ = std::fs::remove_file(output_path);
 }
 
 #[test]
@@ -877,8 +881,8 @@ fn build_constant_folds_or_short_circuit_branch() {
 #[cfg(unix)]
 #[test]
 fn native_build_executes_host_exec_result_accessors() {
-    let output_path =
-        std::env::temp_dir().join(format!("basicnext-host-exec-{}", std::process::id()));
+    let directory = TestDirectory::new("basicnext-host-exec");
+    let output_path = directory.join("program");
     let output = bnc()
         .args([
             "-o",
@@ -898,7 +902,6 @@ fn native_build_executes_host_exec_result_accessors() {
         .expect("run native HOST.Exec executable");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "0\n\n\n\n");
-    let _ = fs::remove_file(output_path);
 }
 
 #[test]
@@ -951,8 +954,8 @@ fn native_build_executes_host_exec_helper_streams_and_status() {
 
 #[test]
 fn native_build_reports_host_exec_argument_and_spawn_errors() {
-    let output_path =
-        std::env::temp_dir().join(format!("basicnext-host-exec-errors-{}", std::process::id()));
+    let directory = TestDirectory::new("basicnext-host-exec-errors");
+    let output_path = directory.join("program");
     let output = bnc()
         .args([
             "-o",
@@ -972,13 +975,12 @@ fn native_build_reports_host_exec_argument_and_spawn_errors() {
         .expect("run native HOST.Exec errors fixture");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "empty 1\nmissing 2\n");
-    let _ = fs::remove_file(output_path);
 }
 
 #[test]
 fn native_host_exec_policy_denial_happens_before_spawn() {
-    let output_path =
-        std::env::temp_dir().join(format!("basicnext-host-exec-policy-{}", std::process::id()));
+    let directory = TestDirectory::new("basicnext-host-exec-policy");
+    let output_path = directory.join("program");
     let output = bnc()
         .args([
             "-o",
@@ -1001,8 +1003,6 @@ fn native_host_exec_policy_denial_happens_before_spawn() {
         .expect("run native HOST.Exec policy fixture");
     assert_eq!(run.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "denied 11\n");
-    let _ = fs::remove_file(output_path);
-    let _ = fs::remove_file(config);
 }
 
 #[test]

@@ -19,7 +19,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{c_char, c_void};
-use std::io::Write as _;
 use std::panic::catch_unwind;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Once, OnceLock};
@@ -927,10 +926,9 @@ fn object_line(id: ObjectId) -> String {
 pub extern "C" fn bn_rt_arc_dump() {
     let _ = catch_unwind(|| {
         let snapshot = live_objects();
-        let mut stderr = std::io::stderr().lock();
-        let _ = writeln!(stderr, "arc: {} live object(s)", snapshot.len());
+        crate::trap_abi::write_report(&format!("arc: {} live object(s)", snapshot.len()));
         for info in &snapshot {
-            let _ = writeln!(stderr, "  {}", info_line(info));
+            crate::trap_abi::write_report(&format!("  {}", info_line(info)));
         }
     });
 }
@@ -940,8 +938,7 @@ pub extern "C" fn bn_rt_arc_dump() {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_arc_info(id: u64) {
     let _ = catch_unwind(|| {
-        let line = object_line(ObjectId::from_bits(id));
-        let _ = writeln!(std::io::stderr().lock(), "{line}");
+        crate::trap_abi::write_report(&object_line(ObjectId::from_bits(id)));
     });
 }
 

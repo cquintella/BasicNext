@@ -277,6 +277,7 @@ impl InteractiveSession {
             debug_hook: None,
             debug_control: None,
             debug_trap: None,
+            debug_reach: None,
             trap_frames: Vec::new(),
             emitter: None,
             call_depth: 0,

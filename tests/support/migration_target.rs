@@ -71,8 +71,10 @@ pub fn assert_matches_ledger(target: &str) {
         ignored.remove(unix_only);
     }
     #[cfg(not(target_os = "macos"))]
-    {
-        let macos_only = "bn::test/programs::copy_end::the_storage_of_a_finished_task_is_reclaimed";
+    for macos_only in [
+        "bn::test/programs::copy_end::the_storage_of_a_finished_task_is_reclaimed",
+        "bn::test/programs::exec_sandbox::a_program_starts_another_where_its_descriptors_are_withheld",
+    ] {
         mapped.remove(macos_only);
         ignored.remove(macos_only);
     }

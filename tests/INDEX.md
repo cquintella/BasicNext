@@ -37,6 +37,7 @@ two modules below.
 
 | Module | File | What it holds |
 | --- | --- | --- |
+| `abi_exports` | `gates/abi_exports.rs` | Every runtime export is reached or listed. List: `abi_exports.list`. |
 | `binding_table` | `gates/binding_table.rs` | Binding table against the module. |
 | `binding_table_descriptor` | `gates/binding_table_descriptor.rs` | Descriptor file against exports and signatures. |
 | `callee_names` | `gates/callee_names.rs` | Callee names in the IR. |
@@ -118,6 +119,13 @@ the entry listed twice, an entry for nothing, a wider entry, and an entry
 without its reason are rejected; and a new violation beside the accepted one
 is still rejected.
 
+### `public_reference_files` — private identifiers in every text file
+
+Type: integration, runs `check-public-references.sh`. When: bucket close and
+CI. Status: wired. An issue number, a process decision or an activity planted in
+a CSV, a JSON and a plain comment is found; public names of a similar shape
+pass; the tree holds none.
+
 ### `gate_impact` — changed-package selection
 
 Type: integration, runs `scripts/check-change.sh --list-packages` on a
@@ -125,6 +133,87 @@ committed copy of the tracked tree. When: bucket close and CI. Status: wired.
 A change to one crate selects its transitive workspace dependents (a member
 added later included) and the root package; a dependency graph that cannot be
 read fails the run instead of selecting nothing.
+
+### `temporary_files` — tests leave nothing behind
+
+Type: integration, runs `scripts/check-change.sh` on a small package of its own.
+When: bucket close and CI. Status: wired. The script runs the tests with an
+empty temporary folder of their own; a passing test that leaves a file there
+fails the check, and one that removes its file passes.
+
+### `task_output_load` — the output of a finished task
+
+Type: parity. When: bucket close and CI. Status: wired. 200 runs on each
+backend, 12 at once, of a program that ends without an `AWAIT`: what its
+finished task wrote is always there. `support/finished_tasks.rs` holds the BN
+source that proves, without a clock, that a task has finished; `eprint` uses it
+too.
+
+### `keyboard_harness` — the terminal of the keyboard tests
+
+Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
+threads open 1600 terminals and run 200 children: each test keeps its own
+terminal. `support/pty.rs` is the only place that opens one.
+
+### `library_callbacks` — the place of a stop between a program and a library
+
+Type: parity, in the three modes. When: bucket close and CI. Status: wired. A
+library written in BN only calls the program back: a stop in program code is
+reported in the callback, and one in a library body at the innermost call of the
+program, by name or through a FUNCTION value.
+
+### `print_failure` — a program that cannot print
+
+Type: parity, in the three modes, Unix only. When: bucket close and CI. Status:
+wired. A stream closed before the start, a reader that left and a full output
+end the program with an error; the null device, and a program that prints
+nothing, do not.
+
+### `struct_matrix` — a field with a vector of two or more dimensions
+
+Type: parity. When: bucket close and CI. Status: wired. Stores through its
+indices, copies, replacements and the end of its objects, in a `STRUCT`, an
+object and a `STATIC`.
+
+### `struct_return` — the objects of a returned `STRUCT`
+
+Type: parity. When: bucket close and CI. Status: wired. The objects of a
+vector field end once when a function returns the `STRUCT` to a binding, an
+assignment, an argument, a loop or nowhere.
+
+### `struct_elements` — vectors of `STRUCT`s
+
+Type: parity. When: bucket close and CI. Status: wired. Each element of a
+vector of one or more dimensions is a value of its own: made by its own
+default, copied when the vector is stored, passed or returned, and ended once.
+
+### `diagnostic_codes` — every registered code is used
+
+Type: source gate. When: bucket close and CI. Status: wired. Each code of the
+registry of `bn_diag` has a place of the toolchain that emits it and a test that
+names it.
+
+### `installer_bnstd` — the installer and the standard libraries
+
+Type: end-to-end test. When: a change of an installer, bucket close and CI.
+Status: wired. The installer of the system under test installs a package of a
+small library that fits, and refuses one that is changed, incomplete, for another
+version or with a file out of place; the uninstall leaves no file.
+
+### `submatrix_store` — a matrix stored into a bigger one
+
+Type: parity. When: bucket close and CI. Status: wired. A store of a whole
+matrix into an element of a vector of three or more dimensions copies its
+elements, in a binding, a field, an object and a `STATIC`, and ends the objects
+it replaces.
+
+### `gate_members` — the frontend boundary in every member
+
+Type: integration, spawns the real checkers and `cargo tree`. When: bucket
+close and CI. Status: wired. Names the frontend in every workspace member and
+expects a refusal in each one outside the seven that work on source; then gives
+`bn_rt`, `bn_interp`, `bn_llvm` and `bn_distribution` a dependency that reaches
+the frontend through another crate, one at a time.
 
 ### `gate_mutations` — mutation tests of the gate checkers
 
@@ -254,6 +343,7 @@ Status: wired.
 | `compress_module` | `programs/compress_module.rs` | parity | `BNCompress`. |
 | `compress_policy` | `programs/compress_policy.rs` | parity | Compress policy. |
 | `fs_directories_policy` | `programs/fs_directories_policy.rs` | parity | Directory policy. |
+| `exec_sandbox` | `programs/exec_sandbox.rs` | parity | `HOST.Exec` where the system withholds the descriptors of a process. |
 | `exec_signal_child` | `programs/exec_signal_child.rs` | parity | A child that raises a signal. |
 | `closed_pipe` | `programs/closed_pipe.rs` | parity | A pipe whose reader leaves: the write is an `Error`. |
 | `net_quota` | `programs/net_quota.rs` | parity | Net quota. |
@@ -280,7 +370,6 @@ Type: conformance. When: bucket close. Status: wired. The `.bn` files in
 | Module | File | What it holds |
 | --- | --- | --- |
 | `host_conformance` | `host/host_conformance.rs` | Every `host/*.bn` program. |
-| `abi_exports` | `host/abi_exports.rs` | Runtime exports. List: `abi_exports.list`. |
 
 ### `values` — value model
 

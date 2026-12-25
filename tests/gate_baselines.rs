@@ -57,10 +57,7 @@ const fn gates(test: &'static str) -> Owner {
 /// The file extensions of an exception list.
 const LIST_SUFFIXES: &[&str] = &[".allow", ".allowlist", ".list"];
 /// Lists that are not a gate's exceptions, with the reason.
-const NOT_GATE_LISTS: &[(&str, &str)] = &[(
-    "tests/abi_exports.list",
-    "read by tests/host/abi_exports.rs, a product test outside the gate inventory",
-)];
+const NOT_GATE_LISTS: &[(&str, &str)] = &[];
 
 /// One exception list and the rule that reads it.
 struct Baseline {
@@ -93,6 +90,11 @@ const EXPORT_TOO: &str = concat!(
     "#[unsafe(no_mangle)]\npub extern \"C\" fn gate_probe_take(text: String) -> i32 {\n    0\n}\n",
     "#[unsafe(no_mangle)]\npub extern \"C\" fn gate_probe_give(text: String) -> i32 {\n    0\n}\n",
 );
+
+/// An export of the runtime that emitted code stops naming.
+const UNREACHED: Step = Step::ReplaceAll(RUNTIME_ABI, "bn_rt_console_beep", "gate_probe_beep");
+const UNREACHED_TOO: Step = Step::ReplaceAll(RUNTIME_ABI, "bn_rt_console_cls", "gate_probe_cls");
+const RUNTIME_ABI: &str = "crates/bn_llvm/src/llvm/runtime_abi.rs";
 
 /// A private-looking ID in parentheses, the cited tier; spelled in two
 /// pieces so this file cites nothing itself.
@@ -211,6 +213,17 @@ const BASELINES: &[Baseline] = &[
             Step::Write(RT_PROBE_NEXT, "pub fn probe() {}\n"),
         ],
         neighbor: "gate_probe_next",
+    },
+    Baseline {
+        list: "tests/abi_exports.list",
+        rules: &["ABI-EXPORTS-REACHED"],
+        owner: gates("abi_exports::every_bn_rt_export_is_reached_or_listed"),
+        violation: &[UNREACHED],
+        entry: "bn_rt_console_beep\tpending\ta gate probe\n",
+        widened: "bn_rt_console\tpending\ta gate probe\n",
+        reasonless: Some("bn_rt_console_beep\tpending\t\n"),
+        adjacent: &[UNREACHED, UNREACHED_TOO],
+        neighbor: "bn_rt_console_cls",
     },
     Baseline {
         list: "scripts/forbidden-deps.allowlist",

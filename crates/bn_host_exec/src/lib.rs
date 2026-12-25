@@ -18,13 +18,14 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::{
     io::{self, Read},
     process::{Child, Command, Stdio},
     sync::{
+        Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -128,6 +129,11 @@ pub trait ProcessControl {
     fn open_spawn_window(&self) -> Result<Box<dyn SpawnWindow>, SpawnRefusal> {
         Ok(Box::new(NoSpawnWindow))
     }
+
+    /// Prepares `command` so that its child inherits no descriptor but its
+    /// three streams. Nothing to do where the system creates descriptors
+    /// already marked close-on-exec.
+    fn keep_only_streams(&self, _command: &mut Command) {}
 
     /// Puts a child that was just started, in a process group of its own on
     /// Unix, under containment until the returned tree is dropped.
@@ -369,6 +375,66 @@ fn end_tree(
     })
 }
 
+/// How long a busy program is tried again. The longest wait measured on Linux was
+/// 38 ms, on a machine with many more threads than processors; a program that is
+/// still busy after this is really being written.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+/// The pause between two tries.
+const BUSY_POLL: Duration = Duration::from_millis(1);
+
+/// Held while a child is started on Apple systems. Starting one takes several
+/// descriptors for a moment, and the usual limit there is low: many threads that
+/// start children at once would reach it together, so they take turns. It also
+/// keeps the pipes of one child from another whose `ProcessControl` leaves
+/// descriptors alone.
+fn one_spawn_at_a_time() -> Option<MutexGuard<'static, ()>> {
+    static SPAWN: Mutex<()> = Mutex::new(());
+    // The lock guards no data, so a thread that panicked with it left nothing wrong.
+    cfg!(target_vendor = "apple").then(|| SPAWN.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Starts `command`. The window stays open until the child is contained: a signal
+/// that would end the program meanwhile is acted on once the child's group can be
+/// reached.
+///
+/// A program this process has just written may be busy: a child another thread is
+/// starting has a copy of every descriptor, the one that wrote the file included,
+/// until it runs its own program. The start is tried again for [`BUSY_WAIT`].
+fn start(
+    command: &mut Command,
+    control: &dyn ProcessControl,
+) -> Result<(Child, Box<dyn SpawnWindow>), Failure> {
+    let deadline = Instant::now() + BUSY_WAIT;
+    loop {
+        let one_at_a_time = one_spawn_at_a_time();
+        let spawn_window = control.open_spawn_window().map_err(|refusal| {
+            let key = match refusal {
+                SpawnRefusal::Stopping => "run.program_ending",
+                SpawnRefusal::AtCapacity => "run.live_groups_full",
+            };
+            Failure::new(SPAWN_FAILED, bn_catalog::text("exec", key))
+        })?;
+        let error = match command.spawn() {
+            Ok(child) => return Ok((child, spawn_window)),
+            Err(error) => error,
+        };
+        drop(spawn_window);
+        drop(one_at_a_time);
+        if error.kind() == io::ErrorKind::ExecutableFileBusy && Instant::now() < deadline {
+            thread::sleep(BUSY_POLL);
+            continue;
+        }
+        return Err(match error.kind() {
+            io::ErrorKind::NotFound => Failure::new(
+                PROGRAM_NOT_FOUND,
+                format!("no such program at that path or on PATH ({error})"),
+            ),
+            io::ErrorKind::PermissionDenied => Failure::new(PERMISSION_DENIED, error.to_string()),
+            _ => Failure::new(SPAWN_FAILED, error.to_string()),
+        });
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 fn run_checked(
     program: &str,
@@ -396,28 +462,8 @@ fn run_checked(
             0x0000_0004, // CREATE_SUSPENDED
         );
     }
-    // Held until the child is contained: a signal that would end the
-    // program meanwhile is acted on once the child's group can be reached.
-    let spawn_window = control.open_spawn_window().map_err(|refusal| {
-        let key = match refusal {
-            SpawnRefusal::Stopping => "run.program_ending",
-            SpawnRefusal::AtCapacity => "run.live_groups_full",
-        };
-        Failure::new(SPAWN_FAILED, bn_catalog::text("exec", key))
-    })?;
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(Failure::new(
-                PROGRAM_NOT_FOUND,
-                format!("no such program at that path or on PATH ({error})"),
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err(Failure::new(PERMISSION_DENIED, error.to_string()));
-        }
-        Err(error) => return Err(Failure::new(SPAWN_FAILED, error.to_string())),
-    };
+    control.keep_only_streams(&mut command);
+    let (mut child, spawn_window) = start(&mut command, control)?;
     let tree = match control.contain(&child) {
         Ok(tree) => tree,
         Err(error) => {

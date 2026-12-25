@@ -109,8 +109,8 @@ prepare_test_artifacts() {
             "tests need every override (scripts/test.sh sets them)" >&2
     fi
     test_prereqs_forget_stamps || return "$?"
-    # The advisory gate cases resolve a crate outside Cargo.lock offline:
-    # put it in the local cargo cache (a no-op once it is there).
+    # The advisory and license gate cases resolve crates outside Cargo.lock
+    # offline: put them in the local cargo cache (a no-op once they are there).
     cargo fetch --locked --quiet \
         --manifest-path "$TEST_PREREQS_ROOT/tests/fixtures/advisory_probe/Cargo.toml" \
         || return "$?"

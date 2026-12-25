@@ -71,6 +71,8 @@ fn selection(root: &Path, path: Option<&str>) -> Output {
         .arg(SCRIPT)
         .args(["--workspace", "."])
         .arg("--list-packages");
+    // The log folder of the script goes with the tree.
+    command.env("TMPDIR", root.join("target"));
     command.env(
         "PATH",
         path.map_or_else(

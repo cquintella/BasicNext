@@ -55,7 +55,7 @@ pub(crate) fn lower_scalar_instruction_tail(
     ) {
         return Ok(());
     }
-    if lower_print_emission(text, instruction, analysis, block_state, state) {
+    if lower_print_emission(text, instruction, analysis, block_id, state) {
         return Ok(());
     }
     match instruction {

@@ -19,7 +19,7 @@
 #![allow(
     unsafe_code,
     clippy::allow_attributes_without_reason,
-    reason = "DEC-55: FFI runtime table unification"
+    reason = "FFI runtime table unification"
 )]
 
 use std::any::TypeId;

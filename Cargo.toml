@@ -30,11 +30,12 @@ unsafe_op_in_unsafe_fn = "deny"
 elided_lifetimes_in_paths = "warn"
 # A cast that changes nothing is noise that hides the casts that matter.
 trivial_casts = "deny"
-# Tier 3 (DEC-55): unreachable pub items must be pub(crate).
+# Third tier, applied crate by crate: a crate that does not follow it yet says
+# "third-tier lint" where it opts out. Unreachable pub items must be pub(crate).
 unreachable_pub = "deny"
 
 [workspace.lints.clippy]
-# Output is deterministic (DEC-72): a hash iteration is ordered or justified.
+# Output is deterministic: a hash iteration is ordered or justified.
 iter_over_hash_type = "deny"
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
@@ -71,7 +72,7 @@ missing_assert_message = "deny"
 same_name_method = "deny"
 verbose_file_reads = "deny"
 unneeded_field_pattern = "deny"
-# Tier 3 (DEC-55): printing outside CLIs and drivers is denied.
+# Third tier: printing outside CLIs and drivers is denied.
 print_stdout = "deny"
 print_stderr = "deny"
 panic = "deny"

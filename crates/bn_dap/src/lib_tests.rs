@@ -1,11 +1,13 @@
+use super::breakpoints::executable_lines_from_source;
+use super::views::evaluate_response;
 use super::{
-    SessionState, StepMode, breakpoint_response, evaluate_response, executable_lines_from_source,
-    execute_program, read_message, request_pause, resume_session, terminate_session,
-    validate_launch, variables_response, write_message,
+    SessionState, StepMode, breakpoint_response, conditions::Breakpoint, execute_program,
+    read_message, request_pause, resume_session, terminate_session, validate_launch,
+    variables_response, write_message,
 };
 use serde_json::json;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     io::Cursor,
     sync::{Arc, Condvar, Mutex},
 };
@@ -107,7 +109,7 @@ fn a_paused_session_shows_objects_from_the_arc_core() {
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::from([(
         program.clone(),
-        BTreeSet::from([10_u64]),
+        BTreeMap::from([(10_u64, Breakpoint::default())]),
     )])));
     let worker_session = Arc::clone(&session);
     let worker_breakpoints = Arc::clone(&breakpoints);
@@ -307,7 +309,7 @@ fn variables_response_shows_bindings_by_source_name_and_hides_ssa() {
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::from([(
         program.clone(),
-        BTreeSet::from([9_u64]),
+        BTreeMap::from([(9_u64, Breakpoint::default())]),
     )])));
     let worker_session = Arc::clone(&session);
     let worker_breakpoints = Arc::clone(&breakpoints);
@@ -374,7 +376,7 @@ fn line_breakpoint_stops_once_per_iteration_in_a_loop() {
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::from([(
         program.clone(),
-        BTreeSet::from([4_u64]),
+        BTreeMap::from([(4_u64, Breakpoint::default())]),
     )])));
     let worker_session = Arc::clone(&session);
     let worker_breakpoints = Arc::clone(&breakpoints);

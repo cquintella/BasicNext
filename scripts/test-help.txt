@@ -18,6 +18,8 @@ relative target-directory and configuration paths are resolved there.
 The prepared artifact paths are exported as BN_INTERPRETER, BN_COMPILER,
 BN_RT_LIB, replacing those variables for this
 invocation.
+The cells of the conformance matrices run four at a time, capped at the CPU
+count; BN_TEST_MATRIX_JOBS=<n> sets another number, 1 for one by one.
 No test process starts Cargo to prepare artifacts. Cargo's own locking
 coordinates concurrent builds. Native tests must target the host platform.
 

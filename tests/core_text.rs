@@ -3,10 +3,10 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Verifies that repeated diagnostics and message texts consolidated under
-//! `CORE-TEXT-1` preserve their localized output, that shared constructors in
-//! `bn_diag` match the expected schemas, and that `tests/shared_logic.allow`
-//! retains zero `literal` exemptions.
+//! Verifies that the diagnostics and message texts built in one shared place
+//! keep their localized output, that the shared constructors in `bn_diag` match
+//! the expected schemas, and that `tests/shared_logic.allow` retains zero
+//! `literal` exemptions.
 
 #![allow(
     clippy::panic,
@@ -288,7 +288,7 @@ fn keyboard_state_decodes_ascii_csi_ss3_kitty_win32_and_enforces_queue_bound() {
     assert_eq!(win.is_down(kb::KEY_UP), Some(false));
     assert!(!win.key_available());
 
-    // Bounded 1024-key queue (DEC-70): excess bytes are dropped cleanly.
+    // Bounded 1024-key queue: excess bytes are dropped cleanly.
     let mut bounded = KeyboardState::new(false);
     let flood = vec![b'x'; MAX_KEYBOARD_QUEUE + 256];
     bounded.feed_bytes_at(&flood, 0);

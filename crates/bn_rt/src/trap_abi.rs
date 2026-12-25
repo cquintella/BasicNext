@@ -135,12 +135,18 @@ fn end_run_or_program(text: &str) {
     ENDED.with(|ended| *ended.borrow_mut() = Some(text.to_owned()));
 }
 
+/// Writes a line of the runtime itself to the error stream. A program that has
+/// none gets no report: the number of the stream may name one of its own files.
+pub(crate) fn write_report(text: &str) {
+    let line = format!("{text}\n");
+    let _ = crate::console::StandardStream::Error.write_all(line.as_bytes());
+}
+
 /// Prints the diagnostic `text`, the last output of the program.
 fn stop_program(text: &str) {
     mark_trapped();
     before_report();
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{text}");
+    write_report(text);
 }
 
 /// `Cause` of a task or a callback the diagnostic `text` ended: its code and
@@ -168,9 +174,7 @@ const CODE_END: char = '\u{1e}';
 /// storage, safe to invoke from `atexit` or TLS teardown handlers.
 pub(crate) fn write_failure(failure: &RuntimeFailure) {
     before_report();
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{}", failure_text("", failure));
-    let _ = stderr.flush();
+    write_report(&failure_text("", failure));
 }
 
 /// What the program printed, and what finished tasks wrote, comes before a

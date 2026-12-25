@@ -120,8 +120,8 @@ pub const ARCH: &[GateSpec] = &[
     GateSpec {
         id: "DEPS-SCOPE-STALE",
         owner: FORBIDDEN_DEPS,
-        violation: &[Step::Replace(MANIFEST, ", \"crates/bn_limits\"", "")],
-        component: "crates/bn_limits",
+        violation: &[Step::Replace(MANIFEST, ", \"crates/bn_dap\"", "")],
+        component: "crates/bn_dap",
         member: Member::FixedScope("src/lib.rs", "pub fn probe() {}\n"),
         stale: Stale::Registration,
         unavailable: NO_ALLOWLIST,
@@ -167,6 +167,22 @@ pub const ARCH: &[GateSpec] = &[
             Step::RefreshLock,
         ],
         component: "serde_json",
+        member: Member::FixedScope("src/lib.rs", "pub fn probe() {}\n"),
+        stale: Stale::Registration,
+        unavailable: BROKEN_MANIFEST,
+    },
+    GateSpec {
+        id: "DEPS-RUNTIME-FRONTEND",
+        owner: DEPS_GATE,
+        violation: &[
+            Step::Replace(
+                "crates/bn_rt/Cargo.toml",
+                "[dependencies]\n",
+                "[dependencies]\nbn_frontend = { path = \"../bn_frontend\" }\n",
+            ),
+            Step::RefreshLock,
+        ],
+        component: "bn_frontend",
         member: Member::FixedScope("src/lib.rs", "pub fn probe() {}\n"),
         stale: Stale::Registration,
         unavailable: BROKEN_MANIFEST,

@@ -67,7 +67,7 @@ pub(crate) fn lower_print_emission(
     text: &mut crate::ir::LlvmModule,
     instruction: &Instruction,
     analysis: &LoweringAnalysis<'_>,
-    _block_state: &mut BlockState,
+    block_id: BlockId,
     state: &mut EmissionState,
 ) -> bool {
     let Instruction::Print {
@@ -117,14 +117,30 @@ pub(crate) fn lower_print_emission(
     }
     print_byte(text, format!("newline{}", state.print_count), 10);
     state.print_count += 1;
-    text.emit(I::call(
-        T::Void,
-        "bn_rt_print_end",
-        vec![(T::Ptr, O::reg(&stdout))],
-    ));
+    let status = format!("printrc{}", state.print_count);
+    let failed = format!("printfail{}", state.print_count);
+    state.print_count += 1;
+    text.assign(
+        &status,
+        I::call(T::I32, "bn_rt_print_end", vec![(T::Ptr, O::reg(&stdout))]),
+    );
     if state.synchronize_prints {
         stream(text, unlock);
     }
+    // A line that was not written stops the program (console.md).
+    text.assign(
+        &failed,
+        I::icmp(ICmpCond::Ne, T::I32, O::reg(&status), O::int(0)),
+    );
+    let ok = take_continuation(block_id, state);
+    emit_failure_trap(
+        text,
+        block_id,
+        state,
+        &O::reg(&failed),
+        ok,
+        &[bn_diag::DiagId::OUTPUT_ERROR],
+    );
     true
 }
 

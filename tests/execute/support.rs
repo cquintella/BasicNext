@@ -5,6 +5,7 @@
 
 use std::{
     fs,
+    hash::{Hash, Hasher},
     io::Cursor,
     path::{Path, PathBuf},
     process::Command,
@@ -301,17 +302,34 @@ pub(crate) fn host_exec_test_lock() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// The helper program, kept in the target folder and built once for each text of
+/// its source.
 pub(crate) fn build_host_exec_helper() -> PathBuf {
     static HELPER: OnceLock<PathBuf> = OnceLock::new();
     HELPER
         .get_or_init(|| {
-            let helper = unique_temp("host-exec-helper-shared");
+            let source = include_bytes!("../fixtures/host_exec_helper.rs");
+            let mut hasher = std::hash::DefaultHasher::new();
+            source.hash(&mut hasher);
+            let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+            let name = format!("host-exec-helper-{:016x}", hasher.finish());
+            let helper = folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            if helper.is_file() {
+                return helper;
+            }
+            // Built aside and renamed: another run never sees half a program.
+            let building = folder.join(format!("{name}-{}", std::process::id()));
             let status = Command::new("rustc")
                 .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
-                .arg(&helper)
+                .arg(&building)
                 .status()
                 .expect("spawn rustc for host_exec_helper");
             assert!(status.success(), "rustc must build host_exec_helper");
+            if let Err(error) = fs::rename(&building, &helper) {
+                // Windows refuses it while another run executes the same program.
+                assert!(helper.is_file(), "install host_exec_helper: {error}");
+                fs::remove_file(&building).expect("remove the second host_exec_helper");
+            }
             helper
         })
         .clone()

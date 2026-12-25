@@ -180,7 +180,7 @@ signatures! {
     PRINT_BYTE = "bn_rt_print_byte"(I32) -> Void;
     PRINT_CSTR = "bn_rt_print_cstr"(Ptr) -> Void;
     PRINT_DATE = "bn_rt_print_date"(I32) -> Void;
-    PRINT_END = "bn_rt_print_end"(Ptr) -> Void;
+    PRINT_END = "bn_rt_print_end"(Ptr) -> I32;
     PRINT_FLOAT = "bn_rt_print_float"(Double) -> Void;
     PRINT_FLOAT32 = "bn_rt_print_float32"(Double) -> Void;
     PRINT_INT = "bn_rt_print_int"(I64) -> Void;

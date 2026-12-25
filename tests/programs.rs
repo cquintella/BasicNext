@@ -11,8 +11,13 @@
     reason = "integration tests and test helpers"
 )]
 
+#[path = "support/finished_tasks.rs"]
+mod finished_tasks;
 #[path = "support/migration_target.rs"]
 mod migration_target;
+#[cfg(unix)]
+#[path = "support/pty.rs"]
+mod pty;
 #[cfg(unix)]
 #[path = "support/resident.rs"]
 mod resident;
@@ -65,6 +70,8 @@ mod dynamic_return_types;
 mod entry_point;
 #[path = "programs/eprint.rs"]
 mod eprint;
+#[path = "programs/exec_sandbox.rs"]
+mod exec_sandbox;
 #[path = "programs/exec_signal_child.rs"]
 mod exec_signal_child;
 #[path = "programs/float32_literals.rs"]

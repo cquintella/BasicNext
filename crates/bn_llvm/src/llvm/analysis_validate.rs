@@ -273,24 +273,7 @@ pub(crate) fn validate_instruction(
             symbols
                 .get(symbol)
                 .is_some_and(|container| match container {
-                    Type::Vector {
-                        element,
-                        dimensions,
-                    } => {
-                        !indices.is_empty()
-                            && (dimensions.iter().all(|dimension| *dimension != u64::MAX)
-                                || (dimensions.len() == 1 && indices.len() == 1))
-                            && if indices.len() == dimensions.len() {
-                                llvm_type(element).is_some()
-                            } else if indices.len() + 1 == dimensions.len() {
-                                ty == &Type::Vector {
-                                    element: element.clone(),
-                                    dimensions: dimensions[indices.len()..].to_vec(),
-                                }
-                            } else {
-                                false
-                            }
-                    }
+                    Type::Vector { .. } => vector_store_supported(container, indices.len(), ty),
                     _ => {
                         indices.len() == 1
                             && (is_native_pointer(container) || is_region_alternative(container))
@@ -318,9 +301,10 @@ pub(crate) fn validate_instruction(
                 .and_then(|(field, name)| field_type(module, &field.owner, name));
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 || function.parameters.first() == Some(symbol);
-            indices.len() == 1
-                && receiver_supported
-                && field_ty.as_ref().is_some_and(is_native_vector)
+            receiver_supported
+                && field_ty.as_ref().is_some_and(|field| {
+                    is_native_vector(field) && vector_store_supported(field, indices.len(), ty)
+                })
                 && indices
                     .iter()
                     .all(|index| values.get(index).and_then(llvm_type).is_some())
@@ -329,12 +313,14 @@ pub(crate) fn validate_instruction(
         }
         Instruction::SetMemberIndex {
             object,
+            member,
             indices,
             value,
             ty,
             ..
         } => {
-            indices.len() == 1
+            let field_ty = field_type(module, &member.owner, &member.name);
+            store_supported(field_ty.as_ref(), indices.len(), ty)
                 && values.get(object).and_then(llvm_type) == Some(LlvmType::Ptr)
                 && indices
                     .iter()
@@ -343,9 +329,13 @@ pub(crate) fn validate_instruction(
                 && llvm_type(ty).is_some()
         }
         Instruction::SetStaticIndex {
-            indices, value, ty, ..
+            target,
+            indices,
+            value,
+            ty,
+            ..
         } => {
-            indices.len() == 1
+            (indices.len() == 1 || store_supported(static_type(module, target), indices.len(), ty))
                 && indices
                     .iter()
                     .all(|index| values.get(index).and_then(llvm_type).is_some())
@@ -663,4 +653,54 @@ pub(crate) fn binary_supported(operator: &str, left: &Type, right: &Type, result
         }
         _ => false,
     }
+}
+
+/// Whether a store of `stored` through `count` indices into the vector
+/// `container` has a native form: an element, or a part of fewer dimensions.
+fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
+    let Type::Vector {
+        element,
+        dimensions,
+    } = container
+    else {
+        return false;
+    };
+    let fixed = dimensions.iter().all(|dimension| *dimension != u64::MAX);
+    if count == 0 || !(fixed || dimensions.len() == 1) {
+        return false;
+    }
+    if count == dimensions.len() {
+        return llvm_type(element).is_some();
+    }
+    count < dimensions.len()
+        && stored
+            == &Type::Vector {
+                element: element.clone(),
+                dimensions: dimensions[count..].to_vec(),
+            }
+}
+
+/// As [`vector_store_supported`], where one index may also address a region.
+fn store_supported(container: Option<&Type>, count: usize, stored: &Type) -> bool {
+    match container {
+        Some(vector @ Type::Vector { .. }) => vector_store_supported(vector, count, stored),
+        _ => count == 1,
+    }
+}
+
+/// The type of a `STATIC`, as its loads and stores write it.
+fn static_type<'a>(module: &'a Module, target: &bn_ir::StaticRef) -> Option<&'a Type> {
+    let instructions = module
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.instructions);
+    instructions
+        .filter_map(|instruction| match instruction {
+            Instruction::LoadStatic { target, ty, .. }
+            | Instruction::StoreStatic { target, ty, .. } => Some((target, ty)),
+            _ => None,
+        })
+        .find(|(place, _)| place.class == target.class && place.field == target.field)
+        .map(|(_, ty)| ty)
 }

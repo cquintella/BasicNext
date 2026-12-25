@@ -458,18 +458,11 @@ impl Builder<'_> {
         body: &AstBlock,
         span: Span,
     ) -> Result<(), Diagnostic> {
+        let binding_span = header.binding_span();
         match header {
             ForHeader::Counted {
-                type_ref,
-                variable_span,
-                start,
-                end,
-                step,
-                ..
+                start, end, step, ..
             } => {
-                let binding_span = type_ref
-                    .as_ref()
-                    .map_or(*variable_span, |type_ref| type_ref.span);
                 let symbol = self.symbol(binding_span)?;
                 let variable_type = type_at(self.model, binding_span)?;
                 let start = self.expression(start)?;
@@ -560,15 +553,7 @@ impl Builder<'_> {
                 });
                 self.current = exit;
             }
-            ForHeader::Each {
-                type_ref,
-                variable_span,
-                iterable,
-                ..
-            } => {
-                let binding_span = type_ref
-                    .as_ref()
-                    .map_or(*variable_span, |type_ref| type_ref.span);
+            ForHeader::Each { iterable, .. } => {
                 let symbol = self.symbol(binding_span)?;
                 let vector = self.expression(iterable)?;
                 let vector_ty = expression_type(self.model, iterable)?;

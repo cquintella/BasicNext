@@ -5,7 +5,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 pub use bn_diag as diagnostic;
@@ -14,6 +14,7 @@ pub use bn_types as types;
 
 pub mod ast;
 pub mod binding_resolve;
+pub mod binding_scopes;
 pub mod editor_cache;
 pub mod frontend_session;
 mod host_spec;
@@ -33,6 +34,7 @@ pub use session::{
 };
 pub mod token;
 pub(crate) mod use_version;
+pub mod watch;
 
 #[path = "lowering.rs"]
 pub mod lowering;

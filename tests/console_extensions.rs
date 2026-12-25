@@ -496,7 +496,7 @@ END FUNCTION
         "expected multi-arity diagnostic, got: {err}"
     );
 
-    // 4. B312 regression: EXPORT IMPORT emits zero UNUSED_IMPORT warnings.
+    // 4. Regression: EXPORT IMPORT emits zero UNUSED_IMPORT warnings.
     fs::write(
         dir.join("Palette.bn"),
         "EXPORT CONST RED AS UINT32 = 0xFF0000\n",

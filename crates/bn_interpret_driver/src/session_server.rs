@@ -729,7 +729,7 @@ enum RequestLine {
 }
 
 /// Reads one request line, buffering at most one byte past
-/// `REQUEST_LINE_BYTES` (DEC-70): a client that never sends a newline
+/// `REQUEST_LINE_BYTES`: a client that never sends a newline
 /// cannot grow the server's memory.
 fn read_request_line(input: &mut impl BufRead) -> RequestLine {
     let cap = bn_limits::session::REQUEST_LINE_BYTES;

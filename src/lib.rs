@@ -5,7 +5,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public

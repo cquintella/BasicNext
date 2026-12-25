@@ -39,3 +39,17 @@ fn every_catalog_file_is_embedded() {
     let embedded: Vec<&str> = super::FILES.iter().map(|(domain, _)| *domain).collect();
     assert_eq!(embedded, on_disk);
 }
+
+#[test]
+fn a_key_is_found_only_in_its_domain() {
+    const TABLE: &[(&str, &str, &str)] = &[
+        ("abi", "name", "one"),
+        ("web", "limit", "2"),
+        ("web", "name", "three"),
+    ];
+    assert_eq!(super::find(TABLE, "abi", "name"), Some("one"));
+    assert_eq!(super::find(TABLE, "web", "name"), Some("three"));
+    assert_eq!(super::find(TABLE, "abi", "limit"), None);
+    assert_eq!(super::find(TABLE, "zip", "name"), None);
+    assert_eq!(super::find(&[], "web", "name"), None);
+}

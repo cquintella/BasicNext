@@ -8,7 +8,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::{collections::HashMap, path::PathBuf, process::ExitCode};
@@ -105,7 +105,7 @@ fn read_bounded_message(input: &mut impl std::io::BufRead) -> std::io::Result<Op
     let mut line = String::new();
     loop {
         line.clear();
-        // A header line is read at most one byte past its ceiling (DEC-71).
+        // A header line is read at most one byte past its ceiling.
         let cap = u64::try_from(MAX_HEADER_LINE_BYTES).unwrap_or(u64::MAX);
         let read = std::io::BufRead::read_line(
             &mut std::io::Read::take(&mut *input, cap.saturating_add(1)),

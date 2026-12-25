@@ -15,11 +15,13 @@
     reason = "integration test suite"
 )]
 
+#[cfg(unix)]
+#[path = "support/pty.rs"]
+mod pty;
 #[path = "support/mod.rs"]
 mod support;
 
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 use support::{TestDir, bnc, bni};
@@ -119,56 +121,6 @@ FLUSH TRUE HOST.Keyboard.Flush
 }
 
 #[cfg(unix)]
-#[allow(
-    unsafe_code,
-    reason = "POSIX PTY setup and termios verification in test"
-)]
-fn open_pty_pair() -> (fs::File, fs::File) {
-    use std::ffi::CStr;
-    use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::io::{AsRawFd, FromRawFd};
-
-    // SAFETY: `posix_openpt` returns a new PTY master fd or -1.
-    let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
-    assert!(master_fd >= 0, "posix_openpt failed");
-    // SAFETY: newly created owned fd.
-    let master = unsafe { fs::File::from_raw_fd(master_fd) };
-    // SAFETY: valid PTY master fd.
-    let granted = unsafe { libc::grantpt(master.as_raw_fd()) };
-    assert_eq!(granted, 0, "grantpt failed");
-    // SAFETY: valid PTY master fd.
-    let unlocked = unsafe { libc::unlockpt(master.as_raw_fd()) };
-    assert_eq!(unlocked, 0, "unlockpt failed");
-    // SAFETY: valid PTY master fd; `ptsname` returns a NUL-terminated path.
-    let name_ptr = unsafe { libc::ptsname(master.as_raw_fd()) };
-    assert!(!name_ptr.is_null(), "ptsname returned null");
-    // SAFETY: non-null NUL-terminated string.
-    let name_bytes = unsafe { CStr::from_ptr(name_ptr) }.to_bytes().to_vec();
-    let slave = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(Path::new(std::ffi::OsStr::from_bytes(&name_bytes)))
-        .expect("open PTY slave");
-    (master, slave)
-}
-
-#[cfg(unix)]
-#[allow(
-    unsafe_code,
-    reason = "Reads termios flags on PTY slave to verify restore"
-)]
-fn pty_is_canonical_and_echo(slave: &fs::File) -> bool {
-    use std::os::unix::io::AsRawFd;
-    let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
-    // SAFETY: queries termios on open PTY slave fd.
-    let rc = unsafe { libc::tcgetattr(slave.as_raw_fd(), term.as_mut_ptr()) };
-    assert_eq!(rc, 0, "tcgetattr on PTY slave failed");
-    // SAFETY: initialized by `tcgetattr`.
-    let term = unsafe { term.assume_init() };
-    (term.c_lflag & (libc::ICANON | libc::ECHO)) == (libc::ICANON | libc::ECHO)
-}
-
-#[cfg(unix)]
 fn run_pty_interaction(
     mut cmd: Command,
     kitty_env: &str,
@@ -177,9 +129,9 @@ fn run_pty_interaction(
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
 
-    let (mut master, slave) = open_pty_pair();
+    let (mut master, slave) = pty::open_pair();
     assert!(
-        pty_is_canonical_and_echo(&slave),
+        pty::is_canonical_with_echo(&slave),
         "PTY must start in canonical+echo mode"
     );
     let stdin_slave = slave.try_clone().expect("clone PTY slave");
@@ -217,7 +169,7 @@ fn run_pty_interaction(
         String::from_utf8_lossy(&output.stdout)
     );
     assert!(
-        pty_is_canonical_and_echo(&slave),
+        pty::is_canonical_with_echo(&slave),
         "PTY canonical+echo mode was NOT restored on child exit!"
     );
     String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
@@ -333,10 +285,10 @@ fn run_pty_interaction_with_stdout_pty(
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::Stdio;
 
-    let (mut in_master, in_slave) = open_pty_pair();
-    let (mut out_master, out_slave) = open_pty_pair();
+    let (mut in_master, in_slave) = pty::open_pair();
+    let (mut out_master, out_slave) = pty::open_pair();
     assert!(
-        pty_is_canonical_and_echo(&in_slave),
+        pty::is_canonical_with_echo(&in_slave),
         "stdin PTY must start in canonical+echo mode"
     );
     let stdin_slave = in_slave.try_clone().expect("clone stdin PTY slave");
@@ -408,7 +360,7 @@ fn run_pty_interaction_with_stdout_pty(
         "child failed ({status:?}): stdout={stdout_text:?} stderr={stderr_log:?}"
     );
     assert!(
-        pty_is_canonical_and_echo(&in_slave),
+        pty::is_canonical_with_echo(&in_slave),
         "PTY canonical+echo mode was NOT restored on child exit!"
     );
     (stdout_text, stderr_log)
@@ -630,8 +582,8 @@ END FUNCTION
         }),
         ("bnc", Command::new(&binary_path)),
     ] {
-        let (_master, slave) = open_pty_pair();
-        assert!(pty_is_canonical_and_echo(&slave));
+        let (_master, slave) = pty::open_pair();
+        assert!(pty::is_canonical_with_echo(&slave));
         let stdin_slave = slave.try_clone().expect("clone PTY slave");
         // The program keeps an interrupt it was started to ignore (a background
         // job, `nohup`), so a harness that starts this test that way would
@@ -663,7 +615,7 @@ END FUNCTION
             }
         }
         assert!(
-            !pty_is_canonical_and_echo(&slave),
+            !pty::is_canonical_with_echo(&slave),
             "{label} should have entered raw/cbreak mode before SIGINT"
         );
         let pid = i32::try_from(child.id()).expect("pid fits i32");
@@ -676,7 +628,7 @@ END FUNCTION
             "{label} should terminate on SIGINT, got {status:?}"
         );
         assert!(
-            pty_is_canonical_and_echo(&slave),
+            pty::is_canonical_with_echo(&slave),
             "{label} did NOT restore canonical+echo mode on SIGINT!"
         );
     }
@@ -802,18 +754,6 @@ const KITTY_ANSWER: &[u8] = b"\x1b[?0u\x1b[?62;22c";
 #[cfg(unix)]
 const KITTY_PUSH_PREFIX: &str = "\x1b[>";
 
-#[cfg(unix)]
-#[allow(unsafe_code, reason = "Reads termios local flags of a PTY slave")]
-fn pty_local_flags(slave: &fs::File) -> libc::tcflag_t {
-    use std::os::unix::io::AsRawFd;
-    let mut term = std::mem::MaybeUninit::<libc::termios>::uninit();
-    // SAFETY: queries termios on an open PTY slave fd.
-    let rc = unsafe { libc::tcgetattr(slave.as_raw_fd(), term.as_mut_ptr()) };
-    assert_eq!(rc, 0, "tcgetattr on PTY slave failed");
-    // SAFETY: initialized by `tcgetattr`.
-    unsafe { term.assume_init() }.c_lflag
-}
-
 /// Result of one decided-rules PTY session.
 #[cfg(unix)]
 struct RulesSession {
@@ -834,8 +774,8 @@ fn run_rules_session(
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::Stdio;
 
-    let (mut in_master, in_slave) = open_pty_pair();
-    let (mut out_master, out_slave) = open_pty_pair();
+    let (mut in_master, in_slave) = pty::open_pair();
+    let (mut out_master, out_slave) = pty::open_pair();
     let mut responder = in_master.try_clone().expect("clone stdin PTY master");
     let stdin_slave = in_slave.try_clone().expect("clone stdin PTY slave");
     let stdout_slave = out_slave.try_clone().expect("clone stdout PTY slave");
@@ -889,7 +829,7 @@ fn run_rules_session(
                 break;
             }
         }
-        lflag_at_first_marker.get_or_insert_with(|| pty_local_flags(&in_slave));
+        lflag_at_first_marker.get_or_insert_with(|| pty::local_flags(&in_slave));
         if !send_bytes.is_empty() {
             in_master.write_all(send_bytes).expect("write keys to PTY");
             in_master.flush().expect("flush PTY master");
@@ -903,7 +843,7 @@ fn run_rules_session(
         "child failed ({status:?}): stdout={stdout:?} stderr={stderr_log:?}"
     );
     assert!(
-        pty_is_canonical_and_echo(&in_slave),
+        pty::is_canonical_with_echo(&in_slave),
         "PTY canonical+echo mode was NOT restored on child exit"
     );
     RulesSession {
@@ -1082,7 +1022,7 @@ fn wait_for_stop(pid: libc::pid_t, limit: std::time::Duration) -> bool {
 fn wait_for_raw(slave: &fs::File, limit: std::time::Duration) -> bool {
     let start = std::time::Instant::now();
     while start.elapsed() < limit {
-        if !pty_is_canonical_and_echo(slave) {
+        if !pty::is_canonical_with_echo(slave) {
             return true;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1109,7 +1049,7 @@ fn spawn_job_control_child(
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
-    let (master, slave) = open_pty_pair();
+    let (master, slave) = pty::open_pair();
     let stdin_slave = slave.try_clone().expect("clone PTY slave");
     let default_job_signals = || {
         // A job of its own, like a shell job: a stop signal sent to an orphaned
@@ -1164,7 +1104,7 @@ fn decided_rules_sigtstp_restores_and_sigcont_reapplies_discarding_input() {
         // SAFETY: signals the spawned test child.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGTSTP) }, 0);
         let stopped = wait_for_stop(pid, Duration::from_secs(2));
-        let restored = pty_is_canonical_and_echo(&slave);
+        let restored = pty::is_canonical_with_echo(&slave);
         master.write_all(b"x").expect("type while stopped");
         master.flush().expect("flush PTY master");
         // SAFETY: signals the spawned test child.
@@ -1189,7 +1129,7 @@ fn decided_rules_sigtstp_restores_and_sigcont_reapplies_discarding_input() {
             "{label}: input typed while stopped was not discarded: {stdout:?}"
         );
         assert!(
-            pty_is_canonical_and_echo(&slave),
+            pty::is_canonical_with_echo(&slave),
             "{label}: not restored at exit"
         );
     }
@@ -1227,7 +1167,7 @@ fn decided_rules_sigterm_while_stopped_leaves_the_terminal_restored() {
             let status = child.wait().expect("wait child");
             assert!(!status.success(), "{label} round {round}: survived SIGTERM");
             assert!(
-                pty_is_canonical_and_echo(&slave),
+                pty::is_canonical_with_echo(&slave),
                 "{label} round {round}: SIGTERM while stopped left keyboard mode"
             );
         }
@@ -1248,7 +1188,7 @@ fn decided_rules_sigquit_restores_before_its_default_action() {
         let status = child.wait().expect("wait child");
         assert!(!status.success(), "{label}: survived SIGQUIT: {status:?}");
         assert!(
-            pty_is_canonical_and_echo(&slave),
+            pty::is_canonical_with_echo(&slave),
             "{label}: SIGQUIT left the terminal in keyboard mode"
         );
     }
@@ -1260,7 +1200,7 @@ fn decided_rules_sigquit_restores_before_its_default_action() {
 fn run_on_pty_and_inspect(mut cmd: Command) -> (std::process::ExitStatus, String, bool) {
     use std::process::Stdio;
 
-    let (_master, slave) = open_pty_pair();
+    let (_master, slave) = pty::open_pair();
     let stdin_slave = slave.try_clone().expect("clone PTY slave");
     let output = cmd
         .env_remove("BN_KEYBOARD_KITTY")
@@ -1270,7 +1210,7 @@ fn run_on_pty_and_inspect(mut cmd: Command) -> (std::process::ExitStatus, String
         .output()
         .expect("run child on a stdin PTY");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    (output.status, stdout, pty_is_canonical_and_echo(&slave))
+    (output.status, stdout, pty::is_canonical_with_echo(&slave))
 }
 
 /// A program that enters keyboard mode, proves it did, then leaves by `ending`.

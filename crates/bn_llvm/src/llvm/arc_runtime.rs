@@ -361,7 +361,7 @@ fn drop_function(module: &Module, class: &str, exits: EarlyExits) -> LlvmFunctio
             vec![(LlvmType::Ptr, reg("object"))],
         ));
     }
-    for (v_idx, offset) in super::layout::vector_field_offsets(module, class)
+    for (v_idx, (offset, ty)) in super::layout::vector_fields(module, class)
         .into_iter()
         .enumerate()
     {
@@ -389,11 +389,12 @@ fn drop_function(module: &Module, class: &str, exits: EarlyExits) -> LlvmFunctio
                 crate::layout::VECTOR_BUFFER_FIELD_INDEX,
             ),
         );
-        run.push(LlvmInst::call(
-            LlvmType::Void,
-            "free",
-            vec![(LlvmType::Ptr, reg(&fbuf))],
-        ));
+        let tag = format!("vfield_{v_idx}");
+        let (registers, free) = super::vectors::free_steps(module, &ty, &tag, reg(&fbuf));
+        for (register, value) in registers {
+            run.push_assign(&register, value);
+        }
+        run.push(free);
     }
     run.terminate(LlvmInst::Ret { val: None });
     function
@@ -532,8 +533,7 @@ fn weak_read() -> LlvmFunction {
 #[path = "arc_witness.rs"]
 mod arc_witness;
 pub(crate) use arc_witness::{
-    emit_witness_glue, struct_copy_storage_witness_name, struct_copy_witness_name,
-    struct_destroy_storage_witness_name, struct_destroy_witness_name,
+    emit_witness_glue, struct_copy_storage_witness_name, struct_destroy_storage_witness_name,
 };
 
 /// The ARC glue of a module whose objects and regions use the core;

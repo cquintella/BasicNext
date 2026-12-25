@@ -293,8 +293,10 @@ pub fn run_loaded(
         ExitCode::from(exit_code)
     } else {
         let host = host.with_hosts(crate::hosts::live_stdout_hosts());
-        let mut stdout =
-            io::BufWriter::with_capacity(bn_rt::MAX_PENDING_CONSOLE_BYTES, io::stdout());
+        let mut stdout = io::BufWriter::with_capacity(
+            bn_rt::MAX_PENDING_CONSOLE_BYTES,
+            bn_rt::StandardStream::Output,
+        );
         let mut input = JupyterInput {
             input: stdin.lock(),
             notify: interpreter.jupyter_stdin,
@@ -308,6 +310,8 @@ pub fn run_loaded(
         );
         let _ = stdout.flush();
         let code = match run_result {
+            // Text lost where no statement was left to stop at.
+            Ok(_) if bn_rt::report_lost_output() => ExitCode::FAILURE,
             Ok(code) => ExitCode::from(code),
             Err(diagnostic) => {
                 eprintln!(
