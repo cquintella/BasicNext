@@ -15,6 +15,20 @@ pub(super) fn is_stop_check(instruction: &Instruction) -> bool {
     )
 }
 
+/// Whether `instruction` ends a binding or a temporary, or checks a `STOP` in
+/// the `DESTRUCTOR` that ran: no statement of the program, though its span is
+/// that of the declaration. `RELEASE` begins with an `EndBinding`.
+fn is_cleanup(instruction: &Instruction, values: &ValueSlots) -> bool {
+    match instruction {
+        Instruction::Take { .. } | Instruction::Release { .. } => true,
+        Instruction::Call { callee, span, .. } => {
+            matches!(value(values, *callee, *span), Ok(Value::Function(name))
+                if name.as_ref() == bn_ir::names::STOPPING)
+        }
+        _ => is_stop_check(instruction),
+    }
+}
+
 fn instruction_kind_name(instruction: &Instruction) -> &'static str {
     match instruction {
         Instruction::Constant { .. } => "Constant",
@@ -162,6 +176,9 @@ impl Executor<'_, '_> {
                 bn_catalog::text("frontend", "msg.session_cancelled"),
                 instruction.span(),
             ));
+        }
+        if is_cleanup(instruction, values) {
+            return Ok(());
         }
         // The controller leaves its place while it reads the executor.
         let Some(control) = self.debug_control.take() else {

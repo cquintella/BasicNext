@@ -127,7 +127,9 @@ breakpoint does not exist.
   `PRINT` writes for it, or its error message when it fails.
 
 The program hits a breakpoint when it comes to the line; coming back from a call
-the line made is not another hit. A source holds at most 1024 breakpoints, one a
+the line made is not another hit. The end of a binding is not a statement: no
+breakpoint and no step stops at the release of what a block declared, only in the
+`DESTRUCTOR` it runs. A source holds at most 1024 breakpoints, one a
 line, and those of a session take at most 16 MiB of memory. Each breakpoint of a
 request is answered, in the order of the request; one without a line above 0, a
 second one of a line and one past those limits are answered `verified: false`
