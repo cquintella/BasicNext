@@ -28,4 +28,7 @@ done
 cd "$script_directory/.."
 source "$script_directory/build-test-prereqs.sh"
 prepare_test_artifacts "${build_options[@]+"${build_options[@]}"}"
+# The cells of a matrix test are independent programs: four at a time (fewer on a
+# smaller machine) take about a quarter of the time of one by one.
+export BN_TEST_MATRIX_JOBS=${BN_TEST_MATRIX_JOBS:-4}
 exec cargo test --locked "${arguments[@]+"${arguments[@]}"}"

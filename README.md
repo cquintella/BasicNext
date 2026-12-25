@@ -342,9 +342,9 @@ proposal and changes the specification, with examples, before the code.
 
 
 The full `scripts/test-battery.sh` includes documentation tests by default;
-`DOCTESTS=0` explicitly skips them. Conformance matrices run serially by
-default even when they contain many cells. Set `BN_TEST_MATRIX_JOBS` to a
-positive integer to opt into parallel cells, capped at the available CPU
-count. `JOBS` and `THREADS` control test binaries and libtest threads in the
-battery separately. Fuzzing remains an explicit, separate run as described
-in [`fuzz/README.md`](fuzz/README.md).
+`DOCTESTS=0` explicitly skips them. The cells of the conformance matrices run
+one by one there and with `cargo test`, and four at a time with
+`scripts/test.sh`. Set `BN_TEST_MATRIX_JOBS` to a positive integer to choose
+the number, capped at the available CPU count. `JOBS` and `THREADS` control
+test binaries and libtest threads in the battery separately. Fuzzing remains
+an explicit, separate run as described in [`fuzz/README.md`](fuzz/README.md).
