@@ -16,6 +16,9 @@ mod finished_tasks;
 #[path = "support/migration_target.rs"]
 mod migration_target;
 #[cfg(unix)]
+#[path = "support/pty.rs"]
+mod pty;
+#[cfg(unix)]
 #[path = "support/resident.rs"]
 mod resident;
 #[path = "support/mod.rs"]

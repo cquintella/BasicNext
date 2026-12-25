@@ -141,6 +141,12 @@ finished task wrote is always there. `support/finished_tasks.rs` holds the BN
 source that proves, without a clock, that a task has finished; `eprint` uses it
 too.
 
+### `keyboard_harness` — the terminal of the keyboard tests
+
+Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
+threads open 1600 terminals and run 200 children: each test keeps its own
+terminal. `support/pty.rs` is the only place that opens one.
+
 ### `gate_mutations` — mutation tests of the gate checkers
 
 Type: integration, mutates the checker copies of an isolated tree. When:
