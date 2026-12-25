@@ -519,7 +519,6 @@ const LOAD_REFUSED_EXIT: i32 = 2;
 )]
 #[expect(
     clippy::exit,
-    clippy::print_stderr,
     reason = "a refused native provider stops the compiled executable before Start with exit 2"
 )]
 #[unsafe(no_mangle)]
@@ -601,7 +600,7 @@ pub extern "C" fn bn_rt_native_load_provider(
         ) {
             Ok(loaded) => loaded,
             Err(refusal) => {
-                eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
+                crate::trap_abi::write_report(&bn_native_loader::format_diagnostic(&refusal));
                 std::process::exit(LOAD_REFUSED_EXIT);
             }
         };

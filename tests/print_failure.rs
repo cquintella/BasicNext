@@ -30,6 +30,7 @@ const MANY_LINES: &str = "FUNCTION Start() AS VOID\n    FOR i AS INTEGER = 1 TO 
 const ERROR_LINE: &str =
     "FUNCTION Start() AS VOID\n    EPRINT \"gone\"\n    PRINT \"after\"\nEND FUNCTION\n";
 const TASK_LINE: &str = "ASYNC FUNCTION Work() AS INTEGER OR Error\n    PRINT \"from the task\"\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET task AS Task OR Error = ASYNC Work()\n    IF task IS Error THEN\n        RETURN\n    END IF\n    LET got AS INTEGER OR Error = AWAIT task(20000)\n    IF got IS Error THEN\n        STOP 3\n    END IF\nEND FUNCTION\n";
+const OWN_FILE: &str = "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\n    LET file AS FS.File OR Error = FS.Open(\"data\", FS.WRITE)\n    IF file IS FS.File THEN\n        file.Write(\"mine\")\n        LET values AS INTEGER[2] = [1, 2]\n        LET at AS INTEGER = 0\n        WHILE at < 5\n            at = at + 1\n            LET got AS INTEGER = values[at]\n        END WHILE\n    END IF\nEND FUNCTION\n";
 const SILENT: &str = "FUNCTION Start() AS VOID\nEND FUNCTION\n";
 
 /// Runs `source` in the three modes, each through `redirection` of a shell.
@@ -86,6 +87,23 @@ fn an_output_closed_before_the_start_is_an_error() {
 fn an_error_stream_closed_before_the_start_is_an_error() {
     // Nothing can be reported there: the status tells.
     stops(ERROR_LINE, "PROGRAM 2>&-", false);
+}
+
+/// The descriptor is there, but nobody can write to it.
+#[test]
+fn an_output_open_for_reading_only_is_an_error() {
+    stops(ONE_LINE, "PROGRAM 1< /dev/null", true);
+    stops(ERROR_LINE, "PROGRAM 2< /dev/null", false);
+}
+
+/// With no error stream its number goes to the first file the program opens.
+#[test]
+fn a_report_does_not_go_to_a_file_of_the_program() {
+    for (mode, output) in in_every_mode(OWN_FILE, "PROGRAM 2>&-; status=$?; cat data; exit $status")
+    {
+        assert_eq!(output.status.code(), Some(1), "{mode}: {output:?}");
+        assert_eq!(output.stdout, b"mine", "{mode}: {output:?}");
+    }
 }
 
 /// The text of a task is written by its caller, where no `PRINT` is left to stop.

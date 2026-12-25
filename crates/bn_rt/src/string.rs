@@ -290,7 +290,7 @@ fn header_mut<'a>(ptr: *mut c_char) -> Option<&'a StringHeader> {
 fn trap_count(key: &'static str) -> ! {
     trap_abi::mark_trapped();
     let message = bn_catalog::text("string", key);
-    let _ = writeln!(std::io::stderr(), "{message}");
+    trap_abi::write_report(message);
     std::process::exit(1);
 }
 

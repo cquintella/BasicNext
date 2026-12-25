@@ -18,7 +18,6 @@
 use std::borrow::Cow;
 use std::ffi::c_void;
 use std::fmt;
-use std::io::Write as _;
 
 #[path = "arc/library_share.rs"]
 mod library_share;
@@ -259,7 +258,7 @@ impl ArcCore {
     fn write_trace(&self, event: &str, id: ObjectId, at: Site) {
         let slot = &self.slots[id.index()];
         let line = trace_line(event, &slot.class, id, slot.strong, at);
-        let _ = writeln!(std::io::stderr().lock(), "{line}");
+        crate::trap_abi::write_report(&line);
     }
 
     /// Records a new object of `class` at `address` (zero when the backend
