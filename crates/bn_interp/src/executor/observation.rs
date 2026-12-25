@@ -60,7 +60,9 @@ fn instruction_kind_name(instruction: &Instruction) -> &'static str {
 struct PausedFrame<'a, 'module, 'debug> {
     executor: &'a Executor<'module, 'debug>,
     function: &'a Function,
+    instruction: &'a Instruction,
     symbols: &'a SymbolSlots,
+    values: &'a ValueSlots,
     span: Span,
 }
 
@@ -68,6 +70,28 @@ impl crate::DebugPause for PausedFrame<'_, '_, '_> {
     fn view(&self) -> DebugView {
         self.executor
             .debug_view(self.function, self.symbols, self.span)
+    }
+
+    fn bindings(&self) -> crate::KeptBindings {
+        self.executor
+            .debug_bindings(self.function, self.symbols, self.span)
+    }
+
+    fn may_wait(&self) -> bool {
+        match self.instruction {
+            Instruction::DispatchAwait { .. }
+            | Instruction::DispatchSubmit { .. }
+            | Instruction::Input { .. } => true,
+            Instruction::Call {
+                callee, arguments, ..
+            } => {
+                let receiver = arguments.first();
+                let receiver = receiver.and_then(|id| value(self.values, *id, self.span).ok());
+                matches!(value(self.values, *callee, self.span), Ok(Value::Function(name))
+                    if self.executor.calls_outside(name, receiver))
+            }
+            _ => false,
+        }
     }
 
     fn evaluate(
@@ -97,6 +121,17 @@ impl Executor<'_, '_> {
             || self.cancel_flag.is_some()
     }
 
+    /// Whether a call of `name` on `receiver` leaves the program: one of a
+    /// library or of `HOST`, or a method of what one of them gave.
+    fn calls_outside(&self, name: &str, receiver: Option<&Value>) -> bool {
+        use bn_ir::callee::Callee;
+        match self.callees().callee(name) {
+            Some(Callee::Library { .. } | Callee::Host { .. }) => true,
+            Some(Callee::Virtual { .. }) => !matches!(receiver, Some(Value::Object { .. })),
+            Some(Callee::Function { .. } | Callee::Super(_) | Callee::Builtin) | None => false,
+        }
+    }
+
     /// Reports `instruction` to whoever watches the run, before it executes:
     /// the debugger hook, the tracer, the cancel flag and the debug
     /// controller, in that order.
@@ -106,6 +141,7 @@ impl Executor<'_, '_> {
         function: &Function,
         instruction: &Instruction,
         symbols: &SymbolSlots,
+        values: &ValueSlots,
     ) -> Result<(), Diagnostic> {
         if let Some(hook) = self.debug_hook.as_deref_mut() {
             hook(&function.name, instruction.span());
@@ -135,7 +171,9 @@ impl Executor<'_, '_> {
         let pause = PausedFrame {
             executor: self,
             function,
+            instruction,
             symbols,
+            values,
             span,
         };
         let decision = control(&function.name, self.call_depth, span, &pause);

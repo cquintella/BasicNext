@@ -63,6 +63,10 @@ pub mod debug {
     /// read (ide-tooling.md).
     pub const THREAD_EVENTS_PENDING: usize = 1024;
 
+    /// Milliseconds a request waits for a thread of a stopped program to come
+    /// to its next statement (ide-tooling.md).
+    pub const THREAD_STOP_MILLISECONDS: u64 = 1000;
+
     /// Bytes of an expression `evaluate` reads (ide-tooling.md).
     pub const EXPRESSION_BYTES: usize = 4096;
 

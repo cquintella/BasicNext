@@ -11,21 +11,17 @@ use super::breakpoints::{Registry, arrive};
 use super::conditions::Arrival;
 use super::evaluation::answer_asked;
 use super::output::ProgramOutput;
-use super::views::MessageList;
-use super::{DebugFrame, LOG_CATEGORY, SessionState, SharedSession, StepMode, headline};
+use super::threads::{Numbers, START, SharedStack, Standing, Thread, line_of};
+use super::{LOG_CATEGORY, SessionState, SharedSession, StepMode, headline};
 use bn_frontend::binding_scopes::BindingScopes;
 use bn_frontend::prepare::Prepared;
-use bn_interp::{DebugDecision, DebugPause, DebugRun, DebugTrapFrame, Debugger};
+use bn_interp::{DebugDecision, DebugPause, DebugRun, DebugTrapFrame, DebugView, Debugger};
 use bn_limits::debug::THREAD_EVENTS_PENDING;
 use bn_source::{SourceId, Span};
-use serde_json::{Value, json};
-use std::cell::RefCell;
+use serde_json::json;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-
-/// The number of the run of `Start`.
-pub(super) const START: u64 = 1;
-const START_NAME: &str = "Start";
 
 /// The program under the debugger, shared by its runs.
 pub(super) struct Debuggee {
@@ -98,6 +94,7 @@ impl Debugger for Runs {
         // A poisoned session ends the run at its first statement.
         // One that begins after the end of the program is no thread either.
         let mut number = 0;
+        let stack = SharedStack::default();
         if let Ok(state) = lock.lock()
             && let Ok(mut state) = condvar.wait_while(state, |state| {
                 state.events.len() >= THREAD_EVENTS_PENDING
@@ -108,11 +105,12 @@ impl Debugger for Runs {
         {
             number = state.last_run.max(START) + 1;
             state.last_run = number;
-            state.runs.insert(number, format!("{name} #{number}"));
+            let thread = Thread::new(format!("{name} #{number}"), stack.clone());
+            state.runs.insert(number, thread);
             thread_event(&mut state, "started", number);
             condvar.notify_all();
         }
-        Box::new(Run::new(Arc::clone(&self.0), number))
+        Box::new(Run::new(Arc::clone(&self.0), number, stack))
     }
 }
 
@@ -129,93 +127,19 @@ pub(super) fn end_runs(state: &mut SessionState) {
     state.terminate = true;
     state.paused = false;
     for number in std::mem::take(&mut state.runs).into_keys() {
-        thread_event(state, "exited", number);
-    }
-}
-
-/// The live threads, as many as one message holds.
-pub(super) fn threads_response(session: &SharedSession) -> Value {
-    let mut threads = MessageList::default();
-    threads.push(json!({"id": START, "name": START_NAME}));
-    if let Ok(state) = session.0.lock() {
-        for (number, name) in &state.runs {
-            if !threads.push(json!({"id": number, "name": name})) {
-                break;
-            }
+        if number != START {
+            thread_event(state, "exited", number);
         }
     }
-    json!({"threads": threads.into_values()})
-}
-
-/// The functions a run is in, the innermost in `frame`.
-#[derive(Default)]
-struct Stack {
-    frame: Option<DebugFrame>,
-    callers: Vec<DebugFrame>,
-}
-
-impl Stack {
-    /// Moves to the statement the run comes to and tells whether that is a new
-    /// line, depth or function, and whether a call only came back to the line
-    /// that made it. The frame is updated in place: the name is copied only
-    /// when the function changes, the bindings only when the program stops.
-    fn advance(&mut self, function: &str, depth: usize, span: Span) -> (bool, bool) {
-        let line = line_of(span);
-        let source = span.start().source_id;
-        if self.frame.as_ref().is_some_and(|frame| frame.depth < depth)
-            && let Some(mut caller) = self.frame.take()
-        {
-            caller.view = None;
-            self.callers.push(caller);
-        }
-        let mut returned = false;
-        while let Some(caller) = self.callers.pop_if(|caller| caller.depth >= depth) {
-            returned = caller.depth == depth
-                && caller.line == line
-                && caller.source == source
-                && caller.function == function;
-        }
-        if let Some(current) = self.frame.as_mut() {
-            let same_function = current.function == function;
-            let changed = line != current.line
-                || depth != current.depth
-                || source != current.source
-                || !same_function;
-            if !same_function {
-                function.clone_into(&mut current.function);
-            }
-            current.depth = depth;
-            current.line = line;
-            current.source = source;
-            current.view = None;
-            return (changed, returned);
-        }
-        self.frame = Some(DebugFrame {
-            function: function.to_owned(),
-            depth,
-            line,
-            source,
-            view: None,
-        });
-        (true, false)
-    }
-
-    /// Exchanges this stack with the one the session shows.
-    const fn exchange(&mut self, state: &mut SessionState) {
-        std::mem::swap(&mut self.frame, &mut state.frame);
-        std::mem::swap(&mut self.callers, &mut state.callers);
-    }
-}
-
-fn line_of(span: Span) -> u64 {
-    u64::try_from(span.start().line).unwrap_or(u64::MAX)
 }
 
 /// One run of the program's code; its thread ends with it.
 pub(super) struct Run {
     debuggee: Arc<Debuggee>,
     number: u64,
-    stack: RefCell<Stack>,
+    stack: SharedStack,
+    /// The instruction it made last may wait.
+    waited: Cell<bool>,
     log: ProgramOutput,
 }
 
@@ -223,27 +147,74 @@ pub(super) struct Run {
 type Running<'a> = Option<MutexGuard<'a, SessionState>>;
 
 impl Run {
-    pub(super) fn new(debuggee: Arc<Debuggee>, number: u64) -> Self {
+    /// The run of `Start`, a thread from here on.
+    pub(super) fn start(debuggee: Arc<Debuggee>) -> Self {
+        let stack = SharedStack::default();
+        if let Ok(mut state) = debuggee.session.0.lock() {
+            let thread = Thread::new(String::new(), stack.clone());
+            state.runs.insert(START, thread);
+        }
+        Self::new(debuggee, START, stack)
+    }
+
+    fn new(debuggee: Arc<Debuggee>, number: u64, stack: SharedStack) -> Self {
         let log = ProgramOutput::new(Arc::clone(&debuggee.session), LOG_CATEGORY);
         Self {
             debuggee,
             number,
-            stack: RefCell::default(),
+            stack,
+            waited: Cell::new(false),
             log,
         }
     }
 
     /// Waits while the program is stopped, and until the run it stopped in has
-    /// its stack back; `None` when the program ends.
-    fn running(&self) -> Running<'_> {
+    /// its stack back; `None` when the program ends. With the `pause` of its
+    /// next statement, this run shows its bindings and answers the client there.
+    fn running(&self, pause: Option<&dyn DebugPause>) -> Running<'_> {
         let (lock, condvar) = &*self.debuggee.session;
-        let state = lock.lock().ok()?;
-        let state = condvar
-            .wait_while(state, |state| {
-                (state.paused || state.frame.is_some()) && !state.terminate
-            })
-            .ok()?;
+        let mut state = lock.lock().ok()?;
+        let mut shown = false;
+        while (state.paused || state.frame.is_some()) && !state.terminate {
+            if let Some(pause) = pause.filter(|_| state.paused) {
+                if !shown {
+                    self.show(pause.view());
+                    self.stand(&mut state, Standing::Stopped);
+                    shown = true;
+                }
+                self.answer(&mut state, pause);
+            }
+            state = condvar.wait(state).ok()?;
+        }
+        if shown {
+            self.stand(&mut state, Standing::Moving);
+        }
         (!state.terminate).then_some(state)
+    }
+
+    /// Tells the session, and who waits for this run to stand still, where it is.
+    fn stand(&self, state: &mut SessionState, standing: Standing) {
+        if let Some(thread) = state.runs.get_mut(&self.number) {
+            thread.standing = standing;
+            // Only a stopped program has a client that waits for this.
+            if state.paused {
+                self.debuggee.session.1.notify_all();
+            }
+        }
+    }
+
+    /// Keeps `view` as what the innermost frame shows.
+    fn show(&self, view: DebugView) {
+        if let Some(frame) = self.stack.lock().frame.as_mut() {
+            frame.view = Some(view);
+        }
+    }
+
+    /// Answers the expression the client asked of this run, if there is one.
+    fn answer(&self, state: &mut SessionState, pause: &dyn DebugPause) {
+        if answer_asked(state, self.number, &self.debuggee.prepared, pause) {
+            self.debuggee.session.1.notify_all();
+        }
     }
 
     /// Whether the step the client asked for ends here.
@@ -255,7 +226,7 @@ impl Run {
         line_changed: bool,
         span: Span,
     ) -> bool {
-        if state.stopped.unwrap_or(START) != self.number {
+        if state.stopped_thread() != self.number {
             return false;
         }
         match state.step {
@@ -282,12 +253,12 @@ impl Run {
         pause: Option<&dyn DebugPause>,
     ) -> Running<'run> {
         let condvar = &self.debuggee.session.1;
-        let mut stack = self.stack.borrow_mut();
-        if let (Some(frame), Some(pause)) = (stack.frame.as_mut(), pause) {
-            frame.view = Some(pause.view());
+        if let Some(pause) = pause {
+            self.show(pause.view());
         }
-        stack.exchange(&mut state);
+        self.stack.lock().exchange(&mut state);
         state.stopped = Some(self.number);
+        state.numbers = Numbers::default();
         state.started = true;
         state.step = None;
         state.pause_requested = false;
@@ -303,14 +274,12 @@ impl Run {
             .push(json!({"type": "event", "event": "stopped", "body": body}));
         condvar.notify_all();
         while state.paused && !state.terminate {
-            if let Some(pause) = pause
-                && answer_asked(&mut state, &self.debuggee.prepared, pause)
-            {
-                condvar.notify_all();
+            if let Some(pause) = pause {
+                self.answer(&mut state, pause);
             }
             state = condvar.wait(state).ok()?;
         }
-        stack.exchange(&mut state);
+        self.stack.lock().exchange(&mut state);
         condvar.notify_all();
         (!state.terminate).then_some(state)
     }
@@ -319,11 +288,14 @@ impl Run {
     /// client turned the filter on: each frame the error left gets its
     /// bindings, matched by call depth.
     pub(super) fn fail(&self, error: &bn_diag::Diagnostic, frames: &[DebugTrapFrame]) {
-        let Some(mut state) = self.running().filter(|state| state.stop_on_runtime_error) else {
+        let Some(mut state) = self
+            .running(None)
+            .filter(|state| state.stop_on_runtime_error)
+        else {
             return;
         };
         {
-            let stack = &mut *self.stack.borrow_mut();
+            let stack = &mut *self.stack.lock();
             for frame in stack.frame.iter_mut().chain(&mut stack.callers) {
                 frame.view = frames
                     .iter()
@@ -345,13 +317,18 @@ impl Run {
         pause: &dyn DebugPause,
     ) -> Running<'_> {
         let debuggee = &*self.debuggee;
+        if self.waited.replace(false) {
+            // It is shown inside its call until the program goes on.
+            let mut state = self.running(None)?;
+            self.stand(&mut state, Standing::Moving);
+        }
         let (before, line_changed, returned) = {
-            let mut stack = self.stack.borrow_mut();
+            let mut stack = self.stack.lock();
             let before = stack.frame.as_ref().map_or(0, |frame| frame.depth);
             let (line_changed, returned) = stack.advance(function, depth, span);
             (before, line_changed, returned)
         };
-        let mut state = self.running()?;
+        let mut state = self.running(Some(pause))?;
         let arrival = match debuggee.keys.get(&span.start().source_id) {
             Some(keys) if line_changed && !returned => {
                 arrive(&debuggee.breakpoints, keys, span, &debuggee.prepared, pause)
@@ -366,7 +343,7 @@ impl Run {
             Arrival::Log(line) => {
                 drop(state);
                 self.log.send(&line);
-                state = self.running()?;
+                state = self.running(Some(pause))?;
             }
         }
         let at_entry = state.stop_on_entry && !state.started;
@@ -394,11 +371,16 @@ impl DebugRun for Run {
         span: Span,
         pause: &dyn DebugPause,
     ) -> DebugDecision {
-        if self.come_to(function, depth, span, pause).is_some() {
-            DebugDecision::Continue
-        } else {
-            DebugDecision::Terminate
+        let waits = pause.may_wait();
+        let Some(mut state) = self.come_to(function, depth, span, pause) else {
+            return DebugDecision::Terminate;
+        };
+        if waits {
+            self.stack.lock().waiting = Some(pause.bindings());
+            self.stand(&mut state, Standing::Waiting);
+            self.waited.set(true);
         }
+        DebugDecision::Continue
     }
 
     fn reaches(&self, symbol: bn_interp::SymbolId, span: Span) -> bool {
@@ -413,7 +395,9 @@ impl Drop for Run {
             && state.runs.remove(&self.number).is_some()
             && !state.events_closed
         {
-            thread_event(&mut state, "exited", self.number);
+            if self.number != START {
+                thread_event(&mut state, "exited", self.number);
+            }
             condvar.notify_all();
         }
     }

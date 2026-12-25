@@ -7,6 +7,7 @@
 //! the executor calls, the views of a frame, and the frames a runtime
 //! error leaves.
 
+use crate::KeptBindings;
 use bn_diag::Diagnostic;
 use bn_ir::watch::{OperationType, Watch};
 
@@ -54,6 +55,13 @@ pub struct DebugAnswer {
 pub trait DebugPause {
     /// The bindings of the frame and the live objects.
     fn view(&self) -> DebugView;
+
+    /// The bindings alone, to be shown later or never.
+    fn bindings(&self) -> KeptBindings;
+
+    /// Whether the instruction may wait for something outside this run: an
+    /// `AWAIT`, an `INPUT`, a call to a library or to `HOST`.
+    fn may_wait(&self) -> bool;
 
     /// The value of `watch` in the frame; `operation` is the typing rule of
     /// the operators, which the frontend owns.

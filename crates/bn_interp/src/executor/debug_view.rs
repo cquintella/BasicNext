@@ -12,6 +12,40 @@
 use super::ownership::id_of;
 use super::*;
 
+/// The bindings of a frame as they are at an instruction, by name. Keeping them
+/// copies no `STRING` and no vector: their text is made when they are shown.
+#[derive(Clone, Debug)]
+pub struct KeptBindings(Vec<(String, Kept)>);
+
+#[derive(Clone, Debug)]
+enum Kept {
+    Value(Value),
+    /// An object, whose fields only its run reads.
+    Object(DebugVariable),
+}
+
+impl KeptBindings {
+    /// The bindings as a debugger shows them.
+    #[must_use]
+    pub fn shown(self) -> Vec<DebugVariable> {
+        self.0
+            .into_iter()
+            .map(|(name, kept)| match kept {
+                Kept::Value(value) => plain_variable(name, &value),
+                Kept::Object(variable) => variable,
+            })
+            .collect()
+    }
+}
+
+fn plain_variable(name: String, value: &Value) -> DebugVariable {
+    DebugVariable {
+        name,
+        value: debug_text(value),
+        children: Vec::new(),
+    }
+}
+
 impl Executor<'_, '_> {
     /// The frame's bindings and values, and the core's live objects.
     pub(crate) fn debug_view(
@@ -20,21 +54,6 @@ impl Executor<'_, '_> {
         symbols: &SymbolSlots,
         span: Span,
     ) -> DebugView {
-        let frame = self.ownership_frames.last();
-        let mut variables = symbols
-            .iter()
-            .filter(|(symbol, _)| self.is_reached(*symbol, span))
-            .map(|(symbol, value)| {
-                let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
-                let name = function
-                    .symbol_names
-                    .get(&symbol)
-                    .cloned()
-                    .unwrap_or_else(|| format!("symbol#{}", symbol.value()));
-                self.debug_variable(name, value, is_weak)
-            })
-            .collect::<Vec<_>>();
-        variables.sort_by(|left, right| left.name.cmp(&right.name));
         let arc = self
             .arc
             .snapshot()
@@ -45,7 +64,40 @@ impl Executor<'_, '_> {
                 children: Vec::new(),
             })
             .collect();
-        DebugView { variables, arc }
+        DebugView {
+            variables: self.debug_bindings(function, symbols, span).shown(),
+            arc,
+        }
+    }
+
+    /// The frame's bindings, by name.
+    pub(crate) fn debug_bindings(
+        &self,
+        function: &Function,
+        symbols: &SymbolSlots,
+        span: Span,
+    ) -> KeptBindings {
+        let frame = self.ownership_frames.last();
+        let mut bindings = symbols
+            .iter()
+            .filter(|(symbol, _)| self.is_reached(*symbol, span))
+            .map(|(symbol, value)| {
+                let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
+                let name = function
+                    .symbol_names
+                    .get(&symbol)
+                    .cloned()
+                    .unwrap_or_else(|| format!("symbol#{}", symbol.value()));
+                let kept = if matches!(value, Value::Object { .. }) {
+                    Kept::Object(self.debug_variable(name.clone(), value, is_weak))
+                } else {
+                    Kept::Value(value.clone())
+                };
+                (name, kept)
+            })
+            .collect::<Vec<_>>();
+        bindings.sort_by(|left, right| left.0.cmp(&right.0));
+        KeptBindings(bindings)
     }
 
     /// Whether the statement at `span` can name `symbol`.
@@ -58,11 +110,7 @@ impl Executor<'_, '_> {
     /// its value.
     pub(super) fn debug_variable(&self, name: String, value: &Value, weak: bool) -> DebugVariable {
         let Value::Object { handle, class } = value else {
-            return DebugVariable {
-                name,
-                value: debug_text(value),
-                children: Vec::new(),
-            };
+            return plain_variable(name, value);
         };
         let id = id_of(*handle);
         let Some(info) = self.arc.info(id) else {

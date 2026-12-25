@@ -41,6 +41,8 @@ pub use debug::{
     DebugVariable, DebugView, Debugger,
 };
 
+pub use executor::KeptBindings;
+
 mod diagnostics;
 pub mod error_stream;
 mod frame_storage;

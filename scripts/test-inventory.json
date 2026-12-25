@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_dap::test/dap_session::a_program_waiting_for_input_shows_where",
+    "bn_dap::test/tasks_state::a_call_to_host_that_has_not_ended_is_a_wait",
+    "bn_dap::test/tasks_state::a_wait_that_ends_while_the_program_is_stopped_stays_as_it_was",
+    "bn_dap::test/tasks_state::a_thread_that_waits_shows_where_and_evaluates_nothing",
+    "bn_dap::test/tasks_state::frames_of_different_threads_have_different_numbers",
+    "bn_dap::test/tasks_state::each_stopped_task_shows_its_own_stack_and_values",
     "bn::test/programs::task_parity::a_plain_worker_gives_each_result_type",
     "bn_dap::test/conditional_breakpoints::a_breakpoint_stays_when_the_next_request_has_no_answer",
     "bn_dap::test/conditional_breakpoints::a_breakpoint_past_the_most_of_a_source_is_refused",

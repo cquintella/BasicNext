@@ -45,7 +45,9 @@ mod conditions;
 mod evaluation;
 use evaluation::{Evaluation, evaluate};
 mod runs;
-use runs::{Debuggee, Run, Runs, START, end_runs, shown_function, threads_response};
+use runs::{Debuggee, Run, Runs, end_runs, shown_function};
+mod threads;
+use threads::{Numbers, Thread, still, threads_response};
 mod views;
 use views::{
     MessageList, RUNTIME_ERROR_FILTER, exception_info, scopes_response, variables_response,
@@ -98,8 +100,10 @@ struct SessionState {
     callers: Vec<DebugFrame>,
     /// The run the program stopped in last: `Start` until it stops.
     stopped: Option<u64>,
-    /// The live runs but `Start`, by number, each with its name.
-    runs: BTreeMap<u64, String>,
+    /// The live runs, by number.
+    runs: BTreeMap<u64, Thread>,
+    /// How the client names what the other threads show.
+    numbers: Numbers,
     /// The number of the last run but `Start` that began.
     last_run: u64,
     sources: BTreeMap<bn_source::SourceId, std::path::PathBuf>,
@@ -545,7 +549,7 @@ fn execute_prepared(
             return Ok(bn_cli::output::TOOL_ERROR_STATUS);
         }
     };
-    let start = Run::new(debuggee, START);
+    let start = Run::start(debuggee);
     bn_interp::execute_validated_with_host_debugger(
         &prepared.validated,
         &mut *input,
@@ -629,7 +633,7 @@ fn resume_session(session: &SharedSession, step: Option<StepMode>) {
         state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
         state.exception = None;
         state.paused = false;
-        let thread = state.stopped.unwrap_or(START);
+        let thread = state.stopped_thread();
         state
             .events
             .push(json!({"type": "event", "event": "continued", "body": {"threadId": thread, "allThreadsContinued": true}}));
@@ -682,22 +686,27 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
     let thread = arguments
         .and_then(|arguments| arguments.get("threadId"))
         .and_then(Value::as_u64);
-    let Some(state) = session.0.lock().ok().filter(|state| {
-        let stopped = state.stopped.unwrap_or(START);
-        state.paused && thread.is_none_or(|thread| thread == stopped)
-    }) else {
-        return json!({"stackFrames": [], "totalFrames": 0});
-    };
-    let total = usize::from(state.frame.is_some()) + state.callers.len();
+    let asked = thread.unwrap_or_else(|| {
+        let state = session.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stopped_thread()
+    });
+    still(session, asked)
+        .and_then(|mut state| {
+            state.read_stack(asked, |state, frames, total, first| {
+                let page = frames.zip(first..).skip(start).take(levels);
+                json!({"stackFrames": stack_page(state, page), "totalFrames": total})
+            })
+        })
+        .unwrap_or_else(|| json!({"stackFrames": [], "totalFrames": 0}))
+}
+
+/// The frames of one page with their numbers, as many as one message holds.
+fn stack_page<'a>(
+    state: &SessionState,
+    page: impl Iterator<Item = (&'a DebugFrame, u64)>,
+) -> Vec<Value> {
     let mut frames = MessageList::default();
-    for (frame, id) in state
-        .frame
-        .iter()
-        .chain(state.callers.iter().rev())
-        .zip(1_u64..)
-        .skip(start)
-        .take(levels)
-    {
+    for (frame, id) in page {
         let path = state.sources.get(&frame.source);
         let mut value = json!({"id": id, "line": frame.line, "column": 1});
         if let Some(path) = path {
@@ -715,7 +724,7 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
             break;
         }
     }
-    json!({"stackFrames": frames.into_values(), "totalFrames": total})
+    frames.into_values()
 }
 
 fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {

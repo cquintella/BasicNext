@@ -67,6 +67,15 @@ carries `allThreadsStopped: true`, and every other thread stops before its next
 statement. `continue` resumes them all. Time does not stop: the limit of an
 `AWAIT` runs while the program is paused.
 
+While the program is stopped, each thread answers for itself. One stopped before
+a statement gives its stack, the bindings of its innermost frame and, in that
+frame, `evaluate`. One inside an `AWAIT`, an `INPUT` or a call to a library or to
+`HOST` that has not ended is shown at that statement until the program goes on,
+even if the call ends before: its bindings are those of the moment it began to
+wait, without the live objects, and `evaluate` is refused with the reason. A thread that comes to neither within one
+second shows its stack alone. The numbers of frames and variables hold until the
+program goes on.
+
 The breakpoints belong to the program: a count of hits adds those of every
 thread. The end of `Start`, `terminate` and `disconnect` end every thread before
 its next statement. The adapter holds at most 1024 events the client has not
