@@ -130,6 +130,11 @@ pub trait ProcessControl {
         Ok(Box::new(NoSpawnWindow))
     }
 
+    /// Prepares `command` so that its child inherits no descriptor but its
+    /// three streams. Nothing to do where the system creates descriptors
+    /// already marked close-on-exec.
+    fn keep_only_streams(&self, _command: &mut Command) {}
+
     /// Puts a child that was just started, in a process group of its own on
     /// Unix, under containment until the returned tree is dropped.
     ///
@@ -377,11 +382,11 @@ const BUSY_WAIT: Duration = Duration::from_secs(1);
 /// The pause between two tries.
 const BUSY_POLL: Duration = Duration::from_millis(1);
 
-/// Held while a child is started on Apple systems. There a pipe is created first
-/// and marked close-on-exec after it, so a child another thread starts between the
-/// two gets its ends and keeps them open while it lives: the program the pipe
-/// belongs to ends, and its output never does. The other systems create the pipe
-/// already marked.
+/// Held while a child is started on Apple systems. Starting one takes several
+/// descriptors for a moment, and the usual limit there is low: many threads that
+/// start children at once would reach it together, so they take turns. It also
+/// keeps the pipes of one child from another whose `ProcessControl` leaves
+/// descriptors alone.
 fn one_spawn_at_a_time() -> Option<MutexGuard<'static, ()>> {
     static SPAWN: Mutex<()> = Mutex::new(());
     // The lock guards no data, so a thread that panicked with it left nothing wrong.
@@ -457,6 +462,7 @@ fn run_checked(
             0x0000_0004, // CREATE_SUSPENDED
         );
     }
+    control.keep_only_streams(&mut command);
     let (mut child, spawn_window) = start(&mut command, control)?;
     let tree = match control.contain(&child) {
         Ok(tree) => tree,

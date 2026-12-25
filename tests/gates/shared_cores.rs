@@ -339,3 +339,45 @@ fn the_shared_cores_gate_ratchets_bn_rt_modules() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("names a module that is gone"));
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Rule (a): `bn_os_process` may prepare the command `bn_host_exec` hands it, and
+/// neither makes nor starts one; no other file of its crate names a command.
+#[test]
+fn the_shared_cores_gate_lets_process_control_prepare_a_command_only() {
+    const CONTROL: &str = "crates/bn_os_process/src/lib.rs";
+    const PREPARES: &str =
+        "fn prepare(command: &mut std::process::Command) { command.pre_exec(mark); }\n";
+    let root = std::env::temp_dir().join(format!("bn-shared-spawn-{}", std::process::id()));
+    tree(&root, Some((CONTROL, PREPARES)));
+    let prepared = gate(&root);
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    let starts = [
+        "std::process::Command::new(\"x\")",
+        "command.spawn()",
+        "command.output()",
+        "command.status()",
+        "command.exec()",
+        "std::process::Command::spawn(command)",
+        "use std::process::Command as Other;",
+    ];
+    let mut refused: Vec<(&str, String)> = starts
+        .iter()
+        .map(|start| (CONTROL, format!("{PREPARES}fn run() {{ {start} }}\n")))
+        .collect();
+    refused.push(("crates/bn_os_process/src/other.rs", PREPARES.to_owned()));
+    for (path, text) in refused {
+        tree(&root, Some((path, &text)));
+        let output = gate(&root);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "the gate passed: {text}");
+        assert!(
+            stderr.contains(&format!("process spawn outside the shared cores: {path}")),
+            "{text}: {stderr}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

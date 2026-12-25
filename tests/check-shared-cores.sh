@@ -50,6 +50,10 @@ scan_dirs=(src crates)
 # crates/*/tests drive the executables and are not scanned. Nothing else
 # may spawn.
 allowed_spawn='^(crates/bn_host_exec/src/lib\.rs|crates/bn_core_net/src/neighbor\.rs|crates/bn_compile_driver/src/(toolchain|artifact|tests)\.rs|.*_tests\.rs)$'
+# Process control prepares the command HOST.Exec hands it: it may name the type,
+# and neither make, start nor rename one.
+prepares_only=crates/bn_os_process/src/lib.rs
+starts_a_program='Command::(new|spawn|output|status|exec)\b|\.(spawn|output|status|exec)\(|\bCommand as\b'
 rg_files 'process::Command|Command::new\(' "${scan_dirs[@]}" --type rust -g '!crates/*/tests/**' -g '!libraries/*/tests/**' > "$scan" || exit 2
 # A bn_rt C ABI file that re-executes the test binary is a test helper.
 while IFS= read -r f; do
@@ -58,6 +62,10 @@ while IFS= read -r f; do
 done < "$scan" > "$spawners"
 while IFS= read -r file; do
   file=${file//\\/\/}
+  if [[ $file == "$prepares_only" ]]; then
+    started=$(rg_files "$starts_a_program" "$file") || exit 2
+    [[ -n $started ]] || continue
+  fi
   [[ $file =~ $allowed_spawn ]] || gate_reject SHARED-CORES-SPAWN "check-shared-cores: process spawn outside the shared cores: $file"
 done < "$spawners"
 

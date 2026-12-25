@@ -224,3 +224,34 @@ fn an_interrupt_asks_open_windows_to_end_the_groups() {
     assert!(gate.open());
     assert_eq!(gate.close(), NOTHING);
 }
+
+/// The table of descriptors may be sparse: a number far above how many are open
+/// is kept from the child too.
+#[cfg(target_vendor = "apple")]
+#[test]
+#[allow(unsafe_code)]
+fn a_child_does_not_inherit_a_descriptor_with_a_high_number() {
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
+    const HIGH: libc::c_int = 3000;
+    let null = std::fs::File::open("/dev/null").expect("open /dev/null");
+    // SAFETY: `fcntl` with F_DUPFD takes integers and touches no memory; the copy
+    // is not marked close-on-exec, as a socket another thread just created.
+    let number = unsafe { libc::fcntl(null.as_raw_fd(), libc::F_DUPFD, HIGH) };
+    assert!(number >= HIGH, "{}", std::io::Error::last_os_error());
+    // SAFETY: the number was just returned to this test, and nothing else owns it.
+    let inheritable = unsafe { OwnedFd::from_raw_fd(number) };
+    let policy = bn_host_exec::Policy {
+        allowed: true,
+        timeout: Duration::from_secs(30),
+        capture_limit: 4096,
+    };
+    let open = bn_host_exec::run("/bin/ls", &["/dev/fd"], &policy, &super::OsProcessControl)
+        .unwrap_or_else(|failure| panic!("{} {}", failure.code, failure.cause()))
+        .stdout;
+    drop(inheritable);
+    assert!(
+        open.lines().all(|line| line != number.to_string()),
+        "the child holds {number}: {open:?}"
+    );
+}
