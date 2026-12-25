@@ -945,6 +945,8 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart",
             "a_nonzero_exit_without_a_rule_and_a_rule_with_a_zero_exit_are_checker_failures",
             "a_copy_without_git_lists_the_same_source_files",
+            "the_build_folder_of_bnc_is_not_a_source",
+            "only_an_untracked_file_may_vanish_while_the_tree_is_copied",
         ],
     ),
     harness(

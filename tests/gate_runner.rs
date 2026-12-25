@@ -111,3 +111,58 @@ fn a_copy_without_git_lists_the_same_source_files() {
         TrackedState::capture(&root, SHARED_CORES_INPUTS).expect("fingerprint the checkout"),
     );
 }
+
+/// A checkout with one tracked file, one untracked file, and the folder `bnc`
+/// builds in, beside the program.
+fn checkout() -> support::TestDir {
+    let directory = support::TestDir::new("gate-runner-checkout").expect("directory");
+    let build = directory.join("src/.program.bnbuild-1-2-0");
+    std::fs::create_dir_all(&build).expect("build folder");
+    std::fs::write(build.join("module.ll"), "").expect("build file");
+    std::fs::write(directory.join("src/tracked.rs"), "tracked").expect("tracked file");
+    std::fs::write(directory.join("src/new.rs"), "new").expect("untracked file");
+    std::fs::copy(
+        workspace_root().join(".gitignore"),
+        directory.join(".gitignore"),
+    )
+    .expect("the ignore rules");
+    for arguments in [&["init", "-q"][..], &["add", "src/tracked.rs"]] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(directory.path())
+            .args(arguments)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {arguments:?}");
+    }
+    directory
+}
+
+#[test]
+fn the_build_folder_of_bnc_is_not_a_source() {
+    let checkout = checkout();
+    let sources = ["src/new.rs", "src/tracked.rs"];
+    let listed = SourceFiles::list(checkout.path(), &["src"]).expect("list with git");
+    assert_eq!(listed, sources);
+    std::fs::rename(checkout.join(".git"), checkout.join("git")).expect("a copy without git");
+    let walked = SourceFiles::list(checkout.path(), &["src"]).expect("list without git");
+    assert_eq!(walked, sources);
+}
+
+/// Another job of a gate may remove a file between the listing and the copy.
+#[test]
+fn only_an_untracked_file_may_vanish_while_the_tree_is_copied() {
+    let checkout = checkout();
+    let files = SourceFiles::list(checkout.path(), &["src"]).expect("list the checkout");
+
+    std::fs::remove_file(checkout.join("src/new.rs")).expect("remove the untracked file");
+    let copy = support::TestDir::new("gate-runner-copy").expect("directory");
+    SourceFiles::copy(checkout.path(), &files, copy.path()).expect("copy what is left");
+    assert!(copy.join("src/tracked.rs").is_file());
+    assert!(!copy.join("src/new.rs").exists());
+
+    std::fs::remove_file(checkout.join("src/tracked.rs")).expect("remove the tracked file");
+    let error = SourceFiles::copy(checkout.path(), &files, copy.path())
+        .expect_err("a tracked file is missing");
+    assert!(error.to_string().contains("src/tracked.rs"), "{error}");
+}

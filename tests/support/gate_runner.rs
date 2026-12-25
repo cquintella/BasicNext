@@ -25,6 +25,8 @@ const RULE_SEPARATOR: &str = ": ";
 const CHECKER_TIMEOUT: Duration = Duration::from_secs(120);
 const REJECTED: i32 = 1;
 const BUILD_OUTPUT: &str = "target";
+/// In the name of the folder `bnc` builds in, beside the program (`.gitignore` too).
+const BNC_BUILD: &str = ".bnbuild-";
 /// Version-control metadata: not a source, in a checkout or a copy.
 const GIT_DIRECTORY: &str = ".git";
 
@@ -143,11 +145,7 @@ impl IsolatedTree {
         let source = workspace_root();
         let directory = TestDir::new(label)?;
         let files = SourceFiles::list(&source, pathspecs)?;
-        for relative in &files {
-            let to = directory.join(relative);
-            fs::create_dir_all(to.parent().unwrap_or(directory.path()))?;
-            fs::copy(source.join(relative), &to)?;
-        }
+        SourceFiles::copy(&source, &files, directory.path())?;
         Ok(Self { directory })
     }
 
@@ -214,6 +212,47 @@ impl SourceFiles {
         Ok(files)
     }
 
+    /// Copies `files` of `root` under `destination`.
+    pub fn copy(root: &Path, files: &[String], destination: &Path) -> io::Result<()> {
+        Self::visit(root, files, |relative| {
+            let to = destination.join(relative);
+            fs::create_dir_all(to.parent().unwrap_or(destination))?;
+            fs::copy(root.join(relative), &to).map(drop)
+        })
+    }
+
+    /// Runs `action` on each file. Another job may work in the same checkout, so
+    /// an untracked file that vanished since the listing is passed over; any other
+    /// failure names its file.
+    fn visit(
+        root: &Path,
+        files: &[String],
+        mut action: impl FnMut(&str) -> io::Result<()>,
+    ) -> io::Result<()> {
+        for relative in files {
+            if let Err(error) = action(relative) {
+                if !root.join(relative).exists() && Self::is_untracked(root, relative)? {
+                    continue;
+                }
+                return Err(io::Error::new(error.kind(), format!("{relative}: {error}")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether git does not know the file; without git nobody can tell.
+    fn is_untracked(root: &Path, relative: &str) -> io::Result<bool> {
+        if !root.join(GIT_DIRECTORY).exists() {
+            return Ok(false);
+        }
+        let known = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["ls-files", "-z", "--cached", "--", relative])
+            .output()?;
+        Ok(known.status.success() && known.stdout.is_empty())
+    }
+
     fn tracked(root: &Path, pathspecs: &[&str]) -> io::Result<Vec<String>> {
         let listing = Command::new("git")
             .arg("-C")
@@ -254,7 +293,7 @@ impl SourceFiles {
                 for entry in fs::read_dir(&path)? {
                     let name = entry?.file_name();
                     let text = name.to_string_lossy();
-                    if text == GIT_DIRECTORY || text == BUILD_OUTPUT {
+                    if text == GIT_DIRECTORY || text == BUILD_OUTPUT || text.contains(BNC_BUILD) {
                         continue;
                     }
                     pending.push(relative.join(&*name));
@@ -275,12 +314,14 @@ pub struct TrackedState {
 impl TrackedState {
     pub fn capture(root: &Path, pathspecs: &[&str]) -> io::Result<Self> {
         let mut hasher = Sha256::new();
-        for relative in SourceFiles::list(root, pathspecs)? {
+        SourceFiles::visit(root, &SourceFiles::list(root, pathspecs)?, |relative| {
+            let mut file = File::open(root.join(relative))?;
             hasher.update(relative.as_bytes());
             hasher.update([0]);
-            io::copy(&mut File::open(root.join(&relative))?, &mut hasher)?;
+            io::copy(&mut file, &mut hasher)?;
             hasher.update([0]);
-        }
+            Ok(())
+        })?;
         Ok(Self {
             digest: hasher.finalize().to_vec(),
         })

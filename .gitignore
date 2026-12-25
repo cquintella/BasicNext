@@ -7,6 +7,8 @@
 *.dylib
 *.dll
 *.bnbuild.log
+# The folder bnc builds in, beside the program; removed when it ends.
+.*.bnbuild-*/
 
 # cargo-fuzz build output and generated corpus (fuzz/ crate itself is tracked)
 fuzz/target/
