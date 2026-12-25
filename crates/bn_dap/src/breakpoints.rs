@@ -14,6 +14,7 @@ use bn_interp::DebugPause;
 use bn_limits::debug::{BREAKPOINTS_BYTES, REFUSAL_BYTES};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Mutex;
 
 /// The breakpoints of a source, by line.
@@ -73,8 +74,11 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
         .and_then(Value::as_str)
         .unwrap_or("<unknown>")
         .to_owned();
-    let executable = bn_frontend::module_graph::read_source_text(std::path::Path::new(&source))
-        .ok()
+    // Opening a pipe would wait for its writer, and the session with it.
+    let executable = std::fs::metadata(&source)
+        .is_ok_and(|entry| entry.is_file())
+        .then(|| bn_frontend::module_graph::read_source_text(Path::new(&source)))
+        .and_then(Result::ok)
         .flatten()
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
     let key = breakpoint_key(&source);

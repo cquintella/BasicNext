@@ -263,3 +263,19 @@ fn the_breakpoints_of_a_session_take_a_bounded_space() {
         "a removed one leaves its space"
     );
 }
+
+/// Opening a pipe waits for its writer, and the session would wait with it.
+#[cfg(unix)]
+#[test]
+fn a_source_that_is_not_a_file_does_not_hold_the_session() {
+    let directory = TestDirectory::new("dap-pipe");
+    let pipe = directory.join("program.bn");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("run mkfifo").success());
+    let mut client = Client::start();
+    client.request("initialize", &json!({"adapterID": "bn"}));
+    let points = json!({"source": {"path": pipe}, "breakpoints": [{"line": 1}]});
+    let answer = client.request("setBreakpoints", &points);
+    let answer = text(&answer["body"]["breakpoints"][0]["message"]);
+    assert_eq!(answer, "source is unavailable for breakpoint mapping");
+}
