@@ -7,11 +7,15 @@
 //! variables of each frame, the debug console, and the runtime error the
 //! program stopped at (ide-tooling.md).
 
-use super::{DebugFrame, SessionState, SharedSession};
+use super::evaluation::{CUT, cut};
+use super::{DebugFrame, MAX_LIST_RESPONSE_BYTES, SessionState, SharedSession};
 use serde_json::{Value, json};
 
 /// The filter of `setExceptionBreakpoints` that stops at a runtime error.
 pub(super) const RUNTIME_ERROR_FILTER: &str = "runtimeError";
+
+/// The `frameId` of the frame the program is paused in.
+pub(super) const TOP_FRAME: u64 = 1;
 
 /// `variablesReference` of the `Locals` scope of the top frame.
 const LOCALS: u64 = 1;
@@ -125,7 +129,26 @@ pub(super) fn exception_info(session: &SharedSession) -> Option<Value> {
 }
 
 fn variable_json(variable: &bn_interp::DebugVariable, reference: u64) -> Value {
-    json!({"name": variable.name, "value": variable.value, "variablesReference": reference})
+    json!({"name": variable.name, "value": cut(variable.value.clone()), "variablesReference": reference})
+}
+
+/// `variables` within one message: past the bound a variable keeps its name
+/// and loses its value, and the rest is left out once a name does not fit.
+fn within_a_message(variables: Vec<Value>) -> Vec<Value> {
+    let mut left = MAX_LIST_RESPONSE_BYTES;
+    let mut shown = Vec::with_capacity(variables.len());
+    for mut variable in variables {
+        let size = |variable: &Value| serde_json::to_vec(variable).map_or(0, |text| text.len()) + 1;
+        if size(&variable) > left {
+            variable["value"] = json!(CUT);
+        }
+        let Some(rest) = left.checked_sub(size(&variable)) else {
+            break;
+        };
+        left = rest;
+        shown.push(variable);
+    }
+    shown
 }
 
 pub(super) fn variables_response(session: &SharedSession, request: &Value) -> Value {
@@ -172,10 +195,10 @@ pub(super) fn variables_response(session: &SharedSession, request: &Value) -> Va
             })
             .unwrap_or_default(),
     };
-    json!({"variables": variables})
+    json!({"variables": within_a_message(variables)})
 }
 
-/// The debug console: a variable's value, `:arc` (every live object) or
+/// The debug console without the interpreter: the value of a kept variable, `:arc` (every live object) or
 /// `:arc name` (the ARC record of the object a variable holds).
 pub(super) fn evaluate_response(session: &SharedSession, request: &Value) -> Value {
     let expression = request
@@ -217,7 +240,16 @@ pub(super) fn evaluate_response(session: &SharedSession, request: &Value) -> Val
             None => bn_catalog::fill("protocol", "debug.no_such_variable", &[("name", &name)]),
         }
     } else {
-        find(expression).map_or_else(|| "<unavailable>".into(), |variable| variable.value.clone())
+        find(expression).map_or_else(
+            || {
+                bn_catalog::fill(
+                    "protocol",
+                    "debug.no_such_variable",
+                    &[("name", &expression)],
+                )
+            },
+            |variable| variable.value.clone(),
+        )
     };
-    json!({"result": value, "variablesReference": 0})
+    json!({"result": cut(value), "variablesReference": 0})
 }

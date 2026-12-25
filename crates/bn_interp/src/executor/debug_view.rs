@@ -18,11 +18,12 @@ impl Executor<'_, '_> {
         &self,
         function: &Function,
         symbols: &SymbolSlots,
-        _values: &ValueSlots,
+        span: Span,
     ) -> DebugView {
         let frame = self.ownership_frames.last();
         let mut variables = symbols
             .iter()
+            .filter(|(symbol, _)| self.is_reached(*symbol, span))
             .map(|(symbol, value)| {
                 let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
                 let name = function
@@ -47,10 +48,15 @@ impl Executor<'_, '_> {
         DebugView { variables, arc }
     }
 
+    /// Whether the statement at `span` can name `symbol`.
+    pub(super) fn is_reached(&self, symbol: SymbolId, span: Span) -> bool {
+        self.debug_reach.is_none_or(|reach| reach(symbol, span))
+    }
+
     /// One binding or value: an object (or a weak binding to one) is shown
     /// from the core, with its fields and an `[arc]` child; anything else as
     /// its value.
-    fn debug_variable(&self, name: String, value: &Value, weak: bool) -> DebugVariable {
+    pub(super) fn debug_variable(&self, name: String, value: &Value, weak: bool) -> DebugVariable {
         let Value::Object { handle, class } = value else {
             return DebugVariable {
                 name,
@@ -112,7 +118,7 @@ impl Executor<'_, '_> {
     }
 
     /// A field's value, one level deep: an object shows as `Class#id`.
-    fn debug_field(&self, field: &Value) -> String {
+    pub(super) fn debug_field(&self, field: &Value) -> String {
         match field {
             Value::Object { handle, .. } => self.arc.info(id_of(*handle)).map_or_else(
                 || "dead".into(),

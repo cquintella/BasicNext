@@ -624,11 +624,12 @@ use program_lowering::{
 
 #[path = "lowering/helpers.rs"]
 mod helpers;
+pub(crate) use helpers::module_constant;
 use helpers::{
     capability_constant, class_ir_name, console_import_span, destructor_name, display_type,
     expression_type, filesystem_import_span, folded_constant, host_capability_constant, host_uses,
     ir_error, is_host_or_builtin_owner, is_limits_constant_owner, is_namespace_type,
-    is_numeric_type_name, is_user_class_name, math_constant, merged_uses, module_constant,
-    named_or_void, namespace_function, pointer_test_with_identity, static_class_name, type_at,
-    type_test_name, typed_literal_constant, unknown_operator, user_class_name,
+    is_numeric_type_name, is_user_class_name, math_constant, merged_uses, named_or_void,
+    namespace_function, pointer_test_with_identity, static_class_name, type_at, type_test_name,
+    typed_literal_constant, unknown_operator, user_class_name,
 };

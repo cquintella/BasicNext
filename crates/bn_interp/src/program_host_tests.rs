@@ -245,7 +245,8 @@ fn trapped(source: &'static str, decision: crate::DebugDecision) -> Vec<(String,
     on_program_thread(move || {
         let validated = compile(source);
         let mut seen = Vec::new();
-        let mut control = |_: &str, _: usize, _: bn_source::Span, _: &crate::DebugView| decision;
+        let mut control =
+            |_: &str, _: usize, _: bn_source::Span, _: &dyn crate::DebugPause| decision;
         let mut trap = |error: &bn_diag::Diagnostic, frames: &[crate::DebugTrapFrame]| {
             let frames = frames
                 .iter()
@@ -268,6 +269,7 @@ fn trapped(source: &'static str, decision: crate::DebugDecision) -> Vec<(String,
             &HostEnv::sandbox(Vec::new()),
             &mut control,
             &mut trap,
+            &|_, _| true,
         );
         seen
     })

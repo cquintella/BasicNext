@@ -59,6 +59,17 @@ pub mod debug {
     /// for the client to read (ide-tooling.md).
     pub const OUTPUT_PENDING_BYTES: usize = 1024 * 1024;
 
+    /// Bytes of an expression `evaluate` reads (ide-tooling.md).
+    pub const EXPRESSION_BYTES: usize = 4096;
+
+    /// Levels of an expression `evaluate` reads: evaluating one is a
+    /// recursion on the stack of the paused program (ide-tooling.md).
+    pub const EXPRESSION_DEPTH: usize = 256;
+
+    /// Bytes of an answer of `evaluate`: escaped six times over it still
+    /// fits the 1 MiB message bound.
+    pub const ANSWER_BYTES: usize = 64 * 1024;
+
     /// Seconds a launched program waits for `bni dap-console` to connect
     /// before it runs with output events instead (ide-tooling.md).
     pub const CONSOLE_CONNECT_SECONDS: u64 = 30;

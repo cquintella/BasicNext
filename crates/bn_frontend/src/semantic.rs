@@ -39,9 +39,9 @@ mod vector_shapes;
 #[path = "semantic/written_bindings.rs"]
 mod written_bindings;
 pub(crate) use diagnostics::*;
-pub(crate) use integer_literals::constant_integer;
 #[allow(clippy::wildcard_imports)]
 use integer_literals::*;
+pub(crate) use integer_literals::{constant_integer, literal_type};
 pub(crate) use member_targets::*;
 pub(crate) use returns::*;
 pub(crate) use self_super::*;

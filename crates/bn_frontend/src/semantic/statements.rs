@@ -523,10 +523,10 @@ impl Analyzer {
             ForHeader::Counted {
                 variable,
                 type_ref,
-                variable_span,
                 start,
                 end,
                 step,
+                ..
             } => {
                 let declared = match type_ref {
                     Some(type_ref) => self.resolve_reference(type_ref),
@@ -537,9 +537,7 @@ impl Analyzer {
                         "INTEGER",
                         display(&declared),
                         bn_catalog::text("frontend", "msg.counted_for_variable"),
-                        type_ref
-                            .as_ref()
-                            .map_or(*variable_span, |type_ref| type_ref.span),
+                        header.binding_span(),
                     ));
                 };
                 for expression in [start, end] {
@@ -583,15 +581,7 @@ impl Analyzer {
                         ));
                     }
                 }
-                self.declare_local(
-                    locals,
-                    variable,
-                    declared,
-                    false,
-                    type_ref
-                        .as_ref()
-                        .map_or(*variable_span, |type_ref| type_ref.span),
-                )
+                self.declare_local(locals, variable, declared, false, header.binding_span())
             }
             ForHeader::Each {
                 variable,

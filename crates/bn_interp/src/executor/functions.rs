@@ -70,7 +70,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
             let current = find_block(function, block)?;
             for (index, instruction) in current.instructions.iter().enumerate() {
                 if observed {
-                    self.observe(function, instruction, &symbols, &values)?;
+                    self.observe(function, instruction, &symbols)?;
                 }
                 if let Instruction::Phi {
                     destination,
@@ -85,13 +85,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 } else if let Err(error) = self.instruction(instruction, &mut symbols, &mut values)
                 {
                     if self.debug_trap.is_some() {
-                        self.keep_trap_frame(
-                            function,
-                            instruction.span(),
-                            &symbols,
-                            &values,
-                            &error,
-                        );
+                        self.keep_trap_frame(function, instruction.span(), &symbols, &error);
                     }
                     return Err(error);
                 }
@@ -363,7 +357,7 @@ impl<'a> Executor<'a, '_> {
             }
             if let Err(error) = self.instruction(instruction, symbols, values) {
                 if self.debug_trap.is_some() {
-                    self.keep_trap_frame(function, instruction.span(), symbols, values, &error);
+                    self.keep_trap_frame(function, instruction.span(), symbols, &error);
                 }
                 return Err(error);
             }

@@ -8,6 +8,7 @@
 //! error leaves.
 
 use bn_diag::Diagnostic;
+use bn_ir::watch::{OperationType, Watch};
 
 /// Read-only interpreter event emitted at an executable instruction boundary.
 pub(crate) type DebugHook<'a> = &'a mut dyn FnMut(&str, bn_source::Span);
@@ -36,9 +37,35 @@ pub struct DebugView {
     pub arc: Vec<DebugVariable>,
 }
 
+/// The program at an instruction boundary: what a debugger may ask before it
+/// decides. Nothing is copied until it asks, and asking runs no code of the
+/// program.
+pub trait DebugPause {
+    /// The bindings of the frame and the live objects.
+    fn view(&self) -> DebugView;
+
+    /// The value of `watch` in the frame; `operation` is the typing rule of
+    /// the operators, which the frontend owns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the diagnostic the same expression gives in the program: an
+    /// overflow, an index out of bounds, a name the frame does not hold.
+    fn evaluate(
+        &self,
+        watch: &Watch,
+        operation: OperationType,
+    ) -> Result<DebugVariable, Diagnostic>;
+}
+
 /// Interactive debugger callback. It is invoked before each executable
 /// instruction and may block while the client is paused.
 pub(crate) type DebugControl<'a> =
+    &'a mut dyn FnMut(&str, usize, bn_source::Span, &dyn DebugPause) -> DebugDecision;
+
+/// The callback of a caller that reads the view at every instruction and asks
+/// for no expression.
+pub(crate) type DebugViewControl<'a> =
     &'a mut dyn FnMut(&str, usize, bn_source::Span, &DebugView) -> DebugDecision;
 
 /// One frame a runtime error left, as it was when the error left it: its
@@ -61,3 +88,18 @@ pub const DEBUG_TRAP_FRAMES: usize = 200;
 /// [`DEBUG_TRAP_FRAMES`], innermost first). It may block, as a paused
 /// debugger does.
 pub(crate) type DebugTrap<'a> = &'a mut dyn FnMut(&Diagnostic, &[DebugTrapFrame]);
+
+/// Tells whether the statement at a span can name a binding: the IR keeps the
+/// slot of a binding after its block, and the frontend knows the block.
+pub(crate) type BindingReach<'a> = &'a dyn Fn(bn_ir::SymbolId, bn_source::Span) -> bool;
+
+/// Who watches a run: a read-only hook, a debugger's control and trap, a
+/// tracer.
+pub(crate) struct Observers<'debug> {
+    pub(crate) hook: Option<DebugHook<'debug>>,
+    pub(crate) control: Option<DebugControl<'debug>>,
+    pub(crate) emitter: Option<&'debug mut crate::EventEmitter>,
+    pub(crate) trap: Option<DebugTrap<'debug>>,
+    /// Which bindings the debugger is shown; all of them without it.
+    pub(crate) reach: Option<BindingReach<'debug>>,
+}

@@ -33,20 +33,23 @@ use terminal::{Channel, open_terminal, program_streams, terminal_answer};
 mod output;
 use output::{ProgramOutput, output_bytes, output_sent, push_output};
 
+mod breakpoints;
+use breakpoints::{breakpoint_keys, breakpoint_response};
+mod evaluation;
+use evaluation::{Evaluation, answer_asked, evaluate};
 mod views;
 use views::{
-    RUNTIME_ERROR_FILTER, evaluate_response, exception_info, scopes_response, stop_at_exception,
-    variables_response,
+    RUNTIME_ERROR_FILTER, exception_info, scopes_response, stop_at_exception, variables_response,
 };
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// Bytes reserved for the DAP response envelope around `stackFrames`.
-const STACK_RESPONSE_ENVELOPE_RESERVE_BYTES: usize = 4096;
-/// Serialized byte ceiling for the `stackFrames` array inside one `stackTrace`
+/// Bytes reserved for the DAP response envelope around a list.
+const RESPONSE_ENVELOPE_RESERVE_BYTES: usize = 4096;
+/// Serialized byte ceiling for the list inside one `stackTrace` or `variables`
 /// response so `write_message` never exceeds [`MAX_MESSAGE_BYTES`].
-const MAX_STACK_RESPONSE_BYTES: usize = MAX_MESSAGE_BYTES - STACK_RESPONSE_ENVELOPE_RESERVE_BYTES;
+const MAX_LIST_RESPONSE_BYTES: usize = MAX_MESSAGE_BYTES - RESPONSE_ENVELOPE_RESERVE_BYTES;
 /// The most frames one `stackTrace` response carries (further bounded by
-/// [`MAX_STACK_RESPONSE_BYTES`] when frame names or paths are long).
+/// [`MAX_LIST_RESPONSE_BYTES`] when frame names or paths are long).
 const MAX_STACK_FRAMES: usize = 200;
 
 /// Bytes of one transport header line, its `\r\n` included.
@@ -86,6 +89,8 @@ struct SessionState {
     events_closed: bool,
     /// The client refused `runInTerminal`: the program keeps output events.
     terminal_refused: bool,
+    /// The expression of an `evaluate` request, then its answer.
+    evaluation: Evaluation,
     /// Bytes of output queued or being written, not yet sent.
     output_pending: usize,
     /// The client turned the `runtimeError` exception filter on.
@@ -271,7 +276,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             "stackTrace" => (true, stack_response(&session, &message), None),
             "scopes" => (true, scopes_response(&session, &message), None),
             "variables" => (true, variables_response(&session, &message), None),
-            "evaluate" => (true, evaluate_response(&session, &message), None),
+            "evaluate" => match evaluate(&session, &message) {
+                Ok(body) => (true, body, None),
+                Err(refusal) => (false, json!({}), Some(refusal)),
+            },
             "disconnect" | "terminate" => {
                 terminate_session(&session);
                 terminated = true;
@@ -436,33 +444,6 @@ fn execute_program(
         .map_err(|error| error.message.to_string())
 }
 
-/// The breakpoint keys of each source of the program: the canonical path the
-/// loader resolved (the key [`breakpoint_response`] files under) and, for the
-/// entry module, the path `launch` named.
-fn breakpoint_keys(prepared: &Prepared, entry: &str) -> HashMap<bn_source::SourceId, Vec<String>> {
-    prepared
-        .graph
-        .modules
-        .iter()
-        .map(|module| {
-            let mut keys = vec![module.path.to_string_lossy().into_owned()];
-            if module.id == prepared.graph.root && keys[0] != entry {
-                keys.push(entry.to_owned());
-            }
-            (module.source.source_id, keys)
-        })
-        .collect()
-}
-
-/// A `setBreakpoints` path as breakpoints are filed: canonical, as the loader
-/// names the module, when the file exists.
-fn breakpoint_key(path: &str) -> String {
-    std::fs::canonicalize(path).map_or_else(
-        |_| path.to_owned(),
-        |path| path.to_string_lossy().into_owned(),
-    )
-}
-
 /// Moves `frame` to the statement the hook reports and tells whether that is
 /// a new line, depth or function. The frame is updated in place: the name is
 /// copied only when the function changes, the bindings only when the program
@@ -580,7 +561,7 @@ fn execute_prepared(
     let mut control = move |function: &str,
                             depth: usize,
                             span: bn_source::Span,
-                            view: &bn_interp::DebugView| {
+                            pause: &dyn bn_interp::DebugPause| {
         let (lock, condvar) = &*session_for_hook;
         let Ok(mut state) = lock.lock() else {
             return bn_interp::DebugDecision::Terminate;
@@ -617,7 +598,7 @@ fn execute_prepared(
             state.pause_requested = false;
             state.paused = true;
             if let Some(frame) = state.frame.as_mut() {
-                frame.view = Some(view.clone());
+                frame.view = Some(pause.view());
             }
             let reason = if at_breakpoint {
                 "breakpoint"
@@ -638,6 +619,9 @@ fn execute_prepared(
             state.started = true;
         }
         while state.paused && !state.terminate {
+            if answer_asked(&mut state, prepared, pause) {
+                condvar.notify_all();
+            }
             state = match condvar.wait(state) {
                 Ok(guard) => guard,
                 Err(_) => return bn_interp::DebugDecision::Terminate,
@@ -649,6 +633,7 @@ fn execute_prepared(
             bn_interp::DebugDecision::Continue
         }
     };
+    let scopes = bn_frontend::binding_scopes::BindingScopes::new(&prepared.graph, &prepared.models);
     let mut trap = |error: &bn_diag::Diagnostic, frames: &[bn_interp::DebugTrapFrame]| {
         stop_at_exception(session, error, &headline(error, prepared), frames);
     };
@@ -659,6 +644,7 @@ fn execute_prepared(
         &debugged_host(path, session, &prepared.graph),
         &mut control,
         &mut trap,
+        &|symbol, span| scopes.reaches(symbol, span),
     )
 }
 
@@ -814,120 +800,13 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
         }
         value["name"] = json!(name);
         let frame_bytes = serde_json::to_vec(&value).map_or(0, |buf| buf.len()) + 1;
-        if !frames.is_empty() && used_bytes.saturating_add(frame_bytes) > MAX_STACK_RESPONSE_BYTES {
+        if !frames.is_empty() && used_bytes.saturating_add(frame_bytes) > MAX_LIST_RESPONSE_BYTES {
             break;
         }
         used_bytes = used_bytes.saturating_add(frame_bytes);
         frames.push(value);
     }
     json!({"stackFrames": frames, "totalFrames": total})
-}
-
-fn breakpoint_response(message: &Value, registry: &mut HashMap<String, BTreeSet<u64>>) -> Value {
-    let arguments = message.get("arguments").and_then(Value::as_object);
-    let source = arguments
-        .and_then(|arguments| arguments.get("source"))
-        .and_then(Value::as_object)
-        .and_then(|source| source.get("path"))
-        .and_then(Value::as_str)
-        .unwrap_or("<unknown>")
-        .to_owned();
-    let requested = arguments
-        .and_then(|arguments| arguments.get("breakpoints"))
-        .and_then(Value::as_array)
-        .map(|points| {
-            points
-                .iter()
-                .filter_map(|point| point.get("line").and_then(Value::as_u64))
-                .filter(|line| *line > 0)
-                .take(1024)
-                .collect::<BTreeSet<_>>()
-        })
-        .unwrap_or_default();
-    let executable = bn_frontend::module_graph::read_source_text(std::path::Path::new(&source))
-        .ok()
-        .flatten()
-        .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
-    let accepted = requested
-        .iter()
-        .copied()
-        .filter(|line| executable.as_ref().is_none_or(|lines| lines.contains(line)))
-        .collect::<BTreeSet<_>>();
-    registry.insert(breakpoint_key(&source), accepted.clone());
-    json!({"breakpoints": requested.into_iter().map(|line| {
-        let verified = executable.as_ref().is_some_and(|lines| lines.contains(&line));
-        let message = if verified {
-            "breakpoint mapped to an executable statement"
-        } else if executable.is_some() {
-            "line is not an executable statement"
-        } else {
-            "source is unavailable for breakpoint mapping"
-        };
-        json!({"verified": verified, "line": line, "message": message})
-    }).collect::<Vec<_>>()})
-}
-
-fn executable_lines_from_source(source: &str, name: String) -> Result<BTreeSet<u64>, String> {
-    if source.len() > MAX_SOURCE_BYTES {
-        return Err("source exceeds 8 MiB".into());
-    }
-    let tokens = bn_frontend::lexer::lex(&bn_source::SourceFile::new(name.clone(), source))
-        .map_err(|error| error.message)?;
-    let program = bn_frontend::parser::parse_named(&tokens, name).map_err(|error| error.message)?;
-    let mut lines = BTreeSet::new();
-    for item in program.items {
-        if let bn_frontend::ast::Item::Declaration { statements, .. } = item {
-            collect_statement_lines(&statements, &mut lines);
-        }
-    }
-    Ok(lines)
-}
-
-fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &mut BTreeSet<u64>) {
-    for statement in statements {
-        let span = match statement {
-            bn_frontend::ast::Statement::If {
-                span,
-                branches,
-                otherwise,
-            } => {
-                for branch in branches {
-                    collect_statement_lines(&branch.body.statements, lines);
-                }
-                if let Some(block) = otherwise {
-                    collect_statement_lines(&block.statements, lines);
-                }
-                *span
-            }
-            bn_frontend::ast::Statement::While { span, body, .. }
-            | bn_frontend::ast::Statement::Repeat { span, body, .. }
-            | bn_frontend::ast::Statement::For { span, body, .. } => {
-                collect_statement_lines(&body.statements, lines);
-                *span
-            }
-            bn_frontend::ast::Statement::MemberFunction { span, body, .. } => {
-                if let Some(block) = body {
-                    collect_statement_lines(&block.statements, lines);
-                }
-                *span
-            }
-            bn_frontend::ast::Statement::Binding { span, .. }
-            | bn_frontend::ast::Statement::Destructuring { span, .. }
-            | bn_frontend::ast::Statement::Assignment { span, .. }
-            | bn_frontend::ast::Statement::Return { span, .. }
-            | bn_frontend::ast::Statement::Print { span, .. }
-            | bn_frontend::ast::Statement::Input { span, .. }
-            | bn_frontend::ast::Statement::ClearScreen { span, .. }
-            | bn_frontend::ast::Statement::Beep { span, .. }
-            | bn_frontend::ast::Statement::Release { span, .. }
-            | bn_frontend::ast::Statement::Stop { span, .. }
-            | bn_frontend::ast::Statement::Control { span, .. }
-            | bn_frontend::ast::Statement::Call { span, .. } => *span,
-        };
-        if let Ok(line) = u64::try_from(span.start().line) {
-            lines.insert(line);
-        }
-    }
 }
 
 fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {

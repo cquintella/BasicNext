@@ -28,6 +28,7 @@ mod model;
 pub mod names;
 pub mod ownership;
 mod validate;
+pub mod watch;
 
 pub use capability::capability_ceiling;
 pub use model::{

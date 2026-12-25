@@ -113,6 +113,19 @@ impl Client {
         }
     }
 
+    /// Sends `command`, which the adapter must refuse, and returns why.
+    pub(crate) fn refused(&mut self, command: &str, arguments: &Value) -> String {
+        let sequence = self.send(command, arguments);
+        loop {
+            let message = self.next_message();
+            if message["type"] == "response" && message["request_seq"] == sequence {
+                assert_eq!(message["success"], false, "{command} succeeded: {message}");
+                return message["message"].as_str().expect("a message").to_owned();
+            }
+            self.events.push_back(message);
+        }
+    }
+
     /// Answers the adapter's `request` (a reverse request such as
     /// `runInTerminal`).
     pub(crate) fn respond(&mut self, request: &Value, success: bool, body: &Value) {

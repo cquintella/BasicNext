@@ -1,0 +1,293 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Evaluates an expression a debugger asks about the paused frame
+//! (`language/0.7/ide-tooling.md`, "Expressions in the debugger") with the
+//! operators the program itself uses. It borrows the executor without
+//! changing it, so no reference is counted and no code of the program runs.
+
+#![allow(clippy::wildcard_imports)]
+use super::*;
+use bn_ir::watch::{OperationType, Watch};
+
+/// The frame a debugger is paused in, and the typing rule of the operators.
+pub(super) struct WatchScope<'a> {
+    pub(super) function: &'a Function,
+    pub(super) symbols: &'a SymbolSlots,
+    pub(super) operation: OperationType,
+    /// The statement the program is paused at, where an error is reported.
+    pub(super) span: Span,
+}
+
+/// A value and its type: a number literal keeps its literal type until it
+/// meets another operand.
+struct Operand {
+    value: Value,
+    ty: Type,
+}
+
+impl Operand {
+    fn new(value: Value) -> Self {
+        let ty = scalar_type(&value).unwrap_or(Type::Unknown);
+        Self { value, ty }
+    }
+
+    const fn is_scalar(&self) -> bool {
+        !matches!(self.ty, Type::Unknown)
+    }
+
+    /// The value, a float literal rounded to the type of the `FLOAT32`
+    /// beside it (0.7.md, "Numeric operands").
+    fn beside(self, other: &Type) -> Value {
+        match (&self.ty, other, &self.value) {
+            (Type::FloatLiteral, Type::Float(kind), Value::Float(value, _)) => {
+                float_value(*value, *kind)
+            }
+            _ => self.value,
+        }
+    }
+}
+
+fn scalar_type(value: &Value) -> Option<Type> {
+    match value {
+        Value::Integer(_, kind) => Some(Type::Integer(*kind)),
+        Value::Float(_, kind) => Some(Type::Float(*kind)),
+        Value::Boolean(_) => Some(Type::Boolean),
+        Value::String(_) => Some(Type::String),
+        _ => None,
+    }
+}
+
+impl Executor<'_, '_> {
+    /// The value of `watch` in the paused frame, as a debugger shows it.
+    pub(super) fn watch(
+        &self,
+        watch: &Watch,
+        scope: &WatchScope<'_>,
+    ) -> Result<DebugVariable, Diagnostic> {
+        let operand = self.watched(watch, scope)?;
+        Ok(self.debug_variable(String::new(), &operand.value, false))
+    }
+
+    fn watched(&self, watch: &Watch, scope: &WatchScope<'_>) -> Result<Operand, Diagnostic> {
+        let span = scope.span;
+        match watch {
+            Watch::Constant { value, ty } => watched_constant(value, ty, span),
+            Watch::Name(name) => self
+                .watched_binding(name, scope)
+                .map(Operand::new)
+                .ok_or_else(|| super::name_not_found(name, "debugger", span)),
+            Watch::Member { object, name } => {
+                if let Watch::Name(class) = &**object
+                    && self.watched_binding(class, scope).is_none()
+                {
+                    return self.watched_static(class, name, scope).map(Operand::new);
+                }
+                let object = self.watched(object, scope)?.value;
+                let owner = match &object {
+                    Value::Object { class, .. } => Some(class.as_ref()),
+                    Value::Record { record } => Some(record.type_name().as_ref()),
+                    Value::Null => {
+                        return Err(runtime_error(
+                            bn_diag::DiagId::NULL_POINTER_ACCESS,
+                            bn_catalog::text("protocol", "debug.member_of_null"),
+                            span,
+                        ));
+                    }
+                    _ => None,
+                };
+                let field = owner.and_then(|owner| self.module.field_ref(owner, name));
+                if owner.is_some() && field.is_none() {
+                    return Err(super::name_not_found(name, "debugger", span));
+                }
+                self.member_of(&object, name, field.as_ref(), span)
+                    .map(Operand::new)
+            }
+            Watch::Index { object, index } => {
+                let object = self.watched(object, scope)?.value;
+                let index = integer(&self.watched(index, scope)?.value, span)?.0;
+                self.index_value(&object, index, span).map(Operand::new)
+            }
+            Watch::Unary { operator, operand } => {
+                let operand = self.watched(operand, scope)?;
+                let ty = scalar_type(&operand.value).unwrap_or(Type::Unknown);
+                let value = unary(*operator, &operand.value, &ty, span)?;
+                // A negated float literal is a literal still.
+                let ty = match operand.ty {
+                    Type::FloatLiteral => Type::FloatLiteral,
+                    _ => ty,
+                };
+                Ok(Operand { value, ty })
+            }
+            Watch::Binary {
+                operator,
+                left,
+                right,
+            } => self.watched_operation(*operator, left, right, scope),
+            Watch::Is { value, test } => {
+                if !self.is_known_test(test) {
+                    return Err(super::name_not_found(test, "debugger", span));
+                }
+                let value = self.watched(value, scope)?.value;
+                let test = Value::Type(shared_string(test.as_str()));
+                let ty = Type::Boolean;
+                let module = self.module;
+                binary(BinaryOp::Is, &value, &test, &ty, span, module, None).map(Operand::new)
+            }
+        }
+    }
+
+    fn watched_operation(
+        &self,
+        operator: BinaryOp,
+        left: &Watch,
+        right: &Watch,
+        scope: &WatchScope<'_>,
+    ) -> Result<Operand, Diagnostic> {
+        let span = scope.span;
+        let left = self.watched(left, scope)?;
+        // `AND` and `OR` of `BOOLEAN` read the right operand only when it
+        // decides (0.7.md, "Boolean operators").
+        if let (BinaryOp::And | BinaryOp::Or, Value::Boolean(value)) = (operator, &left.value)
+            && *value == (operator == BinaryOp::Or)
+        {
+            return Ok(left);
+        }
+        let right = self.watched(right, scope)?;
+        let equality = matches!(operator, BinaryOp::Assign | BinaryOp::NotEqual);
+        let ty = if equality && !(left.is_scalar() && right.is_scalar()) {
+            Type::Boolean
+        } else {
+            (scope.operation)(operator, &left.ty, &right.ty).ok_or_else(|| {
+                let shown = |operand: &Operand| self.debug_field(&operand.value);
+                super::type_mismatch(
+                    bn_catalog::fill(
+                        "protocol",
+                        "debug.operands_of",
+                        &[("operator", &bn_types::operator_spelling(operator.as_str()))],
+                    ),
+                    format!("{}, {}", shown(&left), shown(&right)),
+                    "debugger",
+                    span,
+                )
+            })?
+        };
+        if ty == Type::String {
+            return Err(super::type_mismatch(
+                bn_catalog::text("protocol", "debug.no_text_joining"),
+                bn_catalog::text("protocol", "debug.string_type"),
+                "debugger",
+                span,
+            ));
+        }
+        let (left_ty, right_ty) = (left.ty.clone(), right.ty.clone());
+        let (left, right) = (left.beside(&right_ty), right.beside(&left_ty));
+        binary(operator, &left, &right, &ty, span, self.module, None).map(Operand::new)
+    }
+
+    /// The binding `name` of the frame. A name has one binding at a
+    /// statement (0.7.md, "No shadowing").
+    fn watched_binding(&self, name: &str, scope: &WatchScope<'_>) -> Option<Value> {
+        let (symbol, value) = scope.symbols.iter().find(|(symbol, _)| {
+            let known = scope.function.symbol_names.get(symbol);
+            known.is_some_and(|known| known == name) && self.is_reached(*symbol, scope.span)
+        })?;
+        let weak = self
+            .ownership_frames
+            .last()
+            .is_some_and(|frame| frame.is_weak(symbol));
+        Some(if weak {
+            self.weak_read(value.clone())
+        } else {
+            value.clone()
+        })
+    }
+
+    /// The `STATIC` field `class.field`, as the module of the paused function
+    /// names it. Reading it does not initialize the class.
+    fn watched_static(
+        &self,
+        class: &str,
+        field: &str,
+        scope: &WatchScope<'_>,
+    ) -> Result<Value, Diagnostic> {
+        let module = scope
+            .function
+            .name
+            .split_once('.')
+            .map(|(module, _)| module)
+            .filter(|module| module.starts_with(bn_ir::names::MODULE_PREFIX));
+        let class = module.map_or_else(|| class.to_owned(), |module| format!("{module}.{class}"));
+        let mut owner = Some(class.as_str());
+        while let Some(name) = owner {
+            if let Some(value) = self.statics.get(name, field) {
+                let value = value.clone();
+                return Ok(if self.module.static_is_weak(name, field) {
+                    self.weak_read(value)
+                } else {
+                    value
+                });
+            }
+            owner = self.module.class_model.bases.get(name).map(String::as_str);
+        }
+        let name = format!("{class}.{field}");
+        Err(super::name_not_found(name, "debugger", scope.span))
+    }
+
+    /// Whether `test` names something `IS` can answer; a name the program
+    /// does not have is an error, never `FALSE`.
+    fn is_known_test(&self, test: &str) -> bool {
+        let local = |name: &str| name.rsplit('.').next() == Some(test);
+        let classes = &self.module.class_model;
+        bn_types::scalar_test_type(test).is_some()
+            || matches!(
+                test,
+                "NULL"
+                    | "NA"
+                    | "EOF"
+                    | "NAN"
+                    | "INF"
+                    | "-INF"
+                    | "Error"
+                    | "DATE"
+                    | "TIME"
+                    | "TIMEZONE"
+            )
+            || self.module.field_layouts.keys().any(|name| local(name))
+            || classes
+                .interfaces
+                .values()
+                .flatten()
+                .any(|name| local(name))
+    }
+}
+
+/// The value of a literal; an integer takes the first of `INT32`, `INT64` and
+/// `UINT64` that holds it.
+fn watched_constant(
+    constant: &bn_ir::Constant,
+    ty: &Type,
+    span: Span,
+) -> Result<Operand, Diagnostic> {
+    let value = constant_value(constant, ty, span)?;
+    let value = match value {
+        Value::Integer(value, _) if matches!(ty, Type::IntegerLiteral(_)) => {
+            let kind = if i32::try_from(value).is_ok() {
+                IntegerType::Int32
+            } else if i64::try_from(value).is_ok() {
+                IntegerType::Int64
+            } else {
+                IntegerType::UInt64
+            };
+            checked_integer(Some(value), &Type::Integer(kind), span)?
+        }
+        other => other,
+    };
+    let ty = match ty {
+        Type::IntegerLiteral(_) | Type::FloatLiteral => ty.clone(),
+        _ => scalar_type(&value).unwrap_or(Type::Unknown),
+    };
+    Ok(Operand { value, ty })
+}

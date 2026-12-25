@@ -223,6 +223,27 @@ pub enum ForHeader {
     },
 }
 
+impl ForHeader {
+    /// The span that identifies the loop variable: its type when one is
+    /// written, its name otherwise.
+    #[must_use]
+    pub fn binding_span(&self) -> Span {
+        let (Self::Counted {
+            type_ref,
+            variable_span,
+            ..
+        }
+        | Self::Each {
+            type_ref,
+            variable_span,
+            ..
+        }) = self;
+        type_ref
+            .as_ref()
+            .map_or(*variable_span, |type_ref| type_ref.span)
+    }
+}
+
 #[derive(Debug)]
 pub struct IfBranch {
     pub condition: Expression,

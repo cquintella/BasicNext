@@ -39,14 +39,45 @@ The reference runtime exposes a read-only `runtime::DebugHook` callback through
 `execute_with_host_debug_control`. The DAP service runs the validated module in
 a dedicated execution thread and maps `continue`, `pause`, and step requests to
 that callback. It reports instruction source spans and read-only symbol/value
-snapshots without evaluating user expressions; DAP `scopes` and `variables`
-expose those snapshots.
+snapshots; DAP `scopes` and `variables` expose those snapshots, and `evaluate`
+answers the expressions of [Expressions in the debugger](#expressions-in-the-debugger).
 
 A scalar value in `variables` is the text `PRINT` writes for it, followed by
 ` AS ` and its canonical type name (`TYPEOF`): `3 AS INT32`, `2.5 AS FLOAT64`,
 `TRUE AS BOOLEAN`; a `STRING` is shown between double quotes (`"b" AS STRING`).
 `NULL`, `NA` and `EOF` are shown as themselves. An object keeps its class,
-id and strong count.
+id and strong count. A value past 64 KiB is cut and ends with `…`; a list of
+variables that does not fit the message bound shows the first ones, the last of
+them without its value. Only the bindings the paused statement can name are
+listed and answered: a block that ended takes its own with it, and the variable
+of a `FOR` belongs to the body of the loop.
+
+### Expressions in the debugger
+
+`evaluate` answers an expression of a closed, read-only subset while the
+program is paused (BDFL decision, 2026-12-25):
+
+- a literal, a binding of the frame, a `CONST` of its module;
+- a field (`node.value`), a `STATIC` field that already has a value
+  (`Node.count`) and an element (`grid[1][0]`, `word[0]`);
+- the operators on numbers, the comparisons, `IS`, and `AND`, `OR`, `XOR` and
+  `NOT`; `AND` and `OR` of `BOOLEAN` read the right operand only when it decides.
+
+Anything else is refused, with nothing evaluated: a call, `NEW`, `++`, `--`,
+`AWAIT`, `INPUT`, `HOST`, `AS`, `LEN` and a vector literal. Joining two `STRING`
+values is a `TYPE_MISMATCH`. No code of the program runs, no object is made and
+no count changes.
+
+The paused interpreter evaluates the expression with the operators and the
+typing rules of the program. An answer is written as a value in `variables`; one
+past 64 KiB is cut. An expression that fails (`NUMERIC_OVERFLOW`,
+`INDEX_OUT_OF_BOUNDS`, `NAME_NOT_FOUND`, ...) is answered with the code and the
+message of its diagnostic, and the program stays paused. An expression holds at
+most 4096 bytes and 256 levels, each operator of a chain counting as one.
+
+Only the frame the program is paused in answers; `frameId` of a caller is
+refused. After a runtime error that ends the program only the name of a kept
+binding is answered.
 
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category
@@ -204,7 +235,8 @@ not BN syntax: each turn is checked by the same frontend as a program.
 The services must report the same source spans and diagnostics as `bni check`
 for complete, unchanged source. A breakpoint maps to an executable statement
 span; non-executable locations are rejected explicitly. Paused-variable
-inspection must not evaluate arbitrary BN expressions or invoke user code.
+inspection must not invoke user code: it evaluates only the expressions of
+[Expressions in the debugger](#expressions-in-the-debugger).
 
 The implementation may use approved LSP types and framing crates. DAP 0.3
 uses the shared JSON/framing layer and implements only the mandatory messages

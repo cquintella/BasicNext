@@ -26,6 +26,7 @@ mod overflow;
 mod ownership;
 mod print_output;
 mod values;
+mod watch;
 pub(crate) use function_execution::FunctionExecution;
 
 fn unary(operator: UnaryOp, operand: &Value, ty: &Type, span: Span) -> Result<Value, Diagnostic> {
