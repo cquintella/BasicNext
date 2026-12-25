@@ -511,7 +511,6 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.FileSyste
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Net
 crates/bn_frontend/src/lowering/builder/expressions.rs	identifier	HOST.Random
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	ASYNC submission has invalid operands
-crates/bn_frontend/src/lowering/builder/expressions.rs	prose	AWAIT has invalid operands
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	NEW is lowered as an allocation sequence
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no receiver
 crates/bn_frontend/src/lowering/builder/expressions.rs	prose	SUPER call has no resolved base class
@@ -1145,8 +1144,6 @@ crates/bn_interp/src/executor/fields.rs	prose	record value disappeared
 crates/bn_interp/src/executor/fields.rs	prose	record/object member lacks a resolved field slot
 crates/bn_interp/src/executor/fields.rs	prose	value without fields
 crates/bn_interp/src/executor/fields.rs	prose	value without fields
-crates/bn_interp/src/executor/functions.rs	prose	Phi cannot execute in the function entry block
-crates/bn_interp/src/executor/functions.rs	prose	Phi has no incoming value for the predecessor block
 crates/bn_interp/src/executor/host_calls.rs	identifier	HOST.Console
 crates/bn_interp/src/executor/host_calls.rs	prose	HOST.{capability} is not provided by this host
 crates/bn_interp/src/executor/host_calls.rs	prose	available processor count exceeds INTEGER range
@@ -1230,12 +1227,8 @@ crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPListener
 crates/bn_interp/src/render.rs	identifier	HOST.Net.TCPStream
 crates/bn_interp/src/render.rs	identifier	HOST.Net.UDPSocket
 crates/bn_interp/src/temporal.rs	prose	'{text}' is not a canonical IANA time-zone identifier
-crates/bn_interp/src/temporal.rs	prose	'{text}' is not an RFC 3339 TIMESTAMP
-crates/bn_interp/src/temporal.rs	prose	DATE must be YYYY-MM-DD
-crates/bn_interp/src/temporal.rs	prose	TIME must be HH:MM:SS.mmm
 crates/bn_interp/src/temporal.rs	prose	TIME must be in 00:00:00.000..23:59:59.999
 crates/bn_interp/src/temporal.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
-crates/bn_interp/src/temporal.rs	prose	{text} is not a valid DATE
 crates/bn_interp/src/temporal_ops.rs	prose	TIMESTAMP is outside 0001-01-01..9999-12-31
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value
 crates/bn_interp/src/temporal_ops.rs	prose	non-STRING value
@@ -1306,7 +1299,6 @@ crates/bn_ir/src/validate.rs	prose	destructor name cannot be empty
 crates/bn_ir/src/validate.rs	prose	dispatch await timeout must have an integer type
 crates/bn_ir/src/validate.rs	prose	dispatch submission requires a Queue
 crates/bn_ir/src/validate.rs	prose	dispatch submission task must be a function
-crates/bn_ir/src/validate.rs	prose	dispatch wait requires a synchronization handle
 crates/bn_ir/src/validate.rs	prose	dynamic vector dimensions must have integer type
 crates/bn_ir/src/validate.rs	prose	field store type does not match its field layout
 crates/bn_ir/src/validate.rs	prose	function entry block does not exist

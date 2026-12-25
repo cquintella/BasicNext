@@ -3,7 +3,7 @@ use std::io::Write;
 use bn_diag::DiagId;
 use bn_interp::HostEnv;
 use bn_interp::provider::{CoreContext, Provider};
-use bn_ir::Module;
+use bn_ir::{Module, ValidatedModule};
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
 use bn_types::IntegerType;
@@ -14,7 +14,7 @@ use super::NetProvider;
 struct TestCore {
     host: HostEnv,
     memory: Heap<Value>,
-    module: Module,
+    module: ValidatedModule,
     output: Vec<u8>,
     arc: bn_rt::arc::ArcCore,
 }
@@ -24,7 +24,7 @@ impl TestCore {
         Self {
             host,
             memory: Heap::default(),
-            module: Module::default(),
+            module: bn_ir::validate_module(Module::default()).expect("a valid module"),
             output: Vec::new(),
             arc: bn_rt::arc::ArcCore::default(),
         }
@@ -83,12 +83,16 @@ impl CoreContext for TestCore {
         (&mut self.output, &mut self.arc)
     }
 
-    fn module(&self) -> &Module {
+    fn module(&self) -> &ValidatedModule {
         &self.module
     }
 
     fn host(&self) -> &HostEnv {
         &self.host
+    }
+
+    fn policy(&self) -> &bn_rt::Policy {
+        self.host.policy()
     }
 
     fn allocate_object(&mut self, _class: &str, _span: Span) -> Result<Value, bn_diag::Diagnostic> {
@@ -119,6 +123,10 @@ impl CoreContext for TestCore {
     fn library_insert(&mut self, _library: &'static str, _provider: Box<dyn Provider>) {}
 
     fn register_async_output(&mut self) -> bn_interp::task_output::TaskOutput {
+        bn_interp::task_output::TaskOutput::default()
+    }
+
+    fn register_callback_output(&mut self) -> bn_interp::task_output::TaskOutput {
         bn_interp::task_output::TaskOutput::default()
     }
 }
@@ -323,10 +331,7 @@ fn a_cidr_record_with_an_unreadable_network_is_an_invalid_value() {
         line: 4,
         column: 11,
     };
-    let span = Span {
-        start: position,
-        end: position,
-    };
+    let span = Span::new(position, position);
     let address = provider
         .call(&mut core, "Address.Parse", vec![s("10.0.0.1")], span)
         .expect("parse address");

@@ -18,10 +18,7 @@ fn span() -> bn_source::Span {
         line: 1,
         column: 1,
     };
-    bn_source::Span {
-        start: position,
-        end: position,
-    }
+    bn_source::Span::new(position, position)
 }
 
 fn malformed_module() -> Module {
@@ -86,8 +83,8 @@ fn nested_default(dimensions: [u64; 2]) -> bn_ir::Module {
             },
             dimensions: dimensions
                 .map(|d| usize::try_from(d).expect("dimension fits"))
-                .to_vec(),
-            dynamic_dimensions: Vec::new(),
+                .into(),
+            dynamic_dimensions: Vec::new().into(),
             span: span(),
         }],
         terminator: Terminator::Return { value: None },
@@ -117,8 +114,8 @@ fn vector_default_with_string_element_is_supported_before_emit() {
                     element: Box::new(bn_types::Type::String),
                     dimensions: vec![2],
                 },
-                dimensions: vec![2],
-                dynamic_dimensions: Vec::new(),
+                dimensions: vec![2].into(),
+                dynamic_dimensions: Vec::new().into(),
                 span: span(),
             },
             Instruction::Release {
@@ -146,8 +143,8 @@ fn vector_default_with_oversized_dimension_is_rejected_before_emit() {
                 element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
                 dimensions: vec![type_dimension],
             },
-            dimensions: vec![oversized],
-            dynamic_dimensions: Vec::new(),
+            dimensions: vec![oversized].into(),
+            dynamic_dimensions: Vec::new().into(),
             span: span(),
         }],
         terminator: Terminator::Return { value: None },
@@ -250,11 +247,13 @@ fn member_and_class_identity_names_cannot_be_empty() {
             Instruction::Member {
                 destination: bn_ir::ValueId(1),
                 object: bn_ir::ValueId(0),
-                field: None,
-                name: "field".to_string(),
-                owner: String::new(),
                 ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
                 span: span(),
+                member: Box::new(bn_ir::MemberRef {
+                    field: None,
+                    name: "field".to_string(),
+                    owner: String::new(),
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -275,12 +274,14 @@ fn member_and_class_identity_names_cannot_be_empty() {
             Instruction::SetMember {
                 previous: None,
                 object: bn_ir::ValueId(0),
-                field: None,
-                name: "field".to_string(),
-                owner: String::new(),
                 value: bn_ir::ValueId(0),
                 ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
                 span: span(),
+                member: Box::new(bn_ir::MemberRef {
+                    field: None,
+                    name: "field".to_string(),
+                    owner: String::new(),
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -300,11 +301,13 @@ fn member_and_class_identity_names_cannot_be_empty() {
             },
             Instruction::StoreStatic {
                 previous: None,
-                class: String::new(),
-                field: "f".to_string(),
                 value: bn_ir::ValueId(0),
                 ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
                 span: span(),
+                target: Box::new(bn_ir::StaticRef {
+                    class: String::new(),
+                    field: "f".to_string(),
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -318,7 +321,7 @@ fn member_and_class_identity_names_cannot_be_empty() {
         instructions: vec![Instruction::Allocate {
             destination: bn_ir::ValueId(0),
             type_name: String::new(),
-            arguments: Vec::new(),
+            arguments: Vec::new().into(),
             ty: bn_types::Type::Unknown,
             span: span(),
         }],
@@ -361,12 +364,14 @@ fn member_and_class_identity_names_cannot_be_empty() {
             Instruction::SetField {
                 previous: None,
                 symbol: bn_ir::SymbolId(0),
-                root_owner: String::new(),
-                path: vec![],
-                fields: None,
                 value: bn_ir::ValueId(0),
                 ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
                 span: span(),
+                target: Box::new(bn_ir::FieldPath {
+                    root_owner: String::new(),
+                    path: vec![],
+                    fields: None,
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -397,7 +402,7 @@ fn dispatch_submit_requires_a_queue_and_function_task() {
                 callee: Some(bn_ir::ValueId(0)),
                 queue: Some(bn_ir::ValueId(0)),
                 task: bn_ir::ValueId(1),
-                arguments: Vec::new(),
+                arguments: Vec::new().into(),
                 ty: bn_types::Type::Unknown,
                 span: span(),
             },
@@ -427,7 +432,6 @@ fn dispatch_await_requires_a_ticket_and_integer_timeout() {
             },
             Instruction::DispatchAwait {
                 destination: bn_ir::ValueId(2),
-                callee: Some(bn_ir::ValueId(0)),
                 ticket: bn_ir::ValueId(0),
                 timeout: bn_ir::ValueId(1),
                 ty: bn_types::Type::Unknown,
@@ -505,13 +509,15 @@ fn validator_rejects_indexed_member_store_without_an_object_receiver() {
             Instruction::SetMemberIndex {
                 previous: None,
                 object: bn_ir::ValueId(0),
-                field: None,
-                name: "data".into(),
-                owner: "Fake".into(),
-                indices: vec![bn_ir::ValueId(1)],
+                indices: vec![bn_ir::ValueId(1)].into(),
                 value: bn_ir::ValueId(0),
                 ty: bn_types::Type::Boolean,
                 span: span(),
+                member: Box::new(bn_ir::MemberRef {
+                    field: None,
+                    name: "data".into(),
+                    owner: "Fake".into(),
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -540,13 +546,15 @@ fn validator_rejects_an_indexed_store_without_indices() {
             Instruction::SetMemberIndex {
                 previous: None,
                 object: bn_ir::ValueId(0),
-                field: None,
-                name: "data".into(),
-                owner: "Box".into(),
-                indices: Vec::new(),
+                indices: Vec::new().into(),
                 value: bn_ir::ValueId(1),
                 ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
                 span: span(),
+                member: Box::new(bn_ir::MemberRef {
+                    field: None,
+                    name: "data".into(),
+                    owner: "Box".into(),
+                }),
             },
         ],
         terminator: Terminator::Return { value: None },
@@ -715,8 +723,8 @@ fn validator_rejects_undefined_dynamic_dimension() {
         instructions: vec![Instruction::Default {
             destination: bn_ir::ValueId(0),
             ty: bn_types::Type::String,
-            dimensions: Vec::new(),
-            dynamic_dimensions: vec![bn_ir::ValueId(9)],
+            dimensions: Vec::new().into(),
+            dynamic_dimensions: vec![bn_ir::ValueId(9)].into(),
             span: span(),
         }],
         terminator: Terminator::Return { value: None },
@@ -768,7 +776,7 @@ fn validator_rejects_an_operator_with_incompatible_types() {
             },
             Instruction::Binary {
                 destination: bn_ir::ValueId(2),
-                operator: "Plus".into(),
+                operator: bn_ir::BinaryOp::Plus,
                 left: bn_ir::ValueId(0),
                 right: bn_ir::ValueId(1),
                 ty: bn_types::Type::Boolean,
@@ -905,30 +913,36 @@ fn validator_rejects_incompatible_member_and_field_values() {
         Instruction::SetMember {
             previous: None,
             object: bn_ir::ValueId(0),
-            field: None,
-            name: "value".into(),
-            owner: "Example".into(),
             value: bn_ir::ValueId(0),
             ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
             span: span(),
+            member: Box::new(bn_ir::MemberRef {
+                field: None,
+                name: "value".into(),
+                owner: "Example".into(),
+            }),
         },
         Instruction::SetField {
             previous: None,
             symbol: bn_ir::SymbolId::from_raw(0),
-            root_owner: "Example".into(),
-            path: vec!["value".into()],
-            fields: None,
             value: bn_ir::ValueId(0),
             ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
             span: span(),
+            target: Box::new(bn_ir::FieldPath {
+                root_owner: "Example".into(),
+                path: vec!["value".into()],
+                fields: None,
+            }),
         },
         Instruction::StoreStatic {
             previous: None,
-            class: "Example".into(),
-            field: "value".into(),
             value: bn_ir::ValueId(0),
             ty: bn_types::Type::Integer(bn_types::IntegerType::Int32),
             span: span(),
+            target: Box::new(bn_ir::StaticRef {
+                class: "Example".into(),
+                field: "value".into(),
+            }),
         },
     ];
     for instruction in cases {
@@ -1231,8 +1245,8 @@ fn alternative_default_is_the_first_members_default_on_both_backends() {
                 Instruction::Default {
                     destination: bn_ir::ValueId(0),
                     ty: Type::Alternative(members.clone()),
-                    dimensions: Vec::new(),
-                    dynamic_dimensions: Vec::new(),
+                    dimensions: Vec::new().into(),
+                    dynamic_dimensions: Vec::new().into(),
                     span: span(),
                 },
                 Instruction::Print {
@@ -1275,10 +1289,10 @@ fn alternative_default_is_the_first_members_default_on_both_backends() {
 /// in the phase that emits it, on valid language IR naming such a call.
 #[test]
 fn a_host_call_without_lowering_is_target_unsupported_host() {
-    let mut call_span = span();
-    call_span.start.line = 3;
-    call_span.start.column = 5;
-    call_span.end = call_span.start;
+    let mut point = span().start();
+    point.line = 3;
+    point.column = 5;
+    let call_span = bn_source::Span::new(point, point);
     let void = bn_types::Type::Named("VOID".into());
     let module = function_with_blocks(vec![BasicBlock {
         id: BlockId(0),
@@ -1306,7 +1320,7 @@ fn a_host_call_without_lowering_is_target_unsupported_host() {
     let error = validate_for(&validated, Target::Native).expect_err("no LLVM lowering");
     assert_eq!(error.code, "TARGET_UNSUPPORTED_HOST");
     assert_eq!(
-        (error.span.start.line, error.span.start.column),
+        (error.span.start().line, error.span.start().column),
         (3, 5),
         "the call's position, not Start's"
     );

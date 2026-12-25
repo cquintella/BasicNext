@@ -23,11 +23,12 @@
 )]
 
 use std::any::TypeId;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 #[derive(Debug)]
 pub struct TableEntry {
@@ -47,6 +48,52 @@ pub type CopyTables = HashMap<(u64, u64), TableEntry>;
 
 thread_local! {
     static COPY_TABLES: RefCell<CopyTables> = RefCell::new(HashMap::new());
+    /// The id of the copy that runs on this thread; 0 until one asks for it.
+    static COPY_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The next copy id. An id names one copy for the life of the process.
+static NEXT_COPY_ID: AtomicU64 = AtomicU64::new(1);
+
+/// What [`bn_copy_abi_enter`] puts away: the outer copy.
+struct OuterCopy {
+    tables: CopyTables,
+    id: u64,
+}
+
+/// The id of the module copy that runs on this thread: never 0, and never
+/// used again after the copy ends.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_copy_abi_id() -> u64 {
+    if COPY_ID.get() == 0 {
+        COPY_ID.set(NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed));
+    }
+    COPY_ID.get()
+}
+
+/// An action for the end of a copy, with the word its library gave.
+pub type EndAction = extern "C" fn(u64);
+
+/// The actions of one copy. They are a table of the copy, so they run when its
+/// tables end, whichever way the copy ends.
+#[derive(Debug, Default)]
+struct EndActions(Mutex<Vec<(EndAction, u64)>>);
+
+impl Drop for EndActions {
+    fn drop(&mut self) {
+        let actions = std::mem::take(self.0.get_mut().unwrap_or_else(PoisonError::into_inner));
+        for (action, data) in actions.into_iter().rev() {
+            action(data);
+        }
+    }
+}
+
+/// Runs `action(data)` when the copy that runs on this thread ends, the last
+/// registered first.
+pub fn at_end(action: EndAction, data: u64) {
+    let actions = table::<EndActions>();
+    let mut actions = actions.0.lock().unwrap_or_else(PoisonError::into_inner);
+    actions.push((action, data));
 }
 
 /// Enters a fresh copy context.
@@ -56,8 +103,11 @@ thread_local! {
 /// Must be paired with a subsequent call to [`bn_copy_abi_leave`] on the same thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bn_copy_abi_enter() -> *mut c_void {
-    let old = COPY_TABLES.take();
-    Box::into_raw(Box::new(old)).cast()
+    let outer = OuterCopy {
+        tables: COPY_TABLES.take(),
+        id: COPY_ID.replace(0),
+    };
+    Box::into_raw(Box::new(outer)).cast()
 }
 
 /// Leaves the copy context, restoring previous copy tables.
@@ -67,13 +117,17 @@ pub unsafe extern "C" fn bn_copy_abi_enter() -> *mut c_void {
 /// `previous` must be a pointer returned by a preceding call to [`bn_copy_abi_enter`] on the same thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bn_copy_abi_leave(previous: *mut c_void) {
-    let old = if previous.is_null() {
-        HashMap::new()
+    let outer = if previous.is_null() {
+        OuterCopy {
+            tables: HashMap::new(),
+            id: 0,
+        }
     } else {
         // SAFETY: previous was returned by a preceding bn_copy_abi_enter on the same thread.
-        unsafe { *Box::from_raw(previous.cast::<CopyTables>()) }
+        unsafe { *Box::from_raw(previous.cast::<OuterCopy>()) }
     };
-    let finished = COPY_TABLES.replace(old);
+    let finished = COPY_TABLES.replace(outer.tables);
+    COPY_ID.set(outer.id);
     drop(finished);
 }
 
@@ -161,16 +215,26 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
 /// when it returns — or unwinds — its tables are dropped and the thread's
 /// own copy comes back.
 pub fn run<R>(task: impl FnOnce() -> R) -> R {
-    let _copy = FreshCopy {
-        // SAFETY: bn_copy_abi_enter captures outer copy tables and resets thread state.
-        outer: unsafe { bn_copy_abi_enter() },
-    };
+    let _copy = FreshCopy::enter();
     task()
 }
 
-/// Puts the outer copy back when the task's copy ends.
-struct FreshCopy {
+/// A fresh module copy on this thread, from `enter` until it is dropped: what
+/// its tables hold ends then, and the outer copy is current again.
+#[derive(Debug)]
+pub struct FreshCopy {
     outer: *mut c_void,
+}
+
+impl FreshCopy {
+    #[must_use]
+    pub fn enter() -> Self {
+        Self {
+            // SAFETY: paired with `bn_copy_abi_leave` in `drop`; the pointer
+            // field keeps the guard on this thread.
+            outer: unsafe { bn_copy_abi_enter() },
+        }
+    }
 }
 
 impl Drop for FreshCopy {

@@ -15,6 +15,7 @@ use crate::ir::{
     CastOp, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, I32, I64, Ptr},
 };
+use host_ownership::{emit_host_handle_count, host_handle};
 
 /// Retain or release.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,8 +56,8 @@ fn llvm(ty: &Type) -> LlvmType {
 /// `BN_ARC_TRACE` lines the core writes.
 fn site(state: &EmissionState) -> (i64, i64) {
     (
-        i64::try_from(state.span.start.line).unwrap_or(i64::MAX),
-        i64::try_from(state.span.start.column).unwrap_or(i64::MAX),
+        i64::try_from(state.span.start().line).unwrap_or(i64::MAX),
+        i64::try_from(state.span.start().column).unwrap_or(i64::MAX),
     )
 }
 
@@ -212,9 +213,28 @@ pub(crate) fn emit_ownership(
         // One loop over the elements, whatever their number: unrolling grew
         // the code with the vector's length on every retain and release.
         let data = LlvmOperand::reg(format!("{tag}_data"));
-        let count_len = usize::try_from(count).expect("vector length fits usize");
+        // A vector whose length is known only at run time (a local `LET v AS
+        // T[n]`, one dimension) carries it in field 1 of `{ ptr, i32 }`.
+        let count = if super::vectors::is_dynamic_vector(ty) {
+            text.assign(
+                format!("{tag}_len32"),
+                LlvmInst::extract(llvm(ty), operand.clone(), 1),
+            );
+            text.assign(
+                format!("{tag}_len"),
+                LlvmInst::cast(
+                    crate::ir::CastOp::ZExt,
+                    I32,
+                    LlvmOperand::reg(format!("{tag}_len32")),
+                    I64,
+                ),
+            );
+            LlvmOperand::reg(format!("{tag}_len"))
+        } else {
+            LlvmOperand::int(i64::try_from(count).expect("vector length fits i64"))
+        };
         let walk = format!("{tag}_walk");
-        super::counted_loop::emit_counted_loop(text, state, &walk, count_len, |text, state, at| {
+        super::counted_loop::emit_loop_to(text, state, &walk, &count, |text, state, at| {
             let element_reg = format!("{walk}_element");
             text.assign(
                 format!("{element_reg}_ptr"),
@@ -248,7 +268,7 @@ pub(crate) fn emit_ownership(
     } else if contains_string(module, ty) && !is_object_type(module, ty) {
         emit_alternative_string(text, op, ty, operand, state);
     } else if contains_error(ty) {
-        emit_status_error_record(text, op, ty, operand, state);
+        emit_status_error_record(text, module, op, ty, operand, state);
     }
 }
 
@@ -483,100 +503,6 @@ fn emit_file_count(
     state.control_flow.label(text, format!("{tag}_done"));
 }
 
-/// A HOST value the runtime counts per binding, as it counts `FS.File`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HostHandle {
-    /// `HOST.Exec.Result`: an `i64` id.
-    ExecResult,
-    /// `HOST.Net.Addresses`: an id that travels as a pointer.
-    Addresses,
-}
-
-fn host_handle(ty: &Type) -> Option<HostHandle> {
-    match ty {
-        Type::Named(name) if name == bn_ir::names::exec_result() => Some(HostHandle::ExecResult),
-        _ if is_net_addresses_type(ty) => Some(HostHandle::Addresses),
-        Type::Alternative(members) => members.iter().find_map(host_handle),
-        _ => None,
-    }
-}
-
-/// One strong reference on a counted HOST value. In an `OR Error` result the
-/// tag (field 0) is checked first: an error holds no handle, only its code.
-/// A bare value is the handle itself (an `i64` behind a pointer).
-fn emit_host_handle_count(
-    text: &mut crate::ir::LlvmModule,
-    op: Ownership,
-    handle: HostHandle,
-    ty: &Type,
-    operand: &crate::ir::LlvmOperand,
-    state: &mut EmissionState,
-) {
-    let Some(layout) = llvm_type(ty) else {
-        return;
-    };
-    let (symbol, returns) = match (handle, op) {
-        (HostHandle::ExecResult, Ownership::Retain) => ("bn_rt_exec_result_retain", I32),
-        (HostHandle::ExecResult, Ownership::Release) => ("bn_rt_exec_result_close", I32),
-        (HostHandle::Addresses, Ownership::Retain) => ("bn_rt_net_addresses_retain", I32),
-        (HostHandle::Addresses, Ownership::Release) => ("bn_rt_net_addresses_free", LlvmType::Void),
-    };
-    let tag = fresh(state, "hostown");
-    let alternative = matches!(layout, LlvmType::Struct(_));
-    if alternative {
-        text.assign(
-            format!("{tag}_err"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 0),
-        );
-        text.assign(
-            format!("{tag}_errptr"),
-            LlvmInst::extract(layout.clone(), operand.clone(), 1),
-        );
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(format!("{tag}_err")),
-            true_dest: format!("{tag}_errrec"),
-            false_dest: format!("{tag}_walk"),
-        });
-        state.control_flow.label(text, format!("{tag}_errrec"));
-        emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_errptr")));
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_walk"));
-    }
-    let argument = match (handle, alternative) {
-        (HostHandle::ExecResult, true) => {
-            text.assign(
-                format!("{tag}_handle"),
-                LlvmInst::extract(layout, operand.clone(), 2),
-            );
-            (I64, LlvmOperand::reg(format!("{tag}_handle")))
-        }
-        (HostHandle::ExecResult, false) => {
-            text.assign(
-                format!("{tag}_handle"),
-                LlvmInst::cast(CastOp::PtrToInt, Ptr, operand.clone(), I64),
-            );
-            (I64, LlvmOperand::reg(format!("{tag}_handle")))
-        }
-        (HostHandle::Addresses, true) => {
-            text.assign(
-                format!("{tag}_handle"),
-                LlvmInst::extract(layout, operand.clone(), 1),
-            );
-            (Ptr, LlvmOperand::reg(format!("{tag}_handle")))
-        }
-        (HostHandle::Addresses, false) => (Ptr, operand.clone()),
-    };
-    text.emit(LlvmInst::call(returns, symbol, vec![argument]));
-    if alternative {
-        text.emit(LlvmInst::Br {
-            dest: format!("{tag}_done"),
-        });
-        state.control_flow.label(text, format!("{tag}_done"));
-    }
-}
-
 /// `bn_rt_str_retain` / `bn_rt_str_release` on one STRING or `TaggedErrorRecord`
 /// payload. Declares the runtime symbol on demand so modules without STRING
 /// operations can still refcount `Error` records.
@@ -624,51 +550,6 @@ fn emit_alternative_string(
         );
         emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
     }
-}
-
-/// Retains or releases the `TaggedErrorRecord` carried in field 1 of a bare
-/// `Error` or any non-reference `T OR Error` status aggregate (`{ i1, ptr, i64 }`,
-/// `{ i1, ptr }`, or `{ i1, ptr, i32 }`) whenever field 0 (the error bit) is set.
-fn emit_status_error_record(
-    text: &mut crate::ir::LlvmModule,
-    op: Ownership,
-    ty: &Type,
-    operand: &crate::ir::LlvmOperand,
-    state: &mut EmissionState,
-) {
-    let Some(layout) = llvm_type(ty) else {
-        return;
-    };
-    if !crate::layout::is_one_of(
-        &layout,
-        &[
-            crate::layout::handle_result_ty(),
-            crate::layout::status_pointer_ty(),
-            crate::layout::status_endpoint_ty(),
-        ],
-    ) {
-        return;
-    }
-    let tag = fresh(state, "errown");
-    text.assign(
-        format!("{tag}_err"),
-        LlvmInst::extract(layout.clone(), operand.clone(), 0),
-    );
-    text.assign(
-        format!("{tag}_ptr"),
-        LlvmInst::extract(layout, operand.clone(), 1),
-    );
-    text.emit(LlvmInst::CondBr {
-        cond: LlvmOperand::reg(format!("{tag}_err")),
-        true_dest: format!("{tag}_walk"),
-        false_dest: format!("{tag}_done"),
-    });
-    state.control_flow.label(text, format!("{tag}_walk"));
-    emit_string_buffer(text, op, &LlvmOperand::reg(format!("{tag}_ptr")));
-    text.emit(LlvmInst::Br {
-        dest: format!("{tag}_done"),
-    });
-    state.control_flow.label(text, format!("{tag}_done"));
 }
 
 /// Whether `ty` is `Error` or an alternative containing `Error`.
@@ -733,6 +614,8 @@ pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
         || library_ownership::holds_counted_library(module, ty)
 }
 
+#[path = "host_ownership.rs"]
+mod host_ownership;
 #[path = "library_ownership.rs"]
 pub(crate) mod library_ownership;
 
@@ -868,10 +751,11 @@ pub(crate) fn lower_ownership_instruction(
         Instruction::TakeMember {
             destination,
             object,
-            field,
+            member,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, .. } = &**member;
             block_state.constants.remove(destination);
             let offset = field_byte_offset(
                 module,
@@ -976,3 +860,7 @@ pub(crate) fn lower_ownership_instruction(
     }
     true
 }
+
+#[path = "status_ownership.rs"]
+mod status_ownership;
+use status_ownership::emit_status_error_record;

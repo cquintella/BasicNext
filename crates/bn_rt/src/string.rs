@@ -389,6 +389,7 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
             if !unregister_heap_string(ptr) {
                 trap_count("release-of-zero");
             }
+            scalar_index::forget(ptr, header.len);
             clear_string_capacity(ptr);
             LIVE_STRINGS.fetch_sub(1, Ordering::Release);
             // SAFETY: a non-null STRING is preceded by its header; the allocation is the header, the payload and a trailing NUL, and a null allocation is not read.
@@ -772,27 +773,31 @@ pub extern "C" fn bn_rt_str_char_utf8(code: i64) -> u64 {
     pack_utf8(character)
 }
 
-/// Returns `STRING[index]` as one NUL-terminated UTF-8 scalar packed in native byte order.
+mod scalar_index;
+
+/// What [`bn_rt_str_index_utf8`] returns outside the text. No character packs to
+/// it: a UTF-8 byte is never `0xFF`.
+const NO_CHARACTER: u64 = u64::MAX;
+
+/// Returns `STRING[index]` as one NUL-terminated UTF-8 scalar packed in native
+/// byte order; outside the text, prints the site's diagnostic (`trap`) and
+/// returns [`NO_CHARACTER`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-#[expect(
-    clippy::exit,
-    reason = "a runtime trap ends the program: the language's defined outcome of this failure"
-)]
 pub extern "C" fn bn_rt_str_index_utf8(
     text: *const c_char,
     index: i32,
     trap: *const c_char,
 ) -> u64 {
     let bytes = slice_from_raw(text).unwrap_or_default();
-    let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
     let character = usize::try_from(index)
         .ok()
-        .and_then(|position| valid_text.chars().nth(position));
+        .and_then(|position| scalar_index::read(bytes, position));
     let Some(character) = character else {
+        let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
         let length = i128::try_from(valid_text.chars().count()).unwrap_or(i128::MAX);
         trap_abi::report(trap, [index.into(), length]);
-        std::process::exit(1);
+        return NO_CHARACTER;
     };
     pack_utf8(character)
 }
@@ -865,6 +870,7 @@ pub(crate) const ERROR_RECORD_TAG: u64 = (1_u64 << 63) | 0x4552_524F_5252_4543;
 /// One native `Error`'s fields: its code and owned NUL-terminated texts.
 #[repr(C)]
 pub(crate) struct ErrorRecord {
+    pub(crate) domain: *mut c_char,
     pub(crate) code: i64,
     pub(crate) message: *mut c_char,
     pub(crate) operation: *mut c_char,
@@ -935,13 +941,16 @@ fn record_header_for_release<'a>(pointer: *const c_char) -> Option<&'a StringHea
     Some(header)
 }
 
-/// Releases the three owned `STRING` fields and frees the [`TaggedErrorRecord`]
+/// Releases the owned `STRING` fields and frees the [`TaggedErrorRecord`]
 /// once its reference count drops from 1 to 0.
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
 pub(crate) unsafe fn free_record(pointer: *const c_char) {
     // SAFETY: caller observed the record's reference count transition 1 -> 0.
     let record = unsafe { &*pointer.cast::<ErrorRecord>() };
     let (message, operation, cause) = (record.message, record.operation, record.cause);
+    if !record.domain.is_null() {
+        bn_rt_str_release(record.domain);
+    }
     if !message.is_null() {
         bn_rt_str_release(message);
     }

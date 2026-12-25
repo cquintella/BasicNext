@@ -8,6 +8,7 @@
 
 mod dispatch;
 mod file_checks;
+mod flat_args;
 pub mod object_file;
 mod os;
 

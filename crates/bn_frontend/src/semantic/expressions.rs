@@ -41,7 +41,14 @@ impl ExpressionTyping for Analyzer {
         {
             return self.vector_literal_as(expression, element, &shape, locals);
         }
-        self.expression(expression, locals)
+        let actual = self.expression(expression, locals)?;
+        // An opaque task handle leaves the result type to the surrounding
+        // context. Record it before lowering so a call operand is typed just
+        // as a binding initializer is.
+        if actual == Type::Unknown && self.awaits_task(expression) {
+            return self.await_as(expression, expected);
+        }
+        Ok(actual)
     }
 
     fn expression(
@@ -53,7 +60,65 @@ impl ExpressionTyping for Analyzer {
     }
 }
 
+/// The handle of an `AWAIT`, or of the `Wait` of a core `Task`: that call is
+/// an `AWAIT`, and any other `Wait` is an ordinary method.
+fn awaited_handle(expression: &Expression) -> Option<&Expression> {
+    match &expression.kind {
+        ExpressionKind::Await { handle, .. } => Some(handle),
+        ExpressionKind::Call { callee, .. } => match &callee.kind {
+            ExpressionKind::Member { object, name } if name == "Wait" => Some(object),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Analyzer {
+    /// Whether `expression`, already typed, waits for the result of a task.
+    fn awaits_task(&self, expression: &Expression) -> bool {
+        awaited_handle(expression)
+            .and_then(|handle| self.recorded_type(handle.id))
+            .is_some_and(|receiver| {
+                is_core_task_type(&receiver)
+                    || is_dispatch_class(&receiver, &self.standard_modules, "Ticket")
+            })
+    }
+
+    /// Gives the `AWAIT` `expression` the type `expected`, a `T OR Error`.
+    fn await_as(&mut self, expression: &Expression, expected: &Type) -> Result<Type, Diagnostic> {
+        let has_error = matches!(expected, Type::Alternative(arms) if arms.len() == 2
+            && arms.iter().any(|arm| matches!(arm, Type::Named(name) if name == "Error")));
+        if !has_error || !expected.is_task_result() {
+            return Err(type_mismatch(
+                display(expected),
+                bn_catalog::text("frontend", "msg.await_result"),
+                "AWAIT",
+                expression.span,
+            ));
+        }
+        self.record_expression(expression.id, expression.span, expected, None);
+        Ok(expected.clone())
+    }
+
+    /// The type of a value that goes to no declared type: an `AWAIT` there has
+    /// to name its own with `AS`.
+    pub(super) fn untargeted_expression(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        let actual = self.expression(expression, locals)?;
+        if actual == Type::Unknown && self.awaits_task(expression) {
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.await_type_wanted"),
+                bn_catalog::text("frontend", "msg.await_without_type"),
+                "AWAIT",
+                expression.span,
+            ));
+        }
+        Ok(actual)
+    }
+
     #[allow(clippy::too_many_lines)] // Expression alternatives mirror the syntax AST.
     fn unbounded_expression(
         &mut self,
@@ -121,6 +186,14 @@ impl Analyzer {
             ExpressionKind::SizeOf { operand } => {
                 let ty = self.expression(operand, locals)?;
                 self.sizeof_type(&ty, operand.span)
+            }
+            ExpressionKind::Name { name } if name == bn_ir::names::REQUIRE_LIVE => {
+                Err(type_mismatch(
+                    bn_catalog::text("frontend", "msg.require_live_direct"),
+                    display(&bn_ir::names::require_live_signature()),
+                    name,
+                    expression.span,
+                ))
             }
             ExpressionKind::Name { name } => self
                 .lookup(name, locals)
@@ -276,6 +349,24 @@ impl Analyzer {
                         }
                         Type::ImportedNamed { module, name }
                     }
+                    Type::Named(name) if name == "Error" => {
+                        if let (Some(Type::IntegerLiteral(raw)), Some(argument)) =
+                            (argument_types.get(1), arguments.get(1))
+                            && integer_literal_fits(raw, IntegerType::Int32)
+                        {
+                            let code_type = Type::Integer(IntegerType::Int32);
+                            self.record_expression(argument.id, argument.span, &code_type, None);
+                            argument_types[1] = code_type;
+                        }
+                        if argument_types != bn_types::error_codes::CONSTRUCTOR_PARAMETERS {
+                            return Err(error(
+                                DiagId::INVALID_CONSTRUCTOR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                expression.span,
+                            ));
+                        }
+                        Type::Named(name)
+                    }
                     Type::Named(name) if name == "FS.File" => Type::Named(name),
                     _ => {
                         if self.declaration_kinds.get(type_name) != Some(&DeclarationKind::Class) {
@@ -430,6 +521,23 @@ impl Analyzer {
             ExpressionKind::AsyncCoreSubmit { target, arguments } => {
                 self.core_async_submit(target, arguments, locals, expression.span)
             }
+            ExpressionKind::Await { handle, timeout } => {
+                let handle_type = self.expression(handle, locals)?;
+                if !is_core_task_type(&handle_type) {
+                    // An alternative holds no ticket yet: the member lookup
+                    // refuses it as it does for every other member.
+                    self.member_type(&handle_type, "Wait", handle.span)?;
+                    if !is_dispatch_class(&handle_type, &self.standard_modules, "Ticket") {
+                        return Err(type_mismatch(
+                            bn_catalog::text("frontend", "msg.await_expected_handle"),
+                            display(&handle_type),
+                            "AWAIT",
+                            handle.span,
+                        ));
+                    }
+                }
+                self.validate_await_timeout(timeout, locals)
+            }
             ExpressionKind::Member { object, name }
                 if matches!(object.kind, ExpressionKind::Super) =>
             {
@@ -531,6 +639,12 @@ impl Analyzer {
             ExpressionKind::Cast { type_ref, value } => {
                 let source = self.expression(value, locals)?;
                 let target = self.resolve_reference(type_ref);
+                if source == Type::Unknown && self.awaits_task(value) {
+                    let awaited = Type::Alternative(vec![target, Type::Named("Error".into())]);
+                    let awaited = self.await_as(value, &awaited)?;
+                    self.record_expression(expression.id, expression.span, &awaited, None);
+                    return Ok(awaited);
+                }
                 if !conversion_allowed(&source, &target) {
                     // C3: name what AS STRING accepts, not its target.
                     let expected = if target == Type::String {

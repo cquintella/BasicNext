@@ -17,9 +17,9 @@ use crate::ir::{
 use crate::layout::vector_ty;
 use crate::layout::{class_layout_fields, field_byte_offset, llvm_type};
 use crate::native_args::{
-    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
-    extract_address_ptr, extract_bytes_parts, extract_cidr_parts, extract_endpoint_parts,
-    extract_handle, extract_int32, extract_int64,
+    CallSite, assign_address_result, assign_float_result, assign_handle_result,
+    assign_integer_result, extract_address_ptr, extract_bytes_parts, extract_cidr_parts,
+    extract_endpoint_parts, extract_handle, extract_int32, extract_int64,
 };
 pub(crate) use crate::native_args::{
     context_owner, emit_adopt_report, emit_library_owners, emit_program_context,
@@ -107,7 +107,9 @@ pub(crate) fn lowering_supported(binding: &NativeBinding) -> bool {
         )
     });
     let result = match binding.result {
-        ResultConvention::Void | ResultConvention::VoidOrError => true,
+        ResultConvention::Void | ResultConvention::VoidOrError | ResultConvention::VoidOrStop => {
+            true
+        }
         ResultConvention::Value(value) => matches!(
             value,
             AbiType::Int32
@@ -145,6 +147,7 @@ fn return_type(binding: &NativeBinding) -> T {
     match binding.result {
         ResultConvention::Void => T::Void,
         ResultConvention::VoidOrError
+        | ResultConvention::VoidOrStop
         | ResultConvention::ErrorOrNa
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
@@ -189,6 +192,29 @@ fn external_signature(binding: &NativeBinding, call_args: &[(T, O)]) -> External
         params,
         variadic: false,
     }
+}
+
+/// Whether every `AbiType::Callback` parameter of `binding` receives a direct
+/// non-`@super:` function constant so `bn_llvm` can emit its 5-argument
+/// `BnCallback` trampoline instead of passing an incompatible raw pointer.
+#[must_use]
+pub(crate) fn callback_arguments_supported(
+    binding: &NativeBinding,
+    arguments: &[ValueId],
+    functions: &HashMap<ValueId, &str>,
+) -> bool {
+    let offset = usize::from(binding.receiver == Receiver::Instance);
+    binding
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(_, parameter)| **parameter == AbiType::Callback)
+        .all(|(index, _)| {
+            arguments
+                .get(offset + index)
+                .and_then(|val_id| functions.get(val_id))
+                .is_some_and(|name| !name.starts_with("@super:"))
+        })
 }
 
 /// Whether every `struct` parameter of `binding` receives a `STRUCT` whose
@@ -378,7 +404,18 @@ pub(crate) fn lower_native_call_into(
                 call_args.push((T::Ptr, addr_ptr));
             }
             AbiType::Callback => {
-                call_args.push((T::Ptr, O::reg(format!("v{}", val_id.0))));
+                let fn_ptr = if let Some(&name) = analysis.functions.get(&val_id)
+                    && !name.starts_with("@super:")
+                {
+                    O::global(super::functions::callback_trampoline_symbol(name))
+                } else {
+                    O::null()
+                };
+                call_args.push((T::Ptr, fn_ptr));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::Ptr, O::null()));
+                call_args.push((T::I32, O::int(0)));
             }
             AbiType::Bytes => {
                 let (ptr, len) = extract_bytes_parts(text, dest, p_idx, val_id, analysis);
@@ -421,7 +458,9 @@ pub(crate) fn lower_native_call_into(
     text.declare_external(external_signature(binding, &call_args));
 
     match binding.result {
-        ResultConvention::ValueOrStop(_) | ResultConvention::ValueOrNa(_) => {
+        ResultConvention::ValueOrStop(_)
+        | ResultConvention::ValueOrNa(_)
+        | ResultConvention::VoidOrStop => {
             let context = takes_context.then(|| O::reg(format!("abictx{dest}")));
             crate::native_stop::lower_stop_call(
                 text,
@@ -439,17 +478,13 @@ pub(crate) fn lower_native_call_into(
         ResultConvention::VoidOrError => {
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             emit_void_result(text, dest_id, &O::reg(rc_reg));
         }
         ResultConvention::ErrorOrNa => {
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             let is_err_reg = format!("nberr{dest}");
             text.assign(
                 &is_err_reg,
@@ -549,23 +584,8 @@ pub(crate) fn lower_native_call_into(
                 );
             }
             AbiType::Address => {
-                let ptr_reg = format!("nbaddr{dest}");
-                text.assign(&ptr_reg, I::call(T::Ptr, &binding.symbol, call_args));
-                let status_ty = crate::layout::handle_result_ty();
-                let s0 = format!("nbaddrs0_{dest}");
-                let s1 = format!("nbaddrs1_{dest}");
-                text.assign(
-                    &s0,
-                    I::insert(status_ty.clone(), O::undef(), T::I1, O::bool(false), 0),
-                );
-                text.assign(
-                    &s1,
-                    I::insert(status_ty.clone(), O::reg(s0), T::Ptr, O::reg(ptr_reg), 1),
-                );
-                text.assign(
-                    format!("v{dest}"),
-                    I::insert(status_ty, O::reg(s1), T::I64, O::int(0), 2),
-                );
+                let call = I::call(T::Ptr, &binding.symbol, call_args);
+                assign_address_result(text, dest, call);
             }
             AbiType::String
             | AbiType::Callback
@@ -610,9 +630,7 @@ pub(crate) fn lower_native_call_into(
             call_args.push((T::Ptr, O::reg(&slot)));
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
             let val_reg = format!("nbval{dest}");
             text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));
 
@@ -717,9 +735,7 @@ pub(crate) fn lower_native_call_into(
 
             let rc_reg = format!("nbrc{dest}");
             text.assign(&rc_reg, I::call(T::I32, &binding.symbol, call_args));
-            if takes_context {
-                emit_adopt_report(text, dest);
-            }
+            crate::native_args::emit_library_report(text, analysis.module, binding, dest);
 
             let val_reg = format!("nbval{dest}");
             text.assign(&val_reg, I::load(slot_ty, O::reg(&slot)));

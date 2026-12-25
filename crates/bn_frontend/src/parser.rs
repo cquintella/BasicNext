@@ -73,10 +73,7 @@ pub(crate) fn parse_expression_at(
         return Err(Diagnostic::parse_error(
             "an expression",
             bn_catalog::text("frontend", "msg.current_declaration_or_statement"),
-            Span {
-                start: unknown,
-                end: unknown,
-            },
+            Span::new(unknown, unknown),
         ));
     }
     let mut parser = ExpressionParser {
@@ -187,7 +184,8 @@ fn float_literal_initializer(type_ref: &TypeReference, initializer: Expression) 
 }
 fn text(token: &Token) -> String {
     match &token.kind {
-        TokenKind::Keyword(value) | TokenKind::Identifier(value) => value.clone(),
+        TokenKind::Keyword(value) => (*value).to_string(),
+        TokenKind::Identifier(value) => value.clone(),
         TokenKind::Integer(value) | TokenKind::Float(value) | TokenKind::String(value) => {
             value.clone()
         }
@@ -204,18 +202,20 @@ fn expression_atom(token: &Token) -> ExpressionKind {
         TokenKind::Float(value) => ExpressionKind::Literal(Literal::Float(value.clone())),
         TokenKind::String(value) => ExpressionKind::Literal(Literal::String(value.clone())),
         TokenKind::Special(value) => ExpressionKind::Literal(Literal::Special((*value).into())),
-        TokenKind::Keyword(word) if word == "TRUE" => {
+        TokenKind::Keyword(word) if *word == "TRUE" => {
             ExpressionKind::Literal(Literal::Boolean(true))
         }
-        TokenKind::Keyword(word) if word == "FALSE" => {
+        TokenKind::Keyword(word) if *word == "FALSE" => {
             ExpressionKind::Literal(Literal::Boolean(false))
         }
-        TokenKind::Keyword(word) if word == "NULL" => ExpressionKind::Literal(Literal::Null),
-        TokenKind::Keyword(word) if word == "NA" => ExpressionKind::Literal(Literal::NotAvailable),
-        TokenKind::Keyword(word) if word == "EOF" => ExpressionKind::Literal(Literal::EndOfFile),
-        TokenKind::Keyword(word) if word == "SELF" => ExpressionKind::Name { name: word.clone() },
-        TokenKind::Keyword(word) if word == "SUPER" => ExpressionKind::Super,
-        TokenKind::Keyword(word) => ExpressionKind::Literal(Literal::TypeName(word.clone())),
+        TokenKind::Keyword(word) if *word == "NULL" => ExpressionKind::Literal(Literal::Null),
+        TokenKind::Keyword(word) if *word == "NA" => ExpressionKind::Literal(Literal::NotAvailable),
+        TokenKind::Keyword(word) if *word == "EOF" => ExpressionKind::Literal(Literal::EndOfFile),
+        TokenKind::Keyword(word) if *word == "SELF" => ExpressionKind::Name {
+            name: (*word).to_string(),
+        },
+        TokenKind::Keyword(word) if *word == "SUPER" => ExpressionKind::Super,
+        TokenKind::Keyword(word) => ExpressionKind::Literal(Literal::TypeName((*word).to_string())),
         _ => ExpressionKind::Literal(Literal::String(text(token))),
     }
 }

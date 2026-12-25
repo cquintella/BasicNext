@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bn_diag::DiagId;
 use bn_interp::HostEnv;
 use bn_interp::provider::{CoreContext, Provider};
-use bn_ir::Module;
+use bn_ir::{Module, ValidatedModule};
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
 use bn_types::IntegerType;
@@ -40,7 +40,7 @@ impl Drop for TempDir {
 struct TestCore {
     host: HostEnv,
     memory: Heap<Value>,
-    module: Module,
+    module: ValidatedModule,
     output: Vec<u8>,
     arc: bn_rt::arc::ArcCore,
 }
@@ -50,7 +50,7 @@ impl TestCore {
         Self {
             host,
             memory: Heap::default(),
-            module: Module::default(),
+            module: bn_ir::validate_module(Module::default()).expect("a valid module"),
             output: Vec::new(),
             arc: bn_rt::arc::ArcCore::default(),
         }
@@ -115,12 +115,16 @@ impl CoreContext for TestCore {
         (&mut self.output, &mut self.arc)
     }
 
-    fn module(&self) -> &Module {
+    fn module(&self) -> &ValidatedModule {
         &self.module
     }
 
     fn host(&self) -> &HostEnv {
         &self.host
+    }
+
+    fn policy(&self) -> &bn_rt::Policy {
+        self.host.policy()
     }
 
     fn allocate_object(&mut self, _class: &str, _span: Span) -> Result<Value, bn_diag::Diagnostic> {
@@ -151,6 +155,10 @@ impl CoreContext for TestCore {
     fn library_insert(&mut self, _library: &'static str, _provider: Box<dyn Provider>) {}
 
     fn register_async_output(&mut self) -> bn_interp::task_output::TaskOutput {
+        bn_interp::task_output::TaskOutput::default()
+    }
+
+    fn register_callback_output(&mut self) -> bn_interp::task_output::TaskOutput {
         bn_interp::task_output::TaskOutput::default()
     }
 }

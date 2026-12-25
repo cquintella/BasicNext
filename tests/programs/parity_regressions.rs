@@ -39,6 +39,51 @@ fn valid_fixture(name: &str) -> std::path::PathBuf {
     workspace_root().join("tests/grammar/valid").join(name)
 }
 
+#[test]
+fn nested_field_stores_follow_class_references() {
+    let directory = TestDir::new("nested-stores").expect("create directory");
+    let path = directory.path().join("main.bn");
+    fs::write(
+        &path,
+        r#"CLASS Inner
+    PUBLIC slots AS INTEGER[2] = [1, 2]
+    PUBLIC tag AS STRING = "object"
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Outer
+    PUBLIC body AS Inner = NEW Inner()
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET a AS Outer = NEW Outer()
+    LET alias AS Inner = a.body
+    a.body.slots[1] = 9
+    a.body.tag = "array"
+    PRINT alias.tag, alias.slots[0], alias.slots[1]
+END FUNCTION"#,
+    )
+    .expect("write program");
+    let interpreted = interpret(&path, None);
+    assert_success(&interpreted, "bni");
+    assert_eq!(interpreted.stdout, b"array 1 9\n");
+    for dynamic in [false, true] {
+        let artifact = directory
+            .path()
+            .join(format!("nested-{dynamic}{}", std::env::consts::EXE_SUFFIX));
+        let mut compiler = bnc();
+        if dynamic {
+            compiler.arg("--dynamic-libraries");
+        }
+        let build = execute(compiler.arg(&path).arg("-o").arg(&artifact), None);
+        assert_success(&build, "bnc nested field store");
+        let native = execute_artifact(&artifact, &[], None);
+        assert_success(&native, "nested field store");
+        assert_eq!(native.stdout, interpreted.stdout, "dynamic={dynamic}");
+    }
+}
+
 /// A character from `s[i]` or `CHAR` outlives its frame:
 /// native builds returned a pointer into a dead stack buffer, and a loop
 /// grew the stack until the process crashed. The buffer is now a heap
@@ -964,7 +1009,10 @@ fn arc_audit_member_temporary_receiver_preserves_owned_fields() {
     }
 }
 
-fn run_inline_arc_parity(name: &str, source: &str) -> [(&'static str, support::ProcessOutput); 3] {
+pub(super) fn run_inline_arc_parity(
+    name: &str,
+    source: &str,
+) -> [(&'static str, support::ProcessOutput); 3] {
     let directory = TestDir::new(name).expect("create directory");
     let path = directory.join("main.bn");
     std::fs::write(&path, source).expect("write test program");
@@ -2187,13 +2235,10 @@ END FUNCTION
 }
 
 fn assert_unsupported_dynamic_vectors(directory: &TestDir) {
-    // Unsupported dynamic 1D vector forms (ARC elements, STRUCT elements, escaping/copy) are
+    // Unsupported dynamic 1D vector forms (STRUCT elements, escaping/copy) are
     // rejected cleanly at compile time instead of hanging, dereferencing NULL, or UAF.
+    // STRING elements are supported; tests/values/ownership_matrix.rs runs them.
     for (name, source) in [
-        (
-            "dynvec_string.bn",
-            "FUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS STRING[n]\nPRINT LEN(v)\nEND FUNCTION\n",
-        ),
         (
             "dynvec_struct.bn",
             "STRUCT Pair\n    PUBLIC a AS INTEGER\n    PUBLIC b AS INTEGER\nEND STRUCT\nFUNCTION Start() AS VOID\nLET n AS INTEGER = 2\nLET v AS Pair[n]\nPRINT v[0].a\nEND FUNCTION\n",

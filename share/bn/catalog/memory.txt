@@ -30,3 +30,4 @@ arc.boxed_retain_invalid_pointer = boxed aggregate retain received an invalid or
 arc.boxed_live_count = boxed aggregates still live={leaked_boxes}
 arc.aggregate_alloc_failed = native aggregate allocation of {bytes} bytes failed
 arc.runtime_retain_overflow = runtime handle reference count overflow
+host.panicked = the runtime failed inside {capability}

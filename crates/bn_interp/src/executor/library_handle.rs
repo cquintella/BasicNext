@@ -49,10 +49,44 @@ impl Executor<'_, '_> {
         if id == 0 {
             return Ok(());
         }
+        if let Some(count) = self.borrowed_callback_handles.get_mut(&id) {
+            return match hook {
+                HandleHook::Retain => {
+                    if *count == 0 {
+                        Err(runtime_error(
+                            bn_diag::DiagId::INVALID_IR,
+                            bn_catalog::text("modules", "callback_handle.used_after_release"),
+                            span,
+                        ))
+                    } else if let Some(next) = count.checked_add(1) {
+                        *count = next;
+                        Ok(())
+                    } else {
+                        Err(runtime_error(
+                            bn_diag::DiagId::INVALID_IR,
+                            bn_catalog::text("modules", "callback_handle.count_overflow"),
+                            span,
+                        ))
+                    }
+                }
+                HandleHook::Release => {
+                    if *count == 0 {
+                        Err(runtime_error(
+                            bn_diag::DiagId::INVALID_IR,
+                            bn_catalog::text("modules", "callback_handle.released_twice"),
+                            span,
+                        ))
+                    } else {
+                        *count -= 1;
+                        Ok(())
+                    }
+                }
+            };
+        }
         let oid = bn_rt::arc::ObjectId::from_bits(id);
         let site = bn_rt::arc::Site {
-            line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
-            column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+            line: u32::try_from(span.start().line).unwrap_or(u32::MAX),
+            column: u32::try_from(span.start().column).unwrap_or(u32::MAX),
         };
         match hook {
             HandleHook::Retain => {
@@ -65,7 +99,7 @@ impl Executor<'_, '_> {
                     runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                 })?;
                 if last {
-                    if let Some((destructor, payload)) = self.arc.library_destructor(oid) {
+                    if let Some((destructor, payload)) = self.arc.end_library_object(oid) {
                         bn_abi::run_library_destructor(destructor, payload);
                     }
                     self.arc.finish_destroy(oid).map_err(|err| {

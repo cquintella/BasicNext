@@ -20,7 +20,7 @@ use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 use std::path::Path;
 
 use crate::kind::{EntryKind, denied};
@@ -31,6 +31,8 @@ const PRIVATE_DIRECTORY_MODE: libc::mode_t = 0o700;
 const PRIVATE_FILE_MODE: libc::mode_t = 0o600;
 /// Group and other permission bits: owner-only means none is set.
 const SHARED_PERMISSION_BITS: u32 = 0o077;
+const SHARED_WRITE_BITS: u32 = 0o022;
+const STICKY_DIRECTORY: u32 = 0o1000;
 
 fn c_name(name: &OsStr) -> io::Result<CString> {
     CString::new(name.as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
@@ -61,6 +63,162 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// Pins a private staging directory in a parent where other users
+    /// cannot rename entries belonging to this process.
+    ///
+    /// # Errors
+    /// A shared parent without sticky protection, or a directory I/O error.
+    pub fn create_stage(&self, entry: &OsStr) -> io::Result<Self> {
+        let parent = self.directory.metadata()?;
+        // SAFETY: geteuid takes no arguments and returns the effective user ID.
+        let user = unsafe { libc::geteuid() };
+        if (parent.uid() != user && parent.uid() != 0)
+            || (parent.mode() & SHARED_WRITE_BITS != 0 && parent.mode() & STICKY_DIRECTORY == 0)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let entry = c_name(entry)?;
+        self.create_private_directory()?;
+        let result = self.name().and_then(|name| self.open_final_directory(name));
+        match result {
+            Ok(directory) => Ok(Self::named(directory, entry)),
+            Err(error) => {
+                let _ = self.remove_empty_directory();
+                Err(error)
+            }
+        }
+    }
+
+    /// Creates an entry that can be read and written before publication.
+    ///
+    /// # Errors
+    /// The entry is occupied or the filesystem refuses creation.
+    pub fn create_stage_file(&self) -> io::Result<File> {
+        self.create_private_file_with_access(libc::O_RDWR)
+    }
+
+    /// Checks that the staged entry still names `owned`, the open file it was
+    /// created as. The system removes and links by name only; the staging
+    /// directory is owner-only, so no other user can change the entry between
+    /// this check and the use of the name.
+    fn check_stage_file(&self, owned: &File) -> io::Result<()> {
+        // Opens the entry itself, never through a link, so both identities come
+        // from open files.
+        let named = self.open_read()?.metadata()?;
+        let owned = owned.metadata()?;
+        if named.dev() == owned.dev() && named.ino() == owned.ino() {
+            Ok(())
+        } else {
+            Err(denied(bn_catalog::text("file", "entry.stage_changed")))
+        }
+    }
+
+    /// Publishes the staged entry only if it is still `owned` and the
+    /// destination is vacant.
+    ///
+    /// # Errors
+    /// The staged entry is another file, the destination is occupied or the filesystem refuses the link.
+    pub fn publish_stage(&self, owned: &File, target: &Self) -> io::Result<()> {
+        self.check_stage_file(owned)?;
+        let source = self.name()?;
+        let destination = target.name()?;
+        // SAFETY: both directories are pinned, the names are single
+        // NUL-terminated components, and no final link is followed.
+        let result = unsafe {
+            libc::linkat(
+                self.directory.as_raw_fd(),
+                source.as_ptr(),
+                target.directory.as_raw_fd(),
+                destination.as_ptr(),
+                0,
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// Atomically publishes the staged entry, if it is still `owned`, over an existing regular file (or
+    /// into a vacant destination), refusing symbolic links and directories.
+    ///
+    /// # Errors
+    /// The staged entry is another file, the destination is a symbolic link or
+    /// directory, or the filesystem refuses the rename.
+    pub fn publish_stage_replace(&self, owned: &File, target: &Self) -> io::Result<()> {
+        self.check_stage_file(owned)?;
+        match target.kind() {
+            Ok(crate::EntryKind::File) => {}
+            Ok(crate::EntryKind::Directory) => {
+                return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+            }
+            Ok(crate::EntryKind::Symlink | crate::EntryKind::Other) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    bn_catalog::text("file", "entry.replace_not_regular"),
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let source = self.name()?;
+        let destination = target.name()?;
+        // SAFETY: both directories are pinned, the names are single
+        // NUL-terminated components, and `renameat` never follows a final link.
+        let result = unsafe {
+            libc::renameat(
+                self.directory.as_raw_fd(),
+                source.as_ptr(),
+                target.directory.as_raw_fd(),
+                destination.as_ptr(),
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// Checks that both anchors still identify the same destination.
+    ///
+    /// # Errors
+    /// The filesystem refuses metadata access.
+    pub fn same_target(&self, other: &Self) -> io::Result<bool> {
+        let first = self.directory.metadata()?;
+        let second = other.directory.metadata()?;
+        Ok(self.name == other.name && first.dev() == second.dev() && first.ino() == second.ino())
+    }
+
+    /// Removes the private staging entry in its pinned directory, if it is
+    /// still `owned`.
+    ///
+    /// # Errors
+    /// The entry is another file, which stays, or the filesystem refuses
+    /// removal.
+    pub fn remove_stage_file(&self, owned: &File) -> io::Result<()> {
+        self.check_stage_file(owned)?;
+        self.unlink(self.name()?, 0)
+    }
+
+    /// Removes the empty staging directory only if its name still refers
+    /// to the directory held by this staged entry.
+    ///
+    /// # Errors
+    /// The staging directory changed, is not empty, or the filesystem
+    /// refuses removal.
+    pub fn remove_stage_directory(&self, name: &Self) -> io::Result<()> {
+        let current = name.open_final_directory(name.name()?)?.metadata()?;
+        let pinned = self.directory.metadata()?;
+        if current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        // The parent was checked to prevent other users from replacing
+        // this owned entry in create_stage.
+        name.remove_empty_directory()
+    }
+
     /// Returns an anchor for another single component in the pinned directory.
     ///
     /// # Errors
@@ -159,7 +317,7 @@ impl Anchor {
         let created = open_directory_at(&self.directory, name)
             .and_then(|directory| make_private(&directory, PRIVATE_DIRECTORY_MODE));
         if created.is_err() {
-            self.unlink(name, libc::AT_REMOVEDIR);
+            let _ = self.unlink(name, libc::AT_REMOVEDIR);
         }
         created
     }
@@ -171,11 +329,14 @@ impl Anchor {
     ///
     /// As [`Self::create_private_directory`].
     pub fn create_private_file(&self) -> io::Result<File> {
+        self.create_private_file_with_access(libc::O_WRONLY)
+    }
+
+    fn create_private_file_with_access(&self, access: libc::c_int) -> io::Result<File> {
         let Some(name) = &self.name else {
             return Err(io::ErrorKind::AlreadyExists.into());
         };
-        let flags =
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        let flags = access | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         // SAFETY: the parent descriptor is live, `name` is a NUL-terminated
         // single component, and the mode argument is supplied for O_CREAT.
         let descriptor = unsafe {
@@ -193,7 +354,7 @@ impl Anchor {
         let file = File::from(unsafe { OwnedFd::from_raw_fd(descriptor) });
         if let Err(error) = make_private(&file, PRIVATE_FILE_MODE) {
             drop(file);
-            self.unlink(name, 0);
+            let _ = self.unlink(name, 0);
             return Err(error);
         }
         Ok(file)
@@ -257,7 +418,7 @@ impl Anchor {
     /// Removes a temporary entry from the pinned directory.
     pub fn remove_temporary_file(&self) {
         if let Some(name) = &self.name {
-            self.unlink(name, 0);
+            let _ = self.unlink(name, 0);
         }
     }
 
@@ -371,10 +532,15 @@ impl Anchor {
 
     /// Removes the entry just created after a failed owner-only check. The
     /// result is ignored: the create already failed, and that is reported.
-    fn unlink(&self, name: &CStr, flags: libc::c_int) {
+    fn unlink(&self, name: &CStr, flags: libc::c_int) -> io::Result<()> {
         // SAFETY: the parent descriptor is live and `name` is a NUL-terminated
         // single component; `unlinkat` never follows a final symbolic link.
-        let _ = unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), flags) };
+        let result = unsafe { libc::unlinkat(self.directory.as_raw_fd(), name.as_ptr(), flags) };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
     }
 }
 

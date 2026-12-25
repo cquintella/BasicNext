@@ -258,17 +258,7 @@ pub(crate) fn emit_overflow_trap(
 
 /// The span before the first instruction of a function is lowered.
 pub(crate) const fn unknown_span() -> Span {
-    let position = Position {
-        source_id: Position::UNKNOWN_SOURCE,
-        revision: Position::UNKNOWN_REVISION,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::unknown()
 }
 
 /// The symbol of a failure set at the current span: the diagnostic of each
@@ -284,7 +274,7 @@ pub(crate) fn trap_set_symbol(state: &EmissionState, ids: &[DiagId]) -> String {
 /// The ten span numbers, each preceded by `FIELD`.
 fn span_payload(state: &EmissionState) -> String {
     let mut payload = String::new();
-    for position in [state.span.start, state.span.end] {
+    for position in [state.span.start(), state.span.end()] {
         for value in [
             position.source_id.0,
             position.revision.0,
@@ -358,6 +348,19 @@ pub(crate) fn emit_set_trap(
     state.needs_bn_rt_trap = true;
 }
 
+/// Branches to `trap_bn_rt` when `failed` holds: the runtime function already
+/// printed this site's diagnostic.
+pub(crate) fn emit_reported_trap(
+    text: &mut crate::ir::LlvmModule,
+    state: &mut EmissionState,
+    failed: &O,
+    ok: String,
+) {
+    emit_branch_to_site(text, failed, "trap_bn_rt", &ok);
+    state.control_flow.label(text, ok);
+    state.needs_bn_rt_trap = true;
+}
+
 fn hex(text: &str) -> String {
     text.bytes().fold(String::new(), |mut hex, byte| {
         let _ = write!(hex, "{byte:02x}");
@@ -385,10 +388,7 @@ fn decode_span<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Span> {
             column: usize::try_from(number()?).ok()?,
         })
     };
-    Some(Span {
-        start: position()?,
-        end: position()?,
-    })
+    Some(Span::new(position()?, position()?))
 }
 
 fn primary(span: Span) -> Vec<Label> {

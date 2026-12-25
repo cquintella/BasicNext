@@ -185,7 +185,7 @@ fn non_reserved_names_remain_identifiers() {
     for word in ["PARALLEL", "SYSTEM"] {
         let kinds = lex_kinds(&format!("{word}\n"));
         assert!(
-            matches!(kinds.first(), Some(TokenKind::Keyword(text)) if text == word),
+            matches!(kinds.first(), Some(TokenKind::Keyword(text)) if *text == word),
             "{word} must stay reserved"
         );
     }

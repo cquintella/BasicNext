@@ -38,6 +38,7 @@ signatures! {
     ARC_REGISTER = "bn_rt_arc_register"(Ptr, Ptr, I32, I32) -> I64;
     ARC_RELEASE = "bn_rt_arc_release"(I64, I32, I32) -> I32;
     ARC_RETAIN = "bn_rt_arc_retain"(I64, I32, I32) -> I32;
+    AWAIT_RESULT_CHECK = "bn_rt_await_result_check"(I32, Ptr, I32) -> I32;
     BOXED_ALLOC = "bn_rt_boxed_alloc"(I64) -> Ptr;
     BOXED_RELEASE = "bn_rt_boxed_release"(Ptr) -> I32;
     BOXED_RETAIN = "bn_rt_boxed_retain"(Ptr) -> I32;
@@ -62,8 +63,10 @@ signatures! {
     CONFIG_GET = "bn_rt_config_get"(Ptr, Ptr) -> I32;
     CONFIG_SET = "bn_rt_config_set"(Ptr, Ptr) -> I32;
     ENV_HAS = "bn_rt_env_has"(Ptr, Ptr) -> I32;
+    ERROR_NEW = "bn_rt_error_new"(Ptr, I32, Ptr, Ptr, Ptr) -> Ptr;
     ERROR_CODE = "bn_rt_error_code"(Ptr) -> I64;
     ERROR_FIELD = "bn_rt_error_field"(Ptr, I32) -> Ptr;
+    ERROR_OWNER = "bn_rt_error_owner"(I32, Ptr) -> Void;
     ERROR_PRINT = "bn_rt_error_print"(I64, Ptr) -> Void;
     ERROR_START = "bn_rt_start_error"(I64, Ptr) -> Void;
     REGION_LENGTH = "bn_rt_region_length"(I64, I64, I64) -> I32;
@@ -109,15 +112,27 @@ signatures! {
     LLVM_MEMCPY_P0_P0_I64 = "llvm.memcpy.p0.p0.i64"(Ptr, Ptr, I64, I1) -> Void;
     LOCK_FILE = "_lock_file"(Ptr) -> Void;
     MALLOC = "malloc"(I64) -> Ptr;
+    COPY_RELEASE = "bn_rt_copy_release"(Ptr, Ptr) -> Void;
+    CALLBACK_ADOPT = "bn_rt_callback_adopt"(Ptr, I32, I64) -> I64;
+    CALLBACK_COPY_ENTER = "bn_rt_callback_copy_enter"(Ptr, I32, I64) -> Ptr;
+    CALLBACK_COPY_LEAVE = "bn_rt_callback_copy_leave"(Ptr) -> Void;
+    CALLBACK_COPY_STATICS = "bn_rt_callback_copy_statics"(Ptr) -> Ptr;
+    TASK_ADOPT = "bn_rt_task_adopt"(Ptr, I32) -> I64;
+    TASK_COPY_ENTER = "bn_rt_task_copy_enter"() -> Ptr;
+    TASK_COPY_LEAVE = "bn_rt_task_copy_leave"(Ptr) -> Void;
+    TASK_FAILED = "bn_rt_task_failed"(Ptr) -> I32;
+    TASK_OUTPUT_FORWARD = "bn_rt_task_output_forward"() -> Void;
+    TASK_SHARE = "bn_rt_task_share"(Ptr, I32) -> Ptr;
+    TASK_SHARE_DROP = "bn_rt_task_share_drop"(Ptr) -> Void;
     TASK_STOPPED = "bn_rt_task_stopped"(Ptr, I32) -> I32;
-    TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr, Ptr) -> I32;
-    TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr, Ptr) -> I32;
-    TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr, Ptr) -> I64;
-    TEMPORAL_TIMESTAMP_FORMAT = "bn_rt_temporal_timestamp_format"(I64, Ptr) -> Ptr;
-    TEMPORAL_TIMEZONE_OFFSET = "bn_rt_temporal_timezone_offset"(Ptr, I64, Ptr) -> I32;
-    TEMPORAL_TIMEZONE_IS_DST = "bn_rt_temporal_timezone_is_dst"(Ptr, I64, Ptr) -> I32;
-    TEMPORAL_TIMESTAMP_AT_ZONE = "bn_rt_temporal_timestamp_at_zone"(I64, Ptr, Ptr) -> Ptr;
-    TEMPORAL_TIMESTAMP_FROM_LOCAL = "bn_rt_temporal_timestamp_from_local"(I32, I32, Ptr, Ptr) -> I64;
+    TEMPORAL_DATE_PARSE = "bn_rt_temporal_date_parse"(Ptr) -> I32;
+    TEMPORAL_TIME_PARSE = "bn_rt_temporal_time_parse"(Ptr) -> I32;
+    TEMPORAL_TIMESTAMP_PARSE = "bn_rt_temporal_timestamp_parse"(Ptr) -> I64;
+    TEMPORAL_TIMESTAMP_FORMAT = "bn_rt_temporal_timestamp_format"(I64) -> Ptr;
+    TEMPORAL_TIMEZONE_OFFSET = "bn_rt_temporal_timezone_offset"(Ptr, I64) -> I32;
+    TEMPORAL_TIMEZONE_IS_DST = "bn_rt_temporal_timezone_is_dst"(Ptr, I64) -> I32;
+    TEMPORAL_TIMESTAMP_AT_ZONE = "bn_rt_temporal_timestamp_at_zone"(I64, Ptr) -> Ptr;
+    TEMPORAL_TIMESTAMP_FROM_LOCAL = "bn_rt_temporal_timestamp_from_local"(I32, I32, Ptr) -> I64;
     NET_ADDRESS_IS_IPV4 = "bn_rt_net_address_is_ipv4"(Ptr) -> I32;
     NET_ADDRESS_IS_IPV6 = "bn_rt_net_address_is_ipv6"(Ptr) -> I32;
     NET_ADDRESS_IS_LINK_LOCAL = "bn_rt_net_address_is_link_local"(Ptr) -> I32;
@@ -132,6 +147,8 @@ signatures! {
     NET_CIDR_CONTAINS = "bn_rt_net_cidr_contains"(Ptr, I32, Ptr) -> I32;
     NET_CIDR_PARSE = "bn_rt_net_cidr_parse"(Ptr, Ptr, Ptr) -> I32;
     NET_HANDLE_CLOSE = "bn_rt_net_handle_close"(I64) -> I32;
+    NET_UDP_PACKET_RETAIN = "bn_rt_net_udp_packet_retain"(I64) -> I32;
+    NET_UDP_PACKET_RELEASE = "bn_rt_net_udp_packet_release"(I64) -> I32;
     NET_NEIGHBOR = "bn_rt_net_neighbor"(Ptr, Ptr) -> I32;
     NET_PING = "bn_rt_net_ping"(Ptr, I32, Ptr, Ptr) -> I32;
     NET_RESOLVE = "bn_rt_net_resolve"(Ptr, I32, Ptr) -> I32;
@@ -196,6 +213,10 @@ signatures! {
     TEXT_UINT = "bn_rt_text_uint"(I64) -> Ptr;
     TRAP_REPORT = "bn_rt_trap_report"(Ptr, I64, I64, I64, I64) -> Void;
     TRAP_REPORT_FAILURE = "bn_rt_trap_report_failure"(Ptr) -> Void;
+    FAILED = "bn_rt_failed"() -> I32;
+    RUN_ENDED = "bn_rt_run_ended"() -> I32;
+    RUN_ENTER = "bn_rt_run_enter"() -> Void;
+    RUN_LEAVE = "bn_rt_run_leave"() -> Void;
     LIBRARY_CALL_SITE = "bn_rt_library_call_site"(Ptr) -> Ptr;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
@@ -229,11 +250,13 @@ declarations! {
     NET_UDP_LOCAL_ENDPOINT NET_TCP_STREAM_LOCAL_ENDPOINT NET_TCP_STREAM_REMOTE_ENDPOINT
     NET_TCP_WRITE NET_TCP_READ NET_TCP_SET_TIMEOUTS NET_TCP_SHUTDOWN_READ NET_TCP_SHUTDOWN_WRITE
     NET_HANDLE_CLOSE NET_UDP_SEND_TO NET_UDP_RECEIVE_HANDLE NET_UDP_PACKET_SIZE
-    NET_UDP_PACKET_TRUNCATED NET_UDP_PACKET_COPY_TO NET_UDP_PACKET_SOURCE HOST_NUM_PROCS
+    NET_UDP_PACKET_TRUNCATED NET_UDP_PACKET_COPY_TO NET_UDP_PACKET_SOURCE
+    NET_UDP_PACKET_RETAIN NET_UDP_PACKET_RELEASE HOST_NUM_PROCS
     ;
     TEMPORAL_DECLARATIONS =
     TEMPORAL_DATE_PARSE TEMPORAL_TIME_PARSE TEMPORAL_TIMESTAMP_PARSE TEMPORAL_TIMESTAMP_FORMAT
     TEMPORAL_TIMEZONE_OFFSET TEMPORAL_TIMEZONE_IS_DST TEMPORAL_TIMESTAMP_AT_ZONE TEMPORAL_TIMESTAMP_FROM_LOCAL
+    FAILED
     ;
     STRING_CONCAT_DECLARATIONS =
     STR_CONCAT STR_CONCAT_OWNED MALLOC LLVM_MEMCPY_P0_P0_I64

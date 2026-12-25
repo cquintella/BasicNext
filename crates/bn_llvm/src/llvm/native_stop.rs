@@ -20,7 +20,8 @@ use crate::ir::{
     ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
 use crate::native_args::{
-    CallSite, assign_float_result, assign_handle_result, assign_integer_result,
+    CallSite, assign_address_result, assign_float_result, assign_handle_result,
+    assign_integer_result,
 };
 
 /// Records the failure of a `stop` call (`bn_rt::library_stop_abi`).
@@ -55,7 +56,7 @@ fn member_name(module: &bn_ir::Module, binding: &NativeBinding) -> Option<String
     })
 }
 
-/// Lowers the call of `binding` (a `ValueOrStop` record, or a `ValueOrNa` one,
+/// Lowers the call of `binding` (a `ValueOrStop` or `VoidOrStop` record, or a `ValueOrNa` one,
 /// which also passes an `NA` flag after the value) whose arguments are
 /// `call_args`; `context` is the program context the call passes, if any
 /// (value-memory-abi.md, "Native member result statuses").
@@ -69,18 +70,23 @@ pub(crate) fn lower_stop_call(
     analysis: &LoweringAnalysis<'_>,
 ) {
     let (destination, dest) = target;
+    // A `VoidOrStop` member passes no out-slot: only its status crosses.
     let (value, not_available) = match binding.result {
-        ResultConvention::ValueOrStop(value) => (value, false),
-        ResultConvention::ValueOrNa(value) => (value, true),
+        ResultConvention::ValueOrStop(value) => (Some(value), false),
+        ResultConvention::VoidOrStop => (None, false),
+        ResultConvention::ValueOrNa(value) => (Some(value), true),
         _ => return,
     };
     let member = member_name(analysis.module, binding).unwrap_or_default();
     let member = member.as_str();
-    let (slot_ty, init) = slot_of(value);
     let slot = format!("nbout{dest}");
-    text.entry_alloca(&slot, slot_ty.clone());
-    text.emit(I::store(slot_ty.clone(), init, O::reg(&slot)));
-    call_args.push((T::Ptr, O::reg(&slot)));
+    let slot_ty = value.map(|value| {
+        let (slot_ty, init) = slot_of(value);
+        text.entry_alloca(&slot, slot_ty.clone());
+        text.emit(I::store(slot_ty.clone(), init, O::reg(&slot)));
+        call_args.push((T::Ptr, O::reg(&slot)));
+        slot_ty
+    });
     let na_slot = format!("nbna_out{dest}");
     if not_available {
         text.entry_alloca(&na_slot, T::I8);
@@ -93,7 +99,7 @@ pub(crate) fn lower_stop_call(
     // A successful call must not publish a null native handle. Route a zero
     // handle through the existing undeclared-stop contract diagnostic. (An
     // `NA` result legitimately carries no handle.)
-    let effective_status = if value == AbiType::Handle && !not_available {
+    let effective_status = if value == Some(AbiType::Handle) && !not_available {
         let handle = format!("nbh{dest}");
         text.assign(&handle, I::load(T::I64, O::reg(&slot)));
         let missing = format!("nbhzero{dest}");
@@ -157,6 +163,9 @@ pub(crate) fn lower_stop_call(
     let ok = crate::names::take_continuation(site.block_id, site.state);
     crate::traps::emit_set_trap(text, site.block_id, site.state, &O::reg(&failed), ok, set);
 
+    let (Some(value), Some(slot_ty)) = (value, slot_ty) else {
+        return;
+    };
     if not_available {
         let loaded = format!("nbval{dest}");
         text.assign(&loaded, I::load(slot_ty, O::reg(&slot)));
@@ -191,6 +200,7 @@ pub(crate) fn lower_stop_call(
             let handle = format!("nbh{dest}");
             assign_handle_result(text, dest, O::reg(handle), destination, analysis);
         }
+        AbiType::Address => assign_address_result(text, dest, load),
         _ => text.assign(format!("v{dest}"), load),
     }
 }

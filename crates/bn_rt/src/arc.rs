@@ -20,6 +20,12 @@ use std::ffi::c_void;
 use std::fmt;
 use std::io::Write as _;
 
+#[path = "arc/library_share.rs"]
+mod library_share;
+
+use library_share::Holders;
+pub use library_share::LibraryShare;
+
 /// Destructor for a library object registered in [`ArcCore`].
 pub type LibraryDestructor = extern "C" fn(*mut c_void);
 
@@ -123,6 +129,8 @@ enum SlotKind {
     Object,
     Library {
         destructor: Option<LibraryDestructor>,
+        /// The cores and shares that hold the payload; the last one ends it.
+        holders: Holders,
         /// Optional 16-byte `[cls_ptr, core_id]` heap box allocated by `bnc`
         /// so a `HOST.NativeHandle` carries the same object header as a BN
         /// `CLASS` (one box per `ObjectId`, zero when unboxed).
@@ -323,6 +331,7 @@ impl ArcCore {
             payload,
             SlotKind::Library {
                 destructor,
+                holders: Holders::first(),
                 box_address: 0,
                 box_class: None,
             },
@@ -385,16 +394,19 @@ impl ArcCore {
         }
     }
 
-    /// Returns the destructor and payload of a library object being destroyed.
+    /// Gives up this core's hold of a library object being destroyed, once per
+    /// object: its payload, and the destructor to run on it, `None` while
+    /// another core or a [`LibraryShare`] still holds the payload.
     #[must_use]
-    pub fn library_destructor(&self, id: ObjectId) -> Option<(Option<LibraryDestructor>, u64)> {
-        self.library_destructor_and_box(id)
+    pub fn end_library_object(&self, id: ObjectId) -> Option<(Option<LibraryDestructor>, u64)> {
+        self.end_library_object_with_box(id)
             .map(|(destructor, payload, _)| (destructor, payload))
     }
 
-    /// Returns `(destructor, payload, box_address)` of a library object being destroyed.
+    /// [`ArcCore::end_library_object`], with the box of the object:
+    /// `(destructor, payload, box_address)`.
     #[must_use]
-    pub(crate) fn library_destructor_and_box(
+    pub(crate) fn end_library_object_with_box(
         &self,
         id: ObjectId,
     ) -> Option<(Option<LibraryDestructor>, u64, u64)> {
@@ -405,11 +417,13 @@ impl ArcCore {
         if slot.generation == id.generation()
             && let SlotKind::Library {
                 destructor,
+                holders,
                 box_address,
                 ..
-            } = slot.kind
+            } = &slot.kind
         {
-            Some((destructor, slot.address, box_address))
+            let destructor = holders.leave().then_some(*destructor).flatten();
+            Some((destructor, slot.address, *box_address))
         } else {
             None
         }
@@ -494,6 +508,21 @@ impl ArcCore {
             .collect()
     }
 
+    /// Adds one strong reference to every object still alive and returns their
+    /// addresses: while a finished copy releases what they hold, none is
+    /// destroyed.
+    pub(crate) fn hold_live_objects(&mut self) -> Vec<u64> {
+        let live = |slot: &&mut Slot| slot.strong > 0 && matches!(slot.kind, SlotKind::Object);
+        self.slots
+            .iter_mut()
+            .filter(live)
+            .map(|slot| {
+                slot.strong = slot.strong.saturating_add(1);
+                slot.address
+            })
+            .collect()
+    }
+
     /// Drains `(destructor, address)` for every still-live library object so a
     /// finished task's module copy can destroy what it held (for example in
     /// `STATIC` fields) when the copy ends.
@@ -518,12 +547,14 @@ impl ArcCore {
                 if slot.strong > 0
                     && let SlotKind::Library {
                         destructor,
+                        holders,
                         box_address,
                         ..
-                    } = slot.kind
+                    } = &slot.kind
                 {
+                    let destructor = holders.leave().then_some(*destructor).flatten();
                     slot.strong = 0;
-                    Some((destructor, slot.address, box_address))
+                    Some((destructor, slot.address, *box_address))
                 } else {
                     None
                 }

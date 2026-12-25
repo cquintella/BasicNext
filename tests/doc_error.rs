@@ -30,6 +30,12 @@ fn core_error_contract_leaves_library_outcomes_with_their_owner() {
 #[test]
 fn core_error_contract_retains_fields_and_call_boundary_rules() {
     for required in [
+        "`NEW Error(domain, code, operation, message, cause)`",
+        "INVALID_ERROR_ARGUMENT",
+        "`Domain` | `STRING`",
+        "`CORE.String`",
+        "`CORE.Task`",
+        "`CORE.Temporal`",
         "`Code` | `INTEGER`",
         "`Operation` | `STRING`",
         "`Message` | `STRING`",

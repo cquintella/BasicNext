@@ -6,9 +6,9 @@
 //! Static archive symbol-table and `bn_<lib>_library_info` inspection shared by
 //! `bni check` and `bnc` (ELF, Mach-O BSD `__.SYMDEF`, and COFF `.lib`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
@@ -24,7 +24,8 @@ use crate::frontend::Frontend;
 use crate::options::Options;
 use crate::static_library::{ArchiveSearch, search_library_archive};
 
-const MAX_ARCHIVE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_SYMTAB_BYTES: usize = 32 * 1024 * 1024;
+const MAX_OBJECT_BYTES: usize = 32 * 1024 * 1024;
 const ARCHIVE_MAGIC: &[u8; 8] = b"!<arch>\n";
 const HEADER_LEN: usize = 60;
 const HEADER_TRAILER: &[u8; 2] = b"`\n";
@@ -33,16 +34,22 @@ const BSD_SYMDEF_PREFIX: &str = "__.SYMDEF";
 const GNU_SYM64_NAME: &str = "/SYM64/";
 const LIBRARY_INFO_BYTES: usize = 36;
 
-struct ArchiveMember<'a> {
-    raw_name: &'a str,
+struct MemberHeader {
+    raw_name: String,
     resolved_name: String,
-    payload: &'a [u8],
-    next_offset: usize,
+    payload_offset: u64,
+    payload_len: usize,
+    next_offset: u64,
 }
 
 struct SymbolEntry {
     object: String,
-    member_offset: usize,
+    member_offset: u64,
+}
+
+struct ArchiveIndex {
+    entries: BTreeMap<String, SymbolEntry>,
+    long_names: Option<Vec<u8>>,
 }
 
 /// Reads the archive symbol index of an ELF, Mach-O or COFF static archive and
@@ -52,9 +59,10 @@ struct SymbolEntry {
 ///
 /// Returns an error string when the file cannot be read or is not a valid archive.
 pub fn archive_defined_symbols(path: &Path) -> Result<BTreeMap<String, String>, String> {
-    let bytes = read_archive_bytes(path)?;
-    let entries = parse_archive_symbol_index(&bytes, path)?;
-    Ok(entries
+    let (mut file, file_len) = open_archive(path)?;
+    let index = parse_archive_symbol_index(&mut file, file_len, path, None)?;
+    Ok(index
+        .entries
         .into_iter()
         .map(|(sym, entry)| (sym, entry.object))
         .collect())
@@ -67,16 +75,34 @@ pub fn archive_defined_symbols(path: &Path) -> Result<BTreeMap<String, String>, 
 ///
 /// Returns an error string when the archive cannot be read or is malformed.
 pub fn archive_library_info(path: &Path, symbol: &str) -> Result<Option<(u32, [u8; 32])>, String> {
-    let bytes = read_archive_bytes(path)?;
-    let entries = parse_archive_symbol_index(&bytes, path)?;
-    let Some(entry) = entries.get(symbol) else {
+    let (mut file, file_len) = open_archive(path)?;
+    let wanted = HashSet::from([symbol]);
+    let index = parse_archive_symbol_index(&mut file, file_len, path, Some(&wanted))?;
+    read_library_info_from_open(&mut file, file_len, path, &index, symbol)
+}
+
+fn read_library_info_from_open(
+    file: &mut fs::File,
+    file_len: u64,
+    path: &Path,
+    index: &ArchiveIndex,
+    symbol: &str,
+) -> Result<Option<(u32, [u8; 32])>, String> {
+    let Some(entry) = index.entries.get(symbol) else {
         return Ok(None);
     };
-    let long_names = find_long_name_table(&bytes);
-    let Some(member) = parse_member(&bytes, entry.member_offset, long_names) else {
+    let Some(member) = read_member_header(
+        file,
+        file_len,
+        entry.member_offset,
+        index.long_names.as_deref(),
+    ) else {
         return Err(format!("{}:member", path.display()));
     };
-    let Some(raw) = relocatable_symbol(member.payload, symbol, LIBRARY_INFO_BYTES) else {
+    let Some(payload) = read_member_payload(file, &member, MAX_OBJECT_BYTES) else {
+        return Err(format!("{}:member", path.display()));
+    };
+    let Some(raw) = relocatable_symbol(&payload, symbol, LIBRARY_INFO_BYTES) else {
         return Ok(None);
     };
     let abi_version = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
@@ -86,6 +112,21 @@ pub fn archive_library_info(path: &Path, symbol: &str) -> Result<Option<(u32, [u
 }
 
 /// Cross-checks every required native member symbol, native handle destroy
+fn required_archive_symbols<'a>(table: &'a BindingTable, info_symbol: &'a str) -> HashSet<&'a str> {
+    let mut wanted = HashSet::with_capacity(table.members.len() + table.handles.len() + 1);
+    for binding in table.members.values() {
+        if let MemberBinding::Native(native) = binding {
+            wanted.insert(native.symbol.as_str());
+        }
+    }
+    for HandleBinding::Arc { destructor } in table.handles.values() {
+        wanted.insert(destructor.as_str());
+    }
+    wanted.insert(info_symbol);
+    wanted
+}
+
+/// Verifies every declared native symbol, handle destructor, ABI version, and
 /// symbol, and `bn_<lib>_library_info` (`abi_version` and `interface_hash`) of
 /// `table` against `archive_path`.
 ///
@@ -96,18 +137,28 @@ pub fn verify_archive_against_binding(
     archive_path: &Path,
     table: &BindingTable,
 ) -> Result<(), String> {
-    let symbols = archive_defined_symbols(archive_path).map_err(|detail| {
+    let (mut file, file_len) = open_archive(archive_path).map_err(|detail| {
         bn_catalog::fill(
             "modules",
             "binding.error.archive_unreadable",
             &[("archive", &table.archive), ("detail", &detail)],
         )
     })?;
+    let info_symbol = library_info_symbol(&table.archive);
+    let wanted = required_archive_symbols(table, &info_symbol);
+    let index = parse_archive_symbol_index(&mut file, file_len, archive_path, Some(&wanted))
+        .map_err(|detail| {
+            bn_catalog::fill(
+                "modules",
+                "binding.error.archive_unreadable",
+                &[("archive", &table.archive), ("detail", &detail)],
+            )
+        })?;
     for (member, binding) in &table.members {
         let MemberBinding::Native(native) = binding else {
             continue;
         };
-        if !symbols.contains_key(&native.symbol) {
+        if !index.entries.contains_key(&native.symbol) {
             return Err(bn_catalog::fill(
                 "modules",
                 "binding.error.missing_symbol",
@@ -120,7 +171,7 @@ pub fn verify_archive_against_binding(
         }
     }
     for (class, HandleBinding::Arc { destructor }) in &table.handles {
-        if !symbols.contains_key(destructor) {
+        if !index.entries.contains_key(destructor) {
             return Err(bn_catalog::fill(
                 "modules",
                 "binding.error.missing_symbol",
@@ -132,14 +183,14 @@ pub fn verify_archive_against_binding(
             ));
         }
     }
-    let info_symbol = library_info_symbol(&table.archive);
-    let info = archive_library_info(archive_path, &info_symbol).map_err(|detail| {
-        bn_catalog::fill(
-            "modules",
-            "binding.error.archive_unreadable",
-            &[("archive", &table.archive), ("detail", &detail)],
-        )
-    })?;
+    let info = read_library_info_from_open(&mut file, file_len, archive_path, &index, &info_symbol)
+        .map_err(|detail| {
+            bn_catalog::fill(
+                "modules",
+                "binding.error.archive_unreadable",
+                &[("archive", &table.archive), ("detail", &detail)],
+            )
+        })?;
     let Some((found_abi, found_hash)) = info else {
         return Err(bn_catalog::fill(
             "modules",
@@ -229,10 +280,7 @@ pub fn binding_invalid_diagnostic(binding_path: &Path, detail: String) -> Diagno
         line: 1,
         column: 1,
     };
-    let span = Span {
-        start: position,
-        end: position,
-    };
+    let span = Span::new(position, position);
     let path_text = binding_path.display().to_string();
     Diagnostic::structured(
         DiagId::BINDING_INVALID,
@@ -280,90 +328,160 @@ pub fn used_library_modules(module: &bn_ir::Module) -> BTreeSet<u32> {
     used
 }
 
-fn read_archive_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let file = fs::File::open(path).map_err(|error| format!("{}:{error}", path.display()))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_ARCHIVE_BYTES)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("{}:{error}", path.display()))?;
-    if bytes.get(..ARCHIVE_MAGIC.len()) != Some(ARCHIVE_MAGIC) {
+fn open_archive(path: &Path) -> Result<(fs::File, u64), String> {
+    let mut file = fs::File::open(path).map_err(|error| format!("{}:{error}", path.display()))?;
+    let file_len = file
+        .metadata()
+        .map_err(|error| format!("{}:{error}", path.display()))?
+        .len();
+    if file_len < u64::try_from(ARCHIVE_MAGIC.len()).unwrap_or(u64::MAX) {
         return Err(format!("{}:archive", path.display()));
     }
-    Ok(bytes)
+    let mut magic = [0u8; ARCHIVE_MAGIC.len()];
+    file.read_exact(&mut magic)
+        .map_err(|error| format!("{}:{error}", path.display()))?;
+    if &magic != ARCHIVE_MAGIC {
+        return Err(format!("{}:archive", path.display()));
+    }
+    Ok((file, file_len))
 }
 
 fn parse_archive_symbol_index(
-    bytes: &[u8],
+    file: &mut fs::File,
+    file_len: u64,
     path: &Path,
-) -> Result<BTreeMap<String, SymbolEntry>, String> {
-    let long_names = find_long_name_table(bytes);
-    let first = parse_member(bytes, ARCHIVE_MAGIC.len(), long_names)
+    wanted: Option<&HashSet<&str>>,
+) -> Result<ArchiveIndex, String> {
+    let long_names = find_long_name_table(file, file_len);
+    let magic_len = u64::try_from(ARCHIVE_MAGIC.len()).unwrap_or(8);
+    let first = read_member_header(file, file_len, magic_len, long_names.as_deref())
         .ok_or_else(|| format!("{}:header", path.display()))?;
     if first.resolved_name.starts_with(BSD_SYMDEF_PREFIX) {
-        return parse_bsd_symdef(bytes, first.payload, long_names)
-            .ok_or_else(|| format!("{}:symdef", path.display()));
+        let payload = read_member_payload(file, &first, MAX_SYMTAB_BYTES)
+            .ok_or_else(|| format!("{}:symdef", path.display()))?;
+        let entries = parse_bsd_symdef(file, file_len, &payload, long_names.as_deref(), wanted)
+            .ok_or_else(|| format!("{}:symdef", path.display()))?;
+        return Ok(ArchiveIndex {
+            entries,
+            long_names,
+        });
     }
     if first.raw_name == "/" {
-        return parse_gnu_or_coff_symtab(bytes, first.payload, long_names, 4)
-            .ok_or_else(|| format!("{}:symtab", path.display()));
+        let payload = read_member_payload(file, &first, MAX_SYMTAB_BYTES)
+            .ok_or_else(|| format!("{}:symtab", path.display()))?;
+        let entries =
+            parse_gnu_or_coff_symtab(file, file_len, &payload, long_names.as_deref(), 4, wanted)
+                .ok_or_else(|| format!("{}:symtab", path.display()))?;
+        return Ok(ArchiveIndex {
+            entries,
+            long_names,
+        });
     }
     if first.raw_name == GNU_SYM64_NAME {
-        return parse_gnu_or_coff_symtab(bytes, first.payload, long_names, 8)
-            .ok_or_else(|| format!("{}:sym64", path.display()));
+        let payload = read_member_payload(file, &first, MAX_SYMTAB_BYTES)
+            .ok_or_else(|| format!("{}:sym64", path.display()))?;
+        let entries =
+            parse_gnu_or_coff_symtab(file, file_len, &payload, long_names.as_deref(), 8, wanted)
+                .ok_or_else(|| format!("{}:sym64", path.display()))?;
+        return Ok(ArchiveIndex {
+            entries,
+            long_names,
+        });
     }
-    Ok(BTreeMap::new())
+    Ok(ArchiveIndex {
+        entries: BTreeMap::new(),
+        long_names,
+    })
 }
 
-fn find_long_name_table(bytes: &[u8]) -> Option<&[u8]> {
-    let mut offset = ARCHIVE_MAGIC.len();
+fn find_long_name_table(file: &mut fs::File, file_len: u64) -> Option<Vec<u8>> {
+    let mut offset = u64::try_from(ARCHIVE_MAGIC.len()).ok()?;
     for _ in 0..4 {
-        let member = parse_member(bytes, offset, None)?;
+        let member = read_member_header(file, file_len, offset, None)?;
         if member.raw_name == "//" {
-            return Some(member.payload);
+            return read_member_payload(file, &member, MAX_SYMTAB_BYTES);
         }
         offset = member.next_offset;
     }
     None
 }
 
-fn parse_member<'a>(
-    bytes: &'a [u8],
-    offset: usize,
-    long_names: Option<&'a [u8]>,
-) -> Option<ArchiveMember<'a>> {
-    let header = bytes.get(offset..offset.checked_add(HEADER_LEN)?)?;
+fn read_member_header(
+    file: &mut fs::File,
+    file_len: u64,
+    offset: u64,
+    long_names: Option<&[u8]>,
+) -> Option<MemberHeader> {
+    let header_len_u64 = u64::try_from(HEADER_LEN).ok()?;
+    let body_start = offset.checked_add(header_len_u64)?;
+    if body_start > file_len {
+        return None;
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut header = [0u8; HEADER_LEN];
+    file.read_exact(&mut header).ok()?;
     if header.get(58..60) != Some(HEADER_TRAILER) {
         return None;
     }
-    let raw_name = std::str::from_utf8(header.get(0..16)?).ok()?.trim_end();
+    let raw_name = std::str::from_utf8(header.get(0..16)?)
+        .ok()?
+        .trim_end()
+        .to_owned();
     let size_text = std::str::from_utf8(header.get(48..58)?).ok()?.trim();
-    let size = size_text.parse::<usize>().ok()?;
-    let body_start = offset.checked_add(HEADER_LEN)?;
+    let size = size_text.parse::<u64>().ok()?;
     let body_end = body_start.checked_add(size)?;
-    let body = bytes.get(body_start..body_end)?;
+    if body_end > file_len {
+        return None;
+    }
     let next_offset = body_end.saturating_add(size & 1);
     if let Some(ext_text) = raw_name.strip_prefix(BSD_EXTENDED_PREFIX) {
         let ext_len = ext_text.parse::<usize>().ok()?;
-        let name_bytes = body.get(..ext_len)?;
-        let resolved_name = std::str::from_utf8(name_bytes)
+        if ext_len > MAX_ARCHIVE_MEMBER_NAME_BYTES {
+            return None;
+        }
+        let ext_len_u64 = u64::try_from(ext_len).ok()?;
+        if ext_len_u64 > size {
+            return None;
+        }
+        let mut name_bytes = vec![0u8; ext_len];
+        file.read_exact(&mut name_bytes).ok()?;
+        let resolved_name = std::str::from_utf8(&name_bytes)
             .ok()?
             .trim_end_matches('\0')
             .to_owned();
-        let payload = body.get(ext_len..)?;
-        return Some(ArchiveMember {
+        let payload_offset = body_start.checked_add(ext_len_u64)?;
+        let payload_len = usize::try_from(size.checked_sub(ext_len_u64)?).ok()?;
+        return Some(MemberHeader {
             raw_name,
             resolved_name,
-            payload,
+            payload_offset,
+            payload_len,
             next_offset,
         });
     }
-    let resolved_name = resolve_gnu_name(raw_name, long_names);
-    Some(ArchiveMember {
+    let resolved_name = resolve_gnu_name(&raw_name, long_names);
+    let payload_len = usize::try_from(size).ok()?;
+    Some(MemberHeader {
         raw_name,
         resolved_name,
-        payload: body,
+        payload_offset: body_start,
+        payload_len,
         next_offset,
     })
+}
+
+fn read_member_payload(
+    file: &mut fs::File,
+    header: &MemberHeader,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    if header.payload_len > max_bytes {
+        return None;
+    }
+    file.seek(SeekFrom::Start(header.payload_offset)).ok()?;
+    let mut payload = vec![0u8; header.payload_len];
+    file.read_exact(&mut payload).ok()?;
+    Some(payload)
 }
 
 fn resolve_gnu_name(raw_name: &str, long_names: Option<&[u8]>) -> String {
@@ -385,21 +503,22 @@ fn resolve_gnu_name(raw_name: &str, long_names: Option<&[u8]>) -> String {
     raw_name.trim_end_matches('/').to_owned()
 }
 
-const MAX_ARCHIVE_SYMBOLS: usize = 65_536;
+const MAX_ARCHIVE_SYMBOLS: usize = 524_288;
 const MAX_ARCHIVE_SYMBOL_NAME_BYTES: usize = 4_096;
 const MAX_ARCHIVE_MEMBER_NAME_BYTES: usize = 4_096;
-const MAX_ARCHIVE_INDEX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ARCHIVE_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
 fn cached_member_name(
-    archive: &[u8],
-    member_offset: usize,
+    file: &mut fs::File,
+    file_len: u64,
+    member_offset: u64,
     long_names: Option<&[u8]>,
-    cache: &mut BTreeMap<usize, String>,
+    cache: &mut BTreeMap<u64, String>,
 ) -> Option<String> {
     if let Some(existing) = cache.get(&member_offset) {
         return Some(existing.clone());
     }
-    let resolved = parse_member(archive, member_offset, long_names)?.resolved_name;
+    let resolved = read_member_header(file, file_len, member_offset, long_names)?.resolved_name;
     if resolved.len() > MAX_ARCHIVE_MEMBER_NAME_BYTES {
         return None;
     }
@@ -408,9 +527,11 @@ fn cached_member_name(
 }
 
 fn parse_bsd_symdef(
-    archive: &[u8],
+    file: &mut fs::File,
+    file_len: u64,
     payload: &[u8],
     long_names: Option<&[u8]>,
+    wanted: Option<&HashSet<&str>>,
 ) -> Option<BTreeMap<String, SymbolEntry>> {
     let ranlib_bytes = usize::try_from(read_u32_le(payload, 0)?).ok()?;
     let entries_end = 4usize.checked_add(ranlib_bytes)?;
@@ -422,38 +543,47 @@ fn parse_bsd_symdef(
     let mut member_names = BTreeMap::new();
     let mut total_bytes = 0usize;
     let mut cursor = 0usize;
+    let mut scanned = 0usize;
     while cursor.checked_add(8)? <= entries.len() {
-        if symbols.len() >= MAX_ARCHIVE_SYMBOLS {
+        if scanned >= MAX_ARCHIVE_SYMBOLS {
             return None;
         }
+        scanned = scanned.saturating_add(1);
         let strx = usize::try_from(read_u32_le(entries, cursor)?).ok()?;
-        let member_offset = usize::try_from(read_u32_le(entries, cursor.checked_add(4)?)?).ok()?;
+        let member_offset = u64::from(read_u32_le(entries, cursor.checked_add(4)?)?);
+        cursor = cursor.checked_add(8)?;
         let raw_symbol = read_c_string_bounded(strtab.get(strx..)?, MAX_ARCHIVE_SYMBOL_NAME_BYTES)?;
-        let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
-        let normalized = normalize_macho_symbol(raw_symbol).to_owned();
+        let normalized = normalize_macho_symbol(raw_symbol);
+        if wanted.is_some_and(|set| !set.contains(normalized)) {
+            continue;
+        }
+        let object =
+            cached_member_name(file, file_len, member_offset, long_names, &mut member_names)?;
+        let owned = normalized.to_owned();
         total_bytes = total_bytes
-            .checked_add(normalized.len())?
+            .checked_add(owned.len())?
             .checked_add(object.len())?;
         if total_bytes > MAX_ARCHIVE_INDEX_BYTES {
             return None;
         }
         symbols.insert(
-            normalized,
+            owned,
             SymbolEntry {
                 object,
                 member_offset,
             },
         );
-        cursor = cursor.checked_add(8)?;
     }
     Some(symbols)
 }
 
 fn parse_gnu_or_coff_symtab(
-    archive: &[u8],
+    file: &mut fs::File,
+    file_len: u64,
     payload: &[u8],
     long_names: Option<&[u8]>,
     word_bytes: usize,
+    wanted: Option<&HashSet<&str>>,
 ) -> Option<BTreeMap<String, SymbolEntry>> {
     let count = if word_bytes == 8 {
         usize::try_from(read_u64_be(payload, 0)?).ok()?
@@ -472,23 +602,27 @@ fn parse_gnu_or_coff_symtab(
     for index in 0..count {
         let slot = word_bytes.checked_add(index.checked_mul(word_bytes)?)?;
         let member_offset = if word_bytes == 8 {
-            usize::try_from(read_u64_be(payload, slot)?).ok()?
+            read_u64_be(payload, slot)?
         } else {
-            usize::try_from(read_u32_be(payload, slot)?).ok()?
+            u64::from(read_u32_be(payload, slot)?)
         };
         let raw_symbol = read_c_string_bounded(strings, MAX_ARCHIVE_SYMBOL_NAME_BYTES)?;
         let skip = raw_symbol.len().checked_add(1)?;
         strings = strings.get(skip..)?;
-        let object = cached_member_name(archive, member_offset, long_names, &mut member_names)?;
-        let normalized = raw_symbol.to_owned();
+        if wanted.is_some_and(|set| !set.contains(raw_symbol)) {
+            continue;
+        }
+        let object =
+            cached_member_name(file, file_len, member_offset, long_names, &mut member_names)?;
+        let owned = raw_symbol.to_owned();
         total_bytes = total_bytes
-            .checked_add(normalized.len())?
+            .checked_add(owned.len())?
             .checked_add(object.len())?;
         if total_bytes > MAX_ARCHIVE_INDEX_BYTES {
             return None;
         }
         symbols.insert(
-            normalized,
+            owned,
             SymbolEntry {
                 object,
                 member_offset,

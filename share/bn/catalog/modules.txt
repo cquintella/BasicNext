@@ -6,6 +6,9 @@ type.fs_file = FS.File
 type.host_exec_result = HOST.Exec.Result
 type.host_net_address = HOST.Net.Address
 type.host_net_addresses = HOST.Net.Addresses
+type.host_net_endpoint = HOST.Net.Endpoint
+type.host_net_ping_reply = HOST.Net.PingReply
+type.host_net_udp_packet = HOST.Net.UDPPacket
 capability.num_procs = HOST.NumProcs
 module.abi_c = BNAbiC
 binding.abi_c = BNAbiC.binding
@@ -122,3 +125,10 @@ loader.error.unserved_abi = native provider `{archive}` `{symbol}` reports ABI {
 loader.error.interface_hash_mismatch = native provider `{archive}` `{symbol}` interface hash does not match ({found} != {expected})
 loader.error.missing_symbol = native provider `{archive}` does not export required symbol `{symbol}`
 msg.host_function_unavailable = host function '{name}' is not available
+
+# Invalid IR the interpreter refuses.
+phi.in_entry_block = Phi cannot execute in the function entry block
+phi.no_incoming_value = Phi has no incoming value for the predecessor block
+callback_handle.used_after_release = use after release of borrowed callback handle
+callback_handle.count_overflow = reference count overflow on borrowed callback handle
+callback_handle.released_twice = double release of borrowed callback handle

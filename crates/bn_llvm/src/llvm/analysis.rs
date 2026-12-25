@@ -174,7 +174,10 @@ pub(crate) fn analyze_function<'a>(
                         if is_bn_rt_host_call(name) {
                             uses_bn_rt = true;
                         }
-                        if matches!(name.as_str(), "ASC" | "CHAR" | "VAL") {
+                        if matches!(
+                            name.as_str(),
+                            "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
+                        ) {
                             uses_bn_rt = true;
                             uses_heap |= name == "CHAR";
                         }
@@ -296,10 +299,13 @@ pub(crate) fn analyze_function<'a>(
                     ty,
                     ..
                 } => {
-                    if operator == "Plus" && *ty == Type::String {
+                    if *operator == bn_ir::BinaryOp::Plus && *ty == Type::String {
                         uses_string_concat = true;
                     }
-                    if matches!(operator.as_str(), "Equal" | "Assign" | "NotEqual") {
+                    if matches!(
+                        operator,
+                        bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
+                    ) {
                         if [left, right].into_iter().any(|side| {
                             values
                                 .get(side)
@@ -615,7 +621,7 @@ pub(crate) fn analyze_function<'a>(
             else {
                 continue;
             };
-            if operator != "Plus" || *ty != Type::String || left == right {
+            if *operator != bn_ir::BinaryOp::Plus || *ty != Type::String || left == right {
                 continue;
             }
             let next_store_overwrites_loaded_symbol = idx > 0
@@ -695,14 +701,13 @@ pub(crate) fn analyze_function<'a>(
                 .get(value)
                 .is_some_and(|ty| arc_ops::holds_references(module, ty)),
             Instruction::Allocate { ty, .. } => is_class_type(module, ty) || is_region_type(ty),
-            Instruction::Member {
-                field: Some(field), ..
+            Instruction::Member { member, .. } | Instruction::SetMember { member, .. } => member
+                .field
+                .as_ref()
+                .is_some_and(|field| module.field_is_weak(field)),
+            Instruction::LoadStatic { target, .. } | Instruction::StoreStatic { target, .. } => {
+                module.static_is_weak(&target.class, &target.field)
             }
-            | Instruction::SetMember {
-                field: Some(field), ..
-            } => module.field_is_weak(field),
-            Instruction::LoadStatic { class, field, .. }
-            | Instruction::StoreStatic { class, field, .. } => module.static_is_weak(class, field),
             _ => false,
         });
     Ok(LoweringAnalysis {

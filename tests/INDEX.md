@@ -255,6 +255,7 @@ Status: wired.
 | `compress_policy` | `programs/compress_policy.rs` | parity | Compress policy. |
 | `fs_directories_policy` | `programs/fs_directories_policy.rs` | parity | Directory policy. |
 | `exec_signal_child` | `programs/exec_signal_child.rs` | parity | A child that raises a signal. |
+| `closed_pipe` | `programs/closed_pipe.rs` | parity | A pipe whose reader leaves: the write is an `Error`. |
 | `net_quota` | `programs/net_quota.rs` | parity | Net quota. |
 | `https_trust_roots` | `programs/https_trust_roots.rs` | parity | HTTPS trust roots. |
 | `web_client_tour` | `programs/web_client_tour.rs` | parity | Web client tour. |

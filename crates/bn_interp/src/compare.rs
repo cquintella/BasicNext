@@ -47,16 +47,14 @@ pub fn equals(left: &Value, right: &Value) -> bool {
         // The same handle of the same library class: identity, as an object.
         (
             Value::LibraryHandle {
-                provider: left_provider,
-                kind: left_kind,
+                class: left_class,
                 id: left,
             },
             Value::LibraryHandle {
-                provider: right_provider,
-                kind: right_kind,
+                class: right_class,
                 id: right,
             },
-        ) => left == right && left_kind == right_kind && left_provider == right_provider,
+        ) => left == right && left_class == right_class,
         (Value::Pointer { handle: left, .. }, Value::Pointer { handle: right, .. }) => {
             left == right
         }
@@ -169,7 +167,8 @@ fn is_opaque_or_object_value(
         Value::UdpSocket(_) => test == "HOST.Net.UDPSocket",
         // As an object of its class: the qualified or short class name, or any
         // interface the class implements in `classes`.
-        Value::LibraryHandle { provider, kind, .. } => {
+        Value::LibraryHandle { class, .. } => {
+            let (provider, kind) = (&class.provider, &class.kind);
             if test == kind.as_ref()
                 || test
                     .strip_prefix(provider.as_ref())

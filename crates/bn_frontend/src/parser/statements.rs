@@ -11,15 +11,14 @@ impl<'a> Parser<'a> {
             .last()
             .ok_or_else(|| self.error("expected statement"))?
             .span
-            .end;
-        let span = Span {
-            start: line
-                .first()
+            .end();
+        let span = Span::new(
+            line.first()
                 .ok_or_else(|| self.error("expected statement"))?
                 .span
-                .start,
+                .start(),
             end,
-        };
+        );
         // increment-statement: a line that is exactly `target++` / `target--`
         // or `++target` / `--target` desugars to the compound assignment
         // `+= 1` / `-= 1` (0.5.2 S1; its value is discarded). Any other use
@@ -64,21 +63,21 @@ impl<'a> Parser<'a> {
             ));
         }
         let mut field_start = 0;
-        while matches!(line.get(field_start).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC"))
+        while matches!(line.get(field_start).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(*word, "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC"))
         {
             field_start += 1;
         }
         if matches!(
             line.get(field_start).map(|token| &token.kind),
             Some(TokenKind::Identifier(_))
-        ) && matches!(line.get(field_start + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
+        ) && matches!(line.get(field_start + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
         {
             let name = match &line[field_start].kind {
                 TokenKind::Identifier(name) => name.clone(),
                 _ => unreachable!(),
             };
             let type_ref = self.type_reference(&line[field_start + 2..], false)?;
-            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
+            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if *word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
             let initializer = line
                 .iter()
                 .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)))
@@ -89,19 +88,19 @@ impl<'a> Parser<'a> {
                 visibility: line[..field_start]
                     .iter()
                     .find_map(|token| match &token.kind {
-                        TokenKind::Keyword(word) if word == "PUBLIC" => {
+                        TokenKind::Keyword(word) if *word == "PUBLIC" => {
                             Some(crate::ast::Visibility::Public)
                         }
-                        TokenKind::Keyword(word) if word == "PRIVATE" => {
+                        TokenKind::Keyword(word) if *word == "PRIVATE" => {
                             Some(crate::ast::Visibility::Private)
                         }
-                        TokenKind::Keyword(word) if word == "PROTECTED" => {
+                        TokenKind::Keyword(word) if *word == "PROTECTED" => {
                             Some(crate::ast::Visibility::Protected)
                         }
                         _ => None,
                     }),
                 is_static: line[..field_start].iter().any(
-                    |token| matches!(&token.kind, TokenKind::Keyword(word) if word == "STATIC"),
+                    |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "STATIC"),
                 ),
                 name,
                 additional_names: Vec::new(),
@@ -125,7 +124,7 @@ impl<'a> Parser<'a> {
         if self.keyword("LET") || self.keyword("CONST") {
             let as_index = line
                 .iter()
-                .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "AS"));
+                .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS"));
             if self.keyword("CONST") && as_index.is_none() {
                 let assign = line
                     .iter()
@@ -186,7 +185,7 @@ impl<'a> Parser<'a> {
                 return Err(self.error("CONST accepts one binding name"));
             }
             let type_ref = self.type_reference(&line[as_index + 1..], true)?;
-            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
+            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if *word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
             let has_initializer = line
                 .iter()
                 .any(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)));
@@ -292,10 +291,10 @@ impl<'a> Parser<'a> {
                 code: self.expression_in(&line[1..])?,
                 span,
             })
-        } else if matches!(line.first().map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "IF" | "WHILE" | "REPEAT" | "FOR" | "EXIT" | "CONTINUE"))
+        } else if matches!(line.first().map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(*word, "IF" | "WHILE" | "REPEAT" | "FOR" | "EXIT" | "CONTINUE"))
         {
             if line.len() != 2
-                || !matches!(&line[1].kind, TokenKind::Keyword(word) if matches!(word.as_str(), "FOR" | "WHILE" | "REPEAT"))
+                || !matches!(&line[1].kind, TokenKind::Keyword(word) if matches!(*word, "FOR" | "WHILE" | "REPEAT"))
             {
                 return Err(self.error("EXIT and CONTINUE must name FOR, WHILE, or REPEAT"));
             }
@@ -328,7 +327,10 @@ impl<'a> Parser<'a> {
             ))
         } else {
             let expression = self.expression_in(line)?;
-            if !matches!(expression.kind, ExpressionKind::Call { .. }) {
+            if !matches!(
+                expression.kind,
+                ExpressionKind::Call { .. } | ExpressionKind::Await { .. }
+            ) {
                 return Err(self.error("expected a call statement"));
             }
             Ok(Statement::Call { expression, span })
@@ -458,7 +460,7 @@ impl<'a> Parser<'a> {
         else {
             return Err(self.error(bn_catalog::text("frontend", "msg.expected_binding_name")));
         };
-        let type_ref = if matches!(tokens.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
+        let type_ref = if matches!(tokens.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
         {
             if tokens.len() == 2 {
                 return Err(self.error(bn_catalog::text("frontend", "msg.expected_type")));
@@ -472,14 +474,13 @@ impl<'a> Parser<'a> {
                 "msg.destructuring_binding_is_a_name_or_a_name",
             )));
         };
-        let end = tokens.last().map_or(name_span.end, |token| token.span.end);
+        let end = tokens
+            .last()
+            .map_or(name_span.end(), |token| token.span.end());
         Ok(crate::ast::DestructuringBinding {
             name: name.clone(),
             type_ref,
-            span: Span {
-                start: name_span.start,
-                end,
-            },
+            span: Span::new(name_span.start(), end),
         })
     }
 }

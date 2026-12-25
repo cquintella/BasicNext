@@ -18,6 +18,10 @@ const LINE_TO_STANDARD_OUTPUT: i64 = 0;
 /// The stream code `bn_rt_print_begin` takes for an `EPRINT` line.
 const LINE_TO_STANDARD_ERROR: i64 = 1;
 
+/// Starts the type name of every value of `HOST.FileSystem`.
+const FILE_SYSTEM_PREFIX: &str = "FS.";
+const TASK: &str = "Task";
+
 /// The `bn_rt` helper that adds a value to the open print line as the
 /// `printf` `format` global (`%s`, `%lld`, `%llu`) wrote it.
 fn print_helper(format: &str) -> &'static str {
@@ -213,9 +217,21 @@ pub(crate) fn lower_print_language_error_union(
     state.print_count += 1;
 }
 
-/// `PRINT` of a HOST handle `OR Error` (`FS.File OR Error`, `HOST.Net.TCPStream
-/// OR Error`): the `Error`, or the handle's type name as the interpreter
-/// prints it. False for any other type.
+/// The type name `PRINT` writes for a file, a `HOST.Net` value or a `Task`
+/// (0.7.md, "Values and copies"); `None` for any other type.
+fn opaque_value_name(ty: &Type) -> Option<&str> {
+    let Type::Named(name) = ty else {
+        return None;
+    };
+    let is_opaque = name.starts_with(bn_catalog::text("llvm", "msg.host_net"))
+        || name.starts_with(FILE_SYSTEM_PREFIX)
+        || name == TASK;
+    is_opaque.then_some(name.as_str())
+}
+
+/// `PRINT` of a HOST value `OR Error` (`FS.File OR Error`, `HOST.Net.Endpoint OR
+/// Error`): the `Error`, or the value's type name as the interpreter prints it.
+/// False for any other type.
 pub(crate) fn lower_print_handle_error_union(
     text: &mut crate::ir::LlvmModule,
     value: ValueId,
@@ -236,19 +252,38 @@ pub(crate) fn lower_print_handle_error_union(
         }
         _ => return false,
     };
-    if llvm_type(ty) != Some(crate::layout::handle_result_ty()) {
+    let Some(union) = llvm_type(ty) else {
+        return false;
+    };
+    let carries_code = union == handle_result_ty();
+    if !carries_code
+        && !crate::layout::is_one_of(
+            &union,
+            &[
+                crate::layout::status_pointer_ty(),
+                crate::layout::status_endpoint_ty(),
+            ],
+        )
+    {
         return false;
     }
     let count = state.print_count;
     let r = |name: &str| O::reg(format!("handle{name}{count}"));
     let label = |name: &str| format!("handle{name}{count}");
-    let union = handle_result_ty();
     let own = O::reg(format!("v{}", value.0));
-    for (index, name) in ["error", "ptr", "code"].into_iter().enumerate() {
+    for (index, name) in ["error", "ptr"].into_iter().enumerate() {
         text.assign(label(name), I::extract(union.clone(), own.clone(), index));
+    }
+    if carries_code {
+        text.assign(label("code"), I::extract(union, own, 2));
     }
     cond_br(text, r("error"), label("err"), label("ok"));
     state.control_flow.label(text, label("err"));
+    if !carries_code {
+        // The error record holds the code.
+        let code = I::call(T::I64, "bn_rt_error_code", vec![(T::Ptr, r("ptr"))]);
+        text.assign(label("code"), code);
+    }
     let args = vec![(T::I64, r("code")), (T::Ptr, r("ptr"))];
     text.emit(I::call(T::Void, "bn_rt_error_print", args));
     br(text, label("join"));
@@ -406,6 +441,15 @@ pub(crate) fn lower_print_value(
             ));
             return;
         }
+    }
+    if let Some(name) = opaque_value_name(ty) {
+        let args = vec![
+            (LlvmType::Ptr, global(".bn_fmt_str")),
+            (LlvmType::Ptr, global(&type_name_global(name))),
+        ];
+        print_text_call(text, format!("print{}", state.print_count), args);
+        state.print_count += 1;
+        return;
     }
     if llvm_type(ty) == Some(crate::layout::handle_result_ty()) {
         let count = state.print_count;

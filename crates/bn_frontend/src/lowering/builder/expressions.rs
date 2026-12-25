@@ -35,6 +35,12 @@ impl Builder<'_> {
         {
             return self.struct_literal(expression, values, &ty);
         }
+        if let ExpressionKind::Cast { value, .. } = &expression.kind
+            && matches!(ty, Type::Alternative(_))
+        {
+            // `AWAIT … AS T` names the result of the task and converts nothing.
+            return self.expression(value);
+        }
         let destination = self.value();
         if let Some(value) = folded_constant(expression, &ty) {
             self.emit(Instruction::Constant {
@@ -290,7 +296,12 @@ impl Builder<'_> {
             }
             ExpressionKind::Unary { operator, operand } => Instruction::Unary {
                 destination,
-                operator: operator.clone(),
+                operator: bn_ir::UnaryOp::from_name(operator).ok_or_else(|| {
+                    ir_error(
+                        unknown_operator("msg.unknown_unary_operator", operator),
+                        expression.span,
+                    )
+                })?,
                 operand: self.expression(operand)?,
                 ty,
                 span: expression.span,
@@ -303,15 +314,21 @@ impl Builder<'_> {
                 if matches!(operator.as_str(), "AND" | "OR") && ty == Type::Boolean {
                     return self.short_circuit(destination, operator, left, right, expression.span);
                 }
+                let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
+                    ir_error(
+                        unknown_operator("msg.unknown_binary_operator", operator),
+                        expression.span,
+                    )
+                })?;
                 let left = self.expression(left)?;
-                let right = if operator == "IS" {
+                let right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
                 } else {
                     self.expression(right)?
                 };
                 Instruction::Binary {
                     destination,
-                    operator: operator.clone(),
+                    operator: binary_op,
                     left,
                     right,
                     ty,
@@ -329,7 +346,18 @@ impl Builder<'_> {
                     callee: None,
                     queue: None,
                     task,
-                    arguments: args,
+                    arguments: args.into(),
+                    ty,
+                    span: expression.span,
+                }
+            }
+            ExpressionKind::Await { handle, timeout } => {
+                let ticket = self.expression(handle)?;
+                let timeout = self.expression(timeout)?;
+                Instruction::DispatchAwait {
+                    destination,
+                    ticket,
+                    timeout,
                     ty,
                     span: expression.span,
                 }
@@ -362,8 +390,8 @@ impl Builder<'_> {
                         span: expression.span,
                     }
                 } else {
-                    // Only a standard library `Queue.Async` / `Ticket.Wait` is a dispatch
-                    // submission or `AWAIT`; any other `Async` or `Wait` is a call.
+                    // Only a standard library `Queue.Async` is a dispatch
+                    // submission; any other `Async` is a call.
                     let dispatch_member = |member: &str, class: &str| match &callee.kind {
                         ExpressionKind::Member { object, name } if name == member => {
                             expression_type(self.model, object).is_ok_and(|ty| {
@@ -377,7 +405,6 @@ impl Builder<'_> {
                         _ => false,
                     };
                     let is_async = dispatch_member("Async", "Queue");
-                    let is_await = dispatch_member("Wait", "Ticket");
                     let core_await_target = match &callee.kind {
                         ExpressionKind::Member { object, name }
                             if name == "Wait"
@@ -399,7 +426,6 @@ impl Builder<'_> {
                         let timeout = self.expression(timeout_expr)?;
                         Instruction::DispatchAwait {
                             destination,
-                            callee: None,
                             ticket,
                             timeout,
                             ty,
@@ -446,22 +472,7 @@ impl Builder<'_> {
                                 callee: Some(callee),
                                 queue: Some(*queue),
                                 task: *task,
-                                arguments: rest.to_vec(),
-                                ty,
-                                span: expression.span,
-                            }
-                        } else if is_await {
-                            let [ticket, timeout] = arguments.as_slice() else {
-                                return Err(ir_error(
-                                    "AWAIT has invalid operands",
-                                    expression.span,
-                                ));
-                            };
-                            Instruction::DispatchAwait {
-                                destination,
-                                callee: Some(callee),
-                                ticket: *ticket,
-                                timeout: *timeout,
+                                arguments: rest.into(),
                                 ty,
                                 span: expression.span,
                             }
@@ -621,20 +632,24 @@ impl Builder<'_> {
                         let _ = self.expression(object)?;
                         Instruction::LoadStatic {
                             destination,
-                            class,
-                            field: name.clone(),
                             ty,
                             span: expression.span,
+                            target: Box::new(bn_ir::StaticRef {
+                                class,
+                                field: name.clone(),
+                            }),
                         }
                     } else {
                         Instruction::Member {
                             destination,
                             object: self.expression(object)?,
-                            field: None,
-                            name: name.clone(),
-                            owner,
                             ty,
                             span: expression.span,
+                            member: Box::new(bn_ir::MemberRef {
+                                field: None,
+                                name: name.clone(),
+                                owner,
+                            }),
                         }
                     }
                 }
@@ -680,7 +695,11 @@ impl Builder<'_> {
         let new = self.value();
         self.emit(Instruction::Binary {
             destination: new,
-            operator: if delta > 0 { "Plus" } else { "Minus" }.into(),
+            operator: if delta > 0 {
+                bn_ir::BinaryOp::Plus
+            } else {
+                bn_ir::BinaryOp::Minus
+            },
             left: old,
             right: one,
             ty: ty.clone(),
@@ -734,6 +753,7 @@ impl Builder<'_> {
             ty: Type::Boolean,
             span,
         });
+        self.release_owned_since(owned_before);
         let right_end = self.current;
         self.terminate_releasing_since(Terminator::Jump { target: join }, owned_before);
         self.current = join;

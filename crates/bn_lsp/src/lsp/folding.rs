@@ -94,11 +94,11 @@ fn collect_statement_folding_ranges(stmt: &Statement, ranges: &mut Vec<FoldingRa
 }
 
 fn push_span_range(span: &bn_source::Span, ranges: &mut Vec<FoldingRange>) {
-    if span.end.line > span.start.line {
+    if span.end().line > span.start().line {
         ranges.push(FoldingRange {
-            start_line: u32::try_from(span.start.line.saturating_sub(1)).unwrap_or(u32::MAX),
+            start_line: u32::try_from(span.start().line.saturating_sub(1)).unwrap_or(u32::MAX),
             start_character: None,
-            end_line: u32::try_from(span.end.line.saturating_sub(1)).unwrap_or(u32::MAX),
+            end_line: u32::try_from(span.end().line.saturating_sub(1)).unwrap_or(u32::MAX),
             end_character: None,
             kind: Some(FoldingRangeKind::Region),
             collapsed_text: None,

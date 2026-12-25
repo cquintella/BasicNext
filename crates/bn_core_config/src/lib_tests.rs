@@ -18,6 +18,9 @@ fn each_setting_rejects_a_wrong_type_or_value_by_name() {
         ("[host.libraries]\nnative_roots = 'dir'", NATIVE_ROOTS),
         ("[host.libraries]\nnative_roots = [1]", NATIVE_ROOTS),
         ("[host.libraries]\nnative_roots = ['']", NATIVE_ROOTS),
+        ("[host.libraries]\nffi_paths = 'dir'", FFI_PATHS),
+        ("[host.libraries]\nffi_paths = [1]", FFI_PATHS),
+        ("[host.libraries]\nffi_paths = ['']", FFI_PATHS),
         ("host = 1", "host"),
         ("registry = true", "registry"),
         ("[registry]\nnumber = 1", "registry"),
@@ -46,7 +49,8 @@ fn settings_default_to_the_baseline_and_read_every_field() {
          [host.exec]\nmode = 'deny'\ncapture_limit_bytes = 1024\ntimeout_ms = 200\n\
          [host.env]\nmode = 'deny'\n[host.net]\nmode = 'deny'\n\
          [host.registry]\nwrite = true\n\
-         [host.libraries]\nnative_roots = ['libs', '/opt/bn/libs']",
+         [host.libraries]\nnative_roots = ['libs', '/opt/bn/libs']\n\
+         ffi_paths = ['clibs']",
     )
     .expect("restrictive configuration");
     assert_eq!(full.filesystem, FilesystemMode::ReadOnly);
@@ -55,6 +59,7 @@ fn settings_default_to_the_baseline_and_read_every_field() {
     assert_eq!(full.exec_timeout_ms, Some(200));
     assert_eq!(full.registry_write, RegistryWrite::Enabled);
     assert_eq!(full.native_roots, ["libs", "/opt/bn/libs"]);
+    assert_eq!(full.ffi_paths, ["clibs"]);
 }
 
 #[test]

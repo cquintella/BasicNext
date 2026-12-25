@@ -24,12 +24,14 @@ pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
 const CORE_TASK_WORKERS: usize = 8;
 const CORE_TASK_MAX_PENDING: usize = 256;
-const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
+pub(crate) const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
 const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
 const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
 
 const STATUS_OK: i32 = 0;
-const STATUS_INVALID_ARGUMENT: i32 = 1;
+pub const STATUS_INVALID_ARGUMENT: i32 = 1;
+/// `Error.Operation` of a failure of `AWAIT` itself.
+pub const OPERATION_AWAIT: &str = "AWAIT";
 const STATUS_TIMEOUT: i32 = 2;
 const STATUS_SATURATED: i32 = 4;
 /// A task failed: its body reported an error or panicked.
@@ -44,6 +46,35 @@ pub const STATUS_STOPPED: i32 = 9;
 #[must_use]
 pub fn stopped_message(code: i32) -> String {
     bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
+}
+
+/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
+/// failing status its trampoline returns: `TASK_FAILED`, which no returned
+/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
+/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
+    let text = crate::trap_abi::take_ended().unwrap_or_default();
+    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+}
+
+/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
+#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
+pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
+    if !out_error.is_null() && out_error.is_aligned() {
+        let text =
+            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
+        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_TASK_FAILED.cast_unsigned(),
+                cause: text(cause),
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_TASK_FAILED.cast_unsigned()
 }
 
 /// Writes the `STOPPED` outcome of a task that ran `STOP code` to
@@ -66,10 +97,11 @@ pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32)
                 code: STATUS_STOPPED.cast_unsigned(),
                 message: text,
                 message_length: length,
+                ..BnCallbackError::empty()
             };
         }
     }
-    1
+    STATUS_STOPPED.cast_unsigned()
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,18 +148,21 @@ impl Drop for ContextGuard {
 }
 
 /// Where a core task is: Pending in the queue, Running on a worker, then one
-/// terminal state, Completed or Failed, published once.
+/// terminal state, published once: Completed, Failed (it returned an `Error`, or
+/// panicked), Interrupted (a run-time diagnostic ended it) or Stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TaskState {
     Pending,
     Running,
     Completed,
     Failed,
+    Interrupted,
+    Stopped,
 }
 
 impl TaskState {
     const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::Failed)
+        !matches!(self, Self::Pending | Self::Running)
     }
 }
 
@@ -147,14 +182,16 @@ fn result_string(value: &BnCallbackValue) -> *mut c_char {
 }
 
 /// Releases the one reference a task holds on its string result and its
-/// error message (a BN string or an `Error` record; both are refcounted).
+/// error texts (BN strings or an `Error` record; both are refcounted).
 fn release_owned(result: &BnCallbackValue, error: &BnCallbackError) {
     let text = result_string(result);
     if !text.is_null() {
         bn_rt_str_release(text);
     }
-    if !error.message.is_null() {
-        bn_rt_str_release(error.message);
+    for text in error.texts() {
+        if !text.is_null() {
+            bn_rt_str_release(text);
+        }
     }
 }
 
@@ -279,10 +316,18 @@ impl TaskPublisher {
 
     /// Completed, or Failed when `error` holds a code.
     fn publish(self, result: BnCallbackValue, error: BnCallbackError) {
-        self.finish(result, error);
+        self.finish(result, error, TaskState::Failed);
     }
 
-    fn finish(&self, mut result: BnCallbackValue, mut error: BnCallbackError) {
+    fn interrupt(self, result: BnCallbackValue, error: BnCallbackError) {
+        self.finish(result, error, TaskState::Interrupted);
+    }
+
+    fn stop(self, result: BnCallbackValue, error: BnCallbackError) {
+        self.finish(result, error, TaskState::Stopped);
+    }
+
+    fn finish(&self, mut result: BnCallbackValue, mut error: BnCallbackError, failure: TaskState) {
         if self.published.replace(true) {
             return;
         }
@@ -301,7 +346,7 @@ impl TaskPublisher {
         outcome.state = if error.code == 0 {
             TaskState::Completed
         } else {
-            TaskState::Failed
+            failure
         };
         outcome.error = SendError(error);
         condvar.notify_all();
@@ -312,7 +357,7 @@ impl Drop for TaskPublisher {
     fn drop(&mut self) {
         let mut error = BnCallbackError::empty();
         error.code = STATUS_TASK_FAILED.cast_unsigned();
-        self.finish(BnCallbackValue::null(), error);
+        self.finish(BnCallbackValue::null(), error, TaskState::Failed);
     }
 }
 
@@ -449,8 +494,7 @@ fn release_string_args(args: &[SendValue]) {
 }
 
 fn record_error(ctx: *const bn_ctx, code: i32, operation: &str, message: &str) -> i32 {
-    let _ = report_failure(ctx, code, operation, message, "");
-    code
+    report_failure(ctx, code, operation, message, message)
 }
 
 #[allow(
@@ -585,7 +629,13 @@ pub extern "C" fn bn_rt_core_async_submit(
         if status != 0 && error.code == 0 {
             error.code = status;
         }
-        publisher.publish(result, error);
+        if status == STATUS_STOPPED.cast_unsigned() {
+            publisher.stop(result, error);
+        } else if status == STATUS_TASK_FAILED.cast_unsigned() {
+            publisher.interrupt(result, error);
+        } else {
+            publisher.publish(result, error);
+        }
     }));
 
     if let Err(code) = submit_res {
@@ -639,10 +689,77 @@ pub extern "C" fn bn_rt_core_async_await(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> i32 {
-    const OPERATION: &str = "AWAIT";
+    bn_rt_core_async_await_typed(
+        ctx,
+        task_handle,
+        timeout_ms,
+        bn_types::task_result::DISCARD,
+        out_result,
+        out_error,
+    )
+}
+
+/// As `bn_rt_core_async_await`, with the caller's scalar result tag.
+#[allow(
+    unsafe_code,
+    reason = "passes compiler-owned ABI output slots to the checked await implementation"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_core_async_await_typed(
+    ctx: *const bn_ctx,
+    task_handle: u64,
+    timeout_ms: i64,
+    expected_tag: i32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(STATUS_TASK_FAILED, || {
+        await_result(
+            ctx,
+            task_handle,
+            timeout_ms,
+            expected_tag,
+            out_result,
+            out_error,
+        )
+    })
+}
+
+#[allow(unsafe_code, reason = "initializes optional caller-owned ABI slots")]
+fn initialize_await_slots(
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> bool {
     if (!out_result.is_null() && !out_result.is_aligned())
         || (!out_error.is_null() && !out_error.is_aligned())
     {
+        return false;
+    }
+    if !out_result.is_null() {
+        // SAFETY: the caller provides a writable slot. It is non-null and aligned.
+        unsafe { out_result.write(BnCallbackValue::null()) };
+    }
+    if !out_error.is_null() {
+        // SAFETY: the caller provides a writable slot. It is non-null and aligned.
+        unsafe { out_error.write(BnCallbackError::empty()) };
+    }
+    true
+}
+
+#[allow(
+    unsafe_code,
+    reason = "writes aligned ABI slots and resolves a live task through the ARC table"
+)]
+fn await_result(
+    ctx: *const bn_ctx,
+    task_handle: u64,
+    timeout_ms: i64,
+    expected_tag: i32,
+    out_result: *mut BnCallbackValue,
+    out_error: *mut BnCallbackError,
+) -> i32 {
+    const OPERATION: &str = OPERATION_AWAIT;
+    if !initialize_await_slots(out_result, out_error) {
         return record_error(
             ctx,
             STATUS_INVALID_ARGUMENT,
@@ -685,44 +802,198 @@ pub extern "C" fn bn_rt_core_async_await(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let result = guard.result.0;
     let error = guard.error.0;
+    let state = guard.state;
     drop(guard);
     crate::console::forward_task_output();
 
-    if !out_result.is_null() && error.code == 0 {
-        retain_await_result(result);
-    }
-
-    if !out_result.is_null() {
-        // A failed task hands out no result: the caller owns nothing to release.
-        let handed = if error.code == 0 {
-            result
-        } else {
-            BnCallbackValue::null()
-        };
-        // SAFETY: `out_result` is non-null, aligned (checked at entry), and writable.
-        unsafe { *out_result = handed };
-    }
-    if !out_error.is_null() {
-        // SAFETY: `out_error` is non-null, aligned (checked at entry), and writable.
-        unsafe { *out_error = error };
-    }
     if error.code != 0 {
+        if !out_error.is_null() {
+            // SAFETY: this slot is non-null, aligned (checked at entry), and writable.
+            unsafe { out_error.write(error) };
+        }
+        if state == TaskState::Interrupted {
+            return report_failure(
+                ctx,
+                STATUS_TASK_FAILED,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.core_task_failed"),
+                crate::c_str(error.cause).unwrap_or(""),
+            );
+        }
         let (record_code, message) =
-            crate::error_abi::code_and_message(error.message, i64::from(error.code));
+            crate::error_abi::code_and_message(error.message, i64::from(error.code.cast_signed()));
         let msg = if message.is_empty() {
             bn_catalog::text("frontend", "msg.core_task_failed").to_string()
         } else {
             message
         };
-        // A failed task never reports success, even with a record whose code is 0.
-        let code = i32::try_from(record_code)
-            .ok()
-            .filter(|code| *code != STATUS_OK)
-            .unwrap_or(STATUS_TASK_FAILED);
-        return record_error(ctx, code, OPERATION, &msg);
+        if state == TaskState::Stopped {
+            return record_error(ctx, STATUS_STOPPED, OPERATION, &msg);
+        }
+        // Preserve the text after an embedded NUL across the report's C strings.
+        let msg = msg.replace('\0', "\\0");
+        let cause = bn_catalog::fill(
+            "frontend",
+            "msg.core_task_failure_cause",
+            &[("code", &record_code), ("message", &msg)],
+        );
+        return report_failure(
+            ctx,
+            STATUS_TASK_FAILED,
+            OPERATION,
+            bn_catalog::text("frontend", "msg.core_task_failed"),
+            bn_abi::report_prefix(&cause),
+        );
+    }
+    if expected_tag != bn_types::task_result::DISCARD && result.kind as i32 != expected_tag {
+        let [message, cause] = await_type_texts();
+        return report_failure(ctx, STATUS_INVALID_ARGUMENT, OPERATION, message, cause);
+    }
+    if !out_result.is_null() {
+        retain_await_result(result);
+        // SAFETY: this slot is non-null, aligned (checked at entry), and writable.
+        unsafe { out_result.write(result) };
     }
     STATUS_OK
 }
+
+/// `status`, or the failure of an `AWAIT` whose result a library gave in a type
+/// other than the program's (`0.7.md`, "Result type `T`"): `expected` is its
+/// [`bn_types::task_result::expected_tag`]. The caller owns `result`, so a
+/// refused `STRING` is released here and the slot left empty.
+#[allow(
+    unsafe_code,
+    reason = "C ABI export reading and clearing the caller's result slot"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_await_result_check(
+    status: i32,
+    result: *mut BnCallbackValue,
+    expected: i32,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(STATUS_INVALID_ARGUMENT, || {
+        if status != STATUS_OK
+            || expected == bn_types::task_result::DISCARD
+            || result.is_null()
+            || !result.is_aligned()
+        {
+            return status;
+        }
+        // SAFETY: `result` is non-null and aligned, and a zero status means the library wrote it.
+        let value = unsafe { result.read() };
+        if value.kind as i32 == expected {
+            return status;
+        }
+        let text = result_string(&value);
+        if !text.is_null() {
+            bn_rt_str_release(text);
+        }
+        // SAFETY: the slot is the caller's and writable.
+        unsafe { result.write(BnCallbackValue::null()) };
+        let [message, cause] = await_type_texts();
+        crate::error_abi::set_forwarded_report(
+            bn_types::error_codes::TASK_DOMAIN,
+            STATUS_INVALID_ARGUMENT,
+            OPERATION_AWAIT,
+            message,
+            cause,
+        );
+        STATUS_INVALID_ARGUMENT
+    })
+}
+
+/// `Message` and `Cause` of an `AWAIT` into a type that is not the task's
+/// (`0.7.md`, "Result type `T`"), in both backends.
+#[must_use]
+pub fn await_type_texts() -> [&'static str; 2] {
+    ["msg.await_result_type", "msg.await_result_type_cause"]
+        .map(|key| bn_catalog::text("frontend", key))
+}
+
+/// The library objects among the arguments of a compiled task, by position
+/// (`0.7.md`, "Isolation and conformance"): the task's context. The submitting
+/// thread packs it, the trampoline registers each object in the task's own ARC
+/// core, and whoever runs or cancels the task drops it.
+pub(crate) struct TaskShares(Vec<Option<crate::arc::LibraryShare>>);
+
+impl TaskShares {
+    /// Shares the library objects the `count` cells at `arguments` name in this
+    /// thread's ARC core; `None` for cells that cannot be read.
+    #[allow(unsafe_code, reason = "reads the argument cells of a C ABI call")]
+    pub(crate) fn of(arguments: *const BnCallbackValue, count: u32) -> Option<Self> {
+        if arguments.is_null() || !arguments.is_aligned() || count > CORE_TASK_MAX_ARGUMENTS {
+            return None;
+        }
+        // SAFETY: the caller passes `count` initialized cells that live for this call.
+        let arguments = unsafe { std::slice::from_raw_parts(arguments, count as usize) };
+        let shares = arguments
+            .iter()
+            .map(|argument| {
+                if argument.kind != BnCallbackValueKind::Handle {
+                    return None;
+                }
+                // SAFETY: a `Handle` cell holds an integer payload.
+                let id = unsafe { argument.payload.integer };
+                crate::arc_abi::share_library(id.cast_unsigned())
+            })
+            .collect();
+        Some(Self(shares))
+    }
+
+    /// Registers the object of argument `index` in this thread's ARC core: its
+    /// id there, or `None` when the argument named no live object.
+    pub(crate) fn adopt(&self, index: u32) -> Option<u64> {
+        let share = self.0.get(index as usize)?.as_ref()?;
+        Some(crate::arc_abi::adopt_library(share))
+    }
+}
+
+/// Shares the library objects named by the `count` arguments at `arguments`
+/// from this thread's ARC core: the context of the task, or null for
+/// arguments that cannot be read.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_share(arguments: *const BnCallbackValue, count: u32) -> *mut c_void {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        TaskShares::of(arguments, count).map_or(std::ptr::null_mut(), |shares| {
+            Box::into_raw(Box::new(shares)).cast()
+        })
+    })
+}
+
+/// Registers the library object of argument `index` in this thread's ARC core,
+/// the task's own: its id there, or `0` when the argument named no live object.
+#[allow(unsafe_code, reason = "C ABI export reading the task's context")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_adopt(context: *const c_void, index: u32) -> u64 {
+    crate::ffi_boundary_abi::guarded(0, || {
+        let shares = context.cast::<TaskShares>();
+        if shares.is_null() || !shares.is_aligned() {
+            return 0;
+        }
+        // SAFETY: `context` came from `bn_rt_task_share` and lives until the task ends.
+        let shares = unsafe { &*shares };
+        shares.adopt(index).unwrap_or_default()
+    })
+}
+
+/// Drops the context of a task that ended or never ran.
+#[allow(unsafe_code, reason = "C ABI export reclaiming the task's context")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_share_drop(context: *mut c_void) {
+    let shares = context.cast::<TaskShares>();
+    if shares.is_null() || !shares.is_aligned() {
+        return;
+    }
+    crate::ffi_boundary_abi::guarded((), || {
+        // SAFETY: `context` came from `bn_rt_task_share`, and its one owner drops it once.
+        drop(unsafe { Box::from_raw(shares) });
+    });
+}
+
+#[cfg(test)]
+#[path = "task_share_tests.rs"]
+mod task_share_tests;
 
 #[cfg(test)]
 #[path = "task_abi_tests.rs"]

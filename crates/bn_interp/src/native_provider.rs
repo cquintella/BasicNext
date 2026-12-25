@@ -33,6 +33,9 @@ pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
 
 /// The fields of one generated C struct, in declaration order.
 pub type FieldLookup = fn(&str) -> Option<&'static [FieldKind]>;
+/// The field layout of each `STRUCT` a library module exports, by name: how a
+/// `STRUCT` argument crosses to a provider loaded as a shared object.
+pub type StructLayouts = std::collections::HashMap<String, Vec<FieldKind>>;
 
 /// One library served through thunks.
 #[derive(Clone, Debug)]
@@ -46,7 +49,7 @@ pub struct NativeProviderInner {
     members: HashMap<String, Member>,
     thunks_by_id: Vec<Option<Member>>,
     hooks: HashMap<String, &'static Entry>,
-    thunks: ThunkLookup,
+    await_entry: Option<EntryTarget>,
     fields: FieldLookup,
     pinned_regions: std::sync::Mutex<Vec<PinnedRegion>>,
 }
@@ -105,7 +108,7 @@ impl std::fmt::Debug for CallHost<'_> {
 }
 
 pub(crate) type CallbackHost<'a> = (
-    &'a bn_ir::Module,
+    &'a bn_ir::ValidatedModule,
     &'a crate::HostEnv,
     crate::task_output::TaskOutput,
 );
@@ -151,13 +154,17 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
+        let await_entry = table
+            .task_symbols()
+            .and_then(|symbols| (thunks)(&symbols.wait))
+            .map(EntryTarget::Static);
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks,
-            thunks,
+            await_entry,
             fields,
             pinned_regions: std::sync::Mutex::new(Vec::new()),
         })))
@@ -175,10 +182,8 @@ impl NativeProvider {
         path: &str,
         table: &BindingTable,
         loaded: &bn_native_loader::LoadedProvider,
+        structs: &StructLayouts,
     ) -> Result<Self, Diagnostic> {
-        fn no_thunks(_: &str) -> Option<&'static Entry> {
-            None
-        }
         fn no_fields(_: &str) -> Option<&'static [FieldKind]> {
             None
         }
@@ -189,7 +194,7 @@ impl NativeProvider {
                 thunks_by_id.push(None);
                 continue;
             };
-            let entry = dynamic_entry(native, loaded, native.declared_result.clone())
+            let entry = dynamic_entry(native, loaded, structs, native.declared_result.clone())
                 .ok_or_else(|| shape(path, &native.symbol))?;
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);
@@ -209,13 +214,25 @@ impl NativeProvider {
             members.insert(name.clone(), member.clone());
             thunks_by_id.push(Some(member));
         }
+        let await_entry = table.task_symbols().and_then(|symbols| {
+            loaded
+                .symbol(&symbols.wait)
+                .map(|ptr| EntryTarget::Dynamic {
+                    symbol: symbols.wait,
+                    ptr,
+                    parameters: vec![Word::Handle, Word::Int64],
+                    spreads: vec![None, None],
+                    result: ResultShape::CallbackValue,
+                    declared: String::new(),
+                })
+        });
         Ok(Self(std::sync::Arc::new(NativeProviderInner {
             library: library.to_owned(),
             owner: table.archive.as_bytes().into(),
             members,
             thunks_by_id,
             hooks: HashMap::new(),
-            thunks: no_thunks,
+            await_entry,
             fields: no_fields,
             pinned_regions: std::sync::Mutex::new(Vec::new()),
         })))
@@ -417,7 +434,7 @@ impl NativeProvider {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         self.refresh_pinned_regions(core.memory(), span)?;
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let has_callbacks = ready
             .entry
@@ -428,7 +445,7 @@ impl NativeProvider {
             (
                 core.module().clone(),
                 core.host().fork_for_task(),
-                core.register_async_output(),
+                core.register_callback_output(),
             )
         });
         let callback_host = callback_env
@@ -502,7 +519,7 @@ impl NativeProvider {
             value
         };
         self.flush_pinned_regions(core.memory_mut(), span)?;
-        core.flush_async_outputs();
+        core.forward_callback_output();
         Ok(value)
     }
     /// Statelessly invokes a member by optional index or name (`&self`).
@@ -566,7 +583,7 @@ impl NativeProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let ready = self.members.get("Queue.Async")?;
+        let ready = self.members.get(bn_ir::binding::TASK_SUBMIT_MEMBER)?;
         if !ready
             .entry
             .parameters()
@@ -581,14 +598,16 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let output_sink = core.register_async_output();
+        let (module, host) = (core.module().clone(), core.host().fork_for_task());
         let callback = crate::library_call::build_async_callback(
-            core.module().clone(),
+            module,
             task.to_owned(),
             arguments,
-            core.host().fork_for_task(),
+            core.output_and_arc().1,
+            host,
             Some(output_sink),
         );
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
@@ -616,7 +635,7 @@ impl NativeProvider {
         ty: &bn_types::Type,
         span: Span,
     ) -> Option<Result<Value, Diagnostic>> {
-        let await_entry = (self.thunks)("bn_rt_dispatch_await")?;
+        let await_entry = self.await_entry.as_ref()?;
         let ticket_id = match handle_argument(ticket, span) {
             Ok(bn_abi::thunk::Argument::Handle(id)) => id,
             Ok(_) => return None,
@@ -627,7 +646,7 @@ impl NativeProvider {
             Ok(_) => return None,
             Err(diag) => return Some(Err(diag)),
         };
-        let policy = core.host().policy().clone();
+        let policy = core.policy().clone();
         let files = core.host().library_files();
         let (output, arc) = core.output_and_arc();
         let mut frame = LibraryCall::with_lazy_clock(output, policy, files);
@@ -645,11 +664,17 @@ impl NativeProvider {
         let report = frame.report_texts();
         let value = match outcome {
             Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
+                // Unpacked first: it takes over the `STRING` the library gave.
                 let raw = crate::library_call::unpack_callback_result(kind, bits, ptr);
-                coerce_await_result(raw, ty)
+                let expected = bn_types::task_result::expected_tag(ty);
+                if expected == bn_types::task_result::DISCARD || kind as i32 == expected {
+                    coerce_await_result(raw, ty)
+                } else {
+                    await_type_error()
+                }
             }
             Ok(_) => Value::Null,
-            Err(_) => error_value(&report),
+            Err(_) => error_value(&self.library, &report),
         };
         Some(Ok(value))
     }
@@ -722,6 +747,19 @@ impl Provider for NativeProvider {
     ) -> Option<Result<Value, Diagnostic>> {
         self.call_await_shared(core, ticket, timeout, ty, span)
     }
+}
+
+/// The `Error` of an `AWAIT` into a type that is not the task's (`0.7.md`,
+/// "Result type `T`"), as `bn_rt_await_result_check` records it for `bnc`.
+fn await_type_error() -> Value {
+    let [message, cause] = bn_rt::task_abi::await_type_texts();
+    Value::domain_error(
+        bn_types::error_codes::TASK_DOMAIN,
+        bn_rt::task_abi::STATUS_INVALID_ARGUMENT,
+        bn_rt::task_abi::OPERATION_AWAIT,
+        message,
+        cause,
+    )
 }
 
 pub(crate) fn coerce_await_result(value: Value, expected: &bn_types::Type) -> Value {
@@ -808,7 +846,8 @@ fn result_shape(result: ResultConvention) -> Option<ResultShape> {
         | ResultConvention::ValueOrError(_)
         | ResultConvention::ValueOrNa(_)
         | ResultConvention::ValueOrNaOrError(_)
-        | ResultConvention::ValueOrStop(_) => return None,
+        | ResultConvention::ValueOrStop(_)
+        | ResultConvention::VoidOrStop => return None,
     })
 }
 
@@ -896,10 +935,7 @@ fn call_span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 /// Builds a native provider from a pre-resolved [`BindingTable`] and thunk

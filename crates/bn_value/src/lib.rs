@@ -149,23 +149,43 @@ pub enum Value {
     Date(i32),
     Time(u32),
     TimeZone(SharedString),
-    /// A counted handle of a library on the generic binding path: `provider`
-    /// is the library module (`BNAbiShapes`), `kind` the class its binding
-    /// descriptor names in a `handle` record (`Counter`), and `id` the
-    /// library's own handle. The core counts it through the descriptor's
-    /// retain and release hooks; it names no library.
+    /// A counted handle of a library on the generic binding path: `class`
+    /// names the library module and the handle class (one shared
+    /// [`LibraryClass`], kept out of line so `Value` stays within its size
+    /// budget), and `id` is the library's own handle. The core counts it
+    /// through the descriptor's retain and release hooks; it names no library.
     LibraryHandle {
-        provider: SharedString,
-        kind: SharedString,
+        class: Arc<LibraryClass>,
         id: u64,
     },
 }
 
-/// The `Operation` and `Cause` of an `Error`.
+/// The library and the class of a [`Value::LibraryHandle`]: `provider` is the
+/// library module (`BNAbiShapes`), `kind` the class its binding descriptor
+/// names in a `handle` record (`Counter`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryClass {
+    pub provider: SharedString,
+    pub kind: SharedString,
+}
+
+/// Immutable metadata of an `Error`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErrorDetail {
+    pub domain: SharedString,
     pub operation: SharedString,
     pub cause: SharedString,
+}
+
+impl Value {
+    /// A library handle of class `kind` from library module `provider`.
+    #[must_use]
+    pub fn library_handle(provider: SharedString, kind: SharedString, id: u64) -> Self {
+        Self::LibraryHandle {
+            class: Arc::new(LibraryClass { provider, kind }),
+            id,
+        }
+    }
 }
 
 impl Value {
@@ -188,15 +208,33 @@ impl Value {
 }
 
 impl Value {
-    /// An `Error` with all four fields (language/0.7/error.md).
+    /// An error from a core or HOST operation.
     #[must_use]
     pub fn error_report(code: i32, operation: &str, message: String, cause: String) -> Self {
+        Self::domain_error(
+            bn_types::error_codes::core_domain(operation),
+            code,
+            operation,
+            message,
+            cause,
+        )
+    }
+
+    #[must_use]
+    pub fn domain_error(
+        domain: impl Into<SharedString>,
+        code: i32,
+        operation: impl Into<SharedString>,
+        message: impl Into<SharedString>,
+        cause: impl Into<SharedString>,
+    ) -> Self {
         Self::Error {
             code,
-            message: SharedString::from(message),
+            message: message.into(),
             detail: Some(Arc::new(ErrorDetail {
-                operation: SharedString::from(operation),
-                cause: SharedString::from(cause),
+                domain: domain.into(),
+                operation: operation.into(),
+                cause: cause.into(),
             })),
         }
     }

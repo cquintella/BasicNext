@@ -13,7 +13,7 @@ impl Parser<'_> {
     ) -> Result<crate::ast::FunctionSignature, Diagnostic> {
         let start = line
             .first()
-            .map_or(self.peek().span.start, |token| token.span.start);
+            .map_or(self.peek().span.start(), |token| token.span.start());
         let mut parentheses = 0_i32;
         let close = line
             .iter()
@@ -37,7 +37,7 @@ impl Parser<'_> {
             .enumerate()
             .skip(close + 1)
             .find_map(|(index, token)| {
-                matches!(&token.kind, TokenKind::Keyword(word) if word == "AS").then_some(index)
+                matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS").then_some(index)
             })
             .ok_or_else(|| self.error("expected AS return type in function declaration"))?;
         let mut parameters = Vec::new();
@@ -57,9 +57,9 @@ impl Parser<'_> {
                 TokenKind::Identifier(name) => name.clone(),
                 _ => return Err(self.error("expected parameter name")),
             };
-            let parameter_start = line[index].span.start;
+            let parameter_start = line[index].span.start();
             index += 1;
-            if !matches!(&line.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
+            if !matches!(&line.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
             {
                 return Err(self.error("expected AS in parameter"));
             }
@@ -81,24 +81,18 @@ impl Parser<'_> {
                 })
                 .unwrap_or(close);
             let type_ref = self.type_reference(&line[index..type_end], false)?;
-            let end = type_ref.span.end;
+            let end = type_ref.span.end();
             parameters.push(crate::ast::Parameter {
                 name,
                 type_ref,
-                span: Span {
-                    start: parameter_start,
-                    end,
-                },
+                span: Span::new(parameter_start, end),
             });
             index = type_end;
         }
         let return_type = self.type_reference(&line[as_index + 1..], false)?;
         Ok(crate::ast::FunctionSignature {
             parameters,
-            span: Span {
-                start,
-                end: return_type.span.end,
-            },
+            span: Span::new(start, return_type.span.end()),
             return_type,
         })
     }
@@ -109,9 +103,11 @@ impl Parser<'_> {
         let line = self.line_tokens();
         let function = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "FUNCTION"))
+            .position(
+                |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
+            )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
-        if matches!(line.get(function + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "CONSTRUCTOR" | "DESTRUCTOR"))
+        if matches!(line.get(function + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(*word, "CONSTRUCTOR" | "DESTRUCTOR"))
         {
             Ok(None)
         } else {
@@ -126,7 +122,9 @@ impl Parser<'_> {
         let line = self.line_tokens();
         let function = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "FUNCTION"))
+            .position(
+                |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
+            )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
         let header = &line[function + 2..];
         let close = header
@@ -144,9 +142,9 @@ impl Parser<'_> {
                 TokenKind::Identifier(name) => name.clone(),
                 _ => return Err(self.error("expected parameter name")),
             };
-            let start = header[index].span.start;
+            let start = header[index].span.start();
             index += 1;
-            if !matches!(&header.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "AS")
+            if !matches!(&header.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
             {
                 return Err(self.error("expected AS in parameter"));
             }
@@ -158,10 +156,7 @@ impl Parser<'_> {
             let type_ref = self.type_reference(&header[index..type_end], false)?;
             parameters.push(crate::ast::Parameter {
                 name,
-                span: Span {
-                    start,
-                    end: type_ref.span.end,
-                },
+                span: Span::new(start, type_ref.span.end()),
                 type_ref,
             });
             index = type_end;
@@ -174,13 +169,13 @@ impl Parser<'_> {
     pub(crate) fn override_modifier(&self) -> Result<bool, Diagnostic> {
         let line = self.line_tokens();
         let Some(position) = line.iter().position(
-            |token| matches!(&token.kind, TokenKind::Keyword(word) if word == "OVERRIDE"),
+            |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "OVERRIDE"),
         ) else {
             return Ok(false);
         };
         let before_function = matches!(
             line.get(position + 1).map(|token| &token.kind),
-            Some(TokenKind::Keyword(word)) if word == "FUNCTION"
+            Some(TokenKind::Keyword(word)) if *word == "FUNCTION"
         );
         if before_function {
             Ok(true)
@@ -192,16 +187,16 @@ impl Parser<'_> {
     pub(crate) fn member_modifiers(&self) -> (Option<crate::ast::Visibility>, bool) {
         let line = self.line_tokens();
         let visibility = line.iter().find_map(|token| match &token.kind {
-            TokenKind::Keyword(word) if word == "PUBLIC" => Some(crate::ast::Visibility::Public),
-            TokenKind::Keyword(word) if word == "PRIVATE" => Some(crate::ast::Visibility::Private),
-            TokenKind::Keyword(word) if word == "PROTECTED" => {
+            TokenKind::Keyword(word) if *word == "PUBLIC" => Some(crate::ast::Visibility::Public),
+            TokenKind::Keyword(word) if *word == "PRIVATE" => Some(crate::ast::Visibility::Private),
+            TokenKind::Keyword(word) if *word == "PROTECTED" => {
                 Some(crate::ast::Visibility::Protected)
             }
             _ => None,
         });
         let is_static = line
             .iter()
-            .any(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "STATIC"));
+            .any(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "STATIC"));
         (visibility, is_static)
     }
 
@@ -209,7 +204,9 @@ impl Parser<'_> {
         let line = self.line_tokens();
         let function = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "FUNCTION"))
+            .position(
+                |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
+            )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
         match &line
             .get(function + 1)
@@ -217,8 +214,8 @@ impl Parser<'_> {
             .kind
         {
             TokenKind::Identifier(name) => Ok(name.clone()),
-            TokenKind::Keyword(name) if matches!(name.as_str(), "CONSTRUCTOR" | "DESTRUCTOR") => {
-                Ok(name.clone())
+            TokenKind::Keyword(name) if matches!(*name, "CONSTRUCTOR" | "DESTRUCTOR") => {
+                Ok((*name).to_string())
             }
             _ => Err(self.error("expected function name")),
         }
@@ -227,10 +224,10 @@ impl Parser<'_> {
     pub(crate) fn function_member_start(&self) -> bool {
         let mut offset = 0;
         while matches!(self.tokens.get(self.index + offset).map(|token| &token.kind),
-            Some(TokenKind::Keyword(word)) if matches!(word.as_str(), "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE"))
+            Some(TokenKind::Keyword(word)) if matches!(*word, "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE"))
         {
             offset += 1;
         }
-        matches!(self.tokens.get(self.index + offset).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "FUNCTION")
+        matches!(self.tokens.get(self.index + offset).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "FUNCTION")
     }
 }

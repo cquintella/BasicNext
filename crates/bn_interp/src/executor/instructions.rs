@@ -7,7 +7,7 @@ impl Executor<'_, '_> {
     pub fn instruction(
         &mut self,
         instruction: &Instruction,
-        symbols: &mut IdMap<SymbolId, Value>,
+        symbols: &mut SymbolSlots,
         values: &mut ValueSlots,
     ) -> Result<(), Diagnostic> {
         match instruction {
@@ -28,17 +28,17 @@ impl Executor<'_, '_> {
             } => {
                 // An emptied binding (taken by `RELEASE` earlier on this
                 // path) yields NULL, which holds no reference.
-                let taken = symbols.remove(symbol).unwrap_or(Value::Null);
+                let taken = symbols.remove(*symbol).unwrap_or(Value::Null);
                 set(values, *destination, taken);
             }
             Instruction::TakeMember {
                 destination,
                 object,
-                field,
-                name,
+                member,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let Value::Object { handle, .. } = value(values, *object, *span)? else {
                     return Err(runtime_error(
                         bn_diag::DiagId::INVALID_IR,
@@ -97,7 +97,7 @@ impl Executor<'_, '_> {
                 dynamic_dimensions,
                 span,
             } => {
-                let mut evaluated = dimensions.clone();
+                let mut evaluated = dimensions.to_vec();
                 for dimension in dynamic_dimensions {
                     let value = integer(
                         values.get(*dimension).ok_or_else(|| {
@@ -158,25 +158,25 @@ impl Executor<'_, '_> {
                 }
                 if self.emitter.is_none()
                     && !weak
-                    && let Some(loaded) = symbols.get(symbol)
+                    && let Some(loaded) = symbols.get(*symbol)
                 {
                     match loaded {
                         Value::Integer(i, k) => {
-                            set(values, *destination, Value::Integer(*i, *k));
+                            values.set_int(*destination, *i, *k);
                             return Ok(());
                         }
                         Value::Float(f, k) => {
-                            set(values, *destination, Value::Float(*f, *k));
+                            values.set_float(*destination, *f, *k);
                             return Ok(());
                         }
                         Value::Boolean(b) => {
-                            set(values, *destination, Value::Boolean(*b));
+                            values.set_bool(*destination, *b);
                             return Ok(());
                         }
                         _ => {}
                     }
                 }
-                let loaded = symbols.get(symbol).cloned().ok_or_else(|| {
+                let loaded = symbols.get(*symbol).cloned().ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -207,23 +207,22 @@ impl Executor<'_, '_> {
                     && let (Value::Integer(i, ik), Type::Integer(tk)) = (source_val, ty)
                     && ik == tk
                 {
-                    let stored = Value::Integer(*i, *ik);
+                    let (val, kind) = (*i, *ik);
                     if self.call_depth == 0
                         && let Some(captured) = &mut self.session_captured_symbols
                     {
-                        captured.insert(*symbol, stored.clone());
+                        captured.insert(*symbol, Value::Integer(val, kind));
                     }
-                    symbols.insert(*symbol, stored);
+                    symbols.set_int(*symbol, val, kind);
                     self.ownership_frames
                         .last_mut()
                         .expect("instruction executes in an ownership frame")
-                        .released_symbols
-                        .remove(symbol);
+                        .clear_released(*symbol);
                     return Ok(());
                 }
                 let stored = self.coerce_to(source_val.clone(), ty, *span)?;
                 if let (Some(Value::Vector(previous)), Value::Vector(next)) =
-                    (symbols.get(symbol), &stored)
+                    (symbols.get(*symbol), &stored)
                     && previous.len() != next.len()
                 {
                     return Err(runtime_error(
@@ -254,8 +253,7 @@ impl Executor<'_, '_> {
                 self.ownership_frames
                     .last_mut()
                     .expect("instruction executes in an ownership frame")
-                    .released_symbols
-                    .remove(symbol);
+                    .clear_released(*symbol);
             }
             Instruction::Copy {
                 destination,
@@ -273,7 +271,7 @@ impl Executor<'_, '_> {
                 ty,
                 span,
             } => {
-                let result = unary(operator, value(values, *operand, *span)?, ty, *span)?;
+                let result = unary(*operator, value(values, *operand, *span)?, ty, *span)?;
                 set(values, *destination, result);
             }
             Instruction::Binary {
@@ -286,52 +284,30 @@ impl Executor<'_, '_> {
             } => {
                 let left_value = value(values, *left, *span)?;
                 let right_value = value(values, *right, *span)?;
-                // Fast path: two operands of one machine integer kind (INT32 or
-                // INT64). A result that leaves the kind takes the general path,
-                // which reports the overflow.
-                if let (Value::Integer(l, left_kind), Value::Integer(r, right_kind)) =
-                    (left_value, right_value)
-                    && left_kind == right_kind
-                    && matches!(
-                        left_kind,
-                        bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64
-                    )
-                {
-                    let kind = *left_kind;
-                    if matches!(ty, Type::Integer(result_kind) if *result_kind == kind)
-                        && let (Ok(l64), Ok(r64)) = (i64::try_from(*l), i64::try_from(*r))
+                // Fast path: two integer operands whose result is INT32, INT64,
+                // or BOOLEAN. A result that overflows falls back to the general
+                // path, which reports the diagnostic.
+                if let (Value::Integer(l, _), Value::Integer(r, _)) = (left_value, right_value) {
+                    if let Type::Integer(
+                        kind @ (bn_types::IntegerType::Int32 | bn_types::IntegerType::Int64),
+                    ) = *ty
+                        && let Some(result) = fast_integer(*operator, *l, *r, kind)
                     {
-                        let result = match operator.as_str() {
-                            "Plus" => l64.checked_add(r64),
-                            "Minus" => l64.checked_sub(r64),
-                            "Star" => l64.checked_mul(r64),
-                            "Percent" if r64 != 0 => Some(l64.rem_euclid(r64)),
-                            _ => None,
-                        };
-                        if let Some(result) = result
-                            && (kind == bn_types::IntegerType::Int64
-                                || i32::try_from(result).is_ok())
-                        {
-                            set(
-                                values,
-                                *destination,
-                                Value::Integer(i128::from(result), kind),
-                            );
-                            return Ok(());
-                        }
+                        values.set_int(*destination, i128::from(result), kind);
+                        return Ok(());
                     }
                     if matches!(ty, Type::Boolean) {
-                        let cmp = match operator.as_str() {
-                            "Less" => Some(*l < *r),
-                            "LessEqual" => Some(*l <= *r),
-                            "Greater" => Some(*l > *r),
-                            "GreaterEqual" => Some(*l >= *r),
-                            "Assign" => Some(*l == *r),
-                            "NotEqual" => Some(*l != *r),
+                        let cmp = match operator {
+                            BinaryOp::Less => Some(*l < *r),
+                            BinaryOp::LessEqual => Some(*l <= *r),
+                            BinaryOp::Greater => Some(*l > *r),
+                            BinaryOp::GreaterEqual => Some(*l >= *r),
+                            BinaryOp::Assign => Some(*l == *r),
+                            BinaryOp::NotEqual => Some(*l != *r),
                             _ => None,
                         };
                         if let Some(b) = cmp {
-                            set(values, *destination, Value::Boolean(b));
+                            values.set_bool(*destination, b);
                             return Ok(());
                         }
                     }
@@ -342,7 +318,7 @@ impl Executor<'_, '_> {
                     None
                 };
                 let result = binary(
-                    operator,
+                    *operator,
                     left_value,
                     right_value,
                     ty,
@@ -452,7 +428,6 @@ impl Executor<'_, '_> {
             }
             Instruction::DispatchAwait {
                 destination,
-                callee,
                 ticket,
                 timeout,
                 ty,
@@ -460,34 +435,13 @@ impl Executor<'_, '_> {
             } => {
                 let ticket_val = value(values, *ticket, *span)?.clone();
                 let timeout_val = value(values, *timeout, *span)?.clone();
-                if let Some(callee_id) = callee {
-                    if let Value::Function(callee_name) = value(values, *callee_id, *span)? {
-                        let callee_name = std::sync::Arc::clone(callee_name);
-                        if let Some(outcome) = self.call_library_await(
-                            &callee_name,
-                            &ticket_val,
-                            &timeout_val,
-                            ty,
-                            *span,
-                        ) {
-                            self.drain_async_outputs();
-                            set(values, *destination, outcome?);
-                            return Ok(());
-                        }
-                    }
-                    let call = Instruction::Call {
-                        destination: *destination,
-                        callee: *callee_id,
-                        arguments: vec![*ticket, *timeout],
-                        ty: ty.clone(),
-                        span: *span,
-                    };
-                    self.instruction(&call, symbols, values)?;
-                } else {
-                    let outcome = self.call_core_await(&ticket_val, &timeout_val, ty, *span)?;
-                    self.drain_async_outputs();
-                    set(values, *destination, outcome);
-                }
+                // A core `Task` belongs to no library.
+                let outcome = match self.call_library_await(&ticket_val, &timeout_val, ty, *span) {
+                    Some(outcome) => outcome,
+                    None => self.call_core_await(&ticket_val, &timeout_val, ty, *span),
+                };
+                self.drain_async_outputs();
+                set(values, *destination, outcome?);
             }
             Instruction::Input {
                 destination,
@@ -583,11 +537,11 @@ impl Executor<'_, '_> {
             Instruction::Member {
                 destination,
                 object,
-                field,
-                name,
+                member,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let member =
                     self.member_of(value(values, *object, *span)?, name, field.as_ref(), *span)?;
                 set(values, *destination, member);
@@ -605,7 +559,7 @@ impl Executor<'_, '_> {
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
                     .collect::<Result<Vec<_>, _>>()?;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
-                let target = symbols.get(symbol).ok_or_else(|| {
+                let target = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -616,7 +570,7 @@ impl Executor<'_, '_> {
                     Some(_) => Some(self.element_at(target, &indices, *span)?),
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_index(target, &indices, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
@@ -625,14 +579,14 @@ impl Executor<'_, '_> {
             Instruction::SetMemberIndex {
                 previous,
                 object,
-                field,
-                name,
+                member,
                 indices,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
@@ -666,14 +620,14 @@ impl Executor<'_, '_> {
             Instruction::SetFieldIndex {
                 previous,
                 symbol,
-                path,
-                fields,
+                target,
                 indices,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::FieldPath { path, fields, .. } = &**target;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))
@@ -686,7 +640,7 @@ impl Executor<'_, '_> {
                         *span,
                     )
                 })?;
-                let root = symbols.get(symbol).ok_or_else(|| {
+                let root = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -700,7 +654,7 @@ impl Executor<'_, '_> {
                     }
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_field_index_path(target, path, fields, &indices, source, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
@@ -784,6 +738,49 @@ impl Executor<'_, '_> {
                     Type::Pointer { element, .. } => {
                         self.allocate_region(element, arguments, values, *span)?
                     }
+                    Type::Named(name) if name == "Error" => {
+                        let [domain, code, operation, message, cause] = arguments.as_ref() else {
+                            return Err(runtime_error(
+                                bn_diag::DiagId::INVALID_IR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                *span,
+                            ));
+                        };
+                        let field = |id| match value(values, id, *span)? {
+                            Value::String(text) => Ok(text),
+                            _ => Err(runtime_error(
+                                bn_diag::DiagId::INVALID_IR,
+                                bn_catalog::text("frontend", "msg.error_signature"),
+                                *span,
+                            )),
+                        };
+                        let (number, _) = integer(value(values, *code, *span)?, *span)?;
+                        let number = i32::try_from(number).unwrap_or_default();
+                        let fields = [
+                            field(*domain)?,
+                            field(*operation)?,
+                            field(*message)?,
+                            field(*cause)?,
+                        ];
+                        if !bn_types::error_codes::valid_arguments(
+                            number,
+                            fields.map(AsRef::as_ref),
+                        ) {
+                            return Err(runtime_error(
+                                bn_diag::DiagId::INVALID_ERROR_ARGUMENT,
+                                bn_catalog::text("frontend", "msg.error_arguments"),
+                                *span,
+                            ));
+                        }
+                        let [domain, operation, message, cause] = fields;
+                        Value::domain_error(
+                            std::sync::Arc::clone(domain),
+                            number,
+                            std::sync::Arc::clone(operation),
+                            std::sync::Arc::clone(message),
+                            std::sync::Arc::clone(cause),
+                        )
+                    }
                     _ if is_host_file_type(type_name) => {
                         self.host_allocate("FileSystem", "File", *span)?
                     }
@@ -812,13 +809,13 @@ impl Executor<'_, '_> {
             Instruction::SetMember {
                 previous,
                 object,
-                field,
-                name,
+                member,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::MemberRef { field, name, .. } = &**member;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = match previous {
                     Some(_) => Some(self.member_of(
@@ -837,13 +834,13 @@ impl Executor<'_, '_> {
             Instruction::SetField {
                 previous,
                 symbol,
-                path,
-                fields,
+                target,
                 value: source,
                 ty,
                 span,
                 ..
             } => {
+                let bn_ir::FieldPath { path, fields, .. } = &**target;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let fields = fields.as_deref().ok_or_else(|| {
                     runtime_error(
@@ -852,7 +849,7 @@ impl Executor<'_, '_> {
                         *span,
                     )
                 })?;
-                let root = symbols.get(symbol).ok_or_else(|| {
+                let root = symbols.get(*symbol).ok_or_else(|| {
                     runtime_error(
                         bn_diag::DiagId::UNINITIALIZED_VALUE,
                         "binding has no value",
@@ -863,7 +860,7 @@ impl Executor<'_, '_> {
                     Some(_) => Some(self.field_at(root, fields, *span)?),
                     None => None,
                 };
-                let target = symbols.get_mut(symbol).expect("binding was just read");
+                let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_field_path(target, path, fields, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
@@ -872,11 +869,11 @@ impl Executor<'_, '_> {
             Instruction::EnsureClass { class, span } => self.ensure_class(class, *span)?,
             Instruction::LoadStatic {
                 destination,
-                class,
-                field,
+                target,
                 span,
                 ..
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let loaded = self.statics.get(class, field).cloned();
                 let loaded = loaded.ok_or_else(|| {
                     runtime_error(
@@ -894,12 +891,12 @@ impl Executor<'_, '_> {
             }
             Instruction::StoreStatic {
                 previous,
-                class,
-                field,
                 value: source,
                 ty,
                 span,
+                target,
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let stored = self.coerce_to(value(values, *source, *span)?.clone(), ty, *span)?;
                 let replaced = self
                     .statics
@@ -911,13 +908,13 @@ impl Executor<'_, '_> {
             }
             Instruction::SetStaticIndex {
                 previous,
-                class,
-                field,
                 indices,
                 value: source,
                 ty,
                 span,
+                target,
             } => {
+                let bn_ir::StaticRef { class, field } = &**target;
                 let indices = indices
                     .iter()
                     .map(|index| Ok(integer(value(values, *index, *span)?, *span)?.0))

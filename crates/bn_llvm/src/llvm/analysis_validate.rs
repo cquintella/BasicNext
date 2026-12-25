@@ -65,7 +65,6 @@ pub(crate) fn validate_instruction(
                 if ty_dimensions.len() == 1
                     && dimensions.is_empty()
                     && dynamic_dimensions.len() == 1
-                    && !arc_ops::holds_references(module, element)
                     && crate::layout::struct_owner(module, element).is_none()
                     && llvm_type(ty).is_some()
                     && llvm_type(element).is_some_and(|element| matches!(
@@ -98,7 +97,7 @@ pub(crate) fn validate_instruction(
             operand,
             ty,
             ..
-        } => unary_supported(operator, values.get(operand), ty),
+        } => unary_supported(operator.as_str(), values.get(operand), ty),
         Instruction::Binary {
             destination,
             operator,
@@ -123,15 +122,16 @@ pub(crate) fn validate_instruction(
                     "unknown value type",
                 ));
             };
-            if let Some(intrinsic) = checked_intrinsic(left_ty, operator) {
+            let operator_name = operator.as_str();
+            if let Some(intrinsic) = checked_intrinsic(left_ty, operator_name) {
                 intrinsics.insert(intrinsic);
             }
-            if operator == "Power"
+            if *operator == bn_ir::BinaryOp::Power
                 && let Some(intrinsic) = pow_intrinsic(ty)
             {
                 intrinsics.insert(intrinsic);
             }
-            if operator == "IS" {
+            if *operator == bn_ir::BinaryOp::Is {
                 // The emitter decides which `IS` forms it lowers; asking it
                 // on a scratch buffer keeps one rule and makes an unlowered
                 // form a support diagnostic here (W4), not at emission.
@@ -161,7 +161,7 @@ pub(crate) fn validate_instruction(
                 }
                 matches!(ty, Type::Boolean)
             } else {
-                binary_supported(operator, left_ty, right_ty, ty)
+                binary_supported(operator_name, left_ty, right_ty, ty)
             }
         }
         Instruction::Cast { value, ty, .. } => {
@@ -304,26 +304,21 @@ pub(crate) fn validate_instruction(
         }
         Instruction::SetFieldIndex {
             symbol,
-            path,
+            target,
             indices,
             value,
             ty,
             ..
         } => {
-            let owner = match symbols.get(symbol) {
-                Some(Type::Named(name) | Type::ImportedNamed { name, .. }) => Some(name.as_str()),
-                _ if function.parameters.first() == Some(symbol) => {
-                    function.name.rsplit_once('.').map(|(class, _)| class)
-                }
-                _ => None,
-            };
-            let field_ty = owner
-                .zip(path.first().map(String::as_str))
-                .and_then(|(owner, field)| field_type(module, owner, field));
+            let bn_ir::FieldPath { path, fields, .. } = &**target;
+            let field_ty = fields
+                .as_ref()
+                .and_then(|refs| refs.last())
+                .zip(path.last())
+                .and_then(|(field, name)| field_type(module, &field.owner, name));
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 || function.parameters.first() == Some(symbol);
-            path.len() == 1
-                && indices.len() == 1
+            indices.len() == 1
                 && receiver_supported
                 && field_ty.as_ref().is_some_and(is_native_vector)
                 && indices
@@ -359,14 +354,11 @@ pub(crate) fn validate_instruction(
         }
         Instruction::EnsureClass { .. } => true,
         Instruction::Member {
-            object,
-            name,
-            owner,
-            ty,
-            ..
+            object, member, ty, ..
         } => {
+            let bn_ir::MemberRef { name, owner, .. } = &**member;
             (owner == "Error"
-                && matches!(name.as_str(), "Message" | "Operation" | "Cause")
+                && matches!(name.as_str(), "Message" | "Operation" | "Cause" | "Domain")
                 && values.get(object).and_then(llvm_type).is_some_and(|ty| {
                     crate::layout::is_one_of(
                         &ty,
@@ -406,11 +398,12 @@ pub(crate) fn validate_instruction(
         }
         Instruction::SetField {
             symbol,
-            path,
+            target,
             value,
             ty,
             ..
         } => {
+            let bn_ir::FieldPath { path, .. } = &**target;
             !path.is_empty()
                 && symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 && values.get(value).and_then(llvm_type).is_some()
@@ -434,6 +427,9 @@ pub(crate) fn validate_instruction(
             llvm_type(ty) == Some(crate::layout::handle_result_ty())
                 && queue.is_none_or(|queue| {
                     values.get(&queue).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                        && values.get(&queue).is_some_and(|ty| {
+                            crate::dispatch_emission::library_task_symbols(module, ty).is_some()
+                        })
                 })
                 && signature.is_some_and(|parameters| {
                     parameters.len() == arguments.len()
@@ -506,6 +502,10 @@ pub(crate) fn validate_instruction(
             ..
         } => {
             values.get(ticket).and_then(llvm_type) == Some(crate::layout::handle_result_ty())
+                && values.get(ticket).is_some_and(|ty| {
+                    crate::dispatch_emission::is_core_task(ty)
+                        || crate::dispatch_emission::library_task_symbols(module, ty).is_some()
+                })
                 && values
                     .get(timeout)
                     .and_then(llvm_type)
@@ -516,13 +516,7 @@ pub(crate) fn validate_instruction(
                         || integer_or_error(alternatives)
                         || float_or_error(alternatives)
                         || string_or_error(alternatives)
-                        || boolean_or_error(alternatives)
-                        || alternatives.iter().any(|alt| match alt {
-                            Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => dispatch_handle_name(name),
-                            Type::Named(name) | Type::TypeName(name) => dispatch_handle_name(name) || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name)),
-                            _ => false,
-                        })
-                        || alternatives.iter().any(|alt| matches!(alt, Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")))))
+                        || boolean_or_error(alternatives)))
         }
         Instruction::SizeOf { value, .. } => values.get(value) == Some(&Type::String),
         Instruction::ClearScreen { .. } | Instruction::Beep { .. } => false,

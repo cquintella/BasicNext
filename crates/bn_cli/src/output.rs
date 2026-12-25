@@ -75,7 +75,10 @@ pub fn tokens_text(tokens: &[Token]) -> String {
         .map(|token| {
             format!(
                 "{}:{}:{} {:?}",
-                token.span.start.line, token.span.start.column, token.span.end.column, token.kind
+                token.span.start().line,
+                token.span.start().column,
+                token.span.end().column,
+                token.kind
             )
         })
         .collect::<Vec<_>>()

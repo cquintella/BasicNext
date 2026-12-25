@@ -7,22 +7,22 @@ use bn_runtime::{Handle, Heap};
 use bn_source::{Position, Span};
 
 fn span() -> Span {
-    Span {
-        start: Position {
+    Span::new(
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: Position {
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 1,
             line: 1,
             column: 2,
         },
-    }
+    )
 }
 
 fn handle(slot: u32, generation: u32) -> Handle {

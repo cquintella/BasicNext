@@ -19,6 +19,10 @@ pub(crate) fn dispatch_trampoline_symbol(name: &str) -> String {
     format!("bn_async_trampoline_{}", llvm_function_symbol(name))
 }
 
+pub(crate) fn callback_trampoline_symbol(name: &str) -> String {
+    format!("bn_cb_trampoline_{}", llvm_function_symbol(name))
+}
+
 pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
@@ -149,7 +153,7 @@ pub(crate) fn emit_function(
     module: &Module,
     function: &Function,
     analysis: &LoweringAnalysis<'_>,
-    synchronize_prints: bool,
+    frame: Option<&super::run_exits::FrameOwnership<'_>>,
     policy: &crate::CompiledPolicy,
     debug: bool,
 ) -> Result<(), String> {
@@ -184,7 +188,7 @@ pub(crate) fn emit_function(
         needs_bn_rt_trap: false,
         span: traps::unknown_span(),
         is_start,
-        synchronize_prints,
+        synchronize_prints: true,
         library_body: module.is_library_body(function),
         return_llvm: if is_start {
             T::I32
@@ -192,7 +196,11 @@ pub(crate) fn emit_function(
             function_return_llvm(&function.return_type).expect("validated return type")
         },
         next_synthetic_value: first_unused_value(function, analysis.values.keys().copied()),
+        contains_runs: frame.is_some(),
+        leaves_run: false,
     };
+    // `Start` never runs in a task: its exits end the program.
+    let frame = frame.filter(|_| !is_start);
     let reachable_blocks = reachable_block_ids(function);
     for block in &function.blocks {
         if !reachable_blocks.contains(&block.id.0) {
@@ -216,56 +224,54 @@ pub(crate) fn emit_function(
                     O::reg("argv"),
                     O::global(super::preamble::HOST_ARGV_GLOBAL),
                 ));
-                crate::platform_stdio::emit_windows_binary_stdio(text, synchronize_prints);
+                crate::platform_stdio::emit_windows_binary_stdio(text, true);
                 // Every native program applies the environment policy, so a
                 // malformed input stops it (CONFIG_INVALID, exit 2) as it
                 // stops `bni`, imports or not (0.7.md).
-                let ceiling = super::policy_ceiling(module).bits();
-                if ceiling != 0 || synchronize_prints {
-                    let args = vec![
-                        (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
-                        (T::I64, O::uint(ceiling)),
-                    ];
-                    let init = I::call(T::I32, "bn_rt_policy_init", args);
-                    text.assign("bn_policy_status", init);
-                    let status = vec![(T::I32, O::reg("bn_policy_status"))];
-                    text.emit(I::call(T::Void, "bn_rt_policy_check", status));
-                    if policy.sandboxed {
-                        let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
-                        text.assign("bn_sandbox_status", sandbox);
+                let ceiling = bn_ir::capability_ceiling(module).bits();
+                let args = vec![
+                    (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
+                    (T::I64, O::uint(ceiling)),
+                ];
+                let init = I::call(T::I32, "bn_rt_policy_init", args);
+                text.assign("bn_policy_status", init);
+                let status = vec![(T::I32, O::reg("bn_policy_status"))];
+                text.emit(I::call(T::Void, "bn_rt_policy_check", status));
+                if policy.sandboxed {
+                    let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
+                    text.assign("bn_sandbox_status", sandbox);
+                    text.emit(I::call(
+                        T::Void,
+                        "bn_rt_policy_check",
+                        vec![(T::I32, O::reg("bn_sandbox_status"))],
+                    ));
+                    // Read roots (mode 0) come first, then write roots (mode 1).
+                    let modes = policy
+                        .read_roots
+                        .iter()
+                        .map(|_| 0)
+                        .chain(policy.write_roots.iter().map(|_| 1));
+                    for (index, mode) in modes.enumerate() {
+                        let root = O::global(format!(".bn_policy_root{index}"));
+                        let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
+                        let root_status = format!("bn_root_status{index}");
+                        text.assign(
+                            &root_status,
+                            I::call(T::I32, crate::POLICY_FILESYSTEM_ROOT_SYMBOL, args),
+                        );
                         text.emit(I::call(
                             T::Void,
                             "bn_rt_policy_check",
-                            vec![(T::I32, O::reg("bn_sandbox_status"))],
-                        ));
-                        // Read roots (mode 0) come first, then write roots (mode 1).
-                        let modes = policy
-                            .read_roots
-                            .iter()
-                            .map(|_| 0)
-                            .chain(policy.write_roots.iter().map(|_| 1));
-                        for (index, mode) in modes.enumerate() {
-                            let root = O::global(format!(".bn_policy_root{index}"));
-                            let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
-                            let root_status = format!("bn_root_status{index}");
-                            text.assign(
-                                &root_status,
-                                I::call(T::I32, crate::POLICY_FILESYSTEM_ROOT_SYMBOL, args),
-                            );
-                            text.emit(I::call(
-                                T::Void,
-                                "bn_rt_policy_check",
-                                vec![(T::I32, O::reg(root_status))],
-                            ));
-                        }
-                    }
-                    if policy.dynamic_libraries {
-                        text.emit(I::call(
-                            T::Void,
-                            super::dynamic_providers::DYN_INIT_FN,
-                            Vec::new(),
+                            vec![(T::I32, O::reg(root_status))],
                         ));
                     }
+                }
+                if policy.dynamic_libraries {
+                    text.emit(I::call(
+                        T::Void,
+                        super::dynamic_providers::DYN_INIT_FN,
+                        Vec::new(),
+                    ));
                 }
             }
             // Each call site receives a vector result into storage of its own.
@@ -325,6 +331,9 @@ pub(crate) fn emit_function(
                 let llvm_ty = llvm_type(ty).expect("validated alloca type");
                 let slot = O::reg(format!("s{}", symbol_names[symbol]));
                 text.assign(slot.to_string(), I::alloca(llvm_ty.clone()));
+                if frame.is_some_and(|frame| frame.releases(*symbol)) {
+                    text.emit(I::store(llvm_ty.clone(), arc_ops::zero(ty), slot.clone()));
+                }
                 if let Some(owner) = struct_owner(module, ty) {
                     // Fixed storage of a STRUCT binding: every Store copies into
                     // it (`emission1.rs`), so the value lives until the return.
@@ -404,6 +413,9 @@ pub(crate) fn emit_function(
             for value in multi_defs {
                 text.assign(format!("sc{}", value.0), I::alloca(T::I1));
             }
+            if let Some(frame) = frame {
+                frame.emit_slots(text, analysis);
+            }
             if !is_start {
                 store_parameters(text, module, function, analysis, &symbol_names);
             }
@@ -417,6 +429,9 @@ pub(crate) fn emit_function(
             if debug {
                 mark_location(text, state.span, function.span);
             }
+            if let Some(frame) = frame {
+                frame.before(text, function, analysis, instruction);
+            }
             lower_scalar_instruction(
                 text,
                 module,
@@ -428,6 +443,9 @@ pub(crate) fn emit_function(
                 &mut block_state,
                 &mut state,
             )?;
+            if let Some(frame) = frame {
+                frame.after(text, function, analysis, instruction);
+            }
         }
         state.control_flow.finish_block(block.id);
         lower_terminator(
@@ -446,6 +464,9 @@ pub(crate) fn emit_function(
         mark_location(text, function.span, function.span);
     }
     emit_traps(text, module, analysis, &symbol_names, &mut state);
+    if let Some(frame) = frame.filter(|_| state.leaves_run) {
+        frame.emit_leave(text, module, analysis, &symbol_names, &mut state);
+    }
     text.end_function();
     state.control_flow.resolve(text)
 }
@@ -503,6 +524,9 @@ fn emit_traps(
                 val: Some((T::I32, O::int(1))),
             });
         } else {
+            if state.contains_runs {
+                super::run_exits::emit_choice(text, label, state);
+            }
             text.emit(I::call(T::Void, "exit", vec![(T::I32, O::int(1))]));
             text.emit(I::Unreachable);
         }

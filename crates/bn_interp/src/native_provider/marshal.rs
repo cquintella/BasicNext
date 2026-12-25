@@ -75,6 +75,10 @@ pub(super) fn marshal_with_pins(
         held: Vec::new(),
     };
     for (index, (word, value)) in entry.parameters().iter().zip(arguments.iter()).enumerate() {
+        if let Some(layout) = entry.spread(index) {
+            spread_struct(layout, value, &mut marshalled, span)?;
+            continue;
+        }
         let argument = if let Some((_, pinned)) = pinned_args.iter().find(|(i, _)| *i == index) {
             Argument::Region(*pinned)
         } else {
@@ -236,9 +240,11 @@ fn region_argument(
 }
 
 /// An `int64_t` argument. A `UINT64` crosses as its bits, as a compiled
-/// program passes it and as [`integer_result`] reads it back.
+/// program passes it and as [`integer_result`] reads it back. Only a `UINT64`
+/// parameter accepts a value above the `INT64` maximum, and a literal keeps
+/// its own kind, so the value alone decides.
 pub(super) fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagnostic> {
-    let Value::Integer(number, kind) = value else {
+    let Value::Integer(number, _) = value else {
         return Err(crate::type_mismatch(
             "INT64",
             "non-integer",
@@ -246,11 +252,7 @@ pub(super) fn int_argument(value: &Value, span: Span) -> Result<Argument, Diagno
             span,
         ));
     };
-    let narrow = if *kind == IntegerType::UInt64 {
-        u64::try_from(*number).map(|bits| i64::from_ne_bytes(bits.to_ne_bytes()))
-    } else {
-        i64::try_from(*number)
-    };
+    let narrow = i64::try_from(*number).or_else(|_| u64::try_from(*number).map(u64::cast_signed));
     let Ok(narrow) = narrow else {
         return Err(crate::runtime_error(
             bn_diag::DiagId::NUMERIC_OVERFLOW,
@@ -482,6 +484,41 @@ fn struct_argument(
     Ok(Argument::Struct(stored.as_ptr().cast::<()>()))
 }
 
+/// Pushes the fields of the `STRUCT` `value` as separate arguments, in
+/// declaration order: how a shared-object member, which has no thunk to read
+/// a record, receives it (a compiled program passes the same arguments).
+fn spread_struct(
+    layout: &[FieldKind],
+    value: &Value,
+    marshalled: &mut Marshalled,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    let Value::Record { record } = value else {
+        return Err(crate::type_mismatch(
+            "STRUCT",
+            "non-struct",
+            library_call(),
+            span,
+        ));
+    };
+    if record.len() != layout.len() {
+        return Err(crate::type_mismatch(
+            layout.len(),
+            record.len(),
+            library_call(),
+            span,
+        ));
+    }
+    for (kind, field) in layout.iter().zip(record.iter()) {
+        let argument = match kind {
+            FieldKind::String => string_argument(field, marshalled, span)?,
+            FieldKind::Int64 => int_argument(field, span)?,
+        };
+        marshalled.arguments.push(argument);
+    }
+    Ok(())
+}
+
 fn struct_slots_fit() -> bool {
     size_of::<*const std::ffi::c_char>() == size_of::<u64>()
         && align_of::<*const std::ffi::c_char>() <= align_of::<u64>()
@@ -568,17 +605,13 @@ pub(super) fn finish(
         }
         Ok(bn_abi::thunk::Value::Handle(id)) => {
             let (provider, kind) = handle_class(library, member);
-            Value::LibraryHandle {
-                provider: shared_string(provider),
-                kind: shared_string(kind),
-                id,
-            }
+            Value::library_handle(shared_string(provider), shared_string(kind), id)
         }
         Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
             crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
         Err(_) if member.failure_stops => return Err(stop(report, member, span)),
-        Err(_) => error_value(report),
+        Err(_) => error_value(library, report),
     })
 }
 
@@ -689,13 +722,23 @@ fn float_result(number: f64, entry: &EntryTarget) -> Value {
     }
 }
 
-/// The `Error` of a failed library call: its report's texts and the code
+/// The `Error` of a failed library call: the domain of an `Error` it forwards,
+/// else its own (`library`), its report's texts, and the code
 /// [`bn_abi::error_code`] gives, never the status the member returned.
-pub(crate) fn error_value(report: &crate::library_call::ReportTexts) -> Value {
-    Value::error_report(
+pub(crate) fn error_value(library: &str, report: &crate::library_call::ReportTexts) -> Value {
+    Value::domain_error(
+        if report.domain.is_empty() {
+            library
+        } else {
+            report.domain.as_str()
+        },
         bn_abi::error_code(report.code),
-        &report.operation,
-        report.message.clone(),
-        report.cause.clone(),
+        report.operation.as_str(),
+        report.message.as_str(),
+        report.cause.as_str(),
     )
 }
+
+#[cfg(test)]
+#[path = "marshal_tests.rs"]
+mod tests;

@@ -35,10 +35,7 @@ fn diagnostic_at_line(line: usize) -> (SourceFile, Diagnostic) {
     let diagnostic = Diagnostic {
         code: "E0100",
         message: "mensagem".into(),
-        span: Span {
-            start: position,
-            end: position,
-        },
+        span: Span::new(position, position),
         structured: None,
     };
     (source, diagnostic)

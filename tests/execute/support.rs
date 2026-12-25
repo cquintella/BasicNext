@@ -286,7 +286,7 @@ pub(crate) fn run_loaded_debug(
     let mut input = Cursor::new(Vec::<u8>::new());
     let mut output = Vec::new();
     let mut hook = |function: &str, span: bn_source::Span| {
-        events.push((function.to_owned(), span.start.line));
+        events.push((function.to_owned(), span.start().line));
     };
     execute_with_host_debug(&module, &mut input, &mut output, host, &mut hook)?;
     Ok(())

@@ -35,7 +35,7 @@ pub mod semantic {
     ) {
         assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             expected_start,
             "primary span line:column for {}",
             expected.code()
@@ -301,6 +301,56 @@ END FUNCTION
     }
 
     #[test]
+    fn await_result_type() {
+        let source = "\
+ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Task THEN
+        LET x AS INTEGER = AWAIT t(5)
+    END IF
+END FUNCTION
+";
+        let diagnostic = analyze_err("await_result_type.bn", source);
+        assert_diagnostic(&diagnostic, DiagId::TYPE_MISMATCH, (7, 28), "type-mismatch");
+    }
+
+    /// Checks that `line`, with `t` a task of an `INTEGER`, is refused.
+    fn refuses_untyped_await(line: &str, column: usize) {
+        let source = format!(
+            "\
+ASYNC FUNCTION Work() AS INTEGER OR Error
+    RETURN 1
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Task THEN
+        {line}
+    END IF
+END FUNCTION
+"
+        );
+        let diagnostic = analyze_err("await_without_type.bn", &source);
+        assert_diagnostic(
+            &diagnostic,
+            DiagId::TYPE_MISMATCH,
+            (7, column),
+            "type-mismatch",
+        );
+    }
+
+    #[test]
+    fn await_without_a_type() {
+        refuses_untyped_await("PRINT AWAIT t(5)", 15);
+        refuses_untyped_await("PRINT 1, t.Wait(5)", 18);
+        refuses_untyped_await("EPRINT AWAIT t(5)", 16);
+        refuses_untyped_await("PRINT TYPEOF(AWAIT t(5))", 22);
+        refuses_untyped_await("PRINT AWAIT t(5) AS INT64", 15);
+    }
+
+    #[test]
     fn await_timeout() {
         let source = "\
 ASYNC FUNCTION Work() AS VOID
@@ -351,7 +401,7 @@ pub mod input_and_lexical {
     ) {
         assert_eq!(diagnostic.code, expected.code(), "diagnostic code");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             expected_start,
             "primary span line:column for {}",
             expected.code()
@@ -382,7 +432,7 @@ pub mod input_and_lexical {
         assert_eq!(diagnostic.code, "E0001");
         assert_eq!(DiagId::LEXICAL.fluent_id(), "lexical-error", "catalog key");
         assert_eq!(
-            (diagnostic.span.start.line, diagnostic.span.start.column),
+            (diagnostic.span.start().line, diagnostic.span.start().column),
             (2, 11),
             "primary span line:column"
         );

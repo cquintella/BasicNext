@@ -5,7 +5,7 @@
 
 //! BN `Error` values in native builds (language/0.7/error.md). A native
 //! `Error` is `{ i1 true, ptr, i64 code }`; its pointer is an error record
-//! (`Message`, `Operation`, `Cause`) created here. A failing ABI call records
+//! (`Domain`, `Message`, `Operation`, `Cause`) created here. A failing ABI call records
 //! its message and cause on the thread; emitted code turns that into a record
 //! (`bn_rt_error_take`) or wraps a message it already has
 //! (`bn_rt_error_wrap`), and reads the fields with `bn_rt_error_field`.
@@ -13,7 +13,7 @@
 //! Each record is allocated with a 16-byte [`StringHeader`] immediately before
 //! its address whose `len` field carries [`ERROR_RECORD_TAG`], so
 //! `bn_rt_str_retain` and `bn_rt_str_release` refcount and reclaim the record
-//! and its three owned field strings without a global leak set.
+//! and its owned field strings without a global leak set.
 
 use std::ffi::c_char;
 use std::sync::atomic::AtomicU64;
@@ -26,6 +26,7 @@ use crate::string::{
 /// The `Error` a failed ABI call reports: code, operation, message, cause.
 #[derive(Default)]
 struct Report {
+    domain: Option<String>,
     code: i32,
     operation: String,
     message: String,
@@ -51,9 +52,22 @@ pub fn set_error_report(
     message: impl Into<String>,
     cause: impl Into<String>,
 ) {
+    set_forwarded_report("", code, operation, message, cause);
+}
+
+/// Records the full `Error` of the current ABI call, of `domain` when it is
+/// not empty: an `Error` a library forwards keeps its own (`error.md`).
+pub(crate) fn set_forwarded_report(
+    domain: &str,
+    code: i32,
+    operation: &str,
+    message: impl Into<String>,
+    cause: impl Into<String>,
+) {
     let _ = LAST_ERROR.try_with(|slot| {
         if let Ok(mut guard) = slot.try_borrow_mut() {
             *guard = Report {
+                domain: (!domain.is_empty()).then(|| domain.to_owned()),
                 code,
                 operation: operation.to_owned(),
                 message: message.into(),
@@ -134,8 +148,18 @@ fn owned_field_text(value: &str) -> *mut c_char {
     }
 }
 
+fn new_record(domain: &str, code: i64, message: &str, operation: &str, cause: &str) -> *mut c_char {
+    allocate_record(|| ErrorRecord {
+        domain: owned_field_text(domain),
+        code,
+        message: owned_field_text(message),
+        operation: owned_field_text(operation),
+        cause: owned_field_text(cause),
+    })
+}
+
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
-fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_char {
+fn allocate_record(fields: impl FnOnce() -> ErrorRecord) -> *mut c_char {
     // SAFETY: allocates one `TaggedErrorRecord` block from C heap.
     let base = unsafe { libc::malloc(std::mem::size_of::<TaggedErrorRecord>()) }
         .cast::<TaggedErrorRecord>();
@@ -147,12 +171,7 @@ fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_
             ref_count: AtomicU64::new(1),
             len: ERROR_RECORD_TAG,
         },
-        record: ErrorRecord {
-            code,
-            message: owned_field_text(message),
-            operation: owned_field_text(operation),
-            cause: owned_field_text(cause),
-        },
+        record: fields(),
     };
     // SAFETY: `base` is non-null and aligned to 8 from `malloc`.
     unsafe { base.write(tagged) };
@@ -160,6 +179,58 @@ fn new_record(code: i64, message: &str, operation: &str, cause: &str) -> *mut c_
     let payload = unsafe { base.cast::<u8>().add(HEADER_SIZE).cast::<c_char>() };
     register_error_record(payload);
     payload
+}
+
+/// Called with four live BN STRING payloads. The returned record owns its
+/// fields independently of the operand lifetimes. Null signals a failed check.
+#[allow(unsafe_code, reason = "compiler runtime export for NEW Error")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_error_new(
+    domain: *const c_char,
+    code: i32,
+    operation: *const c_char,
+    message: *const c_char,
+    cause: *const c_char,
+) -> *mut c_char {
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        let fields = [domain, operation, message, cause].map(text);
+        if !bn_types::error_codes::valid_arguments(code, fields) {
+            return std::ptr::null_mut();
+        }
+        // Each field owns a reference even when arguments share the same buffer.
+        allocate_record(|| {
+            for field in [domain, operation, message, cause] {
+                bn_rt_str_retain(field);
+            }
+            ErrorRecord {
+                domain: domain.cast_mut(),
+                code: i64::from(code),
+                operation: operation.cast_mut(),
+                message: message.cast_mut(),
+                cause: cause.cast_mut(),
+            }
+        })
+    })
+}
+
+/// The compiler supplies the binding's canonical module after adopting the
+/// report, even when a failed native call provided no report. An `Error` the
+/// library forwarded keeps its own domain.
+#[allow(
+    unsafe_code,
+    reason = "compiler runtime export for native call metadata"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_error_owner(status: i32, owner: *const c_char) {
+    crate::ffi_boundary_abi::guarded((), || {
+        if status != 0 {
+            let _ = LAST_ERROR.try_with(|slot| {
+                if let Ok(mut report) = slot.try_borrow_mut() {
+                    report.domain.get_or_insert_with(|| text(owner).to_owned());
+                }
+            });
+        }
+    });
 }
 
 /// The `Error` pointer for a HOST call: null when `failed` is 0, else a
@@ -186,6 +257,10 @@ pub extern "C" fn bn_rt_error_take(failed: i32, operation: *const c_char) -> *mu
             &report.operation
         };
         new_record(
+            report
+                .domain
+                .as_deref()
+                .unwrap_or_else(|| bn_types::error_codes::core_domain(operation)),
             i64::from(bn_abi::error_code(report.code)),
             &report.message,
             operation,
@@ -216,7 +291,18 @@ pub extern "C" fn bn_rt_error_wrap(
     let op = text(operation);
     // The emitting call names its operation; text built-ins take their cause
     // from the shared rule (bn_core_text::builtin), as the interpreter does.
-    new_record(1, msg, op, bn_core_text::builtin::failure_cause(op))
+    let code = if op == bn_core_text::builtin::char_operation() {
+        i64::from(bn_core_text::builtin::INVALID_SCALAR)
+    } else {
+        i64::from(bn_abi::REPORT_FALLBACK_CODE)
+    };
+    new_record(
+        bn_types::error_codes::core_domain(op),
+        code,
+        msg,
+        op,
+        bn_core_text::builtin::failure_cause(op),
+    )
 }
 
 /// `Error.Code` of a record from `bn_rt_error_take` (1 for any other pointer).
@@ -237,7 +323,7 @@ pub(crate) fn is_record(pointer: *const c_char) -> bool {
 }
 
 /// Field `field` of an `Error`'s pointer: 0 `Message`, 1 `Operation`,
-/// 2 `Cause`. A pointer that is not a record is a plain message (every field
+/// 2 `Cause`, 3 `Domain`. A pointer that is not a record is a plain message (every field
 /// but `Message` is empty); null is an empty `Message`.
 #[allow(unsafe_code)] // C ABI: reads a record this module created.
 #[unsafe(no_mangle)]
@@ -256,6 +342,7 @@ pub extern "C" fn bn_rt_error_field(error: *const c_char, field: i32) -> *const 
     match field {
         0 => record.message,
         1 => record.operation,
+        3 => record.domain,
         _ => record.cause,
     }
 }
@@ -268,7 +355,8 @@ pub fn code_and_message(error: *const c_char, fallback_code: i64) -> (i64, Strin
     } else {
         fallback_code
     };
-    (code, text(bn_rt_error_field(error, 0)).to_owned())
+    let message = bn_abi::report_prefix(text(bn_rt_error_field(error, 0)));
+    (code, message.to_owned())
 }
 
 /// `PRINT` of an `Error` with `code` and pointer `error`, in the shared text

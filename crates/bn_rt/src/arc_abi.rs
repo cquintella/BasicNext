@@ -34,7 +34,7 @@ struct ThreadCore {
     live_boxes: RefCell<BTreeSet<usize>>,
 }
 
-const INVALID_IR_CODE: &str = "INVALID_IR";
+pub(crate) const INVALID_IR_CODE: &str = "INVALID_IR";
 
 impl ThreadCore {
     /// Returns live objects whose strong counts are not accounted for by
@@ -155,6 +155,11 @@ thread_local! {
 
 #[path = "arc_abi/account.rs"]
 mod account;
+
+#[path = "arc_abi/module_copy.rs"]
+mod module_copy;
+pub use module_copy::run_in_fresh_core;
+pub(crate) use module_copy::{ModuleCopy, hold_live_objects};
 
 #[allow(
     unsafe_code,
@@ -363,6 +368,20 @@ pub(crate) fn abort_retain_overflow() -> ! {
     abort_recorded_failure();
 }
 
+/// Ends the program: an entry of `capability` panicked and has no way to report
+/// a failure. A made-up answer would be taken for a fact.
+#[cfg(feature = "net")]
+pub(crate) fn abort_host_failure(capability: &str) -> ! {
+    record_failure(RuntimeFailure {
+        code: bn_catalog::text("console", "code.host_capability_unavailable"),
+        facts: vec![(
+            "detail",
+            bn_catalog::fill("memory", "host.panicked", &[("capability", &capability)]),
+        )],
+    });
+    abort_recorded_failure();
+}
+
 /// Registers a library payload of `class` with its `destructor` in this
 /// thread's ARC core and returns its non-zero handle (`0` if `class` is null,
 /// empty, unterminated, not UTF-8, or if slots are exhausted).
@@ -415,6 +434,28 @@ pub(crate) fn register_library(
 /// in this thread's ARC core.
 pub(crate) fn resolve_library(id: u64, class: &str) -> Option<u64> {
     try_with_core(|core| core.resolve_library(ObjectId::from_bits(id), class)).flatten()
+}
+
+/// One more holder of the library object `id` of this thread's ARC core, for
+/// a task that will run on another core.
+pub(crate) fn share_library(id: u64) -> Option<crate::arc::LibraryShare> {
+    try_with_core(|core| core.share_library(ObjectId::from_bits(id))).flatten()
+}
+
+/// Registers the object of `share` in this thread's ARC core: its id, or `0`
+/// after recording the failure.
+pub(crate) fn adopt_library(share: &crate::arc::LibraryShare) -> u64 {
+    match try_with_core(|core| core.adopt_library(share, site(0, 0))) {
+        Some(Ok(id)) => id.bits(),
+        Some(Err(error)) => {
+            report_arc_failure(error);
+            0
+        }
+        None => {
+            report_core_unavailable();
+            0
+        }
+    }
 }
 
 /// Resolves `id` of `class` to its payload pointer, or null if `id` is 0,
@@ -551,7 +592,7 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
         let Some(outcome) = try_with_core(|core| {
             let last = core.release(id, at)?;
             let library = if last {
-                core.library_destructor_and_box(id)
+                core.end_library_object_with_box(id)
             } else {
                 None
             };
@@ -803,105 +844,43 @@ pub extern "C" fn bn_rt_arc_finish_destroy(id: u64) -> i32 {
     .unwrap_or(-1)
 }
 
-/// Drop guard that tears down a task's fresh ARC core and restores the outer
-/// core on every exit path, including unwinds.
-struct FreshCoreGuard {
-    outer: Option<ArcCore>,
-    outer_statics: Option<HashMap<u64, u64>>,
-    outer_visits: Option<BTreeSet<u64>>,
-    outer_boxes: Option<BTreeSet<usize>>,
+/// Dropped in this order: the copy ends, then its output is handed over.
+struct TaskCopyToken {
+    _copy: ModuleCopy,
+    _output: crate::console::TaskOutputScope,
 }
 
-impl Drop for FreshCoreGuard {
-    fn drop(&mut self) {
-        // Run library destructors while the task's own core is still installed
-        // so any reentrant ARC calls inside a destructor target the task core,
-        // never the outer core.
-        loop {
-            let drained =
-                try_with_core(ArcCore::drain_live_library_objects_with_boxes).unwrap_or_default();
-            if drained.is_empty() {
-                break;
-            }
-            for (destructor, address, box_address) in drained {
-                bn_abi::run_library_destructor(destructor, address);
-                if box_address != 0 {
-                    free_object(box_address);
-                }
-            }
-        }
-        let outer = self.outer.take();
-        let outer_statics = self.outer_statics.take();
-        let outer_visits = self.outer_visits.take();
-        let outer_boxes = self.outer_boxes.take();
-        let finished = CORE
-            .try_with(|thread| {
-                if let Some(statics) = outer_statics
-                    && let Ok(mut slot) = thread.static_refs.try_borrow_mut()
-                {
-                    *slot = statics;
-                }
-                if let Some(visits) = outer_visits
-                    && let Ok(mut slot) = thread.accounted_visits.try_borrow_mut()
-                {
-                    *slot = visits;
-                }
-                let finished_boxes = outer_boxes
-                    .and_then(|boxes| {
-                        thread
-                            .live_boxes
-                            .try_borrow_mut()
-                            .ok()
-                            .map(|mut slot| std::mem::replace(&mut *slot, boxes))
-                    })
-                    .unwrap_or_default();
-                let finished_core = outer.and_then(|outer_core| {
-                    thread
-                        .core
-                        .try_borrow_mut()
-                        .ok()
-                        .map(|mut slot| std::mem::replace(&mut *slot, outer_core))
-                });
-                (finished_core, finished_boxes)
-            })
-            .ok();
-        if let Some((finished_core, finished_boxes)) = finished {
-            if let Some(finished_core) = finished_core {
-                for address in finished_core.live_addresses() {
-                    free_object(address);
-                }
-            }
-            for address in finished_boxes {
-                if let Ok(address) = u64::try_from(address) {
-                    free_object(address);
-                }
-            }
-        }
-    }
+/// Saves the current thread's module copy and ARC core and installs fresh ones
+/// for an isolated `ASYNC` / library-dispatched task trampoline, and starts
+/// holding what the task writes (0.7.md, "Isolation and conformance").
+///
+/// Must be paired with [`bn_rt_task_copy_leave`] on the same thread.
+#[allow(unsafe_code)] // C ABI: allocates an opaque state token for the trampoline.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_copy_enter() -> *mut c_void {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Box::into_raw(Box::new(TaskCopyToken {
+            _copy: ModuleCopy::enter(),
+            _output: crate::console::TaskOutputScope::enter(),
+        }))
+        .cast::<c_void>()
+    }));
+    result.unwrap_or(std::ptr::null_mut())
 }
 
-/// Runs `task`, an `ASYNC` task's trampoline call, on a fresh core: its
-/// module copy's objects. When it returns (or unwinds), the end of the task is
-/// the end of that program (`0.7.md`, "Isolation and conformance"): what the
-/// copy still holds — through its `STATIC` fields or a cycle — ceases to exist
-/// with no `DESTRUCTOR`, and its memory is freed, as `bni` drops the copy's
-/// core. The worker's own core comes back afterwards.
-pub fn run_in_fresh_core<R>(task: impl FnOnce() -> R) -> R {
-    let (outer, outer_statics, outer_visits, outer_boxes) = CORE.with(|thread| {
-        (
-            thread.core.replace(new_core()),
-            thread.static_refs.replace(HashMap::new()),
-            thread.accounted_visits.replace(BTreeSet::new()),
-            thread.live_boxes.replace(BTreeSet::new()),
-        )
-    });
-    let _guard = FreshCoreGuard {
-        outer: Some(outer),
-        outer_statics: Some(outer_statics),
-        outer_visits: Some(outer_visits),
-        outer_boxes: Some(outer_boxes),
-    };
-    task()
+/// Restores the thread's module copy and ARC core saved by
+/// [`bn_rt_task_copy_enter`], dropping the finished task's copy tables and ARC
+/// core.
+#[allow(unsafe_code)] // C ABI: reclaims the validated opaque token from `bn_rt_task_copy_enter`.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_copy_leave(token: *mut c_void) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if token.is_null() || !token.cast::<TaskCopyToken>().is_aligned() {
+            return;
+        }
+        // SAFETY: `token` was allocated by `bn_rt_task_copy_enter` on this thread.
+        drop(unsafe { Box::from_raw(token.cast::<TaskCopyToken>()) });
+    }));
 }
 
 /// Frees the memory of an object of a finished copy.

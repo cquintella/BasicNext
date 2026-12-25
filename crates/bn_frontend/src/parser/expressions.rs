@@ -64,10 +64,7 @@ impl<'a> ExpressionParser<'a> {
             } else {
                 self.expression(precedence + u8::from(!right_associative))?
             };
-            let span = Span {
-                start: left.span.start,
-                end: right.span.end,
-            };
+            let span = Span::new(left.span.start(), right.span.end());
             left = Expression {
                 id: ExprId::fresh(),
                 kind: ExpressionKind::Binary {
@@ -108,15 +105,9 @@ impl<'a> ExpressionParser<'a> {
             -1
         };
         let span = if prefix {
-            Span {
-                start: token.span.start,
-                end: target.span.end,
-            }
+            Span::new(token.span.start(), target.span.end())
         } else {
-            Span {
-                start: target.span.start,
-                end: token.span.end,
-            }
+            Span::new(target.span.start(), token.span.end())
         };
         Ok(Expression {
             id: ExprId::fresh(),
@@ -147,13 +138,13 @@ impl<'a> ExpressionParser<'a> {
             return self.await_expression();
         }
         if self.keyword("INPUT") {
-            let start = self.take().span.start;
+            let start = self.take().span.start();
             self.expect_symbol(Symbol::LeftParen)?;
-            let end = self.expect_symbol(Symbol::RightParen)?.end;
+            let end = self.expect_symbol(Symbol::RightParen)?.end();
             return Ok(Expression {
                 id: ExprId::fresh(),
                 kind: ExpressionKind::Input { prompt: None },
-                span: Span { start, end },
+                span: Span::new(start, end),
             });
         }
         if self.keyword("LEN") {
@@ -163,7 +154,7 @@ impl<'a> ExpressionParser<'a> {
             return self.operand_form(|operand| ExpressionKind::SizeOf { operand });
         }
         if self.keyword("HOST") {
-            let start = self.take().span.start;
+            let start = self.take().span.start();
             self.expect_symbol(Symbol::Dot)?;
             let name_token = self.take();
             let TokenKind::Identifier(name) = &name_token.kind else {
@@ -173,14 +164,11 @@ impl<'a> ExpressionParser<'a> {
             return Ok(Expression {
                 id: ExprId::fresh(),
                 kind: ExpressionKind::HostCapability { name: name.clone() },
-                span: Span {
-                    start,
-                    end: name_token.span.end,
-                },
+                span: Span::new(start, name_token.span.end()),
             });
         }
         if self.keyword("NEW") {
-            let start = self.take().span.start;
+            let start = self.take().span.start();
             let type_token = self.take();
             let mut type_name = text(type_token);
             if type_name.is_empty() {
@@ -217,14 +205,14 @@ impl<'a> ExpressionParser<'a> {
                 }
                 self.take();
                 arguments.push(self.expression(0)?);
-                let end = self.expect_symbol(Symbol::RightBracket)?.end;
+                let end = self.expect_symbol(Symbol::RightBracket)?.end();
                 return Ok(Expression {
                     id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
                     },
-                    span: Span { start, end },
+                    span: Span::new(start, end),
                 });
             }
             if self.symbol(Symbol::LeftParen) {
@@ -241,14 +229,14 @@ impl<'a> ExpressionParser<'a> {
                         self.take();
                     }
                 }
-                let end = self.expect_symbol(Symbol::RightParen)?.end;
+                let end = self.expect_symbol(Symbol::RightParen)?.end();
                 return Ok(Expression {
                     id: ExprId::fresh(),
                     kind: ExpressionKind::New {
                         type_name,
                         arguments,
                     },
-                    span: Span { start, end },
+                    span: Span::new(start, end),
                 });
             }
             if !numeric {
@@ -260,14 +248,11 @@ impl<'a> ExpressionParser<'a> {
                     type_name,
                     arguments,
                 },
-                span: Span {
-                    start,
-                    end: type_token.span.end,
-                },
+                span: Span::new(start, type_token.span.end()),
             });
         }
         if self.symbol(Symbol::LeftBracket) {
-            let start = self.take().span.start;
+            let start = self.take().span.start();
             let mut values = Vec::new();
             if !self.symbol(Symbol::RightBracket) {
                 loop {
@@ -278,27 +263,24 @@ impl<'a> ExpressionParser<'a> {
                     self.take();
                 }
             }
-            let end = self.expect_symbol(Symbol::RightBracket)?.end;
+            let end = self.expect_symbol(Symbol::RightBracket)?.end();
             return Ok(Expression {
                 id: ExprId::fresh(),
                 kind: ExpressionKind::Vector { values },
-                span: Span { start, end },
+                span: Span::new(start, end),
             });
         }
         if self.keyword("NOT") || self.symbol(Symbol::Minus) {
             let token = self.take();
             let operand = self.expression(POWER_PRECEDENCE)?;
-            let end = operand.span.end;
+            let end = operand.span.end();
             return Ok(Expression {
                 id: ExprId::fresh(),
                 kind: ExpressionKind::Unary {
                     operator: text(token),
                     operand: Box::new(operand),
                 },
-                span: Span {
-                    start: token.span.start,
-                    end,
-                },
+                span: Span::new(token.span.start(), end),
             });
         }
         if self.symbol(Symbol::LeftParen) {
@@ -321,7 +303,7 @@ impl<'a> ExpressionParser<'a> {
             || self.keyword("EOF")
             || self.keyword("SELF")
             || self.keyword("SUPER")
-            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(word.as_str(), "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "STRING" | "SYSTEM"))
+            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word, "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "STRING" | "SYSTEM"))
         {
             let token = self.take();
             return Ok(Expression {
@@ -334,7 +316,7 @@ impl<'a> ExpressionParser<'a> {
     }
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
-        let start = self.take().span.start;
+        let start = self.take().span.start();
         // `ASYNC [queue] Function(args...)`: if an identifier follows the first
         // prefix expression, `first` is the queue operand; otherwise `first`
         // must be the named function call `Function(args...)` on the core pool.
@@ -343,7 +325,7 @@ impl<'a> ExpressionParser<'a> {
             first = self.call(first)?;
         }
         if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            let end = first.span.end;
+            let end = first.span.end();
             let ExpressionKind::Call { callee, arguments } =
                 std::mem::replace(&mut first.kind, ExpressionKind::Super)
             else {
@@ -354,7 +336,7 @@ impl<'a> ExpressionParser<'a> {
             }
             return Ok(Expression {
                 id: ExprId::fresh(),
-                span: Span { start, end },
+                span: Span::new(start, end),
                 kind: ExpressionKind::AsyncCoreSubmit {
                     target: callee,
                     arguments,
@@ -382,13 +364,10 @@ impl<'a> ExpressionParser<'a> {
                 self.take();
             }
         }
-        let end = self.expect_symbol(Symbol::RightParen)?.end;
+        let end = self.expect_symbol(Symbol::RightParen)?.end();
         let member = Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: queue.span.start,
-                end: target.span.end,
-            },
+            span: Span::new(queue.span.start(), target.span.end()),
             kind: ExpressionKind::Member {
                 object: Box::new(queue),
                 name: "Async".into(),
@@ -396,7 +375,7 @@ impl<'a> ExpressionParser<'a> {
         };
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span { start, end },
+            span: Span::new(start, end),
             kind: ExpressionKind::Call {
                 callee: Box::new(member),
                 arguments,
@@ -405,25 +384,17 @@ impl<'a> ExpressionParser<'a> {
     }
 
     fn await_expression(&mut self) -> Result<Expression, Diagnostic> {
-        let start = self.take().span.start;
+        let start = self.take().span.start();
         let ticket = self.prefix()?;
         self.expect_symbol(Symbol::LeftParen)?;
         let timeout = self.expression(0)?;
-        let end = self.expect_symbol(Symbol::RightParen)?.end;
-        let member = Expression {
-            id: ExprId::fresh(),
-            span: ticket.span,
-            kind: ExpressionKind::Member {
-                object: Box::new(ticket),
-                name: "Wait".into(),
-            },
-        };
+        let end = self.expect_symbol(Symbol::RightParen)?.end();
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span { start, end },
-            kind: ExpressionKind::Call {
-                callee: Box::new(member),
-                arguments: vec![timeout],
+            span: Span::new(start, end),
+            kind: ExpressionKind::Await {
+                handle: Box::new(ticket),
+                timeout: Box::new(timeout),
             },
         })
     }
@@ -439,13 +410,10 @@ impl<'a> ExpressionParser<'a> {
                 self.take();
             }
         }
-        let end = self.expect_symbol(Symbol::RightParen)?.end;
+        let end = self.expect_symbol(Symbol::RightParen)?.end();
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: callee.span.start,
-                end,
-            },
+            span: Span::new(callee.span.start(), end),
             kind: ExpressionKind::Call {
                 callee: Box::new(callee),
                 arguments,
@@ -455,13 +423,10 @@ impl<'a> ExpressionParser<'a> {
     fn member(&mut self, object: Expression) -> Result<Expression, Diagnostic> {
         self.take();
         let token = self.identifier_token()?;
-        let end = token.span.end;
+        let end = token.span.end();
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: object.span.start,
-                end,
-            },
+            span: Span::new(object.span.start(), end),
             kind: ExpressionKind::Member {
                 object: Box::new(object),
                 name: match &token.kind {
@@ -474,13 +439,10 @@ impl<'a> ExpressionParser<'a> {
     fn index(&mut self, object: Expression) -> Result<Expression, Diagnostic> {
         self.take();
         let index = self.expression(0)?;
-        let end = self.expect_symbol(Symbol::RightBracket)?.end;
+        let end = self.expect_symbol(Symbol::RightBracket)?.end();
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: object.span.start,
-                end,
-            },
+            span: Span::new(object.span.start(), end),
             kind: ExpressionKind::Index {
                 object: Box::new(object),
                 index: Box::new(index),
@@ -489,18 +451,15 @@ impl<'a> ExpressionParser<'a> {
     }
     fn cast(&mut self, value: Expression) -> Result<Expression, Diagnostic> {
         self.take();
-        if !matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(word.as_str(), "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "BOOLEAN" | "STRING"))
+        if !matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word, "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "BOOLEAN" | "STRING"))
         {
             return Err(self.error("expected numeric type, BOOLEAN, or STRING after AS"));
         }
         let type_token = self.take();
-        let end = type_token.span.end;
+        let end = type_token.span.end();
         Ok(Expression {
             id: ExprId::fresh(),
-            span: Span {
-                start: value.span.start,
-                end,
-            },
+            span: Span::new(value.span.start(), end),
             kind: ExpressionKind::Cast {
                 value: Box::new(value),
                 type_ref: crate::ast::TypeReference {
@@ -517,7 +476,7 @@ impl<'a> ExpressionParser<'a> {
     }
     fn type_test_start(&self) -> bool {
         matches!(*self.peek_kind(), TokenKind::Identifier(_))
-            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(word.as_str(),
+            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word,
                 "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16"
                 | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT"
                 | "TIMESTAMP" | "STRING" | "DATE" | "TIME" | "TIMEZONE" | "SYSTEM" | "POINTER"))
@@ -525,12 +484,12 @@ impl<'a> ExpressionParser<'a> {
     fn type_test(&mut self) -> Result<Expression, Diagnostic> {
         let first = self.take();
         let mut tokens = vec![first];
-        if matches!(&first.kind, TokenKind::Keyword(word) if word == "POINTER") {
+        if matches!(&first.kind, TokenKind::Keyword(word) if *word == "POINTER") {
             if !self.keyword("TO") {
                 return Err(self.error("expected TO in POINTER type test"));
             }
             tokens.push(self.take());
-            if matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(word.as_str(),
+            if matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word,
                 "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32"
                 | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP"
                 | "VOID"))
@@ -569,7 +528,7 @@ impl<'a> ExpressionParser<'a> {
         // `vector-type` in `is-test` (0.7.ebnf): `x IS INT32[2]` tests the
         // vector type; it is not `(x IS INT32)[2]`.
         let mut dimensions = Vec::new();
-        if !matches!(&first.kind, TokenKind::Keyword(word) if word == "POINTER") {
+        if !matches!(&first.kind, TokenKind::Keyword(word) if *word == "POINTER") {
             while let Some(group @ [open, size, close]) =
                 self.tokens.get(self.index..self.index + 3)
                 && matches!(open.kind, TokenKind::Symbol(Symbol::LeftBracket))
@@ -578,19 +537,16 @@ impl<'a> ExpressionParser<'a> {
             {
                 dimensions.push(crate::ast::VectorDimension::Literal {
                     value: value.clone(),
-                    span: Span {
-                        start: open.span.start,
-                        end: close.span.end,
-                    },
+                    span: Span::new(open.span.start(), close.span.end()),
                 });
                 tokens.extend(group);
                 self.index += 3;
             }
         }
-        let span = Span {
-            start: first.span.start,
-            end: tokens.last().expect("type test token").span.end,
-        };
+        let span = Span::new(
+            first.span.start(),
+            tokens.last().expect("type test token").span.end(),
+        );
         let atom = crate::ast::TypeAtom {
             name: text(first),
             parts: tokens.iter().skip(1).map(|token| text(token)).collect(),
@@ -610,7 +566,7 @@ impl<'a> ExpressionParser<'a> {
     }
     fn binary(&self) -> Option<(u8, bool)> {
         let value = match self.peek_kind() {
-            TokenKind::Keyword(word) => match word.as_str() {
+            TokenKind::Keyword(word) => match *word {
                 "OR" => (1, false),
                 "XOR" => (2, false),
                 "AND" => (3, false),
@@ -634,19 +590,19 @@ impl<'a> ExpressionParser<'a> {
         &mut self,
         wrap: impl FnOnce(Box<Expression>) -> ExpressionKind,
     ) -> Result<Expression, Diagnostic> {
-        let start = self.take().span.start;
+        let start = self.take().span.start();
         self.expect_symbol(Symbol::LeftParen)?;
         let operand = Box::new(self.expression(0)?);
-        let end = self.expect_symbol(Symbol::RightParen)?.end;
+        let end = self.expect_symbol(Symbol::RightParen)?.end();
         Ok(Expression {
             id: ExprId::fresh(),
             kind: wrap(operand),
-            span: Span { start, end },
+            span: Span::new(start, end),
         })
     }
 
     fn keyword(&self, word: &str) -> bool {
-        matches!(self.peek_kind(), TokenKind::Keyword(value) if value == word)
+        matches!(self.peek_kind(), TokenKind::Keyword(value) if *value == word)
     }
     fn symbol(&self, symbol: Symbol) -> bool {
         matches!(*self.peek_kind(), TokenKind::Symbol(value) if value == symbol)

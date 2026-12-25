@@ -9,7 +9,7 @@
 use super::{
     AbiType, BindingError, BindingErrorReason, BindingTable, LinkKind, LinkRequirement,
     MAX_BINDING_BYTES, MemberBinding, NativeBinding, Platform, Receiver, ResultConvention,
-    WordCategory,
+    TASK_SUBMIT_MEMBER, WordCategory,
 };
 
 const FULL: &str = "\
@@ -681,6 +681,32 @@ fn binding_reads_a_stop_result_with_its_diagnostics() {
     assert_eq!(binding.stops, [bn_diag::DiagId::VECTOR_LENGTH_MISMATCH]);
 }
 
+/// A `VOID` member may carry a `stop` record too (value-memory-abi.md,
+/// "Native member result statuses"): it crosses with a status and no value.
+#[test]
+fn binding_reads_a_void_stop_result() {
+    for (result, stops) in [
+        ("void|stop:", Vec::new()),
+        (
+            "void|stop:NUMERIC_OVERFLOW",
+            vec![bn_diag::DiagId::NUMERIC_OVERFLOW],
+        ),
+    ] {
+        let table = BindingTable::parse(&stop_descriptor(result)).expect("a void stop result");
+        let Some(MemberBinding::Native(binding)) = table.member("ABS") else {
+            panic!("ABS is a native member");
+        };
+        assert_eq!(binding.result, ResultConvention::VoidOrStop, "{result}");
+        assert_eq!(binding.result.crossing(), ResultConvention::VoidOrError);
+        assert!(binding.result.failure_stops(), "{result}");
+        assert_eq!(binding.stops, stops, "{result}");
+        assert_eq!(
+            super::interface::result_word(binding.result, &binding.stops),
+            result
+        );
+    }
+}
+
 #[test]
 fn binding_refuses_a_malformed_stop_result() {
     for result in [
@@ -689,7 +715,6 @@ fn binding_refuses_a_malformed_stop_result() {
         "i64|stop:NUMERIC_OVERFLOW+",
         "i64|stop:+NUMERIC_OVERFLOW",
         "i64|stop:NUMERIC_OVERFLOW+NUMERIC_OVERFLOW",
-        "void|stop:NUMERIC_OVERFLOW",
         "vector|stop:NUMERIC_OVERFLOW",
         "i64|error|stop:NUMERIC_OVERFLOW",
         "i64|stop:NUMERIC_OVERFLOW|error",
@@ -892,4 +917,33 @@ fn binding_refuses_a_stop_record_with_extra_fields() {
         matches!(error.reason, BindingErrorReason::FieldCount { .. }),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_library_runs_tasks_only_through_a_queue_that_takes_a_callback() {
+    let submit = |parameters: Vec<AbiType>| {
+        MemberBinding::Native(NativeBinding {
+            symbol: "sample_submit".to_owned(),
+            receiver: Receiver::Instance,
+            parameters,
+            result: ResultConvention::VoidOrError,
+            stops: Vec::new(),
+            declared_parameters: Vec::new(),
+            declared_result: String::new(),
+        })
+    };
+    let table = |member: &str, binding| BindingTable {
+        archive: "sample".to_owned(),
+        members: std::iter::once((member.to_owned(), binding)).collect(),
+        ..BindingTable::default()
+    };
+    let queue = table(TASK_SUBMIT_MEMBER, submit(vec![AbiType::Callback]));
+    let symbols = queue.task_symbols().expect("a task library");
+    assert_eq!(symbols.submit, "sample_submit");
+    assert_eq!(symbols.wait, "bn_sample_ticket_await");
+
+    let no_callback = table(TASK_SUBMIT_MEMBER, submit(vec![AbiType::Int64]));
+    assert_eq!(no_callback.task_symbols(), None);
+    let other = table("Queue.Push", submit(vec![AbiType::Callback]));
+    assert_eq!(other.task_symbols(), None);
 }

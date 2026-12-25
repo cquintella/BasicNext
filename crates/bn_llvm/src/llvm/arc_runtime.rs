@@ -30,15 +30,39 @@ pub(crate) const ID_OFFSET: i64 = crate::layout::POINTER_BYTES as i64;
 /// and clears the flag, releases its locals, and stops in turn.
 pub(crate) const STOPPING_GLOBAL: &str = ".bn_stopping";
 pub(crate) const STOP_CODE_GLOBAL: &str = ".bn_stop_code";
+/// A run-time diagnostic that ends one task or callback only (0.7.md,
+/// "Isolation and conformance") takes the way of a `STOP` out of the run. This
+/// flag tells the two apart: while it is up, no `DESTRUCTOR` runs. The
+/// trampoline of the run clears it.
+pub(crate) const FAILING_GLOBAL: &str = ".bn_failing";
 
-/// The definitions of the two `STOP` globals.
-pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
+/// How a module's functions leave early.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EarlyExits {
+    /// Some function may `STOP` outside `Start`, or leave as one does.
+    pub(crate) stops: bool,
+    /// The module has a run a diagnostic ends alone: a task or a callback.
+    pub(crate) contains: bool,
+}
+
+/// The definitions of the globals `exits` needs.
+pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule, exits: EarlyExits) {
     use crate::ir::{Linkage, LlvmGlobal};
     let private = |name: &str, ty, init| {
         LlvmGlobal::variable(name, ty, init)
             .with_linkage(Linkage::Private)
             .thread_local()
     };
+    if exits.contains {
+        text.global(private(
+            FAILING_GLOBAL,
+            LlvmType::I1,
+            LlvmOperand::bool(false),
+        ));
+    }
+    if !exits.stops {
+        return;
+    }
     text.global(private(
         STOPPING_GLOBAL,
         LlvmType::I1,
@@ -55,7 +79,10 @@ pub(crate) fn emit_stop_globals(text: &mut crate::ir::LlvmModule) {
 /// ends that task only (0.7.md, "`STOP`"). Its chain already released its
 /// locals; the flag is cleared for the worker's next task and the trampoline
 /// returns the `STOPPED` outcome `bn_rt_task_stopped` writes to `error`.
-pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
+pub(crate) fn stop_task_check(
+    text: &mut crate::ir::LlvmModule,
+    leave: &dyn Fn(&mut crate::ir::LlvmModule),
+) {
     use crate::ir::InstSink;
     text.assign(
         "dispatch_stopping",
@@ -87,6 +114,7 @@ pub(crate) fn stop_task_check(text: &mut crate::ir::LlvmModule) {
             ],
         ),
     );
+    leave(text);
     text.emit(LlvmInst::Ret {
         val: Some((LlvmType::I32, reg("dispatch_stop_status"))),
     });
@@ -256,24 +284,82 @@ pub(crate) fn drop_symbol(class: &str) -> String {
     format!("bn_arc_drop_{}", sanitize_symbol(class))
 }
 
+/// Runs `destructor` on `%object`, then goes to `fields`. A run a diagnostic
+/// ended runs no `DESTRUCTOR`. A `STOP` already on its way is put aside for
+/// the call, or the checks inside the `DESTRUCTOR` would take it as theirs.
+fn call_destructor(function: &mut LlvmFunction, destructor: &str, exits: EarlyExits) {
+    let entry = function.add_block("entry");
+    if exits.contains {
+        entry.push_assign(
+            "failing",
+            LlvmInst::load(LlvmType::I1, LlvmOperand::global(FAILING_GLOBAL)),
+        );
+        entry.terminate(LlvmInst::CondBr {
+            cond: reg("failing"),
+            true_dest: "fields".into(),
+            false_dest: "destructor".into(),
+        });
+    } else {
+        entry.terminate(LlvmInst::Br {
+            dest: "destructor".into(),
+        });
+    }
+    let block = function.add_block("destructor");
+    let flag = || LlvmOperand::global(STOPPING_GLOBAL);
+    if exits.stops {
+        block.push_assign("before", LlvmInst::load(LlvmType::I1, flag()));
+        block.push(LlvmInst::store(
+            LlvmType::I1,
+            LlvmOperand::bool(false),
+            flag(),
+        ));
+    }
+    block.push(LlvmInst::call(
+        LlvmType::Void,
+        destructor,
+        vec![(LlvmType::Ptr, reg("object"))],
+    ));
+    if exits.stops {
+        block.push_assign("after", LlvmInst::load(LlvmType::I1, flag()));
+        block.push_assign(
+            "stopping",
+            LlvmInst::binary(
+                crate::ir::BinaryOp::Or,
+                LlvmType::I1,
+                reg("before"),
+                reg("after"),
+            ),
+        );
+        block.push(LlvmInst::store(LlvmType::I1, reg("stopping"), flag()));
+    }
+    block.terminate(LlvmInst::Br {
+        dest: "fields".into(),
+    });
+}
+
 /// The destruction of an object of `class`: its `DESTRUCTOR`, then its
 /// `$release`, then heap vector buffers in the class and its inline fields.
-fn drop_function(module: &Module, class: &str) -> LlvmFunction {
+fn drop_function(module: &Module, class: &str, exits: EarlyExits) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         drop_symbol(class),
         LlvmType::Void,
         vec![(LlvmType::Ptr, "object".into())],
     );
     function.set_linkage("private");
-    let run = function.add_block("entry");
-    for kind in [FunctionKind::Destructor, FunctionKind::ReleaseFields] {
-        if let Some(callee) = module.function_of_kind(kind, class) {
-            run.push(LlvmInst::call(
-                LlvmType::Void,
-                &llvm_function_symbol(&callee.name),
-                vec![(LlvmType::Ptr, reg("object"))],
-            ));
-        }
+    if let Some(destructor) = module.function_of_kind(FunctionKind::Destructor, class) {
+        call_destructor(
+            &mut function,
+            &llvm_function_symbol(&destructor.name),
+            exits,
+        );
+    }
+    let run = function.add_block("fields");
+    if let Some(callee) = module.function_of_kind(FunctionKind::ReleaseFields, class) {
+        run.push(LlvmInst::call(
+            LlvmType::Void,
+            &llvm_function_symbol(&callee.name),
+            vec![(LlvmType::Ptr, reg("object"))],
+        ));
     }
     for (v_idx, offset) in super::layout::vector_field_offsets(module, class)
         .into_iter()
@@ -457,6 +543,7 @@ pub(crate) fn emit_glue(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     allocated: &BTreeSet<String>,
+    exits: EarlyExits,
 ) {
     crate::ir::write_declarations(text, ARC_DECLARATIONS);
     for function in [retain(), release(), destroy(), weak_id(), weak_read()] {
@@ -465,7 +552,7 @@ pub(crate) fn emit_glue(
     }
     for class in destroyed_classes(module, allocated) {
         text.blank();
-        text.function(drop_function(module, class));
+        text.function(drop_function(module, class, exits));
     }
     emit_witness_glue(text, module);
 }

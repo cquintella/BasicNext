@@ -114,8 +114,8 @@ fn an_unchanged_import_is_not_analyzed_again() {
     assert_eq!(warm.diagnostic.code, cold.diagnostic.code);
     assert_eq!(warm.diagnostic.message, cold.diagnostic.message);
     assert_eq!(
-        warm.diagnostic.span.start.line,
-        cold.diagnostic.span.start.line
+        warm.diagnostic.span.start().line,
+        cold.diagnostic.span.start().line
     );
 
     overlays.insert(

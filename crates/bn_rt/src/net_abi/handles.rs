@@ -13,7 +13,34 @@ pub(super) enum Handle {
     TcpStream(TcpStream),
     TcpListener(TcpListener),
     UdpSocket(UdpSocket),
-    UdpPacket(UdpPacket),
+    UdpPacket(HeldPacket),
+}
+
+/// A received datagram and the bindings that hold it: the release that reaches
+/// 0 frees it.
+pub(super) struct HeldPacket {
+    pub(super) packet: UdpPacket,
+    holders: u32,
+}
+
+impl HeldPacket {
+    /// A datagram held by the binding that receives it.
+    pub(super) const fn new(packet: UdpPacket) -> Self {
+        Self { packet, holders: 1 }
+    }
+
+    /// One more binding; `false` when the count is full.
+    pub(super) fn retain(&mut self) -> bool {
+        let next = self.holders.checked_add(1);
+        self.holders = next.unwrap_or(self.holders);
+        next.is_some()
+    }
+
+    /// One binding fewer; `true` when none is left.
+    pub(super) const fn release(&mut self) -> bool {
+        self.holders = self.holders.saturating_sub(1);
+        self.holders == 0
+    }
 }
 
 static NEXT_COPY_TAG: AtomicU32 = AtomicU32::new(1);

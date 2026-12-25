@@ -124,6 +124,7 @@ pub(crate) enum DispatchPlan {
     A4FUUU,
     A4UIUI,
     A4IIUU,
+    A4IIIU,
     // Arity 5
     A5UUUII,
     A5UIUUU,
@@ -140,7 +141,10 @@ pub(crate) enum DispatchPlan {
     A5IUUUU,
     A5FUUUU,
     A5UIIUI,
+    A5UIIIU,
+    A5IIIIU,
     // Arity 6
+    A6UUUUUI,
     A6UIIIIU,
     A6UUUIIU,
     A6UIIUII,
@@ -151,7 +155,12 @@ pub(crate) enum DispatchPlan {
     A6UUIIUU,
     A6UUIFUU,
     A6UIIFUU,
+    A6UUIIIU,
+    A6UUIUIU,
+    A6IIIIIU,
     // Arity 7
+    A7UUUUUIU,
+    A7UUUUUUI,
     A7UIIUIIU,
     A7UUUUUUU,
     A7UUUIIUU,
@@ -159,10 +168,16 @@ pub(crate) enum DispatchPlan {
     A7UUUUIIU,
     A7UIIUUII,
     // Arity 8
+    A8UUUUUUUI,
+    A8UUUUUUIU,
     A8UUIIUIIU,
     A8UUUUUUUU,
     A8UIIUIIUU,
     A8UUUIIUII,
+    // Arity 9
+    A9UUUUUIIIU,
+    // Arity 19 (a constructor of numeric options)
+    A19IIIIIIIIIIIIIIIIIIU,
 }
 
 #[rustfmt::skip]
@@ -229,6 +244,7 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [F, U, U, U] => DispatchPlan::A4FUUU,
         [U, I, U, I] => DispatchPlan::A4UIUI,
         [I, I, U, U] => DispatchPlan::A4IIUU,
+        [I, I, I, U] => DispatchPlan::A4IIIU,
 
         [U, U, U, I, I] => DispatchPlan::A5UUUII,
         [U, I, U, U, U] => DispatchPlan::A5UIUUU,
@@ -245,7 +261,10 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [I, U, U, U, U] => DispatchPlan::A5IUUUU,
         [F, U, U, U, U] => DispatchPlan::A5FUUUU,
         [U, I, I, U, I] => DispatchPlan::A5UIIUI,
+        [U, I, I, I, U] => DispatchPlan::A5UIIIU,
+        [I, I, I, I, U] => DispatchPlan::A5IIIIU,
 
+        [U, U, U, U, U, I] => DispatchPlan::A6UUUUUI,
         [U, I, I, I, I, U] => DispatchPlan::A6UIIIIU,
         [U, U, U, I, I, U] => DispatchPlan::A6UUUIIU,
         [U, I, I, U, I, I] => DispatchPlan::A6UIIUII,
@@ -256,7 +275,12 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, U, I, I, U, U] => DispatchPlan::A6UUIIUU,
         [U, U, I, F, U, U] => DispatchPlan::A6UUIFUU,
         [U, I, I, F, U, U] => DispatchPlan::A6UIIFUU,
+        [U, U, I, I, I, U] => DispatchPlan::A6UUIIIU,
+        [U, U, I, U, I, U] => DispatchPlan::A6UUIUIU,
+        [I, I, I, I, I, U] => DispatchPlan::A6IIIIIU,
 
+        [U, U, U, U, U, I, U] => DispatchPlan::A7UUUUUIU,
+        [U, U, U, U, U, U, I] => DispatchPlan::A7UUUUUUI,
         [U, I, I, U, I, I, U] => DispatchPlan::A7UIIUIIU,
         [U, U, U, U, U, U, U] => DispatchPlan::A7UUUUUUU,
         [U, U, U, I, I, U, U] => DispatchPlan::A7UUUIIUU,
@@ -264,10 +288,17 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, U, U, U, I, I, U] => DispatchPlan::A7UUUUIIU,
         [U, I, I, U, U, I, I] => DispatchPlan::A7UIIUUII,
 
+        [U, U, U, U, U, U, U, I] => DispatchPlan::A8UUUUUUUI,
+        [U, U, U, U, U, U, I, U] => DispatchPlan::A8UUUUUUIU,
         [U, U, I, I, U, I, I, U] => DispatchPlan::A8UUIIUIIU,
         [U, U, U, U, U, U, U, U] => DispatchPlan::A8UUUUUUUU,
         [U, I, I, U, I, I, U, U] => DispatchPlan::A8UIIUIIUU,
         [U, U, U, I, I, U, I, I] => DispatchPlan::A8UUUIIUII,
+
+        [U, U, U, U, U, I, I, I, U] => DispatchPlan::A9UUUUUIIIU,
+        [I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, U] => {
+            DispatchPlan::A19IIIIIIIIIIIIIIIIIIU
+        }
         _ => return None,
     })
 }
@@ -292,7 +323,14 @@ pub fn supports_signature(params: &[Word], result: ResultShape) -> bool {
                 kinds.push(FlatKind::I32);
                 kinds.push(FlatKind::I32);
             }
-            Word::Struct(_) | Word::Callback => return false,
+            Word::Callback => {
+                kinds.push(FlatKind::U64);
+                kinds.push(FlatKind::U64);
+                kinds.push(FlatKind::U64);
+                kinds.push(FlatKind::U64);
+                kinds.push(FlatKind::I32);
+            }
+            Word::Struct(_) => return false,
         }
     }
     match result {
@@ -316,11 +354,11 @@ pub fn supports_signature(params: &[Word], result: ResultShape) -> bool {
         ResultShape::Int64OrNaOrError
         | ResultShape::Float64OrNaOrError
         | ResultShape::StringOrNaOrError
-        | ResultShape::BooleanOrNaOrError => {
+        | ResultShape::BooleanOrNaOrError
+        | ResultShape::CallbackValue => {
             kinds.push(FlatKind::U64);
             kinds.push(FlatKind::U64);
         }
-        ResultShape::CallbackValue => return false,
     }
     plan_for(&kinds).is_some()
 }
@@ -369,7 +407,16 @@ fn flatten_args(args: &[Argument]) -> Result<Vec<FlatArg>, Failure> {
                 flat.push(FlatArg::I32(vec_arg.length));
                 flat.push(FlatArg::I32(vec_arg.element));
             }
-            Argument::Struct(_) | Argument::Callback(_) => {
+            Argument::Callback(cb) => {
+                let task_addr = cb.task.map_or(0, |f| addr_to_u64(f as usize));
+                let drop_addr = cb.drop_context.map_or(0, |f| addr_to_u64(f as usize));
+                flat.push(FlatArg::U64(task_addr));
+                flat.push(FlatArg::U64(mut_ptr_to_u64(cb.context)));
+                flat.push(FlatArg::U64(drop_addr));
+                flat.push(FlatArg::U64(ptr_to_u64(cb.arguments)));
+                flat.push(FlatArg::I32(cb.argument_count.cast_signed()));
+            }
+            Argument::Struct(_) => {
                 return Err(Failure {
                     status: ERR_UNSUPPORTED_SIGNATURE,
                 });
@@ -556,9 +603,15 @@ pub(crate) fn invoke_thunk(
                 Value::String(out)
             })
         }
-        ResultShape::CallbackValue => Err(Failure {
-            status: ERR_UNSUPPORTED_SIGNATURE,
-        }),
+        ResultShape::CallbackValue => {
+            let mut result = bn_abi::callback::BnCallbackValue::null();
+            let mut error = bn_abi::callback::BnCallbackError::empty();
+            flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut result)));
+            flat.push(FlatArg::U64(mut_ptr_to_u64(&raw mut error)));
+            call_status(&flat, call)?;
+            let (kind, bits, ptr) = result.unpack_bits();
+            Ok(Value::CallbackResult { kind, bits, ptr })
+        }
     }
 }
 

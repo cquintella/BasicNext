@@ -9,10 +9,7 @@ fn span_at(line: usize, column: usize) -> Span {
         line,
         column,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 #[test]

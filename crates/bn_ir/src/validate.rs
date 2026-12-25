@@ -28,7 +28,7 @@ use index::index_result_matches;
 pub use operands::instruction_result;
 pub use operands::instruction_uses;
 use operands::{instruction_defines, instruction_type};
-pub use ownership::yields_new_string;
+pub use ownership::{OwnedValues, defined_value_types, yields_new_string};
 #[cfg(test)]
 pub(crate) use upcast::call_types_compatible;
 use upcast::{
@@ -225,10 +225,7 @@ fn default_module_span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 struct PhiContext<'a> {
@@ -299,6 +296,18 @@ fn validate_instruction_types(
 ) -> Result<(), Diagnostic> {
     let span = instruction.span();
     match instruction {
+        super::Instruction::Constant {
+            value: super::Constant::Function(name),
+            ty,
+            ..
+        } if name == super::names::REQUIRE_LIVE
+            && *ty != super::names::require_live_signature() =>
+        {
+            return Err(invalid_ir(
+                bn_catalog::text("frontend", "msg.require_live_signature"),
+                span,
+            ));
+        }
         super::Instruction::Constant { value, ty, .. } if !constant_matches_type(value, ty) => {
             return Err(invalid_ir(
                 "constant value does not match its declared type",
@@ -385,13 +394,13 @@ fn validate_instruction_types(
             let Some(operand_type) = value_types.get(operand) else {
                 return Err(invalid_ir("unary operand has no type", span));
             };
-            let valid = match operator.as_str() {
-                "Minus" => is_numeric_type(operand_type) && is_numeric_type(ty),
-                "NOT" => {
+            let valid = match operator {
+                super::UnaryOp::Minus => is_numeric_type(operand_type) && is_numeric_type(ty),
+                super::UnaryOp::Not => {
                     (is_boolean_type(operand_type) && is_boolean_type(ty))
                         || (is_integer_type(operand_type) && is_integer_type(ty))
                 }
-                _ => false,
+                super::UnaryOp::Plus => false,
             };
             if !valid {
                 return Err(invalid_ir(
@@ -412,7 +421,7 @@ fn validate_instruction_types(
             else {
                 return Err(invalid_ir("binary operand has no type", span));
             };
-            if !valid_binary_types(operator, left_type, right_type, ty) {
+            if !valid_binary_types(*operator, left_type, right_type, ty) {
                 return Err(invalid_ir(
                     format!("binary operator {operator} has incompatible operand/result types"),
                     span,
@@ -501,10 +510,10 @@ fn validate_instruction_types(
             ticket, timeout, ..
         } => {
             if let Some(ticket_type) = value_types.get(ticket)
-                && !is_dispatch_wait_handle(ticket_type)
+                && !is_awaitable_handle(ticket_type)
             {
                 return Err(invalid_ir(
-                    "dispatch wait requires a synchronization handle",
+                    bn_catalog::text("frontend", "ir.await_handle"),
                     span,
                 ));
             }
@@ -524,49 +533,44 @@ fn validate_instruction_types(
                 span,
             ));
         }
-        super::Instruction::Member { name, owner, .. }
-        | super::Instruction::TakeMember { name, owner, .. }
-        | super::Instruction::SetMember { name, owner, .. }
-        | super::Instruction::SetMemberIndex { name, owner, .. }
-            if name.is_empty() || owner.is_empty() =>
+        super::Instruction::Member { member, .. }
+        | super::Instruction::TakeMember { member, .. }
+        | super::Instruction::SetMember { member, .. }
+        | super::Instruction::SetMemberIndex { member, .. }
+            if member.name.is_empty() || member.owner.is_empty() =>
         {
             return Err(invalid_ir(
                 "member name and owner class cannot be empty",
                 span,
             ));
         }
-        super::Instruction::Member {
-            field: None, ty, ..
-        } if !matches!(ty, Type::Function { .. }) => {
+        super::Instruction::Member { member, ty, .. }
+            if member.field.is_none() && !matches!(ty, Type::Function { .. }) =>
+        {
             return Err(invalid_ir(
                 "record member access must carry a resolved field",
                 span,
             ));
         }
-        super::Instruction::SetMember { field: None, .. }
-        | super::Instruction::TakeMember { field: None, .. }
-        | super::Instruction::SetMemberIndex { field: None, .. } => {
+        super::Instruction::SetMember { member, .. }
+        | super::Instruction::TakeMember { member, .. }
+        | super::Instruction::SetMemberIndex { member, .. }
+            if member.field.is_none() =>
+        {
             return Err(invalid_ir(
                 "record member store must carry a resolved field",
                 span,
             ));
         }
         super::Instruction::Member {
-            field: Some(field),
-            name,
-            owner,
-            object,
-            ty,
-            ..
+            member, object, ty, ..
         }
         | super::Instruction::TakeMember {
-            field: Some(field),
-            name,
-            owner,
-            object,
-            ty,
-            ..
-        } if !matches!(ty, Type::Function { .. }) => {
+            member, object, ty, ..
+        } if !matches!(ty, Type::Function { .. })
+            && let Some(field) = &member.field =>
+        {
+            let (name, owner) = (&member.name, &member.owner);
             let field_ty = validate_field_reference(module, owner, name, field, span)?;
             if value_types
                 .get(object)
@@ -585,13 +589,9 @@ fn validate_instruction_types(
             }
         }
         super::Instruction::SetMember {
-            field: Some(field),
-            name,
-            owner,
-            object,
-            ty,
-            ..
-        } => {
+            member, object, ty, ..
+        } if let Some(field) = &member.field => {
+            let (name, owner) = (&member.name, &member.owner);
             let field_ty = validate_field_reference(module, owner, name, field, span)?;
             if value_types
                 .get(object)
@@ -610,14 +610,13 @@ fn validate_instruction_types(
             }
         }
         super::Instruction::SetMemberIndex {
-            field: Some(field),
-            name,
-            owner,
+            member,
             object,
             indices,
             ty,
             ..
-        } => {
+        } if let Some(field) = &member.field => {
+            let (name, owner) = (&member.name, &member.owner);
             let field_ty = validate_field_reference(module, owner, name, field, span)?;
             if value_types
                 .get(object)
@@ -645,30 +644,29 @@ fn validate_instruction_types(
                 ));
             }
         }
-        super::Instruction::LoadStatic { class, field, .. }
-        | super::Instruction::StoreStatic { class, field, .. }
-        | super::Instruction::SetStaticIndex { class, field, .. }
-            if class.is_empty() || field.is_empty() =>
+        super::Instruction::LoadStatic { target, .. }
+        | super::Instruction::StoreStatic { target, .. }
+        | super::Instruction::SetStaticIndex { target, .. }
+            if target.class.is_empty() || target.field.is_empty() =>
         {
             return Err(invalid_ir(
                 "static member class and field names cannot be empty",
                 span,
             ));
         }
-        super::Instruction::SetStaticIndex { class, field, .. }
-            if module.static_is_weak(class, field) =>
+        super::Instruction::SetStaticIndex { target, .. }
+            if module.static_is_weak(&target.class, &target.field) =>
         {
             return Err(invalid_ir(
                 bn_catalog::text("frontend", "ir.weak_static_index"),
                 span,
             ));
         }
-        super::Instruction::LoadStatic {
-            class, field, ty, ..
-        }
-        | super::Instruction::StoreStatic {
-            class, field, ty, ..
-        } if module.static_is_weak(class, field) && !is_weak_reference_type(module, ty) => {
+        super::Instruction::LoadStatic { target, ty, .. }
+        | super::Instruction::StoreStatic { target, ty, .. }
+            if module.static_is_weak(&target.class, &target.field)
+                && !is_weak_reference_type(module, ty) =>
+        {
             return Err(invalid_ir(
                 bn_catalog::text("frontend", "ir.weak_static_type"),
                 span,
@@ -676,6 +674,26 @@ fn validate_instruction_types(
         }
         super::Instruction::EnsureClass { class, .. } if class.is_empty() => {
             return Err(invalid_ir("class name cannot be empty", span));
+        }
+        super::Instruction::Allocate {
+            type_name,
+            ty,
+            arguments,
+            ..
+        } if type_name == "Error" || matches!(ty, Type::Named(name) if name == "Error") => {
+            if type_name != "Error"
+                || !matches!(ty, Type::Named(name) if name == "Error")
+                || !arguments.iter().map(|id| value_types.get(id)).eq(
+                    bn_types::error_codes::CONSTRUCTOR_PARAMETERS
+                        .iter()
+                        .map(Some),
+                )
+            {
+                return Err(invalid_ir(
+                    bn_catalog::text("frontend", "msg.error_signature"),
+                    span,
+                ));
+            }
         }
         super::Instruction::Allocate { type_name, .. } if type_name.is_empty() => {
             return Err(invalid_ir("allocated type name cannot be empty", span));
@@ -686,13 +704,12 @@ fn validate_instruction_types(
         } if destructor.is_empty() => {
             return Err(invalid_ir("destructor name cannot be empty", span));
         }
-        super::Instruction::SetField {
-            root_owner,
-            path,
-            fields,
-            ty,
-            ..
-        } => {
+        super::Instruction::SetField { target, ty, .. } => {
+            let super::FieldPath {
+                root_owner,
+                path,
+                fields,
+            } = &**target;
             let field_ty =
                 validate_resolved_field_path(module, root_owner, path, fields.as_deref(), span)?;
             if !types_compatible(ty, &field_ty) {
@@ -703,13 +720,16 @@ fn validate_instruction_types(
             }
         }
         super::Instruction::SetFieldIndex {
-            root_owner,
-            path,
-            fields,
+            target,
             indices,
             ty,
             ..
         } => {
+            let super::FieldPath {
+                root_owner,
+                path,
+                fields,
+            } = &**target;
             let field_ty =
                 validate_resolved_field_path(module, root_owner, path, fields.as_deref(), span)?;
             if !index_result_matches(&field_ty, ty) {
@@ -796,30 +816,32 @@ fn constant_matches_type(value: &super::Constant, ty: &Type) -> bool {
     }
 }
 
-fn valid_binary_types(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
+fn valid_binary_types(operator: super::BinaryOp, left: &Type, right: &Type, result: &Type) -> bool {
+    use super::BinaryOp;
     match operator {
-        "Assign" | "NotEqual" => is_comparable(left, right) && is_boolean_type(result),
-        "Less" | "LessEqual" | "Greater" | "GreaterEqual" => {
+        BinaryOp::Assign | BinaryOp::NotEqual => {
+            is_comparable(left, right) && is_boolean_type(result)
+        }
+        BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
             is_boolean_type(result)
                 && (is_numeric_pair(left, right) || (is_string_type(left) && is_string_type(right)))
         }
-        "AND" | "OR" | "XOR" => {
+        BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => {
             (is_boolean_type(left) && is_boolean_type(right) && is_boolean_type(result))
                 || (is_integer_pair(left, right) && is_integer_type(result))
         }
-        "DIV" | "Percent" | "SHL" | "SHR" => {
+        BinaryOp::Div | BinaryOp::Percent | BinaryOp::Shl | BinaryOp::Shr => {
             is_integer_pair(left, right) && is_integer_type(result)
         }
-        "Plus" if is_string_type(left) || is_string_type(right) => {
+        BinaryOp::Plus if is_string_type(left) || is_string_type(right) => {
             is_string_type(left) && is_string_type(right) && is_string_type(result)
         }
-        "Plus" | "Minus" | "Star" | "Power" => {
+        BinaryOp::Plus | BinaryOp::Minus | BinaryOp::Star | BinaryOp::Power => {
             is_numeric_pair(left, right) && is_numeric_type(result)
         }
-        "Slash" => is_numeric_pair(left, right) && is_float_type(result),
+        BinaryOp::Slash => is_numeric_pair(left, right) && is_float_type(result),
         // `IS` receives a type constant as its right operand after lowering.
-        "IS" => is_type_test_type(right) && is_boolean_type(result),
-        _ => false,
+        BinaryOp::Is => is_type_test_type(right) && is_boolean_type(result),
     }
 }
 
@@ -885,8 +907,8 @@ fn contains_named_type(ty: &Type, name: &str) -> bool {
     }
 }
 
-fn is_dispatch_wait_handle(ty: &Type) -> bool {
-    ["Task", "Ticket", "Group", "Barrier", "Semaphore", "Mutex"]
+fn is_awaitable_handle(ty: &Type) -> bool {
+    ["Task", "Ticket"]
         .iter()
         .any(|name| contains_named_type(ty, name))
 }

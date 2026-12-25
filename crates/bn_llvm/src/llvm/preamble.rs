@@ -15,6 +15,7 @@ pub(crate) fn emit_preamble(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     functions: &[(&Function, LoweringAnalysis<'_>)],
+    runs: &super::run_exits::RunEntries,
     synchronize_prints: bool,
     needs_na: bool,
     calls_policy: bool,
@@ -33,9 +34,11 @@ pub(crate) fn emit_preamble(
                     .iter()
                     .any(|block| matches!(block.terminator, Terminator::Stop { .. }))
     });
-    if may_stop {
-        super::arc_runtime::emit_stop_globals(text);
-    }
+    let exits = super::arc_runtime::EarlyExits {
+        stops: may_stop || !runs.is_empty(),
+        contains: !runs.is_empty(),
+    };
+    super::arc_runtime::emit_stop_globals(text, exits);
     let mut uses_concat = false;
     // `Start` of a module that imports a capability calls the policy entry
     // points (`functions.rs`), which live in bn_rt.
@@ -129,7 +132,6 @@ pub(crate) fn emit_preamble(
     crate::native_call::emit_library_owners(text, module);
     let static_state = super::statics::StaticState::collect(module);
     static_state.emit(text, module);
-    let resets_statics = !static_state.is_empty();
     let mut class_names = BTreeSet::new();
     let mut binding_tables = module.library_bindings.iter().collect::<Vec<_>>();
     binding_tables.sort_by_key(|(module_id, _)| module_id.0);
@@ -183,7 +185,7 @@ pub(crate) fn emit_preamble(
         BTreeSet::new()
     };
     if uses_arc {
-        super::arc_runtime::emit_glue(text, module, &allocated);
+        super::arc_runtime::emit_glue(text, module, &allocated, exits);
     } else {
         super::arc_runtime::emit_witness_glue(text, module);
     }
@@ -216,9 +218,9 @@ pub(crate) fn emit_preamble(
         || functions.iter().any(|(function, _)| {
             function.blocks.iter().any(|block| {
                 block.instructions.iter().any(|instruction| {
-                    matches!(instruction, Instruction::Member { owner, .. } if owner != "Error")
-                        || matches!(instruction, Instruction::Release { .. })
-                })
+                matches!(instruction, Instruction::Member { member, .. } if member.owner != "Error")
+                    || matches!(instruction, Instruction::Release { .. })
+            })
             })
         })
     {
@@ -229,30 +231,64 @@ pub(crate) fn emit_preamble(
         .map(|intrinsic| -> &dyn crate::ir::Declaration { intrinsic })
         .collect();
     write_declarations(text, &intrinsics);
-    let mut trampolines = BTreeSet::new();
-    for (function, analysis) in functions {
-        for block in &function.blocks {
-            for instruction in &block.instructions {
-                if let Instruction::DispatchSubmit { task, .. } = instruction
-                    && let Some(&name) = analysis.functions.get(task)
-                    && !name.starts_with("@super:")
-                {
-                    trampolines.insert(name.to_string());
-                }
-            }
+    if !runs.tasks.is_empty() {
+        write_declarations(
+            text,
+            &[&runtime_abi::TASK_COPY_ENTER, &runtime_abi::TASK_COPY_LEAVE],
+        );
+    }
+    if !runs.callbacks.is_empty() {
+        write_declarations(
+            text,
+            &[
+                &runtime_abi::CALLBACK_COPY_ENTER,
+                &runtime_abi::CALLBACK_COPY_LEAVE,
+            ],
+        );
+        if !static_state.is_empty() {
+            write_declarations(
+                text,
+                &[
+                    &runtime_abi::CALLBACK_COPY_STATICS,
+                    &runtime_abi::LLVM_MEMCPY_P0_P0_I64,
+                ],
+            );
+            static_state.emit_exchange(text);
         }
     }
-    if may_stop && !trampolines.is_empty() {
+    if !runs.is_empty() {
+        write_declarations(
+            text,
+            &[
+                &runtime_abi::ERROR_FIELD,
+                &runtime_abi::STR_RETAIN,
+                &runtime_abi::STR_RELEASE,
+                &runtime_abi::RUN_ENTER,
+                &runtime_abi::RUN_LEAVE,
+                &runtime_abi::RUN_ENDED,
+                &runtime_abi::TASK_FAILED,
+            ],
+        );
+    }
+    let copy_end = if runs.is_empty() {
+        None
+    } else {
+        Some(super::copy_end::CopyEnd::emit(
+            text, module, functions, uses_arc,
+        ))
+    };
+    if may_stop && !runs.is_empty() {
         write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
-    for task in trampolines {
-        let Some((task_fn, task_analysis)) =
-            functions.iter().find(|(function, _)| function.name == task)
+    for task in &runs.tasks {
+        let Some((task_fn, task_analysis)) = functions
+            .iter()
+            .find(|(function, _)| function.name == *task)
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(&task);
-        let wrapper = dispatch_trampoline_symbol(&task);
+        let symbol = llvm_function_symbol(task);
+        let wrapper = dispatch_trampoline_symbol(task);
         emit_trampoline(
             text,
             module,
@@ -261,7 +297,31 @@ pub(crate) fn emit_preamble(
             &symbol,
             &wrapper,
             may_stop,
-            resets_statics,
+            RunKind::Task,
+            &static_state,
+            copy_end.as_ref(),
+        );
+    }
+    for callback in &runs.callbacks {
+        let Some((cb_fn, cb_analysis)) = functions
+            .iter()
+            .find(|(function, _)| function.name == *callback)
+        else {
+            continue;
+        };
+        let symbol = llvm_function_symbol(callback);
+        let wrapper = super::functions::callback_trampoline_symbol(callback);
+        emit_trampoline(
+            text,
+            module,
+            cb_fn,
+            cb_analysis,
+            &symbol,
+            &wrapper,
+            may_stop,
+            RunKind::Callback,
+            &static_state,
+            copy_end.as_ref(),
         );
     }
     let _ = uses_exit;
@@ -285,10 +345,24 @@ fn prints_null(function: &Function, analysis: &LoweringAnalysis<'_>) -> bool {
         })
 }
 
-/// The `bn_rt` dispatch trampoline of an async task: unpacks the 16-byte
-/// argument cells, calls the task, and writes its result (`kind` at 0, the
-/// payload at 8) or its `Error` (code at 0, record at 8). A task starts on
-/// its own fresh copy of the `STATIC` fields (`statics.rs`).
+/// Who calls the function of a trampoline, which begins the program copy it
+/// runs in (`0.7.md`, "Isolation and conformance").
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunKind {
+    /// A task: its library objects come from the context `bn_rt_task_share`
+    /// built, and an `AWAIT` forwards its output.
+    Task,
+    /// A library callback: it may run on its caller's thread, whose `STATIC`
+    /// fields are put back when it ends.
+    Callback,
+}
+
+/// The `bn_rt` dispatch trampoline of an async task: unpacks the
+/// `BnCallbackValue` argument cells, calls the task, and writes its result
+/// (`kind` at field 0, the payload at field 2) or its `Error` (`code` at
+/// field 0, `message` at field 1). Each run starts on its own fresh copy of
+/// the `STATIC` fields (`statics.rs`) and of the library objects among its
+/// arguments.
 #[allow(clippy::too_many_arguments)]
 fn emit_trampoline(
     text: &mut crate::ir::LlvmModule,
@@ -298,7 +372,9 @@ fn emit_trampoline(
     symbol: &str,
     wrapper: &str,
     may_stop: bool,
-    resets_statics: bool,
+    kind: RunKind,
+    statics: &super::statics::StaticState,
+    copy_end: Option<&super::copy_end::CopyEnd>,
 ) {
     let ret = match &task_fn.return_type {
         Type::Alternative(alternatives) if integer_or_error(alternatives) => T::I32,
@@ -324,7 +400,12 @@ fn emit_trampoline(
         T::I32,
         params,
     ));
-    if resets_statics {
+    text.emit(runtime_abi::RUN_ENTER.call([]));
+    match kind {
+        RunKind::Task => text.assign("dispatch_copy_token", runtime_abi::TASK_COPY_ENTER.call([])),
+        RunKind::Callback => emit_callback_copy(text, statics),
+    }
+    if !statics.is_empty() {
         text.emit(super::statics::reset_call());
     }
     let is_task_handle = arc_ops::library_ownership::is_counted_library_handle(
@@ -354,51 +435,88 @@ fn emit_trampoline(
         let payload = O::reg(format!("dispatch_arg_payload{index}"));
         let raw = O::reg(format!("dispatch_arg_raw{index}"));
         let arg = format!("dispatch_arg{index}");
-        let offset = vec![(T::I64, O::uint(index as u64 * 16 + 8))];
-        text.assign(payload.to_string(), I::gep(T::I8, r("arguments"), offset));
+        let offset = vec![(T::I64, O::uint(index as u64)), (T::I32, O::int(2))];
+        text.assign(
+            payload.to_string(),
+            I::gep(crate::layout::callback_value_ty(), r("arguments"), offset),
+        );
         let load_raw = |text: &mut crate::ir::LlvmModule, ty: T| {
             text.assign(raw.to_string(), I::load(ty, payload.clone()));
         };
-        let is_handle = match parameter_ty {
-            Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
-                dispatch_handle_name(name)
-            }
-            Type::Named(name) | Type::TypeName(name) => {
-                dispatch_handle_name(name)
-                    || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name))
-            }
-            _ => false,
-        };
+        let is_handle = arc_ops::library_ownership::is_counted_library_handle(module, parameter_ty)
+            || match parameter_ty {
+                Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
+                    dispatch_handle_name(name)
+                }
+                Type::Named(name) | Type::TypeName(name) => {
+                    dispatch_handle_name(name)
+                        || dispatch_handle_name(name.rsplit('.').next().unwrap_or(name))
+                }
+                _ => false,
+            };
         let is_date_time = matches!(
             parameter_ty,
             Type::Named(name) | Type::TypeName(name) if matches!(name.as_str(), "DATE" | "TIME" | "TIMESTAMP")
         );
         if is_handle {
-            load_raw(text, T::I64);
-            let head = I::insert(
-                crate::layout::handle_result_ty(),
-                O::undef(),
-                T::I1,
-                O::bool(false),
-                0,
-            );
-            text.assign(format!("dispatch_handle_agg0_{index}"), head);
-            let null = I::insert(
-                crate::layout::handle_result_ty(),
-                O::reg(format!("dispatch_handle_agg0_{index}")),
-                T::Ptr,
-                O::null(),
-                1,
-            );
-            text.assign(format!("dispatch_handle_agg1_{index}"), null);
-            let handle = I::insert(
-                crate::layout::handle_result_ty(),
-                O::reg(format!("dispatch_handle_agg1_{index}")),
-                T::I64,
-                raw.clone(),
-                2,
-            );
-            text.assign(&arg, handle);
+            match kind {
+                RunKind::Task => {
+                    write_declarations(text, &[&runtime_abi::TASK_ADOPT]);
+                    let shared = vec![(T::Ptr, r("context")), (T::I32, O::uint(index as u64))];
+                    let adopt = I::call(T::I64, runtime_abi::TASK_ADOPT.name, shared);
+                    text.assign(raw.to_string(), adopt);
+                }
+                RunKind::Callback => {
+                    write_declarations(text, &[&runtime_abi::CALLBACK_ADOPT]);
+                    let passed = format!("{raw}_passed").trim_start_matches('%').to_owned();
+                    text.assign(&passed, I::load(T::I64, payload.clone()));
+                    let own = runtime_abi::CALLBACK_ADOPT.call([
+                        r("dispatch_copy_token"),
+                        O::uint(index as u64),
+                        r(&passed),
+                    ]);
+                    text.assign(raw.to_string(), own);
+                }
+            }
+            if llvm_ty == T::Ptr {
+                if let Some(class_name) =
+                    crate::type_names::boxed_library_handle_class(module, parameter_ty)
+                {
+                    arc_ops::library_ownership::emit_box_library_handle(
+                        text,
+                        &class_name,
+                        raw.clone(),
+                        &arg,
+                    );
+                } else {
+                    text.assign(&arg, I::cast(CastOp::IntToPtr, T::I64, raw.clone(), T::Ptr));
+                }
+            } else {
+                let head = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::undef(),
+                    T::I1,
+                    O::bool(false),
+                    0,
+                );
+                text.assign(format!("dispatch_handle_agg0_{index}"), head);
+                let null = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::reg(format!("dispatch_handle_agg0_{index}")),
+                    T::Ptr,
+                    O::null(),
+                    1,
+                );
+                text.assign(format!("dispatch_handle_agg1_{index}"), null);
+                let handle = I::insert(
+                    crate::layout::handle_result_ty(),
+                    O::reg(format!("dispatch_handle_agg1_{index}")),
+                    T::I64,
+                    raw.clone(),
+                    2,
+                );
+                text.assign(&arg, handle);
+            }
         } else if is_date_time {
             if llvm_ty == T::I32 {
                 load_raw(text, T::I64);
@@ -435,12 +553,29 @@ fn emit_trampoline(
         }
         dispatch_arguments.push((llvm_ty, O::reg(arg)));
     }
+    // Every way out of the trampoline ends the run, last of all.
+    let leave = |text: &mut crate::ir::LlvmModule| {
+        if let Some(copy_end) = copy_end {
+            copy_end.call(text);
+        }
+        let token = O::reg("dispatch_copy_token");
+        match kind {
+            RunKind::Task => text.emit(runtime_abi::TASK_COPY_LEAVE.call([token])),
+            RunKind::Callback => {
+                if !statics.is_empty() {
+                    text.emit(super::statics::restore_call(O::reg("statics_kept")));
+                }
+                text.emit(runtime_abi::CALLBACK_COPY_LEAVE.call([token]));
+            }
+        }
+        text.emit(runtime_abi::RUN_LEAVE.call([]));
+    };
     let stop_check = |text: &mut crate::ir::LlvmModule| {
+        super::run_exits::emit_trampoline_check(text, &leave);
         if may_stop {
-            super::arc_runtime::stop_task_check(text);
+            super::arc_runtime::stop_task_check(text, &leave);
         }
     };
-    let payload_at = |base: O| I::gep(T::I8, base, vec![(T::I64, O::int(8))]);
     let store = |text: &mut crate::ir::LlvmModule, ty: T, value: O, slot: O| {
         text.emit(I::store(ty, value, slot));
     };
@@ -464,22 +599,61 @@ fn emit_trampoline(
             false_dest: "dispatch_success".into(),
         });
         text.label("dispatch_error");
-        text.assign("dispatch_error_message", field(1));
+        let error_ty = crate::layout::callback_error_ty();
+        store(text, error_ty.clone(), O::zero_initializer(), r("error"));
+        text.assign("dispatch_error_record", field(1));
+        // The C ABI error field of each text and its `bn_rt_error_field` index.
+        // The receiver owns one reference to each.
+        for (name, slot, record_field) in [
+            ("message", 1, 0),
+            ("domain", 3, 3),
+            ("operation", 4, 1),
+            ("cause", 5, 2),
+        ] {
+            let value = format!("dispatch_error_{name}");
+            text.assign(
+                &value,
+                I::call(
+                    T::Ptr,
+                    runtime_abi::ERROR_FIELD.name,
+                    vec![
+                        (T::Ptr, r("dispatch_error_record")),
+                        (T::I32, O::int(record_field)),
+                    ],
+                ),
+            );
+            text.emit(I::call(
+                T::I32,
+                runtime_abi::STR_RETAIN.name,
+                vec![(T::Ptr, r(&value))],
+            ));
+            let address = format!("{value}_slot");
+            text.assign(
+                &address,
+                I::gep(
+                    error_ty.clone(),
+                    r("error"),
+                    vec![(T::I64, O::int(0)), (T::I32, O::int(slot))],
+                ),
+            );
+            store(text, T::Ptr, r(&value), r(&address));
+        }
+        text.emit(I::call(
+            T::I32,
+            runtime_abi::STR_RELEASE.name,
+            vec![(T::Ptr, r("dispatch_error_record"))],
+        ));
         text.assign("dispatch_error_code64", field(2));
         let code = I::cast(CastOp::Trunc, T::I64, r("dispatch_error_code64"), T::I32);
         text.assign("dispatch_error_code", code);
         store(text, T::I32, r("dispatch_error_code"), r("error"));
-        text.assign("dispatch_error_message_slot", payload_at(r("error")));
-        store(
-            text,
-            T::Ptr,
-            r("dispatch_error_message"),
-            r("dispatch_error_message_slot"),
-        );
+        leave(text);
         text.emit(I::Ret {
             val: Some((T::I32, O::int(1))),
         });
         text.label("dispatch_success");
+        let result_ty = crate::layout::callback_value_ty();
+        store(text, result_ty.clone(), O::zero_initializer(), r("result"));
         let kind = match ret {
             T::Double => 3,
             T::Ptr => 4,
@@ -492,15 +666,20 @@ fn emit_trampoline(
         };
         store(text, T::I32, O::int(kind), r("result"));
         text.assign("dispatch_value", field(2));
-        text.assign("dispatch_payload", payload_at(r("result")));
+        text.assign(
+            "dispatch_payload",
+            I::gep(
+                result_ty,
+                r("result"),
+                vec![(T::I64, O::int(0)), (T::I32, O::int(2))],
+            ),
+        );
         let payload = r("dispatch_payload");
         if kind == 0 {
             store(text, T::I64, O::int(0), payload);
         } else if ret == T::Ptr {
             text.assign("dispatch_string", field(1));
-            store(text, T::Ptr, r("dispatch_string"), payload.clone());
-            text.assign("dispatch_string_length", payload_at(payload));
-            store(text, T::I32, O::int(0), r("dispatch_string_length"));
+            store(text, T::Ptr, r("dispatch_string"), payload);
         } else if ret == T::I1 {
             text.assign("dispatch_bool64", field(2));
             store(text, T::I64, r("dispatch_bool64"), payload);
@@ -512,10 +691,40 @@ fn emit_trampoline(
             store(text, T::I64, r("dispatch_value"), payload);
         }
     }
+    leave(text);
     text.emit(I::Ret {
         val: Some((T::I32, O::int(0))),
     });
     text.end_function();
+}
+
+/// Begins the program copy of a callback and sets its caller's `STATIC` fields
+/// aside; a copy that cannot begin fails the callback.
+fn emit_callback_copy(text: &mut crate::ir::LlvmModule, statics: &super::statics::StaticState) {
+    let r = |name: &str| O::reg(name);
+    let bytes = statics.emit_block_bytes(text);
+    text.assign(
+        "dispatch_copy_token",
+        runtime_abi::CALLBACK_COPY_ENTER.call([r("arguments"), r("argument_count"), bytes]),
+    );
+    text.assign(
+        "copy_refused",
+        I::icmp(ICmpCond::Eq, T::Ptr, r("dispatch_copy_token"), O::null()),
+    );
+    text.emit(I::cond_br(r("copy_refused"), "copy_missing", "copy_begun"));
+    text.label("copy_missing");
+    text.emit(runtime_abi::RUN_LEAVE.call([]));
+    text.emit(I::Ret {
+        val: Some((T::I32, O::int(1))),
+    });
+    text.label("copy_begun");
+    if !statics.is_empty() {
+        text.assign(
+            "statics_kept",
+            runtime_abi::CALLBACK_COPY_STATICS.call([r("dispatch_copy_token")]),
+        );
+        text.emit(super::statics::save_call(r("statics_kept")));
+    }
 }
 
 pub(crate) const HOST_ARGC_GLOBAL: &str = ".bn_argc";

@@ -4,6 +4,31 @@ use crate::ir::{ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmTy
 use runtime_abi::*;
 use traps::Fact;
 
+/// What an operation with a time zone can report.
+const ZONE_FAILURES: &[DiagId] = &[DiagId::INVALID_TIMEZONE, DiagId::FORMAT_OUT_OF_RANGE];
+
+/// Writes `%<destination> = call`, a temporal operation of `bn_rt`. Every value
+/// it returns is a valid result, so the site asks whether it recorded a failure.
+fn emit_temporal(
+    text: &mut crate::ir::LlvmModule,
+    block_id: BlockId,
+    state: &mut EmissionState,
+    destination: &str,
+    call: I,
+    failures: &[DiagId],
+) {
+    text.assign(destination, call);
+    let status = format!("{destination}_status");
+    let failed = format!("{destination}_failed");
+    text.assign(&status, FAILED.call([]));
+    text.assign(
+        &failed,
+        I::icmp(ICmpCond::Ne, T::I32, O::reg(status), O::int(0)),
+    );
+    let ok = take_continuation(block_id, state);
+    traps::emit_failure_trap(text, block_id, state, &O::reg(failed), ok, failures);
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn lower_call_instruction(
@@ -59,6 +84,26 @@ pub(crate) fn lower_call_instruction(
         .copied()
         .expect("validated callee")
     {
+        bn_ir::names::REQUIRE_LIVE => {
+            let failed = format!("deadvalue{}", destination.0);
+            text.assign(
+                &failed,
+                I::icmp(ICmpCond::Eq, T::I1, v(arguments[0]), O::bool(false)),
+            );
+            let continuation = crate::names::take_continuation(block_id, state);
+            traps::emit_trap(
+                text,
+                block_id,
+                state,
+                &O::reg(failed),
+                continuation,
+                bn_diag::DiagId::USE_AFTER_RELEASE,
+                vec![(
+                    "detail",
+                    Fact::Text(bn_catalog::text("frontend", "msg.value_consumed").into()),
+                )],
+            );
+        }
         bn_ir::names::FOR_CONDITION => {
             lower_for_condition(text, block_id, *destination, arguments, analysis, state);
         }
@@ -84,58 +129,36 @@ pub(crate) fn lower_call_instruction(
             );
         }
         "Date.Parse" => {
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_DATE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_catalog::text("llvm", "msg.date_must_be_yyyy_mm_dd").into()),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_DATE_PARSE.call([v(arguments[0]), trap]),
+            let call = TEMPORAL_DATE_PARSE.call([v(arguments[0])]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                &[DiagId::INVALID_DATE],
             );
         }
         "Time.Parse" => {
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_TIME,
-                    vec![(
-                        "message",
-                        Fact::Text(
-                            bn_catalog::text("llvm", "msg.time_must_be_hh_mm_ss_mmm").into(),
-                        ),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIME_PARSE.call([v(arguments[0]), trap]),
+            let call = TEMPORAL_TIME_PARSE.call([v(arguments[0])]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                &[DiagId::INVALID_TIME],
             );
         }
         "Timestamp.Parse" => {
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::PARSE_ERROR,
-                    vec![(
-                        "message",
-                        Fact::Text(
-                            bn_catalog::text("llvm", "msg.invalid_rfc_3339_timestamp").into(),
-                        ),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIMESTAMP_PARSE.call([v(arguments[0]), trap]),
+            let call = TEMPORAL_TIMESTAMP_PARSE.call([v(arguments[0])]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                &[DiagId::PARSE_ERROR],
             );
         }
         "Timestamp.Format" => {
@@ -146,20 +169,14 @@ pub(crate) fn lower_call_instruction(
                 )
             });
             let value = helpers::extend_to_i64(text, arguments[0], arg_ty);
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::FORMAT_OUT_OF_RANGE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_core_text::civil::RANGE_ERROR.into()),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIMESTAMP_FORMAT.call([value, trap]),
+            let call = TEMPORAL_TIMESTAMP_FORMAT.call([value]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                &[DiagId::FORMAT_OUT_OF_RANGE],
             );
         }
         "TimeZone.Offset" => {
@@ -170,20 +187,14 @@ pub(crate) fn lower_call_instruction(
                 )
             });
             let ts = helpers::extend_to_i64(text, arguments[1], arg_ty);
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_TIMEZONE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_catalog::text("temporal", "msg.invalid_timezone_2").into()),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIMEZONE_OFFSET.call([v(arguments[0]), ts, trap]),
+            let call = TEMPORAL_TIMEZONE_OFFSET.call([v(arguments[0]), ts]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                ZONE_FAILURES,
             );
         }
         "TimeZone.IsDST" => {
@@ -194,22 +205,9 @@ pub(crate) fn lower_call_instruction(
                 )
             });
             let ts = helpers::extend_to_i64(text, arguments[1], arg_ty);
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_TIMEZONE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_catalog::text("temporal", "msg.invalid_timezone_2").into()),
-                    )],
-                )
-                .0,
-            );
             let call_res = format!("dst_res{}", destination.0);
-            text.assign(
-                call_res.clone(),
-                TEMPORAL_TIMEZONE_IS_DST.call([v(arguments[0]), ts, trap]),
-            );
+            let call = TEMPORAL_TIMEZONE_IS_DST.call([v(arguments[0]), ts]);
+            emit_temporal(text, block_id, state, &call_res, call, ZONE_FAILURES);
             text.assign(
                 format!("v{}", destination.0),
                 I::icmp(ICmpCond::Ne, T::I32, O::reg(call_res), O::int(0)),
@@ -223,42 +221,29 @@ pub(crate) fn lower_call_instruction(
                 )
             });
             let ts = helpers::extend_to_i64(text, arguments[0], arg_ty);
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_TIMEZONE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_catalog::text("temporal", "msg.invalid_timezone_2").into()),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIMESTAMP_AT_ZONE.call([ts, v(arguments[1]), trap]),
+            let call = TEMPORAL_TIMESTAMP_AT_ZONE.call([ts, v(arguments[1])]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                ZONE_FAILURES,
             );
         }
         "Timestamp.FromLocal" => {
-            let trap = O::global(
-                traps::trap_symbol(
-                    state,
-                    bn_diag::DiagId::INVALID_TIMEZONE,
-                    vec![(
-                        "message",
-                        Fact::Text(bn_catalog::text("temporal", "msg.invalid_timezone_2").into()),
-                    )],
-                )
-                .0,
-            );
-            text.assign(
-                format!("v{}", destination.0),
-                TEMPORAL_TIMESTAMP_FROM_LOCAL.call([
-                    v(arguments[0]),
-                    v(arguments[1]),
-                    v(arguments[2]),
-                    trap,
-                ]),
+            let call = TEMPORAL_TIMESTAMP_FROM_LOCAL.call([
+                v(arguments[0]),
+                v(arguments[1]),
+                v(arguments[2]),
+            ]);
+            emit_temporal(
+                text,
+                block_id,
+                state,
+                &format!("v{}", destination.0),
+                call,
+                ZONE_FAILURES,
             );
         }
         "VAL" => {
@@ -290,9 +275,10 @@ pub(crate) fn lower_call_instruction(
                 format!("ascmessage{dest}"),
                 I::select(r("error"), T::Ptr, message, O::null()),
             );
+            let failure = O::int(i64::from(bn_core_text::builtin::EMPTY_STRING));
             text.assign(
                 format!("ascpayload{dest}"),
-                I::select(r("error"), T::I64, O::int(1), r("code")),
+                I::select(r("error"), T::I64, failure, r("code")),
             );
             let operation = crate::layout::string_payload(".bn_asc_operation");
             emit_wrapped_error(text, "asc", dest, r("message"), operation);
@@ -317,9 +303,10 @@ pub(crate) fn lower_call_instruction(
                 format!("charvalue{dest}"),
                 I::select(r("error"), T::Ptr, message, r("ptr")),
             );
+            let failure = O::int(i64::from(bn_core_text::builtin::INVALID_SCALAR));
             text.assign(
                 format!("charpayload{dest}"),
-                I::select(r("error"), T::I64, O::int(1), O::int(0)),
+                I::select(r("error"), T::I64, failure, O::int(0)),
             );
             let operation = crate::layout::string_payload(".bn_char_operation");
             emit_wrapped_error(text, "char", dest, r("value"), operation);

@@ -113,13 +113,15 @@ pub extern "C" fn bn_rt_net_tcp_connect(
     timeout_ms: i32,
     out: *mut i64,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.TCPConnect";
-    status(
-        endpoint_argument(address, port, OPERATION, "connect")
-            .and_then(|endpoint| net::tcp_connect(endpoint, timeout_ms.into()))
-            .and_then(|stream| store(Handle::TcpStream(stream), OPERATION, "connect"))
-            .map(|handle| write_out(out, handle)),
-    )
+    guarded(OnPanic::Fail("member.tcp.connect", 1), || {
+        const OPERATION: &str = "HOST.Net.TCPConnect";
+        status(
+            endpoint_argument(address, port, OPERATION, "connect")
+                .and_then(|endpoint| net::tcp_connect(endpoint, timeout_ms.into()))
+                .and_then(|stream| store(Handle::TcpStream(stream), OPERATION, "connect"))
+                .map(|handle| write_out(out, handle)),
+        )
+    })
 }
 
 /// `HOST.Net.TCPListen` on one endpoint: `out` receives the listener handle.
@@ -131,39 +133,45 @@ pub extern "C" fn bn_rt_net_tcp_listen_with_backlog(
     backlog: i32,
     out: *mut i64,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.TCPListen";
-    status(
-        endpoint_argument(address, port, OPERATION, "listen")
-            .and_then(|endpoint| net::tcp_listen(&[endpoint], backlog.into()))
-            .and_then(|listeners| {
-                let listener = listeners.into_iter().next().ok_or_else(|| {
-                    NetError::new(
-                        OPERATION,
-                        "listen",
-                        Failure::InvalidArgument("the listener set is empty".into()),
-                    )
-                })?;
-                store(Handle::TcpListener(listener), OPERATION, "listen")
-            })
-            .map(|handle| write_out(out, handle)),
-    )
+    guarded(OnPanic::Fail("member.tcp.listen", 1), || {
+        const OPERATION: &str = "HOST.Net.TCPListen";
+        status(
+            endpoint_argument(address, port, OPERATION, "listen")
+                .and_then(|endpoint| net::tcp_listen(&[endpoint], backlog.into()))
+                .and_then(|listeners| {
+                    let listener = listeners.into_iter().next().ok_or_else(|| {
+                        NetError::new(
+                            OPERATION,
+                            "listen",
+                            Failure::InvalidArgument("the listener set is empty".into()),
+                        )
+                    })?;
+                    store(Handle::TcpListener(listener), OPERATION, "listen")
+                })
+                .map(|handle| write_out(out, handle)),
+        )
+    })
 }
 
 /// `HOST.Net.TCPListener.Accept`: `out` receives the stream handle.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_tcp_accept(handle: i64, timeout_ms: i32, out: *mut i64) -> i32 {
-    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT;
-    status(
-        authorized(OPERATION, "accept a connection")
-            .and_then(|()| {
-                with_listener(handle, |listeners| {
-                    net::tcp_accept(listeners, timeout_ms.into())
+    guarded(OnPanic::Fail("member.tcp.listener_accept", 1), || {
+        const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_LISTENER_ACCEPT;
+        status(
+            authorized(OPERATION, "accept a connection")
+                .and_then(|()| {
+                    with_listener(handle, |listeners| {
+                        net::tcp_accept(listeners, timeout_ms.into())
+                    })
                 })
-            })
-            .and_then(|stream| store(Handle::TcpStream(stream), OPERATION, "accept a connection"))
-            .map(|handle| write_out(out, handle)),
-    )
+                .and_then(|stream| {
+                    store(Handle::TcpStream(stream), OPERATION, "accept a connection")
+                })
+                .map(|handle| write_out(out, handle)),
+        )
+    })
 }
 
 /// `HOST.Net.TCPListener.LocalEndpoint`.
@@ -174,9 +182,14 @@ pub extern "C" fn bn_rt_net_tcp_listener_local_endpoint(
     out_address: *mut *mut c_char,
     out_port: *mut i32,
 ) -> i32 {
-    status(
-        with_listener_ref(handle, net::listener_endpoint)
-            .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
+    guarded(
+        OnPanic::Fail("member.tcp.listener_local_endpoint", 1),
+        || {
+            status(
+                with_listener_ref(handle, net::listener_endpoint)
+                    .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
+            )
+        },
     )
 }
 
@@ -188,10 +201,12 @@ pub extern "C" fn bn_rt_net_tcp_stream_local_endpoint(
     out_address: *mut *mut c_char,
     out_port: *mut i32,
 ) -> i32 {
-    status(
-        with_stream_ref(handle, |stream| net::tcp_endpoint(stream, false))
-            .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
-    )
+    guarded(OnPanic::Fail("member.tcp.stream_local_endpoint", 1), || {
+        status(
+            with_stream_ref(handle, |stream| net::tcp_endpoint(stream, false))
+                .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
+        )
+    })
 }
 
 /// `HOST.Net.TCPStream.RemoteEndpoint`.
@@ -202,9 +217,14 @@ pub extern "C" fn bn_rt_net_tcp_stream_remote_endpoint(
     out_address: *mut *mut c_char,
     out_port: *mut i32,
 ) -> i32 {
-    status(
-        with_stream_ref(handle, |stream| net::tcp_endpoint(stream, true))
-            .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
+    guarded(
+        OnPanic::Fail("member.tcp.stream_remote_endpoint", 1),
+        || {
+            status(
+                with_stream_ref(handle, |stream| net::tcp_endpoint(stream, true))
+                    .map(|endpoint| write_endpoint(endpoint, out_address, out_port)),
+            )
+        },
     )
 }
 
@@ -217,25 +237,27 @@ pub extern "C" fn bn_rt_net_tcp_read(
     length: i32,
     out_read: *mut i32,
 ) -> i32 {
-    const OPERATION: &str = "HOST.Net.TCPStream.Read";
-    write_out(out_read, 0);
-    status(
-        authorized(OPERATION, bn_catalog::text("net", "action.tcp_read"))
-            .and_then(|()| {
-                // The emitted code checked `length` against the buffer; the
-                // core checks the per-call bound.
-                let length = usize::try_from(length).unwrap_or(0);
-                let slice: &mut [u8] = if length == 0 || buffer.is_null() {
-                    &mut []
-                } else {
-                    // SAFETY: emitted code passes a live buffer of `length`
-                    // bytes (the BYTE vector's fat pointer).
-                    unsafe { std::slice::from_raw_parts_mut(buffer, length) }
-                };
-                with_stream(handle, |stream| net::tcp_read(stream, slice))
-            })
-            .map(|read| write_out(out_read, i32::try_from(read).unwrap_or(i32::MAX))),
-    )
+    guarded(OnPanic::Fail("member.tcp.stream_read", 1), || {
+        const OPERATION: &str = "HOST.Net.TCPStream.Read";
+        write_out(out_read, 0);
+        status(
+            authorized(OPERATION, bn_catalog::text("net", "action.tcp_read"))
+                .and_then(|()| {
+                    // The emitted code checked `length` against the buffer; the
+                    // core checks the per-call bound.
+                    let length = usize::try_from(length).unwrap_or(0);
+                    let slice: &mut [u8] = if length == 0 || buffer.is_null() {
+                        &mut []
+                    } else {
+                        // SAFETY: emitted code passes a live buffer of `length`
+                        // bytes (the BYTE vector's fat pointer).
+                        unsafe { std::slice::from_raw_parts_mut(buffer, length) }
+                    };
+                    with_stream(handle, |stream| net::tcp_read(stream, slice))
+                })
+                .map(|read| write_out(out_read, i32::try_from(read).unwrap_or(i32::MAX))),
+        )
+    })
 }
 
 /// `HOST.Net.TCPStream.Write`: `out_written` receives the bytes written.
@@ -247,48 +269,56 @@ pub extern "C" fn bn_rt_net_tcp_write(
     length: i32,
     out_written: *mut i32,
 ) -> i32 {
-    const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE;
-    write_out(out_written, 0);
-    status(
-        authorized(OPERATION, "write to the TCP stream")
-            .and_then(|()| {
-                let length = usize::try_from(length).unwrap_or(0);
-                let slice: &[u8] = if length == 0 || buffer.is_null() {
-                    &[]
-                } else {
-                    // SAFETY: emitted code passes a live buffer of `length`
-                    // bytes (the BYTE vector's fat pointer).
-                    unsafe { std::slice::from_raw_parts(buffer, length) }
-                };
-                with_stream(handle, |stream| net::tcp_write(stream, slice))
-            })
-            .map(|written| write_out(out_written, i32::try_from(written).unwrap_or(i32::MAX))),
-    )
+    guarded(OnPanic::Fail("member.tcp.stream_write", 1), || {
+        const OPERATION: &str = bn_catalog::modules::OPERATION_NET_TCP_STREAM_WRITE;
+        write_out(out_written, 0);
+        status(
+            authorized(OPERATION, "write to the TCP stream")
+                .and_then(|()| {
+                    let length = usize::try_from(length).unwrap_or(0);
+                    let slice: &[u8] = if length == 0 || buffer.is_null() {
+                        &[]
+                    } else {
+                        // SAFETY: emitted code passes a live buffer of `length`
+                        // bytes (the BYTE vector's fat pointer).
+                        unsafe { std::slice::from_raw_parts(buffer, length) }
+                    };
+                    with_stream(handle, |stream| net::tcp_write(stream, slice))
+                })
+                .map(|written| write_out(out_written, i32::try_from(written).unwrap_or(i32::MAX))),
+        )
+    })
 }
 
 /// `HOST.Net.TCPStream.SetTimeouts`: read and write timeouts in ms.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_tcp_set_timeouts(handle: i64, read_ms: i32, write_ms: i32) -> i32 {
-    status(with_stream_ref(handle, |stream| {
-        net::tcp_set_timeouts(stream, read_ms.into(), write_ms.into())
-    }))
+    guarded(OnPanic::Fail("member.tcp.set_timeouts", 1), || {
+        status(with_stream_ref(handle, |stream| {
+            net::tcp_set_timeouts(stream, read_ms.into(), write_ms.into())
+        }))
+    })
 }
 
 /// `HOST.Net.TCPStream.ShutdownRead`.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_tcp_shutdown_read(handle: i64) -> i32 {
-    status(with_stream_ref(handle, |stream| {
-        net::tcp_shutdown(stream, true)
-    }))
+    guarded(OnPanic::Fail("member.tcp.shutdown_read", 1), || {
+        status(with_stream_ref(handle, |stream| {
+            net::tcp_shutdown(stream, true)
+        }))
+    })
 }
 
 /// `HOST.Net.TCPStream.ShutdownWrite`.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_net_tcp_shutdown_write(handle: i64) -> i32 {
-    status(with_stream_ref(handle, |stream| {
-        net::tcp_shutdown(stream, false)
-    }))
+    guarded(OnPanic::Fail("member.tcp.shutdown_write", 1), || {
+        status(with_stream_ref(handle, |stream| {
+            net::tcp_shutdown(stream, false)
+        }))
+    })
 }

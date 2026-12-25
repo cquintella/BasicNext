@@ -7,20 +7,22 @@ use std::ffi::{c_char, c_void};
 use std::io::Write as _;
 
 use bn_abi::callback::{BnCallbackBytes, BnCallbackPayload, BnCallbackValue, BnCallbackValueKind};
-use bn_ir::{Module, ModuleId};
+use bn_ir::{Module, ModuleId, ValidatedModule};
 use bn_types::Type;
 
 pub(crate) struct AsyncTaskContext {
-    pub(crate) module: Module,
+    pub(crate) module: ValidatedModule,
     pub(crate) task: String,
     pub(crate) arguments: Vec<bn_value::Value>,
+    /// The library object of each argument that names one, held for the task.
+    pub(crate) shares: Vec<Option<bn_rt::arc::LibraryShare>>,
     pub(crate) host: crate::HostEnv,
     pub(crate) output_sink: Option<crate::task_output::TaskOutput>,
 }
 
 /// Context for a library callback executed in an isolated interpreter.
 pub(crate) struct CallbackContext {
-    pub(crate) module: Module,
+    pub(crate) module: ValidatedModule,
     pub(crate) task: String,
     pub(crate) handle_params: Vec<Option<(String, String)>>,
     pub(crate) host: crate::HostEnv,
@@ -138,65 +140,67 @@ pub(crate) fn callback_handle_params(module: &Module, task: &str) -> Vec<Option<
         .collect()
 }
 
-pub(crate) fn run_async_task(
-    task_ctx: &AsyncTaskContext,
-) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+/// Runs a task; `Err` holds the `Cause` of the diagnostic that ended it.
+pub(crate) fn run_async_task(task_ctx: &AsyncTaskContext) -> Result<crate::Flow, String> {
     #[cfg(test)]
     panic_test::fire(&task_ctx.task);
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
     let outcome = captured.capture(|| {
-        crate::execute_named_with_host(
+        crate::execute_named_flow_with_host(
             &task_ctx.module,
             &task_ctx.task,
             task_ctx.arguments.clone(),
+            &task_ctx.shares,
             &mut input,
             &mut output,
             &task_ctx.host,
         )
     });
+    let outcome =
+        outcome.map_err(|diagnostic| task_ctx.host.run_failures.end_run(diagnostic, &captured));
     flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
     outcome
 }
 
+/// Runs a callback; `Err` holds the `Cause` of the diagnostic that ended it.
 pub(crate) fn run_library_callback(
     task_ctx: &CallbackContext,
     resolved_args: Vec<crate::CallbackArgument>,
-) -> Result<bn_value::Value, bn_diag::Diagnostic> {
+) -> Result<crate::Flow, String> {
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
     let captured = crate::task_output::TaskOutput::default();
     let mut output = captured.writer(bn_ir::OutputStream::Standard);
-    crate::validate_module(task_ctx.module.clone()).and_then(|validated| {
-        let Some(function) = validated
-            .as_module()
-            .functions
-            .iter()
-            .find(|function| function.name == task_ctx.task)
-        else {
-            return Err(crate::runtime_error(
-                bn_diag::DiagId::FUNCTION_NOT_FOUND,
-                bn_catalog::fill(
-                    "frontend",
-                    "msg.function_not_found",
-                    &[("name", &task_ctx.task)],
-                ),
-                crate::default_span(),
-            ));
-        };
-        let res = captured.capture(|| {
+    let functions = &task_ctx.module.functions;
+    let outcome = match functions
+        .iter()
+        .find(|function| function.name == task_ctx.task)
+    {
+        Some(function) => captured.capture(|| {
             crate::execute_callback_with_host(
-                validated.as_module(),
+                &task_ctx.module,
                 function,
                 resolved_args,
                 &mut input,
                 &mut output,
                 &task_ctx.host,
             )
-        });
-        flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
-        res
-    })
+        }),
+        None => Err(crate::runtime_error(
+            bn_diag::DiagId::FUNCTION_NOT_FOUND,
+            bn_catalog::fill(
+                "frontend",
+                "msg.function_not_found",
+                &[("name", &task_ctx.task)],
+            ),
+            crate::default_span(),
+        )),
+    };
+    let outcome =
+        outcome.map_err(|diagnostic| task_ctx.host.run_failures.end_run(diagnostic, &captured));
+    flush_captured_output(task_ctx.output_sink.as_ref(), &captured);
+    outcome
 }
 
 /// Converts a [`BnCallbackValueKind`] result from a callback wait back into

@@ -26,10 +26,7 @@ fn at(line: usize, end_line: usize) -> Span {
         line,
         column,
     };
-    Span {
-        start: position(line, 2, 10),
-        end: position(end_line, 5, 40),
-    }
+    Span::new(position(line, 2, 10), position(end_line, 5, 40))
 }
 
 fn entry(function: &str, depth: usize, line: usize) -> Event {

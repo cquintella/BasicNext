@@ -18,6 +18,7 @@
 
 pub mod entry;
 mod kind;
+mod library_files;
 #[cfg(unix)]
 pub mod secure;
 
@@ -26,3 +27,4 @@ pub use entry::{
     is_directory, move_entry, open_new, remove_directory, set_current_directory,
 };
 pub use kind::{EntryKind, OpenMode, PolicyRefusal, denied, is_policy_refusal};
+pub use library_files::{HostFiles, MAX_OPEN_LIBRARY_FILES, NO_FILE, OpenFile, Reservation};

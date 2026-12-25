@@ -101,6 +101,10 @@ impl InteractiveSession {
         &self.host
     }
 
+    pub(crate) const fn host_env_mut(&mut self) -> &mut HostEnv {
+        &mut self.host
+    }
+
     /// Registers the provider of a library loaded after the session began (a
     /// dynamic provider a later turn imports): the host keeps its factory, so
     /// [`Self::reset`] restores it, and the session holds an instance from
@@ -238,7 +242,8 @@ impl InteractiveSession {
         let session_captured = session_bindings.clone();
 
         // 3. Move session state into Executor
-        bn_rt::policy::install(self.host.policy());
+        let policy = self.host.policy_for(module);
+        bn_rt::policy::install(&policy);
         let statics = std::mem::take(&mut self.state.statics);
         let class_init = std::mem::take(&mut self.state.class_init);
         let arc = std::mem::take(&mut self.state.arc);
@@ -249,13 +254,15 @@ impl InteractiveSession {
         let hosts = std::mem::take(&mut self.hosts);
 
         let mut executor = Executor {
-            module,
-            callees: std::cell::OnceCell::new(),
+            text_position: std::cell::RefCell::new(crate::TextPositions::new()),
+            module: validated,
+            policy,
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
             output,
             async_output: crate::task_output::TaskOutput::default(),
+            callback_output: crate::task_output::TaskOutput::default(),
             host: &self.host,
             stop_code: None,
             unwinding: None,
@@ -280,6 +287,7 @@ impl InteractiveSession {
             session_bindings,
             session_captured_symbols: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
+            borrowed_callback_handles: HashMap::new(),
         };
 
         let _keyboard_guard = KeyboardTurnGuard;
@@ -389,7 +397,7 @@ impl InteractiveSession {
         for bits in &failed_live {
             if !backup_live.contains(bits) {
                 let oid = bn_rt::arc::ObjectId::from_bits(*bits);
-                if let Some((destructor, payload)) = failed_arc.library_destructor(oid) {
+                if let Some((destructor, payload)) = failed_arc.end_library_object(oid) {
                     bn_abi::run_library_destructor(destructor, payload);
                 }
             }

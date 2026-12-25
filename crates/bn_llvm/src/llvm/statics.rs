@@ -10,6 +10,8 @@
 //! Every global here is `thread_local`, so concurrent tasks never share a
 //! field. Queues reuse worker threads, so the trampoline also calls the
 //! reset before each task, as `bni` starts each task on a fresh module copy.
+//! A library callback may run on the thread of the program that called the
+//! library, so its trampoline saves the globals first and restores them last.
 //! The reset, not the initializer, stores a value that holds the address of
 //! another global (vector rows, a `STRUCT` block): a thread-local address is
 //! per thread, not a link-time constant.
@@ -22,6 +24,8 @@ use crate::ir::{
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) const STATICS_RESET: &str = "bn_statics_reset";
+const STATICS_SAVE: &str = "bn_statics_save";
+const STATICS_RESTORE: &str = "bn_statics_restore";
 pub(crate) const STATICS_ACCOUNT: &str = "bn_statics_account";
 
 /// Each `STATIC` global (name without `@`), its type, and its value before
@@ -44,12 +48,9 @@ impl StaticState {
             .flat_map(|block| &block.instructions)
         {
             match instruction {
-                Instruction::LoadStatic {
-                    class, field, ty, ..
-                }
-                | Instruction::StoreStatic {
-                    class, field, ty, ..
-                } => {
+                Instruction::LoadStatic { target, ty, .. }
+                | Instruction::StoreStatic { target, ty, .. } => {
+                    let bn_ir::StaticRef { class, field } = &**target;
                     if let Some(globals) = field_globals(module, class, field, ty) {
                         fields.insert((class.clone(), field.clone()), globals);
                     }
@@ -108,6 +109,57 @@ impl StaticState {
 
         if self.has_counted_library_roots() {
             self.emit_account(text, module);
+        }
+    }
+
+    /// The block that keeps every global while a callback runs on its own copy.
+    fn block(&self) -> T {
+        T::Struct(self.globals.iter().map(|(_, ty, _)| ty.clone()).collect())
+    }
+
+    /// The size of [`Self::block`] in bytes, which the target decides.
+    pub(crate) fn emit_block_bytes(&self, text: &mut crate::ir::LlvmModule) -> O {
+        if self.is_empty() {
+            return O::int(0);
+        }
+        text.assign(
+            "statics_end",
+            I::gep(self.block(), O::null(), vec![(T::I64, O::int(1))]),
+        );
+        let end = I::cast(CastOp::PtrToInt, T::Ptr, O::reg("statics_end"), T::I64);
+        text.assign("statics_bytes", end);
+        O::reg("statics_bytes")
+    }
+
+    /// Defines the two functions that copy every global to a block and back.
+    /// The globals keep their addresses, so a value that points into one stays
+    /// right.
+    pub(crate) fn emit_exchange(&self, text: &mut crate::ir::LlvmModule) {
+        for (symbol, saves) in [(STATICS_SAVE, true), (STATICS_RESTORE, false)] {
+            let params = vec![(T::Ptr, "block".to_owned())];
+            let mut function = LlvmFunction::new_definition(symbol, T::Void, params);
+            function.set_linkage("private");
+            text.blank();
+            text.begin_function(function);
+            for (index, (name, ty, _)) in self.globals.iter().enumerate() {
+                let place = format!("place{index}");
+                let field = vec![(T::I64, O::int(0)), (T::I32, O::uint(index as u64))];
+                text.assign(&place, I::gep(self.block(), O::reg("block"), field));
+                let end = format!("end{index}");
+                let next = vec![(T::I64, O::int(1))];
+                text.assign(&end, I::gep(ty.clone(), O::null(), next));
+                let bytes = format!("bytes{index}");
+                let size = I::cast(CastOp::PtrToInt, T::Ptr, O::reg(&end), T::I64);
+                text.assign(&bytes, size);
+                let (target, source) = if saves {
+                    (O::reg(&place), O::global(name))
+                } else {
+                    (O::global(name), O::reg(&place))
+                };
+                vectors::memcpy(text, target, source, O::reg(&bytes));
+            }
+            text.emit(I::Ret { val: None });
+            text.end_function();
         }
     }
 
@@ -183,6 +235,14 @@ pub(crate) fn has_counted_library_statics(module: &Module) -> bool {
 
 pub(crate) fn reset_call() -> I {
     I::call(T::Void, STATICS_RESET, Vec::new())
+}
+
+pub(crate) fn save_call(block: O) -> I {
+    I::call(T::Void, STATICS_SAVE, vec![(T::Ptr, block)])
+}
+
+pub(crate) fn restore_call(block: O) -> I {
+    I::call(T::Void, STATICS_RESTORE, vec![(T::Ptr, block)])
 }
 
 pub(crate) fn account_call() -> I {

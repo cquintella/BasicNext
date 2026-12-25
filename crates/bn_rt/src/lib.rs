@@ -38,6 +38,7 @@ pub mod arc_abi;
 pub mod civil;
 mod clock;
 mod console;
+mod copy_end_abi;
 pub mod cpu;
 pub mod env;
 pub mod error_abi;
@@ -58,6 +59,7 @@ pub use bn_core_net as net;
 mod net_abi;
 pub mod policy;
 pub mod secure_fs;
+mod socket_quota_abi;
 pub mod static_file;
 pub mod string;
 pub mod task_abi;
@@ -590,31 +592,6 @@ pub extern "C" fn bn_rt_keyboard_flush() -> i32 {
         crate::error_abi::clear_error_report();
         keyboard_status(bn_catalog::keyboard::OP_FLUSH, keyboard_abi::keyboard_flush)
     })
-}
-
-/// Reserves one slot against `max_sockets` in `bn_rt`'s `bn_core_net` quota counter.
-/// Sibling static archives call this over the C ABI so all sockets share one quota.
-#[cfg(feature = "net")]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_net_socket_acquire(max_sockets: usize) -> i32 {
-    i32::from(bn_core_net::try_acquire_local_socket(max_sockets))
-}
-
-/// Releases one slot reserved via [`bn_rt_net_socket_acquire`].
-#[cfg(feature = "net")]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_net_socket_release() {
-    bn_core_net::release_local_socket();
-}
-
-/// Returns the active socket count tracked by `bn_rt`'s `bn_core_net` quota counter.
-#[cfg(feature = "net")]
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_net_socket_active_count() -> usize {
-    bn_core_net::local_socket_count()
 }
 
 /// Held by a network test: serializes the tests that open sockets and keeps

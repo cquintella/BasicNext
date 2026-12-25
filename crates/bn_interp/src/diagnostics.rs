@@ -83,20 +83,20 @@ pub(crate) fn integer_overflow(span: Span) -> Diagnostic {
 
 #[must_use]
 pub fn default_span() -> Span {
-    Span {
-        start: bn_source::Position {
+    Span::new(
+        bn_source::Position {
             source_id: bn_source::Position::UNKNOWN_SOURCE,
             revision: bn_source::Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: bn_source::Position {
+        bn_source::Position {
             source_id: bn_source::Position::UNKNOWN_SOURCE,
             revision: bn_source::Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-    }
+    )
 }

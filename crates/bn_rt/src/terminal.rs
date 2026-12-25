@@ -496,6 +496,35 @@ fn register_atexit(hook: extern "C" fn()) {
     unsafe { libc::atexit(hook) };
 }
 
+/// Makes a write to a pipe or a socket whose other end left an error of that
+/// write in a compiled program, as under `bni`. Standard output and standard
+/// error still end the program: see [`end_by_broken_pipe`].
+pub(crate) fn ignore_broken_pipe() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            posix_signal::ignore_broken_pipe();
+            register_atexit(flush_at_exit);
+        });
+    }
+}
+
+/// Flushes standard output while a closed pipe can still end the program; the
+/// C library's own flush, after this one, would drop the failure.
+#[cfg(unix)]
+extern "C" fn flush_at_exit() {
+    let _ = crate::console::libc_fflush();
+}
+
+/// Ends a compiled program whose standard output or standard error lost its
+/// reader, as the default action of `SIGPIPE` does. Returns where that signal
+/// was not set aside by [`ignore_broken_pipe`].
+pub(crate) fn end_by_broken_pipe() {
+    #[cfg(unix)]
+    posix_signal::end_by_broken_pipe();
+}
+
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).
 pub(crate) fn raise_sigint() {
     #[cfg(unix)]

@@ -56,7 +56,7 @@ impl Parser<'_> {
             if self.keyword("END") {
                 self.take();
                 let end = self.end_word()?;
-                let position = self.previous().span.end;
+                let position = self.previous().span.end();
                 if end != outer_end {
                     return Err(self.error(format!("expected END {outer_end}, found END {end}")));
                 }
@@ -93,12 +93,9 @@ impl Parser<'_> {
                 }
                 let parameters = self.member_function_parameters()?;
                 let signature = self.member_function_signature()?;
-                let start = self.take().span.start;
+                let start = self.take().span.start();
                 self.consume_to_newline()?;
-                let span = Span {
-                    start,
-                    end: self.previous().span.end,
-                };
+                let span = Span::new(start, self.previous().span.end());
                 statements.push(crate::ast::Statement::MemberFunction {
                     name,
                     visibility,
@@ -117,7 +114,7 @@ impl Parser<'_> {
     }
 
     fn class_method(&mut self) -> Result<crate::ast::Statement, Diagnostic> {
-        let start = self.peek().span.start;
+        let start = self.peek().span.start();
         let name = self.member_function_name()?;
         let (visibility, is_static) = self.member_modifiers();
         let is_override = self.override_modifier()?;
@@ -125,10 +122,7 @@ impl Parser<'_> {
         let signature = self.member_function_signature()?;
         self.consume_to_newline()?;
         if self.is_bodyless_class_member() {
-            let span = Span {
-                start,
-                end: self.previous().span.end,
-            };
+            let span = Span::new(start, self.previous().span.end());
             return Ok(crate::ast::Statement::MemberFunction {
                 name,
                 visibility,
@@ -141,7 +135,7 @@ impl Parser<'_> {
             });
         }
         let (end, body) = self.block("FUNCTION")?;
-        let span = Span { start, end };
+        let span = Span::new(start, end);
         Ok(crate::ast::Statement::MemberFunction {
             name,
             visibility,
@@ -169,13 +163,13 @@ impl Parser<'_> {
             return false;
         };
         match &first.kind {
-            TokenKind::Keyword(word) if word == "END" => !matches!(
+            TokenKind::Keyword(word) if *word == "END" => !matches!(
                 self.tokens.get(cursor + 1).map(|token| &token.kind),
-                Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
             ),
             TokenKind::Keyword(word)
                 if matches!(
-                    word.as_str(),
+                    *word,
                     "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE" | "FUNCTION"
                 ) =>
             {
@@ -184,12 +178,12 @@ impl Parser<'_> {
             TokenKind::Identifier(_)
                 if matches!(
                     self.tokens.get(cursor + 1).map(|token| &token.kind),
-                    Some(TokenKind::Keyword(next)) if next == "AS"
+                    Some(TokenKind::Keyword(next)) if *next == "AS"
                 ) =>
             {
                 true
             }
-            TokenKind::Keyword(word) if word == "CONST" => {
+            TokenKind::Keyword(word) if *word == "CONST" => {
                 !self.has_matching_end_function_in_class(cursor)
             }
             _ => false,
@@ -200,23 +194,23 @@ impl Parser<'_> {
         while let Some(token) = self.tokens.get(cursor) {
             match &token.kind {
                 TokenKind::Eof => return false,
-                TokenKind::Keyword(word) if word == "END" => {
+                TokenKind::Keyword(word) if *word == "END" => {
                     if matches!(
                         self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if next == "FUNCTION"
+                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
                     ) {
                         return true;
                     }
                     if matches!(
                         self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if next == "CLASS"
+                        Some(TokenKind::Keyword(next)) if *next == "CLASS"
                     ) {
                         return false;
                     }
                 }
                 TokenKind::Keyword(word)
                     if matches!(
-                        word.as_str(),
+                        *word,
                         "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE" | "FUNCTION"
                     ) =>
                 {
@@ -244,7 +238,7 @@ impl Parser<'_> {
         } else {
             None
         };
-        let start = self.take().span.start;
+        let start = self.take().span.start();
         self.consume_to_newline()?;
         let mut repeat_condition = None;
         let (end, body) = if kind == "REPEAT" {
@@ -257,13 +251,13 @@ impl Parser<'_> {
             if self.end_word()? != "REPEAT" {
                 return Err(self.error("expected END REPEAT"));
             }
-            let end = self.previous().span.end;
+            let end = self.previous().span.end();
             self.newline()?;
             (end, body)
         } else {
             self.block(kind)?
         };
-        let span = Span { start, end };
+        let span = Span::new(start, end);
         Ok(match kind {
             "WHILE" => crate::ast::Statement::While {
                 condition: condition.expect("while condition"),
@@ -298,8 +292,9 @@ impl Parser<'_> {
             TokenKind::Identifier(name) => Ok((name.clone(), token.span)),
             _ => Err(self.error("expected FOR variable name")),
         };
-        let is_as = |token: &Token| matches!(&token.kind, TokenKind::Keyword(word) if word == "AS");
-        if matches!(line.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if word == "EACH")
+        let is_as =
+            |token: &Token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS");
+        if matches!(line.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "EACH")
         {
             let variable_token = line
                 .get(2)
@@ -307,7 +302,7 @@ impl Parser<'_> {
             let (variable, variable_span) = name(variable_token)?;
             let in_index = line
                 .iter()
-                .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "IN"))
+                .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "IN"))
                 .ok_or_else(|| {
                     self.error(bn_catalog::text("frontend", "msg.expected_in_in_for_each"))
                 })?;
@@ -341,11 +336,11 @@ impl Parser<'_> {
             .ok_or_else(|| self.error("expected = in FOR"))?;
         let to = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "TO"))
+            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "TO"))
             .ok_or_else(|| self.error("expected TO in FOR"))?;
         let step = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "STEP"));
+            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "STEP"));
         let type_ref = if line.get(2).is_some_and(is_as) {
             if equal <= 3 {
                 return Err(self.error(bn_catalog::text(
@@ -384,41 +379,40 @@ impl Parser<'_> {
         let line = self.line_tokens();
         let then = line
             .iter()
-            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "THEN"))
+            .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "THEN"))
             .ok_or_else(|| self.error("expected THEN after IF condition"))?;
         let condition = self.expression_in(&line[1..then])?;
-        let start = self.take().span.start;
+        let start = self.take().span.start();
         if then + 1 < line.len() {
             let else_index = line[then + 1..]
                 .iter()
-                .position(|token| matches!(&token.kind, TokenKind::Keyword(word) if word == "ELSE"))
+                .position(
+                    |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "ELSE"),
+                )
                 .map(|index| index + then + 1);
             let true_end = else_index.unwrap_or(line.len());
             let true_statement = self.inline_simple_statement(&line[then + 1..true_end])?;
             let otherwise = if let Some(index) = else_index {
                 Some(crate::ast::Block {
                     statements: vec![self.inline_simple_statement(&line[index + 1..])?],
-                    span: Span {
-                        start,
-                        end: line.last().expect("if line").span.end,
-                    },
+                    span: Span::new(start, line.last().expect("if line").span.end()),
                 })
             } else {
                 None
             };
-            let end = line.last().expect("if line").span.end;
+            let end = line.last().expect("if line").span.end();
             self.consume_to_newline()?;
             return Ok(crate::ast::Statement::If {
                 branches: vec![crate::ast::IfBranch {
                     condition,
                     body: crate::ast::Block {
                         statements: vec![true_statement],
-                        span: Span { start, end },
+                        span: Span::new(start, end),
                     },
-                    span: Span { start, end },
+                    span: Span::new(start, end),
                 }],
                 otherwise,
-                span: Span { start, end },
+                span: Span::new(start, end),
             });
         }
         self.consume_to_newline()?;
@@ -427,9 +421,9 @@ impl Parser<'_> {
             condition,
             body: crate::ast::Block {
                 statements: body,
-                span: Span { start, end: start },
+                span: Span::new(start, start),
             },
-            span: Span { start, end: start },
+            span: Span::new(start, start),
         }];
         let mut otherwise = None;
         while matches!(term, BlockTerm::Else) {
@@ -440,7 +434,7 @@ impl Parser<'_> {
                 let then = line
                     .iter()
                     .position(
-                        |token| matches!(&token.kind, TokenKind::Keyword(word) if word == "THEN"),
+                        |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "THEN"),
                     )
                     .ok_or_else(|| self.error("expected THEN after ELSE IF condition"))?;
                 let condition = self.expression_in(&line[..then])?;
@@ -450,9 +444,9 @@ impl Parser<'_> {
                     condition,
                     body: crate::ast::Block {
                         statements: body,
-                        span: Span { start, end: start },
+                        span: Span::new(start, start),
                     },
-                    span: Span { start, end: start },
+                    span: Span::new(start, start),
                 });
                 term = next;
             } else {
@@ -460,7 +454,7 @@ impl Parser<'_> {
                 let (next, body) = self.block_until("IF", false)?;
                 otherwise = Some(crate::ast::Block {
                     statements: body,
-                    span: Span { start, end: start },
+                    span: Span::new(start, start),
                 });
                 term = next;
             }
@@ -468,13 +462,13 @@ impl Parser<'_> {
         let BlockTerm::End(end) = term else {
             unreachable!()
         };
-        let span = Span { start, end };
+        let span = Span::new(start, end);
         for branch in &mut branches {
-            branch.span.end = end;
-            branch.body.span.end = end;
+            branch.span.set_end(end);
+            branch.body.span.set_end(end);
         }
         if let Some(body) = &mut otherwise {
-            body.span.end = end;
+            body.span.set_end(end);
         }
         Ok(crate::ast::Statement::If {
             branches,
@@ -491,15 +485,15 @@ impl Parser<'_> {
             return Err(self.error("single-line IF requires a statement after THEN/ELSE"));
         }
         // `EXIT WHILE` names the loop; it is not a nested `WHILE` (C5).
-        if matches!(&tokens[0].kind, TokenKind::Keyword(word) if matches!(word.as_str(), "IF" | "WHILE" | "REPEAT" | "FOR"))
+        if matches!(&tokens[0].kind, TokenKind::Keyword(word) if matches!(*word, "IF" | "WHILE" | "REPEAT" | "FOR"))
         {
             return Err(self.error("single-line IF branches cannot contain compound statements"));
         }
         let mut owned = tokens.to_vec();
-        let end = owned.last().expect("non-empty inline statement").span.end;
+        let end = owned.last().expect("non-empty inline statement").span.end();
         owned.push(Token {
             kind: TokenKind::Newline,
-            span: Span { start: end, end },
+            span: Span::new(end, end),
         });
         let parser = Parser {
             tokens: &owned,

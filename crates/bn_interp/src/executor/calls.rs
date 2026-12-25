@@ -33,7 +33,7 @@ impl<'a> Executor<'a, '_> {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         const STACK_ARGS: usize = 16;
-        let callees = std::rc::Rc::clone(self.callees());
+        let callees = self.callees();
         // One lookup of `name` serves the library case here and the rest of
         // the dispatch in `call_named_resolved`.
         let resolved = callees.callee(name);
@@ -71,7 +71,7 @@ impl<'a> Executor<'a, '_> {
             .iter()
             .map(|id| value(values, *id, span).cloned())
             .collect::<Result<Vec<_>, _>>()?;
-        self.call_named_resolved(name, arguments, span, &callees, resolved)
+        self.call_named_resolved(name, arguments, span, callees, resolved)
     }
 
     pub(crate) fn call_named(
@@ -80,9 +80,9 @@ impl<'a> Executor<'a, '_> {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let callees = std::rc::Rc::clone(self.callees());
+        let callees = self.callees();
         let resolved = callees.callee(name);
-        self.call_named_resolved(name, arguments, span, &callees, resolved)
+        self.call_named_resolved(name, arguments, span, callees, resolved)
     }
 
     /// `call_named` with the callee of `name` already looked up in `callees`.
@@ -91,7 +91,7 @@ impl<'a> Executor<'a, '_> {
         name: &str,
         arguments: Vec<Value>,
         span: Span,
-        callees: &std::rc::Rc<bn_ir::callee::CalleeTable>,
+        callees: &bn_ir::callee::CalleeTable,
         resolved: Option<&bn_ir::callee::Callee>,
     ) -> Result<Value, Diagnostic> {
         // The language intrinsics first: a counted FOR calls two of them on
@@ -108,6 +108,21 @@ impl<'a> Executor<'a, '_> {
         if name == bn_ir::names::STOP_CODE {
             let code = self.stop_code.take().or(self.unwinding).unwrap_or(0);
             return Ok(Value::Integer(code, IntegerType::Int32));
+        }
+        if name == bn_ir::names::REQUIRE_LIVE {
+            return match arguments.as_slice() {
+                [Value::Boolean(true)] => Ok(Value::Null),
+                [Value::Boolean(false)] => Err(runtime_error(
+                    bn_diag::DiagId::USE_AFTER_RELEASE,
+                    bn_catalog::text("frontend", "msg.value_consumed"),
+                    span,
+                )),
+                _ => Err(runtime_error(
+                    bn_diag::DiagId::INVALID_IR,
+                    bn_catalog::text("frontend", "msg.require_live_signature"),
+                    span,
+                )),
+            };
         }
         if matches!(name, "ASC" | "CHAR" | "VAL")
             || name == bn_ir::names::FOR_CONDITION
@@ -154,13 +169,12 @@ impl<'a> Executor<'a, '_> {
             Some(bn_ir::callee::Callee::Virtual { method }) => {
                 if let Some(id) = self.receiver_method(callees, method, &arguments) {
                     id.index()
-                } else if let Some(Value::LibraryHandle { provider, kind, .. }) = arguments.first()
-                {
+                } else if let Some(Value::LibraryHandle { class, .. }) = arguments.first() {
                     // A library handle reached through an interface: its
                     // class's member written in BN runs here, a native one
                     // goes to the provider, as a direct call would.
-                    let provider = std::sync::Arc::clone(provider);
-                    let kind = std::sync::Arc::clone(kind);
+                    let provider = std::sync::Arc::clone(&class.provider);
+                    let kind = std::sync::Arc::clone(&class.kind);
                     match self.library_handle_method(&provider, &kind, method) {
                         LibraryMethod::Body(index) => index,
                         LibraryMethod::Native(member_id) => {
@@ -241,10 +255,11 @@ impl<'a> Executor<'a, '_> {
             self.module.clone(),
             task.to_owned(),
             arguments,
+            &self.arc,
             self.host.fork_for_task(),
             Some(sink),
         );
-        let policy = self.host.policy().clone();
+        let policy = self.policy.clone();
         let mut out_handle = 0_u64;
         let (status, report) = {
             let mut frame = crate::library_call::LibraryCall::with_lazy_clock(
@@ -268,11 +283,11 @@ impl<'a> Executor<'a, '_> {
             (status, report)
         };
         if status == 0 && out_handle != 0 {
-            Value::LibraryHandle {
-                provider: std::sync::Arc::from(""),
-                kind: std::sync::Arc::from("Task"),
-                id: out_handle,
-            }
+            Value::library_handle(
+                std::sync::Arc::from(""),
+                std::sync::Arc::from("Task"),
+                out_handle,
+            )
         } else {
             crate::library_call::core_task_error_value(&report, status)
         }
@@ -305,7 +320,7 @@ impl<'a> Executor<'a, '_> {
                 ));
             }
         };
-        let policy = self.host.policy().clone();
+        let policy = self.policy.clone();
         let mut result = bn_abi::callback::BnCallbackValue::null();
         let mut error = bn_abi::callback::BnCallbackError::empty();
         let (status, report) = {
@@ -316,10 +331,11 @@ impl<'a> Executor<'a, '_> {
             );
             frame.set_arc(&mut self.arc);
             let status = frame.with_context(|ctx| {
-                bn_rt::task_abi::bn_rt_core_async_await(
+                bn_rt::task_abi::bn_rt_core_async_await_typed(
                     ctx,
                     ticket_id,
                     timeout_ms,
+                    bn_types::task_result::expected_tag(ty),
                     &raw mut result,
                     &raw mut error,
                 )

@@ -82,15 +82,15 @@ impl TurnLocator {
     }
 
     fn span(&self, span: Span) -> Span {
-        if span.start.source_id != self.source {
+        if span.start().source_id != self.source {
             return span;
         }
-        let start = self.turn_offset(span.start.offset);
-        let end = self.turn_offset(span.end.offset).max(start);
-        Span {
-            start: self.position(span.start, start),
-            end: self.position(span.end, end),
-        }
+        let start = self.turn_offset(span.start().offset);
+        let end = self.turn_offset(span.end().offset).max(start);
+        Span::new(
+            self.position(span.start(), start),
+            self.position(span.end(), end),
+        )
     }
 
     /// The byte offset in the turn of `offset` in the synthesized program.

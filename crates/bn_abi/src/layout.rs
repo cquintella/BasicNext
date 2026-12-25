@@ -44,6 +44,7 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
     metric("bn_report.operation", offset_of!(bn_report, operation)),
     metric("bn_report.message", offset_of!(bn_report, message)),
     metric("bn_report.cause", offset_of!(bn_report, cause)),
+    metric("bn_report.domain", offset_of!(bn_report, domain)),
     metric("bn_library_info.sizeof", size_of::<bn_library_info>()),
     metric("bn_library_info.alignof", align_of::<bn_library_info>()),
     metric(
@@ -112,6 +113,36 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
     metric(
         "bn_host_v1.file_discard",
         offset_of!(bn_host_v1, file_discard),
+    ),
+    metric(
+        "bn_host_v1.path_authorize",
+        offset_of!(bn_host_v1, path_authorize),
+    ),
+    metric("bn_host_v1.file_seek", offset_of!(bn_host_v1, file_seek)),
+    metric(
+        "bn_host_v1.dir_create_all",
+        offset_of!(bn_host_v1, dir_create_all),
+    ),
+    metric(
+        "bn_host_v1.file_create_staged",
+        offset_of!(bn_host_v1, file_create_staged),
+    ),
+    metric("bn_host_v1.ffi_path", offset_of!(bn_host_v1, ffi_path)),
+    metric(
+        "bn_host_v1.copy_at_end",
+        offset_of!(bn_host_v1, copy_at_end),
+    ),
+    metric(
+        "bn_host_v1.program_directory",
+        offset_of!(bn_host_v1, program_directory),
+    ),
+    metric(
+        "bn_host_v1.socket_reserve",
+        offset_of!(bn_host_v1, socket_reserve),
+    ),
+    metric(
+        "bn_host_v1.socket_release",
+        offset_of!(bn_host_v1, socket_release),
     ),
     metric("bn_ctx.sizeof", size_of::<bn_ctx>()),
     metric("bn_ctx.alignof", align_of::<bn_ctx>()),

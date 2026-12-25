@@ -8,19 +8,54 @@
 //! stop leave every worker able to run the next task. `dual_parity` also
 //! checks that no handle is left live at exit.
 
-use super::support::dual_parity;
+use super::support::{TestDir, bnc, dual_parity, run};
+use std::{fs, process::Command, time::Duration};
+
+fn all_modes(source: &str, expected: &str) {
+    dual_parity(source, Some(expected));
+    let dir = TestDir::new("dynamic-task-parity").expect("test directory");
+    let path = dir.join("main.bn");
+    let binary = dir.join(format!("task{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, source).expect("write task program");
+    let timeout = Duration::from_secs(30);
+    let built = run(
+        bnc()
+            .arg("--dynamic-libraries")
+            .arg(&path)
+            .arg("-o")
+            .arg(&binary),
+        None,
+        timeout,
+    )
+    .expect("compile dynamic task program");
+    assert!(
+        built.status.success(),
+        "dynamic bnc: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let output = run(&mut Command::new(binary), None, timeout).expect("run dynamic task program");
+    assert!(
+        output.status.success(),
+        "dynamic task program: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, expected.as_bytes(), "dynamic stdout");
+    assert!(
+        output.stderr.is_empty(),
+        "dynamic stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 #[test]
 fn task_parity_1_a_failed_task_gives_one_error_on_every_await() {
     let source = r#"
-IMPORT HOST.FileSystem AS FS
-
 ASYNC FUNCTION Fail() AS INTEGER OR Error
-    LET f AS FS.File OR Error = FS.Open("/nonexistent-task-parity-file", 0)
-    IF f IS Error THEN
-        RETURN f
+    LET nul AS STRING OR Error = CHAR(0)
+    IF nul IS Error THEN
+        RETURN nul
     END IF
-    RETURN 0
+    RETURN NEW Error("Example.Worker", 9, "Example.Worker.Fail", "worker" + nul + "failed", "worker detail")
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
@@ -31,7 +66,7 @@ FUNCTION Start() AS VOID OR Error
     FOR i AS INTEGER = 1 TO 3
         LET r AS INTEGER OR Error = AWAIT t(5000)
         IF r IS Error THEN
-            PRINT "error", r.Code
+            PRINT r.Domain, r.Code, r.Message, r.Cause
         ELSE
             PRINT "value", r
         END IF
@@ -39,7 +74,12 @@ FUNCTION Start() AS VOID OR Error
     RELEASE t
 END FUNCTION
 "#;
-    dual_parity(source, Some("error 2\nerror 2\nerror 2\n"));
+    all_modes(
+        source,
+        "CORE.Task 6 task failed worker error 9: worker\\0failed\n"
+            .repeat(3)
+            .as_str(),
+    );
 }
 
 /// More stopping tasks than core workers (8): none is lost, so the task
@@ -64,7 +104,9 @@ FUNCTION Start() AS VOID OR Error
         END IF
         LET r AS INTEGER OR Error = AWAIT t(5000)
         IF r IS Error THEN
-            stopped = stopped + 1
+            IF r.Code = 9 AND LEN(r.Cause) > 0 THEN
+                stopped = stopped + 1
+            END IF
         END IF
         RELEASE t
     END FOR
@@ -82,5 +124,147 @@ FUNCTION Start() AS VOID OR Error
     RELEASE last
 END FUNCTION
 "#;
-    dual_parity(source, Some("stopped 24\nvalue 42\n"));
+    all_modes(source, "stopped 24\nvalue 42\n");
+}
+
+#[test]
+fn await_can_be_passed_directly_to_a_typed_parameter() {
+    let source = r#"
+ASYNC FUNCTION Worker(fail AS BOOLEAN) AS STRING OR Error
+    IF fail THEN
+        RETURN NEW Error("Example.Worker", 42, "Worker", "worker failed", "worker detail")
+    END IF
+    RETURN "task value"
+END FUNCTION
+
+FUNCTION Show(value AS STRING OR Error) AS VOID
+    IF value IS Error THEN
+        PRINT value.Domain, value.Code, value.Cause
+    ELSE
+        PRINT value
+    END IF
+END FUNCTION
+
+FUNCTION WrongType(value AS INTEGER OR Error) AS VOID
+    IF value IS Error THEN
+        PRINT value.Domain, value.Code, value.Operation, LEN(value.Cause) > 0
+    ELSE
+        PRINT value
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    FOR EACH fail IN [FALSE, TRUE]
+        LET t AS Task OR Error = ASYNC Worker(fail)
+        IF t IS Error THEN
+            RETURN t
+        END IF
+        Show(AWAIT t(2000))
+        LET value AS STRING OR Error = AWAIT t(2000)
+        Show(value)
+        IF NOT fail THEN
+            WrongType(AWAIT t(2000))
+            AWAIT t(2000)
+            Show(AWAIT t(2000))
+        END IF
+        RELEASE t
+    END FOR
+END FUNCTION
+"#;
+    all_modes(
+        source,
+        "task value\ntask value\nCORE.Task 1 AWAIT TRUE\ntask value\nCORE.Task 6 worker error 42: worker failed\nCORE.Task 6 worker error 42: worker failed\n",
+    );
+}
+
+#[test]
+fn multi_argument_tasks_keep_every_declared_parameter_and_string_lifetime() {
+    let source = r#"
+ASYNC FUNCTION Summarize(x AS FLOAT32, tag AS INTEGER, label AS STRING, flag AS BOOLEAN, small AS INT16) AS STRING OR Error
+    IF flag THEN
+        RETURN label + ":" + STR(tag) + ":" + STR(small) + ":" + STR((x * 2.0) AS FLOAT)
+    END IF
+    RETURN "off"
+END FUNCTION
+
+ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
+    RETURN (x * 2.0) AS FLOAT
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET a AS FLOAT32 = 1.5
+    LET dynamicLabel AS STRING = "item" + "-four"
+    LET first AS Task OR Error = ASYNC Summarize(a, 4, dynamicLabel, TRUE, -7)
+    dynamicLabel = ""
+    IF first IS Error THEN
+        RETURN first
+    END IF
+    LET second AS Task OR Error = ASYNC Scale(a, 4)
+    IF second IS Error THEN
+        RELEASE first
+        RETURN second
+    END IF
+    LET summary AS STRING OR Error = AWAIT first(5000)
+    RELEASE first
+    IF summary IS Error THEN
+        RELEASE second
+        RETURN summary
+    END IF
+    LET scaled AS FLOAT OR Error = AWAIT second(5000)
+    RELEASE second
+    IF scaled IS Error THEN
+        RETURN scaled
+    END IF
+    PRINT summary
+    PRINT scaled
+END FUNCTION
+"#;
+    all_modes(source, "item-four:4:-7:3.0\n3.0\n");
+}
+
+#[test]
+fn await_as_a_type_is_that_type_or_error_in_any_expression() {
+    let source = r#"
+ASYNC FUNCTION Number() AS INTEGER OR Error
+    RETURN 7
+END FUNCTION
+
+ASYNC FUNCTION Word(fail AS BOOLEAN) AS STRING OR Error
+    IF fail THEN
+        RETURN NEW Error("Example.Word", 3, "Word", "no word", "asked to fail")
+    END IF
+    RETURN "se" + "ven"
+END FUNCTION
+
+ASYNC FUNCTION Ratio() AS FLOAT OR Error
+    RETURN 2.5
+END FUNCTION
+
+ASYNC FUNCTION Answer() AS BOOLEAN OR Error
+    RETURN TRUE
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET number AS Task OR Error = ASYNC Number()
+    LET word AS Task OR Error = ASYNC Word(FALSE)
+    LET failed AS Task OR Error = ASYNC Word(TRUE)
+    LET ratio AS Task OR Error = ASYNC Ratio()
+    LET answer AS Task OR Error = ASYNC Answer()
+    IF number IS Error OR word IS Error OR failed IS Error OR ratio IS Error OR answer IS Error THEN
+        STOP 1
+    END IF
+    PRINT AWAIT number(5000) AS INTEGER, AWAIT word(5000) AS STRING
+    PRINT AWAIT ratio(5000) AS FLOAT, AWAIT answer(5000) AS BOOLEAN
+    PRINT number.Wait(5000) AS INTEGER, (AWAIT word(5000)) AS STRING
+    PRINT AWAIT failed(5000) AS STRING IS Error, AWAIT number(5000) AS STRING IS Error
+    PRINT TYPEOF(AWAIT number(5000) AS INTEGER)
+    LET kept AS STRING OR Error = AWAIT word(5000) AS STRING
+    PRINT kept
+    AWAIT number(5000)
+END FUNCTION
+"#;
+    all_modes(
+        source,
+        "7 seven\n2.5 TRUE\n7 seven\nTRUE TRUE\nINT32 OR Error\nseven\n",
+    );
 }

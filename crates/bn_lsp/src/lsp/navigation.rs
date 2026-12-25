@@ -208,7 +208,7 @@ impl NavigationSnapshot {
             .iter()
             .find(|module| module.module_id == module_id)?;
         let symbol = smallest(module.model.symbols.iter().filter_map(|symbol| {
-            (symbol.name == target.name && symbol.span.start.source_id == module.source_id)
+            (symbol.name == target.name && symbol.span.start().source_id == module.source_id)
                 .then_some((symbol.span, symbol))
         }))?;
         let span = symbol.span;
@@ -273,13 +273,13 @@ impl NavigationSnapshot {
     }
 
     fn location_of(&self, span: Span) -> Option<Location> {
-        if span.start.source_id == SourceId::UNKNOWN {
+        if span.start().source_id == SourceId::UNKNOWN {
             return None;
         }
         let module = self
             .modules
             .iter()
-            .find(|module| module.source_id == span.start.source_id)?;
+            .find(|module| module.source_id == span.start().source_id)?;
         let source = SourceFile::new(module.uri.clone(), module.text.clone());
         let uri = module.uri.parse::<Uri>().ok()?;
         Some(Location::new(uri, span_to_lsp_range(&source, span)))
@@ -328,9 +328,9 @@ fn smallest<T>(items: impl Iterator<Item = (Span, T)>) -> Option<T> {
     items
         .min_by_key(|(span, _)| {
             (
-                span.end.offset.saturating_sub(span.start.offset),
-                span.end.line.saturating_sub(span.start.line),
-                span.start.offset,
+                span.end().offset.saturating_sub(span.start().offset),
+                span.end().line.saturating_sub(span.start().line),
+                span.start().offset,
             )
         })
         .map(|(_, item)| item)
@@ -341,8 +341,9 @@ fn contains(span: Span, line: usize, column: usize) -> bool {
         return false;
     }
     let after_start =
-        span.start.line < line || (span.start.line == line && span.start.column <= column);
-    let before_end = span.end.line > line || (span.end.line == line && span.end.column > column);
+        span.start().line < line || (span.start().line == line && span.start().column <= column);
+    let before_end =
+        span.end().line > line || (span.end().line == line && span.end().column > column);
     after_start && before_end
 }
 

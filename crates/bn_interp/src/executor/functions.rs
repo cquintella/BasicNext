@@ -55,9 +55,18 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
         // A plain run (no debugger, tracer or cancel flag) tests none of them
         // per instruction.
         let observed = self.is_observed();
+        let capture_session = self.call_depth == 0 && self.session_captured_symbols.is_some();
+        let has_weak = !function.weak_symbols.is_empty();
+        if !observed && !capture_session && !has_weak {
+            let flow = self.run_unobserved(function, &mut symbols, &mut values)?;
+            self.ownership_frames.pop();
+            self.frame_pool.give_back(symbols, values);
+            return Ok(flow);
+        }
         let mut block = function.entry;
         let mut previous_block = None;
         loop {
+            self.host.run_failures.check_program()?;
             let current = find_block(function, block)?;
             for (index, instruction) in current.instructions.iter().enumerate() {
                 if observed {
@@ -70,24 +79,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                     ..
                 } = instruction
                 {
-                    let predecessor = previous_block.ok_or_else(|| {
-                        runtime_error(
-                            bn_diag::DiagId::INVALID_IR,
-                            "Phi cannot execute in the function entry block",
-                            *span,
-                        )
-                    })?;
-                    let source = incoming
-                        .iter()
-                        .find(|(candidate, _)| *candidate == predecessor)
-                        .map(|(_, source)| *source)
-                        .ok_or_else(|| {
-                            runtime_error(
-                                bn_diag::DiagId::INVALID_IR,
-                                "Phi has no incoming value for the predecessor block",
-                                *span,
-                            )
-                        })?;
+                    let source = phi_source(incoming, previous_block, *span)?;
                     let selected = value(&values, source, *span)?.clone();
                     set(&mut values, *destination, selected);
                 } else if let Err(error) = self.instruction(instruction, &mut symbols, &mut values)
@@ -107,6 +99,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 // handled by the IR, which releases this function's locals
                 // first (0.7.md, "`STOP`"); any other one stops at once.
                 if self.stop_code.is_some()
+                    && stops_at_once(function)
                     && !is_stop_check(instruction)
                     && !current
                         .instructions
@@ -151,13 +144,8 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                     if self.call_depth == 0
                         && let Some(captured) = &mut self.session_captured_symbols
                     {
-                        #[expect(
-                            clippy::iter_over_hash_type,
-                            reason = "inserts into a map: the order changes nothing"
-                        )]
-                        for (sym, val) in symbols {
-                            captured.insert(sym, val);
-                        }
+                        symbols.drain_into(captured);
+                        self.frame_pool.give_back(symbols, values);
                     } else {
                         self.frame_pool.give_back(symbols, values);
                     }
@@ -180,4 +168,244 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
             }
         }
     }
+}
+
+impl<'a> Executor<'a, '_> {
+    /// Unobserved fast-path execution loop: no debugger hooks, event emitter,
+    /// cancel flag, session capture, or weak locals. Keeps scalar SSA ops in a
+    /// tight register-allocated loop and delegates all other instructions to a
+    /// cold out-of-line helper.
+    fn run_unobserved(
+        &mut self,
+        function: &'a Function,
+        symbols: &mut SymbolSlots,
+        values: &mut ValueSlots,
+    ) -> Result<Flow, Diagnostic> {
+        let blocks = &function.blocks;
+        let dense_blocks = blocks.iter().enumerate().all(|(i, b)| b.id.0 as usize == i);
+        let mut block = function.entry;
+        let mut previous_block = None;
+        let mut any_released = false;
+        loop {
+            self.host.run_failures.check_program()?;
+            let current = if dense_blocks && (block.0 as usize) < blocks.len() {
+                &blocks[block.0 as usize]
+            } else {
+                find_block(function, block)?
+            };
+            for (index, instruction) in current.instructions.iter().enumerate() {
+                match instruction {
+                    Instruction::Constant { destination, .. } if values.has(*destination) => {
+                        continue;
+                    }
+                    Instruction::Load {
+                        destination,
+                        symbol,
+                        ..
+                    } if !any_released => {
+                        if let Some(loaded) = symbols.get(*symbol) {
+                            match loaded {
+                                Value::Integer(i, k) => {
+                                    values.set_int(*destination, *i, *k);
+                                    continue;
+                                }
+                                Value::Float(f, k) => {
+                                    values.set_float(*destination, *f, *k);
+                                    continue;
+                                }
+                                Value::Boolean(b) => {
+                                    values.set_bool(*destination, *b);
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    Instruction::Store {
+                        symbol,
+                        value: source,
+                        previous: None,
+                        ty: Type::Integer(tk),
+                        ..
+                    } if !any_released => {
+                        if let Some(Value::Integer(i, ik)) = values.get(*source)
+                            && ik == tk
+                        {
+                            symbols.set_int(*symbol, *i, *ik);
+                            continue;
+                        }
+                    }
+                    Instruction::Binary {
+                        destination,
+                        operator,
+                        left,
+                        right,
+                        ty,
+                        ..
+                    } => {
+                        if let (Some(Value::Integer(l, _)), Some(Value::Integer(r, _))) =
+                            (values.get(*left), values.get(*right))
+                        {
+                            match operator {
+                                BinaryOp::Plus
+                                | BinaryOp::Minus
+                                | BinaryOp::Star
+                                | BinaryOp::Percent => {
+                                    if let Type::Integer(
+                                        kind @ (bn_types::IntegerType::Int32
+                                        | bn_types::IntegerType::Int64),
+                                    ) = *ty
+                                        && let Some(result) =
+                                            super::fast_integer(*operator, *l, *r, kind)
+                                    {
+                                        values.set_int(*destination, i128::from(result), kind);
+                                        continue;
+                                    }
+                                }
+                                BinaryOp::Less
+                                | BinaryOp::LessEqual
+                                | BinaryOp::Greater
+                                | BinaryOp::GreaterEqual
+                                | BinaryOp::Assign
+                                | BinaryOp::NotEqual => {
+                                    if matches!(ty, Type::Boolean) {
+                                        let b = match operator {
+                                            BinaryOp::Less => *l < *r,
+                                            BinaryOp::LessEqual => *l <= *r,
+                                            BinaryOp::Greater => *l > *r,
+                                            BinaryOp::GreaterEqual => *l >= *r,
+                                            BinaryOp::Assign => *l == *r,
+                                            BinaryOp::NotEqual => *l != *r,
+                                            _ => unreachable!(),
+                                        };
+                                        values.set_bool(*destination, b);
+                                        continue;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(code) = self.step_unobserved_cold(
+                    function,
+                    current,
+                    index,
+                    instruction,
+                    previous_block,
+                    symbols,
+                    values,
+                    &mut any_released,
+                )? {
+                    return Ok(Flow::Stop(code));
+                }
+            }
+            match &current.terminator {
+                Terminator::Jump { target } => {
+                    previous_block = Some(block);
+                    block = *target;
+                }
+                Terminator::Branch {
+                    condition,
+                    then_block,
+                    else_block,
+                } => {
+                    previous_block = Some(block);
+                    let taken = if let Some(Value::Boolean(b)) = values.get(*condition) {
+                        *b
+                    } else {
+                        boolean(value(values, *condition, function.span)?, function.span)?
+                    };
+                    block = if taken { *then_block } else { *else_block };
+                }
+                Terminator::Return { value: result } => {
+                    let returned = result
+                        .map(|result| value(values, result, function.span).cloned())
+                        .transpose()?;
+                    return Ok(Flow::Return(returned));
+                }
+                Terminator::Stop { code } => {
+                    let code = integer(value(values, *code, function.span)?, function.span)?.0;
+                    return Ok(Flow::Stop(code));
+                }
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn step_unobserved_cold(
+        &mut self,
+        function: &'a Function,
+        current: &bn_ir::BasicBlock,
+        index: usize,
+        instruction: &Instruction,
+        previous_block: Option<bn_ir::BlockId>,
+        symbols: &mut SymbolSlots,
+        values: &mut ValueSlots,
+        any_released: &mut bool,
+    ) -> Result<Option<i128>, Diagnostic> {
+        if let Instruction::Phi {
+            destination,
+            incoming,
+            span,
+            ..
+        } = instruction
+        {
+            let source = phi_source(incoming, previous_block, *span)?;
+            let selected = value(values, source, *span)?.clone();
+            set(values, *destination, selected);
+        } else {
+            if matches!(instruction, Instruction::EndBinding { .. }) {
+                *any_released = true;
+            }
+            if let Err(error) = self.instruction(instruction, symbols, values) {
+                if self.debug_trap.is_some() {
+                    self.keep_trap_frame(function, instruction.span(), symbols, values, &error);
+                }
+                return Err(error);
+            }
+        }
+        if self.stop_code.is_some()
+            && stops_at_once(function)
+            && !is_stop_check(instruction)
+            && !current
+                .instructions
+                .get(index + 1)
+                .is_some_and(is_stop_check)
+            && let Some(code) = self.stop_code.take()
+        {
+            return Ok(Some(code));
+        }
+        Ok(None)
+    }
+}
+
+/// Whether a `STOP` no `$stopping` check follows ends `function` there. The
+/// release of an object's fields goes on: its caller checks.
+fn stops_at_once(function: &Function) -> bool {
+    function.kind != bn_ir::FunctionKind::ReleaseFields
+}
+
+/// The value a `Phi` takes from the block control came from.
+fn phi_source(
+    incoming: &[(bn_ir::BlockId, ValueId)],
+    previous_block: Option<bn_ir::BlockId>,
+    span: Span,
+) -> Result<ValueId, Diagnostic> {
+    let invalid = |key| {
+        runtime_error(
+            bn_diag::DiagId::INVALID_IR,
+            bn_catalog::text("modules", key),
+            span,
+        )
+    };
+    let predecessor = previous_block.ok_or_else(|| invalid("phi.in_entry_block"))?;
+    incoming
+        .iter()
+        .find(|(candidate, _)| *candidate == predecessor)
+        .map(|(_, source)| *source)
+        .ok_or_else(|| invalid("phi.no_incoming_value"))
 }

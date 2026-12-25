@@ -102,22 +102,22 @@ fn registered_diagnostics_reach_lsp_with_catalog_prose() {
     let diagnostic = Diagnostic {
         code: "E0100",
         message: "expected AS".into(),
-        span: Span {
-            start: Position {
+        span: Span::new(
+            Position {
                 source_id: SourceId(1),
                 revision: Revision(1),
                 offset: 0,
                 line: 1,
                 column: 1,
             },
-            end: Position {
+            Position {
                 source_id: SourceId(1),
                 revision: Revision(1),
                 offset: 3,
                 line: 1,
                 column: 4,
             },
-        },
+        ),
         structured: None,
     };
     let uri: super::Uri = "file:///main.bn".parse().expect("URI");
@@ -132,22 +132,22 @@ fn registered_diagnostics_reach_lsp_with_catalog_prose() {
 
 #[test]
 fn warning_diagnostics_reach_lsp_with_warning_severity() {
-    let span = Span {
-        start: Position {
+    let span = Span::new(
+        Position {
             source_id: SourceId(1),
             revision: Revision(1),
             offset: 0,
             line: 2,
             column: 5,
         },
-        end: Position {
+        Position {
             source_id: SourceId(1),
             revision: Revision(1),
             offset: 5,
             line: 2,
             column: 10,
         },
-    };
+    );
     let diagnostic = Diagnostic::structured(
         bn_diag::DiagId::UNREACHABLE_CODE,
         vec![(
@@ -534,11 +534,11 @@ fn lsp_problems_equivalent_to_cli_check_on_shared_fixture() {
         .expect_err("semantic analysis must fail");
     assert_eq!(analysis_err.diagnostic.code, "TYPE_MISMATCH");
     assert_eq!(
-        analysis_err.diagnostic.span.start.line,
+        analysis_err.diagnostic.span.start().line,
         lsp_diags[0].range.start.line as usize + 1
     );
     assert_eq!(
-        analysis_err.diagnostic.span.start.column,
+        analysis_err.diagnostic.span.start().column,
         lsp_diags[0].range.start.character as usize + 1
     );
 }
@@ -697,22 +697,22 @@ fn unsupported_methods_respond_with_protocol_not_implemented() {
 #[test]
 fn diagnostics_and_spans_with_emojis_use_utf16_offsets() {
     let source = SourceFile::new("emoji.bn", "LET 🚀 = 1\n");
-    let span = bn_source::Span {
-        start: bn_source::Position {
+    let span = bn_source::Span::new(
+        bn_source::Position {
             source_id: source.source_id,
             revision: source.revision,
             offset: 0,
             line: 1,
             column: 5, // on '🚀'
         },
-        end: bn_source::Position {
+        bn_source::Position {
             source_id: source.source_id,
             revision: source.revision,
             offset: 8,
             line: 1,
             column: 6, // after '🚀'
         },
-    };
+    );
     let range = super::position::span_to_lsp_range(&source, span);
     // In UTF-16, 'LET ' is 4 units; '🚀' is 2 units (surrogate pair)
     assert_eq!(range.start.character, 4);

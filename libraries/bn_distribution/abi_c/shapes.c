@@ -206,6 +206,13 @@ int32_t bn_abi_shapes_positive_half(const bn_ctx *ctx, double x, double *out, ui
     return 0;
 }
 
+/* `VOID` whose failures stop, with no declared diagnostic: a negative x is a
+ * non-zero status the host reads as a broken contract. */
+int32_t bn_abi_shapes_guarded_check(const bn_ctx *ctx, double x) {
+    (void)ctx;
+    return x < 0.0 ? 1 : 0;
+}
+
 /* `FLOAT` whose failures stop, with no declared diagnostic: a negative x is
  * a status that is neither 0 nor a stop, HALF_DECLARED_STOP a stop naming an
  * id the record does not declare; the host reads both as a broken contract. */
@@ -1012,4 +1019,11 @@ int32_t bn_abi_shapes_report_int(const bn_ctx *ctx, int32_t code, int32_t report
                             "chosen by the caller");
     }
     return code != 0 ? code : SHAPES_ERROR;
+}
+
+/* `Label` crosses field by field: `name`, then `weight` widened to int64_t;
+ * `scale` follows as an int32_t. */
+int64_t bn_abi_shapes_describe(const bn_ctx *ctx, const char *name, int64_t weight, int32_t scale) {
+    (void)ctx;
+    return (int64_t)strlen(name) * 100 + weight * scale;
 }

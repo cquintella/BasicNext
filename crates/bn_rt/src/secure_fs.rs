@@ -6,8 +6,162 @@ use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use bn_core_fs::OpenMode;
+
+impl crate::policy::FsPolicy {
+    /// Opens a private staging file under the filesystem write policy.
+    ///
+    /// # Errors
+    /// The policy refuses the destination, it is occupied, or staging fails.
+    pub fn stage_private_output(&self, path: &Path) -> io::Result<(File, PrivateOutput)> {
+        self.stage_output(path, false)
+    }
+
+    /// Opens a staged output file under the filesystem write policy. When
+    /// `replace` is `true`, publication atomically replaces an existing
+    /// regular file while still refusing symbolic links and directories.
+    ///
+    /// # Errors
+    /// The policy refuses the destination, it is occupied (or non-regular when
+    /// replacing), or staging fails.
+    pub fn stage_output(&self, path: &Path, replace: bool) -> io::Result<(File, PrivateOutput)> {
+        PrivateOutput::create_staged(self.anchor(path, true)?, path, replace)
+    }
+
+    /// Publishes a staged output under the current filesystem write policy.
+    ///
+    /// # Errors
+    /// The destination is refused, changed, occupied, or cannot be published.
+    pub fn publish_private_output(
+        &self,
+        path: &Path,
+        file: File,
+        output: PrivateOutput,
+    ) -> io::Result<()> {
+        output.publish(file, &self.anchor(path, true)?)
+    }
+}
+
+/// A staged output and its pinned destination. Owning this value never
+/// grants removal authority over the destination entry.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct PrivateOutput {
+    /// The staged file, open until this value ends: the entry is published and
+    /// removed only while it names this file, and an open file keeps its inode
+    /// number from being given to another.
+    owned: File,
+    target: Anchor,
+    directory: Anchor,
+    entry: Anchor,
+    replace: bool,
+    entry_present: bool,
+    cleaned: bool,
+}
+
+fn private_output_name(destination: &Path) -> String {
+    static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+    let sequence = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+    let prefix = if destination
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
+    {
+        "bn-output"
+    } else {
+        ".bn-output"
+    };
+    format!("{prefix}-{}-{sequence}", std::process::id())
+}
+
+#[cfg(unix)]
+impl PrivateOutput {
+    pub(crate) fn create_staged(
+        target: Anchor,
+        destination: &Path,
+        replace: bool,
+    ) -> io::Result<(File, Self)> {
+        match target.kind() {
+            Ok(bn_core_fs::EntryKind::File) if replace => {}
+            Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    bn_catalog::text("file", "entry.replace_not_regular"),
+                ));
+            }
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let name = private_output_name(destination);
+        let directory = target.sibling(std::ffi::OsStr::new(&name))?;
+        let entry = directory.create_stage(std::ffi::OsStr::new("output"))?;
+        let owned = match entry.create_stage_file() {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = entry.remove_stage_directory(&directory);
+                return Err(error);
+            }
+        };
+        let staged = Self {
+            owned,
+            target,
+            directory,
+            entry,
+            replace,
+            entry_present: true,
+            cleaned: false,
+        };
+        // A failure here drops `staged`, which removes the entry.
+        Ok((staged.owned.try_clone()?, staged))
+    }
+
+    pub(crate) fn publish(mut self, file: File, current_target: &Anchor) -> io::Result<()> {
+        if !self.target.same_target(current_target)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        file.sync_all()?;
+        drop(file);
+        if self.replace {
+            self.entry
+                .publish_stage_replace(&self.owned, &self.target)?;
+            self.entry_present = false;
+        } else {
+            self.entry.publish_stage(&self.owned, &self.target)?;
+        }
+        // Publication is final. Cleanup must never remove the destination or
+        // turn a published output into a reported publication failure.
+        let _ = self.clean();
+        Ok(())
+    }
+
+    pub(crate) fn discard(mut self) -> io::Result<()> {
+        self.clean()
+    }
+
+    fn clean(&mut self) -> io::Result<()> {
+        if self.entry_present {
+            self.entry.remove_stage_file(&self.owned)?;
+            self.entry_present = false;
+        }
+        self.entry.remove_stage_directory(&self.directory)?;
+        self.cleaned = true;
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for PrivateOutput {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            let _ = self.clean();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use windows_private_output::PrivateOutput;
 
 #[derive(Clone, Debug)]
 pub struct RootedDir {
@@ -433,3 +587,317 @@ fn c_name(name: &std::ffi::OsStr) -> io::Result<std::ffi::CString> {
 #[cfg(all(test, unix))]
 #[path = "secure_fs_tests.rs"]
 mod tests;
+
+#[cfg(windows)]
+mod windows_private_output {
+    use super::{Anchor, File, io, private_output_name};
+    use std::ffi::{OsStr, c_void};
+    use std::mem::{offset_of, size_of, size_of_val};
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, RawHandle};
+    use std::path::Path;
+    use std::ptr::null_mut;
+
+    const CREATE_NEW: u32 = 1;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const GENERIC_READ_WRITE_DELETE: u32 = 0xc001_0000;
+    const FILE_PERSISTENT_ACLS: u32 = 8;
+    const FILE_RENAME_INFO: i32 = 3;
+    const FILE_DISPOSITION_INFO: i32 = 4;
+    const SDDL_REVISION: u32 = 1;
+    const INVALID_HANDLE: RawHandle = usize::MAX as RawHandle;
+    const MAX_WINDOWS_PATH: usize = 32_767;
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit: i32,
+    }
+
+    #[repr(C)]
+    struct RenameInfo {
+        flags: u32,
+        root: RawHandle,
+        name_bytes: u32,
+        name: [u16; 1],
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            input: *const u16,
+            revision: u32,
+            output: *mut *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+        fn CreateFileW(
+            name: *const u16,
+            access: u32,
+            share: u32,
+            security: *const SecurityAttributes,
+            creation: u32,
+            flags: u32,
+            template: RawHandle,
+        ) -> RawHandle;
+        fn GetVolumeInformationByHandleW(
+            file: RawHandle,
+            volume: *mut u16,
+            volume_length: u32,
+            serial: *mut u32,
+            component_length: *mut u32,
+            flags: *mut u32,
+            fs: *mut u16,
+            fs_length: u32,
+        ) -> i32;
+        fn SetFileInformationByHandle(
+            file: RawHandle,
+            class: i32,
+            information: *const c_void,
+            length: u32,
+        ) -> i32;
+    }
+
+    struct Descriptor(*mut c_void);
+
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            // SAFETY: the live descriptor was returned by the conversion API.
+            let _ = unsafe { LocalFree(self.0) };
+        }
+    }
+
+    fn owner_descriptor() -> io::Result<Descriptor> {
+        let sddl: Vec<u16> = "D:P(A;;FA;;;OW)".encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        // SAFETY: sddl is a NUL-terminated buffer and descriptor is a valid out slot.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION,
+                &raw mut descriptor,
+                null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(Descriptor(descriptor))
+        }
+    }
+
+    fn volume_enforces_permissions(directory: &File) -> io::Result<()> {
+        let mut flags = 0;
+        // SAFETY: directory owns a live handle and flags is the only requested output.
+        let ok = unsafe {
+            GetVolumeInformationByHandleW(
+                directory.as_raw_handle(),
+                null_mut(),
+                0,
+                null_mut(),
+                null_mut(),
+                &raw mut flags,
+                null_mut(),
+                0,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if flags & FILE_PERSISTENT_ACLS == 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    fn path_wide(path: &Path) -> io::Result<Vec<u16>> {
+        let mut wide: Vec<u16> = path
+            .as_os_str()
+            .encode_wide()
+            .take(MAX_WINDOWS_PATH)
+            .collect();
+        if wide.len() >= MAX_WINDOWS_PATH || wide.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+
+    fn create_file(path: &Path) -> io::Result<File> {
+        let name = path_wide(path)?;
+        let descriptor = owner_descriptor()?;
+        let security = SecurityAttributes {
+            length: u32::try_from(size_of::<SecurityAttributes>())
+                .map_err(|_| io::ErrorKind::InvalidInput)?,
+            descriptor: descriptor.0,
+            inherit: 0,
+        };
+        // SAFETY: name and security remain live for the call. The protected DACL
+        // applies at creation and CREATE_NEW never opens an existing entry.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ_WRITE_DELETE,
+                0,
+                &raw const security,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: CreateFileW returned a new owned handle.
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    fn rename_staged(file: &File, name: &[u16], replace: bool) -> io::Result<()> {
+        let name_bytes = (name.len() - 1) * size_of::<u16>();
+        let len = (offset_of!(RenameInfo, name) + size_of_val(name)).max(size_of::<RenameInfo>());
+        let mut buffer = vec![0_usize; len.div_ceil(size_of::<usize>())];
+        let info = buffer.as_mut_ptr().cast::<RenameInfo>();
+        let win_size = u32::try_from(len).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let win_name_size = u32::try_from(name_bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
+        // SAFETY: buffer has pointer alignment, the full header and room for
+        // the entire UTF-16 name. `flags = 1` enables replacement, `0` forbids it.
+        let ok = unsafe {
+            (&raw mut (*info).flags).write(u32::from(replace));
+            (&raw mut (*info).name_bytes).write(win_name_size);
+            (&raw mut (*info).name)
+                .cast::<u16>()
+                .copy_from_nonoverlapping(name.as_ptr(), name.len());
+            SetFileInformationByHandle(
+                file.as_raw_handle(),
+                FILE_RENAME_INFO,
+                info.cast(),
+                win_size,
+            )
+        };
+        if ok == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A file protected by its creation DACL. Only its owned handle can
+    /// discard it. The destination's parent remains pinned until close.
+    #[derive(Debug)]
+    pub struct PrivateOutput {
+        owned: File,
+        target: Anchor,
+        _parent: File,
+        destination: Vec<u16>,
+        replace: bool,
+        ended: bool,
+    }
+
+    impl PrivateOutput {
+        pub(crate) fn create_staged(
+            target: Anchor,
+            requested: &Path,
+            replace: bool,
+        ) -> io::Result<(File, Self)> {
+            let parent = target.pin_parent()?;
+            volume_enforces_permissions(&parent)?;
+            match target.kind() {
+                Ok(bn_core_fs::EntryKind::File) if replace => {}
+                Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) if replace => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        bn_catalog::text("file", "entry.replace_not_regular"),
+                    ));
+                }
+                Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            let path = target.named()?;
+            if path
+                .file_name()
+                .is_none_or(|part| part.encode_wide().any(|unit| unit == u16::from(b':')))
+            {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let destination = path_wide(path)?;
+            let stage = target.sibling(OsStr::new(&private_output_name(requested)))?;
+            let owned = create_file(stage.named()?)?;
+            let output = Self {
+                owned,
+                target,
+                _parent: parent,
+                destination,
+                replace,
+                ended: false,
+            };
+            Ok((output.owned.try_clone()?, output))
+        }
+
+        pub(crate) fn publish(mut self, file: File, current_target: &Anchor) -> io::Result<()> {
+            // The parent was held without delete sharing since creation.
+            if self.target.named()? != current_target.named()? {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            if self.replace {
+                match current_target.kind() {
+                    Ok(bn_core_fs::EntryKind::File) => {}
+                    Ok(bn_core_fs::EntryKind::Directory) => {
+                        return Err(io::ErrorKind::AlreadyExists.into());
+                    }
+                    Ok(bn_core_fs::EntryKind::Symlink | bn_core_fs::EntryKind::Other) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            bn_catalog::text("file", "entry.replace_not_regular"),
+                        ));
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            file.sync_all()?;
+            drop(file);
+            rename_staged(&self.owned, &self.destination, self.replace)?;
+            self.ended = true;
+            Ok(())
+        }
+
+        pub(crate) fn discard(mut self) -> io::Result<()> {
+            self.delete()
+        }
+
+        fn delete(&mut self) -> io::Result<()> {
+            let delete = 1_u8;
+            // SAFETY: the open handle has DELETE access; the information is
+            // a one-byte BOOLEAN and it stays live for the call.
+            let ok = unsafe {
+                SetFileInformationByHandle(
+                    self.owned.as_raw_handle(),
+                    FILE_DISPOSITION_INFO,
+                    (&raw const delete).cast(),
+                    1,
+                )
+            };
+            if ok == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                self.ended = true;
+                Ok(())
+            }
+        }
+    }
+
+    impl Drop for PrivateOutput {
+        fn drop(&mut self) {
+            if !self.ended {
+                let _ = self.delete();
+            }
+        }
+    }
+}

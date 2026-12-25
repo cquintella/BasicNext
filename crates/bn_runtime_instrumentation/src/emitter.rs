@@ -78,11 +78,11 @@ impl EventEmitter {
             } => {
                 self.ctx.current_function = Some(function.clone());
                 self.ctx.depth = *depth;
-                self.ctx.last_line = Some(span.start.line);
+                self.ctx.last_line = Some(span.start().line);
             }
             Event::FunctionReturn { depth, span, .. } => {
                 self.ctx.depth = depth.saturating_sub(1);
-                self.ctx.last_line = Some(span.end.line);
+                self.ctx.last_line = Some(span.end().line);
             }
             Event::LineChange {
                 new_line, depth, ..
@@ -95,7 +95,7 @@ impl EventEmitter {
             | Event::VariableRead { depth, span, .. }
             | Event::ErrorThrown { depth, span, .. } => {
                 self.ctx.depth = *depth;
-                self.ctx.last_line = Some(span.start.line);
+                self.ctx.last_line = Some(span.start().line);
             }
         }
 
@@ -112,7 +112,7 @@ impl EventEmitter {
 
     /// Emits a line change event if the line differs from the last emitted line.
     pub fn check_line_change(&mut self, span: Span, depth: usize) {
-        let current_line = span.start.line;
+        let current_line = span.start().line;
         if self.ctx.last_line != Some(current_line) {
             self.emit(&Event::LineChange {
                 new_line: current_line,

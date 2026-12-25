@@ -10,7 +10,7 @@
 //!   convention and default C symbol (with `symbol`, `stop`, and `native`
 //!   overrides cross-checked against the BN signature);
 //! - rejects extra or mismatched descriptor records;
-//! - computes the canonical `bn-interface-1` SHA-256 hash.
+//! - computes the canonical `bn-interface-2` SHA-256 hash.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -372,6 +372,7 @@ fn result_conventions_compatible(derived: ResultConvention, explicit: ResultConv
     match (derived, explicit) {
         (ResultConvention::Void, ResultConvention::Void)
         | (ResultConvention::VoidOrError, ResultConvention::VoidOrError)
+        | (ResultConvention::VoidOrStop, ResultConvention::VoidOrStop)
         | (ResultConvention::ErrorOrNa, ResultConvention::ErrorOrNa) => true,
         (
             ResultConvention::Value(d),
@@ -521,6 +522,13 @@ fn canonical_const_value(initializer: &crate::ast::Expression) -> String {
 }
 
 fn derive_param_type(context: &ModuleContext, type_ref: &TypeReference) -> Result<AbiType, String> {
+    if type_ref
+        .alternatives
+        .first()
+        .is_some_and(|a| a.name == "FUNCTION")
+    {
+        return Ok(AbiType::Callback);
+    }
     if type_ref.alternatives.len() == 2
         && type_ref.alternatives.iter().any(|a| a.name == "STRING")
         && type_ref.alternatives.iter().any(|a| a.name == "NULL")
@@ -569,6 +577,7 @@ fn derive_result_convention(
         return match (has_error, has_na, has_stops) {
             (false, false, false) => Ok((ResultConvention::Void, String::new())),
             (true, false, false) => Ok((ResultConvention::VoidOrError, String::new())),
+            (false, false, true) => Ok((ResultConvention::VoidOrStop, String::new())),
             _ => Err(bn_catalog::text("modules", "binding.detail.void_alt").to_owned()),
         };
     }
@@ -607,7 +616,8 @@ fn derive_declared_param(type_ref: &TypeReference, abi: AbiType) -> String {
         return String::new();
     };
     match abi {
-        AbiType::Vector => atom.name.clone(),
+        AbiType::Vector | AbiType::Struct => atom.name.clone(),
+        AbiType::Callback => "FUNCTION()".to_owned(),
         AbiType::Region if atom.name == "POINTER" => {
             if atom.parts.first().is_some_and(|part| part == "TO") {
                 atom.parts.get(1).cloned().unwrap_or_default()

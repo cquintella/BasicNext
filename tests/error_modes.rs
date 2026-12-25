@@ -85,6 +85,14 @@ FUNCTION ShowValue(label AS STRING, outcome AS INTEGER OR Error) AS VOID
 END FUNCTION
 
 FUNCTION Start() AS VOID
+    LET reported AS VOID OR Error = Modes.Probe.ReportCode(32, TRUE)
+    IF reported IS Error THEN
+        PRINT reported.Domain
+    END IF
+    LET missing AS INTEGER OR Error = Modes.Probe.ReportValue(-6, FALSE)
+    IF missing IS Error THEN
+        PRINT missing.Domain
+    END IF
     Show(\"b269-closed\", Modes.Probe.WriteClosed(\"probe.txt\"))
     Show(\"positive\", Modes.Probe.ReportCode(32, TRUE))
     Show(\"negative\", Modes.Probe.ReportCode(-6, TRUE))
@@ -99,6 +107,7 @@ END FUNCTION
 ";
 
 const EXPECTED_OUTPUT: &str = concat!(
+    "BNErrorModes\nBNErrorModes\n",
     "b269-closed 1 BNErrorModes.Probe.WriteClosed closed host handle host returned broken pipe\n",
     "positive 32 BNErrorModes.Probe.ReportCode reported code chosen by the caller\n",
     "negative 1 BNErrorModes.Probe.ReportCode reported code chosen by the caller\n",
@@ -400,6 +409,282 @@ fn run_dynamic_bnc_mode(
         String::from_utf8_lossy(&out.stderr)
     );
     String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn assert_source_modes(program: &str, expected: &str) {
+    let dir = TestDir::new("source-error").expect("create source error dir");
+    let root = dir.path();
+    let config = root.join("bnconfig.toml");
+    fs::write(&config, "").expect("write empty config");
+    let main = root.join("main.bn");
+    fs::write(&main, program).expect("write source error program");
+    assert_eq!(run_bni_mode(root, &config, &main), expected, "bni");
+    assert_eq!(
+        run_static_bnc_mode(root, root, &main),
+        expected,
+        "static bnc"
+    );
+    assert_eq!(
+        run_dynamic_bnc_mode(root, &config, &main),
+        expected,
+        "dynamic bnc"
+    );
+}
+
+#[test]
+fn host_error_uses_capability_domain_in_all_modes() {
+    assert_source_modes(
+        r#"IMPORT HOST.FileSystem AS Storage
+
+FUNCTION Start() AS VOID
+    LET result AS Storage.File OR Error = Storage.Open("absent.txt", Storage.READ)
+    IF result IS Error THEN
+        PRINT result.Domain, result.Operation
+    END IF
+END FUNCTION
+"#,
+        "HOST.FileSystem HOST.FileSystem.Open\n",
+    );
+}
+
+#[test]
+fn require_live_checks_shared_object_state_in_all_modes() {
+    let program = r#"CLASS Document
+    PUBLIC Live AS BOOLEAN = TRUE
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET child AS Document = NEW Document()
+    LET alias AS Document = child
+    RequireLive(alias.Live)
+    PRINT "before transfer"
+    child.Live = FALSE
+    RequireLive(alias.Live)
+    PRINT "unreachable"
+END FUNCTION
+"#;
+    let dir = TestDir::new("require-live").expect("test directory");
+    let main = dir.path().join("main.bn");
+    fs::write(&main, program).expect("write lifetime test");
+    for mode in ["bni", "static", "dynamic"] {
+        let command = if mode == "bni" {
+            run(bni().arg("run").arg(&main), None, TOOL_TIMEOUT)
+        } else {
+            let binary = dir
+                .path()
+                .join(format!("{mode}{}", std::env::consts::EXE_SUFFIX));
+            let mut compiler = bnc();
+            if mode == "dynamic" {
+                compiler.arg("--dynamic-libraries");
+            }
+            let built = run(
+                compiler.arg(&main).arg("-o").arg(&binary),
+                None,
+                TOOL_TIMEOUT,
+            )
+            .expect("compile lifetime test");
+            assert!(
+                built.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+            run(&mut Command::new(binary), None, TOOL_TIMEOUT)
+        };
+        let out = command.expect("run lifetime test");
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("USE_AFTER_RELEASE"),
+            "{mode}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim_end(),
+            "before transfer",
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn core_string_codes_in_all_modes() {
+    assert_source_modes(
+        r#"FUNCTION CheckScalar(n AS INTEGER) AS VOID
+    LET result AS STRING OR Error = CHAR(n)
+    IF result IS Error THEN
+        PRINT result.Operation, result.Code
+    ELSE
+        PRINT ASC(result)
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET empty AS INTEGER OR Error = ASC("")
+    IF empty IS Error THEN
+        PRINT empty.Operation, empty.Code
+    END IF
+    CheckScalar(-1)
+    CheckScalar(55295)
+    CheckScalar(55296)
+    CheckScalar(57343)
+    CheckScalar(57344)
+    CheckScalar(1114111)
+    CheckScalar(1114112)
+END FUNCTION
+"#,
+        "ASC 1\nCHAR 2\n55295\nCHAR 2\nCHAR 2\n57344\n1114111\nCHAR 2\n",
+    );
+}
+
+#[test]
+fn static_error_contract_rejects_bad_signatures_inheritance_and_mutation() {
+    let dir = TestDir::new("error-static").expect("test directory");
+    let main = dir.path().join("main.bn");
+    for (declaration, statement, expected) in [
+        ("", "RequireLive()", "TYPE_MISMATCH"),
+        ("", "RequireLive(1)", "TYPE_MISMATCH"),
+        ("", "PRINT RequireLive", "TYPE_MISMATCH"),
+        ("", "PRINT NEW Error()", "INVALID_CONSTRUCTOR"),
+        (
+            "",
+            r#"PRINT NEW Error("D", "1", "O", "M", "C")"#,
+            "INVALID_CONSTRUCTOR",
+        ),
+        (
+            "",
+            r#"PRINT NEW Error("D", 2147483648, "O", "M", "C")"#,
+            "INVALID_CONSTRUCTOR",
+        ),
+        (
+            "CLASS Derived EXTENDS Error\nEND CLASS",
+            "",
+            "TYPE_MISMATCH",
+        ),
+        (
+            "",
+            r#"LET e AS Error = NEW Error("D", 1, "O", "M", "C")
+    e.Domain = "Other""#,
+            "TYPE_MISMATCH",
+        ),
+    ] {
+        fs::write(
+            &main,
+            format!("{declaration}\nFUNCTION Start() AS VOID\n    {statement}\nEND FUNCTION\n"),
+        )
+        .expect("write static case");
+        let out = run(bni().arg("check").arg(&main), None, TOOL_TIMEOUT).expect("check");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains(expected),
+            "{declaration} {statement}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn invalid_error_arguments_stop_in_all_modes() {
+    for args in [
+        r#""", 1, "o", "m", "c""#,
+        r#""d", 0, "o", "m", "c""#,
+        r#""d", -1, "o", "m", "c""#,
+        r#""d", 1, "", "m", "c""#,
+        r#""d", 1, "o", "", "c""#,
+        r#""d", 1, "o", "m", """#,
+    ] {
+        let dir = TestDir::new("error-arguments").expect("test directory");
+        let main = dir.path().join("main.bn");
+        fs::write(
+            &main,
+            format!("FUNCTION Start() AS VOID\n    PRINT NEW Error({args})\nEND FUNCTION\n"),
+        )
+        .expect("write invalid arguments");
+        for mode in ["bni", "static", "dynamic"] {
+            let output = if mode == "bni" {
+                run(bni().arg("run").arg(&main), None, TOOL_TIMEOUT)
+            } else {
+                let binary = dir
+                    .path()
+                    .join(format!("{mode}{}", std::env::consts::EXE_SUFFIX));
+                let mut compiler = bnc();
+                if mode == "dynamic" {
+                    compiler.arg("--dynamic-libraries");
+                }
+                let build = run(
+                    compiler.arg(&main).arg("-o").arg(&binary),
+                    None,
+                    TOOL_TIMEOUT,
+                )
+                .expect("compile");
+                assert!(
+                    build.status.success(),
+                    "{mode} {args}: {}",
+                    String::from_utf8_lossy(&build.stderr)
+                );
+                run(&mut Command::new(binary), None, TOOL_TIMEOUT)
+            }
+            .expect("run invalid arguments");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && error.contains("INVALID_ERROR_ARGUMENT"),
+                "{mode} {args}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn hierarchical_domains_in_all_modes() {
+    assert_source_modes(
+        r#"ASYNC FUNCTION Halt() AS INTEGER OR Error
+    STOP 7
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET empty AS INTEGER OR Error = ASC("")
+    IF empty IS Error THEN
+        PRINT empty.Domain, empty.Code
+    END IF
+    LET invalid AS STRING OR Error = CHAR(-1)
+    IF invalid IS Error THEN
+        PRINT invalid.Domain, invalid.Code
+    END IF
+    LET ticket AS Task OR Error = ASYNC Halt()
+    IF ticket IS Error THEN
+        PRINT ticket
+        RETURN
+    END IF
+    LET outcome AS INTEGER OR Error = AWAIT ticket(5000)
+    RELEASE ticket
+    IF outcome IS Error THEN
+        PRINT outcome.Domain, outcome.Code
+    END IF
+END FUNCTION
+"#,
+        "CORE.String 1\nCORE.String 2\nCORE.Task 9\n",
+    );
+}
+
+#[test]
+fn source_error_survives_return_and_narrowing_in_all_modes() {
+    let program = r#"FUNCTION Failure(owner AS STRING) AS INTEGER OR Error
+    RETURN NEW Error(owner, 7, owner + ".Reader.Parse", "Invalid token", "Missing digit")
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET result AS INTEGER OR Error = Failure("Format")
+    IF result IS Error THEN
+        LET detail AS Error = result
+        PRINT detail.Domain, detail.Code, detail.Operation, detail.Message, detail.Cause
+        PRINT detail
+    END IF
+END FUNCTION
+"#;
+    let expected = concat!(
+        "Format 7 Format.Reader.Parse Invalid token Missing digit\n",
+        "Error 7 in Format.Reader.Parse: Invalid token (cause: Missing digit)\n"
+    );
+    assert_source_modes(program, expected);
 }
 
 #[test]

@@ -55,22 +55,22 @@ pub(crate) fn check_source(source: &SourceFile) -> Vec<Diagnostic> {
             let comment = &text[index..line_end];
             let end_column = column + comment.chars().count();
             if let Some(detail) = check_comment(comment, tool_major, tool_minor) {
-                let span = Span {
-                    start: Position {
+                let span = Span::new(
+                    Position {
                         source_id: source.source_id,
                         revision: source.revision,
                         offset: index,
                         line,
                         column,
                     },
-                    end: Position {
+                    Position {
                         source_id: source.source_id,
                         revision: source.revision,
                         offset: line_end,
                         line,
                         column: end_column,
                     },
-                };
+                );
                 let diagnostic = Diagnostic::structured(
                     DiagId::LANGUAGE_VERSION,
                     vec![

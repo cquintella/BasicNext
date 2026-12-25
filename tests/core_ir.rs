@@ -252,6 +252,39 @@ fn generic_binding_module_lowers_through_descriptors_without_library_names() {
 }
 
 #[test]
+fn error_constructor_ir_requires_every_field_and_its_declared_type() {
+    let dir = TestDir::new("error-ir").expect("test directory");
+    let entry = dir.path().join("main.bn");
+    fs::write(&entry, "FUNCTION Start() AS VOID\n    PRINT NEW Error(\"D\", 7, \"O\", \"M\", \"C\")\nEND FUNCTION\n").expect("write error program");
+    for wrong_type in [false, true] {
+        let mut module = prepare_with_root(&entry, dir.path()).expect("valid constructor");
+        let fields = module
+            .functions
+            .iter_mut()
+            .flat_map(|f| &mut f.blocks)
+            .flat_map(|b| &mut b.instructions)
+            .find_map(|i| match i {
+                Instruction::Allocate {
+                    type_name,
+                    arguments,
+                    ..
+                } if type_name == "Error" => Some(arguments),
+                _ => None,
+            })
+            .expect("error allocation");
+        if wrong_type {
+            fields.swap(0, 1);
+        } else {
+            *fields = fields[..4].to_vec().into();
+        }
+        assert!(
+            validate_module(module).is_err(),
+            "malformed Error accepted, wrong_type={wrong_type}"
+        );
+    }
+}
+
+#[test]
 fn invalid_binding_metadata_yields_attributed_diagnostic() {
     let cases: [(&str, &str, &str); 5] = [
         (

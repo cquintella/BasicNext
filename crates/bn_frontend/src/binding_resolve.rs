@@ -6,7 +6,7 @@
 //! Public AST-backed `binding 2` extraction and resolution interface.
 //!
 //! Used by `bn_thunk_build` so build-time thunk generation and `bn_frontend`
-//! compilation share one lexer, parser, and `bn-interface-1` resolver.
+//! compilation share one lexer, parser, and `bn-interface-2` resolver.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,6 +22,17 @@ use crate::source::SourceFile;
 pub enum BindingFieldKind {
     String,
     Int64,
+}
+
+impl BindingFieldKind {
+    /// How the field crosses the C boundary.
+    #[must_use]
+    pub const fn abi_kind(self) -> bn_abi::thunk::FieldKind {
+        match self {
+            Self::String => bn_abi::thunk::FieldKind::String,
+            Self::Int64 => bn_abi::thunk::FieldKind::Int64,
+        }
+    }
 }
 
 /// One field of an exported `STRUCT` with C ABI storage.

@@ -128,22 +128,22 @@ fn validation_rejects_argument_whose_class_is_not_an_upcast() {
     };
     use bn_source::{Position, Revision, SourceId, Span};
 
-    let span = Span {
-        start: Position {
+    let span = Span::new(
+        Position {
             source_id: SourceId(1),
             revision: Revision(1),
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: Position {
+        Position {
             source_id: SourceId(1),
             revision: Revision(1),
             offset: 0,
             line: 1,
             column: 1,
         },
-    };
+    );
 
     let mut module = make_test_module();
     module.class_model.add_base("Dog", "Animal");
@@ -184,7 +184,7 @@ fn validation_rejects_argument_whose_class_is_not_an_upcast() {
                 Instruction::Allocate {
                     destination: ValueId(0),
                     type_name: "Car".into(),
-                    arguments: Vec::new(),
+                    arguments: Vec::new().into(),
                     ty: Type::Named("Car".into()),
                     span,
                 },
@@ -242,10 +242,7 @@ fn return_accepts_an_upcast_and_rejects_an_unrelated_class() {
         line: 1,
         column: 1,
     };
-    let span = Span {
-        start: position,
-        end: position,
-    };
+    let span = Span::new(position, position);
     let returning = |class: &str| Function {
         name: "Make".into(),
         kind: FunctionKind::User,
@@ -260,7 +257,7 @@ fn return_accepts_an_upcast_and_rejects_an_unrelated_class() {
             instructions: vec![Instruction::Allocate {
                 destination: ValueId(0),
                 type_name: class.into(),
-                arguments: Vec::new(),
+                arguments: Vec::new().into(),
                 ty: Type::Named(class.into()),
                 span,
             }],

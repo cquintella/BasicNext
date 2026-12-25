@@ -62,8 +62,6 @@ impl CompiledPolicy {
 mod display_type;
 use display_type::display_type;
 
-use bn_capability::{Capability, CapabilitySet};
-
 #[derive(Clone, Debug)]
 enum ConstantValue {
     Integer(i128, IntegerType),
@@ -137,6 +135,11 @@ struct EmissionState {
     /// lowering itself introduces (a member extracted to be printed) takes one
     /// from here, so it never collides with a real value.
     next_synthetic_value: u32,
+    /// The module has a task or a callback, which a diagnostic ends alone
+    /// (`run_exits`).
+    contains_runs: bool,
+    /// Some site of this function leaves through the exit of `run_exits`.
+    leaves_run: bool,
 }
 
 impl EmissionState {
@@ -157,6 +160,8 @@ impl EmissionState {
             synchronize_prints: false,
             return_llvm: crate::ir::LlvmType::Void,
             next_synthetic_value: 0,
+            contains_runs: false,
+            leaves_run: false,
         }
     }
 
@@ -322,14 +327,19 @@ pub fn lower_validated_module_with_link_metadata(
         let name = format!(".bn_policy_root{index}");
         text.global(crate::ir::LlvmGlobal::text(name, root, false));
     }
-    emit_preamble(&mut text, module, &functions, true, false, true);
+    let runs = run_exits::RunEntries::of(module, &functions);
+    emit_preamble(&mut text, module, &functions, &runs, true, false, true);
+    let owned = (!runs.is_empty()).then(|| bn_ir::OwnedValues::new(module));
     for (function, analysis) in &functions {
+        let frame = owned
+            .as_ref()
+            .map(|owned| run_exits::FrameOwnership::of(owned, module, function, analysis));
         emit_function(
             &mut text,
             module,
             function,
             analysis,
-            true,
+            frame.as_ref(),
             policy,
             debug.is_some(),
         )?;
@@ -437,96 +447,23 @@ fn target_name(target: Target) -> &'static str {
     }
 }
 
-/// The capabilities the program requires (host-traits.md): those it imports
-/// and those it uses unqualified (`HOST.Console.Beep()`, `HOST.Clock.Now()`).
-pub(crate) fn policy_ceiling(module: &Module) -> CapabilitySet {
-    let mut ceiling = CapabilitySet::EMPTY;
-    for instruction in module
-        .functions
-        .iter()
-        .flat_map(|function| &function.blocks)
-        .flat_map(|block| &block.instructions)
-    {
-        match instruction {
-            Instruction::Constant {
-                value: bn_ir::Constant::HostConsole,
-                ..
-            } => ceiling = ceiling.with(Capability::Console),
-            Instruction::Constant {
-                value: bn_ir::Constant::Type(name),
-                ..
-            } if name == Capability::Clock.name() => ceiling = ceiling.with(Capability::Clock),
-            Instruction::Constant {
-                value: bn_ir::Constant::Function(name),
-                ..
-            } if name == bn_types::HOST_CONFIG_SET => {
-                ceiling = ceiling.with(Capability::FileSystem);
-            }
-            _ => {}
-        }
-    }
-    // The capabilities the program uses directly, through optional `IMPORT`
-    // aliases, or through imported native libraries whose `.binding` declares
-    // `uses <Capability>`. Runtime `bnconfig.toml` still narrows or denies
-    // these capabilities at startup.
-    let uses = &module.host_uses;
-    for (used, capability) in [
-        (uses.clock, Capability::Clock),
-        (uses.random, Capability::Random),
-        (uses.exec, Capability::Exec),
-        (uses.env, Capability::Env),
-        (uses.console.or(module.console_import), Capability::Console),
-        (uses.keyboard, Capability::Keyboard),
-        (
-            uses.filesystem.or(module.filesystem_import),
-            Capability::FileSystem,
-        ),
-        (uses.net, Capability::Net),
-    ] {
-        if used.is_some() {
-            ceiling = ceiling.with(capability);
-        }
-    }
-    let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
-    tables.sort_by_key(|(id, _)| id.0);
-    for (_, table) in tables {
-        for capability in &table.uses {
-            match capability.as_str() {
-                "Clock" => ceiling = ceiling.with(Capability::Clock),
-                "Console" => ceiling = ceiling.with(Capability::Console),
-                "Keyboard" => ceiling = ceiling.with(Capability::Keyboard),
-                "FileSystem" => ceiling = ceiling.with(Capability::FileSystem),
-                "Net" => ceiling = ceiling.with(Capability::Net),
-                "Random" => ceiling = ceiling.with(Capability::Random),
-                "Exec" => ceiling = ceiling.with(Capability::Exec),
-                "Env" => ceiling = ceiling.with(Capability::Env),
-                _ => {}
-            }
-        }
-    }
-    if !module.library_modules.is_empty() {
-        ceiling = ceiling.with(Capability::LibraryDispatch);
-    }
-    ceiling
-}
-
 fn default_span() -> Span {
-    Span {
-        start: Position {
+    Span::new(
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-        end: Position {
+        Position {
             source_id: Position::UNKNOWN_SOURCE,
             revision: Position::UNKNOWN_REVISION,
             offset: 0,
             line: 1,
             column: 1,
         },
-    }
+    )
 }
 
 fn render_start_type(ty: &Type) -> &'static str {
@@ -574,6 +511,8 @@ use type_names::{
 };
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
+#[path = "llvm/copy_end.rs"]
+mod copy_end;
 #[path = "llvm/counted_loop.rs"]
 mod counted_loop;
 
@@ -585,6 +524,8 @@ mod arc_ops;
 mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
+#[path = "llvm/run_exits.rs"]
+mod run_exits;
 #[path = "llvm/vtables.rs"]
 mod vtables;
 use layout::llvm_type;

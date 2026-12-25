@@ -11,10 +11,7 @@ fn span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 fn atom(name: &str, parts: &[&str]) -> TypeAtom {
@@ -74,13 +71,14 @@ fn imported_pointer_identity_replaces_only_the_element() {
 #[test]
 fn a_declaration_without_a_recorded_type_is_an_ir_lowering_error() {
     let mut at = span();
-    at.start.line = 6;
-    at.start.column = 9;
-    at.end = at.start;
+    let mut point = at.start();
+    point.line = 6;
+    point.column = 9;
+    at = bn_source::Span::new(point, point);
     let error = super::type_at(&crate::semantic::SemanticModel::default(), at)
         .expect_err("the model recorded no type");
     assert_eq!(error.code, bn_diag::DiagId::IR_LOWERING.code());
-    assert_eq!((error.span.start.line, error.span.start.column), (6, 9));
+    assert_eq!((error.span.start().line, error.span.start().column), (6, 9));
     let spec = error.structured.as_ref().expect("structured diagnostic");
     assert_eq!(spec.id, bn_diag::DiagId::IR_LOWERING);
     assert_eq!(spec.id.fluent_id(), "ir-lowering");

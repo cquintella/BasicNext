@@ -30,7 +30,7 @@
     class ("OVERRIDE" reserved), written PUBLIC OVERRIDE FUNCTION.
   - O4: no grammar change (STATIC factories are a documented pattern).
   - O1 (class downcast via cast-suffix named-type) is DEFERRED: not in this
-    grammar until Error is constructible (0.7.md § 0.5.2 additions, O1).
+    grammar (0.7.md § 0.5.2 additions, O1).
 
   0.7.0 amendments (native members and HOST.NativeHandle):
   - "NativeHandle" is an importable host capability name (IMPORT HOST.NativeHandle AS ...).
@@ -257,6 +257,8 @@ index-suffix         = "[" expression "]" ;
 cast-suffix          = "AS" ( numeric-type | "BOOLEAN" | "STRING" ) ;
                        (* 0.6.2 C3: "AS" "STRING" converts a numeric or BOOLEAN
                           value to the text PRINT shows; see 0.7.md. *)
+                       (* 0.7.7: after an await-expression "AS" names the result
+                          of the task, T OR Error, and converts nothing. *)
                        (* Class downcast ("AS" named-type → T OR Error, O1) is
                           deferred past 0.5.2; see 0.7.md. *)
 primary              = literal | identifier | "SELF" | "SUPER" | input-expression | len-expression

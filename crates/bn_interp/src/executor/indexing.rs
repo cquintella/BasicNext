@@ -2,6 +2,7 @@
 
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
+use bn_core_text::scalar_cursor::ScalarCursor;
 
 /// `index` as a position in a sequence of `length` elements, or
 /// `INDEX_OUT_OF_BOUNDS` naming the index as written (negative ones too) and
@@ -9,16 +10,26 @@ use super::*;
 /// What an index error on a `STRING` names as its context.
 const STRING_INDEX_CONTEXT: &str = "string";
 
-/// `text[index]`, one Unicode scalar value: by byte when the text is ASCII,
-/// otherwise in one pass; the scalar count is computed only for the error.
-fn string_character(text: &str, index: i128, span: Span) -> Result<Value, Diagnostic> {
-    if text.is_ascii() {
-        let index = checked_index(index, text.len(), STRING_INDEX_CONTEXT, span)?;
-        return Ok(Value::String(shared_string(&text[index..=index])));
-    }
+fn string_character(
+    cache: &std::cell::RefCell<TextPositions>,
+    text: &bn_value::SharedString,
+    index: i128,
+    span: Span,
+) -> Result<Value, Diagnostic> {
     usize::try_from(index)
         .ok()
-        .and_then(|position| text.chars().nth(position))
+        .and_then(|position| {
+            let mut cursors = cache.borrow_mut();
+            let (owner, mut cursor) = cursors
+                .take(|owner| std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text)))
+                .unwrap_or_else(|| {
+                    cursors.retain(|owner| owner.upgrade().is_some());
+                    (std::sync::Arc::downgrade(text), ScalarCursor::default())
+                });
+            let result = cursor.read(text.as_bytes(), position);
+            cursors.remember(owner, cursor);
+            result
+        })
         .map(|character| Value::String(shared_string(character.to_string())))
         .ok_or_else(|| {
             super::index_out_of_bounds(index, text.chars().count(), STRING_INDEX_CONTEXT, span)
@@ -79,7 +90,7 @@ impl Executor<'_, '_> {
                 let index = checked_index(index, length, "region", span)?;
                 self.memory.get(*handle, index, span).cloned()
             }
-            Value::String(text) => string_character(text, index, span),
+            Value::String(text) => string_character(&self.text_position, text, index, span),
             Value::HostArgs => {
                 let arguments = &self.host.arguments;
                 let context = bn_diag::trap_texts::HOST_ARGS_CONTEXT;

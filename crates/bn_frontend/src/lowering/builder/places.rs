@@ -251,10 +251,12 @@ impl Builder<'_> {
         let destination = self.value();
         self.emit(Instruction::LoadStatic {
             destination,
-            class: class.to_owned(),
-            field: field.to_owned(),
             ty: expression_type(self.model, member)?,
             span: member.span,
+            target: Box::new(bn_ir::StaticRef {
+                class: class.to_owned(),
+                field: field.to_owned(),
+            }),
         });
         Ok(destination)
     }
@@ -269,11 +271,13 @@ impl Builder<'_> {
         self.emit(Instruction::Member {
             destination,
             object,
-            field: None,
-            name: name.to_owned(),
-            owner: self.resolved_member_owner(member),
             ty: expression_type(self.model, member)?,
             span: member.span,
+            member: Box::new(bn_ir::MemberRef {
+                field: None,
+                name: name.to_owned(),
+                owner: self.resolved_member_owner(member),
+            }),
         });
         Ok(destination)
     }
@@ -417,12 +421,14 @@ impl Builder<'_> {
                 self.emit(Instruction::SetMember {
                     previous,
                     object,
-                    field: None,
-                    name,
-                    owner,
                     value,
                     ty: ty.clone(),
                     span,
+                    member: Box::new(bn_ir::MemberRef {
+                        field: None,
+                        name,
+                        owner,
+                    }),
                 });
             }
             AssignPlace::MemberIndex {
@@ -434,13 +440,15 @@ impl Builder<'_> {
                 self.emit(Instruction::SetMemberIndex {
                     previous,
                     object,
-                    field: None,
-                    name,
-                    owner,
-                    indices,
+                    indices: indices.into(),
                     value,
                     ty: ty.clone(),
                     span,
+                    member: Box::new(bn_ir::MemberRef {
+                        field: None,
+                        name,
+                        owner,
+                    }),
                 });
             }
             AssignPlace::Field {
@@ -451,12 +459,14 @@ impl Builder<'_> {
                 self.emit(Instruction::SetField {
                     previous,
                     symbol,
-                    root_owner,
-                    path,
-                    fields: None,
                     value,
                     ty: ty.clone(),
                     span,
+                    target: Box::new(bn_ir::FieldPath {
+                        root_owner,
+                        path,
+                        fields: None,
+                    }),
                 });
             }
             AssignPlace::FieldIndex {
@@ -468,24 +478,25 @@ impl Builder<'_> {
                 self.emit(Instruction::SetFieldIndex {
                     previous,
                     symbol,
-                    root_owner,
-                    path,
-                    fields: None,
-                    indices,
+                    indices: indices.into(),
                     value,
                     ty: ty.clone(),
                     span,
+                    target: Box::new(bn_ir::FieldPath {
+                        root_owner,
+                        path,
+                        fields: None,
+                    }),
                 });
             }
             AssignPlace::Static { class, field } => {
                 self.ensure_class(&class, span);
                 self.emit(Instruction::StoreStatic {
                     previous,
-                    class,
-                    field,
                     value,
                     ty: ty.clone(),
                     span,
+                    target: Box::new(bn_ir::StaticRef { class, field }),
                 });
             }
             AssignPlace::StaticIndex {
@@ -496,12 +507,11 @@ impl Builder<'_> {
                 self.ensure_class(&class, span);
                 self.emit(Instruction::SetStaticIndex {
                     previous,
-                    class,
-                    field,
                     indices,
                     value,
                     ty: ty.clone(),
                     span,
+                    target: Box::new(bn_ir::StaticRef { class, field }),
                 });
             }
         }

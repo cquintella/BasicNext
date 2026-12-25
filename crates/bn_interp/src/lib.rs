@@ -44,6 +44,7 @@ mod native_vector;
 mod numeric;
 pub mod provider;
 mod render;
+pub mod run_failure;
 pub mod session;
 mod stack;
 mod static_table;
@@ -83,7 +84,7 @@ use compare::is_value;
 use compare::{
     equals, host_file_member, is_host_file_type, is_value_in_module, value_matches_type,
 };
-use frame_storage::{FramePool, IdMap, IdSet, ValueSlots};
+use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots};
 use helpers::{
     constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,
 };
@@ -97,8 +98,8 @@ use temporal_ops::{is_temporal_builtin, temporal_call};
 use bn_diag::Diagnostic;
 pub use bn_ir::Module;
 use bn_ir::{
-    Function, Instruction, ModuleId, SymbolId, Terminator, ValidatedModule, ValueId,
-    validate_module,
+    BinaryOp, Function, Instruction, ModuleId, SymbolId, Terminator, UnaryOp, ValidatedModule,
+    ValueId, validate_module,
 };
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
@@ -120,6 +121,8 @@ pub struct HostEnv {
     hosts: provider::Providers,
     /// Where `EPRINT` writes.
     error_stream: error_stream::ErrorStream,
+    /// How a diagnostic ends a task or a callback; shared with them.
+    run_failures: run_failure::RunFailures,
     /// Files libraries hold open until `file_close`; shared with the program's tasks.
     library_files: LibraryFiles,
 }
@@ -146,6 +149,7 @@ impl Clone for HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            run_failures: self.run_failures.clone(),
             library_files: std::sync::Arc::clone(&self.library_files),
         }
     }
@@ -187,7 +191,13 @@ impl HostEnv {
         Self::with(arguments, ClockKind::System, host_random_seed(), policy)
     }
 
-    fn with(arguments: Vec<String>, clock: ClockKind, seed: u64, policy: bn_rt::Policy) -> Self {
+    fn with(
+        arguments: Vec<String>,
+        clock: ClockKind,
+        seed: u64,
+        mut policy: bn_rt::Policy,
+    ) -> Self {
+        policy.set_program_file(arguments.first().map(std::path::Path::new));
         Self {
             arguments,
             clock,
@@ -196,6 +206,7 @@ impl HostEnv {
             libraries: provider::Providers::default(),
             hosts: provider::Providers::default(),
             error_stream: error_stream::ErrorStream::standard(),
+            run_failures: run_failure::RunFailures::default(),
             library_files: LibraryFiles::default(),
         }
     }
@@ -369,21 +380,31 @@ impl<'a> OwnershipFrame<'a> {
         }
     }
 
+    #[inline]
     fn is_released(&self, symbol: SymbolId) -> bool {
-        self.released_symbols.contains(&symbol)
+        !self.released_symbols.is_empty() && self.released_symbols.contains(&symbol)
+    }
+
+    #[inline]
+    fn clear_released(&mut self, symbol: SymbolId) {
+        if !self.released_symbols.is_empty() {
+            self.released_symbols.remove(&symbol);
+        }
     }
 
     /// Most functions have no `AS WEAK` local; their empty set answers
     /// without hashing.
+    #[inline]
     fn is_weak(&self, symbol: SymbolId) -> bool {
         !self.weak_symbols.is_empty() && self.weak_symbols.contains(&symbol)
     }
 }
 
+type TextPositions = bn_core_text::scalar_cursor::ScalarCursors<std::sync::Weak<str>>;
+
 pub(crate) struct Executor<'a, 'debug> {
-    pub(crate) module: &'a Module,
-    /// Every callee of the module, resolved on the first call (`bn_ir::callee`).
-    pub(crate) callees: std::cell::OnceCell<std::rc::Rc<bn_ir::callee::CalleeTable>>,
+    text_position: std::cell::RefCell<TextPositions>,
+    pub(crate) module: &'a ValidatedModule,
     pub(crate) stack_base: usize,
     pub(crate) stack_budget: usize,
     pub(crate) input: &'a mut dyn BufRead,
@@ -391,7 +412,12 @@ pub(crate) struct Executor<'a, 'debug> {
     /// What finished tasks wrote, until it is forwarded; one bound for all
     /// of them (0.7.md, "Isolation and conformance").
     pub(crate) async_output: crate::task_output::TaskOutput,
+    /// What callbacks of the library call in progress wrote.
+    pub(crate) callback_output: crate::task_output::TaskOutput,
     pub(crate) host: &'a HostEnv,
+    /// The host policy narrowed to the program's capability ceiling
+    /// ([`HostEnv::policy_for`]): what every library call carries.
+    pub(crate) policy: bn_rt::Policy,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
     pub(crate) statics: crate::static_table::StaticTable,
@@ -419,11 +445,14 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
     pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Handles owned by an isolated native provider and borrowed for the
+    /// duration of one callback invocation (no host ARC slot or destructor).
+    pub(crate) borrowed_callback_handles: HashMap<u64, u32>,
 }
 
 impl<'a, 'debug> Executor<'a, 'debug> {
     fn new(
-        module: &'a Module,
+        module: &'a ValidatedModule,
         input: &'a mut dyn BufRead,
         output: &'a mut dyn Write,
         host: &'a HostEnv,
@@ -433,15 +462,18 @@ impl<'a, 'debug> Executor<'a, 'debug> {
     ) -> Self {
         // A library that reaches the runtime by handle (a file) is checked
         // against the program's policy, as in a compiled program.
-        bn_rt::policy::install(host.policy());
+        let policy = host.policy_for(module);
+        bn_rt::policy::install(&policy);
         Self {
+            text_position: std::cell::RefCell::new(TextPositions::new()),
             module,
-            callees: std::cell::OnceCell::new(),
+            policy,
             stack_base: stack_address(),
             stack_budget: stack_budget(),
             input,
             output,
             async_output: crate::task_output::TaskOutput::default(),
+            callback_output: crate::task_output::TaskOutput::default(),
             host,
             stop_code: None,
             unwinding: None,
@@ -457,6 +489,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             objects: Heap::default(),
             memory: Heap::default(),
             pinned_dispatch: Vec::new(),
+            borrowed_callback_handles: HashMap::new(),
             libraries: host.libraries.instantiate(),
             hosts: host.hosts.instantiate(),
             debug_hook,
@@ -527,9 +560,31 @@ pub fn execute_named_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
-    let validated = validate_module(module.clone())?;
-    let function = validated
-        .as_module()
+    let module = validate_module(module.clone())?;
+    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host)? {
+        Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
+        Flow::Stop(code) => {
+            let code = i32::try_from(code).unwrap_or(i32::MAX);
+            Ok(Value::error(
+                bn_rt::task_abi::STATUS_STOPPED,
+                bn_rt::task_abi::stopped_message(code).into(),
+            ))
+        }
+    }
+}
+
+/// Runs `name` on a fresh module copy. The argument at the position of each of
+/// `shares` names that library object in the copy.
+fn execute_named_flow_with_host(
+    module: &ValidatedModule,
+    name: &str,
+    mut arguments: Vec<Value>,
+    shares: &[Option<bn_rt::arc::LibraryShare>],
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    host: &HostEnv,
+) -> Result<Flow, Diagnostic> {
+    let function = module
         .functions
         .iter()
         .find(|function| function.name == name)
@@ -543,41 +598,26 @@ pub fn execute_named_with_host(
     // A fresh module copy: the handles it opens end with it (0.7.md,
     // "Isolation and conformance").
     bn_copy_abi::run(|| {
-        execute_named_shared_with_host(
-            validated.as_module(),
-            function,
-            arguments,
-            input,
-            output,
-            host,
-        )
-    })
-}
-
-pub(crate) fn execute_named_shared_with_host(
-    module: &Module,
-    function: &bn_ir::Function,
-    arguments: Vec<Value>,
-    input: &mut dyn BufRead,
-    output: &mut dyn Write,
-    host: &HostEnv,
-) -> Result<Value, Diagnostic> {
-    let mut executor = Executor::new(module, input, output, host, None, None, None);
-    let outcome = executor.function(function, arguments);
-    executor.drain_library_objects();
-    match outcome? {
-        Flow::Return(Some(value)) => Ok(value),
-        Flow::Return(None) => Ok(Value::Null),
-        // `STOP` in a task ends that task only; its `AWAIT` yields `STOPPED`
-        // (0.7.md, "`STOP`"). The code is in `0..255`, checked by `STOP`.
-        Flow::Stop(code) => {
-            let code = i32::try_from(code).unwrap_or(i32::MAX);
-            Ok(Value::error(
-                bn_rt::task_abi::STATUS_STOPPED,
-                bn_rt::task_abi::stopped_message(code).into(),
-            ))
+        let mut executor = Executor::new(module, input, output, host, None, None, None);
+        for (argument, share) in arguments.iter_mut().zip(shares) {
+            if let (Value::LibraryHandle { id, .. }, Some(share)) = (argument, share) {
+                *id = executor
+                    .arc
+                    .adopt_library(share, bn_rt::arc::Site::default())
+                    .map_err(|error| {
+                        runtime_error(
+                            bn_diag::DiagId::INVALID_IR,
+                            error.to_string(),
+                            default_span(),
+                        )
+                    })?
+                    .bits();
+            }
         }
-    }
+        let outcome = executor.function(function, arguments);
+        executor.drain_library_objects();
+        outcome
+    })
 }
 
 pub(crate) enum CallbackArgument {
@@ -587,16 +627,21 @@ pub(crate) enum CallbackArgument {
         kind: String,
         address: u64,
     },
+    OpaqueHandle {
+        provider: String,
+        kind: String,
+        id: u64,
+    },
 }
 
 pub(crate) fn execute_callback_with_host(
-    module: &Module,
+    module: &ValidatedModule,
     function: &bn_ir::Function,
     resolved_arguments: Vec<CallbackArgument>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
-) -> Result<Value, Diagnostic> {
+) -> Result<Flow, Diagnostic> {
     let mut executor = Executor::new(module, input, output, host, None, None, None);
     let mut arguments = Vec::with_capacity(resolved_arguments.len());
     for arg in resolved_arguments {
@@ -617,21 +662,26 @@ pub(crate) fn execute_callback_with_host(
                         bn_rt::arc::Site::default(),
                     )
                     .bits();
-                arguments.push(Value::LibraryHandle {
-                    provider: shared_string(provider),
-                    kind: shared_string(kind),
+                arguments.push(Value::library_handle(
+                    shared_string(provider),
+                    shared_string(kind),
                     id,
-                });
+                ));
+            }
+            CallbackArgument::OpaqueHandle { provider, kind, id } => {
+                let count = executor.borrowed_callback_handles.entry(id).or_insert(0);
+                *count = count.saturating_add(1);
+                arguments.push(Value::library_handle(
+                    shared_string(provider),
+                    shared_string(kind),
+                    id,
+                ));
             }
         }
     }
     let outcome = executor.function(function, arguments);
     executor.drain_library_objects();
-    match outcome? {
-        Flow::Return(Some(value)) => Ok(value),
-        Flow::Return(None) => Ok(Value::Null),
-        Flow::Stop(code) => Ok(Value::Integer(code, IntegerType::Int32)),
-    }
+    outcome
 }
 
 /// Executes a module after the language validator has produced its proof
@@ -648,7 +698,7 @@ pub fn execute_validated_with_host(
     host: &HostEnv,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -674,7 +724,7 @@ pub fn execute_validated_with_host_emitter(
     emitter: Option<&mut EventEmitter>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -717,7 +767,7 @@ pub(crate) fn execute_validated_with_host_debug(
     debug_hook: DebugHook<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -766,7 +816,7 @@ pub fn execute_validated_with_host_debug_control(
     debug_control: DebugControl<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -797,7 +847,7 @@ pub fn execute_validated_with_host_debugger(
     debug_trap: DebugTrap<'_>,
 ) -> Result<u8, Diagnostic> {
     execute_with_host_inner(
-        validated.as_module(),
+        validated,
         input,
         output,
         host,
@@ -820,7 +870,7 @@ struct Observers<'debug> {
 }
 
 fn execute_with_host_inner(
-    module: &Module,
+    module: &ValidatedModule,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
@@ -857,7 +907,10 @@ fn execute_with_host_inner(
         emitter,
     );
     executor.debug_trap = debug_trap;
-    let flow = match executor.function(start, Vec::new()) {
+    let flow = match executor
+        .function(start, Vec::new())
+        .and_then(|flow| host.run_failures.check_program().map(|()| flow))
+    {
         Ok(flow) => flow,
         Err(diag) => {
             // What finished tasks wrote comes before the error report.
@@ -905,7 +958,7 @@ fn execute_with_host_inner(
 /// and discarded output. Libraries use it to run BN code off the main
 /// executor (library request callbacks).
 pub fn run_isolated<R>(
-    module: &Module,
+    module: &ValidatedModule,
     host: &HostEnv,
     f: impl FnOnce(&mut dyn provider::CoreContext) -> R,
 ) -> R {

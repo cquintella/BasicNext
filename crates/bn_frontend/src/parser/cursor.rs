@@ -19,7 +19,7 @@ impl<'a> Parser<'a> {
     }
     pub(crate) fn newline(&mut self) -> Result<crate::source::Position, Diagnostic> {
         if self.newline_token() {
-            Ok(self.take().span.end)
+            Ok(self.take().span.end())
         } else {
             Err(self.error("expected end of line"))
         }
@@ -60,7 +60,7 @@ impl<'a> Parser<'a> {
         }
     }
     pub(crate) fn keyword(&self, word: &str) -> bool {
-        matches!(&self.peek().kind, TokenKind::Keyword(value) if value == word)
+        matches!(&self.peek().kind, TokenKind::Keyword(value) if *value == word)
     }
     pub(crate) fn symbol(&self, symbol: Symbol) -> bool {
         matches!(self.peek().kind, TokenKind::Symbol(value) if value == symbol)

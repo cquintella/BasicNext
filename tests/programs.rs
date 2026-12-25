@@ -39,16 +39,22 @@ mod binding_carried;
 mod bnmath_angles;
 #[path = "programs/cli_snapshots.rs"]
 mod cli_snapshots;
+#[path = "programs/closed_pipe.rs"]
+mod closed_pipe;
 #[path = "programs/compiler_parity.rs"]
 mod compiler_parity;
 #[path = "programs/compound_assignment.rs"]
 mod compound_assignment;
 #[path = "programs/conformance.rs"]
 mod conformance;
+#[path = "programs/copy_end.rs"]
+mod copy_end;
 #[path = "programs/core_case_removed.rs"]
 mod core_case_removed;
 #[path = "programs/core_val_and_str.rs"]
 mod core_val_and_str;
+#[path = "programs/destructor_stop.rs"]
+mod destructor_stop;
 #[path = "programs/destructuring.rs"]
 mod destructuring;
 #[path = "programs/diagnostic_codes.rs"]
@@ -103,7 +109,11 @@ mod source_limits;
 mod spec_0_6_5_s13;
 #[path = "programs/struct_vector_literals.rs"]
 mod struct_vector_literals;
+#[path = "programs/task_diagnostics.rs"]
+mod task_diagnostics;
 #[path = "programs/task_parity.rs"]
 mod task_parity;
+#[path = "programs/temporal_failures.rs"]
+mod temporal_failures;
 #[path = "programs/use_version.rs"]
 mod use_version;

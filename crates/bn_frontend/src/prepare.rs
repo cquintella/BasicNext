@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use bn_ir::ValidatedModule;
@@ -22,7 +23,9 @@ use crate::{
 /// may consume.
 #[derive(Debug)]
 pub struct Prepared {
-    pub graph: ModuleGraph,
+    /// Shared with what outlives a borrow of the program: the threads that
+    /// render its diagnostics.
+    pub graph: Arc<ModuleGraph>,
     pub models: Vec<SemanticModel>,
     pub warnings: Vec<ModuleAnalysisError>,
     pub validated: ValidatedModule,
@@ -195,7 +198,7 @@ pub fn lower_analyzed(
         }
     };
     Ok(Prepared {
-        graph,
+        graph: Arc::new(graph),
         models: analysis.models,
         warnings: analysis.warnings,
         validated,

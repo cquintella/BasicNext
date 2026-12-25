@@ -8,8 +8,6 @@
 //! without a feature simply does not register that library, and a program
 //! importing it gets `LIBRARY_PROVIDER_UNAVAILABLE` at the first call.
 
-use std::path::{Path, PathBuf};
-
 pub use bn_interp::provider::Providers;
 
 /// How the binary adds the libraries it was built with to every execution:
@@ -23,37 +21,9 @@ pub fn compose(register: fn(&mut Providers)) {
     let _ = COMPOSITION.set(register);
 }
 
-/// The composition's per-program configuration, set before the first run.
-static PROGRAM: std::sync::OnceLock<fn(Option<&Path>)> = std::sync::OnceLock::new();
-
-/// Installs the optional program-entry hook supplied by the distribution.
-pub fn configure_program_hook(configure: fn(Option<&Path>)) {
-    let _ = PROGRAM.set(configure);
-}
-
-pub(crate) fn prepare_program(entry: Option<&String>) {
-    if let Some(configure) = PROGRAM.get() {
-        configure(entry.map(Path::new));
-    }
-}
-
-static CURRENT_FFI_PATHS: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
-
-/// The active `--ffi-path` search directories passed on the command line.
-#[must_use]
-pub fn current_ffi_paths() -> Vec<PathBuf> {
-    CURRENT_FFI_PATHS
-        .read()
-        .map(|paths| paths.clone())
-        .unwrap_or_default()
-}
-
 /// The libraries this build of `bn` ships.
 #[must_use]
-pub(crate) fn default_libraries(ffi_paths: &[PathBuf]) -> Providers {
-    if let Ok(mut current) = CURRENT_FFI_PATHS.write() {
-        *current = ffi_paths.to_vec();
-    }
+pub(crate) fn default_libraries() -> Providers {
     #[allow(unused_mut)] // With no library feature the registry stays empty.
     let mut libraries = Providers::default();
     #[cfg(feature = "native-libraries")]

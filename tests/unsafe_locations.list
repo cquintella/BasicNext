@@ -3,6 +3,7 @@
 # (or `expect`) with a `SAFETY:` comment, and its file must be listed here.
 # One path per line, a tab, then the approved use it falls under. The list
 # only shrinks: a file that no longer allows unsafe code must be removed.
+crates/bn_abi/src/callback.rs	the C union of a value between tasks: reads only the field `kind` names (2026-12-24)
 crates/bn_abi/src/report.rs	report strings copied into runtime storage, bounded by MAX_REPORT_TEXT_BYTES (2026-11-13)
 crates/bn_abi/src/text.rs	report strings copied into runtime storage, bounded by MAX_REPORT_TEXT_BYTES (2026-11-13)
 crates/bn_copy_abi/src/lib.rs	C ABI with no safe API: clone and drop function pointers of a copied handle (2026-10-09)

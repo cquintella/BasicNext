@@ -143,6 +143,53 @@ extern "C" fn file_discard(_host: *mut c_void, _file: u64) -> i32 {
     BN_OK
 }
 
+extern "C" fn path_authorize(_host: *mut c_void, _path: *const c_char, _write: i32) -> i32 {
+    BN_OK
+}
+
+extern "C" fn file_seek(
+    _host: *mut c_void,
+    _file: u64,
+    _offset: i64,
+    _whence: i32,
+    _out_pos: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn dir_create_all(_host: *mut c_void, _path: *const c_char) -> i32 {
+    BN_OK
+}
+
+extern "C" fn file_create_staged(
+    _host: *mut c_void,
+    _path: *const c_char,
+    _replace: i32,
+    _out_file: *mut u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn ffi_path(_host: *mut c_void, _index: u32, _out: *mut *mut c_char) -> i32 {
+    BN_OK
+}
+
+extern "C" fn copy_at_end(
+    _host: *mut c_void,
+    _action: Option<bn_abi::BnCopyEndAction>,
+    _data: u64,
+) -> i32 {
+    BN_OK
+}
+
+extern "C" fn program_directory(_host: *mut c_void, _out: *mut *mut c_char) -> i32 {
+    BN_OK
+}
+
+extern "C" fn socket_place(_host: *mut c_void) -> i32 {
+    BN_OK
+}
+
 fn host_table() -> bn_host_v1 {
     bn_host_v1::new(
         allows,
@@ -164,6 +211,15 @@ fn host_table() -> bn_host_v1 {
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
+        file_seek,
+        dir_create_all,
+        file_create_staged,
+        ffi_path,
+        copy_at_end,
+        program_directory,
+        socket_place,
+        socket_place,
     )
 }
 
@@ -582,7 +638,8 @@ fn host_table_slot_validation_checks_abi_and_readable_size() {
             && offset_of!(bn_host_v1, string_release) < offset_of!(bn_host_v1, file_open)
             && offset_of!(bn_host_v1, file_open) < offset_of!(bn_host_v1, file_read)
             && offset_of!(bn_host_v1, file_read) < offset_of!(bn_host_v1, file_create_private)
-            && offset_of!(bn_host_v1, file_create_private) < offset_of!(bn_host_v1, file_discard),
+            && offset_of!(bn_host_v1, file_create_private) < offset_of!(bn_host_v1, file_discard)
+            && offset_of!(bn_host_v1, file_discard) < offset_of!(bn_host_v1, path_authorize),
         "STRING and file slots are appended in order after arc_release"
     );
     // Unaligned c_values pointer is rejected even when count == 0.

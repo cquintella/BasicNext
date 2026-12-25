@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// An Error is received from a fallible call, never constructed; once
+// This Error comes from a fallible call. Once
 // narrowed it flows through LET, parameters, and returns (error.md,
 // "No default value").
 FUNCTION Describe(e AS Error) AS STRING

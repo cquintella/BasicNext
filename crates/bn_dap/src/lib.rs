@@ -23,6 +23,7 @@ use std::{
 
 use bn_frontend::{
     frontend_session::FrontendSession,
+    module_graph::ModuleGraph,
     prepare::{PrepareError, Prepared, prepare},
 };
 use serde_json::{Value, json};
@@ -397,7 +398,7 @@ fn validate_launch(message: &Value) -> Result<Prepared, String> {
             "launch semantic analysis failed: {}",
             bn_frontend::module_graph::spell_diagnostic_text(
                 &error.diagnostic.message,
-                error.diagnostic.span.start.source_id,
+                error.diagnostic.span.start().source_id,
                 &graph
             )
         ),
@@ -406,7 +407,7 @@ fn validate_launch(message: &Value) -> Result<Prepared, String> {
                 "launch lowering failed: {}",
                 bn_frontend::module_graph::spell_diagnostic_text(
                     &diagnostic.message,
-                    diagnostic.span.start.source_id,
+                    diagnostic.span.start().source_id,
                     &graph
                 )
             )
@@ -472,8 +473,8 @@ fn advance_frame(
     depth: usize,
     span: bn_source::Span,
 ) -> bool {
-    let line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
-    let source = span.start.source_id;
+    let line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
+    let source = span.start().source_id;
     if state
         .frame
         .as_ref()
@@ -540,7 +541,7 @@ fn start_program(
                     push_output(
                         &mut state,
                         "stderr",
-                        &stopping_diagnostic(&diagnostic, &prepared),
+                        &stopping_diagnostic(&diagnostic, &prepared.graph),
                     );
                     bn_cli::output::runtime_error_status(diagnostic.code)
                 }
@@ -585,10 +586,10 @@ fn execute_prepared(
             return bn_interp::DebugDecision::Terminate;
         };
         let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
-        let cur_line = u64::try_from(span.start.line).unwrap_or(u64::MAX);
+        let cur_line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
         let line_changed = advance_frame(&mut state, function, depth, span);
         let at_breakpoint = line_changed
-            && keys.get(&span.start.source_id).is_some_and(|keys| {
+            && keys.get(&span.start().source_id).is_some_and(|keys| {
                 breakpoints.lock().is_ok_and(|registry| {
                     keys.iter().any(|key| {
                         registry
@@ -603,7 +604,7 @@ fn execute_prepared(
                 depth < target
                     || (depth == target
                         && line_changed
-                        && state.step_origin != Some((span.start.source_id, cur_line)))
+                        && state.step_origin != Some((span.start().source_id, cur_line)))
             }
             Some(StepMode::In) => line_changed || depth > prev_depth,
             Some(StepMode::Out(target)) => depth <= target && (depth < prev_depth || line_changed),
@@ -655,24 +656,31 @@ fn execute_prepared(
         module,
         &mut *input,
         &mut *output,
-        &bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
-            // `EPRINT` is an `output` event with category `stderr`, with or
-            // without the program terminal (ide-tooling.md).
-            bn_interp::HostEnv::system(vec![path.to_owned()]).with_error_stream(
-                bn_interp::error_stream::ErrorStream::new(output::ProgramOutput::new(
-                    std::sync::Arc::clone(session),
-                    "stderr",
-                )),
-            ),
-        ),
+        &debugged_host(path, session, &prepared.graph),
         &mut control,
         &mut trap,
     )
 }
 
-/// The diagnostic a debugged program stopped with, as `bni run` writes it to
-/// standard error (ide-tooling.md): rendered against the program's module
-/// graph, with its line ending.
+/// The host a debugged program runs with. `EPRINT` and the diagnostics of its
+/// tasks are `output` events with category `stderr`, with or without the
+/// program terminal (ide-tooling.md).
+fn debugged_host(
+    path: &str,
+    session: &SharedSession,
+    graph: &Arc<ModuleGraph>,
+) -> bn_interp::HostEnv {
+    let errors = output::ProgramOutput::new(Arc::clone(session), "stderr");
+    let graph = Arc::clone(graph);
+    bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
+        bn_interp::HostEnv::system(vec![path.to_owned()])
+            .with_error_stream(bn_interp::error_stream::ErrorStream::new(errors)),
+    )
+    .with_run_diagnostics(Arc::new(move |diagnostic| {
+        diagnostic_text(diagnostic, &graph)
+    }))
+}
+
 /// The path of each source of the program, by source id.
 fn sources_of(prepared: &Prepared) -> BTreeMap<bn_source::SourceId, std::path::PathBuf> {
     prepared
@@ -683,28 +691,31 @@ fn sources_of(prepared: &Prepared) -> BTreeMap<bn_source::SourceId, std::path::P
         .collect()
 }
 
-fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
+/// The diagnostic a debugged program stopped with, as `bni run` writes it to
+/// standard error (ide-tooling.md): rendered against the program's module
+/// graph, with its line ending.
+fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) -> String {
+    format!("{}\n", diagnostic_text(diagnostic, graph))
+}
+
+fn diagnostic_text(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) -> String {
     let mut interpreter = bn_interpret_driver::options::InterpreterOptions::default();
-    let root = prepared.graph.modules.first();
+    let root = graph.modules.first();
     let program = root.map(|root| root.path.display().to_string());
     let options = program
         .map(|program| bn_cli::options::parse_options(std::iter::once(program), &mut interpreter));
-    let rendered = match (options, root) {
-        (Some(Ok(options)), Some(root)) => bn_cli::diagnostics::present_diagnostic(
-            diagnostic,
-            &root.source,
-            Some(&prepared.graph),
-            &options,
-        ),
+    match (options, root) {
+        (Some(Ok(options)), Some(root)) => {
+            bn_cli::diagnostics::present_diagnostic(diagnostic, &root.source, Some(graph), &options)
+        }
         _ => diagnostic.message.to_string(),
-    };
-    format!("{rendered}\n")
+    }
 }
 
 /// The message of `diagnostic` as `bni run` writes it in its first line,
 /// without the `error[CODE]: ` prefix.
 fn headline(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
-    let rendered = stopping_diagnostic(diagnostic, prepared);
+    let rendered = stopping_diagnostic(diagnostic, &prepared.graph);
     let first = rendered.lines().next().unwrap_or_default();
     first
         .split_once("]: ")
@@ -913,7 +924,7 @@ fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &m
             | bn_frontend::ast::Statement::Control { span, .. }
             | bn_frontend::ast::Statement::Call { span, .. } => *span,
         };
-        if let Ok(line) = u64::try_from(span.start.line) {
+        if let Ok(line) = u64::try_from(span.start().line) {
             lines.insert(line);
         }
     }

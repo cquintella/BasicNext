@@ -165,12 +165,14 @@ impl Builder<'_> {
             self.emit(Instruction::SetMember {
                 previous,
                 object: record,
-                field: None,
-                name: field.name,
-                owner: owner.clone(),
                 value: stored,
                 ty: field.ty.clone(),
                 span: value.span,
+                member: Box::new(bn_ir::MemberRef {
+                    field: None,
+                    name: field.name,
+                    owner: owner.clone(),
+                }),
             });
             if let Some(previous) = previous {
                 self.emit(Instruction::Release {
@@ -246,7 +248,7 @@ impl Builder<'_> {
         let differs = self.value();
         self.emit(Instruction::Binary {
             destination: differs,
-            operator: "NotEqual".into(),
+            operator: bn_ir::BinaryOp::NotEqual,
             left: length,
             right: expected,
             ty: Type::Boolean,
@@ -323,11 +325,13 @@ impl Builder<'_> {
         self.emit(Instruction::Member {
             destination,
             object: source,
-            field: None,
-            name: name.into(),
-            owner,
             ty,
             span,
+            member: Box::new(bn_ir::MemberRef {
+                field: None,
+                name: name.into(),
+                owner,
+            }),
         });
         Ok(destination)
     }

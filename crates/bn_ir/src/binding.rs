@@ -21,10 +21,10 @@ mod interface;
 #[path = "binding_parse.rs"]
 mod parse;
 pub use interface::{
-    INTERFACE_HASH_PREFIX, canonical_interface_text, compute_interface_hash,
-    default_destroy_symbol, default_member_symbol, format_interface_hash, library_info_symbol,
-    library_symbol_prefix, params_word, receiver_word, result_word, to_snake_case,
-    typed_overload_declared_parameters, typed_overload_declared_result,
+    INTERFACE_HASH_PREFIX, TASK_SUBMIT_MEMBER, TaskSymbols, canonical_interface_text,
+    compute_interface_hash, default_destroy_symbol, default_member_symbol, format_interface_hash,
+    library_info_symbol, library_symbol_prefix, params_word, receiver_word, result_word,
+    to_snake_case, typed_overload_declared_parameters, typed_overload_declared_result,
 };
 
 /// The descriptor format this toolchain reads.
@@ -163,6 +163,9 @@ pub enum ResultConvention {
     Value(AbiType),
     /// `VOID OR Error`: an `i32` status, 0 on success.
     VoidOrError,
+    /// `VOID|stop:ID+ID`: as `VoidOrError`, but a non-zero status stops the
+    /// program as `ValueOrStop` does; the member returns no `Error`.
+    VoidOrStop,
     /// `T OR Error`: an `i32` status, 0 on success, and the value through the
     /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
@@ -202,7 +205,7 @@ impl ResultConvention {
             | Self::ValueOrNa(ty)
             | Self::ValueOrNaOrError(ty)
             | Self::ValueOrStop(ty) => Some(ty),
-            Self::Void | Self::VoidOrError | Self::ErrorOrNa => None,
+            Self::Void | Self::VoidOrError | Self::VoidOrStop | Self::ErrorOrNa => None,
         }
     }
 
@@ -214,6 +217,7 @@ impl ResultConvention {
     pub const fn crossing(self) -> Self {
         match self {
             Self::ValueOrStop(ty) => Self::ValueOrError(ty),
+            Self::VoidOrStop => Self::VoidOrError,
             Self::ValueOrNa(ty) => Self::ValueOrNaOrError(ty),
             other => other,
         }
@@ -223,7 +227,10 @@ impl ResultConvention {
     /// returning an `Error`: the result has no `Error` alternative.
     #[must_use]
     pub const fn failure_stops(self) -> bool {
-        matches!(self, Self::ValueOrStop(_) | Self::ValueOrNa(_))
+        matches!(
+            self,
+            Self::ValueOrStop(_) | Self::VoidOrStop | Self::ValueOrNa(_)
+        )
     }
 
     /// Resolves `flags` into a [`ResultConvention`].
@@ -269,17 +276,18 @@ pub struct NativeBinding {
     pub parameters: Vec<AbiType>,
     pub result: ResultConvention,
     pub receiver: Receiver,
-    /// The run-time diagnostics a `ValueOrStop` or `ValueOrNa` member may stop
+    /// The run-time diagnostics a `ValueOrStop`, `VoidOrStop` or `ValueOrNa` member may stop
     /// with, in descriptor order; empty for every other convention.
     pub stops: Vec<bn_diag::DiagId>,
     /// The declared Basic Next parameter element types for `Vector` and
-    /// `Region` parameters (empty for scalar/handle/string parameters);
-    /// excluded from the `bn-interface-1` hash.
+    /// `Region` parameters and the declared name of a `STRUCT` parameter
+    /// (empty for scalar/handle/string parameters); excluded from the
+    /// `bn-interface-2` hash.
     pub declared_parameters: Vec<String>,
     /// The declared Basic Next result type for numeric/temporal narrowing or
     /// qualified handle class (`Tokenizer`, `OtherLib.Box`). Empty for
     /// constructors, `VOID`, and non-narrowed scalars; excluded from the
-    /// `bn-interface-1` hash.
+    /// `bn-interface-2` hash.
     pub declared_result: String,
 }
 
@@ -384,7 +392,7 @@ pub struct BindingTable {
     pub destroy_overrides: BTreeMap<String, String>,
     /// Descriptor `stop` exceptions (`Class.Member` or free function → declarable stops).
     pub stop_overrides: BTreeMap<String, Vec<bn_diag::DiagId>>,
-    /// Canonical `bn-interface-1` SHA-256 digest computed once the descriptor is
+    /// Canonical `bn-interface-2` SHA-256 digest computed once the descriptor is
     /// resolved against its `.bn` module.
     pub interface_hash: Option<[u8; 32]>,
     /// The `HOST` capabilities the library writes through (`Console`), so

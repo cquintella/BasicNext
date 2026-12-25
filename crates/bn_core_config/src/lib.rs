@@ -3,6 +3,10 @@
 //! registry. Safe Rust with no file system, environment or policy access; the
 //! adapter opens, locks and replaces the file under its own policy.
 
+mod library_dirs;
+
+pub use library_dirs::LibraryDirectories;
+
 use std::{io::Read, path::PathBuf};
 
 use toml_edit::TableLike;
@@ -19,6 +23,7 @@ pub const ENV_MODE: &str = "host.env.mode";
 pub const NET_MODE: &str = "host.net.mode";
 pub const KEYBOARD_MODE: &str = "host.keyboard.mode";
 pub const NATIVE_ROOTS: &str = "host.libraries.native_roots";
+pub const FFI_PATHS: &str = "host.libraries.ffi_paths";
 const LIBRARIES: &str = "libraries";
 const LIBRARIES_KEY: &str = "host.libraries";
 const REGISTRY: &str = "registry";
@@ -73,6 +78,7 @@ pub struct HostConfig {
     pub exec_timeout_ms: Option<u64>,
     pub registry_write: RegistryWrite,
     pub native_roots: Vec<String>,
+    pub ffi_paths: Vec<String>,
 }
 
 /// Why a configuration document was refused.
@@ -190,7 +196,7 @@ impl ConfigDocument {
             .and_then(|table| table.get("write"))
             .map(|item| item.as_bool().ok_or(ConfigErrorKind::Field(REGISTRY_WRITE)))
             .transpose()?;
-        let native_roots = native_roots(table(host, LIBRARIES, LIBRARIES_KEY)?)?;
+        let libraries = table(host, LIBRARIES, LIBRARIES_KEY)?;
         Ok(HostConfig {
             filesystem,
             exec: CapabilityMode::from_denied(denied(exec, EXEC_MODE)?),
@@ -206,7 +212,8 @@ impl ConfigDocument {
                 Some(true) => RegistryWrite::Enabled,
                 _ => RegistryWrite::Disabled,
             },
-            native_roots,
+            native_roots: directories(libraries, "native_roots", NATIVE_ROOTS)?,
+            ffi_paths: directories(libraries, "ffi_paths", FFI_PATHS)?,
         })
     }
 
@@ -321,22 +328,25 @@ fn nonnegative(
         .transpose()
 }
 
-fn native_roots(table: Option<&dyn TableLike>) -> Result<Vec<String>, ConfigErrorKind> {
-    let Some(item) = table.and_then(|table| table.get("native_roots")) else {
+/// The nonempty strings of the array under `name`; `key` names it in an error.
+fn directories(
+    table: Option<&dyn TableLike>,
+    name: &str,
+    key: &'static str,
+) -> Result<Vec<String>, ConfigErrorKind> {
+    let Some(item) = table.and_then(|table| table.get(name)) else {
         return Ok(Vec::new());
     };
-    let array = item
-        .as_array()
-        .ok_or(ConfigErrorKind::Field(NATIVE_ROOTS))?;
-    let mut roots = Vec::with_capacity(array.len());
+    let array = item.as_array().ok_or(ConfigErrorKind::Field(key))?;
+    let mut entries = Vec::with_capacity(array.len());
     for element in array {
         let entry = element
             .as_str()
             .filter(|value| !value.is_empty())
-            .ok_or(ConfigErrorKind::Field(NATIVE_ROOTS))?;
-        roots.push(entry.to_owned());
+            .ok_or(ConfigErrorKind::Field(key))?;
+        entries.push(entry.to_owned());
     }
-    Ok(roots)
+    Ok(entries)
 }
 
 #[cfg(test)]

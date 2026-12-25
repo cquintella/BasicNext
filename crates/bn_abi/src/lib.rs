@@ -25,7 +25,7 @@ pub use report::{
 };
 pub use text::{
     HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, bounded_bytes, bounded_non_empty_text,
-    bounded_static_str, bounded_text, copy_terminated, string_slice, transfer_slice,
+    bounded_static_str, bounded_text, copy_terminated, report_prefix, string_slice, transfer_slice,
     transfer_slice_mut,
 };
 
@@ -143,7 +143,8 @@ const fn record_size<T>() -> u32 {
     std::mem::size_of::<T>() as u32
 }
 
-/// Failure recorded for one call. The host owns the three strings.
+/// Failure recorded for one call. The host copies the texts when the call
+/// returns.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_report")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +153,9 @@ pub struct bn_report {
     pub operation: *mut c_char,
     pub message: *mut c_char,
     pub cause: *mut c_char,
+    /// `Error.Domain` of a forwarded `Error`; null for a failure of the library
+    /// itself, whose domain the host supplies.
+    pub domain: *mut c_char,
 }
 
 /// Interface identity exported by a native provider as `bn_<lib>_library_info`.
@@ -262,15 +266,15 @@ pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -
 /// an unknown/closed handle, or the mapped `HOST_ERR_*` code on I/O failure.
 pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
 
-/// Creates `path` as a new owner-only regular file (the semantics of
-/// `FS.OpenNew`) under the live host write policy and writes its host-owned
-/// handle into `*out_file`.
+/// Stages a new owner-only regular file for `path` under the live host
+/// write policy and writes its host-owned handle into `*out_file`.
 ///
 /// Consumer: native providers writing derived data that must never be left
 /// partial (they take it back with [`BnFileDiscard`]).
 /// Ownership/lifetime: as [`BnFileOpen`]; the handle belongs to the calling
-/// library, counts in the library-file bound and is closed by `file_close`
-/// (keeping the file) or `file_discard` (removing it).
+/// library and counts in the library-file bound. Explicit `file_close`
+/// publishes the output without replacement. Discard or shutdown removes
+/// the stage without acting on the destination.
 /// Failure: sets `*out_file = 0` before any check. Returns
 /// [`HOST_ERR_INVALID_INPUT`] on a null/empty/invalid path or null `out_file`,
 /// [`HOST_ERR_ALREADY_EXISTS`] when any entry (a symbolic link included) is at
@@ -287,6 +291,99 @@ pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u6
 /// `file_open`, unknown, closed, or another library's), closing and removing
 /// nothing; the mapped `HOST_ERR_*` code when the removal fails after the close.
 pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
+
+/// Answers with the live host file policy for `path`: read access when `write`
+/// is `0`, write access when it is `1`.
+///
+/// Consumer: native providers whose own engine opens the file (an embedded
+/// database with its own journal and lock files), so they apply the policy of
+/// `HOST.FileSystem` before they open it.
+/// Ownership/lifetime: opens, creates and keeps nothing; the answer holds for
+/// the moment of the call.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null/empty/invalid path or a
+/// `write` other than `0` or `1`; [`HOST_ERR_PERMISSION_DENIED`] when the
+/// program has no file-system access, the roots exclude the resolved path, or
+/// a write is asked under a read-only policy.
+pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
+
+/// Seek origin constants for [`BnFileSeek`].
+pub const BN_SEEK_START: i32 = 0;
+pub const BN_SEEK_CURRENT: i32 = 1;
+pub const BN_SEEK_END: i32 = 2;
+
+/// Repositions an open host file handle and writes the new byte offset from the
+/// start of the file into `*out_pos`.
+///
+/// Consumer: native providers performing random-access reads or writes on a
+/// host-owned handle (e.g. ZIP central directory).
+/// Failure: sets `*out_pos = 0` before any check; returns
+/// [`HOST_ERR_INVALID_INPUT`] on null/unaligned `out_pos`, invalid `whence`, or
+/// negative `offset` with [`BN_SEEK_START`]; [`HOST_ERR_BROKEN_PIPE`] for an
+/// unknown, closed, or another library's handle; or the mapped `HOST_ERR_*`.
+pub type BnFileSeek = extern "C" fn(*mut c_void, u64, i64, i32, *mut u64) -> i32;
+
+/// Creates `path` and any missing parent directories under the live host write
+/// policy without traversing symbolic links.
+///
+/// Consumer: native providers extracting directory trees under host policy.
+/// Ownership/lifetime: consumes no file handle.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on null/empty/invalid path;
+/// [`HOST_ERR_PERMISSION_DENIED`] when the write policy refuses the path or
+/// encounters a symlink; or the mapped `HOST_ERR_*`.
+pub type BnDirCreateAll = extern "C" fn(*mut c_void, *const c_char) -> i32;
+
+/// Stages a new owner-only regular file for `path` under the live host write
+/// policy and writes its handle into `*out_file`. `replace = 0` matches
+/// [`BnFileCreatePrivate`]; `replace = 1` atomically replaces an existing
+/// regular file on `file_close` while still refusing symbolic links and
+/// directories.
+pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+
+/// Writes the `index`-th directory in which a library that loads C shared
+/// objects by name searches, as a host-owned `STRING`, into `*out`; the empty
+/// text marks the end of the list.
+///
+/// Consumer: a native provider that calls C libraries the program names.
+/// Ownership/lifetime: as [`BnStringNew`]; the caller releases the text.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null `out` or a directory whose
+/// name is not valid UTF-8 (`*out` null); [`HOST_ERR_OTHER`] otherwise.
+pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
+
+/// Calls an action with its word when the module copy of this call ends.
+pub type BnCopyEndAction = extern "C" fn(u64);
+
+/// Registers `action` to run with `data` when the module copy that makes this
+/// call ends: a task or a library callback when it returns, the program at its
+/// end.
+///
+/// Consumer: a native provider whose state names the copy that holds it
+/// ([`bn_ctx::copy`]), as a lock does.
+/// Ownership/lifetime: `data` is a word, not a pointer the host keeps alive;
+/// the action runs once, on the thread of the copy, after its code.
+/// Failure: [`HOST_ERR_INVALID_INPUT`] on a null `action`.
+pub type BnCopyAtEnd = extern "C" fn(*mut c_void, Option<BnCopyEndAction>, u64) -> i32;
+
+/// Writes the directory of the program, as a host-owned `STRING`, into `*out`:
+/// that of the entry `.bn` file, or that of the compiled executable. The empty
+/// text means a program with no file.
+///
+/// Consumer: a native provider that looks for a file beside the program.
+/// Ownership/lifetime: as [`BnStringNew`]; the caller releases the text.
+/// Failure: as [`BnFfiPath`].
+pub type BnProgramDirectory = extern "C" fn(*mut c_void, *mut *mut c_char) -> i32;
+
+/// Takes one place in the process's socket quota, for a socket the library is
+/// about to open.
+///
+/// Consumer: a native provider that opens sockets itself.
+/// Ownership/lifetime: the place is held until [`BnSocketRelease`]. Both slots
+/// ignore the host context, may be called on any thread and outside a library
+/// call, and stay valid for the life of the process.
+/// Failure: [`HOST_ERR_OTHER`] when no place is free.
+pub type BnSocketReserve = extern "C" fn(*mut c_void) -> i32;
+
+/// Gives back one place [`BnSocketReserve`] took, once its socket is closed.
+pub type BnSocketRelease = extern "C" fn(*mut c_void) -> i32;
 
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
@@ -314,6 +411,15 @@ pub struct bn_host_v1 {
     pub file_read: BnFileRead,
     pub file_create_private: BnFileCreatePrivate,
     pub file_discard: BnFileDiscard,
+    pub path_authorize: BnPathAuthorize,
+    pub file_seek: BnFileSeek,
+    pub dir_create_all: BnDirCreateAll,
+    pub file_create_staged: BnFileCreateStaged,
+    pub ffi_path: BnFfiPath,
+    pub copy_at_end: BnCopyAtEnd,
+    pub program_directory: BnProgramDirectory,
+    pub socket_reserve: BnSocketReserve,
+    pub socket_release: BnSocketRelease,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -332,6 +438,9 @@ pub struct bn_ctx {
     pub size: u32,
     pub host: *const bn_host_v1,
     pub host_context: *mut c_void,
+    /// The id of the module copy that makes the call, as an address nobody may
+    /// read: two calls of one copy have the same, no other copy ever has it.
+    /// Null from a host without module copies.
     pub copy: *mut c_void,
     pub report: *mut bn_report,
 }
@@ -345,6 +454,7 @@ impl bn_report {
             operation: std::ptr::null_mut(),
             message: std::ptr::null_mut(),
             cause: std::ptr::null_mut(),
+            domain: std::ptr::null_mut(),
         }
     }
 }
@@ -376,6 +486,15 @@ impl bn_host_v1 {
         file_read: BnFileRead,
         file_create_private: BnFileCreatePrivate,
         file_discard: BnFileDiscard,
+        path_authorize: BnPathAuthorize,
+        file_seek: BnFileSeek,
+        dir_create_all: BnDirCreateAll,
+        file_create_staged: BnFileCreateStaged,
+        ffi_path: BnFfiPath,
+        copy_at_end: BnCopyAtEnd,
+        program_directory: BnProgramDirectory,
+        socket_reserve: BnSocketReserve,
+        socket_release: BnSocketRelease,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -399,12 +518,21 @@ impl bn_host_v1 {
             file_read,
             file_create_private,
             file_discard,
+            path_authorize,
+            file_seek,
+            dir_create_all,
+            file_create_staged,
+            ffi_path,
+            copy_at_end,
+            program_directory,
+            socket_reserve,
+            socket_release,
         }
     }
 }
 
 impl bn_ctx {
-    /// A context at version 0. `copy` is null until a host has a module copy.
+    /// A context at version 0, with no module copy ([`Self::of_copy`]).
     #[must_use]
     pub const fn new(
         host: *const bn_host_v1,
@@ -419,6 +547,13 @@ impl bn_ctx {
             copy: std::ptr::null_mut(),
             report,
         }
+    }
+
+    /// The same context for a call of the module copy `id`.
+    #[must_use]
+    pub fn of_copy(mut self, id: u64) -> Self {
+        self.copy = std::ptr::without_provenance_mut(usize::try_from(id).unwrap_or(0));
+        self
     }
 }
 

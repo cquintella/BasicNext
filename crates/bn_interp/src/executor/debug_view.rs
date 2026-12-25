@@ -17,17 +17,17 @@ impl Executor<'_, '_> {
     pub(crate) fn debug_view(
         &self,
         function: &Function,
-        symbols: &IdMap<SymbolId, Value>,
+        symbols: &SymbolSlots,
         _values: &ValueSlots,
     ) -> DebugView {
         let frame = self.ownership_frames.last();
         let mut variables = symbols
             .iter()
             .map(|(symbol, value)| {
-                let is_weak = frame.is_some_and(|frame| frame.is_weak(*symbol));
+                let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
                 let name = function
                     .symbol_names
-                    .get(symbol)
+                    .get(&symbol)
                     .cloned()
                     .unwrap_or_else(|| format!("symbol#{}", symbol.value()));
                 self.debug_variable(name, value, is_weak)

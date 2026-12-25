@@ -13,18 +13,12 @@ pub trait HostEnvDefaults {
     #[must_use]
     fn with_default_providers(self) -> Self;
     #[must_use]
-    fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self;
-    #[must_use]
     fn with_live_stdout_hosts(self) -> Self;
 }
 
 impl HostEnvDefaults for HostEnv {
     fn with_default_providers(self) -> Self {
-        self.with_default_providers_with_ffi(&[])
-    }
-
-    fn with_default_providers_with_ffi(self, ffi_paths: &[std::path::PathBuf]) -> Self {
-        self.with_libraries(crate::libraries::default_libraries(ffi_paths))
+        self.with_libraries(crate::libraries::default_libraries())
             .with_hosts(crate::hosts::default_hosts())
     }
 
@@ -47,16 +41,19 @@ pub fn host_env(
     interpreter: &crate::options::InterpreterOptions,
     arguments: Vec<String>,
 ) -> Result<HostEnv, String> {
-    crate::libraries::prepare_program(arguments.first());
     let host = if options.sandbox {
         HostEnv::system(arguments)
-            .with_default_providers_with_ffi(&interpreter.ffi_paths)
+            .with_default_providers()
+            .with_ffi_paths(&interpreter.ffi_paths)
             .with_filesystem_roots(options.read_roots.clone(), options.write_roots.clone())?
     } else if interpreter.filesystem {
-        HostEnv::system(arguments).with_default_providers_with_ffi(&interpreter.ffi_paths)
+        HostEnv::system(arguments)
+            .with_default_providers()
+            .with_ffi_paths(&interpreter.ffi_paths)
     } else {
         HostEnv::system(arguments)
-            .with_default_providers_with_ffi(&interpreter.ffi_paths)
+            .with_default_providers()
+            .with_ffi_paths(&interpreter.ffi_paths)
             .without_filesystem()
     };
     host.narrowed_by_startup()

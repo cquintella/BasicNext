@@ -3,9 +3,128 @@
 // License, v. 2.0.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 
 use bn_source::Span;
 use bn_types::{Type, class_model::ClassModel};
+
+/// Typed unary IR operator.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum UnaryOp {
+    Plus,
+    Minus,
+    Not,
+}
+
+impl UnaryOp {
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Plus" => Some(Self::Plus),
+            "Minus" => Some(Self::Minus),
+            "NOT" => Some(Self::Not),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plus => "Plus",
+            Self::Minus => "Minus",
+            Self::Not => "NOT",
+        }
+    }
+}
+
+impl fmt::Display for UnaryOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Typed binary IR operator.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum BinaryOp {
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Div,
+    Percent,
+    Power,
+    Assign,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+    Is,
+}
+
+impl BinaryOp {
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Plus" => Some(Self::Plus),
+            "Minus" => Some(Self::Minus),
+            "Star" => Some(Self::Star),
+            "Slash" => Some(Self::Slash),
+            "DIV" => Some(Self::Div),
+            "Percent" => Some(Self::Percent),
+            "Power" => Some(Self::Power),
+            "Assign" => Some(Self::Assign),
+            "NotEqual" => Some(Self::NotEqual),
+            "Less" => Some(Self::Less),
+            "LessEqual" => Some(Self::LessEqual),
+            "Greater" => Some(Self::Greater),
+            "GreaterEqual" => Some(Self::GreaterEqual),
+            "AND" => Some(Self::And),
+            "OR" => Some(Self::Or),
+            "XOR" => Some(Self::Xor),
+            "SHL" => Some(Self::Shl),
+            "SHR" => Some(Self::Shr),
+            "IS" => Some(Self::Is),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plus => "Plus",
+            Self::Minus => "Minus",
+            Self::Star => "Star",
+            Self::Slash => "Slash",
+            Self::Div => "DIV",
+            Self::Percent => "Percent",
+            Self::Power => "Power",
+            Self::Assign => "Assign",
+            Self::NotEqual => "NotEqual",
+            Self::Less => "Less",
+            Self::LessEqual => "LessEqual",
+            Self::Greater => "Greater",
+            Self::GreaterEqual => "GreaterEqual",
+            Self::And => "AND",
+            Self::Or => "OR",
+            Self::Xor => "XOR",
+            Self::Shl => "SHL",
+            Self::Shr => "SHR",
+            Self::Is => "IS",
+        }
+    }
+}
+
+impl fmt::Display for BinaryOp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockId(pub u32);
@@ -69,6 +188,35 @@ pub struct FieldRef {
     pub owner: String,
     pub id: FieldId,
     pub slot: FieldSlot,
+}
+
+/// The member an instruction reads or writes, kept out of line so the
+/// instruction stays within its size budget: `name` as written, the `owner`
+/// class or record that declares it, and the resolved positional reference
+/// for record data (`None` for a function member, which uses no record
+/// storage).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MemberRef {
+    pub field: Option<FieldRef>,
+    pub name: String,
+    pub owner: String,
+}
+
+/// A field path rooted in a mutable binding, kept out of line: the
+/// `root_owner` of the binding, the field names of the `path`, and their
+/// resolved references when every step is record data.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FieldPath {
+    pub root_owner: String,
+    pub path: Vec<String>,
+    pub fields: Option<Vec<FieldRef>>,
+}
+
+/// A static field of a class, kept out of line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StaticRef {
+    pub class: String,
+    pub field: String,
 }
 
 /// One field in an ordered record/class layout.
@@ -228,8 +376,8 @@ pub enum Instruction {
     Default {
         destination: ValueId,
         ty: Type,
-        dimensions: Vec<usize>,
-        dynamic_dimensions: Vec<ValueId>,
+        dimensions: Box<[usize]>,
+        dynamic_dimensions: Box<[ValueId]>,
         span: Span,
     },
     Phi {
@@ -266,9 +414,7 @@ pub enum Instruction {
     TakeMember {
         destination: ValueId,
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         ty: Type,
         span: Span,
     },
@@ -297,14 +443,14 @@ pub enum Instruction {
     },
     Unary {
         destination: ValueId,
-        operator: String,
+        operator: UnaryOp,
         operand: ValueId,
         ty: Type,
         span: Span,
     },
     Binary {
         destination: ValueId,
-        operator: String,
+        operator: BinaryOp,
         left: ValueId,
         right: ValueId,
         ty: Type,
@@ -328,13 +474,12 @@ pub enum Instruction {
         callee: Option<ValueId>,
         queue: Option<ValueId>,
         task: ValueId,
-        arguments: Vec<ValueId>,
+        arguments: Box<[ValueId]>,
         ty: Type,
         span: Span,
     },
     DispatchAwait {
         destination: ValueId,
-        callee: Option<ValueId>,
         ticket: ValueId,
         timeout: ValueId,
         ty: Type,
@@ -362,11 +507,7 @@ pub enum Instruction {
     Member {
         destination: ValueId,
         object: ValueId,
-        /// Resolved positional reference for record data. Function members do
-        /// not use record storage and therefore retain `None` here.
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         ty: Type,
         span: Span,
     },
@@ -383,10 +524,8 @@ pub enum Instruction {
     /// such as vectors and pointer regions.
     SetMemberIndex {
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
-        indices: Vec<ValueId>,
+        member: Box<MemberRef>,
+        indices: Box<[ValueId]>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -396,10 +535,8 @@ pub enum Instruction {
     /// preserves value semantics for nested structs as well as object handles.
     SetFieldIndex {
         symbol: SymbolId,
-        root_owner: String,
-        path: Vec<String>,
-        fields: Option<Vec<FieldRef>>,
-        indices: Vec<ValueId>,
+        target: Box<FieldPath>,
+        indices: Box<[ValueId]>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -407,8 +544,7 @@ pub enum Instruction {
     },
     /// Stores through an indexed static field.
     SetStaticIndex {
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         indices: Vec<ValueId>,
         value: ValueId,
         previous: Option<ValueId>,
@@ -442,7 +578,7 @@ pub enum Instruction {
     Allocate {
         destination: ValueId,
         type_name: String,
-        arguments: Vec<ValueId>,
+        arguments: Box<[ValueId]>,
         ty: Type,
         span: Span,
     },
@@ -453,9 +589,7 @@ pub enum Instruction {
     },
     SetMember {
         object: ValueId,
-        field: Option<FieldRef>,
-        name: String,
-        owner: String,
+        member: Box<MemberRef>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -463,9 +597,7 @@ pub enum Instruction {
     },
     SetField {
         symbol: SymbolId,
-        root_owner: String,
-        path: Vec<String>,
-        fields: Option<Vec<FieldRef>>,
+        target: Box<FieldPath>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -477,14 +609,12 @@ pub enum Instruction {
     },
     LoadStatic {
         destination: ValueId,
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         ty: Type,
         span: Span,
     },
     StoreStatic {
-        class: String,
-        field: String,
+        target: Box<StaticRef>,
         value: ValueId,
         previous: Option<ValueId>,
         ty: Type,
@@ -715,3 +845,7 @@ impl Module {
             })
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

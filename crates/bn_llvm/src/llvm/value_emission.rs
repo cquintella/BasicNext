@@ -131,6 +131,61 @@ pub(crate) fn lower_value_emission(
             destination,
             type_name,
             arguments,
+            ..
+        } if type_name == "Error" => {
+            block_state.constants.remove(destination);
+            let [domain, code, operation, message, cause] = arguments.as_ref() else {
+                return false;
+            };
+            let dest = destination.0;
+            let r = |field| O::reg(format!("newerr{field}{dest}"));
+            let record = crate::runtime_abi::ERROR_NEW.call([
+                v(*domain),
+                v(*code),
+                v(*operation),
+                v(*message),
+                v(*cause),
+            ]);
+            text.assign(format!("newerrptr{dest}"), record);
+            text.assign(
+                format!("newerrbad{dest}"),
+                I::icmp(ICmpCond::Eq, T::Ptr, r("ptr"), O::null()),
+            );
+            let continuation = take_continuation(block_id, state);
+            emit_trap(
+                text,
+                block_id,
+                state,
+                &r("bad"),
+                continuation,
+                bn_diag::DiagId::INVALID_ERROR_ARGUMENT,
+                vec![(
+                    "detail",
+                    Fact::Text(bn_catalog::text("frontend", "msg.error_arguments").into()),
+                )],
+            );
+            let layout = crate::layout::handle_result_ty();
+            text.assign(
+                format!("newerrflag{dest}"),
+                I::insert(layout.clone(), O::undef(), T::I1, O::bool(true), 0),
+            );
+            text.assign(
+                format!("newerrfields{dest}"),
+                I::insert(layout.clone(), r("flag"), T::Ptr, r("ptr"), 1),
+            );
+            text.assign(
+                format!("newerrcode{dest}"),
+                I::cast(CastOp::SExt, T::I32, v(*code), T::I64),
+            );
+            text.assign(
+                format!("v{dest}"),
+                I::insert(layout, r("fields"), T::I64, r("code"), 2),
+            );
+        }
+        Instruction::Allocate {
+            destination,
+            type_name,
+            arguments,
             ty,
             ..
         } => {

@@ -131,7 +131,11 @@ impl Analyzer {
         span: Span,
     ) -> Result<(), Diagnostic> {
         let target_type = self.expression(target, locals)?;
-        let Type::Function { parameters, .. } = target_type else {
+        let Type::Function {
+            parameters,
+            return_type,
+        } = target_type
+        else {
             return Err(type_mismatch(
                 "FUNCTION",
                 display(&target_type),
@@ -139,6 +143,19 @@ impl Analyzer {
                 target.span,
             ));
         };
+        // An `ASYNC FUNCTION` was checked where it is declared; any other
+        // worker is checked here, by the same rule.
+        if !return_type.is_task_result() {
+            return Err(error(
+                DiagId::ASYNC_RETURN_TYPE,
+                bn_catalog::fill(
+                    "frontend",
+                    "msg.async_result_type",
+                    &[("found", &display(&return_type))],
+                ),
+                target.span,
+            ));
+        }
         if rest.len() != parameters.len() {
             return Err(type_mismatch(
                 format!("{} worker argument(s)", parameters.len()),
@@ -190,24 +207,33 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
         span: Span,
     ) -> Result<Type, Diagnostic> {
-        if arguments.len() != 1 {
+        let [timeout] = arguments else {
             return Err(type_mismatch(
                 "1 timeout argument",
                 format!("{} arguments", arguments.len()),
                 "AWAIT",
                 span,
             ));
-        }
-        if let Some(timeout) = arguments.first().and_then(constant_integer)
-            && !(1..=60_000).contains(&timeout)
+        };
+        self.validate_await_timeout(timeout, locals)
+    }
+
+    /// Checks the timeout of an `AWAIT`, whose result type the context gives.
+    pub(crate) fn validate_await_timeout(
+        &mut self,
+        timeout: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        if let Some(value) = constant_integer(timeout)
+            && !(1..=60_000).contains(&value)
         {
             return Err(error(
                 DiagId::AWAIT_TIMEOUT,
                 "AWAIT timeout must be between 1 and 60000 milliseconds",
-                arguments[0].span,
+                timeout.span,
             ));
         }
-        self.expression(&arguments[0], locals)?;
+        self.expression(timeout, locals)?;
         Ok(Type::Unknown)
     }
 
@@ -220,6 +246,21 @@ impl Analyzer {
         span: Span,
     ) -> Result<Type, Diagnostic> {
         if let ExpressionKind::Name { name } = &callee.kind
+            && name == bn_ir::names::REQUIRE_LIVE
+        {
+            if let [argument] = arguments
+                && self.expression(argument, locals)? == Type::Boolean
+            {
+                return Ok(Type::Named("VOID".into()));
+            }
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.require_live_expected"),
+                bn_catalog::text("frontend", "msg.require_live_actual"),
+                name,
+                span,
+            ));
+        }
+        if let ExpressionKind::Name { name } = &callee.kind
             && name == "TYPEOF"
         {
             if arguments.len() != 1 {
@@ -230,7 +271,7 @@ impl Analyzer {
                     span,
                 ));
             }
-            self.expression(&arguments[0], locals)?;
+            self.untargeted_expression(&arguments[0], locals)?;
             self.settle_integer_constant(
                 &arguments[0],
                 bn_catalog::text("frontend", "msg.typeof_argument"),
@@ -286,37 +327,34 @@ impl Analyzer {
             _ => false,
         };
         let on_queue = dispatch_receiver("Queue");
-        let on_ticket = dispatch_receiver("Ticket");
         let on_filesystem = match &callee.kind {
             ExpressionKind::Member { object, .. } => self
                 .resolved(object.id)
                 .is_some_and(|expression| expression.ty == Type::HostFileSystem),
             _ => false,
         };
-        if let ExpressionKind::Member { name, .. } = &callee.kind {
-            if name == "Async" && on_queue {
-                let Some((target, rest)) = arguments.split_first() else {
-                    return Err(type_mismatch(
-                        "FUNCTION target",
-                        "missing target",
-                        "Async",
-                        span,
-                    ));
-                };
-                self.validate_async_submit_args(target, rest, locals, span)?;
-                let Type::Function { return_type, .. } = callee_type.clone() else {
-                    return Err(type_mismatch(
-                        "callable Async provider",
-                        display(&callee_type),
-                        "Async provider",
-                        span,
-                    ));
-                };
-                return Ok(*return_type);
-            }
-            if name == "Wait" && on_ticket {
-                return self.validate_await_call(arguments, locals, span);
-            }
+        if let ExpressionKind::Member { name, .. } = &callee.kind
+            && name == "Async"
+            && on_queue
+        {
+            let Some((target, rest)) = arguments.split_first() else {
+                return Err(type_mismatch(
+                    "FUNCTION target",
+                    "missing target",
+                    "Async",
+                    span,
+                ));
+            };
+            self.validate_async_submit_args(target, rest, locals, span)?;
+            let Type::Function { return_type, .. } = callee_type.clone() else {
+                return Err(type_mismatch(
+                    "callable Async provider",
+                    display(&callee_type),
+                    "Async provider",
+                    span,
+                ));
+            };
+            return Ok(*return_type);
         }
         let Type::Function {
             parameters,

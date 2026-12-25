@@ -180,7 +180,7 @@ fn session_transactional_rollback_on_runtime_error() {
                 },
                 Instruction::Binary {
                     destination: bn_ir::ValueId(1),
-                    operator: "DIV".to_string(),
+                    operator: bn_ir::BinaryOp::Div,
                     left: bn_ir::ValueId(0),
                     right: bn_ir::ValueId(0),
                     ty: Type::Integer(IntegerType::Int32),

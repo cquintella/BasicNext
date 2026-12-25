@@ -561,8 +561,17 @@ pub fn libc_fflush() -> io::Result<()> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(io::Error::last_os_error())
+        Err(lost_output(io::Error::last_os_error()))
     }
+}
+
+/// `error` of a write to standard output or standard error. A closed pipe
+/// ends a compiled program here: nobody reads what it prints.
+fn lost_output(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        crate::terminal::end_by_broken_pipe();
+    }
+    error
 }
 
 /// Writes `buf` to the standard output after flushing the C library's
@@ -612,7 +621,7 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
         ));
         if next <= 0 {
             return Err(if next < 0 {
-                io::Error::last_os_error()
+                lost_output(io::Error::last_os_error())
             } else {
                 io::Error::other("write to stdout returned 0")
             });
@@ -650,9 +659,25 @@ fn to_task(error: bool, bytes: &[u8]) -> bool {
     .unwrap_or(false)
 }
 
-/// Puts back the task output a [`run_task_capturing`] replaced, also when
-/// the job unwinds, and hands the job's output to [`FINISHED`].
-struct TaskOutputScope(Option<OutputTail>);
+/// Writes a diagnostic to the standard error of the task this thread runs, or
+/// to the program's in a callback, whose output is not held.
+pub(crate) fn write_task_error(bytes: &[u8]) {
+    if !to_task(true, bytes) {
+        let _ = write_standard_error(bytes);
+    }
+}
+
+/// Keeps the output of the task this thread runs from [`Self::enter`] until
+/// it is dropped: it then puts back the output it replaced, also when the
+/// task unwinds, and hands the task's output to [`FINISHED`].
+pub(crate) struct TaskOutputScope(Option<OutputTail>);
+
+impl TaskOutputScope {
+    pub(crate) fn enter() -> Self {
+        forward_task_output_at_exit();
+        Self(TASK.with(|task| task.replace(Some(OutputTail::new()))))
+    }
+}
 
 impl Drop for TaskOutputScope {
     fn drop(&mut self) {
@@ -670,7 +695,7 @@ impl Drop for TaskOutputScope {
 /// console reaches the process streams at the caller's next `AWAIT`, in the
 /// task's order.
 pub(crate) fn run_task_capturing(job: impl FnOnce()) {
-    let _scope = TaskOutputScope(TASK.with(|task| task.replace(Some(OutputTail::new()))));
+    let _scope = TaskOutputScope::enter();
     job();
 }
 
@@ -688,6 +713,14 @@ pub(crate) fn forward_task_output_at_exit() {
 
 extern "C" fn forward_task_output_on_exit() {
     forward_task_output();
+}
+
+/// Forwards what finished tasks wrote after an `AWAIT` of a library ticket,
+/// as `bn_rt_core_async_await` does for a core `Task`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_output_forward() {
+    let _ = std::panic::catch_unwind(forward_task_output);
 }
 
 /// Writes what finished tasks wrote, each part to its stream in order;
@@ -727,8 +760,10 @@ fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
     let _ = flush_process_console();
     libc_fflush()?;
     let mut error = io::stderr().lock();
-    error.write_all(bytes)?;
-    error.flush()
+    error
+        .write_all(bytes)
+        .and_then(|()| error.flush())
+        .map_err(lost_output)
 }
 
 /// Text a print helper produced: part of the open `PRINT`/`EPRINT` line,
@@ -820,8 +855,9 @@ pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
         let _ = flush_pending_console_if_any();
         // SAFETY: `bytes` is borrowed for the call and `stdout` is the C
         // library's standard output stream the caller loaded.
-        unsafe {
-            libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout);
+        let written = unsafe { libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) };
+        if written < bytes.len() {
+            let _ = lost_output(io::Error::last_os_error());
         }
     }
 }

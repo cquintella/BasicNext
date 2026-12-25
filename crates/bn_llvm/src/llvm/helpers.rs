@@ -544,8 +544,8 @@ pub(crate) fn unsupported_instruction(
         "instruction.unsupported",
         &[
             ("source", &source_name),
-            ("line", &span.start.line),
-            ("column", &span.start.column),
+            ("line", &span.start().line),
+            ("column", &span.start().column),
             ("detail", &detail),
             ("function", &function.name),
         ],

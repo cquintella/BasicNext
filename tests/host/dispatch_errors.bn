@@ -16,7 +16,7 @@ FUNCTION Start() AS INTEGER
     LET failed AS INTEGER OR Error = AWAIT failing(5000)
     RELEASE failing
     IF failed IS Error THEN
-        PRINT failed.Code = 1, failed.Operation
+        PRINT failed.Code = 6, failed.Operation
     END IF
 
     LET answering AS Task OR Error = ASYNC Answer()

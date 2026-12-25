@@ -722,6 +722,56 @@ fn a_member_whose_failures_stop_never_returns_a_failure_as_a_value_on_both_backe
     assert_stops_at_the_call("S.Shapes.GuardedHalf(-1000.0)", "LIBRARY_CONTRACT_BROKEN");
 }
 
+/// A `STRUCT` argument crosses field by field (a borrowed STRING, an INTEGER
+/// widened to `int64_t`) to a library `bni` loads as a shared object, as it
+/// does to a compiled program.
+#[test]
+fn a_struct_argument_crosses_field_by_field_on_both_backends() {
+    let directory = shapes_program();
+    fs::write(
+        directory.join("main.bn"),
+        "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    LET label AS S.Label = [\"abc\", 7]\n    PRINT S.Shapes.Describe(label, 2)\nEND FUNCTION\n",
+    )
+    .expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "314\n", "{backend}");
+    }
+}
+
+/// A `VOID` member with a `stop` record crosses with a status: status 0 returns,
+/// any other status stops at the call with `LIBRARY_CONTRACT_BROKEN`
+/// (value-memory-abi.md, "Native member result statuses").
+#[test]
+fn a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends() {
+    let directory = shapes_program();
+    let call = |x: &str| {
+        format!(
+            "IMPORT BNAbiShapes AS S\n\nFUNCTION Start() AS VOID\n    PRINT \"before\"\n    S.Shapes.GuardedCheck({x})\n    PRINT \"after\"\nEND FUNCTION\n"
+        )
+    };
+    fs::write(directory.join("main.bn"), call("1.0")).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        let (status, stdout, stderr) = outcome_of(&directory, backend);
+        assert_eq!(status, Some(0), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\nafter\n", "{backend}");
+    }
+    fs::write(directory.join("main.bn"), call("-1.0")).expect("write the program");
+    let interpreted = outcome_of(&directory, "bni");
+    let compiled = outcome_of(&directory, "bnc");
+    for (backend, (status, stdout, stderr)) in [("bni", &interpreted), ("bnc", &compiled)] {
+        assert_eq!(*status, Some(1), "{backend}: {stderr}");
+        assert_eq!(stdout, "before\n", "{backend}");
+        assert!(
+            stderr.contains("error[LIBRARY_CONTRACT_BROKEN]"),
+            "{backend}: {stderr}"
+        );
+        assert!(stderr.contains("main.bn:5:5"), "{backend}: {stderr}");
+    }
+    assert_eq!(interpreted.2, compiled.2, "same diagnostic");
+}
+
 #[test]
 fn a_library_that_breaks_its_stop_contract_is_reported_on_both_backends() {
     assert_stops_at_the_call("S.Shapes.StopUndeclared(0)", "LIBRARY_CONTRACT_BROKEN");
@@ -3818,6 +3868,301 @@ fn host_file_bound_refuses_the_open_past_256_on_both_backends() {
         assert!(
             directory.join("again.txt").exists(),
             "{backend}: the open after a close created its file"
+        );
+    }
+}
+
+const DYN_STRUCT_MODULE: &str = "\
+EXPORT STRUCT Label
+    name AS STRING = \"\"
+    weight AS INTEGER = 0
+END STRUCT
+
+EXPORT FUNCTION Describe(label AS Label, scale AS INTEGER) AS INT64
+";
+
+const DYN_STRUCT_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_dyn_struct\n";
+
+const DYN_STRUCT_PROGRAM: &str = "\
+IMPORT BNDynStruct AS D
+
+FUNCTION Start() AS VOID
+    LET label AS D.Label = [\"abc\", 7]
+    PRINT D.Describe(label, 2)
+END FUNCTION
+";
+
+/// `Label` crosses field by field (`name`, then `weight` widened to
+/// `int64_t`), then `scale` as an `int32_t`.
+fn dyn_struct_c_source(hash: &[u8; 32]) -> String {
+    let hash_init = hash
+        .iter()
+        .map(|b| format!("0x{b:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        r#"#include <stdint.h>
+#include <string.h>
+#include "bn_abi.h"
+
+#if defined(_WIN32)
+#define BN_EXPORT __declspec(dllexport)
+#else
+#define BN_EXPORT __attribute__((visibility("default")))
+#endif
+
+BN_EXPORT int64_t bn_dyn_struct_describe(const bn_ctx *ctx, const char *name, int64_t weight, int32_t scale) {{
+    (void)ctx;
+    return (int64_t)strlen(name) * 100 + weight * scale;
+}}
+
+BN_EXPORT const bn_library_info bn_dyn_struct_library_info = {{ 0u, {{{hash_init}}} }};
+"#
+    )
+}
+
+/// A `STRUCT` argument reaches a provider loaded as a shared object field by
+/// field, under `bni` and in a `bnc --dynamic-libraries` executable alike.
+#[test]
+fn a_struct_argument_reaches_a_shared_object_provider_field_by_field() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let directory = TestDir::new("dyn-struct-provider").expect("create test directory");
+    let root = directory.path();
+    let modules_dir = root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNDynStruct.bn"), DYN_STRUCT_MODULE).expect("write module");
+    fs::write(modules_dir.join("BNDynStruct.binding"), DYN_STRUCT_BINDING).expect("write binding");
+    let main_bn = root.join("main.bn");
+    fs::write(&main_bn, DYN_STRUCT_PROGRAM).expect("write main.bn");
+    set_owner_only_write_mode(root);
+
+    let raw = bn_ir::binding::BindingTable::parse(DYN_STRUCT_BINDING).expect("parse binding");
+    let table = bn_frontend::binding_resolve::resolve_binding_source(DYN_STRUCT_MODULE, raw)
+        .expect("resolve binding");
+    let hash = table.interface_hash.expect("interface hash");
+    let provider_root = root.join("providers");
+    let arch_dir = provider_root.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+    set_owner_only_write_mode(&provider_root);
+    set_owner_only_write_mode(&arch_dir);
+    let shlib = arch_dir.join(dyn_shared_lib_name("bn_dyn_struct"));
+    compile_shared_provider(
+        &header,
+        &root.join("dyn_struct.c"),
+        &dyn_struct_c_source(&hash),
+        &shlib,
+    );
+    let config = root.join("bnconfig.toml");
+    fs::write(
+        &config,
+        "[host.libraries]\nnative_roots = [\"providers\"]\n",
+    )
+    .expect("write bnconfig.toml");
+
+    let interpreted = run(
+        bni()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env("BN_HOST_CONFIG", &config)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("run")
+            .arg(&main_bn),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni with the shared provider");
+    assert_eq!(
+        interpreted.status.code(),
+        Some(0),
+        "bni: {}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "314\n");
+
+    let artifact = root.join(format!("dyn_struct_app{}", std::env::consts::EXE_SUFFIX));
+    let compiled = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .arg("--dynamic-libraries")
+            .arg(&main_bn)
+            .arg("-o")
+            .arg(&artifact),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc --dynamic-libraries");
+    assert!(
+        compiled.status.success(),
+        "bnc --dynamic-libraries: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let executed = run(
+        Command::new(&artifact)
+            .current_dir(root)
+            .env_remove("BN_HOST_CONFIG")
+            .env_remove("BN_LIBRARY_PATH"),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run the compiled executable");
+    assert_eq!(
+        executed.status.code(),
+        Some(0),
+        "compiled: {}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&executed.stdout), "314\n");
+}
+
+const CEILING_FILE_PROGRAM: &str = "\
+IMPORT BNDynProbe AS Dyn
+
+FUNCTION Start() AS VOID
+    LET content AS STRING OR Error = Dyn.ReadFile(\"sample.txt\")
+    IF content IS Error THEN
+        PRINT \"file-denied\"
+    ELSE
+        PRINT content
+    END IF
+END FUNCTION
+";
+
+/// A shared provider's `file_open` is bounded by the program's capability
+/// ceiling. The program reaches no `HOST.FileSystem`, so only its descriptor's
+/// `uses FileSystem` grants the library the file (0.7.md, "Capabilities a
+/// native library uses"), the same on `bni` and `bnc --dynamic-libraries`.
+#[test]
+fn library_capability_ceiling_bounds_a_shared_provider() {
+    let header = header_path();
+    assert_generated_header(&header);
+    let without_filesystem = DYN_PROBE_BINDING.replace("uses\tFileSystem\n", "");
+    assert_ne!(
+        without_filesystem, DYN_PROBE_BINDING,
+        "the probe declares uses FileSystem"
+    );
+    for (binding, expected) in [
+        (DYN_PROBE_BINDING.to_owned(), "from-host-file\n"),
+        (without_filesystem, "file-denied\n"),
+    ] {
+        let build_dir = TestDir::new("ceiling-build").expect("create build directory");
+        let build_root = build_dir.path();
+        let modules_dir = build_root.join("modules/bn");
+        fs::create_dir_all(&modules_dir).expect("create modules/bn");
+        fs::write(modules_dir.join("BNDynProbe.bn"), DYN_PROBE_MODULE).expect("write module");
+        fs::write(modules_dir.join("BNDynProbe.binding"), &binding).expect("write binding");
+        let main_bn = build_root.join("main.bn");
+        fs::write(&main_bn, CEILING_FILE_PROGRAM).expect("write main.bn");
+
+        let deploy_dir = TestDir::new("ceiling-deploy").expect("create deploy directory");
+        let deploy_root = deploy_dir.path();
+        set_owner_only_write_mode(deploy_root);
+        let artifact = deploy_root.join(format!("ceiling_app{}", std::env::consts::EXE_SUFFIX));
+        let compiled = run(
+            bnc()
+                .current_dir(build_root)
+                .env("BN_HOME", build_root)
+                .arg("--dynamic-libraries")
+                .arg(&main_bn)
+                .arg("-o")
+                .arg(&artifact),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run bnc --dynamic-libraries");
+        assert!(
+            compiled.status.success(),
+            "bnc --dynamic-libraries failed: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+
+        fs::write(deploy_root.join("sample.txt"), "from-host-file").expect("write sample.txt");
+        let provider_root = deploy_root.join("providers");
+        let arch_dir = provider_root.join(dyn_target_dir());
+        fs::create_dir_all(&arch_dir).expect("create provider arch dir");
+        set_owner_only_write_mode(&provider_root);
+        set_owner_only_write_mode(&arch_dir);
+        let hash = bn_ir::binding::compute_interface_hash(&dyn_probe_table(), &[]);
+        compile_shared_provider(
+            &header,
+            &deploy_root.join("dyn_probe.c"),
+            &dyn_probe_c_source(0, &hash, None),
+            &arch_dir.join(dyn_shared_lib_name("bn_dyn_probe")),
+        );
+        let config = deploy_root.join("bnconfig.toml");
+        fs::write(
+            &config,
+            "[host.libraries]\nnative_roots = [\"providers\"]\n",
+        )
+        .expect("write bnconfig.toml");
+
+        let interpreted = run(
+            bni()
+                .current_dir(deploy_root)
+                .env("BN_HOME", build_root)
+                .env("BN_HOST_CONFIG", &config)
+                .env_remove("BN_LIBRARY_PATH")
+                .arg("run")
+                .arg(&main_bn),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run bni");
+        let native = run(
+            Command::new(&artifact)
+                .current_dir(deploy_root)
+                .env("BN_HOST_CONFIG", &config)
+                .env_remove("BN_LIBRARY_PATH"),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run the dynamic executable");
+        for (backend, output) in [("bni", &interpreted), ("bnc --dynamic-libraries", &native)] {
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{backend}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                expected,
+                "{backend} with descriptor:\n{binding}"
+            );
+        }
+    }
+}
+
+const CEILING_CONSOLE_PROGRAM: &str = "\
+IMPORT BNAbiC AS Abi\n\
+FUNCTION Start() AS VOID\n\
+    LET wrote AS VOID OR Error = Abi.Probe.Write()\n\
+    IF wrote IS Error THEN\n\
+        PRINT \"refused\"\n\
+    END IF\n\
+END FUNCTION\n";
+
+/// A statically linked library is bounded by the same ceiling: without
+/// `uses Console` in its descriptor and with no `HOST.Console` in the
+/// program, its `console_write` is refused on `bni` and static `bnc`.
+#[test]
+fn library_capability_ceiling_bounds_a_static_library() {
+    let directory = program();
+    let without_console = binding_text().replace("uses\tConsole\n", "");
+    assert_ne!(
+        without_console,
+        binding_text(),
+        "the probe declares uses Console"
+    );
+    fs::write(directory.join("modules/bn/BNAbiC.binding"), without_console)
+        .expect("write the descriptor");
+    fs::write(directory.join("main.bn"), CEILING_CONSOLE_PROGRAM).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        assert_eq!(
+            String::from_utf8_lossy(&stdout_of(&directory, backend)),
+            "refused\n",
+            "{backend}"
         );
     }
 }

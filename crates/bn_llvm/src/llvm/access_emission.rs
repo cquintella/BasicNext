@@ -1,6 +1,6 @@
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
 use super::*;
-use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::handle_result_ty;
 
 /// The register of a value (`%v<id>`).
@@ -22,14 +22,15 @@ pub(crate) fn lower_access_emission(
         Instruction::Member {
             destination,
             object,
-            field,
-            name,
-            owner,
+            member,
             ty,
             ..
         } => {
+            let bn_ir::MemberRef { field, name, owner } = &**member;
             block_state.constants.remove(destination);
-            if owner == "Error" && matches!(name.as_str(), "Message" | "Operation" | "Cause") {
+            if owner == "Error"
+                && matches!(name.as_str(), "Message" | "Operation" | "Cause" | "Domain")
+            {
                 let aggregate = analysis
                     .values
                     .get(object)
@@ -40,6 +41,7 @@ pub(crate) fn lower_access_emission(
                 let field = match name.as_str() {
                     "Message" => 0,
                     "Operation" => 1,
+                    "Domain" => 3,
                     _ => 2,
                 };
                 let dest = destination.0;
@@ -249,6 +251,12 @@ pub(crate) fn lower_access_emission(
             ];
             let packed = I::call(T::I64, "bn_rt_str_index_utf8", args);
             text.assign(format!("strindexpacked{dest}"), packed);
+            text.assign(
+                format!("strindexnone{dest}"),
+                I::icmp(ICmpCond::Eq, T::I64, r("packed"), O::int(-1)),
+            );
+            let ok = take_continuation(block_id, state);
+            traps::emit_reported_trap(text, state, &r("none"), ok);
             text.assign(
                 format!("v{dest}"),
                 I::call(T::Ptr, "bn_rt_str_from_packed", vec![(T::I64, r("packed"))]),

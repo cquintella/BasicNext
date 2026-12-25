@@ -63,8 +63,9 @@ fn lowering_emits_base_first_interned_field_layouts() {
             .flat_map(|block| &block.instructions)
             .any(|instruction| matches!(
                 instruction,
-                Instruction::SetMember { name, field: Some(field), .. }
-                    if name == "first" && field.slot.value() == 0
+                Instruction::SetMember { member, .. }
+                    if member.name == "first"
+                        && member.field.as_ref().is_some_and(|field| field.slot.value() == 0)
             ))
     );
 }
@@ -110,12 +111,10 @@ fn lowering_resolves_nested_field_store_paths_to_slots() {
         .flat_map(|function| &function.blocks)
         .flat_map(|block| &block.instructions)
         .find_map(|instruction| match instruction {
-            Instruction::SetField {
-                root_owner,
-                path,
-                fields: Some(fields),
-                ..
-            } => Some((root_owner, path, fields)),
+            Instruction::SetField { target, .. } => target
+                .fields
+                .as_ref()
+                .map(|fields| (&target.root_owner, &target.path, fields)),
             _ => None,
         })
         .expect("nested field store");

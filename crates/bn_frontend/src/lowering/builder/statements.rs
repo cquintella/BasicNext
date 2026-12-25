@@ -169,6 +169,16 @@ impl Builder<'_> {
                 // The caller receives an owned reference; then every open
                 // scope releases its locals.
                 value = value.map(|value| self.owned_value(value, *span));
+                // It stays this function's until the return: a `DESTRUCTOR` of
+                // a local may stop first.
+                if let Some(value) = value
+                    && self
+                        .value_types
+                        .get(&value)
+                        .is_some_and(|ty| self.is_arc(ty))
+                {
+                    self.owned.push((value, *span));
+                }
                 self.release_scopes(0);
                 self.terminate(Terminator::Return { value });
             }
@@ -242,9 +252,15 @@ impl Builder<'_> {
         let current = self.read_place_as(&place, read)?;
         let operand = self.expression(right)?;
         let result = self.value();
+        let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
+            ir_error(
+                unknown_operator("msg.unknown_binary_operator", operator),
+                span,
+            )
+        })?;
         self.emit(Instruction::Binary {
             destination: result,
-            operator: operator.clone(),
+            operator: binary_op,
             left: current,
             right: operand,
             ty: expression_type(self.model, value)?,
@@ -295,7 +311,6 @@ impl Builder<'_> {
             return Ok(());
         }
         let destructor = destructor_name(self.model, value, self.methods, &self.prefix);
-        let may_destroy = owner || destructor.is_some();
         let taken = self.value();
         self.emit(Instruction::Take {
             destination: taken,
@@ -308,10 +323,6 @@ impl Builder<'_> {
             destructor: if owner { None } else { destructor },
             span,
         });
-        if may_destroy {
-            // A destructor can stop before control returns to the next statement.
-            self.stop_check(span);
-        }
         Ok(())
     }
 
@@ -531,7 +542,7 @@ impl Builder<'_> {
                 let next = self.value();
                 self.emit(Instruction::Binary {
                     destination: next,
-                    operator: "Plus".into(),
+                    operator: bn_ir::BinaryOp::Plus,
                     left: current,
                     right: step,
                     ty: variable_type.clone(),
@@ -571,7 +582,6 @@ impl Builder<'_> {
                     span,
                 };
                 self.for_each_over(vector, &vector_ty, exit, &each)?;
-                self.current = exit;
             }
         }
         Ok(())
@@ -614,6 +624,8 @@ impl Builder<'_> {
             vector,
             span: each.span,
         });
+        // Before `preheader` is read: a release may end the current block.
+        self.release_temporaries(None);
         let condition_block = self.block();
         let body_block = self.block();
         let next_block = self.block();
@@ -632,7 +644,7 @@ impl Builder<'_> {
         let condition = self.value();
         self.emit(Instruction::Binary {
             destination: condition,
-            operator: "Less".into(),
+            operator: bn_ir::BinaryOp::Less,
             left: cursor.loop_index,
             right: length,
             ty: Type::Boolean,
@@ -663,7 +675,11 @@ impl Builder<'_> {
         };
         self.finish_index_loop(&cursor, &index_ty, continues, each.span);
         self.current = finished;
+        let held = self.held.len();
         self.held.retain(|(held, _)| *held != vector);
+        if self.held.len() < held {
+            self.check_arrival(vector, each.span);
+        }
         Ok(())
     }
 
@@ -748,7 +764,7 @@ impl Builder<'_> {
         let one = self.integer_one(index_ty.clone(), span);
         self.emit(Instruction::Binary {
             destination: cursor.next_index,
-            operator: "Plus".into(),
+            operator: bn_ir::BinaryOp::Plus,
             left: cursor.loop_index,
             right: one,
             ty: index_ty.clone(),

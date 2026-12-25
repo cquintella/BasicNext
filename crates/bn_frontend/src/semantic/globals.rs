@@ -7,6 +7,12 @@ use crate::diagnostic::DiagId;
 impl Analyzer {
     #[allow(clippy::too_many_lines)] // Global and standard namespaces share one declaration pass.
     pub(crate) fn declare_globals(&mut self, program: &Program) -> Result<(), Diagnostic> {
+        self.declare_global(
+            bn_ir::names::REQUIRE_LIVE,
+            bn_ir::names::require_live_signature(),
+            false,
+            Span::unknown(),
+        )?;
         for (name, parameter) in [
             ("ASC", Type::String),
             ("CHAR", Type::Integer(IntegerType::Int32)),
@@ -289,7 +295,7 @@ impl Analyzer {
                     } => Some((
                         name,
                         Member {
-                            ty: function_type(signature),
+                            ty: self.resolve_type(function_type(signature)),
                             is_static: *is_static,
                             visibility: MemberVisibility::of(*kind, *visibility),
                             mutable: false,

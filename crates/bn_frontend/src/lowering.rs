@@ -291,6 +291,9 @@ struct Builder<'a> {
     /// Owned values a loop still uses after the jump that would release a
     /// temporary. Released on `RETURN`/`STOP`, or by the loop when it ends.
     held: Vec<(ValueId, Span)>,
+    /// Whether a release that may run a `DESTRUCTOR` is followed by the check
+    /// for a `STOP` (see `stop_check`).
+    checks_releases: bool,
     /// The type of every value emitted so far.
     value_types: HashMap<ValueId, Type>,
     /// `AS WEAK` locals: never retained, never released.
@@ -475,13 +478,14 @@ fn lower_graph_unvalidated(
         // one dispatches on the receiver's runtime class.
         interfaces.extend(lowered_interfaces(&loaded.program, &prefix));
         if let Some(binding) = loaded.binding.as_ref() {
-            // Its STRUCTs are values programs build (`Log.Event`); its classes
-            // are native resources with no fields.
+            // Bound modules may declare STRUCT values and regular BN classes
+            // (such as wrapper classes with fields/destructors alongside
+            // `HOST.NativeHandle` classes); collect layouts for both.
             collect_layouts(
                 &loaded.program,
                 model,
                 &prefix,
-                &[DeclarationKind::Struct],
+                USER_LAYOUT_KINDS,
                 &mut pending_layouts,
             );
             let declared = qualify::declared_type_names(&loaded.program);
@@ -626,5 +630,5 @@ use helpers::{
     ir_error, is_host_or_builtin_owner, is_limits_constant_owner, is_namespace_type,
     is_numeric_type_name, is_user_class_name, math_constant, merged_uses, module_constant,
     named_or_void, namespace_function, pointer_test_with_identity, static_class_name, type_at,
-    type_test_name, typed_literal_constant, user_class_name,
+    type_test_name, typed_literal_constant, unknown_operator, user_class_name,
 };

@@ -16,6 +16,7 @@ use bn_duplication_gate::{Source, production_files, unguarded_extern_c};
 const ENTRIES: &[&str] = &[
     "crates/bn_rt/src/host_abi.rs",
     "crates/bn_rt/src/host_table_abi.rs",
+    "crates/bn_rt/src/net_abi",
     "crates/bn_interp/src",
 ];
 /// The boundary every entry calls.

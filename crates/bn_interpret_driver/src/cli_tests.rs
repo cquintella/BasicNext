@@ -8,7 +8,7 @@
 //! it. A program checks its own results and answers with its exit status
 //! (`Start() AS INTEGER`), so a wrong value is a distinct nonzero code.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,13 +32,10 @@ fn protocol_failed() -> Result<(), String> {
     Err("transport closed".into())
 }
 
-fn no_entry(_: Option<&Path>) {}
-
 const PROTOCOLS: Protocols = Protocols {
     lsp: protocol_ok,
     dap: protocol_failed,
     libraries: crate::test_support::register_outside,
-    program_entry: no_entry,
 };
 
 fn bni(arguments: &[&str]) -> ExitCode {

@@ -19,7 +19,6 @@ use std::path::Path;
 
 use bn_abi::callback::{BnCallback, BnCallbackError, BnCallbackValue, BnCallbackValueKind};
 use bn_abi::{BN_OK, BnLibraryDestructor, bn_ctx, bn_host_v1, bn_report};
-use bn_ir::Module;
 use bn_rt::arc::{ArcCore, ObjectId, Site};
 use bn_rt::host_table_abi::{
     ARC_FAILED, ARC_OK, ArcRelease, HostFiles, HostServices, NO_HANDLE as NO_OBJECT,
@@ -45,6 +44,8 @@ pub type LibraryOwner = std::sync::Arc<[u8]>;
 /// Copied texts from a [`bn_report`] so callers need no raw-pointer reads.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ReportTexts {
+    /// The domain of a forwarded `Error`, else empty.
+    pub domain: String,
     pub code: i32,
     pub operation: String,
     pub message: String,
@@ -60,11 +61,12 @@ pub(crate) fn core_task_error_value(report: &ReportTexts, status: i32) -> bn_val
     } else {
         report.code
     };
-    bn_value::Value::error_report(
+    bn_value::Value::domain_error(
+        bn_types::error_codes::TASK_DOMAIN,
         code,
-        &report.operation,
-        report.message.clone(),
-        report.cause.clone(),
+        report.operation.as_str(),
+        report.message.as_str(),
+        report.cause.as_str(),
     )
 }
 
@@ -250,6 +252,8 @@ impl<'a> LibraryCall<'a> {
     )]
     pub fn report_texts(&self) -> ReportTexts {
         ReportTexts {
+            // SAFETY: `self.report.domain` was written by the library or is null.
+            domain: unsafe { bn_abi::bounded_text(self.report.domain) }.unwrap_or_default(),
             code: self.report.code,
             // SAFETY: `self.report.operation` was written by `bn_report_set` or is null.
             operation: unsafe { bn_abi::bounded_text(self.report.operation) }.unwrap_or_default(),
@@ -283,6 +287,7 @@ impl<'a> LibraryCall<'a> {
         self.ctx.host = &raw const self.host;
         self.ctx.host_context = host_context;
         self.ctx.report = &raw mut self.report;
+        self.ctx = self.ctx.of_copy(bn_copy_abi::bn_copy_abi_id());
         (host_context, self.host)
     }
 
@@ -381,14 +386,38 @@ impl<'a> HostServices for Frame<'a> {
         self.policy.fs().open(path, mode)
     }
 
-    fn create_private_path(&self, path: &Path) -> io::Result<File> {
-        use bn_rt::FsEntryPolicy as _;
-        self.policy.fs().create_private_file(path)
+    fn create_staged_path(
+        &self,
+        path: &Path,
+        replace: bool,
+    ) -> io::Result<(File, bn_rt::secure_fs::PrivateOutput)> {
+        self.policy.fs().stage_output(path, replace)
     }
 
-    fn remove_path(&self, path: &Path) -> io::Result<()> {
+    fn create_dir_all(&self, path: &Path) -> io::Result<()> {
+        self.policy.fs().create_dir_all(path)
+    }
+
+    fn publish_private_path(
+        &self,
+        path: &Path,
+        file: File,
+        output: bn_rt::secure_fs::PrivateOutput,
+    ) -> io::Result<()> {
+        self.policy.fs().publish_private_output(path, file, output)
+    }
+
+    fn authorize_path(&self, path: &Path, write: bool) -> io::Result<()> {
         use bn_rt::FsEntryPolicy as _;
-        self.policy.fs().remove_file(path)
+        self.policy.fs().authorize(path, write)
+    }
+
+    fn ffi_path(&self, index: usize) -> Option<std::path::PathBuf> {
+        self.policy.ffi_path(index).map(Path::to_owned)
+    }
+
+    fn program_directory(&self) -> Option<std::path::PathBuf> {
+        self.policy.program_directory().map(Path::to_owned)
     }
 
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
@@ -449,7 +478,7 @@ impl<'a> HostServices for Frame<'a> {
         match arc.release(id, Site::default()) {
             Err(_) => ArcRelease::Done(ARC_FAILED),
             Ok(false) => ArcRelease::Done(ARC_OK),
-            Ok(true) => match arc.library_destructor(id) {
+            Ok(true) => match arc.end_library_object(id) {
                 Some((destructor, payload)) => ArcRelease::Destroy {
                     destructor,
                     payload,
@@ -507,18 +536,29 @@ extern "C" fn drop_callback_context(context: *mut c_void) {
     unsafe_code,
     reason = "writes error payload to caller-owned BnCallbackError pointer"
 )]
-unsafe fn write_callback_error(out_error: *mut BnCallbackError, code: u32, message: &str) {
+unsafe fn write_callback_error(
+    out_error: *mut BnCallbackError,
+    code: u32,
+    message: &str,
+    detail: Option<&bn_value::ErrorDetail>,
+) {
     if out_error.is_null() {
         return;
     }
-    let text = bn_rt::string::c_string_from_bytes(message.as_bytes());
+    let owned = |text: &str| bn_rt::string::c_string_from_bytes(text.as_bytes());
+    let field = |read: fn(&bn_value::ErrorDetail) -> &str| {
+        detail.map_or(std::ptr::null_mut(), |detail| owned(read(detail)))
+    };
     let len = u32::try_from(message.len()).unwrap_or(u32::MAX);
     // SAFETY: caller guarantees `out_error` is valid for writes when non-null.
     unsafe {
         *out_error = BnCallbackError {
             code,
-            message: text,
+            message: owned(message),
             message_length: len,
+            domain: field(|detail| &detail.domain),
+            operation: field(|detail| &detail.operation),
+            cause: field(|detail| &detail.cause),
         };
     };
 }
@@ -531,32 +571,34 @@ const CALLBACK_FAILED: u32 = 1;
     reason = "writes the outcome of an interpreter callback to caller-owned C ABI pointers"
 )]
 fn write_callback_outcome(
-    outcome: Result<bn_value::Value, bn_diag::Diagnostic>,
+    outcome: bn_value::Value,
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> u32 {
     match outcome {
-        Ok(bn_value::Value::Error { code, message, .. }) => {
+        bn_value::Value::Error {
+            code,
+            message,
+            detail,
+        } => {
             // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
             unsafe {
-                write_callback_error(out_error, u32::try_from(code).unwrap_or(1), &message);
+                write_callback_error(
+                    out_error,
+                    u32::try_from(code).unwrap_or(1),
+                    &message,
+                    detail.as_deref(),
+                );
             }
             1
         }
-        Ok(value) => {
+        value => {
             if !out_result.is_null() {
                 let packed = pack_callback_value(&value);
                 // SAFETY: `out_result` was checked non-null and is owned by the caller.
                 unsafe { *out_result = packed };
             }
             0
-        }
-        Err(diag) => {
-            // SAFETY: `out_error` is checked non-null inside `write_callback_error`.
-            unsafe {
-                write_callback_error(out_error, 1, diag.message.as_ref());
-            }
-            1
         }
     }
 }
@@ -580,7 +622,34 @@ extern "C" fn interp_async_trampoline(
         // SAFETY: `context` is a live `AsyncTaskContext` owned by the worker closure
         // until `drop_async_context` runs after this call returns.
         let task_ctx = unsafe { &*context.cast::<AsyncTaskContext>() };
-        write_callback_outcome(run_async_task(task_ctx), out_result, out_error)
+        match run_async_task(task_ctx) {
+            Ok(crate::Flow::Stop(code)) => bn_rt::task_abi::bn_rt_task_stopped(
+                out_error,
+                i32::try_from(code).unwrap_or(i32::MAX),
+            ),
+            Ok(crate::Flow::Return(Some(bn_value::Value::Error {
+                code,
+                message,
+                detail,
+            }))) => {
+                // SAFETY: the core runtime provides a writable error slot, or null.
+                unsafe {
+                    write_callback_error(
+                        out_error,
+                        code.cast_unsigned(),
+                        bn_abi::report_prefix(&message),
+                        detail.as_deref(),
+                    );
+                };
+                CALLBACK_FAILED
+            }
+            Ok(crate::Flow::Return(value)) => write_callback_outcome(
+                value.unwrap_or(bn_value::Value::Null),
+                out_result,
+                out_error,
+            ),
+            Err(cause) => bn_rt::task_abi::write_task_failure(out_error, &cause),
+        }
     })
 }
 
@@ -643,41 +712,68 @@ extern "C" fn interp_callback_trampoline(
                 };
                 // SAFETY: caller passes a handle payload when kind == Handle.
                 let handle_id = unsafe { item.payload.handle };
-                let qualified = format!("{provider}.{kind}");
-                let Some(address) = resolve_callback_handle(handle_id, &qualified) else {
+                if handle_id == 0 {
                     return CALLBACK_FAILED;
-                };
-                resolved_args.push(crate::CallbackArgument::LibraryHandle {
-                    provider: provider.clone(),
-                    kind: kind.clone(),
-                    address,
-                });
+                }
+                let qualified = format!("{provider}.{kind}");
+                if let Some(address) = resolve_callback_handle(handle_id, &qualified) {
+                    resolved_args.push(crate::CallbackArgument::LibraryHandle {
+                        provider: provider.clone(),
+                        kind: kind.clone(),
+                        address,
+                    });
+                } else {
+                    resolved_args.push(crate::CallbackArgument::OpaqueHandle {
+                        provider: provider.clone(),
+                        kind: kind.clone(),
+                        id: handle_id,
+                    });
+                }
             } else {
                 resolved_args.push(crate::CallbackArgument::Value(unpack_callback_value(item)));
             }
         }
-        write_callback_outcome(
-            run_library_callback(task_ctx, resolved_args),
-            out_result,
-            out_error,
-        )
+        match run_library_callback(task_ctx, resolved_args) {
+            Ok(crate::Flow::Stop(code)) => bn_rt::task_abi::bn_rt_task_stopped(
+                out_error,
+                i32::try_from(code).unwrap_or(i32::MAX),
+            ),
+            Ok(crate::Flow::Return(value)) => write_callback_outcome(
+                value.unwrap_or(bn_value::Value::Null),
+                out_result,
+                out_error,
+            ),
+            Err(cause) => bn_rt::task_abi::write_task_failure(out_error, &cause),
+        }
     })
 }
 
 /// Builds a [`BnCallback`] that executes `task` in an isolated interpreter on
-/// a worker thread.
+/// a worker thread. A library object among the arguments, alive in `arc`, is
+/// held until the task ends or is cancelled.
 #[must_use]
 pub(crate) fn build_async_callback(
-    module: Module,
+    module: bn_ir::ValidatedModule,
     task: String,
     arguments: Vec<bn_value::Value>,
+    arc: &ArcCore,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,
 ) -> BnCallback {
+    let shares = arguments
+        .iter()
+        .map(|argument| match argument {
+            bn_value::Value::LibraryHandle { id, .. } => {
+                arc.share_library(ObjectId::from_bits(*id))
+            }
+            _ => None,
+        })
+        .collect();
     let context = Box::into_raw(Box::new(AsyncTaskContext {
         module,
         task,
         arguments,
+        shares,
         host,
         output_sink,
     }))
@@ -695,7 +791,7 @@ pub(crate) fn build_async_callback(
 /// interpreter.
 #[must_use]
 pub(crate) fn build_callback(
-    module: Module,
+    module: bn_ir::ValidatedModule,
     task: String,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,
@@ -732,7 +828,7 @@ pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value 
 
 #[allow(
     unsafe_code,
-    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-1 hash"
+    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-2 hash"
 )]
 pub(crate) fn invoke_dynamic_symbol(
     ptr: bn_native_loader::SymbolPtr,
@@ -741,7 +837,7 @@ pub(crate) fn invoke_dynamic_symbol(
     result: bn_abi::thunk::ResultShape,
 ) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
     // SAFETY: `NativeProvider::load_dynamic` verified the provider's 32-byte
-    // `bn-interface-1` hash against the descriptor, and arguments were marshalled
+    // `bn-interface-2` hash against the descriptor, and arguments were marshalled
     // against that descriptor's exact parameter and result shapes.
     unsafe { bn_native_loader::call_symbol(ptr, ctx, args, result) }
 }

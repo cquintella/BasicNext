@@ -16,6 +16,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     let mut output = Vec::new();
     {
         let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         call.console(b"hi").expect("console write");
         assert!(call.allows("Console"));
         assert!(!call.allows("FileSystem"));
@@ -40,6 +41,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     {
         let allowed_policy = HostEnv::system(Vec::new()).policy().clone();
         let mut call = LibraryCall::new(&mut output, allowed_policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         let missing = std::env::temp_dir()
             .join(format!("bn-libcall-notfound-{}", std::process::id()))
             .join("nested.log");
@@ -54,6 +56,7 @@ fn a_narrowed_policy_keeps_console_bytes_and_refuses_files() {
     }
     {
         let mut call = LibraryCall::new(&mut output, host.policy().clone(), 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
 
         let mut outcome = 0;
         let args = [42u64];
@@ -84,6 +87,7 @@ fn reentrant_invoke_can_call_host_without_aliasing() {
     let mut output = Vec::new();
     {
         let mut call = LibraryCall::new(&mut output, policy, 1_700_000_000_000);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         let mut ctx_ptr: *const bn_abi::bn_ctx = std::ptr::null();
         call.with_context(|ctx| {
             ctx_ptr = std::ptr::from_ref(ctx);
@@ -163,6 +167,7 @@ fn library_call_arc_services_destroy_payload_once_and_refuse_invalid_class_or_de
     let mut out = Vec::new();
     let mut arc = bn_rt::arc::ArcCore::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.set_arc(&mut arc);
 
     let destroyed = AtomicUsize::new(0);
@@ -236,6 +241,7 @@ fn library_call_file_open_and_read_obey_policy_without_leaking_handles() {
     ro_policy.fs_mut().set_read_only();
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, ro_policy, 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -289,6 +295,7 @@ fn library_call_console_write_and_flush_refuse_when_console_policy_is_denied() {
     policy.deny_console();
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, policy, 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     assert!(!call.allows("Console"));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
@@ -321,9 +328,10 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
     const TASK: &str = "a_task_panic_probe";
     super::callbacks::panic_test::arm(TASK);
     let callback = super::build_async_callback(
-        bn_ir::Module::default(),
+        bn_ir::validate_module(bn_ir::Module::default()).expect("a valid module"),
         TASK.to_owned(),
         Vec::new(),
+        &bn_rt::arc::ArcCore::new(),
         HostEnv::system(Vec::new()),
         None,
     );
@@ -334,6 +342,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
         HostEnv::system(Vec::new()).policy().clone(),
         crate::LibraryFiles::default(),
     );
+    frame.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     frame.set_arc(&mut arc);
     let mut task = 0_u64;
     let submitted = frame.with_context(|ctx| {
@@ -389,6 +398,7 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
 
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
@@ -403,15 +413,7 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
             bn_abi::BN_OK
         );
         assert_ne!(handle, 0);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(dir.join("new.bin"))
-                .expect("meta")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o077, 0, "owner-only file");
-        }
+        assert!(!dir.join("new.bin").exists(), "not yet published");
         assert_eq!(
             (table.file_write)(host, handle, b"partial".as_ptr(), 7),
             bn_abi::BN_OK
@@ -468,6 +470,15 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
         dir.join("closed.bin").exists(),
         "file_close keeps a private file"
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(dir.join("closed.bin"))
+            .expect("published metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "owner-only file");
+    }
     assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -485,6 +496,7 @@ fn library_call_private_file_is_discarded_only_by_the_library_that_created_it() 
         .expect("cstr path");
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     let mut kept = 0_u64;
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
@@ -506,16 +518,23 @@ fn library_call_private_file_is_discarded_only_by_the_library_that_created_it() 
         );
     });
     assert!(
-        dir.join("held.bin").exists(),
-        "another library's discard removes nothing"
+        !dir.join("held.bin").exists(),
+        "the destination stays private"
     );
     call.set_owner(crate::LibraryOwner::from(&b"bn_crypto"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
-        assert_eq!((table.file_discard)(ctx.host_context, kept), bn_abi::BN_OK);
+        assert_eq!(
+            (table.file_write)(ctx.host_context, kept, b"ok".as_ptr(), 2),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_close)(ctx.host_context, kept), bn_abi::BN_OK);
     });
-    assert!(!dir.join("held.bin").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("held.bin")).expect("published output"),
+        "ok"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -537,6 +556,7 @@ fn library_call_private_file_creation_obeys_the_write_policy() {
     for policy in [read_only, denied] {
         let mut out = Vec::new();
         let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
         call.with_context(|ctx| {
             // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
             let table = unsafe { *ctx.host };
@@ -570,6 +590,7 @@ fn library_call_private_file_creation_refuses_existing_entries_and_invalid_input
     std::os::unix::fs::symlink(&existing, dir.join("link.txt")).expect("symlink");
     let mut out = Vec::new();
     let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
     call.with_context(|ctx| {
         // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
         let table = unsafe { *ctx.host };
@@ -611,4 +632,247 @@ fn library_call_private_file_creation_refuses_existing_entries_and_invalid_input
     });
     assert_eq!(std::fs::read_to_string(&existing).expect("read"), "keep");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall path_authorize slot"
+)]
+#[test]
+fn library_call_path_authorize_answers_with_the_call_policy_and_keeps_nothing() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-authorize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inside = dir.join("inside");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&inside).expect("create inside");
+    std::fs::create_dir_all(&outside).expect("create outside");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, inside.join("link")).expect("symlink");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let database = cstr(&inside.join("app.db"));
+    let elsewhere = cstr(&outside.join("app.db"));
+    let through_link = cstr(&inside.join("link").join("app.db"));
+    let empty = std::ffi::CString::new("").expect("cstr");
+
+    let ask = |policy: bn_rt::Policy, path: &std::ffi::CString, write: i32| {
+        let mut out = Vec::new();
+        let mut call = LibraryCall::new(&mut out, policy, 0);
+        call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
+        call.with_context(|ctx| {
+            // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+            let table = unsafe { *ctx.host };
+            (table.path_authorize)(ctx.host_context, path.as_ptr(), write)
+        })
+    };
+    let unrestricted = bn_rt::Policy::unrestricted;
+
+    // Unrestricted: read and write allowed; nothing is created.
+    assert_eq!(ask(unrestricted(), &database, 0), bn_abi::BN_OK);
+    assert_eq!(ask(unrestricted(), &database, 1), bn_abi::BN_OK);
+    assert!(!inside.join("app.db").exists());
+
+    // Malformed input.
+    assert_eq!(
+        ask(unrestricted(), &empty, 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        ask(unrestricted(), &database, 2),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        ask(unrestricted(), &database, -1),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        assert_eq!(
+            (table.path_authorize)(ctx.host_context, std::ptr::null(), 0),
+            bn_abi::HOST_ERR_INVALID_INPUT
+        );
+    });
+
+    // Read-only: reads allowed, writes refused.
+    let mut read_only = unrestricted();
+    read_only.fs_mut().set_read_only();
+    assert_eq!(ask(read_only.clone(), &database, 0), bn_abi::BN_OK);
+    assert_eq!(
+        ask(read_only, &database, 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // No file-system access: every path refused.
+    let mut denied = unrestricted();
+    denied.deny_filesystem();
+    assert_eq!(
+        ask(denied, &database, 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // Roots: inside allowed, outside refused, a link out of the root refused.
+    let rooted = || {
+        let mut policy = unrestricted();
+        *policy.fs_mut() = bn_rt::FsPolicy::rooted(
+            vec![bn_rt::secure_fs::RootedDir::new(&inside).expect("read root")],
+            vec![bn_rt::secure_fs::RootedDir::new(&inside).expect("write root")],
+        );
+        policy
+    };
+    assert_eq!(ask(rooted(), &database, 1), bn_abi::BN_OK);
+    assert_eq!(
+        ask(rooted(), &elsewhere, 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        ask(rooted(), &through_link, 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(not(unix))]
+    drop(through_link);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests interpreter LibraryCall file_seek, dir_create_all, and file_create_staged slots"
+)]
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the test reads what the policy let the host write"
+)]
+fn library_call_file_seek_dir_create_all_and_staged_replace_work() {
+    let dir = std::env::temp_dir().join(format!("bn-interp-file-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let nested = dir.join("sub").join("tree");
+    let target = nested.join("out.bin");
+    let nested_c = cstr(&nested);
+    let target_c = cstr(&target);
+
+    let mut out = Vec::new();
+    let mut call = LibraryCall::new(&mut out, bn_rt::Policy::unrestricted(), 0);
+    call.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
+    call.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+
+        assert_eq!(
+            (table.dir_create_all)(host, nested_c.as_ptr()),
+            bn_abi::BN_OK
+        );
+        assert!(nested.is_dir());
+
+        let mut handle = 0u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 0, &raw mut handle),
+            bn_abi::BN_OK
+        );
+        let data = b"0123456789";
+        assert_eq!(
+            (table.file_write)(
+                host,
+                handle,
+                data.as_ptr(),
+                i64::try_from(data.len()).expect("a short buffer")
+            ),
+            bn_abi::BN_OK
+        );
+        let mut pos = 0u64;
+        assert_eq!(
+            (table.file_seek)(host, handle, 4, bn_abi::BN_SEEK_START, &raw mut pos),
+            bn_abi::BN_OK
+        );
+        assert_eq!(pos, 4);
+        let mut buf = [0u8; 3];
+        let mut got = 0i64;
+        assert_eq!(
+            (table.file_read)(host, handle, buf.as_mut_ptr(), 3, &raw mut got),
+            bn_abi::BN_OK
+        );
+        assert_eq!(got, 3);
+        assert_eq!(&buf, b"456");
+        assert_eq!((table.file_close)(host, handle), bn_abi::BN_OK);
+
+        // Replace = 1 atomically replaces the file.
+        let mut handle2 = 0u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 1, &raw mut handle2),
+            bn_abi::BN_OK
+        );
+        let updated = b"UPDATED";
+        assert_eq!(
+            (table.file_write)(
+                host,
+                handle2,
+                updated.as_ptr(),
+                i64::try_from(updated.len()).expect("a short buffer")
+            ),
+            bn_abi::BN_OK
+        );
+        assert_eq!((table.file_close)(host, handle2), bn_abi::BN_OK);
+    });
+    drop(call);
+    assert_eq!(std::fs::read(&target).expect("read"), b"UPDATED");
+
+    // Read-only policy refuses dir_create_all and file_create_staged.
+    let mut ro = bn_rt::Policy::unrestricted();
+    ro.fs_mut().set_read_only();
+    let mut call_ro = LibraryCall::new(&mut out, ro, 0);
+    call_ro.set_owner(crate::LibraryOwner::from(&b"bn_test"[..]));
+    call_ro.with_context(|ctx| {
+        // SAFETY: `ctx.host` is published by `LibraryCall::with_context`.
+        let table = unsafe { *ctx.host };
+        let host = ctx.host_context;
+        let denied = cstr(&dir.join("nope"));
+        assert_eq!(
+            (table.dir_create_all)(host, denied.as_ptr()),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        let mut handle = 42u64;
+        assert_eq!(
+            (table.file_create_staged)(host, target_c.as_ptr(), 1, &raw mut handle),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(handle, 0);
+    });
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The directory a library looks in is that of the entry `.bn` file, never
+/// that of `bni`; source with no file has none.
+#[test]
+fn a_program_directory_is_that_of_the_entry_file() {
+    let directory = std::env::temp_dir().join(format!("bn-program-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create directory");
+    let file = directory.join("main.bn");
+    std::fs::write(&file, "").expect("write main.bn");
+    let entry = |argument: &str| crate::HostEnv::fixed(vec![argument.to_owned()], 0, 0);
+    assert_eq!(
+        entry(&file.display().to_string())
+            .policy()
+            .program_directory(),
+        Some(directory.canonicalize().expect("canonical").as_path())
+    );
+    assert_eq!(entry("<eval>").policy().program_directory(), None);
+    assert_eq!(
+        crate::HostEnv::fixed(Vec::new(), 0, 0)
+            .policy()
+            .program_directory(),
+        None
+    );
+    std::fs::remove_dir_all(&directory).expect("remove directory");
 }

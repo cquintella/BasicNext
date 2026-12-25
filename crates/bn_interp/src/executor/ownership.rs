@@ -25,8 +25,8 @@ pub(crate) const fn handle_of(id: ObjectId) -> Handle {
 /// same `line:column` the native code passes).
 fn site(span: Span) -> Site {
     Site {
-        line: u32::try_from(span.start.line).unwrap_or(u32::MAX),
-        column: u32::try_from(span.start.column).unwrap_or(u32::MAX),
+        line: u32::try_from(span.start().line).unwrap_or(u32::MAX),
+        column: u32::try_from(span.start().column).unwrap_or(u32::MAX),
     }
 }
 
@@ -87,9 +87,9 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
-                provider,
-                kind,
+            Value::LibraryHandle { class, id } => self.library_handle_hook(
+                &class.provider,
+                &class.kind,
                 *id,
                 super::library_handle::HandleHook::Retain,
                 span,
@@ -161,9 +161,9 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            Value::LibraryHandle { provider, kind, id } => self.library_handle_hook(
-                &provider,
-                &kind,
+            Value::LibraryHandle { class, id } => self.library_handle_hook(
+                &class.provider,
+                &class.kind,
                 id,
                 super::library_handle::HandleHook::Release,
                 span,
@@ -195,13 +195,24 @@ impl Executor<'_, '_> {
         ] {
             if let Some(function) = self.module.function_of_kind(kind, class) {
                 let name = function.name.clone();
-                let result = self
+                // A `STOP` already on its way is put aside for the call, or the
+                // checks inside the `DESTRUCTOR` would take it as theirs.
+                let stopping = if kind == bn_ir::FunctionKind::Destructor {
+                    self.stop_code.take()
+                } else {
+                    None
+                };
+                destroyed = self
                     .call_named(&name, vec![target.clone()], span)
                     .map(|_| ());
-                destroyed = destroyed.and(result);
+                self.stop_code = self.stop_code.or(stopping);
             }
             if kind == bn_ir::FunctionKind::Destructor {
                 self.notify_object_destroyed(handle);
+            }
+            // A diagnostic ends the run: no other `DESTRUCTOR` runs (0.7.md).
+            if destroyed.is_err() {
+                break;
             }
         }
         self.objects.remove(handle);

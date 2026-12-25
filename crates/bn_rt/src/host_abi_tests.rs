@@ -1,37 +1,9 @@
 use std::ffi::CString;
 
-/// A write holds only its own file: while one file is busy (its lock
-/// held, as by a slow write), a write to another file goes through.
-#[test]
-fn a_busy_file_does_not_hold_up_a_write_to_another() {
-    let directory = std::env::temp_dir().join(format!("bn-rt-files-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("create directory");
-    let open = |name: &str| {
-        let file = std::fs::File::create(directory.join(name)).expect("create file");
-        super::program_files().insert(file).expect("a file handle")
-    };
-    let (busy, other) = (open("busy.log"), open("other.log"));
-    let held = super::program_files().get(busy).expect("the busy file");
-    let busy_guard = held.lock().expect("hold the busy file");
-    let (sent, received) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let bytes = b"line\n";
-        let status = (super::PROGRAM_HOST.file_write)(
-            std::ptr::null_mut(),
-            other,
-            bytes.as_ptr(),
-            i64::try_from(bytes.len()).expect("length"),
-        );
-        let _ = sent.send(status);
-    });
-    let status = received
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("the other file's write went through");
-    assert_eq!(status, BN_OK);
-    drop(busy_guard);
-    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), busy);
-    (super::PROGRAM_HOST.file_close)(std::ptr::null_mut(), other);
-    let _ = std::fs::remove_dir_all(&directory);
+/// Makes this thread's host calls those of the library `bn_test`, as emitted
+/// code does before each library call.
+pub(super) fn name_a_library() {
+    super::bn_abi_program_context_owner(c"bn_test".as_ptr());
 }
 
 use crate::bn_report_set;
@@ -134,6 +106,7 @@ fn program_context_init_clears_stale_error_report() {
 #[test]
 fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
     let guard = crate::policy::reset_for_tests();
+    name_a_library();
     let path = std::env::temp_dir().join(format!("bn-abi-open-{}-ceiling.log", std::process::id()));
     let text = CString::new(path.to_string_lossy().as_bytes()).expect("path");
     assert_eq!(
@@ -206,6 +179,7 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
 fn program_context_allows_console_and_refuses_an_unknown_name() {
     let _guard = crate::policy::reset_for_tests();
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let console = CString::new("Console").expect("capability");
     let unknown = CString::new("Other").expect("capability");
     assert_eq!(call_allows(ctx, &console), BN_OK);
@@ -286,6 +260,7 @@ fn host_string_services_preserve_embedded_nul_and_refuse_invalid_inputs() {
 )]
 fn check_host_string_services() {
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
     let before = crate::string::live_string_count();
@@ -408,6 +383,7 @@ fn host_arc_services_destroy_payload_once_and_refuse_invalid_class_or_dead_handl
     }
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
     let destroyed = AtomicUsize::new(0);
@@ -490,9 +466,10 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     let path_cstr = CString::new(target.to_string_lossy().as_bytes()).expect("cstr path");
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::program_files().len();
+    let open_before = super::program_files().open_count();
 
     // Authorized read succeeds and closes cleanly.
     let mut handle = 0_u64;
@@ -515,7 +492,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
     assert_eq!(read_count, 5);
     assert_eq!(&buf[..5], b"hello");
     assert_eq!((table.file_close)(context, handle), BN_OK);
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // Invalid mode clears handle and refuses without opening.
     handle = 777;
@@ -524,7 +501,7 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
         bn_abi::HOST_ERR_INVALID_INPUT
     );
     assert_eq!(handle, 0);
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // Deny ceiling refuses both read and write with zero handle and unchanged file.
     assert_eq!(
@@ -541,10 +518,76 @@ fn host_file_open_and_read_obey_policy_and_leave_no_open_handle_on_refusal() {
             bn_abi::HOST_ERR_PERMISSION_DENIED
         );
         assert_eq!(handle, 0);
-        assert_eq!(super::program_files().len(), open_before);
+        assert_eq!(super::program_files().open_count(), open_before);
     }
     assert_eq!(std::fs::read_to_string(&target).expect("read"), "hello");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_create_private and file_discard host-table slots of a compiled program"
+)]
+#[test]
+fn host_private_file_is_published_only_by_close() {
+    let _guard = crate::policy::reset_for_tests();
+    let mut dir = None;
+    for index in 0..bn_core_fs::MAX_OPEN_LIBRARY_FILES {
+        let candidate = std::env::temp_dir().join(format!(
+            "bn-host-abi-publish-{}-{index}",
+            std::process::id()
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => {
+                dir = Some(candidate);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => panic!("create temp directory: {error}"),
+        }
+    }
+    let dir = dir.expect("available temporary directory");
+    let path = dir.join("result.bin");
+    let destination = CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
+    let ctx = super::bn_abi_program_context();
+    name_a_library();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let mut file = 0;
+    assert_eq!(
+        (table.file_create_private)(context, destination.as_ptr(), &raw mut file),
+        BN_OK
+    );
+    assert_eq!(
+        (table.file_write)(context, file, b"complete".as_ptr(), 8),
+        BN_OK
+    );
+    assert!(!path.exists(), "private output is visible before close");
+    assert_eq!((table.file_close)(context, file), BN_OK);
+    assert_eq!(
+        std::fs::read_to_string(&path).expect("published file"),
+        "complete"
+    );
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 1);
+
+    let occupied_path = dir.join("occupied-at-close.bin");
+    let occupied = CString::new(occupied_path.to_string_lossy().as_bytes()).expect("cstr");
+    assert_eq!(
+        (table.file_create_private)(context, occupied.as_ptr(), &raw mut file),
+        BN_OK
+    );
+    assert!(!occupied_path.exists());
+    std::fs::write(&occupied_path, b"existing output").expect("create competing output");
+    assert_eq!(
+        (table.file_close)(context, file),
+        bn_abi::HOST_ERR_ALREADY_EXISTS
+    );
+    assert_eq!(
+        std::fs::read_to_string(&occupied_path).expect("untouched output"),
+        "existing output"
+    );
+    assert_eq!(std::fs::read_dir(&dir).expect("directory").count(), 2);
+    std::fs::remove_dir_all(dir).expect("remove test directory");
 }
 
 #[allow(
@@ -561,9 +604,10 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
         |name: &str| CString::new(dir.join(name).to_string_lossy().as_bytes()).expect("cstr");
 
     let ctx = super::bn_abi_program_context();
+    name_a_library();
     let table = host_table(host_ptr(ctx));
     let context = host_context(ctx);
-    let open_before = super::program_files().len();
+    let open_before = super::program_files().open_count();
 
     let mut handle = 777_u64;
     let path = cstr("sealed.bin");
@@ -576,15 +620,21 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
         (table.file_write)(context, handle, b"abc".as_ptr(), 3),
         BN_OK
     );
+    let occupied_path = cstr("occupied.bin");
+    std::fs::write(dir.join("occupied.bin"), "keep").expect("seed occupied destination");
     let mut again = 777_u64;
     assert_eq!(
-        (table.file_create_private)(context, path.as_ptr(), &raw mut again),
+        (table.file_create_private)(context, occupied_path.as_ptr(), &raw mut again),
         bn_abi::HOST_ERR_ALREADY_EXISTS
     );
     assert_eq!(again, 0);
     assert_eq!((table.file_discard)(context, handle), BN_OK);
     assert!(!dir.join("sealed.bin").exists());
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("occupied.bin")).expect("read existing"),
+        "keep"
+    );
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // A file_open handle is refused by file_discard and the file stays.
     std::fs::write(dir.join("plain.txt"), "keep").expect("seed");
@@ -611,7 +661,7 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
 
     // The bound of 256 library files: past it, nothing is created.
     let mut held = Vec::new();
-    for index in 0..(crate::host_table_abi::MAX_OPEN_LIBRARY_FILES - open_before) {
+    for index in 0..(bn_core_fs::MAX_OPEN_LIBRARY_FILES - open_before) {
         let mut slot = 0_u64;
         let name = cstr(&format!("f{index}.bin"));
         assert_eq!(
@@ -631,7 +681,7 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
     for slot in held {
         assert_eq!((table.file_discard)(context, slot), BN_OK);
     }
-    assert_eq!(super::program_files().len(), open_before);
+    assert_eq!(super::program_files().open_count(), open_before);
 
     // A filesystem-denying ceiling refuses creation.
     assert_eq!(
@@ -649,4 +699,285 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
     assert_eq!(denied, 0);
     assert!(!dir.join("sealed.bin").exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests the path_authorize host-table slot of a compiled program"
+)]
+#[test]
+fn host_path_authorize_answers_with_the_live_file_policy_and_keeps_nothing() {
+    use crate::policy::{FsPolicy, Policy};
+    use crate::secure_fs::RootedDir;
+
+    let guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-host-abi-authorize-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let inside = dir.join("inside");
+    let outside = dir.join("outside");
+    std::fs::create_dir_all(&inside).expect("create inside");
+    std::fs::create_dir_all(&outside).expect("create outside");
+    let cstr =
+        |path: &std::path::Path| CString::new(path.to_string_lossy().as_bytes()).expect("cstr");
+
+    let ctx = super::bn_abi_program_context();
+    name_a_library();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+    let open_before = super::program_files().open_count();
+    let database = cstr(&inside.join("app.db"));
+
+    // Unrestricted: read and write are allowed; nothing is created or held.
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 0), BN_OK);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 1), BN_OK);
+    assert!(!inside.join("app.db").exists());
+    assert_eq!(super::program_files().open_count(), open_before);
+
+    // Malformed input.
+    let empty = CString::new("").expect("cstr");
+    assert_eq!(
+        (table.path_authorize)(context, std::ptr::null(), 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        (table.path_authorize)(context, empty.as_ptr(), 0),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 2),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+
+    // A read-only policy allows reads and refuses writes.
+    let mut read_only = Policy::unrestricted();
+    read_only.fs_mut().set_read_only();
+    crate::policy::install(&read_only);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 0), BN_OK);
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 1),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+
+    // Roots: inside is allowed, outside is refused, and a symbolic link in a
+    // directory of the path is resolved before the answer.
+    let mut rooted = Policy::unrestricted();
+    *rooted.fs_mut() = FsPolicy::rooted(
+        vec![RootedDir::new(&inside).expect("read root")],
+        vec![RootedDir::new(&inside).expect("write root")],
+    );
+    crate::policy::install(&rooted);
+    assert_eq!((table.path_authorize)(context, database.as_ptr(), 1), BN_OK);
+    let elsewhere = cstr(&outside.join("app.db"));
+    assert_eq!(
+        (table.path_authorize)(context, elsewhere.as_ptr(), 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, inside.join("link")).expect("symlink");
+        let through_link = cstr(&inside.join("link").join("app.db"));
+        assert_eq!(
+            (table.path_authorize)(context, through_link.as_ptr(), 1),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+    }
+
+    // A filesystem-denying ceiling refuses every path.
+    crate::policy::install(&Policy::unrestricted());
+    assert_eq!(
+        super::bn_rt_policy_init(
+            crate::policy::POLICY_VERSION,
+            crate::policy::POLICY_ALL & !crate::POLICY_FILESYSTEM,
+        ),
+        crate::policy::POLICY_OK
+    );
+    assert_eq!(
+        (table.path_authorize)(context, database.as_ptr(), 0),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(super::program_files().open_count(), open_before);
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[allow(
+    unsafe_code,
+    reason = "tests file_seek, dir_create_all, and file_create_staged slots of a compiled program"
+)]
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    clippy::disallowed_methods,
+    reason = "one file through its whole life; the test reads what the policy let the host write"
+)]
+fn file_seek_dir_create_all_and_file_create_staged_follow_policy() {
+    use crate::policy::Policy;
+
+    let guard = crate::policy::reset_for_tests();
+    let dir = std::env::temp_dir().join(format!("bn-rt-file-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let cstr = |path: &std::path::Path| {
+        std::ffi::CString::new(path.to_string_lossy().as_bytes()).expect("cstr path")
+    };
+    let ctx = super::bn_abi_program_context();
+    name_a_library();
+    let table = host_table(host_ptr(ctx));
+    let context = host_context(ctx);
+
+    // 1. dir_create_all creates nested dirs and is idempotent.
+    let nested = dir.join("a").join("b").join("c");
+    let nested_c = cstr(&nested);
+    assert_eq!((table.dir_create_all)(context, nested_c.as_ptr()), BN_OK);
+    assert!(nested.is_dir());
+    assert_eq!((table.dir_create_all)(context, nested_c.as_ptr()), BN_OK);
+
+    // 2. file_create_staged(replace=0) creates new, supports write + seek + read, publishes on close.
+    let target = nested.join("data.bin");
+    let target_c = cstr(&target);
+    let mut handle = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 0, &raw mut handle),
+        BN_OK
+    );
+    assert_ne!(handle, 0);
+    let payload = b"abcdefghij";
+    assert_eq!(
+        (table.file_write)(
+            context,
+            handle,
+            payload.as_ptr(),
+            i64::try_from(payload.len()).expect("a short buffer")
+        ),
+        BN_OK
+    );
+    let mut pos = 999u64;
+    assert_eq!(
+        (table.file_seek)(context, handle, 3, bn_abi::BN_SEEK_START, &raw mut pos),
+        BN_OK
+    );
+    assert_eq!(pos, 3);
+    let mut buf = [0u8; 4];
+    let mut read_len = 0i64;
+    assert_eq!(
+        (table.file_read)(
+            context,
+            handle,
+            buf.as_mut_ptr(),
+            i64::try_from(buf.len()).expect("a short buffer"),
+            &raw mut read_len
+        ),
+        BN_OK
+    );
+    assert_eq!(read_len, 4);
+    assert_eq!(&buf, b"defg");
+    assert_eq!(
+        (table.file_seek)(context, handle, -2, bn_abi::BN_SEEK_END, &raw mut pos),
+        BN_OK
+    );
+    assert_eq!(pos, 8);
+    // Invalid whence and negative START offset fail with INVALID_INPUT.
+    assert_eq!(
+        (table.file_seek)(context, handle, -1, bn_abi::BN_SEEK_START, &raw mut pos),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!(pos, 0);
+    assert_eq!(
+        (table.file_seek)(context, handle, 0, 99, &raw mut pos),
+        bn_abi::HOST_ERR_INVALID_INPUT
+    );
+    assert_eq!((table.file_close)(context, handle), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("read published"), payload);
+
+    // 3. file_create_staged(replace=0) refuses existing; replace=1 atomically replaces on close,
+    //    and file_discard leaves original intact.
+    let mut handle2 = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 0, &raw mut handle2),
+        bn_abi::HOST_ERR_ALREADY_EXISTS
+    );
+    assert_eq!(handle2, 0);
+
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut handle2),
+        BN_OK
+    );
+    let discarded = b"discarded";
+    assert_eq!(
+        (table.file_write)(
+            context,
+            handle2,
+            discarded.as_ptr(),
+            i64::try_from(discarded.len()).expect("a short buffer")
+        ),
+        BN_OK
+    );
+    assert_eq!((table.file_discard)(context, handle2), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("original intact"), payload);
+
+    let mut handle3 = 0u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut handle3),
+        BN_OK
+    );
+    let replaced = b"NEW-CONTENT";
+    assert_eq!(
+        (table.file_write)(
+            context,
+            handle3,
+            replaced.as_ptr(),
+            i64::try_from(replaced.len()).expect("a short buffer")
+        ),
+        BN_OK
+    );
+    assert_eq!((table.file_close)(context, handle3), BN_OK);
+    assert_eq!(std::fs::read(&target).expect("replaced"), replaced);
+
+    // 4. Symlink replacement is refused.
+    #[cfg(unix)]
+    {
+        let link = nested.join("sym.bin");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        let link_c = cstr(&link);
+        let mut sym_handle = 99u64;
+        assert_eq!(
+            (table.file_create_staged)(context, link_c.as_ptr(), 1, &raw mut sym_handle),
+            bn_abi::HOST_ERR_PERMISSION_DENIED
+        );
+        assert_eq!(sym_handle, 0);
+    }
+
+    // 5. Read-only policy refuses dir_create_all and file_create_staged.
+    let mut ro = Policy::unrestricted();
+    ro.fs_mut().set_read_only();
+    crate::policy::install(&ro);
+    let denied_dir = cstr(&dir.join("denied"));
+    assert_eq!(
+        (table.dir_create_all)(context, denied_dir.as_ptr()),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    let mut denied_handle = 77u64;
+    assert_eq!(
+        (table.file_create_staged)(context, target_c.as_ptr(), 1, &raw mut denied_handle),
+        bn_abi::HOST_ERR_PERMISSION_DENIED
+    );
+    assert_eq!(denied_handle, 0);
+
+    drop(guard);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A native library that uses the network asks first (`uses Net`).
+#[test]
+fn allows_answers_for_the_network() {
+    let _guard = crate::policy::reset_for_tests();
+    let asked = || (super::PROGRAM_HOST.allows)(std::ptr::null_mut(), c"Net".as_ptr());
+    let init = |ceiling| super::bn_rt_policy_init(crate::policy::POLICY_VERSION, ceiling);
+    assert_eq!(init(crate::policy::POLICY_ALL), crate::policy::POLICY_OK);
+    assert_eq!(asked(), BN_OK, "inside the ceiling");
+    assert_eq!(
+        init(crate::policy::POLICY_ALL & !crate::POLICY_NET),
+        crate::policy::POLICY_OK
+    );
+    assert_ne!(asked(), BN_OK, "outside it");
 }

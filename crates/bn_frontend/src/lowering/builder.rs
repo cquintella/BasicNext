@@ -78,6 +78,7 @@ impl<'a> Builder<'a> {
             session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),
+            checks_releases: true,
             value_types: HashMap::new(),
             weak_locals: HashSet::new(),
             parameters: HashSet::new(),
@@ -187,8 +188,8 @@ impl<'a> Builder<'a> {
         self.emit(Instruction::Default {
             destination,
             ty,
-            dimensions,
-            dynamic_dimensions,
+            dimensions: dimensions.into(),
+            dynamic_dimensions: dynamic_dimensions.into(),
             span,
         });
         Ok(destination)
@@ -364,13 +365,28 @@ impl<'a> Builder<'a> {
         arguments: &[Expression],
     ) -> Result<(ValueId, Vec<ValueId>), Diagnostic> {
         if let ExpressionKind::Name { name } = &callee.kind
-            && matches!(name.as_str(), "ASC" | "CHAR" | "VAL")
+            && matches!(
+                name.as_str(),
+                "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
+            )
         {
             let values = arguments
                 .iter()
                 .map(|argument| self.expression(argument))
                 .collect::<Result<Vec<_>, _>>()?;
-            return Ok((self.function_constant(name, callee.span), values));
+            let function = if name == bn_ir::names::REQUIRE_LIVE {
+                let destination = self.value();
+                self.emit(Instruction::Constant {
+                    destination,
+                    value: Constant::Function(name.clone()),
+                    ty: bn_ir::names::require_live_signature(),
+                    span: callee.span,
+                });
+                destination
+            } else {
+                self.function_constant(name, callee.span)
+            };
+            return Ok((function, values));
         }
         if let Some(typed) = self.model.typed_calls.get(&callee.span).cloned() {
             return self.typed_call_operands(&typed, arguments, callee.span);
@@ -449,13 +465,13 @@ impl<'a> Builder<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let destination = self.value();
         let class = class_ir_name(&ty, type_name, &self.prefix);
-        if !is_numeric_type_name(type_name) {
+        if type_name != "Error" && !is_numeric_type_name(type_name) {
             self.ensure_class(&class, span);
         }
         self.emit(Instruction::Allocate {
             destination,
             type_name: class.clone(),
-            arguments: arguments.clone(),
+            arguments: arguments.clone().into(),
             ty,
             span,
         });

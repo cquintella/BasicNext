@@ -310,8 +310,8 @@ fn host_args_index_assignment_reports_immutability() {
     let text = "FUNCTION Start() AS VOID\nHOST.Args[0] = \"changed\"\nEND FUNCTION\n";
     let error = analyze_text(text).expect_err("HOST.Args entries are immutable");
     assert_eq!(error.code, "TYPE_MISMATCH");
-    let start = error.span.start.offset;
-    let end = error.span.end.offset;
+    let start = error.span.start().offset;
+    let end = error.span.end().offset;
     assert_eq!(&text[start..end], "HOST.Args[0]");
 }
 
@@ -945,8 +945,8 @@ fn constant_parameters_and_release_targets_follow_the_swift_model() {
         let program = parse(&tokens).expect("parse fixture");
         let error = analyze(&program).expect_err(path);
         assert_eq!(error.code, code, "{path}");
-        let start = error.span.start.offset;
-        let end = error.span.end.offset;
+        let start = error.span.start().offset;
+        let end = error.span.end().offset;
         assert_eq!(&text[start..end], target, "{path}");
     }
 }
@@ -961,8 +961,8 @@ fn host_env_without_import_is_rejected() {
     let program = parse(&tokens).expect("parse fixture");
     let error = analyze(&program).expect_err(path);
     assert_eq!(error.code, "HOST_START_SCOPE");
-    let start = error.span.start.offset;
-    let end = error.span.end.offset;
+    let start = error.span.start().offset;
+    let end = error.span.end().offset;
     assert_eq!(&text[start..end], "HOST.Env.Get");
 }
 
@@ -986,8 +986,8 @@ fn vector_literal_elements_are_checked_against_the_declared_destination() {
     let error = analyze(&parse(&lex(&source).expect("lex")).expect("parse"))
         .expect_err("an unrelated element must fail");
     assert_eq!(error.code, "TYPE_MISMATCH");
-    let start = error.span.start.offset;
-    let end = error.span.end.offset;
+    let start = error.span.start().offset;
+    let end = error.span.end().offset;
     assert_eq!(&text[start..end], "NEW Clock()");
     for (initializer, element) in [
         ("LET v AS FLOAT64[2] = [1.5, 2]", "2"),
@@ -996,8 +996,8 @@ fn vector_literal_elements_are_checked_against_the_declared_destination() {
         let text = format!("FUNCTION Start() AS VOID\n{initializer}\nPRINT v[0]\nEND FUNCTION\n");
         let error = analyze_text(&text).expect_err(initializer);
         assert_eq!(error.code, "TYPE_MISMATCH", "{initializer}");
-        let start = error.span.start.offset;
-        let end = error.span.end.offset;
+        let start = error.span.start().offset;
+        let end = error.span.end().offset;
         assert_eq!(
             &text[start..end],
             element,
@@ -1016,8 +1016,8 @@ fn async_function_parameter_count_and_types_are_validated() {
     let too_many = "ASYNC FUNCTION Nine(a AS INT32, b AS INT32, c AS INT32, d AS INT32, e AS INT32, f AS INT32, g AS INT32, h AS INT32, i AS INT32) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n";
     let error = analyze_text(too_many).expect_err("more than 8 parameters must fail");
     assert_eq!(error.code, "TYPE_MISMATCH");
-    let start = error.span.start.offset;
-    let end = error.span.end.offset;
+    let start = error.span.start().offset;
+    let end = error.span.end().offset;
     assert!(too_many[start..end].starts_with("ASYNC FUNCTION Nine"));
 
     for (body, bad_param) in [
@@ -1044,8 +1044,8 @@ fn async_function_parameter_count_and_types_are_validated() {
     ] {
         let error = analyze_text(body).expect_err(bad_param);
         assert_eq!(error.code, "TYPE_MISMATCH", "{bad_param}");
-        let start = error.span.start.offset;
-        let end = error.span.end.offset;
+        let start = error.span.start().offset;
+        let end = error.span.end().offset;
         assert_eq!(&body[start..end], bad_param, "{bad_param}");
     }
 
@@ -1077,12 +1077,12 @@ fn imported_module_diagnostics_use_that_modules_source_and_spelling() {
         .find(|module| module.id == graph.root)
         .expect("entry");
     assert_eq!(
-        error.diagnostic.span.start.source_id,
+        error.diagnostic.span.start().source_id,
         entry_module.source.source_id
     );
     let spelled = spell_diagnostic_text(
         &error.diagnostic.message,
-        error.diagnostic.span.start.source_id,
+        error.diagnostic.span.start().source_id,
         &graph,
     );
     assert!(spelled.contains("L.Box"), "{spelled}");
@@ -1105,11 +1105,11 @@ fn imported_module_diagnostics_use_that_modules_source_and_spelling() {
         .find(|module| module.id != graph.root)
         .expect("library");
     assert_eq!(
-        error.diagnostic.span.start.source_id,
+        error.diagnostic.span.start().source_id,
         library_module.source.source_id
     );
     assert_ne!(
-        error.diagnostic.span.start.source_id,
+        error.diagnostic.span.start().source_id,
         graph
             .modules
             .iter()

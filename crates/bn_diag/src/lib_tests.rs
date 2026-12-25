@@ -197,10 +197,7 @@ fn span(offset: usize) -> Span {
         line: 1,
         column: offset + 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 #[test]
@@ -350,10 +347,7 @@ fn sink_does_not_merge_different_sources_or_revisions() {
             DiagId::TYPE_MISMATCH,
             Vec::new(),
             vec![Label {
-                span: Span {
-                    start: position,
-                    end: position,
-                },
+                span: Span::new(position, position),
                 style: LabelStyle::Primary,
                 text: None,
             }],
@@ -741,10 +735,7 @@ fn catalog_renderer_preserves_unicode_lines_and_crlf_coordinates() {
             ("context".into(), "PRINT operand".into()),
         ],
         vec![Label {
-            span: Span {
-                start: position,
-                end: position,
-            },
+            span: Span::new(position, position),
             style: LabelStyle::Primary,
             text: None,
         }],

@@ -37,6 +37,15 @@ pub(crate) fn context_owner<'m>(module: &'m Module, symbol: &str) -> Option<&'m 
 /// One private NUL-terminated global per library archive of a version-0
 /// binding: the identity [`emit_program_context`] gives the host.
 pub(crate) fn emit_library_owners(text: &mut crate::ir::LlvmModule, module: &Module) {
+    let mut modules = module.library_modules.iter().collect::<Vec<_>>();
+    modules.sort_by_key(|(id, _)| id.0);
+    for (id, name) in modules {
+        text.global(crate::ir::LlvmGlobal::string_literal(
+            format!("bn.domain.{}", id.0),
+            name,
+            true,
+        ));
+    }
     let archives = module
         .library_bindings
         .values()
@@ -50,6 +59,50 @@ pub(crate) fn emit_library_owners(text: &mut crate::ir::LlvmModule, module: &Mod
             true,
         ));
     }
+}
+
+/// Use the resolved binding, since a report can omit or override Operation.
+pub(crate) fn emit_library_report(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    binding: &bn_ir::binding::NativeBinding,
+    dest: u32,
+) {
+    if symbol_takes_context(module, &binding.symbol) {
+        emit_adopt_report(text, dest);
+    }
+    let Some((id, _)) = module.library_bindings.iter().find(|(_, table)| {
+        table.members.values().any(|member| {
+            matches!(member,
+            bn_ir::binding::MemberBinding::Native(native) if std::ptr::eq(native, binding))
+        })
+    }) else {
+        return;
+    };
+    emit_report_domain(text, *id, format!("nbrc{dest}"));
+}
+
+/// The domain of a failed call of `symbol`, whose status is in `status`, when
+/// the library gave none.
+pub(crate) fn emit_symbol_domain(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    symbol: &str,
+    status: String,
+) {
+    let owner = module
+        .library_bindings
+        .iter()
+        .find(|(_, table)| table.passes_context(symbol));
+    if let Some((id, _)) = owner {
+        crate::ir::write_declarations(text, &[&crate::runtime_abi::ERROR_OWNER]);
+        emit_report_domain(text, *id, status);
+    }
+}
+
+fn emit_report_domain(text: &mut crate::ir::LlvmModule, id: bn_ir::ModuleId, status: String) {
+    let domain = crate::layout::string_payload(&format!("bn.domain.{}", id.0));
+    text.emit(crate::runtime_abi::ERROR_OWNER.call([O::reg(status), domain]));
 }
 
 /// Whether `symbol` is a native or handle hook of a version-0 library ABI.
@@ -71,7 +124,7 @@ pub(crate) fn emit_program_context(
     owner: Option<&str>,
 ) -> (T, O) {
     let report_reg = format!("{reg}_report");
-    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr]);
+    let report_ty = T::struct_of([T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
     let ctx_ty = T::struct_of([T::I32, T::I32, T::Ptr, T::Ptr, T::Ptr, T::Ptr]);
     text.entry_alloca(&report_reg, report_ty);
     text.entry_alloca(reg, ctx_ty);
@@ -192,6 +245,28 @@ fn assign_at_width(
         }
         _ => text.assign(format!("v{dest}"), call),
     }
+}
+
+/// The `Net.Address` whose text `source` gives: the layout of `Net.Address OR
+/// Error`, with no error.
+pub(crate) fn assign_address_result(text: &mut crate::ir::LlvmModule, dest: u32, source: I) {
+    let address = format!("nbaddr{dest}");
+    text.assign(&address, source);
+    let layout = handle_result_ty();
+    let tagged = format!("nbaddrs0_{dest}");
+    let named = format!("nbaddrs1_{dest}");
+    text.assign(
+        &tagged,
+        I::insert(layout.clone(), O::undef(), T::I1, O::bool(false), 0),
+    );
+    text.assign(
+        &named,
+        I::insert(layout.clone(), O::reg(tagged), T::Ptr, O::reg(address), 1),
+    );
+    text.assign(
+        format!("v{dest}"),
+        I::insert(layout, O::reg(named), T::I64, O::int(0), 2),
+    );
 }
 
 pub(crate) fn assign_handle_result(

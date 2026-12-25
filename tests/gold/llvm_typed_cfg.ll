@@ -117,6 +117,8 @@ declare i32 @bn_rt_net_udp_packet_size(i64)
 declare i32 @bn_rt_net_udp_packet_truncated(i64)
 declare i32 @bn_rt_net_udp_packet_copy_to(i64, ptr, i32, ptr)
 declare i32 @bn_rt_net_udp_packet_source(i64, ptr, ptr)
+declare i32 @bn_rt_net_udp_packet_retain(i64)
+declare i32 @bn_rt_net_udp_packet_release(i64)
 declare i32 @bn_rt_host_num_procs(ptr)
 
 define i32 @main(i32 %argc, ptr %argv) nounwind {

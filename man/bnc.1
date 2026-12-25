@@ -184,9 +184,7 @@ executable print the same trace for the same program. Standard output is not
 affected.
 .TP
 .B BN_LIBRARY_PATH
-Colon-separated (semicolon-separated on Windows) list of directory candidates used by compiled binaries to resolve dynamic libraries imported with
-.BR BNFfi .
-Never read for native provider shared objects: setting a nonempty
+Selects no library. Setting a nonempty
 .B BN_LIBRARY_PATH
 stops startup of a dynamically-loaded executable before
 .B Start
@@ -228,8 +226,14 @@ via
 .I <executable directory>/lib/<os>-<arch>/
 under
 .IR <root>/<os>-<arch>/ ).
+The separate key
+.B ffi_paths
+lists the directories searched, in order, for a C library the program names
+without a path.
 Invalid configuration, invalid
 .B host.libraries.native_roots
+or
+.B host.libraries.ffi_paths
 entries, and nonempty legacy policy variables cause
 .B CONFIG_INVALID
 (exit status 2) at binary startup before user code runs.

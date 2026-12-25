@@ -14,10 +14,7 @@ fn span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 fn function(kind: FunctionKind, owner: Option<&str>, blocks: Vec<BasicBlock>) -> Function {
@@ -64,7 +61,7 @@ fn allocate(destination: u32) -> Instruction {
     Instruction::Allocate {
         destination: ValueId(destination),
         type_name: "Box".into(),
-        arguments: Vec::new(),
+        arguments: Vec::new().into(),
         ty: boxed(),
         span: span(),
     }
@@ -292,11 +289,13 @@ fn core_weak_1_rejects_previous_on_weak_static_store() {
             allocate(0),
             Instruction::StoreStatic {
                 previous: Some(ValueId(1)),
-                class: "Box".into(),
-                field: "Watch".into(),
                 value: ValueId(0),
                 ty: boxed(),
                 span: span(),
+                target: Box::new(crate::StaticRef {
+                    class: "Box".into(),
+                    field: "Watch".into(),
+                }),
             },
             release(1),
             release(0),
@@ -330,10 +329,12 @@ fn core_weak_1_rejects_non_reference_weak_static_type() {
                 0,
                 vec![Instruction::LoadStatic {
                     destination: ValueId(0),
-                    class: "Box".into(),
-                    field: "Watch".into(),
                     ty: Type::Integer(bn_types::IntegerType::Int32),
                     span: span(),
+                    target: Box::new(crate::StaticRef {
+                        class: "Box".into(),
+                        field: "Watch".into(),
+                    }),
                 }],
                 returns(),
             )],
@@ -366,12 +367,14 @@ fn core_weak_1_rejects_indexed_weak_static_store() {
                     },
                     Instruction::SetStaticIndex {
                         previous: None,
-                        class: "Box".into(),
-                        field: "Watch".into(),
                         indices: vec![ValueId(0)],
                         value: ValueId(0),
                         ty: Type::Integer(bn_types::IntegerType::Int32),
                         span: span(),
+                        target: Box::new(crate::StaticRef {
+                            class: "Box".into(),
+                            field: "Watch".into(),
+                        }),
                     },
                 ],
                 returns(),

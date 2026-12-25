@@ -5,9 +5,8 @@ use super::*;
 
 impl<'a> Executor<'a, '_> {
     /// The module's callees, resolved on the first call (`bn_ir::callee`).
-    pub(crate) fn callees(&self) -> &std::rc::Rc<bn_ir::callee::CalleeTable> {
-        self.callees
-            .get_or_init(|| std::rc::Rc::new(bn_ir::callee::CalleeTable::new(self.module)))
+    pub(crate) fn callees(&self) -> &'a bn_ir::callee::CalleeTable {
+        self.module.callees()
     }
 
     /// The function a call of `id` runs: for a method, the one the

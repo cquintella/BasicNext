@@ -112,7 +112,10 @@ for interactive Jupyter sessions).
 .BI --ffi-path " dir"
 Append an ordered directory used to resolve dynamic libraries loaded by
 .BR BNFfi .
-The option is repeatable; earlier directories win.
+The option is repeatable; earlier directories win, and all come before
+.B host.libraries.ffi_paths
+of
+.IR bnconfig.toml .
 .TP
 .BI --module-path " dir"
 Append an ordered directory used to resolve imported source modules. The
@@ -300,11 +303,7 @@ resolving to another
 higher in the tree.
 .TP
 .B BN_LIBRARY_PATH
-Colon-separated (semicolon-separated on Windows) list of directory candidates used by
-.B BNFfi
-to resolve dynamic libraries. Evaluated after explicit
-.B --ffi-path
-options. Never read for native provider shared objects: setting a nonempty
+Selects no library. Setting a nonempty
 .B BN_LIBRARY_PATH
 causes native provider loading to stop before
 .B Start
@@ -323,8 +322,15 @@ via
 .B native_roots
 (searched after the installation's native home under
 .IR <root>/<os>-<arch>/ ).
+The separate key
+.B ffi_paths
+lists the directories searched, in order and after
+.BR --ffi-path ,
+for a C library a program names without a path.
 Invalid configuration, invalid
 .B host.libraries.native_roots
+or
+.B host.libraries.ffi_paths
 entries (non-array, empty string, missing directory, or symbolic link), and
 nonempty legacy policy variables cause
 .B CONFIG_INVALID

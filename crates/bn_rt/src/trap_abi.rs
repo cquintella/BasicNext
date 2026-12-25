@@ -44,6 +44,120 @@ pub(crate) fn record_failure(failure: RuntimeFailure) {
     LAST_FAILURE.with(|last| *last.borrow_mut() = Some(failure));
 }
 
+/// Whether a runtime function recorded a failure the calling site has still to
+/// report: 1 or 0. A site asks after a call whose result cannot say it.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_failed() -> i32 {
+    LAST_FAILURE.with(|last| i32::from(last.borrow().is_some()))
+}
+
+/// The value of `outcome`, or the default after recording why there is none
+/// ([`bn_rt_failed`]).
+pub(crate) fn value_or_failure<T: Default>(outcome: Result<T, RuntimeFailure>) -> T {
+    LAST_FAILURE.with(|last| last.borrow_mut().take());
+    outcome.unwrap_or_else(|failure| {
+        record_failure(failure);
+        T::default()
+    })
+}
+
+/// The failures that end the program wherever they occur (0.7.md, "Isolation
+/// and conformance"): the state every copy depends on can no longer be
+/// trusted.
+const FATAL_CODES: [&str; 2] = [
+    crate::arc_abi::INVALID_IR_CODE,
+    crate::library_stop_abi::CONTRACT_BROKEN,
+];
+
+/// Whether the diagnostic `code` ends the program, also in a task.
+#[must_use]
+pub fn ends_program(code: &str) -> bool {
+    FATAL_CODES.contains(&code)
+}
+
+thread_local! {
+    /// The runs a diagnostic ends alone that are under way on this thread, a
+    /// task or a callback a library called: for each, the call site
+    /// ([`LIBRARY_CALL_SITE`]) that was current when it began.
+    static RUNS: RefCell<Vec<*const c_char>> = const { RefCell::new(Vec::new()) };
+    /// The first line of the diagnostic that ended the innermost run.
+    static ENDED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Begins a task or a callback on this thread: until [`bn_rt_run_leave`], a
+/// run-time diagnostic ends that run only.
+#[allow(unsafe_code)] // C ABI export for the trampolines.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_run_enter() {
+    let site = LIBRARY_CALL_SITE.replace(std::ptr::null());
+    RUNS.with_borrow_mut(|runs| runs.push(site));
+}
+
+/// Ends what [`bn_rt_run_enter`] began. A run that ended inside a library
+/// member left that call's site behind: the caller's is current again.
+#[allow(unsafe_code)] // C ABI export for the trampolines.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_run_leave() {
+    if let Some(site) = RUNS.with_borrow_mut(Vec::pop) {
+        LIBRARY_CALL_SITE.set(site);
+    }
+    ENDED.with(|ended| ended.borrow_mut().take());
+}
+
+/// Whether the diagnostic just reported ended this run only: 1, and the
+/// emitted code returns to its trampoline; or 0, and the program ends.
+#[allow(unsafe_code)] // C ABI export for emitted trap exits.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_run_ended() -> i32 {
+    ENDED
+        .try_with(|ended| i32::from(ended.borrow().is_some()))
+        .unwrap_or_default()
+}
+
+/// The first line of the diagnostic that ended this run, once.
+pub(crate) fn take_ended() -> Option<String> {
+    ENDED.with(|ended| ended.borrow_mut().take())
+}
+
+/// Prints the diagnostic `text` and marks that it ended the run on this
+/// thread, or, when none is under way, the program.
+fn end_run_or_program(text: &str) {
+    // A thread that ends its storage runs nothing of the program.
+    let running = RUNS
+        .try_with(|runs| !runs.borrow().is_empty())
+        .unwrap_or(false);
+    if !running {
+        stop_program(text);
+        return;
+    }
+    crate::console::write_task_error(format!("{text}\n").as_bytes());
+    ENDED.with(|ended| *ended.borrow_mut() = Some(text.to_owned()));
+}
+
+/// Prints the diagnostic `text`, the last output of the program.
+fn stop_program(text: &str) {
+    mark_trapped();
+    before_report();
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{text}");
+}
+
+/// `Cause` of a task or a callback the diagnostic `text` ended: its code and
+/// message, `CODE: message`, from its first line. The lines after it name the
+/// source and stay out.
+#[must_use]
+pub fn diagnostic_cause(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    let line = line.replace('\0', "\\0");
+    line.strip_prefix("error[")
+        .and_then(|rest| rest.split_once("]: "))
+        .map_or_else(
+            || line.clone(),
+            |(code, message)| format!("{code}: {message}"),
+        )
+}
+
 /// Opens a named slot in rendered text: `\u{1}name\u{2}`.
 const NAMED_END: char = '\u{2}';
 /// Separates the entries of a site's set; an entry is `CODE\u{1e}text`.
@@ -74,10 +188,13 @@ fn before_report() {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
-    mark_trapped();
+    // The null set is a broken invariant of the runtime itself.
+    let fatal = set.is_null();
     let Some(failure) = LAST_FAILURE.with(|last| last.borrow_mut().take()) else {
+        mark_trapped();
         return;
     };
+    let fatal = fatal || ends_program(failure.code);
     let set = if set.is_null() {
         String::new()
     } else {
@@ -86,9 +203,12 @@ pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
             .to_string_lossy()
             .into_owned()
     };
-    before_report();
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{}", failure_text(&set, &failure));
+    let text = failure_text(&set, &failure);
+    if fatal {
+        stop_program(&text);
+    } else {
+        end_run_or_program(&text);
+    }
 }
 
 /// The text for `failure`: the set's entry for its code with the facts in
@@ -234,41 +354,13 @@ const fn join(low: u64, high: i64) -> i128 {
 /// [`bn_rt_trap_report`] for `bn_rt`'s own callers.
 #[allow(unsafe_code)] // Reads the site's NUL-terminated constant.
 pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
-    mark_trapped();
     if text.is_null() {
+        mark_trapped();
         return;
     }
     // SAFETY: emitted code passes a NUL-terminated constant.
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
-    before_report();
-    let mut stderr = std::io::stderr().lock();
-    let _ = writeln!(stderr, "{}", at_call_site(&fill(&text, [first, second])));
-}
-
-#[expect(
-    clippy::exit,
-    clippy::print_stderr,
-    reason = "a runtime trap ends the program and prints diagnostic to stderr: the language's defined outcome of this failure"
-)]
-pub fn fail(code: &str, message: &str) -> ! {
-    mark_trapped();
-    eprintln!("error[{code}]: {message}");
-    std::process::exit(1);
-}
-
-/// Ends the program with the diagnostic `bnc` rendered for the calling site
-/// (`trap`, all facts known when compiling), as `bni` reports the failure;
-/// `code` and `message` only serve a caller that passed no site.
-#[expect(
-    clippy::exit,
-    reason = "a runtime trap ends the program: the language's defined outcome of this failure"
-)]
-pub fn fail_at(trap: *const c_char, code: &str, message: &str) -> ! {
-    if trap.is_null() {
-        fail(code, message);
-    }
-    report(trap, [0, 0]);
-    std::process::exit(1);
+    end_run_or_program(&at_call_site(&fill(&text, [first, second])));
 }
 
 #[cfg(test)]

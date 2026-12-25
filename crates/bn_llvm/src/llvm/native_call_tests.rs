@@ -7,7 +7,7 @@
 //! the forms the backend refuses.
 
 use super::*;
-use bn_ir::binding::BindingTable;
+use bn_ir::binding::{AbiType, BindingTable, NativeBinding, Receiver, ResultConvention};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `lower_native_call` at block 0 of a fresh function.
@@ -70,6 +70,36 @@ fn str_construct_1_stop_constructor_rejects_zero_handle_after_success() {
         rendered.contains("bn_rt_library_stop"),
         "invalid success stops"
     );
+}
+
+#[test]
+fn an_address_is_the_same_value_whether_its_member_stops_or_not() {
+    for result in [
+        ResultConvention::Value(AbiType::Address),
+        ResultConvention::ValueOrStop(AbiType::Address),
+    ] {
+        let module = Module::default();
+        let analysis = test_analysis(&module, HashMap::new());
+        let mut text = crate::ir::LlvmModule::new();
+        let binding = NativeBinding {
+            result,
+            ..static_binding(vec![])
+        };
+        lower_in_test(&mut text, ValueId(7), &binding, &[], &analysis);
+        let rendered = text.render();
+        assert!(
+            rendered.contains("ptr %nbaddr7, 1"),
+            "{result:?}: {rendered}"
+        );
+        let value = rendered
+            .lines()
+            .find(|line| line.trim_start().starts_with("%v7 ="))
+            .expect("the value of the call");
+        assert!(
+            value.contains("insertvalue { i1, ptr, i64 }"),
+            "{result:?}: {value}"
+        );
+    }
 }
 
 #[test]
@@ -469,4 +499,42 @@ fn lower_native_call_emits_the_descriptor_symbol_and_adopts_its_report() {
         .expect("adopt");
     let take = rendered.find("call ptr @bn_rt_error_take").expect("take");
     assert!(adopt < take);
+}
+
+fn callback_binding(receiver: Receiver) -> NativeBinding {
+    NativeBinding {
+        symbol: "bn_sample_server_use".into(),
+        receiver,
+        parameters: vec![AbiType::Callback],
+        result: ResultConvention::VoidOrError,
+        stops: Vec::new(),
+        declared_parameters: Vec::new(),
+        declared_result: String::new(),
+    }
+}
+
+#[test]
+fn callback_arguments_supported_requires_direct_non_super_function_constant() {
+    let binding = callback_binding(Receiver::Instance);
+    let recv = ValueId(1);
+    let cb = ValueId(2);
+
+    let mut functions = HashMap::new();
+    functions.insert(cb, "GuardFilter");
+    assert!(callback_arguments_supported(
+        &binding,
+        &[recv, cb],
+        &functions
+    ));
+
+    let empty: HashMap<ValueId, &str> = HashMap::new();
+    assert!(!callback_arguments_supported(&binding, &[recv, cb], &empty));
+
+    let mut super_fn = HashMap::new();
+    super_fn.insert(cb, "@super:Base.Handle");
+    assert!(!callback_arguments_supported(
+        &binding,
+        &[recv, cb],
+        &super_fn
+    ));
 }

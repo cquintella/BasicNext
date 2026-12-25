@@ -5,7 +5,7 @@
 
 //! The thunk generator, run by a library's build script. It reads the
 //! library's binding descriptor and its `<Module>.bn`, resolves `binding 2`
-//! shapes and symbols, emits `bn_<lib>_library_info` with the `bn-interface-1`
+//! shapes and symbols, emits `bn_<lib>_library_info` with the `bn-interface-2`
 //! SHA-256 hash, and writes one thunk per native member.
 
 mod module;
@@ -319,6 +319,7 @@ fn render_result_convention(res: ResultConvention) -> String {
         ResultConvention::VoidOrError => {
             "::bn_ir::binding::ResultConvention::VoidOrError".to_owned()
         }
+        ResultConvention::VoidOrStop => "::bn_ir::binding::ResultConvention::VoidOrStop".to_owned(),
         ResultConvention::ErrorOrNa => "::bn_ir::binding::ResultConvention::ErrorOrNa".to_owned(),
         ResultConvention::Value(t) => {
             format!(

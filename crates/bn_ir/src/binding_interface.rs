@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Native symbol naming rules and canonical `bn-interface-1` SHA-256 hashing
+//! Native symbol naming rules and canonical `bn-interface-2` SHA-256 hashing
 //! shared by the frontend, `bn_thunk_build`, `bni` and `bnc`.
 
 use std::fmt::Write as _;
@@ -14,8 +14,10 @@ use super::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
 
-/// Prefix line of the canonical interface hash input (`bn-interface-1`).
-pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-1";
+/// Prefix line of the canonical interface hash input (`bn-interface-2`). Its
+/// number changes with the layout of any record that crosses the boundary, so a
+/// library built for another layout is refused when it loads.
+pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-2";
 
 /// Converts a Basic Next identifier (`AddInt32`, `ArcHandleBox`, `TOHOUR`) to
 /// its deterministic lowercase `snake_case` C symbol component.
@@ -79,6 +81,42 @@ pub fn default_member_symbol(archive: &str, class: Option<&str>, member: &str) -
     }
 }
 
+/// The member of a library that submits a task (`Queue.Async`), and the class
+/// and operation that wait for its result: `AWAIT` of a `Ticket` calls the
+/// default symbol of `Ticket.Await`, which is no member of the module.
+pub const TASK_SUBMIT_MEMBER: &str = "Queue.Async";
+const TASK_HANDLE_CLASS: &str = "Ticket";
+const TASK_AWAIT_OPERATION: &str = "Await";
+
+/// The symbols through which a library runs tasks.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TaskSymbols<'a> {
+    pub submit: &'a str,
+    pub wait: String,
+}
+
+impl BindingTable {
+    /// The task symbols of a library that takes a callback in
+    /// [`TASK_SUBMIT_MEMBER`]; `None` for a library that runs no task.
+    #[must_use]
+    pub fn task_symbols(&self) -> Option<TaskSymbols<'_>> {
+        let MemberBinding::Native(submit) = self.member(TASK_SUBMIT_MEMBER)? else {
+            return None;
+        };
+        submit
+            .parameters
+            .contains(&AbiType::Callback)
+            .then(|| TaskSymbols {
+                submit: &submit.symbol,
+                wait: default_member_symbol(
+                    &self.archive,
+                    Some(TASK_HANDLE_CLASS),
+                    TASK_AWAIT_OPERATION,
+                ),
+            })
+    }
+}
+
 /// Default C destroy symbol name for a class extending `HOST.NativeHandle`.
 #[must_use]
 pub fn default_destroy_symbol(archive: &str, class: &str) -> String {
@@ -124,6 +162,7 @@ pub fn result_word(convention: ResultConvention, stops: &[bn_diag::DiagId]) -> S
         ResultConvention::Void => "void".to_owned(),
         ResultConvention::Value(ty) => ty.word().to_owned(),
         ResultConvention::VoidOrError => "void|error".to_owned(),
+        ResultConvention::VoidOrStop => format!("void|stop:{}", stop_ids(stops)),
         ResultConvention::ValueOrError(ty) => format!("{}|error", ty.word()),
         ResultConvention::ValueOrNa(ty) => format!("{}|na|stop:{}", ty.word(), stop_ids(stops)),
         ResultConvention::ValueOrNaOrError(ty) => format!("{}|na|error", ty.word()),
@@ -141,7 +180,7 @@ fn stop_ids(stops: &[bn_diag::DiagId]) -> String {
         .join("+")
 }
 
-/// Canonical `bn-interface-1` text hashed for `bn_<lib>_library_info`.
+/// Canonical `bn-interface-2` text hashed for `bn_<lib>_library_info`.
 ///
 /// Includes the ABI version, sorted exported constants `(name, type, value)`,
 /// sorted native handle destroy symbols, and sorted native member shapes;

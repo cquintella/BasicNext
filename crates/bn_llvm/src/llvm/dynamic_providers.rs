@@ -58,6 +58,11 @@ pub(crate) fn emit_dynamic_providers(
         for HandleBinding::Arc { destructor } in table.handles.values() {
             required_symbols.push(destructor.clone());
         }
+        if let Some(tasks) = table.task_symbols()
+            && referenced.contains(&tasks.wait)
+        {
+            required_symbols.push(tasks.wait);
+        }
         required_symbols.sort();
         required_symbols.dedup();
 

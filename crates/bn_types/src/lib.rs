@@ -9,6 +9,7 @@
 pub mod alternatives;
 pub mod class_model;
 pub mod error_codes;
+pub mod task_result;
 
 pub const HOST_CONFIG: &str = "HOST.Config";
 pub const HOST_CONFIG_GET: &str = "HOST.Config.Get";
@@ -88,23 +89,7 @@ impl Type {
     /// task channel carries nothing else.
     #[must_use]
     pub fn is_task_result(&self) -> bool {
-        let alternatives = match self {
-            Self::Alternative(items) => items.as_slice(),
-            single => std::slice::from_ref(single),
-        };
-        let mut results = alternatives
-            .iter()
-            .filter(|item| !matches!(item, Self::Named(name) if name == "Error"));
-        matches!(
-            (results.next(), results.next()),
-            (Some(result), None) if matches!(
-                result,
-                Self::Boolean
-                    | Self::Integer(IntegerType::Int32)
-                    | Self::Float(FloatType::Float64)
-                    | Self::String
-            ) || matches!(result, Self::Named(name) if name == "VOID")
-        )
+        task_result::scalar_tag(self).is_some()
     }
 }
 

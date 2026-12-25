@@ -24,10 +24,7 @@ fn span() -> Span {
         line: 1,
         column: 1,
     };
-    Span {
-        start: position,
-        end: position,
-    }
+    Span::new(position, position)
 }
 
 fn function(
@@ -161,22 +158,24 @@ fn member_receiver_and_result_must_match_the_field_layout() {
         Instruction::Default {
             destination: ValueId(0),
             ty: Type::Named("Point".into()),
-            dimensions: Vec::new(),
-            dynamic_dimensions: Vec::new(),
+            dimensions: Vec::new().into(),
+            dynamic_dimensions: Vec::new().into(),
             span: span(),
         },
         Instruction::Member {
             destination: ValueId(1),
             object: ValueId(0),
-            field: Some(FieldRef {
-                owner: "Point".into(),
-                id: FieldId::from_raw(0),
-                slot: FieldSlot::from_raw(0),
-            }),
-            name: "x".into(),
-            owner: "Point".into(),
             ty: Type::String,
             span: span(),
+            member: Box::new(crate::MemberRef {
+                field: Some(FieldRef {
+                    owner: "Point".into(),
+                    id: FieldId::from_raw(0),
+                    slot: FieldSlot::from_raw(0),
+                }),
+                name: "x".into(),
+                owner: "Point".into(),
+            }),
         },
     ];
 
@@ -238,22 +237,24 @@ fn derived_receiver_may_access_a_base_layout_field() {
         Instruction::Default {
             destination: ValueId(0),
             ty: Type::Named("Dog".into()),
-            dimensions: Vec::new(),
-            dynamic_dimensions: Vec::new(),
+            dimensions: Vec::new().into(),
+            dynamic_dimensions: Vec::new().into(),
             span: span(),
         },
         Instruction::Member {
             destination: ValueId(1),
             object: ValueId(0),
-            field: Some(FieldRef {
-                owner: "Animal".into(),
-                id: FieldId::from_raw(0),
-                slot: FieldSlot::from_raw(0),
-            }),
-            name: "name".into(),
-            owner: "Animal".into(),
             ty: Type::String,
             span: span(),
+            member: Box::new(crate::MemberRef {
+                field: Some(FieldRef {
+                    owner: "Animal".into(),
+                    id: FieldId::from_raw(0),
+                    slot: FieldSlot::from_raw(0),
+                }),
+                name: "name".into(),
+                owner: "Animal".into(),
+            }),
         },
         // The `Default` object is owned: it is released, as the ownership
         // balance rule requires.
@@ -355,22 +356,24 @@ fn field_path_stores_require_matching_resolved_fields() {
         Instruction::SetField {
             previous: None,
             symbol: SymbolId(0),
-            root_owner: "Point".into(),
-            path: vec!["x".into()],
-            fields: None,
             value: ValueId(0),
             ty: Type::Integer(bn_types::IntegerType::Int32),
             span: span(),
+            target: Box::new(crate::FieldPath {
+                root_owner: "Point".into(),
+                path: vec!["x".into()],
+                fields: None,
+            }),
         },
     ];
 
     assert!(detail(super::validate(&module)).contains("must carry resolved fields"));
 
-    let Instruction::SetField { fields, .. } = &mut module.functions[0].blocks[0].instructions[1]
+    let Instruction::SetField { target, .. } = &mut module.functions[0].blocks[0].instructions[1]
     else {
         unreachable!("field store");
     };
-    *fields = Some(vec![FieldRef {
+    target.fields = Some(vec![FieldRef {
         owner: "Point".into(),
         id: FieldId::from_raw(0),
         slot: FieldSlot::from_raw(1),

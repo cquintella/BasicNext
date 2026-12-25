@@ -53,10 +53,10 @@ fn token_stream_and_spans_are_exact() {
     assert_eq!(
         kinds,
         vec![
-            TokenKind::Keyword("LET".into()),
+            TokenKind::Keyword("LET"),
             TokenKind::Identifier("value".into()),
-            TokenKind::Keyword("AS".into()),
-            TokenKind::Keyword("FLOAT".into()),
+            TokenKind::Keyword("AS"),
+            TokenKind::Keyword("FLOAT"),
             TokenKind::Symbol(Symbol::Assign),
             TokenKind::Integer("0x0F".into()),
             TokenKind::Symbol(Symbol::Power),
@@ -73,11 +73,11 @@ fn token_stream_and_spans_are_exact() {
         ]
     );
     assert_eq!(
-        (tokens[0].span.start.line, tokens[0].span.start.column),
+        (tokens[0].span.start().line, tokens[0].span.start().column),
         (1, 1)
     );
     assert_eq!(
-        (tokens[9].span.start.line, tokens[9].span.start.column),
+        (tokens[9].span.start().line, tokens[9].span.start().column),
         (2, 9)
     );
     assert_eq!(tokens[0].span.source_id(), source.source_id);

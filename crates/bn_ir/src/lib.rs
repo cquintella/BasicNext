@@ -14,11 +14,14 @@
     reason = "DEC-55 tier 3"
 )]
 
+use std::sync::{Arc, OnceLock};
+
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_source::Span;
 
 pub mod binding;
 pub mod callee;
+mod capability;
 pub mod dispatch;
 pub mod escape;
 mod model;
@@ -26,30 +29,62 @@ pub mod names;
 pub mod ownership;
 mod validate;
 
+pub use capability::capability_ceiling;
 pub use model::{
-    BasicBlock, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldRef, FieldSlot,
-    Function, FunctionKind, HostUses, Instruction, Module, ModuleId, OutputStream, SymbolId,
-    Terminator, ValueId,
+    BasicBlock, BinaryOp, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath,
+    FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module,
+    ModuleId, OutputStream, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
 };
-pub use validate::{instruction_result, instruction_uses, validate, yields_new_string};
+pub use validate::{
+    OwnedValues, defined_value_types, instruction_result, instruction_uses, validate,
+    yields_new_string,
+};
 
 pub use bn_types::{FloatType, IntegerType, PointerLength, Type, class_model::ClassModel};
 
-/// IR that has passed the language-level validation contract.
-#[derive(Debug)]
+/// IR that has passed the language-level validation contract. It never changes
+/// after that, so a clone shares it: a task or a callback runs on the module of
+/// its program without a copy or another validation.
+#[derive(Clone, Debug)]
 pub struct ValidatedModule {
+    shared: Arc<Shared>,
+}
+
+#[derive(Debug)]
+struct Shared {
     module: Module,
+    /// Every callee of the module, resolved on the first call.
+    callees: OnceLock<callee::CalleeTable>,
+}
+
+impl std::ops::Deref for ValidatedModule {
+    type Target = Module;
+
+    fn deref(&self) -> &Module {
+        self.as_module()
+    }
 }
 
 impl ValidatedModule {
     #[must_use]
-    pub const fn as_module(&self) -> &Module {
-        &self.module
+    pub fn as_module(&self) -> &Module {
+        &self.shared.module
+    }
+
+    /// Every callee of the module, resolved once for all who share it.
+    #[must_use]
+    pub fn callees(&self) -> &callee::CalleeTable {
+        self.shared
+            .callees
+            .get_or_init(|| callee::CalleeTable::new(&self.shared.module))
     }
 
     #[must_use]
     pub fn into_module(self) -> Module {
-        self.module
+        match Arc::try_unwrap(self.shared) {
+            Ok(only) => only.module,
+            Err(shared) => shared.module.clone(),
+        }
     }
 }
 
@@ -74,5 +109,8 @@ pub(crate) fn invalid_ir(message: impl Into<String>, span: Span) -> Diagnostic {
 /// Returns `INVALID_IR` when the module is not well formed.
 pub fn validate_module(module: Module) -> Result<ValidatedModule, Diagnostic> {
     validate(&module)?;
-    Ok(ValidatedModule { module })
+    let callees = OnceLock::new();
+    Ok(ValidatedModule {
+        shared: Arc::new(Shared { module, callees }),
+    })
 }

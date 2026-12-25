@@ -100,10 +100,10 @@ fn value_to_summary_json(val: &Value) -> JsonValue {
                 "fields": record.iter().take(10).map(value_to_summary_json).collect::<Vec<_>>()
             })
         }
-        Value::LibraryHandle { provider, kind, id } => json!({
+        Value::LibraryHandle { class, id } => json!({
             "kind": "handle",
-            "provider": provider.as_ref(),
-            "class": kind.as_ref(),
+            "provider": class.provider.as_ref(),
+            "class": class.kind.as_ref(),
             "id": id,
         }),
         Value::Object { class, handle } => json!({
@@ -209,6 +209,12 @@ fn handle_submit(
     let errors = TurnErrors::default();
     let previous =
         session.replace_error_stream(bn_interp::error_stream::ErrorStream::new(errors.clone()));
+    let source_file = SourceFile::new("<session>", source);
+    session.show_run_diagnostics(crate::run::run_diagnostics(
+        source_file.clone(),
+        None,
+        options.clone(),
+    ));
     let outcome = InteractiveCoordinator::execute_turn_with_io(
         accumulator,
         session,
@@ -218,7 +224,6 @@ fn handle_submit(
     );
     session.replace_error_stream(previous);
     let stderr = errors.text();
-    let source_file = SourceFile::new("<session>", source);
 
     match outcome {
         TurnOutcome::CompilationFailure(diag) => {

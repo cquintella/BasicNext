@@ -1,21 +1,72 @@
 # Basic Next Error contract
 
-`Error` is a core object type with an ordinary identifier. A program receives one
-from a fallible operation (`T OR Error`); it cannot construct one
-(`NEW Error` is not available). A user class must not `EXTENDS Error`.
+`Error` is a final core object type with an ordinary identifier. A program
+can receive one from a fallible operation or construct one directly.
+A user class must not `EXTENDS Error`.
 
-## Fields (0.6.2)
+## Construction (BDFL decision, 2026-12-20)
+
+`NEW Error(domain, code, operation, message, cause)` yields an `Error`.
+The five required arguments have the field types below, in order.
+If the code is zero or negative or any string is empty, execution stops
+at construction with `INVALID_ERROR_ARGUMENT`, including for literal arguments.
+Construction never logs, throws or implicitly returns from the caller.
+The supplied domain and operation describe the failure and do not authenticate
+its origin. Severity and logging destinations are caller policy.
+
+## Fields
 
 | Field | Type | Contents |
 | --- | --- | --- |
+| `Domain` | `STRING` | Canonical owner of the code table, independent of import aliases and methods. |
 | `Code` | `INTEGER` | A portable constant of the capability or module that owns the operation. |
 | `Operation` | `STRING` | The canonical qualified name of the failing operation, independent of import aliases (`HOST.FileSystem.Open`). |
 | `Message` | `STRING` | What failed, naming the inputs that identify the failure. Never empty. |
 | `Cause` | `STRING` | Why it failed: the violated rule, the policy that denied it, or the operating-system error. Never empty. |
 
-The fields are immutable. `Code`, `Operation`, and `Message` are identical on
+### Canonical domains (BDFL decision, 2026-12-20)
+
+Core operations use hierarchical domains. Domain identifies the owner of
+the failure. Operation still identifies the particular call.
+
+| Producer | Domain |
+| --- | --- |
+| `ASC`, `CHAR` | `CORE.String` |
+| Failures of `AWAIT` itself, including `TIMEOUT`, `TASK_FAILED` and `STOPPED` | `CORE.Task` |
+
+#### CORE.String codes and migration (BDFL decision, 2026-12-20)
+
+| Operation | Code | Failure |
+| --- | ---: | --- |
+| `ASC` | 1 | Empty input string |
+| `CHAR` | 2 | Negative value, surrogate or value above U+10FFFF |
+
+Previously both operations returned code 1. Change checks for a failed
+`CHAR` from 1 to 2. When processing older records, use `Operation` to
+distinguish the two failures. New records use the pair `Domain`, `Code`.
+
+#### Other producers
+
+`CORE.Temporal` names the temporal family. The [temporal contract](temporal.md)
+still specifies runtime diagnostics for invalid parses and formats. Those
+stops produce no `Error` value and have no observable `Domain` field.
+
+For HOST failures the domain is the canonical capability name (for example,
+`HOST.FileSystem`). For native modules the call boundary supplies the canonical
+module owning the codes, even when the report is absent. A native report carries a
+domain only for an `Error` the library received and gives back: a forwarded
+error keeps its original domain.
+
+### Field stability and output
+
+The fields are immutable. `Domain`, `Code`, `Operation`, and `Message` are identical on
 every backend and host for the same failure; `Cause` may carry
 operating-system text, which differs between hosts.
+
+An `Error` a task or a library callback returns crosses to its caller with each
+text field cut to its first 4,095 bytes of UTF-8, at a character boundary, the
+same on every backend (BDFL decision, 2026-12-23). Shorter texts, and an
+`Error` that stays in its copy of the program, are unchanged.
 
 `PRINT` of an `Error` writes
 `Error <Code> in <Operation>: <Message> (cause: <Cause>)`.
@@ -58,10 +109,9 @@ library's module file (BDFL decision, 2026-11-26).
 
 ## No default value
 
-Decided (BDFL decision, 2026-10-05). Because a program cannot
-construct an `Error`, an `Error` has no default value: a `LET`, a class or
+An `Error` has no default value (BDFL decision, 2026-10-05). A `LET`, a class or
 `STRUCT` field, or a vector whose type is `Error` (or whose elements are
-`Error`) needs an initializer that is an `Error` the program received, and
+`Error`) needs an initializer that is an `Error` the program received or constructed, and
 omitting it is a `TYPE_MISMATCH`. An alternative such as `T OR Error` already
 needs an initializer (0.7.md, "STATIC field type defaults").
 
@@ -82,6 +132,14 @@ run), `tests/grammar/invalid/error-without-initializer.bn`,
 `error-field-without-initializer.bn`, `error-vector-without-initializer.bn`.
 
 ## Runtime diagnostics are not `Error` values
+
+`RequireLive(live AS BOOLEAN) AS VOID` checks the lifetime of a value whose
+state is managed by its defining module (BDFL decision, 2026-12-20). With
+`TRUE` it returns normally. With `FALSE` it stops with
+`USE_AFTER_RELEASE` at the call. `RequireLive` must be called directly.
+The check has no effect on reference
+counts or bindings. An object can store its live state in a field shared
+by all its aliases and clear the field after transferring its contents.
 
 In 0.1, `TryParse` operations return their documented value type or `Error`
 when failure is an expected result. `Parse` operations require success and

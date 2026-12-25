@@ -95,7 +95,7 @@ fn debug_view_inside_a_hot_loop_shows_the_iteration_values() {
                 .map(|variable| variable.value.clone())
                 .collect::<Vec<_>>();
             bindings.sort();
-            if span.start.line == LOOP_BODY_LINE
+            if span.start().line == LOOP_BODY_LINE
                 && bindings.iter().any(|value| value == PAUSED_ITERATION)
             {
                 assert!(view.variables.iter().any(|v| v.name == "total"));

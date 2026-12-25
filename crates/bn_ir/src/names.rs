@@ -11,6 +11,19 @@
 //! stubs (standard modules are not lowered) — which backends classify through
 //! [`classify`].
 
+/// Core guard for the live state of a source-managed value.
+pub const REQUIRE_LIVE: &str = "RequireLive";
+
+/// Type of the direct lifetime guard.
+#[must_use]
+pub fn require_live_signature() -> bn_types::Type {
+    use bn_types::Type;
+    Type::Function {
+        parameters: vec![Type::Boolean],
+        return_type: Box::new(Type::Named("VOID".into())),
+    }
+}
+
 /// What a function name says about the function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EmittedNameKind {
@@ -149,19 +162,25 @@ pub fn exec_result() -> &'static str {
     bn_catalog::text("modules", "type.host_exec_result")
 }
 
-/// Whether `name` is a HOST value that is a counted handle (`FS.File`, an
-/// Exec result, an address list): each binding holds one count in a runtime
-/// table, and the end of the last binding closes or frees the value. The
+/// Whether `name` is a HOST value the runtime counts (`FS.File`, an Exec
+/// result, and the `HOST.Net` values: address, address list, prefix, endpoint,
+/// datagram and echo reply): each binding holds one count, and the end of the
+/// last binding closes or frees the value. A socket is not one: `Close` ends it. The
 /// lowering, the IR validator and the native backend read this one list.
 #[must_use]
 pub fn is_counted_host_handle(name: &str) -> bool {
     [
         "type.fs_file",
         "type.host_exec_result",
+        "type.host_net_address",
         "type.host_net_addresses",
+        "type.host_net_endpoint",
+        "type.host_net_ping_reply",
+        "type.host_net_udp_packet",
     ]
     .iter()
     .any(|key| bn_catalog::text("modules", key) == name)
+        || bn_catalog::text("net", "type.cidr") == name
 }
 
 #[cfg(test)]

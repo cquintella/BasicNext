@@ -22,6 +22,17 @@ impl HostEnv {
         &self.policy
     }
 
+    /// The policy `module` runs under: this host's, narrowed to the program's
+    /// capability ceiling (0.7.md, "Capabilities a native library uses"). A
+    /// library call and the process policy of the runtime use it, as in a
+    /// compiled program, so a library reaches only what the ceiling holds.
+    #[must_use]
+    pub(crate) fn policy_for(&self, module: &bn_ir::Module) -> bn_rt::Policy {
+        let mut policy = self.policy.clone();
+        policy.install_ceiling(bn_ir::capability_ceiling(module));
+        policy
+    }
+
     /// The program's table of files native libraries hold open.
     #[must_use]
     pub fn library_files(&self) -> LibraryFiles {
@@ -36,6 +47,13 @@ impl HostEnv {
     pub fn narrowed_by_startup(mut self) -> Result<Self, bn_rt::policy::ConfigError> {
         self.policy.narrow_from_startup()?;
         Ok(self)
+    }
+
+    /// Sets the `--ffi-path` directories, searched before the configured ones.
+    #[must_use]
+    pub fn with_ffi_paths(mut self, paths: &[std::path::PathBuf]) -> Self {
+        self.policy.set_ffi_option_paths(paths);
+        self
     }
 
     /// Replaces the library providers this host offers (CLI features, tests).
@@ -112,6 +130,7 @@ impl HostEnv {
             libraries: self.libraries.clone(),
             hosts: self.hosts.clone(),
             error_stream: self.error_stream.clone(),
+            run_failures: self.run_failures.clone(),
             library_files: std::sync::Arc::clone(&self.library_files),
         }
     }

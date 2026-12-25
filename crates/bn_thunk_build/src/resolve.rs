@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Delegates `binding 2` resolution to `bn_frontend` so build-time thunk
-//! generation and compilation share one canonical resolver and `bn-interface-1`
+//! generation and compilation share one canonical resolver and `bn-interface-2`
 //! hash.
 
 use bn_ir::binding::BindingTable;
@@ -12,7 +12,7 @@ use bn_ir::binding::BindingTable;
 use crate::module::ModuleSource;
 
 /// Resolves `raw` against `module`, deriving handle destroy symbols, member
-/// bindings, and the `bn-interface-1` hash.
+/// bindings, and the `bn-interface-2` hash.
 ///
 /// # Errors
 ///

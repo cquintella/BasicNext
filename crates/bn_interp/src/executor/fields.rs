@@ -30,6 +30,12 @@ impl Executor<'_, '_> {
             (Value::Error { message, .. }, "Message") => {
                 Ok(Value::String(std::sync::Arc::clone(message)))
             }
+            (Value::Error { detail, .. }, "Domain") => Ok(Value::String(
+                detail
+                    .as_ref()
+                    .map(|fields| std::sync::Arc::clone(&fields.domain))
+                    .unwrap_or_default(),
+            )),
             (Value::Error { detail, .. }, "Operation" | "Cause") => Ok(Value::String(
                 bn_value::error_detail_field(detail.as_deref(), name == "Cause"),
             )),

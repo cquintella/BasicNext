@@ -6,7 +6,7 @@ fn trap_payload_round_trips_to_the_diagnostic() {
     assert_eq!(unhex(&hex(payload)).as_deref(), Some(payload));
     let diagnostic = decode(payload).expect("decodes");
     assert_eq!(diagnostic.code, "INDEX_OUT_OF_BOUNDS");
-    assert_eq!(diagnostic.span.start.line, 2);
+    assert_eq!(diagnostic.span.start().line, 2);
     let message = crate::ir::LlvmGlobal::text(".bn_trap_1", "a\"b\n", true);
     assert!(
         message

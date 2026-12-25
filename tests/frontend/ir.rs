@@ -30,7 +30,7 @@ fn factorial_lowers_to_typed_control_flow() {
             | Terminator::Stop { .. }
     )));
     assert!(factorial.blocks.iter().any(|block| block.instructions.iter().any(
-        |instruction| matches!(instruction, Instruction::Binary { operator, .. } if operator == "Assign")
+        |instruction| matches!(instruction, Instruction::Binary { operator, .. } if *operator == bn_ir::BinaryOp::Assign)
     )));
 }
 
@@ -269,22 +269,22 @@ fn validate_rejects_a_dangling_block_target() {
             }],
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
-            span: bn_source::Span {
-                start: bn_source::Position {
+            span: bn_source::Span::new(
+                bn_source::Position {
                     source_id: bn_source::Position::UNKNOWN_SOURCE,
                     revision: bn_source::Position::UNKNOWN_REVISION,
                     offset: 0,
                     line: 1,
                     column: 1,
                 },
-                end: bn_source::Position {
+                bn_source::Position {
                     source_id: bn_source::Position::UNKNOWN_SOURCE,
                     revision: bn_source::Position::UNKNOWN_REVISION,
                     offset: 0,
                     line: 1,
                     column: 1,
                 },
-            },
+            ),
         }],
         ..Module::default()
     };
