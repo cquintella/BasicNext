@@ -18,7 +18,7 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, nest};
+pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, nest};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -758,8 +758,29 @@ pub(crate) fn emit_copy_elements(
     let Some((array, _)) = fixed_vector_array(ty) else {
         return;
     };
+    emit_move(text, &array, target, source);
+}
+
+/// Copies the elements of the vector that starts at `source` over those of the
+/// element at `target` of a vector of more dimensions: its rows stay.
+pub(crate) fn emit_store_elements(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    ty: &Type,
+    target: O,
+    source: O,
+) {
+    match (nest(ty), struct_elements::elements(module, ty)) {
+        (Some(nest), Some(elements)) => elements.emit_store(text, &nest, target, source),
+        (Some(nest), None) => nest.emit_store(text, target, source),
+        (None, _) => emit_copy_elements(text, module, ty, target, source),
+    }
+}
+
+/// Moves the bytes of one `block`.
+pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, source: O) {
     let tag = text.fresh_tag();
-    let size = I::gep(array.clone(), O::null(), vec![(T::I32, O::int(1))]);
+    let size = I::gep(block.clone(), O::null(), vec![(T::I32, O::int(1))]);
     text.assign(format!("vsize{tag}"), size);
     let size = O::reg(format!("vsize{tag}"));
     text.assign(

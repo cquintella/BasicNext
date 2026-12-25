@@ -656,7 +656,7 @@ pub(crate) fn binary_supported(operator: &str, left: &Type, right: &Type, result
 }
 
 /// Whether a store of `stored` through `count` indices into the vector
-/// `container` has a native form: an element, or a row of one dimension.
+/// `container` has a native form: an element, or a part of fewer dimensions.
 fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
     let Type::Vector {
         element,
@@ -672,7 +672,7 @@ fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool
     if count == dimensions.len() {
         return llvm_type(element).is_some();
     }
-    count + 1 == dimensions.len()
+    count < dimensions.len()
         && stored
             == &Type::Vector {
                 element: element.clone(),

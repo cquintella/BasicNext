@@ -110,7 +110,7 @@ fn emit_element_store(
             I::extract(vector_ty(), O::reg(dest_row), 0),
         );
         text.assign(src_ptr.clone(), I::extract(vector_ty(), value.clone(), 0));
-        vectors::emit_copy_elements(text, module, elem_ty, O::reg(dest_ptr), O::reg(src_ptr));
+        vectors::emit_store_elements(text, module, elem_ty, O::reg(dest_ptr), O::reg(src_ptr));
     } else if let Some(owner) = struct_owner(module, elem_ty) {
         let dest = format!("{prefix}elemptr{tag}");
         text.assign(dest.clone(), I::load(T::Ptr, slot));

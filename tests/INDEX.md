@@ -187,6 +187,13 @@ Type: parity. When: bucket close and CI. Status: wired. Each element of a
 vector of one or more dimensions is a value of its own: made by its own
 default, copied when the vector is stored, passed or returned, and ended once.
 
+### `submatrix_store` — a matrix stored into a bigger one
+
+Type: parity. When: bucket close and CI. Status: wired. A store of a whole
+matrix into an element of a vector of three or more dimensions copies its
+elements, in a binding, a field, an object and a `STATIC`, and ends the objects
+it replaces.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket

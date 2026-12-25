@@ -202,20 +202,27 @@ impl Elements<'_> {
     pub(crate) fn emit_copy(&self, text: &mut LlvmModule, target: &O, source: O) {
         let source = match vectors::nest(self.ty) {
             // The rows of a source need not follow one another.
-            Some(nest) => {
-                let rows = format!("elrows{}", text.fresh_tag());
-                text.entry_alloca(&rows, nest.storage());
-                text.emit(I::store(
-                    nest.storage(),
-                    O::zero_initializer(),
-                    O::reg(&rows),
-                ));
-                nest.emit_copy(text, &O::reg(&rows), source);
-                self.leaves(text, &O::reg(rows))
-            }
+            Some(nest) => nest.emit_gathered(text, source),
             None => source,
         };
         let target = self.leaves(text, target);
+        self.call(text, Action::Copy, vec![(T::Ptr, target), (T::Ptr, source)]);
+    }
+
+    /// Copies the elements of the vector that starts at `source` over those of
+    /// the one at `target`, a part, of the shape `nest`, of a storage.
+    pub(crate) fn emit_store(
+        &self,
+        text: &mut LlvmModule,
+        nest: &vectors::Nest<'_>,
+        target: O,
+        source: O,
+    ) {
+        if nest.is_empty() {
+            return;
+        }
+        let source = nest.emit_gathered(text, source);
+        let target = nest.emit_first(text, target);
         self.call(text, Action::Copy, vec![(T::Ptr, target), (T::Ptr, source)]);
     }
 

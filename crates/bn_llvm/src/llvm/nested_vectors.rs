@@ -38,6 +38,14 @@ pub(crate) fn nest(ty: &Type) -> Option<Nest<'_>> {
     })
 }
 
+/// A validated fixed vector has a length that fits the target's memory.
+fn count(length: u64) -> usize {
+    let Ok(length) = usize::try_from(length) else {
+        unreachable!()
+    };
+    length
+}
+
 impl Nest<'_> {
     fn rows_at(&self, level: usize) -> u64 {
         self.dimensions[..=level].iter().product()
@@ -89,13 +97,6 @@ impl Nest<'_> {
 
     /// `{ rows, elements, dimensions }`: rows outermost level first.
     pub(crate) fn storage(&self) -> T {
-        // A validated fixed vector has a length that fits the target's memory.
-        let count = |n: u64| {
-            let Ok(n) = usize::try_from(n) else {
-                unreachable!()
-            };
-            n
-        };
         T::Struct(vec![
             T::Array(count(self.rows()), Box::new(vector_ty())),
             T::Array(count(self.leaves()), Box::new(self.element.clone())),
@@ -177,6 +178,48 @@ impl Nest<'_> {
         let count = O::uint(self.count());
         let fat = I::insert(vector_ty(), O::reg(first), T::I32, count, 1);
         text.assign(format!("v{destination}"), fat);
+    }
+
+    /// The elements, one after the other, of the vector whose rows start at
+    /// `source`, which need not follow one another.
+    pub(crate) fn emit_gathered(&self, text: &mut crate::ir::LlvmModule, source: O) -> O {
+        let tag = text.fresh_tag();
+        let (rows, leaves) = (format!("vgrows{tag}"), format!("vgleaves{tag}"));
+        let storage = self.storage();
+        text.entry_alloca(&rows, storage.clone());
+        let zero = I::store(storage.clone(), O::zero_initializer(), O::reg(&rows));
+        text.emit(zero);
+        self.emit_copy(text, &O::reg(&rows), source);
+        let field = vec![(T::I32, O::int(0)), (T::I32, O::int(NEST_ELEMENTS_FIELD))];
+        text.assign(&leaves, I::gep(storage, O::reg(rows), field));
+        O::reg(leaves)
+    }
+
+    /// The first element of the vector whose rows start at `rows`, a part of a
+    /// storage, where the elements follow one another. The vector has one.
+    pub(crate) fn emit_first(&self, text: &mut crate::ir::LlvmModule, rows: O) -> O {
+        let tag = text.fresh_tag();
+        (1..self.dimensions.len()).fold(rows, |row, level| {
+            let next = format!("vgfirst{tag}_{level}");
+            text.assign(&next, I::load(T::Ptr, row));
+            O::reg(next)
+        })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.leaves() == 0
+    }
+
+    /// Copies the elements of the vector whose rows start at `source` over
+    /// those of the one at `target`, a part of a storage.
+    pub(crate) fn emit_store(&self, text: &mut crate::ir::LlvmModule, target: O, source: O) {
+        if self.is_empty() {
+            return;
+        }
+        let source = self.emit_gathered(text, source);
+        let target = self.emit_first(text, target);
+        let block = T::Array(count(self.leaves()), Box::new(self.element.clone()));
+        crate::vectors::emit_move(text, &block, target, source);
     }
 
     /// Links the storage at `target` and copies into it the elements of the
