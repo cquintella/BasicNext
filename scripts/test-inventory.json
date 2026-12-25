@@ -7,6 +7,9 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/gates::web_surface::the_bnweb_contract_names_every_member_of_the_module",
+    "bn_web::test/web_counters::the_duration_of_a_request_includes_its_handler",
+    "bn_web::rlib/bn_web::web::full_server_tests::a_request_is_active_until_its_answer_is_made",
     "bn_web::rlib/bn_web::web::answer_tests::the_start_of_a_next_request_does_not_cut_the_answer_being_sent",
     "bn_web::rlib/bn_web::web::answer_tests::an_answer_being_sent_is_no_idle_connection",
     "bn::test/frontend::diagnostic_codes::semantic::await_without_a_type",
