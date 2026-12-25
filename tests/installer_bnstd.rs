@@ -211,6 +211,10 @@ impl Setup {
     }
 
     fn installer(&self, options: &[&str]) -> Command {
+        self.installer_at(&self.path("prefix"), options)
+    }
+
+    fn installer_at(&self, prefix: &Path, options: &[&str]) -> Command {
         let mut command = if cfg!(windows) {
             let mut command = Command::new("powershell");
             command
@@ -225,7 +229,7 @@ impl Setup {
                 .args(["--no-build", "--prefix"]);
             command
         };
-        command.arg(self.path("prefix")).args(options);
+        command.arg(prefix).args(options);
         self.settings(&mut command);
         command
     }
@@ -364,6 +368,31 @@ fn a_package_that_fits_is_installed_replaced_and_removed() {
     assert_eq!(setup.installed(), (true, BTreeSet::new()));
     let output = setup.install(&[WITH]);
     assert!(output.status.success(), "{}", text(&output.stderr));
+    setup.uninstall();
+}
+
+/// Windows gives a folder a second, short name, and a prefix may come with it.
+#[cfg(windows)]
+#[test]
+fn a_prefix_by_its_short_name_is_replaced_too() {
+    const SHORT: &str =
+        "& { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($args[0]).ShortPath }";
+    let setup = Setup::new("installer-short");
+    let prefix = setup.path("prefix");
+    fs::create_dir_all(&prefix).expect("the prefix");
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-Command", SHORT]).arg(&prefix);
+    let answer = run(&mut command, None, TIMEOUT).expect("ask for the short name");
+    let short = PathBuf::from(text(&answer.stdout).trim());
+    assert_ne!(short, prefix, "the volume keeps no short names");
+    for (option, libraries) in [(WITH, true), (WITHOUT, false)] {
+        let output = run(&mut setup.installer_at(&short, &[option]), None, TIMEOUT)
+            .expect("run the installer");
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let (language, found) = setup.installed();
+        assert!(language);
+        assert_eq!(!found.is_empty(), libraries, "{found:?}");
+    }
     setup.uninstall();
 }
 

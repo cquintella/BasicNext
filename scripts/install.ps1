@@ -184,10 +184,11 @@ function Remove-PreviousInstall {
     $removed = 0
     foreach ($path in $previous.Files) {
         if ([string]::IsNullOrEmpty($path)) { continue }
-        if (-not $path.StartsWith("$here\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         # A recorded path is compared as text: one with a `.` or `..` component
         # could name a file outside the prefix, so it is never removed.
         if ($path -match '(^|[\\/])\.{1,2}([\\/]|$)') { continue }
+        # In the form of the prefix: Windows knows a folder by a short name too.
+        if (-not (Get-PrefixKey $path).StartsWith("$here\", [StringComparison]::OrdinalIgnoreCase)) { continue }
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             Remove-Item -LiteralPath $path -Force
             Add-Content -Path $InstallLog -Value "    removed (previous install): $path"
@@ -565,7 +566,7 @@ Write-Log "    $modDir\, $diagDir\"
 $installedNow = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($p in $script:Manifest) { [void]$installedNow.Add([System.IO.Path]::GetFullPath($p)) }
 Get-ChildItem -LiteralPath $modDir -Filter '*.bn' -File -ErrorAction SilentlyContinue | ForEach-Object {
-    if (-not $installedNow.Contains($_.FullName)) {
+    if (-not $installedNow.Contains([System.IO.Path]::GetFullPath($_.FullName))) {
         Write-Log "warning: $($_.FullName) was not installed by this run; remove it if an older Basic Next install left it"
     }
 }

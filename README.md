@@ -106,7 +106,7 @@ Download the installer, verify its SHA-256 checksum before running it, and then 
 | Installer | SHA-256 |
 | --- | --- |
 | [`scripts/install.sh`](scripts/install.sh) | `346c9edd924d0c35f8b0304689550af12c076c58471cb96e43a47fd18430af0f` |
-| [`scripts/install.ps1`](scripts/install.ps1) | `f5698d36dab7c2a7b87884367113aa8adf47438f7b984745c48903bf844e9280` |
+| [`scripts/install.ps1`](scripts/install.ps1) | `56ec800f851212417ca64a6b14b4d5c27300ae432bdbf72b39d18a6cf333716f` |
 
 **Linux / macOS**
 
@@ -144,7 +144,7 @@ language only. On Windows the options are `-WithBnstd` and `-WithoutBnstd`.
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://raw.githubusercontent.com/cquintella/BasicNext/main/scripts/install.ps1 -OutFile install.ps1
-$expected = 'f5698d36dab7c2a7b87884367113aa8adf47438f7b984745c48903bf844e9280'
+$expected = '56ec800f851212417ca64a6b14b4d5c27300ae432bdbf72b39d18a6cf333716f'
 $actual = (Get-FileHash .\install.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actual -ne $expected) { throw "install.ps1 SHA-256 mismatch: $actual" }
 powershell -ExecutionPolicy Bypass -File .\install.ps1
