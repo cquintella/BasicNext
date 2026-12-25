@@ -99,14 +99,21 @@ list_files() {
 errors=$(mktemp "${TMPDIR:-/tmp}/check-public-references.XXXXXX")
 # Allow entries that exempted a finding, to report the ones that no longer do.
 used=$(mktemp "${TMPDIR:-/tmp}/check-public-references-used.XXXXXX")
-trap 'rm -f "$errors" "$used"' EXIT
+# The files to read, listed once for all the patterns.
+files=$(mktemp "${TMPDIR:-/tmp}/check-public-references-files.XXXXXX")
+trap 'rm -f "$errors" "$used" "$files"' EXIT
+list_files > "$files"
+# Every cited pattern in one search: a process each, for every finding, takes
+# minutes on Windows.
+any_cited=()
+for pattern in "${CITED[@]}"; do any_cited+=(-e "$pattern"); done
 
 scan() {
     local tier=$1 pattern=$2
     # rg exits 1 when nothing matches; real errors go to $errors and stop
     # the scan below. Binary files are skipped.
-    (cd "$root" && list_files | xargs -0 rg --multiline --no-heading --with-filename \
-        --line-number --field-match-separator $'\t' -e "$pattern" -- 2>> "$errors" || true) \
+    (cd "$root" && xargs -0 rg --multiline --no-heading --with-filename \
+        --line-number --field-match-separator $'\t' -e "$pattern" -- < "$files" 2>> "$errors" || true) \
         | while IFS=$'\t' read -r location number text; do
             [[ $number =~ ^[0-9]+$ ]] || continue
             printf '%s\t%s\t%s\t%s\n' "${location#./}" "$number" "$tier" "$text"
@@ -123,7 +130,7 @@ drop_allowed() {
         cat
         return
     fi
-    local path number tier text stripped matched keep pattern entry_path literal reason
+    local path number tier text stripped matched entry_path literal reason
     while IFS=$'\t' read -r path number tier text; do
         if [[ $tier == cited ]]; then
             # Remove each allowed literal, then test the rest of the line
@@ -145,11 +152,7 @@ drop_allowed() {
                 fi
             done < "$allow"
             if ((matched)); then
-                keep=0
-                for pattern in "${CITED[@]}"; do
-                    printf '%s\n' "$stripped" | rg -q -e "$pattern" && keep=1
-                done
-                ((keep)) || continue
+                printf '%s\n' "$stripped" | rg -q "${any_cited[@]}" || continue
             fi
         fi
         printf '%s\t%s\t%s\t%s\n' "$path" "$number" "$tier" "$text"
