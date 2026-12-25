@@ -11,6 +11,8 @@
     reason = "integration tests and test helpers"
 )]
 
+#[path = "support/finished_tasks.rs"]
+mod finished_tasks;
 #[path = "support/migration_target.rs"]
 mod migration_target;
 #[cfg(unix)]

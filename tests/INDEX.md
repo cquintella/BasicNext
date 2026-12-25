@@ -133,6 +133,14 @@ When: bucket close and CI. Status: wired. The script runs the tests with an
 empty temporary folder of their own; a passing test that leaves a file there
 fails the check, and one that removes its file passes.
 
+### `task_output_load` — the output of a finished task
+
+Type: parity. When: bucket close and CI. Status: wired. 200 runs on each
+backend, 12 at once, of a program that ends without an `AWAIT`: what its
+finished task wrote is always there. `support/finished_tasks.rs` holds the BN
+source that proves, without a clock, that a task has finished; `eprint` uses it
+too.
+
 ### `gate_mutations` — mutation tests of the gate checkers
 
 Type: integration, mutates the checker copies of an isolated tree. When:

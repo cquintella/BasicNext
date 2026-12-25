@@ -7,6 +7,7 @@
 //! rendering written to standard error, after what `PRINT` wrote before it,
 //! the same on `bni` and `bnc`.
 
+use super::finished_tasks;
 use super::support::{ProcessOutput, TestDir, bnc, bni, run};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -285,42 +286,22 @@ fn a_nested_task_output_joins_the_outer_task_in_order() {
     }
 }
 
-/// The task signals with the file `{flag}` once it has written; `Start`
-/// waits for it, then a little longer, and ends without an `AWAIT`.
+/// `Start` waits until `Work` has finished and ends without an `AWAIT`.
 const UNAWAITED_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work(flag AS STRING) AS INTEGER OR Error
+ASYNC FUNCTION Work() AS INTEGER OR Error
     PRINT \"task out\"
     EPRINT \"task err\"
-    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
-    IF file IS Error THEN
-        RETURN 0
-    END IF
-    LET closed AS VOID OR Error = file.Close()
-    IF closed IS Error THEN
-        RETURN 0
-    END IF
     RETURN 1
 END FUNCTION
-
+{hold}
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work(\"{flag}\")
+    LET t AS Task OR Error = ASYNC Work()
     IF t IS Error THEN
         RETURN
     END IF
-    LET seen AS INTEGER = 0
-    FOR i AS INTEGER = 1 TO 2000000
-        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}\")
-        IF there IS BOOLEAN THEN
-            IF there THEN
-                seen = seen + 1
-            END IF
-        END IF
-        IF seen >= 20000 THEN
-            EXIT FOR
-        END IF
-    END FOR
-    PRINT \"main\", seen
+{wait}
+    PRINT \"main\"
 END FUNCTION
 ";
 
@@ -333,7 +314,7 @@ fn a_finished_task_output_is_forwarded_without_an_await() {
         let flag = directory.join(format!("{backend}.flag"));
         // Forward slashes: a BN string literal keeps a backslash as an escape.
         let flag = flag.to_string_lossy().replace('\\', "/");
-        let program = UNAWAITED_PROGRAM.replace("{flag}", &flag);
+        let program = finished_tasks::program(UNAWAITED_PROGRAM, &flag);
         let runs = merged_runs(&directory, backend, &program, &[backend]);
         let merged = runs
             .iter()
@@ -344,7 +325,7 @@ fn a_finished_task_output_is_forwarded_without_an_await() {
             merged.contains("task out\ntask err\n"),
             "{backend}: {merged}"
         );
-        assert!(merged.contains("main 20000\n"), "{backend}: {merged}");
+        assert!(merged.contains("main\n"), "{backend}: {merged}");
     }
 }
 
@@ -418,7 +399,7 @@ fn a_session_turn_keeps_its_last_256_kib() {
 /// bytes) are dropped.
 const FINISHED_TOGETHER_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Loud(flag AS STRING) AS INTEGER OR Error
+ASYNC FUNCTION Loud() AS INTEGER OR Error
     LET wide AS STRING = \"x\"
     FOR i AS INTEGER = 1 TO 10
         wide = wide + wide
@@ -426,42 +407,22 @@ ASYNC FUNCTION Loud(flag AS STRING) AS INTEGER OR Error
     FOR i AS INTEGER = 1 TO 150
         PRINT wide
     END FOR
-    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
-    IF file IS Error THEN
-        RETURN 0
-    END IF
-    LET closed AS VOID OR Error = file.Close()
-    IF closed IS Error THEN
-        RETURN 0
-    END IF
     RETURN 1
 END FUNCTION
-
+{hold}
 FUNCTION Start() AS VOID
-    LET a AS Task OR Error = ASYNC Loud(\"{flag}.a\")
-    LET b AS Task OR Error = ASYNC Loud(\"{flag}.b\")
-    LET seen AS INTEGER = 0
-    FOR i AS INTEGER = 1 TO 2000000
-        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}.a\")
-        LET also AS BOOLEAN OR Error = FS.Exists(\"{flag}.b\")
-        IF there IS BOOLEAN AND also IS BOOLEAN THEN
-            IF there AND also THEN
-                seen = seen + 1
-            END IF
-        END IF
-        IF seen >= 20000 THEN
-            EXIT FOR
-        END IF
-    END FOR
+    LET a AS Task OR Error = ASYNC Loud()
+    LET b AS Task OR Error = ASYNC Loud()
     IF a IS Error OR b IS Error THEN
         RETURN
     END IF
+{wait}
     LET ra AS INTEGER OR Error = AWAIT a(60000)
     LET rb AS INTEGER OR Error = AWAIT b(60000)
     IF ra IS Error OR rb IS Error THEN
         RETURN
     END IF
-    PRINT \"done\", seen
+    PRINT \"done\"
 END FUNCTION
 ";
 
@@ -472,13 +433,13 @@ fn finished_tasks_keep_their_last_256_kib_in_total() {
     for backend in BOTH {
         let flag = directory.join(format!("{backend}.flag"));
         let flag = flag.to_string_lossy().replace('\\', "/");
-        let program = FINISHED_TOGETHER_PROGRAM.replace("{flag}", &flag);
+        let program = finished_tasks::program(FINISHED_TOGETHER_PROGRAM, &flag);
         for (run, merged) in merged_runs(&directory, backend, &program, &[backend]) {
             let lines: Vec<&str> = merged.lines().collect();
             assert_eq!(lines.len(), 257, "{run}");
             assert!(lines[0].starts_with("46125 "), "{run}: {}", lines[0]);
             assert!(lines[1..256].iter().all(|line| *line == wide), "{run}");
-            assert_eq!(lines[256], "done 20000", "{run}");
+            assert_eq!(lines[256], "done", "{run}");
         }
     }
 }
@@ -487,33 +448,17 @@ fn finished_tasks_keep_their_last_256_kib_in_total() {
 /// error report, on both backends.
 const FAILED_START_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work(flag AS STRING) AS INTEGER OR Error
+ASYNC FUNCTION Work() AS INTEGER OR Error
     PRINT \"task out\"
-    LET file AS FS.File OR Error = FS.Open(flag, FS.WRITE)
-    IF file IS Error THEN
-        RETURN 0
-    END IF
-    LET closed AS VOID OR Error = file.Close()
-    IF closed IS Error THEN
-        RETURN 0
-    END IF
     RETURN 1
 END FUNCTION
-
+{hold}
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work(\"{flag}\")
-    LET seen AS INTEGER = 0
-    FOR i AS INTEGER = 1 TO 2000000
-        LET there AS BOOLEAN OR Error = FS.Exists(\"{flag}\")
-        IF there IS BOOLEAN THEN
-            IF there THEN
-                seen = seen + 1
-            END IF
-        END IF
-        IF seen >= 20000 THEN
-            EXIT FOR
-        END IF
-    END FOR
+    LET t AS Task OR Error = ASYNC Work()
+    IF t IS Error THEN
+        RETURN
+    END IF
+{wait}
     LET zero AS FLOAT = 0.0
     LET value AS FLOAT = zero / zero
     PRINT value AS INTEGER
@@ -526,7 +471,7 @@ fn a_failed_start_forwards_finished_task_output_before_the_error() {
     for backend in BOTH {
         let flag = directory.join(format!("{backend}.flag"));
         let flag = flag.to_string_lossy().replace('\\', "/");
-        let program = FAILED_START_PROGRAM.replace("{flag}", &flag);
+        let program = finished_tasks::program(FAILED_START_PROGRAM, &flag);
         for (run, merged) in merged_runs_ending(&directory, backend, &program, &[backend], false) {
             let error = merged.find("INVALID_NUMERIC_CONVERSION");
             let task = merged.find("task out\n");
