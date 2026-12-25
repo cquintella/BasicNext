@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! What a debugged program writes, sent to the client as bounded `output`
-//! events (ide-tooling.md; DEC-71): at most
+//! events (ide-tooling.md): at most
 //! [`OUTPUT_EVENT_BYTES`](bn_limits::debug::OUTPUT_EVENT_BYTES) of text per
 //! event, cut between characters, and at most
 //! [`OUTPUT_PENDING_BYTES`](bn_limits::debug::OUTPUT_PENDING_BYTES) held

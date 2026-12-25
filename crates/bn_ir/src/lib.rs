@@ -11,7 +11,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::sync::{Arc, OnceLock};

@@ -21,7 +21,7 @@ pub(crate) struct Member {
     pub(crate) parent: libc::pid_t,
 }
 
-/// Members a group listing holds at most (DEC-70: no unbounded allocation).
+/// Members a group listing holds at most (no unbounded allocation).
 /// A larger group is ended in rounds: the listed members are signalled, the
 /// group signal is tried again, and the rest are listed again.
 pub(crate) const MEMBERS_MAX: usize = 4096;

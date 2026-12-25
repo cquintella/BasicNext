@@ -103,7 +103,7 @@ impl Dispatcher {
     }
 
     /// Acts on `notification`. A notification has no answer, so one whose
-    /// params do not decode is dropped (DEC-70); after `shutdown` only
+    /// params do not decode is dropped; after `shutdown` only
     /// `exit` is acted on.
     ///
     /// # Errors

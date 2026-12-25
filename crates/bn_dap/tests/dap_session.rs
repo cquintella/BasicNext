@@ -457,7 +457,7 @@ mod session {
     }
 
     /// A stop deeper than the view bound keeps the innermost frames' locals
-    /// and lists no scope for the rest (DEC-71).
+    /// and lists no scope for the rest.
     #[test]
     fn exception_views_are_bounded() {
         let directory = TestDirectory::new("bn-dap-exception-deep");

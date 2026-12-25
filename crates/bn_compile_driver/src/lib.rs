@@ -11,7 +11,7 @@
 #![allow(
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 pub mod artifact;

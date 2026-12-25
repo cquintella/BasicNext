@@ -3,13 +3,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Replays B269 through the version-0 ABI across all three execution modes:
+//! Replays a host error code that a library reports through the version-0 ABI, in
+//! all three execution modes:
 //! `bni`, static `bnc`, and dynamic `bnc --dynamic-libraries`.
 //!
 //! One real C ABI-0 provider (`BNErrorModes`, archive `bn_error_modes`) is
 //! compiled both as a static archive and as a standalone shared object. The
 //! same BN program triggers:
-//! 1. The original B269 negative-code failure: opening a host file, closing it,
+//! 1. The original negative-code failure: opening a host file, closing it,
 //!    writing to the closed handle so `ctx->host->file_write` returns
 //!    `BN_HOST_ERR_BROKEN_PIPE` (`-6`), reporting `-6` with `Operation`,
 //!    `Message` and `Cause`, and returning `-6` from `VOID OR Error`.
@@ -216,7 +217,7 @@ static void write_report(const bn_ctx *ctx, int32_t code, char *op, char *msg, c
     }}
 }}
 
-/* Replays the original B269 trigger: opens a host file, writes, closes it,
+/* Replays the original trigger: opens a host file, writes, closes it,
  * writes to the closed handle so file_write returns BN_HOST_ERR_BROKEN_PIPE
  * (-6), reports that negative code directly and returns it. */
 BN_EXPORT int32_t bn_error_modes_write_closed(const bn_ctx *ctx, const char *path) {{

@@ -53,7 +53,7 @@ pub struct DebugTrapFrame {
 }
 
 /// Frames a runtime error keeps for a debugger, the innermost first; a
-/// deeper frame is not copied (DEC-71; ide-tooling.md).
+/// deeper frame is not copied (ide-tooling.md).
 pub const DEBUG_TRAP_FRAMES: usize = 200;
 
 /// Called once when a runtime error is about to end a debugged program,

@@ -339,7 +339,7 @@ fn module_exports(
     let Some(path) = find_standard_module(name, &source.name, workspace_root) else {
         return Vec::new();
     };
-    // A module above the source ceiling is not read (DEC-71).
+    // A module above the source ceiling is not read.
     let Ok(Some(text)) = bn_frontend::module_graph::read_source_text(&path) else {
         return Vec::new();
     };

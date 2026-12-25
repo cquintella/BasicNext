@@ -51,10 +51,17 @@ ALWAYS=(
     '\bD-0[0-9]{2}\b'
     '\b[a-z0-9-]+-design\.md\b'
     '\bprocess-adjustments\b'
+    # An issue number and a process decision, in any text: a data file has no
+    # citing word before them.
+    '\bB[0-9]{3}\b'
+    '\bDEC-[0-9]{1,3}\b'
 )
 # Private when cited: a bucket named by version or name (the words may be
 # wrapped), an ID in parentheses, or an ID after a citing word.
 CITED=(
+    # An activity: two or more words and a short number. A public name of the same
+    # shape goes in the allow list.
+    '\b[A-Z]{3,}(-[A-Z][A-Z0-9]*)+-[0-9]{1,2}\b'
     "\\b[Bb]uckets?${GAP}[0-9]\\.[0-9][0-9A-Za-z.]*"
     "\\b[Bb]ucket${GAP}[a-z]+-[a-z][a-z-]*"
     "\\b[0-9]\\.[0-9]+\\.[0-9]+[a-z]?${GAP}bucket\\b"
@@ -123,6 +130,12 @@ drop_allowed() {
             # again: an exemption covers its literal, not its line.
             stripped=$text
             matched=0
+            # The allow list names each literal it exempts.
+            if [[ $path == tests/public_references.allow ]]; then
+                IFS=$'\t' read -r entry_path literal reason <<< "$text"
+                [[ -z $literal ]] || stripped=${stripped/"$literal"/}
+                matched=1
+            fi
             while IFS=$'\t' read -r entry_path literal reason; do
                 [[ $entry_path == \#* || -z $literal ]] && continue
                 if [[ $entry_path == "$path" && $stripped == *"$literal"* ]]; then

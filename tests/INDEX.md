@@ -118,6 +118,13 @@ the entry listed twice, an entry for nothing, a wider entry, and an entry
 without its reason are rejected; and a new violation beside the accepted one
 is still rejected.
 
+### `public_reference_files` — private identifiers in every text file
+
+Type: integration, runs `check-public-references.sh`. When: bucket close and
+CI. Status: wired. An issue number, a process decision or an activity planted in
+a CSV, a JSON and a plain comment is found; public names of a similar shape
+pass; the tree holds none.
+
 ### `gate_impact` — changed-package selection
 
 Type: integration, runs `scripts/check-change.sh --list-packages` on a

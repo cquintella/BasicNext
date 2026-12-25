@@ -8,7 +8,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::{
@@ -49,7 +49,7 @@ const MAX_STACK_RESPONSE_BYTES: usize = MAX_MESSAGE_BYTES - STACK_RESPONSE_ENVEL
 /// [`MAX_STACK_RESPONSE_BYTES`] when frame names or paths are long).
 const MAX_STACK_FRAMES: usize = 200;
 
-/// Bytes of one transport header line, its `\r\n` included (DEC-71).
+/// Bytes of one transport header line, its `\r\n` included.
 const MAX_HEADER_LINE_BYTES: usize = 1024;
 
 /// Bytes of a launch program or a breakpoint source the adapter reads.
@@ -934,7 +934,7 @@ fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {
     let mut length = None;
     loop {
         let mut line = String::new();
-        // A header line is read at most one byte past its ceiling (DEC-71).
+        // A header line is read at most one byte past its ceiling.
         let cap = u64::try_from(MAX_HEADER_LINE_BYTES).unwrap_or(u64::MAX);
         let read = io::Read::take(&mut *input, cap.saturating_add(1))
             .read_line(&mut line)

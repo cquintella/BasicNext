@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Core bounded multitasking runtime for queue-less `ASYNC` / `AWAIT` (`DEC-75`).
+//! Core bounded multitasking runtime for queue-less `ASYNC` / `AWAIT`.
 //!
 //! Runs each submitted task on an isolated module copy (`bn_copy_abi::run`)
 //! with its own ARC core (`crate::arc_abi::run_in_fresh_core`) and returns an

@@ -12,7 +12,7 @@
 //!
 //! `tests/catalog_keys.rs` checks that every entry of a file is used.
 
-#![expect(clippy::panic, clippy::string_slice, reason = "DEC-55 tier 3")]
+#![expect(clippy::panic, clippy::string_slice, reason = "third-tier lint")]
 
 use std::fmt::Display;
 

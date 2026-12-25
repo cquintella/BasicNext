@@ -24,7 +24,7 @@
     clippy::string_slice,
     clippy::expect_used,
     clippy::panic,
-    reason = "DEC-55: native"
+    reason = "third-tier lint"
 )]
 
 use std::{

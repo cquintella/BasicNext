@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use bn_types::error_codes::keyboard as keys;
 
-/// Fixed upper bound on pending unread keys (DEC-70 bounded memory).
+/// Fixed upper bound on pending unread keys (bounded memory).
 pub const MAX_KEYBOARD_QUEUE: usize = 1024;
 /// Delay in milliseconds before a lone `0x1B` byte resolves as `KEY_ESC`.
 pub const ESC_DISAMBIGUATION_MS: u64 = 25;

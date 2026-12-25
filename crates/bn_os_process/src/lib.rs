@@ -30,7 +30,7 @@
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
-    reason = "DEC-55 tier 3"
+    reason = "third-tier lint"
 )]
 
 use std::io;
@@ -108,7 +108,7 @@ mod unix {
     use super::{Child, KillResult};
 
     /// Rounds of one-by-one signals before a group that keeps refilling
-    /// its listing is a failure (DEC-70: bounded).
+    /// its listing is a failure (bounded).
     const MEMBER_ROUNDS: usize = 16;
     use bn_host_exec::SpawnRefusal;
     use std::io;

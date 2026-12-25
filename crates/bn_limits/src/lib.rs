@@ -49,7 +49,7 @@ pub mod session {
         super::source::SOURCE_BYTES * JSON_ESCAPE_BYTES + ENVELOPE_BYTES;
 }
 
-/// Limits of the debug adapter (`bni dap`, DEC-71).
+/// Limits of the debug adapter (`bni dap`).
 pub mod debug {
     /// Bytes of program output one `output` event carries: escaped six
     /// times over it still fits the 1 MiB message bound.
