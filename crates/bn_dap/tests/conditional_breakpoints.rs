@@ -237,3 +237,29 @@ fn setting_a_breakpoint_again_keeps_its_count() {
     assert_eq!(turn(&mut client, PRINT), "3 AS INT32");
     assert_eq!(turn(&mut client, PRINT), "5 AS INT32");
 }
+
+/// The adapter keeps the breakpoints of a source that is not a file yet, so
+/// the client decides how many there are.
+#[test]
+fn the_breakpoints_of_a_session_take_a_bounded_space() {
+    let mut client = Client::start();
+    client.request("initialize", &json!({"adapterID": "bn"}));
+    let mut answer = |source: usize, points: Value| {
+        let arguments =
+            json!({"source": {"path": format!("none-{source}.bn")}, "breakpoints": points});
+        let response = client.request("setBreakpoints", &arguments);
+        response["body"]["breakpoints"][0]["message"].clone()
+    };
+    let large = json!([{"line": 1, "logMessage": "{1}".repeat(10_000)}]);
+    let kept = answer(0, json!([{"line": 1}]));
+    assert_eq!(answer(0, large.clone()), kept, "one large message fits");
+    let refused = (1..100).find(|source| answer(*source, large.clone()) != kept);
+    let refused = refused.expect("a session keeps any number of breakpoints");
+    assert_eq!(answer(0, large.clone()), kept, "a source is set again");
+    answer(0, json!([]));
+    assert_eq!(
+        answer(refused, large),
+        kept,
+        "a removed one leaves its space"
+    );
+}

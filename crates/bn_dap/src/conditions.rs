@@ -158,6 +158,14 @@ impl Breakpoint {
         })
     }
 
+    /// The bytes it takes: its texts, and the parts of its message.
+    pub(super) fn bytes(&self) -> usize {
+        let texts: usize = self.request.iter().flatten().map(String::len).sum();
+        let parts = self.log.as_ref().map_or(0, Vec::len);
+        // Each text is kept as it was sent and as it was read.
+        size_of::<Self>() + 2 * texts + parts * size_of::<LogPart>()
+    }
+
     /// Keeps the count of `before`, the breakpoint this one replaces, when it
     /// asks for the same: a client sends every breakpoint of a file again
     /// when one of them changes.

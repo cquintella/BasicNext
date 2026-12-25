@@ -11,7 +11,7 @@ use super::conditions::{Arrival, Breakpoint};
 use super::evaluation::cut_at;
 use bn_frontend::prepare::Prepared;
 use bn_interp::DebugPause;
-use bn_limits::debug::REFUSAL_BYTES;
+use bn_limits::debug::{BREAKPOINTS_BYTES, REFUSAL_BYTES};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Mutex;
@@ -58,6 +58,13 @@ fn breakpoint_key(path: &str) -> String {
     )
 }
 
+/// The bytes the breakpoints of every source take.
+fn bytes_kept(registry: &Registry) -> usize {
+    let points = registry.values().flat_map(BTreeMap::values);
+    let points: usize = points.map(Breakpoint::bytes).sum();
+    points + registry.keys().map(String::len).sum::<usize>()
+}
+
 pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> Value {
     let arguments = message.get("arguments");
     let source = arguments
@@ -72,6 +79,7 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
     let key = breakpoint_key(&source);
     let mut before = registry.remove(&key).unwrap_or_default();
+    let mut kept = bytes_kept(registry) + key.len();
     let mut accepted = Points::new();
     let mut asked = BTreeSet::new();
     let mut answers = Vec::new();
@@ -88,7 +96,16 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
             (Ok(_), Some(lines)) if !lines.contains(&line) => {
                 (false, text("debug.breakpoint_not_executable"))
             }
+            (Ok(breakpoint), _) if kept + breakpoint.bytes() > BREAKPOINTS_BYTES => (
+                false,
+                bn_catalog::fill(
+                    "protocol",
+                    "debug.breakpoints_full",
+                    &[("limit", &BREAKPOINTS_BYTES)],
+                ),
+            ),
             (Ok(mut breakpoint), lines) => {
+                kept += breakpoint.bytes();
                 if let Some(before) = before.remove(&line) {
                     breakpoint.keep_count(&before);
                 }
@@ -101,7 +118,9 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
         };
         answers.push(json!({"verified": verified, "line": line, "message": message}));
     }
-    registry.insert(key, accepted);
+    if !accepted.is_empty() {
+        registry.insert(key, accepted);
+    }
     json!({"breakpoints": answers})
 }
 

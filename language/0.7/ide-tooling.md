@@ -99,7 +99,9 @@ breakpoint does not exist.
 
 The program hits a breakpoint when it comes to the line; coming back from a call
 the line made is not another hit. A source holds at most 1024 breakpoints, one a
-line. Setting again a breakpoint that asks for the same keeps its count.
+line, and those of a session take at most 16 MiB of memory; one past that is
+answered `verified: false` with the reason. Setting again a breakpoint that asks
+for the same keeps its count.
 
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category

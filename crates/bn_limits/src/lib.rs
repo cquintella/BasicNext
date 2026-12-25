@@ -74,6 +74,10 @@ pub mod debug {
     /// of a request fit one message (ide-tooling.md).
     pub const REFUSAL_BYTES: usize = 256;
 
+    /// Bytes the breakpoints of a session take, those of a source that is not a
+    /// file yet too (ide-tooling.md).
+    pub const BREAKPOINTS_BYTES: usize = 16 * 1024 * 1024;
+
     /// Seconds a launched program waits for `bni dap-console` to connect
     /// before it runs with output events instead (ide-tooling.md).
     pub const CONSOLE_CONNECT_SECONDS: u64 = 30;
