@@ -3,12 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The copy and the end of a `STRUCT` field that is a fixed vector of two or
-//! more dimensions. Its buffer is one block with the rows, the elements and the
-//! dimensions (`nested_vectors`), so a copy links rows of its own and the
-//! elements are walked as one sequence.
+//! The copy and the end of a `STRUCT` field whose vector is one linked block:
+//! one of two or more dimensions (`nested_vectors`), or of `STRUCT` elements
+//! (`struct_elements`). A copy links a block of its own. The IR counts the
+//! references the elements hold.
 
-use bn_ir::FieldSlot;
+use bn_ir::{FieldSlot, Module};
 use bn_types::Type;
 
 use super::reg;
@@ -20,31 +20,16 @@ use crate::layout::vector_ty;
 use crate::sanitize_symbol;
 use crate::vectors;
 
-/// The field of [`vectors::Nest::storage`] that holds the elements.
-const ELEMENTS_FIELD: i64 = 1;
-
-/// The function that copies (`copy`) or ends the matrix in `slot` of `owner`;
-/// `elements`: with the references of its elements, or its storage only.
-pub(super) fn witness_name(owner: &str, slot: FieldSlot, copy: bool, elements: bool) -> String {
+/// The function that copies (`copy`) or ends the vector in `slot` of `owner`.
+pub(super) fn witness_name(owner: &str, slot: FieldSlot, copy: bool) -> String {
     let action = if copy { "copy" } else { "destroy" };
-    let part = if elements { "matrix" } else { "matrix_storage" };
     let owner = sanitize_symbol(owner);
-    format!("__bn_{action}_{part}_{owner}_{}", slot.value())
+    format!("__bn_{action}_matrix_storage_{owner}_{}", slot.value())
 }
 
 /// Defines `name(field)` or, for a copy, `name(field, source)`: both point at
-/// the fat pointer of a matrix of type `ty`. `references` names the function
-/// that retains or releases every element, when the elements hold references.
-pub(super) fn emit(
-    text: &mut LlvmModule,
-    name: String,
-    ty: &Type,
-    copy: bool,
-    references: Option<String>,
-) {
-    let storage = vectors::nest(ty)
-        .expect("a field of two or more dimensions")
-        .storage();
+/// the fat pointer of a vector of type `ty`.
+pub(super) fn emit(text: &mut LlvmModule, module: &Module, name: String, ty: &Type, copy: bool) {
     let mut params = vec![(T::Ptr, "field".to_owned())];
     if copy {
         params.push((T::Ptr, "source".to_owned()));
@@ -56,7 +41,8 @@ pub(super) fn emit(
 
     let from = if copy { "source" } else { "field" };
     text.assign("held", I::load(vector_ty(), reg(from)));
-    text.assign("held_buffer", buffer_of("held"));
+    let buffer = crate::layout::VECTOR_BUFFER_FIELD_INDEX;
+    text.assign("held_buffer", I::extract(vector_ty(), reg("held"), buffer));
     text.assign(
         "empty",
         I::icmp(ICmpCond::Eq, T::Ptr, reg("held_buffer"), O::null()),
@@ -70,13 +56,10 @@ pub(super) fn emit(
     text.label("live");
     if copy {
         // The field still holds the bytes of the source: nothing of it ends.
-        vectors::emit_vector_field_store(text, reg("field"), reg("held"), ty, true, &mut state);
-        text.assign("copied", I::load(vector_ty(), reg("field")));
-        text.assign("buffer", buffer_of("copied"));
-        emit_references(text, &storage, "buffer", references);
+        let (field, held) = (reg("field"), reg("held"));
+        vectors::emit_vector_field_store(text, module, field, held, ty, true, &mut state);
     } else {
-        emit_references(text, &storage, "held_buffer", references);
-        text.emit(I::call(T::Void, "free", vec![(T::Ptr, reg("held_buffer"))]));
+        vectors::free_vector(text, module, ty, "held", reg("held_buffer"));
         text.emit(I::store(vector_ty(), O::zero_initializer(), reg("field")));
     }
     text.emit(I::Br {
@@ -86,21 +69,4 @@ pub(super) fn emit(
     text.label("done");
     text.emit(I::Ret { val: None });
     text.end_function();
-}
-
-fn buffer_of(fat: &str) -> I {
-    I::extract(
-        vector_ty(),
-        reg(fat),
-        crate::layout::VECTOR_BUFFER_FIELD_INDEX,
-    )
-}
-
-fn emit_references(text: &mut LlvmModule, storage: &T, buffer: &str, references: Option<String>) {
-    let Some(walk) = references else {
-        return;
-    };
-    let field = vec![(T::I32, O::int(0)), (T::I32, O::int(ELEMENTS_FIELD))];
-    text.assign("elements", I::gep(storage.clone(), reg(buffer), field));
-    text.emit(I::call(T::Void, &walk, vec![(T::Ptr, reg("elements"))]));
 }

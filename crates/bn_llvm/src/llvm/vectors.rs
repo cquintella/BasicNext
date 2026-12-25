@@ -18,7 +18,7 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::nest;
+pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, nest};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -94,18 +94,11 @@ pub(crate) fn emit_vector(
             .values
             .get(element_id)
             .expect("validated vector element value");
-        let operand = if let Some(owner) = struct_owner(module, &stored_type) {
-            let copy = format!("vecstructcopy{dest}_{index}");
-            let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-            text.emit(I::call(
-                T::Void,
-                &copy_witness,
-                vec![(T::Ptr, O::reg(&copy)), (T::Ptr, v(*element_id))],
-            ));
-            O::reg(&copy)
-        } else {
-            coerce_to_type(text, module, *element_id, source_ty, &stored_type)
-        };
+        if let Some(owner) = struct_owner(module, &stored_type) {
+            struct_elements::emit_literal_element(text, &owner, O::reg(slot), v(*element_id));
+            continue;
+        }
+        let operand = coerce_to_type(text, module, *element_id, source_ty, &stored_type);
         text.emit(I::store(elem.clone(), operand, O::reg(slot)));
     }
     text.assign(format!("vecptr{dest}"), I::gep(array, data, at(0)));
@@ -320,6 +313,7 @@ pub(crate) fn emit_store_object_class(
 /// Deep-copies a vector value into `dest_ptr`, releasing the previous buffer held in `dest_ptr`.
 pub(crate) fn emit_vector_field_store(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     dest_ptr: O,
     source_val: O,
     field_ty: &Type,
@@ -328,8 +322,10 @@ pub(crate) fn emit_vector_field_store(
 ) {
     let tag = state.continuation_count;
     state.continuation_count += 1;
-    if let Some(nested) = nest(field_ty) {
-        let storage = nested.storage();
+    let structs = struct_elements::elements(module, field_ty);
+    if let Some((storage, _)) = struct_elements::storage_of(module, field_ty)
+        .filter(|_| structs.is_some() || nest(field_ty).is_some())
+    {
         let size_ptr = format!("vcopy_nsizeptr_{tag}");
         text.assign(
             &size_ptr,
@@ -367,11 +363,12 @@ pub(crate) fn emit_vector_field_store(
             format!("vcopy_len_{tag}"),
             I::extract(vector_ty(), source_val, 1),
         );
-        nested.emit_copy(
-            text,
-            &O::reg(format!("vcopy_buf_{tag}")),
-            O::reg(format!("vcopy_src_{tag}")),
-        );
+        let buffer = O::reg(format!("vcopy_buf_{tag}"));
+        let source = O::reg(format!("vcopy_src_{tag}"));
+        if let Some(structs) = &structs {
+            structs.emit_new(text, &buffer);
+        }
+        emit_copy_elements(text, module, field_ty, buffer, source);
         text.assign(
             format!("vcopy_old_{tag}"),
             I::load(vector_ty(), dest_ptr.clone()),
@@ -379,7 +376,13 @@ pub(crate) fn emit_vector_field_store(
         let old = I::extract(vector_ty(), O::reg(format!("vcopy_old_{tag}")), 0);
         text.assign(format!("vcopy_oldptr_{tag}"), old);
         if !defer_previous_free {
-            free(text, O::reg(format!("vcopy_oldptr_{tag}")));
+            free_vector(
+                text,
+                module,
+                field_ty,
+                &format!("vcopy_old_{tag}"),
+                O::reg(format!("vcopy_oldptr_{tag}")),
+            );
         }
         emit_fat(
             text,
@@ -552,7 +555,8 @@ pub(crate) fn emit_set_member(
         );
     }
     if matches!(field_ty, Type::Vector { .. }) {
-        emit_vector_field_store(text, member, value_op, field_ty, previous.is_some(), state);
+        let defer = previous.is_some();
+        emit_vector_field_store(text, module, member, value_op, field_ty, defer, state);
         return;
     }
     if weak {
@@ -608,10 +612,50 @@ pub(crate) fn emit_member(
 }
 
 /// Frees the heap buffer of a vector field taken during class field release.
-pub(crate) fn emit_free_vector_buffer(text: &mut crate::ir::LlvmModule, value: ValueId) {
+pub(crate) fn emit_free_vector_buffer(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    value: ValueId,
+    ty: &Type,
+) {
     let n = value.0;
     text.assign(format!("delptr{n}"), I::extract(vector_ty(), v(value), 0));
-    free(text, O::reg(format!("delptr{n}")));
+    free_vector(
+        text,
+        module,
+        ty,
+        &format!("del{n}"),
+        O::reg(format!("delptr{n}")),
+    );
+}
+
+/// Frees `buffer`, the heap storage of a vector of type `ty`, with the vectors
+/// inside its elements. `tag` names the registers and must be fresh.
+pub(crate) fn free_vector(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    ty: &Type,
+    tag: &str,
+    buffer: O,
+) {
+    let (registers, call) = free_steps(module, ty, tag, buffer);
+    for (register, value) in registers {
+        text.assign(register, value);
+    }
+    text.emit(call);
+}
+
+/// The instructions of [`free_vector`]: the registers to assign and the call.
+pub(crate) fn free_steps(
+    module: &Module,
+    ty: &Type,
+    tag: &str,
+    buffer: O,
+) -> (Vec<(String, I)>, I) {
+    match struct_elements::elements(module, ty) {
+        Some(elements) => elements.free(tag, buffer),
+        None => (Vec::new(), I::call(T::Void, "free", vec![(T::Ptr, buffer)])),
+    }
 }
 
 pub(crate) fn emit_vector_index(
@@ -703,62 +747,17 @@ pub(crate) fn emit_copy_elements(
     target: O,
     source: O,
 ) {
+    if let Some(elements) = struct_elements::elements(module, ty) {
+        elements.emit_copy(text, &target, source);
+        return;
+    }
     if let Some(nest) = nest(ty) {
         nest.emit_copy(text, &target, source);
         return;
     }
-    let Some((array, count)) = fixed_vector_array(ty) else {
+    let Some((array, _)) = fixed_vector_array(ty) else {
         return;
     };
-    if let Type::Vector { element, .. } = ty
-        && let Some(owner) = struct_owner(module, element)
-    {
-        for i in 0..count {
-            let tag = text.fresh_tag();
-            let dst_slot = format!("cpdstslot{tag}");
-            let src_slot = format!("cpsrcslot{tag}");
-            text.assign(
-                dst_slot.clone(),
-                I::gep(T::Ptr, target.clone(), vec![(T::I32, O::uint(i))]),
-            );
-            text.assign(
-                src_slot.clone(),
-                I::gep(T::Ptr, source.clone(), vec![(T::I32, O::uint(i))]),
-            );
-            let dst_ptr = format!("cpdstptr{tag}");
-            let src_ptr = format!("cpsrcptr{tag}");
-            text.assign(dst_ptr.clone(), I::load(T::Ptr, O::reg(dst_slot)));
-            text.assign(src_ptr.clone(), I::load(T::Ptr, O::reg(src_slot)));
-            let is_null = format!("cpnull{tag}");
-            text.assign(
-                is_null.clone(),
-                I::icmp(ICmpCond::Eq, T::Ptr, O::reg(src_ptr.clone()), O::null()),
-            );
-            let safe_src = format!("cpsafesrc{tag}");
-            text.assign(
-                safe_src.clone(),
-                I::select(
-                    O::reg(is_null.clone()),
-                    T::Ptr,
-                    O::reg(dst_ptr.clone()),
-                    O::reg(src_ptr),
-                ),
-            );
-            let copy_witness = arc_runtime::struct_copy_witness_name(&owner);
-            let destroy_witness = arc_runtime::struct_destroy_witness_name(&owner);
-            text.emit(I::call(
-                T::Void,
-                &destroy_witness,
-                vec![(T::Ptr, O::reg(dst_ptr.clone()))],
-            ));
-            text.emit(I::call(
-                T::Void,
-                &copy_witness,
-                vec![(T::Ptr, O::reg(dst_ptr)), (T::Ptr, O::reg(safe_src))],
-            ));
-        }
-        return;
-    }
     let tag = text.fresh_tag();
     let size = I::gep(array.clone(), O::null(), vec![(T::I32, O::int(1))]);
     text.assign(format!("vsize{tag}"), size);
@@ -787,55 +786,29 @@ pub(crate) fn emit_vector_storage(
     slot: usize,
     ty: &Type,
     references: bool,
+    state: &mut EmissionState,
 ) {
     let Some((array, count)) = fixed_vector_array(ty) else {
         return;
     };
-    let array = array.clone();
-    let storage = O::reg(format!("vstore{slot}"));
-    text.entry_alloca(format!("vstore{slot}"), array.clone());
-    text.emit(I::store(
-        array.clone(),
-        O::zero_initializer(),
-        storage.clone(),
-    ));
-    if let Some(nest) = nest(ty) {
-        nest.emit_copy(text, &storage, O::null());
-    }
-    if let Type::Vector { element, .. } = ty
-        && let Some(owner) = struct_owner(module, element)
-    {
-        let bytes = class_instance_bytes(module, &owner);
-        let total_bytes = count.saturating_mul(bytes);
-        let array_bytes = T::Array(
-            usize::try_from(total_bytes)
-                .unwrap_or_else(|_| panic!("{}", bn_catalog::text("llvm", "msg.fits_usize_3"))),
-            Box::new(T::I8),
-        );
-        let struct_data = format!("vstructdata{slot}");
-        text.entry_alloca(struct_data.clone(), array_bytes.clone());
+    let (name, kept) = (format!("vstore{slot}"), format!("vprev{slot}"));
+    let storage = O::reg(&name);
+    if struct_elements::reserve(text, module, &name, ty, state) {
+        if references {
+            struct_elements::reserve(text, module, &kept, ty, state);
+        }
+    } else {
+        text.entry_alloca(name, array.clone());
         text.emit(I::store(
-            array_bytes,
+            array.clone(),
             O::zero_initializer(),
-            O::reg(struct_data.clone()),
+            storage.clone(),
         ));
-        for i in 0..count {
-            let elem_ptr = format!("vstructelem{slot}_{i}");
-            let offset = i.saturating_mul(bytes);
-            text.assign(
-                elem_ptr.clone(),
-                I::gep(
-                    T::I8,
-                    O::reg(struct_data.clone()),
-                    vec![(T::I64, O::uint(offset))],
-                ),
-            );
-            let elem_slot = format!("vstructslot{slot}_{i}");
-            text.assign(
-                elem_slot.clone(),
-                I::gep(T::Ptr, storage.clone(), vec![(T::I32, O::uint(i))]),
-            );
-            text.emit(I::store(T::Ptr, O::reg(elem_ptr), O::reg(elem_slot)));
+        if let Some(nest) = nest(ty) {
+            nest.emit_copy(text, &storage, O::null());
+        }
+        if references {
+            text.entry_alloca(kept, array);
         }
     }
     emit_fat(
@@ -847,9 +820,6 @@ pub(crate) fn emit_vector_storage(
     );
     let fat = O::reg(format!("vinitlen{slot}"));
     text.emit(I::store(vector_ty(), fat, O::reg(format!("s{slot}"))));
-    if references {
-        text.entry_alloca(format!("vprev{slot}"), array);
-    }
 }
 
 /// Before a store replaces a vector whose elements hold references: moves

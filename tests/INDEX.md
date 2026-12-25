@@ -181,6 +181,12 @@ Type: parity. When: bucket close and CI. Status: wired. The objects of a
 vector field end once when a function returns the `STRUCT` to a binding, an
 assignment, an argument, a loop or nowhere.
 
+### `struct_elements` — vectors of `STRUCT`s
+
+Type: parity. When: bucket close and CI. Status: wired. Each element of a
+vector of one or more dimensions is a value of its own: made by its own
+default, copied when the vector is stored, passed or returned, and ended once.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket

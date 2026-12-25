@@ -72,7 +72,7 @@ pub(crate) fn lower_ownership_emission(
                     && matches!(ty, Type::Vector { .. }))
                     || analysis.previous_field_vector_storage.contains(value)
                 {
-                    emit_free_vector_buffer(text, *value);
+                    emit_free_vector_buffer(text, module, *value, ty);
                 }
             }
             if analysis.previous_struct_storage.contains(value)
@@ -277,6 +277,7 @@ pub(crate) fn lower_ownership_emission(
                 if matches!(ty, Type::Vector { .. }) {
                     vectors::emit_vector_field_store(
                         text,
+                        module,
                         fieldptr,
                         value_op,
                         ty,

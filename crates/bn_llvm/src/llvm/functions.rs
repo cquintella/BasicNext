@@ -27,7 +27,6 @@ pub(crate) fn analyze_reachable<'a>(
     module: &'a Module,
     start: &'a Function,
 ) -> Result<Vec<(&'a Function, LoweringAnalysis<'a>)>, LoweringError> {
-    analysis::validate_struct_layouts(module)?;
     let module_functions = module
         .functions
         .iter()
@@ -109,6 +108,18 @@ pub(crate) fn analyze_reachable<'a>(
                             if let Some(function) = module.function_of_kind(kind, type_name) {
                                 stack.push(function);
                             }
+                        }
+                    }
+                    // Each `STRUCT` element runs its own default.
+                    Instruction::Default {
+                        ty: Type::Vector { element, .. },
+                        ..
+                    } => {
+                        if let Some(owner) = struct_owner(module, element)
+                            && let Some(default) =
+                                module.function_of_kind(FunctionKind::Default, &owner)
+                        {
+                            stack.push(default);
                         }
                     }
                     Instruction::EnsureClass { class, .. } => {
@@ -198,6 +209,7 @@ pub(crate) fn emit_function(
         next_synthetic_value: first_unused_value(function, analysis.values.keys().copied()),
         contains_runs: frame.is_some(),
         leaves_run: false,
+        element_storages: Vec::new(),
     };
     // `Start` never runs in a task: its exits end the program.
     let frame = frame.filter(|_| !is_start);
@@ -279,17 +291,20 @@ pub(crate) fn emit_function(
                 if let Instruction::Call {
                     destination, ty, ..
                 } = instruction
-                    && let Some((array, _)) =
-                        vectors::returned_vector(ty).and_then(vectors::fixed_vector_array)
+                    && let Some(vector) = vectors::returned_vector(ty)
+                    && let Some((array, _)) = vectors::fixed_vector_array(vector)
                 {
-                    text.assign(format!("vret{}", destination.0), I::alloca(array));
+                    let name = format!("vret{}", destination.0);
+                    if !struct_elements::reserve(text, module, &name, vector, &mut state) {
+                        text.assign(name, I::alloca(array));
+                    }
                 }
+                struct_elements::reserve_instruction(text, module, instruction, &mut state);
             }
             // Vector literals reserve storage at function entry so loops do not grow the stack.
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
                 if let Instruction::Vector {
                     destination,
-                    values: elements,
                     ty:
                         Type::Vector {
                             element,
@@ -306,24 +321,12 @@ pub(crate) fn emit_function(
                             dimensions: dimensions[1..].to_vec(),
                         }
                     };
-                    if let Some(elem) = llvm_type(&stored_type) {
+                    if struct_owner(module, &stored_type).is_none()
+                        && let Some(elem) = llvm_type(&stored_type)
+                    {
                         let len = u32::try_from(dimensions[0]).unwrap_or(0);
                         let array = T::Array(len as usize, Box::new(elem));
-                        let dest = destination.0;
-                        text.assign(format!("vecdata{dest}"), I::alloca(array));
-                        if let Some(owner) = struct_owner(module, &stored_type) {
-                            let bytes = class_instance_bytes(module, &owner);
-                            let struct_bytes = T::Array(
-                                usize::try_from(bytes).unwrap_or_else(|_| {
-                                    panic!("{}", bn_catalog::text("llvm", "msg.fits_usize_2"))
-                                }),
-                                Box::new(T::I8),
-                            );
-                            for index in 0..elements.len() {
-                                let copy = format!("vecstructcopy{dest}_{index}");
-                                text.assign(copy, I::alloca(struct_bytes.clone()));
-                            }
-                        }
+                        text.assign(format!("vecdata{}", destination.0), I::alloca(array));
                     }
                 }
             }
@@ -356,6 +359,7 @@ pub(crate) fn emit_function(
                     symbol_names[symbol],
                     ty,
                     arc_ops::holds_references(module, ty),
+                    &mut state,
                 );
                 if (matches!(ty, Type::Alternative(types) if types.iter().any(|item| matches!(item, Type::Null)))
                     || is_class_type(module, ty))

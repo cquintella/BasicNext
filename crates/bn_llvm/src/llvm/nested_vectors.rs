@@ -12,6 +12,9 @@ use bn_types::Type;
 use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::{handle_result_ty, llvm_type, status_pointer_ty, vector_ty};
 
+/// The field of [`Nest::storage`] that holds the elements.
+pub(crate) const NEST_ELEMENTS_FIELD: i64 = 1;
+
 /// A fixed vector of rank ≥ 2: its dimensions and LLVM element type.
 pub(crate) struct Nest<'a> {
     dimensions: &'a [u64],
@@ -100,9 +103,9 @@ impl Nest<'_> {
         ])
     }
 
-    /// The constant of a global storage named `global`, its rows already
-    /// linked: a `STATIC` is readable before its first store.
-    pub(crate) fn linked_constant(&self, global: &str) -> O {
+    /// The constant of a global storage named `global` with these `elements`,
+    /// its rows already linked: a `STATIC` is readable before its first store.
+    pub(crate) fn linked_constant(&self, global: &str, elements: O) -> O {
         let storage = self.storage();
         let base = global.trim_start_matches('@').to_owned();
         let at = |field: i64, index: u64| O::ConstGep {
@@ -134,11 +137,7 @@ impl Nest<'_> {
         let T::Struct(fields) = storage.clone() else {
             unreachable!()
         };
-        let values = [
-            O::array(rows),
-            O::zero_initializer(),
-            self.dimension_values(),
-        ];
+        let values = [O::array(rows), elements, self.dimension_values()];
         O::ConstStruct(fields.into_iter().zip(values).collect())
     }
 

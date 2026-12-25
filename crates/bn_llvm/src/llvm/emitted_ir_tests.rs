@@ -231,7 +231,7 @@ fn an_alternative_is_a_tagged_triple_whose_tag_names_the_member() {
 }
 
 #[test]
-fn core_vector_1_string_elements_use_string_ownership_in_struct_witnesses() {
+fn core_vector_1_string_elements_of_a_struct_are_counted_by_the_ir_alone() {
     let ir = verified_ir(
         r"
 STRUCT Labels
@@ -244,20 +244,17 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ",
     );
-    let copy = function_body(&ir, "define private void @__bn_copy_L");
-    let destroy = function_body(&ir, "define private void @__bn_destroy_L");
-    assert!(
-        copy.contains("call void @__bn_retain_vector_elements_"),
-        "{copy}"
-    );
-    assert!(
-        destroy.contains("call void @__bn_release_vector_elements_"),
-        "{destroy}"
-    );
-    let retain = function_body(&ir, "define private void @__bn_retain_vector_elements_");
-    let release = function_body(&ir, "define private void @__bn_release_vector_elements_");
-    assert!(retain.contains("call i32 @bn_rt_str_retain"), "{retain}");
-    assert!(release.contains("call i32 @bn_rt_str_release"), "{release}");
+    // The IR counts the elements where the value starts and ends; the
+    // functions that copy and end the storage count nothing.
+    for storage in ["copy", "destroy"] {
+        let body = function_body(
+            &ir,
+            &format!("define private void @__bn_{storage}_storage_L"),
+        );
+        assert!(!body.contains("@bn_rt_str_"), "{body}");
+    }
+    let start = function_body(&ir, "define i32 @main(");
+    assert!(start.contains("call i32 @bn_rt_str_release"), "{start}");
 }
 
 #[test]
@@ -287,7 +284,7 @@ END FUNCTION
 }
 
 #[test]
-fn a_struct_field_with_a_matrix_of_structs_is_rejected_on_native() {
+fn a_struct_field_with_a_matrix_of_structs_is_supported_on_native() {
     let source = r"
 STRUCT Pair
     left AS INTEGER
@@ -307,11 +304,12 @@ END FUNCTION
     let graph = load_with_overlays(&entry, &mut session, &overlays).expect("load the program");
     let models = analyze_modules(&graph).expect("analyze the program");
     let validated = lower_graph_validated(&graph, &models).expect("lower the program");
-    let err = crate::lower_validated_module_for_target(&validated)
-        .expect_err("a matrix of STRUCT in a STRUCT must fail on native");
+    let ir = crate::lower_validated_module_for_target(&validated)
+        .expect("a matrix of STRUCT in a STRUCT is supported on native");
+    let copy = function_body(&ir, "define private void @__bn_copy_matrix_storage_Grid_0");
     assert!(
-        err.contains("multidimensional vector field in STRUCT"),
-        "{err}"
+        copy.contains("call void @__bn_elements_copy_Pair"),
+        "{copy}"
     );
 }
 
@@ -350,9 +348,5 @@ END FUNCTION
     assert!(
         rendered.contains("call ptr @bn_rt_alloc_checked(i64 18446744073709551615)"),
         "expected overflow fallback u64::MAX in copy witness:\n{rendered}"
-    );
-    assert!(
-        rendered.contains("define private void @__bn_release_vector_elements_Labels_0"),
-        "expected vector element release witness without panic:\n{rendered}"
     );
 }

@@ -20,8 +20,7 @@ pub(crate) fn emit_preamble(
     needs_na: bool,
     calls_policy: bool,
 ) {
-    let uses_arc = functions.iter().any(|(_, analysis)| analysis.uses_arc)
-        || super::arc_runtime::witnesses_use_arc(module);
+    let uses_arc = functions.iter().any(|(_, analysis)| analysis.uses_arc);
     // A STOP outside Start, and the `$stopping` checks after calls, share
     // two globals (0.7.md, "`STOP`").
     let may_stop = functions.iter().any(|(function, analysis)| {

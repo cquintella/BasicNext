@@ -87,7 +87,9 @@ fn emit_element_store(
     let base = O::reg(format!("{prefix}ptr{tag}"));
     let at = vec![(T::I32, index.clone())];
     text.assign(format!("{prefix}slot{tag}"), I::gep(elem.clone(), base, at));
-    if let Some(previous) = previous.filter(|_| struct_owner(module, elem_ty).is_none()) {
+    if let Some(previous) = previous.filter(|_| {
+        struct_owner(module, elem_ty).is_none() && !matches!(elem_ty, Type::Vector { .. })
+    }) {
         text.assign(
             format!("v{}", previous.0),
             I::load(elem.clone(), slot.clone()),
@@ -98,6 +100,11 @@ fn emit_element_store(
         let dest_ptr = format!("{prefix}destptr{tag}");
         let src_ptr = format!("{prefix}srcptr{tag}");
         text.assign(dest_row.clone(), I::load(vector_ty(), slot));
+        if let Some(previous) = previous {
+            // The store writes over the elements the IR releases after it.
+            let row = O::reg(&dest_row);
+            struct_elements::emit_keep_row(text, module, elem_ty, previous.0, &row);
+        }
         text.assign(
             dest_ptr.clone(),
             I::extract(vector_ty(), O::reg(dest_row), 0),

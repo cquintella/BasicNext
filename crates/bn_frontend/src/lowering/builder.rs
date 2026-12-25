@@ -185,6 +185,9 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // Each `STRUCT` element runs its own default, which may `STOP`.
+        let runs_defaults = matches!(&ty, Type::Vector { element, .. }
+            if self.struct_default_name(element).is_some());
         self.emit(Instruction::Default {
             destination,
             ty,
@@ -192,6 +195,9 @@ impl<'a> Builder<'a> {
             dynamic_dimensions: dynamic_dimensions.into(),
             span,
         });
+        if runs_defaults {
+            self.stop_check(span);
+        }
         Ok(destination)
     }
 

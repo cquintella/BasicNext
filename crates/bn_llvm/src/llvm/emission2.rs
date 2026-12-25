@@ -436,6 +436,7 @@ pub(crate) fn cleanup_owned_memory(
             vec![(LlvmType::Ptr, reg(pointer))],
         ));
     }
+    struct_elements::emit_frame_end(text, module, state);
     let mut dynamic_vectors = analysis
         .dynamic_vector_defaults
         .iter()
