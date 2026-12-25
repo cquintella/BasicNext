@@ -7,26 +7,23 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
+#[path = "../../../../tests/support/unique_directory.rs"]
+mod unique_directory;
 
 /// A directory under the system temporary folder that is removed, with its
 /// content (`*.bnbuild.log` included), when the value drops, also when the
 /// test fails.
-pub struct TestDirectory(PathBuf);
+pub(crate) struct TestDirectory(PathBuf);
 
 impl TestDirectory {
     /// `label` becomes part of the name; a label with a space forces a server
     /// to decode the editor's file URI.
-    pub fn new(label: &str) -> Self {
-        let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{label}-{}-{id}", std::process::id()));
-        fs::create_dir(&path).expect("create test directory");
-        Self(path)
+    pub(crate) fn new(label: &str) -> Self {
+        Self(unique_directory::create(label).expect("create test directory"))
     }
 
-    pub fn join(&self, name: &str) -> PathBuf {
+    pub(crate) fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }

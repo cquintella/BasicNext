@@ -108,8 +108,7 @@ fn test_subsequent_success_clears_transient_error() {
 
 #[test]
 fn test_save_excludes_transient_error() {
-    let temp_dir = std::env::temp_dir();
-    let path = temp_dir.join("bnr_test_history.txt");
+    let path = std::env::temp_dir().join(format!("bnr_test_history_{}.txt", std::process::id()));
 
     let mut h1 = BnrHistory::new();
     h1.record_success("LET a = 100").unwrap();

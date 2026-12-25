@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -23,7 +22,8 @@ pub(crate) const END_WAIT: Duration = Duration::from_secs(5);
 /// How long a looping program runs before the client goes away.
 pub(crate) const RUN_BEFORE_DISCONNECT: Duration = Duration::from_millis(300);
 
-pub(crate) static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
+#[path = "../../../../tests/support/unique_directory.rs"]
+mod unique_directory;
 
 /// A directory under the system temporary folder, removed with its
 /// content when the value drops, also when the test fails.
@@ -31,10 +31,7 @@ pub(crate) struct TestDirectory(pub(crate) PathBuf);
 
 impl TestDirectory {
     pub(crate) fn new(label: &str) -> Self {
-        let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("{label}-{}-{id}", std::process::id()));
-        std::fs::create_dir(&path).expect("create test directory");
-        Self(path)
+        Self(unique_directory::create(label).expect("create test directory"))
     }
 
     /// Writes `source` to `name` and returns its canonical path, the

@@ -146,7 +146,7 @@ fn elf64_archive_reads_symbols_and_library_info() {
     obj[sh3 + 32..sh3 + 40].copy_from_slice(&u64_of(strtab.len()).to_le_bytes());
 
     let archive = make_gnu_archive("info.o/", &obj, &[sym_name]);
-    let path = std::env::temp_dir().join("bn-test-elf64-info.a");
+    let path = std::env::temp_dir().join(format!("bn-test-elf64-info-{}.a", std::process::id()));
     fs::write(&path, archive).expect("write elf archive");
     let syms = archive_defined_symbols(&path).expect("read elf symbols");
     assert_eq!(syms.get(sym_name).map(String::as_str), Some("info.o"));
@@ -213,7 +213,7 @@ fn macho64_archive_reads_symbols_and_library_info() {
     obj[stroff as usize..stroff as usize + strtab.len()].copy_from_slice(&strtab);
 
     let archive = make_bsd_archive("info.o", &obj, &[raw_sym, "_vendor_xyz_sum_pair"]);
-    let path = std::env::temp_dir().join("bn-test-macho64-info.a");
+    let path = std::env::temp_dir().join(format!("bn-test-macho64-info-{}.a", std::process::id()));
     fs::write(&path, archive).expect("write macho archive");
     let syms = archive_defined_symbols(&path).expect("read macho symbols");
     assert_eq!(
@@ -277,7 +277,7 @@ fn coff_archive_reads_symbols_and_library_info() {
     obj[strtab_off as usize..strtab_off as usize + strtab.len()].copy_from_slice(&strtab);
 
     let archive = make_gnu_archive("info.obj/", &obj, &[sym_name]);
-    let path = std::env::temp_dir().join("bn-test-coff-info.lib");
+    let path = std::env::temp_dir().join(format!("bn-test-coff-info-{}.lib", std::process::id()));
     fs::write(&path, archive).expect("write coff archive");
     let syms = archive_defined_symbols(&path).expect("read coff symbols");
     assert_eq!(syms.get(sym_name).map(String::as_str), Some("info.obj"));
@@ -294,7 +294,10 @@ fn bsd_archive_accepts_more_than_65536_symbols_via_seek() {
     let names: Vec<String> = (0..count).map(|i| format!("_s{i}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     let archive = make_bsd_archive("many.o", b"obj", &refs);
-    let path = std::env::temp_dir().join("bn-test-macho-many-symbols.a");
+    let path = std::env::temp_dir().join(format!(
+        "bn-test-macho-many-symbols-{}.a",
+        std::process::id()
+    ));
     fs::write(&path, archive).expect("write large symdef archive");
     let syms = archive_defined_symbols(&path).expect("read >65536 symbols");
     assert_eq!(syms.len(), count);
