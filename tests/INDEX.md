@@ -37,6 +37,7 @@ two modules below.
 
 | Module | File | What it holds |
 | --- | --- | --- |
+| `abi_exports` | `gates/abi_exports.rs` | Every runtime export is reached or listed. List: `abi_exports.list`. |
 | `binding_table` | `gates/binding_table.rs` | Binding table against the module. |
 | `binding_table_descriptor` | `gates/binding_table_descriptor.rs` | Descriptor file against exports and signatures. |
 | `callee_names` | `gates/callee_names.rs` | Callee names in the IR. |
@@ -153,6 +154,14 @@ too.
 Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
 threads open 1600 terminals and run 200 children: each test keeps its own
 terminal. `support/pty.rs` is the only place that opens one.
+
+### `gate_members` — the frontend boundary in every member
+
+Type: integration, spawns the real checkers and `cargo tree`. When: bucket
+close and CI. Status: wired. Names the frontend in every workspace member and
+expects a refusal in each one outside the seven that work on source; then gives
+`bn_rt`, `bn_interp`, `bn_llvm` and `bn_distribution` a dependency that reaches
+the frontend through another crate, one at a time.
 
 ### `gate_mutations` — mutation tests of the gate checkers
 
@@ -308,7 +317,6 @@ Type: conformance. When: bucket close. Status: wired. The `.bn` files in
 | Module | File | What it holds |
 | --- | --- | --- |
 | `host_conformance` | `host/host_conformance.rs` | Every `host/*.bn` program. |
-| `abi_exports` | `host/abi_exports.rs` | Runtime exports. List: `abi_exports.list`. |
 
 ### `values` — value model
 

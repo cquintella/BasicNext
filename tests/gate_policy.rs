@@ -48,6 +48,7 @@ const LIMITS_MANIFEST: &str = "crates/bn_limits/Cargo.toml";
 const DEPENDENCIES: &str = "[dependencies]\n";
 const VALUE: &str = "crates/bn_value/src/lib.rs";
 const IR_MODEL: &str = "crates/bn_ir/src/model.rs";
+const RUNTIME_ABI: &str = "crates/bn_llvm/src/llvm/runtime_abi.rs";
 const LLVM_LAYOUT: &str = "crates/bn_llvm/src/llvm/layout.rs";
 const SPEC: &str = "language/0.7/0.7.md";
 const HOST_NET: &str = "language/0.7/host-net.md";
@@ -321,6 +322,22 @@ const COMMAND_AND_SHELL: &[GateSpec] = &[
 
 /// Rules of the `gates` target that read the tree.
 const TREE_RULES: &[GateSpec] = &[
+    GateSpec {
+        id: "ABI-EXPORTS-REACHED",
+        owner: gates("abi_exports::every_bn_rt_export_is_reached_or_listed"),
+        violation: &[Step::ReplaceAll(
+            RUNTIME_ABI,
+            "bn_rt_console_beep",
+            "gate_probe_beep",
+        )],
+        component: "bn_rt_console_beep",
+        member: Member::FixedScope("src/lib.rs", "pub fn probe() {}\n"),
+        stale: Stale::Configuration(&[Step::Append(
+            "tests/abi_exports.list",
+            "bn_rt_gate_probe\tpending\ta gate probe\n",
+        )]),
+        unavailable: Unavailable::Steps(&[Step::Remove("tests/abi_exports.list")]),
+    },
     GateSpec {
         id: "ABI-SDK-PUBLIC-SERVICES",
         owner: gates("abi_sdk::standalone_provider_uses_only_public_core_services"),

@@ -130,10 +130,10 @@ const MUTANTS: &[Mutant] = &[
         outcome: "moved violation",
     },
     Mutant {
-        name: "a workspace member outside the scope lists is not scanned",
+        name: "a workspace member outside the frontend users is not scanned",
         kind: Kind::SkipDirectory,
         file: FORBIDDEN_DEPS,
-        from: "    listed \"$member\" && continue\n",
+        from: "    uses_frontend \"$member\" && continue\n",
         to: "    continue\n",
         rule: "DEPS-BACKEND-FRONTEND",
         case: CaseId::C4,

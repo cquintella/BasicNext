@@ -57,6 +57,8 @@ mod text_literals;
 #[path = "gates/unsafe_locations.rs"]
 mod unsafe_locations;
 
+#[path = "gates/abi_exports.rs"]
+mod abi_exports;
 #[path = "gates/abi_sdk.rs"]
 mod abi_sdk;
 #[path = "gates/distribution.rs"]

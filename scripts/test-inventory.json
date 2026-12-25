@@ -1476,7 +1476,7 @@
     }
   ],
   "targets": {
-    "abi_exports": "host",
+    "abi_exports": "gates",
     "alternatives_matrix": "values",
     "arc_differential": "values",
     "bn": "gates",

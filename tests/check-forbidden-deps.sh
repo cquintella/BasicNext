@@ -167,3 +167,17 @@ if ! grep -qx bn_frontend <<< "$bnc_dependencies"; then
   exit 1
 fi
 echo "bnc web-runtime dependency gate (AC9) passed"
+
+# What a compiled program or the interpreter core links never reaches the
+# frontend, through any crate. The scan above reads names, so it cannot see an
+# edge that passes through a crate allowed to use the frontend. Dev-dependencies
+# stay out: Cargo links them into tests only.
+for package in bn_rt bn_interp bn_llvm bn_distribution; do
+  linked=$(cd "$repo_root" && cargo tree --locked -p "$package" -e normal --prefix none --format '{p}') \
+    || { echo "cargo tree failed for $package" >&2; exit 1; }
+  if grep -q '^bn_frontend ' <<< "$linked"; then
+    gate_reject DEPS-RUNTIME-FRONTEND "$package reaches bn_frontend through its dependencies"
+  fi
+done
+((GATE_STATUS == 0)) || exit 1
+echo "runtime members reach no frontend"
