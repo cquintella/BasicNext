@@ -26,9 +26,7 @@ calls also return `EOF`.
 expressions included, and writes the text to standard error, unbuffered.
 Before it writes, everything `PRINT` buffered on standard output is flushed,
 so `PRINT` and `EPRINT` lines keep program order when both streams reach the
-same terminal. TODO (normative gap): what a failed write does is not
-specified for `PRINT` either, and the backends differ; `EPRINT` follows the
-rule `PRINT` gets. Where each host sends it:
+same terminal. Where each host sends it:
 
 | Host | `EPRINT` text goes to |
 |---|---|
@@ -37,6 +35,16 @@ rule `PRINT` gets. Where each host sends it:
 | `bni eval --session` | the turn answer's `"stderr"` field, in order; `PRINT` fills `"stdout"` |
 | `bni dap` | an `output` event with category `stderr` ([ide-tooling.md](ide-tooling.md)) |
 | Jupyter kernel | a `stderr` stream message |
+
+A program that cannot print ends with an error (BDFL decision, 2026-12-25).
+When the text of `PRINT` or `EPRINT` cannot be written, the program stops with
+the runtime error `OUTPUT_ERROR` and a non-zero status, on every backend: the
+reader of a pipe left, the disk is full, or the stream was already closed when
+the program started. Output may be buffered, so the statement that stops is the
+one that finds the failure, which may come after the one whose text was lost; a
+failure found only when the program ends still gives the error and the non-zero
+status. Text sent to a null device is written, not lost. A program that prints
+nothing does not fail because a stream is closed.
 
 `PRINT` renders booleans and special values as `TRUE`, `FALSE`, `NAN`, `INF`,
 `-INF`, `NULL`, `NA`, and `EOF`. Strings have no quotes. Finite floats use the

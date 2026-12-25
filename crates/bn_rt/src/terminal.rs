@@ -499,33 +499,35 @@ fn register_atexit(hook: extern "C" fn()) {
     unsafe { libc::atexit(hook) };
 }
 
-/// Makes a write to a pipe or a socket whose other end left an error of that
-/// write in a compiled program, as under `bni`. Standard output and standard
-/// error still end the program: see [`end_by_broken_pipe`].
-pub(crate) fn ignore_broken_pipe() {
-    #[cfg(unix)]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            posix_signal::ignore_broken_pipe();
-            register_atexit(flush_at_exit);
-        });
-    }
+/// Prepares the output of a compiled program: a write to a pipe or a socket whose
+/// other end left is an error of that write, as under `bni`, and text that is
+/// lost when the program ends gives it an error status.
+pub(crate) fn prepare_output() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        #[cfg(unix)]
+        posix_signal::ignore_broken_pipe();
+        register_atexit(flush_at_exit);
+    });
 }
 
-/// Flushes standard output while a closed pipe can still end the program; the
-/// C library's own flush, after this one, would drop the failure.
-#[cfg(unix)]
+/// The status of a program that ends by a runtime error.
+const ERROR_STATUS: libc::c_int = 1;
+
+/// Flushes standard output while a failure can still change the status; the C
+/// library's own flush, after this one, would drop it.
+#[allow(
+    unsafe_code,
+    reason = "ends the process inside an exit handler; no safe API"
+)]
 extern "C" fn flush_at_exit() {
     let _ = crate::console::libc_fflush();
-}
-
-/// Ends a compiled program whose standard output or standard error lost its
-/// reader, as the default action of `SIGPIPE` does. Returns where that signal
-/// was not set aside by [`ignore_broken_pipe`].
-pub(crate) fn end_by_broken_pipe() {
-    #[cfg(unix)]
-    posix_signal::end_by_broken_pipe();
+    // A program that already stopped has its report and its status.
+    if !crate::trap_abi::has_trapped() && crate::console::report_lost_output() {
+        // SAFETY: `_exit` takes an integer and does not return. The handlers
+        // registered after this one have run, and the streams are flushed.
+        unsafe { libc::_exit(ERROR_STATUS) };
+    }
 }
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).

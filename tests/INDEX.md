@@ -162,6 +162,13 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `print_failure` — a program that cannot print
+
+Type: parity, in the three modes, Unix only. When: bucket close and CI. Status:
+wired. A stream closed before the start, a reader that left and a full output
+end the program with an error; the null device, and a program that prints
+nothing, do not.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket

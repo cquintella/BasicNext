@@ -251,12 +251,12 @@ pub extern "C" fn bn_abi_program_context() -> *const bn_ctx {
 /// the slot exists before user code (`allows` still reads the live policy).
 /// A malformed input is reported on stderr and returns `POLICY_INVALID`;
 /// emitted `Start` then calls `bn_rt_policy_check`, which stops the process.
-/// It is the first call of the program, so it also sets `SIGPIPE` aside.
+/// It is the first call of the program, so it also prepares the output.
 #[allow(unsafe_code, reason = "C ABI export called by emitted Start")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_init(version: u32, ceiling: u64) -> i32 {
     crate::ffi_boundary_abi::guarded(crate::policy::POLICY_INVALID, || {
-        crate::terminal::ignore_broken_pipe();
+        crate::terminal::prepare_output();
         let status = crate::policy::install_artifact_policy(version, ceiling);
         if status == crate::policy::POLICY_OK {
             let _ = bn_abi_program_context();

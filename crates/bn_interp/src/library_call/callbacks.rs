@@ -41,13 +41,13 @@ pub(crate) fn flush_captured_output(
         return;
     }
     if let Some(notice) = taken.dropped_notice() {
-        let _ = std::io::stderr().lock().write_all(notice.as_bytes());
+        let _ = bn_rt::StandardStream::Error.write_all(notice.as_bytes());
     }
     for (error, bytes) in taken.parts {
         if error {
-            let _ = std::io::stderr().lock().write_all(&bytes);
+            let _ = bn_rt::StandardStream::Error.write_all(&bytes);
         } else {
-            let mut stdout = std::io::stdout().lock();
+            let mut stdout = bn_rt::StandardStream::Output;
             let _ = stdout.write_all(&bytes);
             let _ = stdout.flush();
         }

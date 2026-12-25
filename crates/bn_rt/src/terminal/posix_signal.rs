@@ -67,9 +67,6 @@ static SAVED: SavedModes = SavedModes(UnsafeCell::new(MaybeUninit::uninit()));
 const TERMINATION_SIGNALS: [libc::c_int; 4] =
     [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
 
-/// This program set `SIGPIPE` aside itself: its parent did not ask for that.
-static BROKEN_PIPE_SET_ASIDE: AtomicBool = AtomicBool::new(false);
-
 /// Ignores `SIGPIPE`, so a write to a pipe or a socket whose other end left is
 /// an error its caller receives, not the silent end of the program. The main
 /// of a Rust program does this; the main `bnc` emits is not one. A disposition
@@ -81,14 +78,6 @@ pub(super) fn ignore_broken_pipe() {
     let read = unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &raw mut current) };
     if read == 0 && current.sa_sigaction == libc::SIG_DFL {
         set_disposition(libc::SIGPIPE, libc::SIG_IGN);
-        BROKEN_PIPE_SET_ASIDE.store(true, Ordering::Release);
-    }
-}
-
-/// Ends the program by `SIGPIPE` if [`ignore_broken_pipe`] set it aside.
-pub(super) fn end_by_broken_pipe() {
-    if BROKEN_PIPE_SET_ASIDE.load(Ordering::Acquire) {
-        raise_default(libc::SIGPIPE);
     }
 }
 

@@ -565,13 +565,125 @@ pub fn libc_fflush() -> io::Result<()> {
     }
 }
 
-/// `error` of a write to standard output or standard error. A closed pipe
-/// ends a compiled program here: nobody reads what it prints.
+/// The first failure of a write to a standard stream. A program that lost text
+/// ends with an error (console.md, "Stream macros"), also when no statement is
+/// left to stop at.
+static LOST_OUTPUT: Mutex<Option<io::Error>> = Mutex::new(None);
+
+/// Keeps `error`, of a write to a standard stream, for the end of the program.
 fn lost_output(error: io::Error) -> io::Error {
-    if error.kind() == io::ErrorKind::BrokenPipe {
-        crate::terminal::end_by_broken_pipe();
-    }
+    let kept = error
+        .raw_os_error()
+        .map_or_else(|| error.kind().into(), io::Error::from_raw_os_error);
+    LOST_OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert(kept);
     error
+}
+
+/// Reports, when the program ends with no other error, that text it printed was
+/// lost: whether it was.
+#[must_use]
+pub fn report_lost_output() -> bool {
+    let lost = LOST_OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(error) = lost else {
+        return false;
+    };
+    crate::trap_abi::write_failure(&ConsoleError::Output(error).failure());
+    true
+}
+
+/// A standard stream of the process that text of the program goes to.
+#[derive(Clone, Copy, Debug)]
+pub enum StandardStream {
+    Output,
+    Error,
+}
+
+impl StandardStream {
+    /// The number of the stream's descriptor.
+    const fn descriptor(self) -> i32 {
+        match self {
+            Self::Output => 1,
+            Self::Error => 2,
+        }
+    }
+
+    /// Refuses a stream that was closed when the process started. Its number may
+    /// name another file by now, or the null device the Rust runtime opens there.
+    fn check_open(self) -> io::Result<()> {
+        if closed_at_start::contains(self.descriptor()) {
+            return Err(lost_output(io::Error::from_raw_os_error(libc::EBADF)));
+        }
+        Ok(())
+    }
+}
+
+impl Write for StandardStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.check_open()?;
+        match self {
+            Self::Output => io::stdout().write(bytes),
+            Self::Error => io::stderr().write(bytes),
+        }
+        .map_err(lost_output)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Output => io::stdout().flush(),
+            Self::Error => io::stderr().flush(),
+        }
+        .map_err(lost_output)
+    }
+}
+
+/// Which standard streams were closed when the process started. It is read
+/// before `main`, because the runtime of a Rust program opens the null device in
+/// their place.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+#[allow(unsafe_code)] // A function the loader calls, and fcntl, have no safe API.
+mod closed_at_start {
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    /// One bit for each descriptor.
+    static CLOSED: AtomicI32 = AtomicI32::new(0);
+
+    pub(super) fn contains(descriptor: i32) -> bool {
+        CLOSED.load(Ordering::Relaxed) & (1 << descriptor) != 0
+    }
+
+    extern "C" fn note() {
+        for descriptor in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+            // SAFETY: `fcntl` with F_GETFD takes integers and touches no memory.
+            if unsafe { libc::fcntl(descriptor, libc::F_GETFD) } == -1 {
+                CLOSED.fetch_or(1 << descriptor, Ordering::Relaxed);
+            }
+        }
+    }
+
+    // SAFETY: the section holds pointers to C functions the loader calls once,
+    // before `main`; `note` allocates nothing and uses only system calls and an
+    // atomic, so it needs no part of the Rust runtime.
+    #[used]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__DATA,__mod_init_func")
+    )]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    static NOTE: extern "C" fn() = note;
+}
+
+/// The other systems start a program with every standard stream it was given.
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+mod closed_at_start {
+    pub(super) fn contains(_descriptor: i32) -> bool {
+        false
+    }
 }
 
 /// Writes `buf` to the standard output after flushing the C library's
@@ -589,6 +701,7 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
     if to_task(false, buf) {
         return Ok(());
     }
+    StandardStream::Output.check_open()?;
     libc_fflush()?;
     let mut written = 0;
     while written < buf.len() {
@@ -759,11 +872,9 @@ pub(crate) fn forward_task_output() {
 fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
     let _ = flush_process_console();
     libc_fflush()?;
-    let mut error = io::stderr().lock();
-    error
-        .write_all(bytes)
-        .and_then(|()| error.flush())
-        .map_err(lost_output)
+    let mut error = StandardStream::Error;
+    error.write_all(bytes)?;
+    error.flush()
 }
 
 /// Text a print helper produced: part of the open `PRINT`/`EPRINT` line,
@@ -834,32 +945,51 @@ pub extern "C" fn bn_rt_print_byte(byte: i32) {
 /// Ends the open line and writes it: in a task, to the task's output; an
 /// `EPRINT` line to standard error after flushing standard output; a
 /// `PRINT` line to `stdout`, the C library's standard output stream, so it
-/// keeps that stream's buffering. A failed write is not reported, as for
-/// `PRINT` in a compiled program.
+/// keeps that stream's buffering. Returns 0, or 1 after recording the failure
+/// of the write (`bn_rt_trap_report_failure` prints it).
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT; fwrite has no safe API.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) {
+pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) -> i32 {
     let Some((stream, bytes)) = LINE.try_with(RefCell::take).ok().flatten() else {
-        return;
+        return 0;
     };
     let error = stream == LINE_TO_STANDARD_ERROR;
     if to_task(error, &bytes) {
-        return;
+        return 0;
     }
-    if error {
-        let _ = write_standard_error(&bytes);
-    } else if stdout.is_null() {
-        let _ = flush_pending_console_if_any();
-        let _ = libc_write_stdout(&bytes);
+    let written = if error {
+        write_standard_error(&bytes).map_err(ConsoleError::Output)
     } else {
-        let _ = flush_pending_console_if_any();
-        // SAFETY: `bytes` is borrowed for the call and `stdout` is the C
-        // library's standard output stream the caller loaded.
-        let written = unsafe { libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) };
-        if written < bytes.len() {
-            let _ = lost_output(io::Error::last_os_error());
+        write_print_line(&bytes, stdout)
+    };
+    match written {
+        Ok(()) => 0,
+        Err(failure) => {
+            crate::emit_console_error(&failure);
+            1
         }
     }
+}
+
+/// Writes a `PRINT` line to `stdout`, or to the descriptor when it is null.
+#[allow(unsafe_code)] // fwrite has no safe API.
+fn write_print_line(bytes: &[u8], stdout: *mut libc::FILE) -> Result<(), ConsoleError> {
+    flush_pending_console_if_any()?;
+    if stdout.is_null() {
+        return libc_write_stdout(bytes).map_err(ConsoleError::Output);
+    }
+    StandardStream::Output
+        .check_open()
+        .map_err(ConsoleError::Output)?;
+    // SAFETY: `bytes` is borrowed for the call and `stdout` is the C library's
+    // standard output stream the caller loaded.
+    let written = unsafe { libc::fwrite(bytes.as_ptr().cast(), 1, bytes.len(), stdout) };
+    if written < bytes.len() {
+        return Err(ConsoleError::Output(
+            lost_output(io::Error::last_os_error()),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

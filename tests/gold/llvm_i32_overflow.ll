@@ -19,7 +19,7 @@
 declare i32 @printf(ptr, ...)
 declare void @bn_rt_print_str(ptr, i64)
 declare void @bn_rt_print_begin(i32)
-declare void @bn_rt_print_end(ptr)
+declare i32 @bn_rt_print_end(ptr)
 declare void @bn_rt_print_cstr(ptr)
 declare void @bn_rt_print_int(i64)
 declare void @bn_rt_print_uint(i64)
