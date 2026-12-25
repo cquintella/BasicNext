@@ -582,9 +582,19 @@ fn emit_trampoline(
     if ret == T::Void {
         text.emit(I::call(T::Void, symbol, dispatch_arguments));
         stop_check(text);
+    } else if !aggregate_return {
+        // A `FUNCTION` that is not `ASYNC` may return `T` alone, a success.
+        assert!(
+            task_fn.return_type.is_task_result(),
+            "validated ASYNC return type"
+        );
+        text.assign(
+            "dispatch_raw",
+            I::call(ret.clone(), symbol, dispatch_arguments),
+        );
+        stop_check(text);
+        emit_plain_result(text, &ret);
     } else {
-        // ASYNC_RETURN_TYPE: a typed task returns `T OR Error`.
-        assert!(aggregate_return, "validated ASYNC return type");
         let aggregate = function_return_llvm(&task_fn.return_type).unwrap_or_else(|| ret.clone());
         let field = |index| I::extract(aggregate.clone(), r("dispatch_raw"), index);
         text.assign(
@@ -696,6 +706,40 @@ fn emit_trampoline(
         val: Some((T::I32, O::int(0))),
     });
     text.end_function();
+}
+
+/// Writes `dispatch_raw`, a task result of type `T` without `OR Error`, to the
+/// result cell of the trampoline.
+fn emit_plain_result(text: &mut crate::ir::LlvmModule, ret: &T) {
+    let raw = O::reg("dispatch_raw");
+    let (kind, wide) = match ret {
+        T::I1 => (1, Some(CastOp::ZExt)),
+        T::Double => (3, None),
+        T::Ptr => (4, None),
+        _ => (2, Some(CastOp::SExt)),
+    };
+    let cell = crate::layout::callback_value_ty();
+    text.emit(I::store(
+        cell.clone(),
+        O::zero_initializer(),
+        O::reg("result"),
+    ));
+    text.emit(I::store(T::I32, O::int(kind), O::reg("result")));
+    text.assign(
+        "dispatch_payload",
+        I::gep(
+            cell,
+            O::reg("result"),
+            vec![(T::I64, O::int(0)), (T::I32, O::int(2))],
+        ),
+    );
+    let (ty, value) = if let Some(cast) = wide {
+        text.assign("dispatch_value", I::cast(cast, ret.clone(), raw, T::I64));
+        (T::I64, O::reg("dispatch_value"))
+    } else {
+        (ret.clone(), raw)
+    };
+    text.emit(I::store(ty, value, O::reg("dispatch_payload")));
 }
 
 /// Begins the program copy of a callback and sets its caller's `STATIC` fields

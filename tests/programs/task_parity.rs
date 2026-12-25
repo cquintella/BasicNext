@@ -268,3 +268,44 @@ END FUNCTION
         "7 seven\n2.5 TRUE\n7 seven\nTRUE TRUE\nINT32 OR Error\nseven\n",
     );
 }
+
+/// A worker that is a plain `FUNCTION` gives each result type without
+/// `OR Error`; the extremes keep their sign.
+#[test]
+fn a_plain_worker_gives_each_result_type() {
+    all_modes(
+        r#"
+FUNCTION Whole(n AS INTEGER) AS INTEGER
+    RETURN n
+END FUNCTION
+
+FUNCTION Real() AS FLOAT
+    RETURN -1.5
+END FUNCTION
+
+FUNCTION Text(n AS INTEGER) AS STRING
+    RETURN "text " + (n AS STRING)
+END FUNCTION
+
+FUNCTION Truth(value AS BOOLEAN) AS BOOLEAN
+    RETURN value
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET whole AS Task OR Error = ASYNC Whole(-2147483648)
+    LET real AS Task OR Error = ASYNC Real()
+    LET text AS Task OR Error = ASYNC Text(7)
+    LET yes AS Task OR Error = ASYNC Truth(TRUE)
+    LET no AS Task OR Error = ASYNC Truth(FALSE)
+    IF whole IS Error OR real IS Error OR text IS Error OR yes IS Error OR no IS Error THEN
+        STOP 1
+    END IF
+    PRINT AWAIT whole(5000) AS INTEGER, AWAIT real(5000) AS FLOAT
+    PRINT AWAIT text(5000) AS STRING, AWAIT text(5000) AS STRING
+    PRINT AWAIT yes(5000) AS BOOLEAN, AWAIT no(5000) AS BOOLEAN
+    PRINT AWAIT whole(5000) AS STRING IS Error
+END FUNCTION
+"#,
+        "-2147483648 -1.5\ntext 7 text 7\nTRUE FALSE\nTRUE\n",
+    );
+}
