@@ -165,6 +165,15 @@ and
 mean the program is valid but outside the current compiler subset or the
 selected target; run it with
 .BR bni (1).
+.PP
+A compiled program whose
+.B PRINT
+or
+.B EPRINT
+text cannot be written, because the reader of a pipe left, the disk is full
+or the stream was closed, ends with
+.B OUTPUT_ERROR
+(exit status 1).
 .SH ENVIRONMENT
 .TP
 .B BN_ARC_TRACE
