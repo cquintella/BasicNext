@@ -794,3 +794,78 @@ END FUNCTION
         assert_eq!(output.status.code(), Some(0), "{backend}:\n{stderr}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Group 5: a destructor's receiver gains no strong reference
+// ---------------------------------------------------------------------------
+
+/// A program whose destructor runs `escape`.
+fn escaping_program(escape: &str) -> String {
+    format!(
+        "\
+CLASS Keep
+    PUBLIC STATIC last AS Node OR NULL = NULL
+END CLASS
+
+FUNCTION Save(node AS Node) AS VOID
+    Keep.last = node
+END FUNCTION
+
+CLASS Node
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        {escape}
+        PRINT \"published\"
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET node AS Node = NEW Node()
+    PRINT node IS Node
+END FUNCTION
+"
+    )
+}
+
+#[test]
+fn a_destructor_that_stores_its_receiver_is_refused() {
+    let directory = setup_program(
+        "arc-diag-escape-static",
+        &escaping_program("Keep.last = SELF"),
+    );
+    let entry = directory.join("main.bn");
+    let mut compile = bnc();
+    compile.arg(&entry).arg("-o").arg(directory.join("program"));
+    let refused = run(&mut compile, None, TOOL_TIMEOUT).expect("run bnc");
+    for (backend, output) in [("bni", run_bni(&directory)), ("bnc", refused)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{backend} accepted the program");
+        assert!(
+            stderr.contains("error[DESTRUCTOR_RECEIVER_ESCAPE]"),
+            "{backend}:\n{stderr}"
+        );
+        assert!(output.stdout.is_empty(), "{backend} ran the program");
+    }
+}
+
+#[test]
+fn a_receiver_lent_by_its_destructor_cannot_be_kept() {
+    let directory = setup_program("arc-diag-escape-call", &escaping_program("Save(SELF)"));
+    for (backend, output) in [
+        ("bni", run_bni(&directory)),
+        ("bnc", compile_and_run_bnc(&directory)),
+    ] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{backend} kept the object");
+        assert!(
+            stderr.contains("error[DESTRUCTOR_RECEIVER_ESCAPE]"),
+            "{backend}:\n{stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "TRUE\n",
+            "{backend} went on after the refusal"
+        );
+    }
+}

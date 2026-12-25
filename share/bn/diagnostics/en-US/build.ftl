@@ -1,16 +1,4 @@
 # Build diagnostics
-bnc = {$detail}
-    .title = Invalid bnc invocation
-    .code = BNC
-    .label = invalid command-line argument
-    .cause = the command line does not match bnc's options
-    .help = run `bnc --help` for the accepted options
-bnc-engine = {$detail}
-    .title = Basic Next engine could not be started
-    .code = BNC_ENGINE
-    .label = engine launch failed
-    .cause = bnc could not start the frontend or the code generator
-    .help = check the installation, then retry with --verbose
 target-unsupported-entrypoint = Target {$target} does not support this entrypoint: {$detail}
     .title = Unsupported entrypoint
     .code = TARGET_UNSUPPORTED_ENTRYPOINT

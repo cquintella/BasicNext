@@ -187,6 +187,12 @@ Type: parity. When: bucket close and CI. Status: wired. Each element of a
 vector of one or more dimensions is a value of its own: made by its own
 default, copied when the vector is stored, passed or returned, and ended once.
 
+### `diagnostic_codes` — every registered code is used
+
+Type: source gate. When: bucket close and CI. Status: wired. Each code of the
+registry of `bn_diag` has a place of the toolchain that emits it and a test that
+names it.
+
 ### `submatrix_store` — a matrix stored into a bigger one
 
 Type: parity. When: bucket close and CI. Status: wired. A store of a whole
