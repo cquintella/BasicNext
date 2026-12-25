@@ -27,6 +27,9 @@ const SCANNER: &str = "tests/check-public-references.sh";
 /// The files of `root` with a finding.
 fn files_with_findings(root: &Path) -> BTreeSet<String> {
     let output = Command::new("bash")
+        // An explicit PATH makes Windows search it before System32, whose
+        // `bash.exe` is the WSL launcher, not Git Bash.
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .current_dir(root)
         .arg(workspace_root().join(SCANNER))
         .arg("--root")
