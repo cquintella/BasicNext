@@ -155,6 +155,13 @@ Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
 threads open 1600 terminals and run 200 children: each test keeps its own
 terminal. `support/pty.rs` is the only place that opens one.
 
+### `library_callbacks` — the place of a stop between a program and a library
+
+Type: parity, in the three modes. When: bucket close and CI. Status: wired. A
+library written in BN only calls the program back: a stop in program code is
+reported in the callback, and one in a library body at the innermost call of the
+program, by name or through a FUNCTION value.
+
 ### `gate_members` — the frontend boundary in every member
 
 Type: integration, spawns the real checkers and `cargo tree`. When: bucket
