@@ -123,15 +123,15 @@ impl HostEnv {
             .fetch_add(0x9E37_79B9_7F4A_7C15, std::sync::atomic::Ordering::Relaxed)
             .max(1);
         Self {
-            arguments: self.arguments.clone(),
-            clock: self.clock.clone(),
             random_state: AtomicU64::new(seed),
-            policy: self.policy.clone(),
-            libraries: self.libraries.clone(),
-            hosts: self.hosts.clone(),
-            error_stream: self.error_stream.clone(),
-            run_failures: self.run_failures.clone(),
-            library_files: std::sync::Arc::clone(&self.library_files),
+            ..self.clone()
         }
+    }
+
+    /// Has `debugger` watch every run the program starts.
+    #[must_use]
+    pub fn with_debugger(mut self, debugger: std::sync::Arc<dyn crate::Debugger>) -> Self {
+        self.debugger = Some(debugger);
+        self
     }
 }

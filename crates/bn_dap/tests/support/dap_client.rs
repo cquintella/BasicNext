@@ -4,8 +4,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! A DAP client for the integration tests: each request goes through a
-//! pipe to `run_session` and every response and event is read back from its
-//! output, never from the adapter's state.
+//! pipe to `run_session`, here or in a `bni dap` process, and every response
+//! and event is read back from its output, never from the adapter's state.
 
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -37,9 +37,9 @@ impl TestDirectory {
     }
 }
 
-/// One DAP client of an adapter that runs `run_session` on its own thread.
+/// One DAP client of an adapter.
 pub(crate) struct Client {
-    pub(crate) requests: Option<std::io::PipeWriter>,
+    pub(crate) requests: Option<Box<dyn Write + Send>>,
     pub(crate) messages: Receiver<Value>,
     pub(crate) events: VecDeque<Value>,
     pub(crate) sequence: u64,
@@ -48,6 +48,7 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    /// A client of `run_session` on a thread of its own.
     pub(crate) fn start() -> Self {
         let (request_reader, requests) = std::io::pipe().expect("request pipe");
         let (output_reader, output) = std::io::pipe().expect("output pipe");
@@ -57,6 +58,22 @@ impl Client {
             let _ = ended_sender.send(());
             result
         });
+        Self::over(requests, output_reader, Some(adapter), ended)
+    }
+
+    /// A client of the adapter `process` runs, which ends with its input.
+    pub(crate) fn of_process(process: &mut std::process::Child) -> Self {
+        let requests = process.stdin.take().expect("the adapter's input");
+        let output = process.stdout.take().expect("the adapter's output");
+        Self::over(requests, output, None, channel().1)
+    }
+
+    fn over(
+        requests: impl Write + Send + 'static,
+        output_reader: impl std::io::Read + Send + 'static,
+        adapter: Option<JoinHandle<Result<(), String>>>,
+        ended: Receiver<()>,
+    ) -> Self {
         let (sender, messages) = channel();
         std::thread::spawn(move || {
             let mut output_reader = BufReader::new(output_reader);
@@ -67,11 +84,11 @@ impl Client {
             }
         });
         Self {
-            requests: Some(requests),
+            requests: Some(Box::new(requests)),
             messages,
             events: VecDeque::new(),
             sequence: 0,
-            adapter: Some(adapter),
+            adapter,
             ended,
         }
     }

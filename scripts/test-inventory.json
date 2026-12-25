@@ -7,6 +7,11 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_dap::test/tasks_run::the_end_of_start_ends_a_task_nobody_awaits",
+    "bn_dap::test/tasks_run::a_pause_stops_the_program_in_a_task_and_the_end_ends_it",
+    "bn_dap::test/tasks_run::a_count_of_hits_adds_those_of_every_thread",
+    "bn_dap::test/tasks_run::thread_events_tell_the_start_and_the_end_of_a_task",
+    "bn_dap::test/tasks_run::a_breakpoint_stops_in_each_task",
     "bn_catalog::lib/bn_catalog::tests::a_key_is_found_only_in_its_domain",
     "bn_os_process::test/fresh_program::a_program_that_stays_open_for_writing_is_refused",
     "bn_os_process::test/fresh_program::a_program_copied_and_started_at_once_always_runs",

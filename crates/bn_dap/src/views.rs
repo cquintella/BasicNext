@@ -71,51 +71,6 @@ fn frame_view(session: &SharedSession, id: u64) -> bn_interp::DebugView {
         .unwrap_or_default()
 }
 
-/// Stops the program at the runtime error `error` (`description` is its
-/// message as `bni run` writes it), when the client turned
-/// the `runtimeError` filter on: each frame the error left gets its
-/// bindings, matched by call depth, and the program waits until the client
-/// resumes or ends it.
-pub(super) fn stop_at_exception(
-    session: &SharedSession,
-    error: &bn_diag::Diagnostic,
-    description: &str,
-    frames: &[bn_interp::DebugTrapFrame],
-) {
-    let (lock, condvar) = &**session;
-    let Ok(mut state) = lock.lock() else { return };
-    if !state.stop_on_runtime_error || state.terminate {
-        return;
-    }
-    let state_ref = &mut *state;
-    for frame in state_ref
-        .frame
-        .iter_mut()
-        .chain(state_ref.callers.iter_mut())
-    {
-        frame.view = frames
-            .iter()
-            .find(|kept| kept.depth == frame.depth)
-            .map(|kept| kept.view.clone());
-    }
-    state.exception = Some((error.code.to_owned(), description.to_owned()));
-    state.step = None;
-    state.pause_requested = false;
-    state.paused = true;
-    state.events.push(json!({
-        "type": "event",
-        "event": "stopped",
-        "body": {"reason": "exception", "threadId": 1}
-    }));
-    condvar.notify_all();
-    while state.paused && !state.terminate {
-        state = match condvar.wait(state) {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-    }
-}
-
 /// The `exceptionInfo` body of the runtime error the program is stopped at.
 pub(super) fn exception_info(session: &SharedSession) -> Option<Value> {
     let state = session.0.lock().ok()?;
@@ -128,6 +83,36 @@ pub(super) fn exception_info(session: &SharedSession) -> Option<Value> {
     }))
 }
 
+/// Values for a list that one message holds.
+#[derive(Default)]
+pub(super) struct MessageList {
+    values: Vec<Value>,
+    bytes: usize,
+}
+
+impl MessageList {
+    /// Adds `value`, or tells that the message has no room for it; the first
+    /// one always fits.
+    pub(super) fn push(&mut self, value: Value) -> bool {
+        let bytes = self.bytes + serialized_bytes(&value);
+        let fits = self.values.is_empty() || bytes <= MAX_LIST_RESPONSE_BYTES;
+        if fits {
+            self.bytes = bytes;
+            self.values.push(value);
+        }
+        fits
+    }
+
+    pub(super) fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+}
+
+/// The bytes `value` and the comma after it take in a message.
+fn serialized_bytes(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(0, |text| text.len()) + 1
+}
+
 fn variable_json(variable: &bn_interp::DebugVariable, reference: u64) -> Value {
     json!({"name": variable.name, "value": cut(variable.value.clone()), "variablesReference": reference})
 }
@@ -138,11 +123,10 @@ fn within_a_message(variables: Vec<Value>) -> Vec<Value> {
     let mut left = MAX_LIST_RESPONSE_BYTES;
     let mut shown = Vec::with_capacity(variables.len());
     for mut variable in variables {
-        let size = |variable: &Value| serde_json::to_vec(variable).map_or(0, |text| text.len()) + 1;
-        if size(&variable) > left {
+        if serialized_bytes(&variable) > left {
             variable["value"] = json!(CUT);
         }
-        let Some(rest) = left.checked_sub(size(&variable)) else {
+        let Some(rest) = left.checked_sub(serialized_bytes(&variable)) else {
             break;
         };
         left = rest;

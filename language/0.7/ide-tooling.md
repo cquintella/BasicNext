@@ -36,9 +36,10 @@ pipeline; neither service owns a second frontend or interpreter.
 
 The reference runtime exposes a read-only `runtime::DebugHook` callback through
 `execute_with_host_debug` and a terminate/continue control callback through
-`execute_with_host_debug_control`. The DAP service runs the validated module in
-a dedicated execution thread and maps `continue`, `pause`, and step requests to
-that callback. It reports instruction source spans and read-only symbol/value
+`execute_with_host_debug_control`; the tasks and callbacks the program starts
+report to the `Debugger` its host carries. The DAP service runs the validated
+module in a dedicated execution thread and maps `continue`, `pause`, and step
+requests to them. It reports instruction source spans and read-only symbol/value
 snapshots; DAP `scopes` and `variables` expose those snapshots, and `evaluate`
 answers the expressions of [Expressions in the debugger](#expressions-in-the-debugger).
 
@@ -51,6 +52,25 @@ variables that does not fit the message bound shows the first ones, the last of
 them without its value. Only the bindings the paused statement can name are
 listed and answered: a block that ended takes its own with it, and the variable
 of a `FOR` belongs to the body of the loop.
+
+### Threads
+
+A thread of the debugger is one run of the program's code (BDFL decision,
+2026-12-25). `Start` is thread 1, from `launch` to the end of the program. Each
+`ASYNC` task, task of a library's queue, handler and callback is a thread while
+its function runs, named by the function and the thread's number (`Worker #2`);
+a number is not used again. `threads` lists them, and a `thread` event tells the
+start and the end of each one but `Start`.
+
+One stops, all stop: the `stopped` event names the thread that stopped and
+carries `allThreadsStopped: true`, and every other thread stops before its next
+statement. `continue` resumes them all. Time does not stop: the limit of an
+`AWAIT` runs while the program is paused.
+
+The breakpoints belong to the program: a count of hits adds those of every
+thread. The end of `Start`, `terminate` and `disconnect` end every thread before
+its next statement. The adapter holds at most 1024 events the client has not
+been sent; past that a new thread waits for the client to read.
 
 ### Expressions in the debugger
 
