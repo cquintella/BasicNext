@@ -32,6 +32,24 @@ pub fn parse(contents: &str) -> Vec<(&str, String)> {
     bn_catalog_build::parse(contents).unwrap_or_else(|error| panic!("{error}"))
 }
 
+/// The value of `key` in `domain` among `entries`, a table the build script
+/// generated (sorted by domain and key). A library with a catalog of its own
+/// reads it through here too.
+#[must_use]
+pub fn find(
+    entries: &'static [(&'static str, &'static str, &'static str)],
+    domain: &str,
+    key: &str,
+) -> Option<&'static str> {
+    entries
+        .binary_search_by(|(entry_domain, entry_key, _)| {
+            (*entry_domain, *entry_key).cmp(&(domain, key))
+        })
+        .ok()
+        .and_then(|index| entries.get(index))
+        .map(|(_, _, value)| *value)
+}
+
 /// The text of `key` in `domain`.
 ///
 /// # Panics
@@ -40,12 +58,7 @@ pub fn parse(contents: &str) -> Vec<(&str, String)> {
 /// `tests/catalog_keys.rs` catches before a release.
 #[must_use]
 pub fn text(domain: &str, key: &str) -> &'static str {
-    let index = ENTRIES
-        .binary_search_by(|(entry_domain, entry_key, _)| {
-            (*entry_domain, *entry_key).cmp(&(domain, key))
-        })
-        .unwrap_or_else(|_| panic!("{domain}:{key}"));
-    ENTRIES[index].2
+    find(ENTRIES, domain, key).unwrap_or_else(|| panic!("{domain}:{key}"))
 }
 
 /// The whitespace-separated words of `key` in `domain`.

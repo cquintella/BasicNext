@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_catalog::lib/bn_catalog::tests::a_key_is_found_only_in_its_domain",
     "bn_os_process::test/fresh_program::a_program_that_stays_open_for_writing_is_refused",
     "bn_os_process::test/fresh_program::a_program_copied_and_started_at_once_always_runs",
     "bn_os_process::test/concurrent_spawns::two_hundred_programs_at_once_never_hold_the_pipes_of_another",
