@@ -284,10 +284,21 @@ function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
     # The tar of Windows by its path: another in PATH reads `C:` as a host.
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { throw "$tar is needed to unpack $asset" }
+    # Before it is unpacked: a link could lead the unpacking, or the removal of
+    # the temporary folder, to files outside it.
+    $names = @(& $tar -tzf $archive)
+    $kinds = @(& $tar -tvzf $archive)
+    if ($LASTEXITCODE -ne 0 -or $names.Count -ne $kinds.Count) { throw "$asset cannot be unpacked" }
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        if ($kinds[$i] -cnotmatch '^[-d]' -or $kinds[$i] -cmatch ' link to ') {
+            throw "$asset holds an unexpected file: $($names[$i])"
+        }
+    }
     & $tar -xzf $archive -C $files
     if ($LASTEXITCODE -ne 0) { throw "$asset cannot be unpacked" }
     # Only what the record lists is installed: plain files in the places of the
-    # libraries. A package with any other file is refused.
+    # libraries, never a module of the language. A package with any other file is
+    # refused.
     $record = Join-Path $files $BnstdRecord
     if (-not (Test-Path -LiteralPath $record -PathType Leaf)) { throw "$asset has no $BnstdRecord" }
     $fields = @(Get-Content -LiteralPath $record | ForEach-Object { , ($_ -split "`t", 2) })
@@ -303,7 +314,10 @@ function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
     if (Compare-Object -CaseSensitive $listed $found) { throw "the files of $asset differ from its list" }
     $places = "^(share/bn/modules/bn|share/bn/lib|lib/$BnstdTarget)/[A-Za-z0-9_]+\.(bn|binding|lib|dll)$"
     foreach ($path in $listed) {
-        if ($path -cnotmatch $places) { throw "$asset holds an unexpected file: $path" }
+        $own = Join-Path $repoRoot ('modules\bn\' + ($path -creplace '^share/bn/modules/bn/', ''))
+        if ($path -cnotmatch $places -or (Test-Path -LiteralPath $own)) {
+            throw "$asset holds an unexpected file: $path"
+        }
     }
     $wanted = [string]($fields | Where-Object { $_[0] -ceq 'core' } | ForEach-Object { $_[1] } | Select-Object -First 1)
     $have = ([string](& $Interpreter --version | Select-Object -First 1) -split ' ')[1]

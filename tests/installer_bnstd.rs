@@ -174,6 +174,12 @@ impl Setup {
         .arg(shell_path(&package));
         let packed = run(&mut tar, None, TIMEOUT).expect("run tar");
         assert!(packed.status.success(), "{}", text(&packed.stderr));
+        self.checksum();
+    }
+
+    /// Writes the checksum of the package as it is.
+    fn checksum(&self) {
+        let package = self.package();
         let digest = format!(
             "{:x}",
             Sha256::digest(fs::read(&package).expect("read the package"))
@@ -458,6 +464,83 @@ fn in_a_session(prepare: &str, setup: &Setup, installer: &Command) -> Command {
         .args(installer.get_args());
     setup.settings(&mut command);
     command
+}
+
+/// A tar entry without contents: `kind` is `2` for a link and `6` for a pipe.
+fn odd_entry(name: &str, kind: u8, target: &str) -> [u8; 512] {
+    const CHECKSUM: std::ops::Range<usize> = 148..156;
+    let mut header = [0_u8; 512];
+    let mut put = |at: usize, text: &str| {
+        header[at..at + text.len()].copy_from_slice(text.as_bytes());
+    };
+    put(0, name);
+    put(100, "0000644\0");
+    put(108, "0000000\0");
+    put(116, "0000000\0");
+    put(124, "00000000000\0");
+    put(136, "00000000000\0");
+    put(157, target);
+    put(257, "ustar\x0000");
+    header[156] = kind;
+    header[CHECKSUM].fill(b' ');
+    let sum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+    header[CHECKSUM].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    header
+}
+
+/// The record names the entry, so only its type can refuse it.
+#[test]
+fn an_entry_that_is_not_a_file_is_refused() {
+    let setup = Setup::new("installer-entries");
+    let name = format!("share/bn/lib/{}", static_lib_name("odd"));
+    let mut record = fs::read_to_string(setup.path("package").join(RECORD)).expect("the record");
+    record.push_str("file\t");
+    record.push_str(&name);
+    record.push('\n');
+    fs::write(setup.path("package").join(RECORD), record).expect("the record");
+    for (kind, target) in [(b'2', "bn_rt"), (b'6', "")] {
+        let mut entry = odd_entry(&name, kind, target).to_vec();
+        entry.resize(512 + 1024, 0);
+        fs::write(setup.path("odd.tar"), entry).expect("the entry");
+        // The odd entry, then those of the package.
+        let pack = "cd \"$1\" && COPYFILE_DISABLE=1 tar -cf - * > \"$2\" && head -c 512 \"$3\" > \"$2.one\" && cat \"$2\" >> \"$2.one\" && gzip -c \"$2.one\" > \"$4\"";
+        let mut command = Command::new("bash");
+        command
+            .args(["-c", pack, "pack"])
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .arg(shell_path(&setup.path("package")))
+            .arg(shell_path(&setup.path("all.tar")))
+            .arg(shell_path(&setup.path("odd.tar")))
+            .arg(shell_path(&setup.package()));
+        let packed = run(&mut command, None, TIMEOUT).expect("run tar");
+        assert!(packed.status.success(), "{}", text(&packed.stderr));
+        setup.checksum();
+        let package = setup.package();
+        let package = package.file_name().expect("a name").to_string_lossy();
+        setup.refuses(&format!("{package} holds an unexpected file: {name}"));
+    }
+}
+
+/// The language's own modules are not the package's to replace.
+#[test]
+fn a_package_that_holds_a_module_of_the_language_is_refused() {
+    let setup = Setup::new("installer-module");
+    let own = setup.path("checkout/modules/bn");
+    fs::create_dir_all(&own).expect("the language's modules");
+    fs::write(own.join("VendorSum.bn"), "EXPORT CLASS Other\nEND CLASS\n").expect("a module");
+    let output = setup.install(&[WITH]);
+    let said = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("holds an unexpected file: share/bn/modules/bn/VendorSum.bn"),
+        "{said}"
+    );
+    let installed = fs::read_to_string(setup.path("prefix/share/bn/modules/bn/VendorSum.bn"));
+    assert!(
+        installed.expect("the module").contains("Other"),
+        "it was replaced"
+    );
+    setup.uninstall();
 }
 
 /// Without a terminal and without an option there is no one to ask.

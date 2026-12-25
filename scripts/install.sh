@@ -317,7 +317,8 @@ prepare_bnstd() {
   tar -xzf "$dir/$asset" -C "$dir/files" 2>/dev/null \
     || { echo "$asset cannot be unpacked"; return 1; }
   # Only what the record lists is installed: plain files in the places of the
-  # libraries. A package with any other file is refused.
+  # libraries, never a module of the language. A package with any other file is
+  # refused.
   record="$dir/files/$BNSTD_RECORD"
   [[ -f "$record" && ! -L "$record" ]] || { echo "$asset has no $BNSTD_RECORD"; return 1; }
   awk -F '\t' '$1 == "file" { print $2 }' "$record" | LC_ALL=C sort > "$dir/listed"
@@ -326,7 +327,8 @@ prepare_bnstd() {
   cmp -s "$dir/listed" "$dir/found" || { echo "the files of $asset differ from its list"; return 1; }
   places="^(share/bn/modules/bn|share/bn/lib|lib/$os-$arch)/[A-Za-z0-9_]+\.(bn|binding|a|so|dylib)$"
   while IFS= read -r path; do
-    [[ "$path" =~ $places && ! -L "$dir/files/$path" ]] \
+    [[ "$path" =~ $places && -f "$dir/files/$path" && ! -L "$dir/files/$path" \
+      && ! -e "$repo_root/modules/bn/${path#share/bn/modules/bn/}" ]] \
       || { echo "$asset holds an unexpected file: $path"; return 1; }
   done < "$dir/listed"
   wanted=$(bnstd_field "$record" core)
