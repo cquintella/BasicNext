@@ -44,6 +44,7 @@ debug.not_read_only = a debugger expression holds names, literals, fields, index
 debug.unknown_type_test = IS in a debugger expression takes the name of one type, NULL, NA, EOF, NAN or INF
 debug.not_paused = the program is not paused
 debug.other_frame = only the frame the program is paused in answers an expression
+debug.no_such_thread = no live thread has the number {thread}
 debug.thread_waiting = the thread waits for a call to end, and evaluates nothing until then
 debug.after_error = after a runtime error only the name of a variable is answered
 

@@ -7,6 +7,12 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_runtime_error_stops_in_its_task_and_ends_only_it",
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_step_of_a_thread_that_is_not_live_is_refused",
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_breakpoint_of_another_thread_ends_the_step",
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_step_of_a_thread_that_waits_ends_after_the_wait",
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_thread_the_program_did_not_stop_in_steps_from_where_it_is_shown",
+    "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::steps_end_in_the_thread_that_asked_while_the_others_run",
     "bn_dap::test/crates/bn_dap/tests/binding_ends.rs::a_step_past_the_end_of_a_block_does_not_go_back_to_its_declarations",
     "bn_dap::test/crates/bn_dap/tests/binding_ends.rs::a_destructor_and_a_release_are_still_stops",
     "bn_dap::test/crates/bn_dap/tests/binding_ends.rs::a_declaration_is_one_stop_and_not_another_when_its_block_ends",

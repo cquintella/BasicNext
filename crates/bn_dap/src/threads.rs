@@ -242,6 +242,25 @@ impl SessionState {
             .map(|frame| read(frame, Standing::Stopped))
     }
 
+    /// What `read` finds in the innermost frame of `thread`, `None` when it is
+    /// in no function.
+    pub(super) fn read_top<R>(
+        &self,
+        thread: u64,
+        read: impl FnOnce(&DebugFrame) -> R,
+    ) -> Option<R> {
+        if thread == self.stopped_thread() {
+            return self.frame.as_ref().map(read);
+        }
+        self.runs
+            .get(&thread)?
+            .stack
+            .lock()
+            .frame
+            .as_ref()
+            .map(read)
+    }
+
     /// What `read` makes of the frames of `thread`, the innermost first, and
     /// of the number of the first one.
     pub(super) fn read_stack<R>(

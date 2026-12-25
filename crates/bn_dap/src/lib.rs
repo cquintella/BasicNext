@@ -89,6 +89,8 @@ struct SessionState {
     paused: bool,
     pause_requested: bool,
     step: Option<StepMode>,
+    /// The run that `step` belongs to.
+    stepper: u64,
     /// Where a `next` was requested: it steps over that line, so the line
     /// does not stop it again when a call on it returns.
     step_origin: Option<(bn_source::SourceId, u64)>,
@@ -285,18 +287,17 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "next" => {
-                let depth = current_depth(&session);
-                resume_session(&session, Some(StepMode::Next(depth)));
-                (true, json!({}), None)
+                let refusal = step(&session, &message, StepMode::Next).err();
+                (refusal.is_none(), json!({}), refusal)
             }
             "stepIn" => {
-                resume_session(&session, Some(StepMode::In));
-                (true, json!({}), None)
+                let refusal = step(&session, &message, |_| StepMode::In).err();
+                (refusal.is_none(), json!({}), refusal)
             }
             "stepOut" => {
-                let depth = current_depth(&session);
-                resume_session(&session, Some(StepMode::Out(depth.saturating_sub(1))));
-                (true, json!({}), None)
+                let out = |depth: usize| StepMode::Out(depth.saturating_sub(1));
+                let refusal = step(&session, &message, out).err();
+                (refusal.is_none(), json!({}), refusal)
             }
             "threads" => (true, threads_response(&session), None),
             "stackTrace" => (true, stack_response(&session, &message), None),
@@ -556,7 +557,7 @@ fn execute_prepared(
         &mut *output,
         &host,
         &mut |function, depth, span, pause| start.arrive(function, depth, span, pause),
-        &mut |error, frames| start.fail(error, frames),
+        &mut |error, frames| start.fails(error, frames),
         &|symbol, span| start.reaches(symbol, span),
     )
 }
@@ -629,24 +630,51 @@ fn headline(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
 fn resume_session(session: &SharedSession, step: Option<StepMode>) {
     let (lock, condvar) = &**session;
     if let Ok(mut state) = lock.lock() {
-        state.step = step;
-        state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
-        state.exception = None;
-        state.paused = false;
         let thread = state.stopped_thread();
-        state
-            .events
-            .push(json!({"type": "event", "event": "continued", "body": {"threadId": thread, "allThreadsContinued": true}}));
+        resume(&mut state, thread, step);
         condvar.notify_all();
     }
 }
 
-fn current_depth(session: &SharedSession) -> usize {
-    let (lock, _) = &**session;
-    lock.lock()
-        .ok()
-        .and_then(|state| state.frame.as_ref().map(|frame| frame.depth))
-        .unwrap_or(0)
+/// Lets the program go on, until the `step` of `thread` ends when there is one.
+fn resume(state: &mut SessionState, thread: u64, step: Option<StepMode>) {
+    state.step = step;
+    state.stepper = thread;
+    state.step_origin = state.read_top(thread, |frame| (frame.source, frame.line));
+    state.exception = None;
+    state.paused = false;
+    state.events.push(json!({
+        "type": "event",
+        "event": "continued",
+        "body": {"threadId": thread, "allThreadsContinued": true},
+    }));
+}
+
+/// Steps the thread `request` names, the stopped one when it names none;
+/// `mode` is given the depth it is at. A program that runs is left alone.
+fn step(
+    session: &SharedSession,
+    request: &Value,
+    mode: impl FnOnce(usize) -> StepMode,
+) -> Result<(), String> {
+    let asked = request["arguments"]["threadId"].as_u64();
+    let thread = asked.unwrap_or_else(|| {
+        let state = session.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stopped_thread()
+    });
+    let Some(mut state) = still(session, thread) else {
+        return Ok(());
+    };
+    let Some(depth) = state.read_top(thread, |frame| frame.depth) else {
+        return Err(bn_catalog::fill(
+            "protocol",
+            "debug.no_such_thread",
+            &[("thread", &thread)],
+        ));
+    };
+    resume(&mut state, thread, Some(mode(depth)));
+    session.1.notify_all();
+    Ok(())
 }
 
 fn request_pause(session: &SharedSession) {

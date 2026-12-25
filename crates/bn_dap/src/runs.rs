@@ -140,6 +140,8 @@ pub(super) struct Run {
     stack: SharedStack,
     /// The instruction it made last may wait.
     waited: Cell<bool>,
+    /// The client was shown this run before the statement it comes to.
+    held: Cell<bool>,
     log: ProgramOutput,
 }
 
@@ -164,6 +166,7 @@ impl Run {
             number,
             stack,
             waited: Cell::new(false),
+            held: Cell::new(false),
             log,
         }
     }
@@ -187,6 +190,7 @@ impl Run {
             state = condvar.wait(state).ok()?;
         }
         if shown {
+            self.held.set(true);
             self.stand(&mut state, Standing::Moving);
         }
         (!state.terminate).then_some(state)
@@ -226,7 +230,7 @@ impl Run {
         line_changed: bool,
         span: Span,
     ) -> bool {
-        if state.stopped_thread() != self.number {
+        if state.stepper != self.number {
             return false;
         }
         match state.step {
@@ -287,15 +291,10 @@ impl Run {
     /// Stops the program at the runtime error that ends this run, when the
     /// client turned the filter on: each frame the error left gets its
     /// bindings, matched by call depth.
-    pub(super) fn fail(&self, error: &bn_diag::Diagnostic, frames: &[DebugTrapFrame]) {
-        let Some(mut state) = self
-            .running(None)
-            .filter(|state| state.stop_on_runtime_error)
-        else {
-            return;
-        };
+    fn stop_at_error(&self, error: &bn_diag::Diagnostic, frames: &[DebugTrapFrame]) -> Running<'_> {
         {
             let stack = &mut *self.stack.lock();
+            stack.waiting = None;
             for frame in stack.frame.iter_mut().chain(&mut stack.callers) {
                 frame.view = frames
                     .iter()
@@ -303,9 +302,18 @@ impl Run {
                     .map(|kept| kept.view.clone());
             }
         }
+        // Shown so while another run holds the program; nothing evaluates here.
+        self.waited.set(true);
+        let mut state = self.debuggee.session.0.lock().ok()?;
+        self.stand(&mut state, Standing::Waiting);
+        drop(state);
+        let mut state = self.running(None)?;
+        if !state.stop_on_runtime_error {
+            return Some(state);
+        }
         let description = headline(error, &self.debuggee.prepared);
         state.exception = Some((error.code.to_owned(), description));
-        self.stop(state, "exception", None, None);
+        self.stop(state, "exception", None, None)
     }
 
     /// What [`DebugRun::arrive`] decides, `None` to end the run.
@@ -328,6 +336,7 @@ impl Run {
             let (line_changed, returned) = stack.advance(function, depth, span);
             (before, line_changed, returned)
         };
+        self.held.set(false);
         let mut state = self.running(Some(pause))?;
         let arrival = match debuggee.keys.get(&span.start().source_id) {
             Some(keys) if line_changed && !returned => {
@@ -353,7 +362,7 @@ impl Run {
             "pause"
         } else if at_entry {
             "entry"
-        } else if self.ends_step(&state, before, depth, line_changed, span) {
+        } else if !self.held.get() && self.ends_step(&state, before, depth, line_changed, span) {
             "step"
         } else {
             state.started = true;
@@ -381,6 +390,13 @@ impl DebugRun for Run {
             self.waited.set(true);
         }
         DebugDecision::Continue
+    }
+
+    fn fails(&self, error: &bn_diag::Diagnostic, frames: &[DebugTrapFrame]) {
+        let watched = self.debuggee.session.0.lock();
+        if watched.is_ok_and(|state| state.stop_on_runtime_error) {
+            self.stop_at_error(error, frames);
+        }
     }
 
     fn reaches(&self, symbol: bn_interp::SymbolId, span: Span) -> bool {

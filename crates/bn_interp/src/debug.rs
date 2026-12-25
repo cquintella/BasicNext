@@ -129,6 +129,9 @@ pub trait DebugRun {
         pause: &dyn DebugPause,
     ) -> DebugDecision;
 
+    /// `error` is about to end the run and left `frames`, as for [`DebugTrap`].
+    fn fails(&self, error: &Diagnostic, frames: &[DebugTrapFrame]);
+
     /// Whether the statement at `span` can name `symbol`.
     fn reaches(&self, symbol: bn_ir::SymbolId, span: bn_source::Span) -> bool;
 }
@@ -141,8 +144,8 @@ pub(crate) fn on_isolated_executor<'a, R>(
     input: &'a mut dyn std::io::BufRead,
     output: &'a mut dyn std::io::Write,
     host: &'a crate::HostEnv,
-    f: impl FnOnce(&mut crate::Executor<'a, '_>) -> R,
-) -> R {
+    f: impl FnOnce(&mut crate::Executor<'a, '_>) -> Result<R, Diagnostic>,
+) -> Result<R, Diagnostic> {
     let Some(debugger) = &host.debugger else {
         let mut executor = crate::Executor::new(module, input, output, host, None, None, None);
         return f(&mut executor);
@@ -151,11 +154,13 @@ pub(crate) fn on_isolated_executor<'a, R>(
     let mut control = |function: &str, depth, span, pause: &dyn DebugPause| {
         run.arrive(function, depth, span, pause)
     };
+    let mut trap = |error: &Diagnostic, frames: &[DebugTrapFrame]| run.fails(error, frames);
     let reach = |symbol, span| run.reaches(symbol, span);
     let mut executor =
         crate::Executor::new(module, input, output, host, None, Some(&mut control), None);
     executor.debug_reach = Some(&reach);
-    f(&mut executor)
+    executor.debug_trap = Some(&mut trap);
+    f(&mut executor).inspect_err(|error| executor.trap(error))
 }
 
 /// Who watches a run: a read-only hook, a debugger's control and trap, a

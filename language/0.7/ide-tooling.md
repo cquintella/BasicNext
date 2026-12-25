@@ -76,6 +76,12 @@ wait, without the live objects, and `evaluate` is refused with the reason. A thr
 second shows its stack alone. The numbers of frames and variables hold until the
 program goes on.
 
+A step belongs to the thread `threadId` names, the stopped one or another. It
+begins at the statement that thread is shown at, and the other threads run until
+it ends, when all stop. A breakpoint, a pause or a runtime error that stops the
+program first ends the step, and a step past the end of its thread leaves the
+program running. A step in a thread that is not live is refused.
+
 The breakpoints belong to the program: a count of hits adds those of every
 thread. The end of `Start`, `terminate` and `disconnect` end every thread before
 its next statement. The adapter holds at most 1024 events the client has not
@@ -190,7 +196,10 @@ gives the diagnostic's code as `exceptionId`, its message as `description`
 and `breakMode` `unhandled`. Locals are kept for at most 200 frames, the
 innermost first; a deeper frame lists no scope. Once the client continues,
 the program ends as above (diagnostic output, `exited`, `terminated`). An end
-the client asked for (`terminate`, `disconnect`) is not an exception.
+the client asked for (`terminate`, `disconnect`) is not an exception. An error
+that ends a thread other than `Start` stops the program in the same way, in that
+thread; once the client continues, only that thread ends, as in a run without a
+debugger.
 
 ## Boundaries
 

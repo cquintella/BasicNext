@@ -21,8 +21,12 @@ use std::time::{Duration, Instant};
 #[path = "support/dap_client.rs"]
 #[allow(dead_code, reason = "each test file uses part of the client")]
 mod dap_client;
+#[path = "support/dap_threads.rs"]
+#[allow(dead_code, reason = "each test file uses part of the helpers")]
+mod dap_threads;
 
-use dap_client::{Client, TestDirectory, line_of};
+use dap_client::{Client, line_of};
+use dap_threads::{launched, leave, name_of, number_of, stack, stopped_when, thread_of, waits_at};
 
 /// Two tasks that run until `Start` ends, one a call further in, and a `Start`
 /// that waits for the first.
@@ -57,39 +61,6 @@ const FIRST_LOOP: Lines = 3..=4;
 const SECOND_LOOP: Lines = 10..=11;
 const CALL_OF_INNER: u64 = 16;
 const AWAIT: u64 = 23;
-
-/// How long a test waits for something the program does on its own.
-const SOON: Duration = Duration::from_secs(20);
-
-fn launched(source: &str, points: &Value) -> (Client, TestDirectory) {
-    let directory = TestDirectory::new("dap-tasks-state");
-    let program = directory.write("state.bn", source);
-    let mut client = Client::start();
-    client.request("initialize", &json!({"adapterID": "bn"}));
-    client.request(
-        "setBreakpoints",
-        &json!({"source": {"path": program}, "breakpoints": points}),
-    );
-    client.request("launch", &json!({"program": program}));
-    client.request("configurationDone", &json!({}));
-    (client, directory)
-}
-
-/// The frames of `thread`, the innermost first.
-fn stack(client: &mut Client, thread: u64) -> Vec<Value> {
-    let answer = client.request("stackTrace", &json!({"threadId": thread}));
-    let frames = answer["body"]["stackFrames"].as_array().expect("frames");
-    assert_eq!(answer["body"]["totalFrames"], frames.len(), "one page");
-    frames.clone()
-}
-
-fn name_of(frame: &Value) -> &str {
-    frame["name"].as_str().expect("a name")
-}
-
-fn number_of(frame: &Value) -> u64 {
-    frame["id"].as_u64().expect("a number")
-}
 
 /// The scopes of `frame` by name, each with its variables.
 fn scopes(client: &mut Client, frame: &Value) -> Vec<(String, Vec<(String, String)>)> {
@@ -136,44 +107,8 @@ fn refused(client: &mut Client, frame: &Value, expression: &str) -> String {
     client.refused("evaluate", &asked)
 }
 
-/// The number of the thread that runs the task `name`; tasks begin in any order.
-fn thread_of(client: &mut Client, name: &str) -> Option<u64> {
-    let answer = client.request("threads", &json!({}));
-    let threads = answer["body"]["threads"].as_array()?;
-    let named = |thread: &&Value| name_of(thread).starts_with(name);
-    threads.iter().find(named).map(number_of)
-}
-
-/// Whether `thread` is inside a call at `line` that may wait: it has no live
-/// objects to show.
-fn waits_at(client: &mut Client, thread: u64, line: u64) -> bool {
-    let Some(top) = stack(client, thread).first().cloned() else {
-        return false;
-    };
-    line_of(&top) == line && scopes(client, &top).len() == 1
-}
-
 /// The threads of [`TWO_LOOPS`]: that of `Turning`, then that of `Outer`.
 type Loops = (u64, u64);
-
-/// Pauses the program until `ready` holds for where it stopped.
-fn stopped_when<T>(
-    client: &mut Client,
-    what: &str,
-    mut ready: impl FnMut(&mut Client) -> Option<T>,
-) -> T {
-    let limit = Instant::now() + SOON;
-    loop {
-        client.request("pause", &json!({"threadId": 1}));
-        let stop = client.event("stopped");
-        if let Some(found) = ready(client) {
-            return found;
-        }
-        assert!(Instant::now() < limit, "{what}: not within {SOON:?}");
-        let thread = &stop["body"]["threadId"];
-        client.request("continue", &json!({"threadId": thread}));
-    }
-}
 
 /// Lets the program of [`TWO_LOOPS`] run until both tasks turn, and stops it.
 fn stopped_in_the_loops(client: &mut Client) -> Loops {
@@ -193,12 +128,6 @@ fn stopped_in_the_loops(client: &mut Client) -> Loops {
     let first = number_of(&answer["body"]["stackFrames"][0]);
     assert_eq!(first, 1, "the stopped thread has the first numbers");
     loops
-}
-
-fn leave(client: &mut Client) {
-    client.assert_ends_within(|client| {
-        client.request("disconnect", &json!({}));
-    });
 }
 
 #[test]
@@ -308,7 +237,7 @@ END FUNCTION
     assert_eq!(local(&mut client, &quick[0], "own"), "5 AS INT32");
     let reason = refused(&mut client, &quick[0], "own");
     assert!(reason.contains("waits"), "{reason}");
-    let program = directory.join("state.bn").canonicalize().expect("path");
+    let program = directory.join("program.bn").canonicalize().expect("path");
     client.request(
         "setBreakpoints",
         &json!({"source": {"path": program}, "breakpoints": [{"line": 13}]}),
