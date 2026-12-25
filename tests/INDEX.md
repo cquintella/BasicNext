@@ -343,6 +343,7 @@ Status: wired.
 | `compress_module` | `programs/compress_module.rs` | parity | `BNCompress`. |
 | `compress_policy` | `programs/compress_policy.rs` | parity | Compress policy. |
 | `fs_directories_policy` | `programs/fs_directories_policy.rs` | parity | Directory policy. |
+| `exec_sandbox` | `programs/exec_sandbox.rs` | parity | `HOST.Exec` where the system withholds the descriptors of a process. |
 | `exec_signal_child` | `programs/exec_signal_child.rs` | parity | A child that raises a signal. |
 | `closed_pipe` | `programs/closed_pipe.rs` | parity | A pipe whose reader leaves: the write is an `Error`. |
 | `net_quota` | `programs/net_quota.rs` | parity | Net quota. |

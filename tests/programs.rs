@@ -70,6 +70,8 @@ mod dynamic_return_types;
 mod entry_point;
 #[path = "programs/eprint.rs"]
 mod eprint;
+#[path = "programs/exec_sandbox.rs"]
+mod exec_sandbox;
 #[path = "programs/exec_signal_child.rs"]
 mod exec_signal_child;
 #[path = "programs/float32_literals.rs"]

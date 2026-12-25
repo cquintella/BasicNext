@@ -135,7 +135,7 @@ mod descriptors {
     /// The operating-system error.
     #[allow(unsafe_code)]
     fn close_on_exec() -> io::Result<()> {
-        for descriptor in libc::STDERR_FILENO + 1..table_size()? {
+        for descriptor in libc::STDERR_FILENO + 1..table_size() {
             // SAFETY: `fcntl` with F_SETFD takes integers and touches no memory.
             if unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
                 let error = io::Error::last_os_error();
@@ -152,18 +152,20 @@ mod descriptors {
     /// room for it, the system answers with the size of the descriptor table,
     /// not with how many are open; a test holds it to that.
     #[allow(unsafe_code)]
-    fn table_size() -> io::Result<libc::c_int> {
+    fn table_size() -> libc::c_int {
         // SAFETY: `getpid` takes nothing and touches no memory.
         let process = unsafe { libc::getpid() };
         // SAFETY: the buffer is null and its size 0, so nothing is written.
         let bytes = unsafe {
             libc::proc_pidinfo(process, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0)
         };
-        // Zero and below is a refusal: a process has at least its streams.
-        if bytes <= 0 {
-            return Err(io::Error::last_os_error());
+        if bytes > 0 {
+            return bytes / libc::PROC_PIDLISTFD_SIZE;
         }
-        Ok(bytes / libc::PROC_PIDLISTFD_SIZE)
+        // A sandbox may withhold it. The limit of the process bounds its
+        // descriptors too, unless it was lowered after they were opened.
+        // SAFETY: `getdtablesize` takes nothing and touches no memory.
+        unsafe { libc::getdtablesize() }
     }
 }
 
