@@ -104,44 +104,6 @@ impl Nest<'_> {
         ])
     }
 
-    /// The constant of a global storage named `global` with these `elements`,
-    /// its rows already linked: a `STATIC` is readable before its first store.
-    pub(crate) fn linked_constant(&self, global: &str, elements: O) -> O {
-        let storage = self.storage();
-        let base = global.trim_start_matches('@').to_owned();
-        let at = |field: i64, index: u64| O::ConstGep {
-            element: storage.clone(),
-            base: base.clone(),
-            indices: vec![
-                (T::I32, O::int(0)),
-                (T::I32, O::int(field)),
-                (T::I64, O::uint(index)),
-            ],
-        };
-        let levels = self.dimensions.len() - 1;
-        let mut rows = Vec::new();
-        let mut next_start = 0;
-        for level in 0..levels {
-            next_start += self.rows_at(level);
-            let length = self.dimensions[level + 1];
-            for index in 0..self.rows_at(level) {
-                let child = index * length;
-                let target = if level + 1 == levels {
-                    at(1, child)
-                } else {
-                    at(0, next_start + child)
-                };
-                let row = O::ConstStruct(vec![(T::Ptr, target), (T::I32, O::uint(length))]);
-                rows.push((vector_ty(), row));
-            }
-        }
-        let T::Struct(fields) = storage.clone() else {
-            unreachable!()
-        };
-        let values = [O::array(rows), elements, self.dimension_values()];
-        O::ConstStruct(fields.into_iter().zip(values).collect())
-    }
-
     /// The default value `v{destination}`: a vector of zero elements (`""` for
     /// `STRING`, as a scalar `STRING` defaults) in a storage block of its own.
     pub(crate) fn emit_default(
@@ -149,25 +111,26 @@ impl Nest<'_> {
         text: &mut crate::ir::LlvmModule,
         destination: u32,
         strings: bool,
+        state: &mut crate::EmissionState,
     ) {
         let storage = self.storage();
         let base = O::reg(format!("vecdefault{destination}"));
         text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
-        for index in (0..self.leaves()).filter(|_| strings) {
-            let at = vec![
-                (T::I32, O::int(0)),
-                (T::I32, O::int(1)),
-                (T::I64, O::uint(index)),
-            ];
-            let leaf = format!("vecdefaultleaf{destination}_{index}");
-            text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
-            text.emit(I::store(
-                T::Ptr,
-                crate::layout::string_payload(".bn_empty"),
-                O::reg(leaf),
-            ));
+        if strings {
+            let (tag, leaves) = (format!("vecdefstring{destination}"), count(self.leaves()));
+            crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
+                let at = vec![
+                    (T::I32, O::int(0)),
+                    (T::I32, O::int(NEST_ELEMENTS_FIELD)),
+                    (T::I64, at.clone()),
+                ];
+                let leaf = format!("vecdefaultleaf{destination}");
+                text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
+                let empty = crate::layout::string_payload(".bn_empty");
+                text.emit(I::store(T::Ptr, empty, O::reg(leaf)));
+            });
         }
         let first = format!("vecdefaultfat{destination}");
         text.assign(&first, I::insert(vector_ty(), O::undef(), T::Ptr, base, 0));

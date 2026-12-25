@@ -846,10 +846,7 @@ pub(crate) fn emit_vector_storage(
         }
     } else {
         text.entry_alloca(name, array.clone());
-        emit_zero(text, &array, storage.clone());
-        if let Some(nest) = nest(ty) {
-            nest.emit_copy(text, &storage, O::null());
-        }
+        struct_elements::emit_new(text, module, ty, &storage);
         if references {
             text.entry_alloca(kept, array);
         }

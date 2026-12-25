@@ -28,10 +28,17 @@ const STATICS_SAVE: &str = "bn_statics_save";
 const STATICS_RESTORE: &str = "bn_statics_restore";
 pub(crate) const STATICS_ACCOUNT: &str = "bn_statics_account";
 
+/// What a global holds before `Start`.
+enum Initial {
+    Value(O),
+    /// The storage of a fixed vector of this type, zeroed and linked.
+    Vector(Type),
+}
+
 /// Each `STATIC` global (name without `@`), its type, and its value before
 /// `Start`, ordered by field so the emitted text is deterministic.
 pub(crate) struct StaticState {
-    globals: Vec<(String, T, O)>,
+    globals: Vec<(String, T, Initial)>,
     counted_fields: Vec<(String, Type)>,
 }
 
@@ -65,7 +72,7 @@ impl StaticState {
                 }
                 Instruction::EnsureClass { class, .. } => {
                     let flag = class_init_flag(class).trim_start_matches('@').to_owned();
-                    let globals = vec![(flag, T::I1, O::zero_initializer())];
+                    let globals = vec![(flag, T::I1, Initial::Value(O::zero_initializer()))];
                     fields.insert((class.clone(), String::new()), globals);
                 }
                 _ => {}
@@ -104,10 +111,13 @@ impl StaticState {
         text.blank();
         text.begin_function(reset);
         for (name, ty, initial) in &self.globals {
-            if matches!((ty, initial), (T::Array(..), O::ZeroInitializer)) {
-                vectors::emit_zero(text, ty, O::global(name));
-            } else {
-                text.emit(I::store(ty.clone(), initial.clone(), O::global(name)));
+            let global = O::global(name);
+            match initial {
+                Initial::Vector(vector) => struct_elements::emit_new(text, module, vector, &global),
+                Initial::Value(O::ZeroInitializer) if matches!(ty, T::Array(..)) => {
+                    vectors::emit_zero(text, ty, global);
+                }
+                Initial::Value(value) => text.emit(I::store(ty.clone(), value.clone(), global)),
             }
         }
         text.emit(I::Ret { val: None });
@@ -579,30 +589,23 @@ fn field_globals(
     class: &str,
     field: &str,
     ty: &Type,
-) -> Option<Vec<(String, T, O)>> {
+) -> Option<Vec<(String, T, Initial)>> {
     let value_ty = llvm_type(ty)?;
     let slot = static_global_name(class, field)
         .trim_start_matches('@')
         .to_owned();
     let suffix = slot.trim_start_matches("bn_st_").to_owned();
     let (storage, kept) = (format!("bn_sv_{suffix}"), format!("bn_svp_{suffix}"));
-    let zero = O::zero_initializer;
+    let zero = || Initial::Value(O::zero_initializer());
     if let Some((array, count)) = struct_elements::storage_of(module, ty) {
-        let linked = |global: &str| match struct_elements::elements(module, ty) {
-            Some(elements) => elements.linked_constant(global),
-            None => {
-                vectors::nest(ty).map_or_else(zero, |nest| nest.linked_constant(global, zero()))
-            }
-        };
-        let (rows, kept_rows) = (linked(&storage), linked(&kept));
         let fat = O::ConstStruct(vec![
             (T::Ptr, O::global(&storage)),
             (T::I32, O::uint(count)),
         ]);
         return Some(vec![
-            (storage, array.clone(), rows),
-            (kept, array, kept_rows),
-            (slot, crate::layout::vector_ty(), fat),
+            (storage, array.clone(), Initial::Vector(ty.clone())),
+            (kept, array, Initial::Vector(ty.clone())),
+            (slot, crate::layout::vector_ty(), Initial::Value(fat)),
         ]);
     }
     if let Some(owner) = struct_owner(module, ty) {
@@ -612,7 +615,7 @@ fn field_globals(
         let block = O::global(&storage);
         return Some(vec![
             (storage, T::Array(bytes, Box::new(T::I8)), zero()),
-            (slot, T::Ptr, block),
+            (slot, T::Ptr, Initial::Value(block)),
         ]);
     }
     Some(vec![(slot, value_ty, zero())])

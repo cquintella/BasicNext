@@ -147,7 +147,7 @@ pub(crate) fn lower_scalar_instruction(
             let Some(nest) = vectors::nest(ty) else {
                 unreachable!()
             };
-            nest.emit_default(text, destination.0, strings);
+            nest.emit_default(text, destination.0, strings, state);
         }
         Instruction::Default {
             destination,

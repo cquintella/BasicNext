@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `bnc` and the length of a fixed vector, one number of the source: the time
-//! LLVM takes does not grow with it.
+//! `bnc` and the length of a fixed vector, one number of the source: neither
+//! the text it gives LLVM nor the time LLVM takes grows with it.
 
 #![allow(
     unreachable_pub,
@@ -124,4 +124,92 @@ fn a_vector_made_in_a_loop_is_zeroed_in_each_turn() {
 END FUNCTION
 ";
     zeroed_at_once(source, "50000", "0\n2\n0\n4\n0\n6\n");
+}
+
+/// The text of LLVM for the program `of` a long vector has less than one byte
+/// more for each element more, and the program prints `expected` in both
+/// backends.
+fn text_of_one_size(of: impl Fn(usize) -> String, expected: &str) {
+    let (short, long) = (100, 3000);
+    let growth = llvm(&of(long)).len().abs_diff(llvm(&of(short)).len());
+    assert!(growth < long - short, "{growth} bytes more\n{}", of(short));
+    support::dual_parity(&of(long), Some(expected));
+}
+
+#[test]
+fn the_text_of_a_shared_vector_of_structs_does_not_grow() {
+    let sum = |at: &str| format!("PRINT Hold.v{at}.a + Hold.v{at}.b");
+    text_of_one_size(
+        |n| shared(&format!("Pair[{n}]"), &sum(&format!("[{}]", n - 1))),
+        "3\n",
+    );
+    text_of_one_size(
+        |n| shared(&format!("Pair[{n}][2]"), &sum(&format!("[{}][1]", n - 1))),
+        "3\n",
+    );
+}
+
+#[test]
+fn the_text_of_a_shared_matrix_does_not_grow() {
+    text_of_one_size(
+        |n| {
+            shared(
+                &format!("INTEGER[{n}][2][3]"),
+                &format!("PRINT Hold.v[{}][1][2]", n - 1),
+            )
+        },
+        "0\n",
+    );
+}
+
+#[test]
+fn the_text_of_a_matrix_of_strings_does_not_grow() {
+    text_of_one_size(
+        |n| {
+            local(
+                &format!("STRING[{n}][2]"),
+                &format!("PRINT v[{}][1] + \".\"", n - 1),
+            )
+        },
+        ".\n",
+    );
+}
+
+#[test]
+fn the_text_of_a_printed_vector_does_not_grow() {
+    let zeros = vec!["0"; 3000].join(", ");
+    text_of_one_size(
+        |n| local(&format!("INTEGER[{n}]"), "PRINT v"),
+        &format!("[{zeros}]\n"),
+    );
+}
+
+/// A task starts with a `STATIC` of its own (0.7.md, "Tasks").
+#[test]
+fn a_task_finds_its_shared_vectors_of_structs_ready() {
+    let source = format!(
+        "{PAIR}{}",
+        "CLASS Hold
+    PUBLIC STATIC pairs AS Pair[3000]
+    PUBLIC STATIC rows AS Pair[50][60]
+END CLASS
+ASYNC FUNCTION Sum(add AS INTEGER) AS INTEGER OR Error
+    LET before AS INTEGER = Hold.pairs[2999].b + Hold.rows[49][59].a
+    Hold.pairs[2999].b = add
+    Hold.rows[49][59].a = add
+    RETURN before * 100 + Hold.pairs[2999].b + Hold.rows[49][59].a
+END FUNCTION
+FUNCTION Start() AS VOID
+    Hold.pairs[2999].b = 7
+    FOR turn AS INTEGER = 1 TO 2
+        LET task AS Task OR Error = ASYNC Sum(turn)
+        IF task IS Task THEN
+            PRINT AWAIT task(20000) AS INTEGER
+        END IF
+    END FOR
+    PRINT Hold.pairs[2999].b + Hold.rows[49][59].a
+END FUNCTION
+"
+    );
+    support::dual_parity(&source, Some("302\n304\n8\n"));
 }

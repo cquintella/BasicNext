@@ -71,6 +71,18 @@ pub(crate) fn storage_of(module: &Module, ty: &Type) -> Option<(T, u64)> {
     Some((storage, count))
 }
 
+/// Zeroes and links the storage at `storage` of a fixed vector of any element.
+pub(crate) fn emit_new(text: &mut LlvmModule, module: &Module, ty: &Type, storage: &O) {
+    if let Some(elements) = elements(module, ty) {
+        elements.emit_new(text, storage);
+    } else if let Some((block, _)) = vectors::fixed_vector_array(ty) {
+        vectors::emit_zero(text, &block, storage.clone());
+        if let Some(nest) = vectors::nest(ty) {
+            nest.emit_copy(text, storage, O::null());
+        }
+    }
+}
+
 /// A storage in the frame of the function being emitted, ended at its exits.
 #[derive(Clone)]
 pub(crate) struct FrameStorage {
@@ -251,31 +263,6 @@ impl Elements<'_> {
         ];
         let call = I::call(T::Void, &Action::Free.name(&self.owner), args);
         (vec![(address, from_zero), (offset, distance)], call)
-    }
-
-    /// The constant of a global storage named `global`, already linked.
-    pub(crate) fn linked_constant(&self, global: &str) -> O {
-        let storage = self.storage();
-        let base = global.trim_start_matches('@').to_owned();
-        let pointer = |index: u64| O::ConstGep {
-            element: storage.clone(),
-            base: base.clone(),
-            indices: vec![
-                (T::I32, O::int(0)),
-                (T::I32, O::int(BYTES_PART)),
-                (T::I64, O::uint(index * self.words)),
-            ],
-        };
-        let leaves = O::array((0..self.count).map(|at| (T::Ptr, pointer(at))).collect());
-        let vector = match vectors::nest(self.ty) {
-            Some(nest) => nest.linked_constant(global, leaves),
-            None => leaves,
-        };
-        let T::Struct(parts) = storage else {
-            unreachable!()
-        };
-        let values = [vector, O::zero_initializer()];
-        O::ConstStruct(parts.into_iter().zip(values).collect())
     }
 
     /// The default value `v{destination}` in the storage `name`: each element

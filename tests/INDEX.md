@@ -165,8 +165,8 @@ program, by name or through a FUNCTION value.
 ### `large_vectors` — the length of a fixed vector and `bnc`
 
 Type: parity, and the emitted LLVM text. When: bucket close and CI. Status:
-wired. A large vector, local or `STATIC`, compiles at once and prints what
-`bni` prints.
+wired. A large vector, local or `STATIC`, compiles at once, with a text that
+does not grow with its length, and prints what `bni` prints.
 
 ### `print_failure` — a program that cannot print
 
