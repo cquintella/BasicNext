@@ -48,6 +48,9 @@
 #   fixtures     every changed .bn under tests/grammar/valid, tests/conformance
 #                or tests/runtime-traps passes `bni check`; every changed one
 #                under tests/grammar/invalid fails it
+#   <dir>: ...   a changed crate that is a workspace of its own (fuzz/) gets its
+#                format, clippy and tests in its folder; the root's Cargo does not
+#                know it, so --list-packages and --baseline leave it out
 #   temporary    the tests, run with an empty temporary folder of their own,
 #                left nothing in it
 #   tree         a warning only (other agents share the tree): the git status
@@ -106,14 +109,14 @@ tmp_root=${TMPDIR:-/tmp}
 log_dir="${tmp_root%/}/bn-check-change/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$log_dir"
 
-# The package that owns `file` (a path relative to the workspace): the name in
-# the nearest Cargo.toml with a [package] table.
-package_of() {
+# The folder of the package that owns `file` (a path relative to the workspace):
+# the nearest one whose Cargo.toml has a [package] table.
+package_dir_of() {
   local directory
   directory=$(dirname "$1")
   while :; do
     if [ -f "$workspace/$directory/Cargo.toml" ] && grep -q '^\[package\]' "$workspace/$directory/Cargo.toml"; then
-      sed -n '/^\[package\]/,/^\[/s/^name *= *"\([^"]*\)".*/\1/p' "$workspace/$directory/Cargo.toml" | head -1
+      printf '%s\n' "$directory"
       return
     fi
     [ "$directory" = "." ] && return
@@ -121,12 +124,25 @@ package_of() {
   done
 }
 
+# The name of the package in `directory`.
+package_in() {
+  sed -n '/^\[package\]/,/^\[/s/^name *= *"\([^"]*\)".*/\1/p' "$workspace/$1/Cargo.toml" | head -1
+}
+
 changed=$( { git -C "$workspace" diff --name-only "$since" -- '*.rs' 'Cargo.toml' '*/Cargo.toml'; git -C "$workspace" ls-files --others --exclude-standard -- '*.rs'; } | sort -u)
+# Folders of the changed crates that are workspaces of their own.
+standalone=""
 for file in $changed; do
   [ -e "$workspace/$file" ] || continue
-  name=$(package_of "$file")
-  [ -n "$name" ] && packages="$packages $name"
+  directory=$(package_dir_of "$file")
+  [ -n "$directory" ] || continue
+  if [ "$directory" != . ] && grep -q '^\[workspace\]' "$workspace/$directory/Cargo.toml"; then
+    standalone="$standalone $directory"
+  else
+    packages="$packages $(package_in "$directory")"
+  fi
 done
+standalone=$(printf '%s\n' $standalone | sort -u | tr '\n' ' ')
 packages=$(printf '%s\n' $packages | sort -u | tr '\n' ' ')
 
 # A change breaks what depends on it: widen the selection to the workspace
@@ -148,7 +164,7 @@ if [ -n "$packages" ]; then
     echo "check-change: cannot walk the workspace dependency graph" >&2
     exit 1
   }
-  root_package=$(package_of Cargo.toml)
+  root_package=$(package_in .)
   packages=$(printf '%s\n' $widened $root_package | sort -u | tr '\n' ' ')
 fi
 if [ "$list_only" = 1 ]; then
@@ -213,6 +229,7 @@ run_tests() {
 
 echo "workspace: $workspace"
 echo "changed since $since: ${packages:-no package}"
+for directory in $standalone; do echo "changed in a workspace of its own: $directory"; done
 echo "logs: $log_dir"
 
 # Tools the tests need; a missing one is a failed run, never a skipped gate.
@@ -243,6 +260,16 @@ if [ -n "$package_args" ] && [ "$run_clippy" = 1 ]; then
   done | sort -u
 fi
 
+for directory in $standalone; do
+  log="$log_dir/alone-$(printf '%s' "$directory" | tr / -)"
+  if [ "$run_fmt" = 1 ]; then
+    step "$directory: cargo fmt --check" "$workspace/$directory" "$log-fmt.log" cargo fmt -- --check
+  fi
+  if [ "$run_clippy" = 1 ]; then
+    step "$directory: cargo clippy" "$workspace/$directory" "$log-clippy.log" cargo clippy --all-targets -- -D warnings
+  fi
+done
+
 # A failing format or clippy step fails the run whatever the tests do.
 lint_status=$status
 status=0
@@ -251,6 +278,10 @@ status=0
 git -C "$workspace" status --porcelain > "$log_dir/tree-before.txt"
 
 run_tests "$workspace" "$log_dir/change"
+for directory in $standalone; do
+  step "$directory: cargo test" "$workspace/$directory" \
+    "$log_dir/change-alone-$(printf '%s' "$directory" | tr / -).log" with_tests_tmp cargo test --no-fail-fast
+done
 for log in "$log_dir"/change-*.log; do
   grep -aE '^test result:' "$log" | awk -v name="$(basename "$log" .log)" '{ for (i = 1; i <= NF; i++) { if ($(i+1) ~ /^passed/) p += $i; if ($(i+1) ~ /^failed/) f += $i } } END { if (NR) printf "  %-28s %d passed, %d failed\n", name, p, f }'
 done

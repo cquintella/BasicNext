@@ -1,7 +1,8 @@
-# The crate the DEPS-ADVISORIES gate cases seed into a copy of the workspace
-# (tests/gate_policy.rs): it has a known advisory and is outside Cargo.lock,
-# so a copy can resolve it offline only once it is in the local cargo cache.
-# scripts/build-test-prereqs.sh fetches it (cargo fetch --locked) on every
+# The crates the gate cases of tests/gate_policy.rs seed into a copy of the
+# workspace: one with a known advisory (DEPS-ADVISORIES) and one with a license
+# the policy refuses (DEPS-LICENSES). They are outside Cargo.lock, so a copy can
+# resolve them offline only once they are in the local cargo cache.
+# scripts/build-test-prereqs.sh fetches them (cargo fetch --locked) on every
 # host. Its own workspace: never a member of the basicnext workspace.
 [package]
 name = "bn_advisory_probe"
@@ -14,5 +15,6 @@ path = "lib.rs"
 
 [dependencies]
 crypto-bigint = { version = "=0.5.5", default-features = false }
+foldhash = "=0.1.5"
 
 [workspace]
