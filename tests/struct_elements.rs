@@ -499,3 +499,46 @@ fn a_vector_of_no_structs_is_empty() {
         &[],
     );
 }
+
+/// The object a store below an element replaces ends with the store, wherever
+/// the element is and however deep the field.
+#[test]
+fn a_store_into_a_field_of_an_element_ends_what_it_replaces() {
+    let slot = "STRUCT Slot\n    tag AS Tag OR NULL = NULL\n    \
+                pair AS Tag[2] = [NEW Tag(\"p\"), NEW Tag(\"q\")]\nEND STRUCT\n\
+                FUNCTION Read(slot AS Slot) AS BOOLEAN\n    PRINT slot.pair[0].name\n    \
+                RETURN slot.tag IS NULL\nEND FUNCTION";
+    let owners = "STRUCT Outer\n    slot AS Slot\nEND STRUCT\nCLASS Holder\n    \
+                  PUBLIC slots AS Slot[1]\n    PUBLIC FUNCTION CONSTRUCTOR()\n    \
+                  END FUNCTION\nEND CLASS";
+    prints(
+        slot,
+        r#"
+    LET v AS Slot[2]
+    v[0].tag = NEW Tag("a")
+    v[0].tag = NULL
+    PRINT "null"
+    FOR i AS INTEGER = 1 TO 2
+        v[1].tag = NEW Tag("turn")
+        PRINT i
+    END FOR
+    v[1].pair[0] = NEW Tag("r")
+    PRINT Read(v[1])"#,
+        &["end a", "null", "1", "end turn", "2", "end p", "r", "FALSE"],
+        &["end p", "end q", "end r", "end q", "end turn"],
+    );
+    prints(
+        &format!("{slot}\n{owners}"),
+        r#"
+    LET o AS Outer[1][1]
+    o[0][0].slot.tag = NEW Tag("a")
+    o[0][0].slot.tag = NEW Tag("b")
+    PRINT "nested"
+    LET h AS Holder = NEW Holder()
+    h.slots[0].tag = NEW Tag("c")
+    h.slots[0].tag = NULL
+    PRINT Read(h.slots[0]), Read(o[0][0].slot)"#,
+        &["end a", "nested", "end c", "p", "p", "TRUE FALSE"],
+        &["end p", "end q", "end p", "end q", "end b"],
+    );
+}

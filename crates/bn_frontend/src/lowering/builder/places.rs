@@ -342,6 +342,8 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(), Diagnostic> {
         let parent_type = expression_type(self.model, through.parent_target)?;
+        // The hidden local ends with the store, and with it its references.
+        self.scopes.push(Vec::new());
         let local = self.hidden_local();
         let mut current = self.read_place(&through.parent)?;
         if self.is_arc(&parent_type) {
@@ -380,7 +382,10 @@ impl Builder<'_> {
             span,
         )?;
         let updated = self.load(local, parent_type.clone(), span);
-        self.assign_place(through.parent, updated, &parent_type, span)
+        self.assign_place(through.parent, updated, &parent_type, span)?;
+        self.release_scopes(self.scopes.len() - 1);
+        self.scopes.pop();
+        Ok(())
     }
 
     /// Emits the write instruction for `place`.
