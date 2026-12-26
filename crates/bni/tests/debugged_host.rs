@@ -62,7 +62,9 @@ fn debug(directory: &Path, program: &Path) -> Outcome {
     client.launch(program, false, &[]);
     let mut outcome = Outcome::default();
     loop {
-        let event = client.next_message();
+        // The program may end before the last answer of the launch.
+        let kept = client.events.pop_front();
+        let event = kept.unwrap_or_else(|| client.next_message());
         let body = &event["body"];
         match event["event"].as_str() {
             Some("output") => {
