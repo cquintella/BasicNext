@@ -89,13 +89,13 @@ test_prereqs_forget_stamps() {
     metadata=$(cargo metadata --format-version 1 --no-deps \
         --manifest-path "$(test_prereqs_root)/Cargo.toml") || return "$?"
     target=$(printf '%s\n' "$metadata" | jq -er '.target_directory') || return "$?"
-    # Git Bash on Windows: cargo reports `C:\…`, find wants `/c/…`.
+    # Git Bash on Windows: cargo reports `C:\…`, a path pattern wants `/c/…`.
     if command -v cygpath > /dev/null 2>&1; then
         target=$(cygpath -u "$target") || return "$?"
     fi
-    # A target directory that does not exist yet holds no stamp.
-    [[ -d $target ]] || return 0
-    find "$target" -maxdepth 3 -name "$TEST_PREREQS_STAMP_FILE" -type f -delete
+    # Of each profile, and of each profile of a named target. A walk of the
+    # directory would fail on what another cargo removes from it meanwhile.
+    rm -f "$target"/*/"$TEST_PREREQS_STAMP_FILE" "$target"/*/*/"$TEST_PREREQS_STAMP_FILE"
 }
 
 prepare_test_artifacts() {

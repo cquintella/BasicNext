@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/gates::test_prereqs::a_build_beside_another_one_forgets_the_stamp",
     "bn_interp::lib/bn_interp::program_tests::host::what_is_kept_for_a_debugger_copies_no_vector_and_no_list_twice",
     "bn_dap::test/crates/bn_dap/tests/tasks_step.rs::a_deep_condition_in_a_deep_task_does_not_end_the_adapter",
     "bn_dap::lib/bn_dap::threads::tests::a_thread_read_at_another_depth_takes_no_number_of_another_thread",
