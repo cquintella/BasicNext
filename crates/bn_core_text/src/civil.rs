@@ -63,6 +63,24 @@ pub fn split(timestamp: i64) -> Option<(i32, u32)> {
     in_range(days).then_some((days, millis))
 }
 
+/// The UTC hour, 0 through 23, of any `timestamp`, also outside years 0001..9999.
+#[must_use]
+pub fn hour(timestamp: i64) -> i32 {
+    let millis = i128::from(timestamp).rem_euclid(DAY_MS);
+    u32::try_from(millis)
+        .ok()
+        .and_then(|millis| i32::try_from(civil_time(millis).0).ok())
+        .unwrap_or(0)
+}
+
+/// The ISO 8601 weekday, Monday 1 through Sunday 7, of any `timestamp` in UTC.
+#[must_use]
+pub fn iso_weekday(timestamp: i64) -> i32 {
+    let days = i128::from(timestamp).div_euclid(DAY_MS);
+    // 1970-01-01 was a Thursday, three days after a Monday.
+    i32::try_from((days + 3).rem_euclid(7) + 1).unwrap_or(4)
+}
+
 /// Whether a day count falls in years 0001..9999.
 #[must_use]
 pub fn in_range(days: i32) -> bool {

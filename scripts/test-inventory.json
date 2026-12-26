@@ -1512,7 +1512,8 @@
     "bn::test/gates::unsafe_locations::a_module_declared_under_an_allowance_inherits_it",
     "bn::test/gates::unsafe_locations::child_module_files_resolve_beside_or_below_their_parent",
     "bn::test/programs::abi_c_library::the_harness_links_the_fixture_archives_of_the_build_under_test",
-    "bn::test/programs::diagnostic_codes::a_vector_assignment_explains_the_declared_length"
+    "bn::test/programs::diagnostic_codes::a_vector_assignment_explains_the_declared_length",
+    "bn_core_text::lib/bn_core_text::civil::tests::the_hour_and_the_weekday_of_every_timestamp_are_defined"
   ],
   "matrices": [
     {

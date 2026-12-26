@@ -11,3 +11,20 @@ fn dates_round_trip_and_the_range_is_0001_to_9999() {
     assert_eq!(split(400_000_000_000_000), None);
     assert_eq!(rfc3339(400_000_000_000_000), None);
 }
+
+#[test]
+fn the_hour_and_the_weekday_of_every_timestamp_are_defined() {
+    for (timestamp, weekday, hour_of_day) in [
+        (0, 4, 0),
+        (-1, 3, 23),
+        (-62_135_596_800_000, 1, 0),
+        (253_402_300_799_999, 5, 23),
+    ] {
+        assert_eq!(iso_weekday(timestamp), weekday, "{timestamp}");
+        assert_eq!(hour(timestamp), hour_of_day, "{timestamp}");
+    }
+    for timestamp in [i64::MIN, i64::MAX] {
+        assert!((1..=7).contains(&iso_weekday(timestamp)));
+        assert!((0..24).contains(&hour(timestamp)));
+    }
+}
