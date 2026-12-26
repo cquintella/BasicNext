@@ -99,3 +99,33 @@ pub(crate) fn vector_shape_to_depth(expression: &Expression, depth: usize) -> Op
     }
     Some(shape)
 }
+
+/// Whether `actual` is a numeric vector or region that a native member reads
+/// as `FLOAT`: it receives the element type with the vector and converts each
+/// element itself (the "Vector parameters" rule of the library contracts). A
+/// function with a body reads its elements in place, so it takes only
+/// vectors of its own element type (0.7.md, open parameter).
+pub(crate) fn read_as_float(expected: &Type, actual: &Type) -> bool {
+    let Type::Vector {
+        element: expected,
+        dimensions: expected_dimensions,
+    } = expected
+    else {
+        return false;
+    };
+    let (actual, open) = match actual {
+        Type::Vector {
+            element,
+            dimensions,
+        } => (
+            element,
+            open_first_dimension(expected_dimensions, dimensions),
+        ),
+        Type::Pointer { element, .. } => (
+            element,
+            open_first_dimension(expected_dimensions, &[u64::MAX]),
+        ),
+        _ => return false,
+    };
+    open && is_float(expected) && is_numeric(actual)
+}

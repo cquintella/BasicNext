@@ -369,6 +369,9 @@ struct Analyzer {
     /// The typed members (`ABS_INT64`) each library module's descriptor
     /// serves.
     typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
+    /// The native members of each library module, by the name its descriptor
+    /// gives them (`MEAN`, `DataFrame.AddFloatColumn`).
+    native_members: Arc<HashMap<ModuleId, HashSet<String>>>,
     typed_calls: HashMap<Span, TypedCall>,
     module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
@@ -504,6 +507,7 @@ struct AnalysisContext {
     module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     capabilities: HashMap<String, Vec<String>>,
     typed: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
+    native: Arc<HashMap<ModuleId, HashSet<String>>>,
     standard: HashMap<ModuleId, Arc<bn_ir::binding::BindingTable>>,
 }
 
@@ -519,6 +523,7 @@ impl AnalysisContext {
             module_constants: Arc::new(exported_constants(graph)),
             capabilities: library_capabilities(graph),
             typed: Arc::new(typed_members(graph)),
+            native: Arc::new(native_members(graph)),
             standard: graph
                 .modules
                 .iter()
@@ -614,6 +619,7 @@ fn analyze_graph(
                 context.standard.keys().copied().collect(),
                 context.capabilities.clone(),
                 Arc::clone(&context.typed),
+                Arc::clone(&context.native),
                 module.id == graph.root,
                 module.binding.is_some(),
                 module.binding.is_some(),
@@ -765,6 +771,25 @@ fn typed_members(graph: &ModuleGraph) -> HashMap<ModuleId, HashMap<String, usize
                 })
                 .collect::<HashMap<_, _>>();
             (!members.is_empty()).then_some((loaded.id, members))
+        })
+        .collect()
+}
+
+/// The members of each library module that its native provider serves.
+fn native_members(graph: &ModuleGraph) -> HashMap<ModuleId, HashSet<String>> {
+    graph
+        .modules
+        .iter()
+        .filter_map(|loaded| {
+            let native = loaded
+                .binding
+                .as_ref()?
+                .members
+                .iter()
+                .filter(|(_, binding)| matches!(binding, bn_ir::binding::MemberBinding::Native(_)))
+                .map(|(name, _)| name.clone())
+                .collect();
+            Some((loaded.id, native))
         })
         .collect()
 }
