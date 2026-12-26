@@ -152,6 +152,15 @@ pub struct SemanticModel {
     pub destructured_fields: Vec<MemberTarget>,
     /// The locals that `IS T AS name` declares.
     pub tested_names: HashSet<SymbolId>,
+    /// The fields the `CONSTRUCTOR` of their class gives their first value, by
+    /// the span of their declaration (0.7.md, "First value in the constructor").
+    pub(crate) constructor_fields: HashSet<Span>,
+    /// The targets of the assignments after which no such field is missing.
+    pub(crate) completing_targets: HashSet<ExprId>,
+    /// The classes with a field in `constructor_fields`.
+    pub(crate) waiting_classes: HashSet<String>,
+    /// The classes that declare a `DESTRUCTOR` in Basic Next.
+    pub(crate) destructor_classes: HashSet<String>,
     /// The typed library member that serves a polymorphic call, by the
     /// span of its callee (`Math.ABS` of an `INT64` → `ABS_INT64`).
     pub typed_calls: HashMap<Span, TypedCall>,
@@ -421,6 +430,9 @@ struct Analyzer {
     usable_names: HashSet<Span>,
     /// The local of each `IS T AS name`, by the span of the name.
     tested_names: HashMap<Span, Symbol>,
+    constructor_fields: HashSet<Span>,
+    completing_targets: HashSet<ExprId>,
+    waiting_classes: HashSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -704,6 +716,8 @@ mod calls;
 mod expression_typing;
 #[path = "semantic/expressions.rs"]
 mod expressions;
+#[path = "semantic/field_initialization.rs"]
+mod field_initialization;
 #[path = "semantic/globals.rs"]
 mod globals;
 #[path = "semantic/hierarchy.rs"]

@@ -97,6 +97,9 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/is-binding-repeated-name.bn` | Reject (semantic) | The name repeats a local in scope. |
 | `valid/is-not.bn` | Accept and run | `x IS NOT T` tests and narrows as `NOT (x IS T)`, also with `AS name`. |
 | `invalid/not-is.bn` | Reject (syntax) | `x NOT IS T`: the two words are `IS NOT`. |
+| `valid/field-first-value.bn` | Accept and run | The `CONSTRUCTOR` gives a field without a default its first value on every path. |
+| `invalid/field-first-value-missing.bn` | Reject (semantic) | `FIELD_NOT_INITIALIZED`: a path leaves the field without a value. |
+| `invalid/field-first-value-read.bn` | Reject (semantic) | `FIELD_NOT_INITIALIZED`: the field is read before its first value. |
 | `invalid/error-without-initializer.bn` | Reject (semantic) | An `Error` binding has no default value. |
 | `invalid/parameter-assignment.bn` | Reject (semantic) | A parameter is constant (Swift ARC model): no assignment. |
 | `invalid/parameter-increment.bn` | Reject (semantic) | `++` assigns, so it cannot target a parameter. |

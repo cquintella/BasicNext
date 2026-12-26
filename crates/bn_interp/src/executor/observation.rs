@@ -39,6 +39,7 @@ fn instruction_kind_name(instruction: &Instruction) -> &'static str {
         Instruction::Take { .. } => "Take",
         Instruction::TakeMember { .. } => "TakeMember",
         Instruction::EndBinding { .. } => "EndBinding",
+        Instruction::RunAs { .. } => "RunAs",
         Instruction::Store { .. } => "Store",
         Instruction::Copy { .. } => "Copy",
         Instruction::Unary { .. } => "Unary",

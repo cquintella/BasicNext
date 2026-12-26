@@ -418,6 +418,15 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// From here `object` answers as `class`, one of its classes: a method call
+    /// and `IS` see that class. A constructor uses it while fields its class
+    /// declares have no value (0.7.md, "First value in the constructor"); the
+    /// end of the constructor gives the object back the class it had before.
+    RunAs {
+        object: ValueId,
+        class: Box<str>,
+        span: Span,
+    },
     /// `RELEASE x`: ends the binding, whatever its type. A later use is
     /// `USE_AFTER_RELEASE`, a second `RELEASE` is `DOUBLE_RELEASE`; a store
     /// gives the binding a value again. The content is not touched: an owned
@@ -633,6 +642,7 @@ impl Instruction {
             | Self::Retain { span, .. }
             | Self::Take { span, .. }
             | Self::EndBinding { span, .. }
+            | Self::RunAs { span, .. }
             | Self::TakeMember { span, .. }
             | Self::Store { span, .. }
             | Self::Copy { span, .. }
@@ -699,6 +709,7 @@ impl Instruction {
             | Self::LoadStatic { ty, .. }
             | Self::StoreStatic { ty, .. } => Some(ty),
             Self::EndBinding { .. }
+            | Self::RunAs { .. }
             | Self::Length { .. }
             | Self::SizeOf { .. }
             | Self::Print { .. }

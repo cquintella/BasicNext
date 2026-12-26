@@ -1,5 +1,6 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::lowering::builder::construction::Building;
 
 #[allow(clippy::too_many_arguments)] // Callable lowering keeps signature, body, and SELF explicit.
 pub(crate) fn lower_callable(
@@ -26,6 +27,9 @@ pub(crate) fn lower_callable(
         builder.parameters.insert(symbol);
     }
     if kind == FunctionKind::Constructor {
+        builder.building = owner
+            .as_deref()
+            .and_then(|owner| Building::of(model, prefix, owner));
         builder.derived_fields = Some(format!(
             "{}{}",
             name.trim_end_matches("CONSTRUCTOR"),
@@ -64,27 +68,21 @@ pub(crate) fn lower_callable(
     if name == bn_ir::names::SESSION_ENTRY {
         builder.own_outer_scope_by_session();
     }
+    let skipped = match &owner {
+        Some(owner) if kind == FunctionKind::Destructor => {
+            Some(builder.skip_unless_built(owner, span)?)
+        }
+        _ => None,
+    };
     builder.scoped_statements(statements)?;
+    if let Some(skipped) = skipped {
+        builder.jump_if_open(skipped);
+        builder.current = skipped;
+    }
     if let Some(base) = parent_destructor
         && !builder.terminated()
     {
-        let (receiver, receiver_type) = builder
-            .receiver
-            .clone()
-            .ok_or_else(|| ir_error("destructor has no receiver", span))?;
-        let receiver = builder.load(receiver, receiver_type, span);
-        let callee = builder.function_constant(
-            &format!("@super:{}", class_method_name(prefix, &base, "DESTRUCTOR")),
-            span,
-        );
-        let unused = builder.value();
-        builder.emit(Instruction::Call {
-            destination: unused,
-            callee,
-            arguments: vec![receiver],
-            ty: Type::Named("VOID".into()),
-            span,
-        });
+        builder.emit_base_destructor(&base, span)?;
     }
     if !builder.terminated() {
         builder.terminate(Terminator::Return { value: None });

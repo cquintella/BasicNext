@@ -430,7 +430,13 @@ pub(crate) fn lower_instance_fields(
         receiver,
         &qualified_class_name(prefix, class_name),
     )?;
+    let waits = statements
+        .iter()
+        .any(|statement| is_constructor_field(model, statement));
     if !builder.terminated() {
+        if !waits && model.destructor_classes.contains(class_name) {
+            builder.mark_built(&qualified_class_name(prefix, class_name), receiver, span);
+        }
         builder.terminate(Terminator::Return { value: None });
     }
     Ok(Function {
@@ -666,6 +672,11 @@ pub(crate) fn lower_struct_default(
     })
 }
 
+/// Whether `statement` declares a field the constructor gives its first value.
+fn is_constructor_field(model: &SemanticModel, statement: &Statement) -> bool {
+    matches!(statement, Statement::Binding { span, .. } if model.constructor_fields.contains(span))
+}
+
 pub(crate) fn emit_field_inits(
     builder: &mut Builder<'_>,
     model: &SemanticModel,
@@ -674,6 +685,9 @@ pub(crate) fn emit_field_inits(
     owner: &str,
 ) -> Result<(), Diagnostic> {
     for statement in statements {
+        if is_constructor_field(model, statement) {
+            continue;
+        }
         let Statement::Binding {
             name,
             initializer,

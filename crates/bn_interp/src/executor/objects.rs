@@ -5,20 +5,19 @@ use super::*;
 
 impl Executor<'_, '_> {
     pub fn allocate_heap_object(&mut self, class: &str, span: Span) -> Result<Value, Diagnostic> {
-        let field_count = self
-            .module
-            .field_layouts
-            .get(class)
-            .map_or(0, |layout| layout.fields.len());
+        // No field has a value yet; the mark of a class that is not built
+        // (`names::built_field`) is `FALSE`, as in the zeroed memory of `bnc`.
+        let layout = self.module.field_layouts.get(class);
+        let fields = layout
+            .into_iter()
+            .flat_map(|layout| &layout.fields)
+            .map(|field| match field.ty {
+                Type::Boolean => Value::Boolean(false),
+                _ => Value::Null,
+            })
+            .collect();
         let handle = self.register_allocation(class, span);
-        if let Err(err) = self.objects.insert(
-            handle,
-            1,
-            Instance {
-                fields: vec![Value::Null; field_count].into_boxed_slice(),
-            },
-            span,
-        ) {
+        if let Err(err) = self.objects.insert(handle, 1, Instance { fields }, span) {
             self.rollback_allocation(handle, span);
             return Err(err);
         }

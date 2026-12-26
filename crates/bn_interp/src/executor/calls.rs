@@ -9,8 +9,10 @@ use super::*;
 const FUNCTION_DISPATCH: &str = "function dispatch";
 
 /// While a constructor, destructor or field initialiser of `function` runs on
-/// its receiver, dispatch on that object is pinned to the declaring class.
+/// its receiver, dispatch on that object is pinned to the declaring class; the
+/// field initialisers of a subclass run as its base.
 pub(super) fn lifecycle_dispatch(
+    module: &bn_ir::Module,
     function: &bn_ir::Function,
     arguments: &[Value],
 ) -> Option<(Handle, String)> {
@@ -21,7 +23,12 @@ pub(super) fn lifecycle_dispatch(
     let Value::Object { handle, .. } = arguments.first()? else {
         return None;
     };
-    Some((*handle, function.owner.clone()?))
+    let owner = function.owner.as_ref()?;
+    let class = match function.kind {
+        FieldInit => module.class_model.bases.get(owner).unwrap_or(owner),
+        _ => owner,
+    };
+    Some((*handle, class.clone()))
 }
 
 impl<'a> Executor<'a, '_> {
@@ -197,7 +204,7 @@ impl<'a> Executor<'a, '_> {
         if self.stack_base.abs_diff(super::super::stack_address()) > self.stack_budget {
             return Err(super::super::stack_overflow(callee.name.clone(), span));
         }
-        let pinned = lifecycle_dispatch(callee, &arguments);
+        let pinned = lifecycle_dispatch(self.module, callee, &arguments);
         if let Some(pinned) = pinned.clone() {
             self.pinned_dispatch.push(pinned);
         }

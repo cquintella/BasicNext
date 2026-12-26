@@ -41,6 +41,7 @@ pub(crate) fn instruction_destination(instruction: &Instruction) -> Option<Value
         | Instruction::Beep { .. }
         | Instruction::Release { .. }
         | Instruction::EndBinding { .. }
+        | Instruction::RunAs { .. }
         | Instruction::EnsureClass { .. }
         | Instruction::StoreStatic { .. } => None,
     }

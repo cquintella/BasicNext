@@ -27,7 +27,7 @@ pub(crate) fn validate_instruction(
         | Instruction::TakeMember {
             destination, ty, ..
         } => llvm_type(values.get(destination).unwrap_or(ty)).is_some(),
-        Instruction::EndBinding { .. } => true,
+        Instruction::EndBinding { .. } | Instruction::RunAs { .. } => true,
         Instruction::Constant { value, ty, .. } => match value {
             Constant::Integer(value) => llvm_type(ty).is_some() && parse_integer(value).is_some(),
             Constant::Float(value) => {

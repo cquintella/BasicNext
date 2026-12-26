@@ -42,6 +42,7 @@ impl Analyzer {
                     name,
                     type_ref,
                     initialized,
+                    is_static,
                     supplied,
                     initializer,
                     additional_names,
@@ -88,8 +89,12 @@ impl Analyzer {
                             }
                         }
                     }
+                    let in_constructor = declaration_kind == DeclarationKind::Class
+                        && !is_static
+                        && field_initialization::constructor_body(statements).is_some();
                     if !initialized
                         && !supplied
+                        && !in_constructor
                         && (requires_initializer(type_ref) || self.type_requires_initializer(&ty))
                     {
                         return Err(type_mismatch(
@@ -488,6 +493,9 @@ impl Analyzer {
                         declaration_name,
                         return_type.as_ref(),
                     )?;
+                    if name == "CONSTRUCTOR" {
+                        self.check_field_initialization(declaration_name, statements, body)?;
+                    }
                     if let Some(signature) = signature
                         && (!self.is_standard_module || !body.statements.is_empty())
                     {

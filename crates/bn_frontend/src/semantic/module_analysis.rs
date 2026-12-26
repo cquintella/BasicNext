@@ -116,6 +116,9 @@ pub(crate) fn analyze_with_modules_mode(
         destructured_fields: Vec::new(),
         usable_names: HashSet::new(),
         tested_names: HashMap::new(),
+        constructor_fields: HashSet::new(),
+        completing_targets: HashSet::new(),
+        waiting_classes: HashSet::new(),
     };
     analyzer.declare_imported_interfaces();
     analyzer.declare_globals(program)?;
@@ -161,6 +164,10 @@ pub(crate) fn analyze_with_modules_mode(
             .map(|symbol| symbol.id)
             .collect(),
         typed_calls: analyzer.typed_calls,
+        constructor_fields: analyzer.constructor_fields,
+        completing_targets: analyzer.completing_targets,
+        waiting_classes: analyzer.waiting_classes,
+        destructor_classes: field_initialization::classes_with_destructor(program),
     };
     let mut warnings = analyzer.warnings;
     if collect_warnings {

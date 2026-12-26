@@ -33,13 +33,43 @@ impl<'a> Executor<'a, '_> {
         let Some(Value::Object { handle, class }) = arguments.first() else {
             return None;
         };
-        let runtime_class = self
-            .pinned_dispatch
+        let runtime_class = self.running_class(*handle).unwrap_or(class);
+        callees.method(self.module, runtime_class, method)
+    }
+
+    /// The class the object at `handle` runs as while a constructor, a
+    /// destructor or its field initialisers run on it.
+    fn running_class(&self, handle: Handle) -> Option<&str> {
+        self.pinned_dispatch
             .iter()
             .rev()
-            .find(|(pinned, _)| pinned == handle)
-            .map_or(&**class, |(_, pinned_class)| pinned_class.as_str());
-        callees.method(self.module, runtime_class, method)
+            .find(|(pinned, _)| *pinned == handle)
+            .map(|(_, class)| class.as_str())
+    }
+
+    /// `value` with the class it runs as, when that is not its own: what `IS`
+    /// tests.
+    pub(crate) fn as_it_runs(&self, value: &Value) -> Option<Value> {
+        let Value::Object { handle, .. } = value else {
+            return None;
+        };
+        self.running_class(*handle).map(|class| Value::Object {
+            handle: *handle,
+            class: shared_string(class),
+        })
+    }
+
+    /// `RunAs`: the constructor that runs on `object` gives it `class`.
+    pub(crate) fn run_as(&mut self, object: &Value, class: &str) {
+        if let Value::Object { handle, .. } = object
+            && let Some((_, running)) = self
+                .pinned_dispatch
+                .iter_mut()
+                .rev()
+                .find(|(pinned, _)| pinned == handle)
+        {
+            class.clone_into(running);
+        }
     }
 
     /// What `method` of the library class `kind` that `provider` serves is:

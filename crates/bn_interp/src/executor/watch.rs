@@ -151,6 +151,7 @@ impl Executor<'_, '_> {
                     .watched_test(test, scope)
                     .ok_or_else(|| super::name_not_found(test, "debugger", span))?;
                 let value = self.watched(value, scope)?.value;
+                let value = self.as_it_runs(&value).unwrap_or(value);
                 let test = Value::Type(shared_string(test.as_str()));
                 let ty = Type::Boolean;
                 let module = self.module;

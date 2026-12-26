@@ -1533,7 +1533,10 @@
     "fixture::tests/grammar/invalid/is-binding-out-of-scope.bn",
     "fixture::tests/grammar/invalid/is-binding-repeated-name.bn",
     "fixture::tests/grammar/valid/is-not.bn",
-    "fixture::tests/grammar/invalid/not-is.bn"
+    "fixture::tests/grammar/invalid/not-is.bn",
+    "fixture::tests/grammar/valid/field-first-value.bn",
+    "fixture::tests/grammar/invalid/field-first-value-missing.bn",
+    "fixture::tests/grammar/invalid/field-first-value-read.bn"
   ],
   "matrices": [
     {

@@ -355,16 +355,37 @@ pub(crate) fn lower_user_call(
 }
 
 /// The class whose constructor, destructor or field initialisers `callee`
-/// is, when an object of a subclass may be the one it runs on.
-fn lifecycle_class<'a>(module: &Module, callee: &'a bn_ir::Function) -> Option<&'a str> {
-    let runs_on_the_object = matches!(
-        callee.kind,
-        FunctionKind::Constructor | FunctionKind::Destructor | FunctionKind::FieldInit
-    );
-    callee
-        .owner
-        .as_deref()
-        .filter(|class| runs_on_the_object && module.class_model.is_extended(class))
+/// makes the object run as, when that may not be the class it has: an object of
+/// a subclass may be the one it runs on, or the constructor changes the class
+/// (`RunAs`), which its end gives back. Field initialisers run as the base.
+fn lifecycle_class<'a>(module: &'a Module, callee: &'a bn_ir::Function) -> Option<&'a str> {
+    let class = callee.owner.as_deref()?;
+    let extended = module.class_model.is_extended(class);
+    match callee.kind {
+        FunctionKind::FieldInit => module
+            .class_model
+            .bases
+            .get(class)
+            .map(String::as_str)
+            .or(extended.then_some(class)),
+        FunctionKind::Destructor => extended.then_some(class),
+        FunctionKind::Constructor => (extended || changes_class(callee)).then_some(class),
+        _ => None,
+    }
+}
+
+fn changes_class(constructor: &bn_ir::Function) -> bool {
+    constructor
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .any(|instruction| matches!(instruction, Instruction::RunAs { .. }))
+}
+
+/// `RunAs`: the object's header names `class` from here.
+pub(super) fn emit_run_as(text: &mut crate::ir::LlvmModule, object: ValueId, class: &str) {
+    let running = LlvmOperand::global(format!(".bn_cls_{}", sanitize_symbol(class)));
+    text.emit(LlvmInst::store(Ptr, running, value_reg(object)));
 }
 
 /// Calls a constructor, a destructor or the field initialisers of `class` on

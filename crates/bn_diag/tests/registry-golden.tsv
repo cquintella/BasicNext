@@ -18,6 +18,7 @@ E0100	parse-error	Error	expected:Text,context:Text
 E0101	parse-rule	Error	rule:Text
 EVAL_START_PROMOTED	EVAL_START_PROMOTED	Warning	message:Text
 EXECUTION_POLICY_DENIED	EXECUTION_POLICY_DENIED	Error	detail:Text
+FIELD_NOT_INITIALIZED	field-not-initialized	Error	detail:Text
 FORMAT_OUT_OF_RANGE	FORMAT_OUT_OF_RANGE	Error	message:Text
 FUNCTION_NOT_FOUND	function-not-found	Error	detail:Text
 HOST_CAPABILITY_UNAVAILABLE	HOST_CAPABILITY_UNAVAILABLE	Error	detail:Text

@@ -406,7 +406,9 @@ pub(crate) fn analyze_function<'a>(
                 Instruction::Release { .. } => {
                     uses_heap = true;
                 }
-                Instruction::EnsureClass { .. } | Instruction::EndBinding { .. } => {}
+                Instruction::EnsureClass { .. }
+                | Instruction::EndBinding { .. }
+                | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
                     // A parameter used only as an indexed assignment has no
                     // Load from which to recover its container type. The

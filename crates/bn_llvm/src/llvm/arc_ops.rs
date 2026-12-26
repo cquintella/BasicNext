@@ -819,6 +819,7 @@ pub(crate) fn lower_ownership_instruction(
                 LlvmInst::load(I32, LlvmOperand::global(arc_runtime::STOP_CODE_GLOBAL)),
             );
         }
+        Instruction::RunAs { object, class, .. } => super::calls::emit_run_as(text, *object, class),
         Instruction::EndBinding { symbol, .. } => {
             // RELEASE ends the binding: a second RELEASE is DOUBLE_RELEASE;
             // a later use is checked by its Load.

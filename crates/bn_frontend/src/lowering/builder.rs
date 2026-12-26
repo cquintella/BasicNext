@@ -8,6 +8,8 @@ use super::*;
 
 #[path = "builder/builder_state.rs"]
 mod builder_state;
+#[path = "builder/construction.rs"]
+pub(super) mod construction;
 #[path = "builder/destructuring.rs"]
 mod destructuring;
 #[path = "builder/expression_lowering.rs"]
@@ -76,6 +78,7 @@ impl<'a> Builder<'a> {
             receiver: None,
             in_destructor: false,
             derived_fields: None,
+            building: None,
             scopes: Vec::new(),
             tested: Vec::new(),
             tested_symbols: HashSet::new(),
@@ -134,6 +137,7 @@ impl<'a> Builder<'a> {
     pub(super) fn emit_derived_fields(&mut self, receiver: ValueId, span: Span) {
         if let Some(fields) = self.derived_fields.take() {
             self.emit_void_call(&fields, vec![receiver], span);
+            self.run_as_base(receiver, span);
         }
     }
 

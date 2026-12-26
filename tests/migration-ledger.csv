@@ -3990,3 +3990,6 @@
 "bnr::test/session_commands::the_name_of_a_tested_value_ends_with_its_turn","session_commands","crate","spec","session_commands","bnr::test/session_commands::the_name_of_a_tested_value_ends_with_its_turn","migrated","IS T AS name in a session",false
 "fixture::tests/grammar/valid/is-not.bn","grammar","programs","spec","grammar","fixture::tests/grammar/valid/is-not.bn","migrated","IS NOT",false
 "fixture::tests/grammar/invalid/not-is.bn","grammar","programs","spec","grammar","fixture::tests/grammar/invalid/not-is.bn","migrated","IS NOT",false
+"fixture::tests/grammar/valid/field-first-value.bn","grammar","programs","spec","grammar","fixture::tests/grammar/valid/field-first-value.bn","migrated","First value in the constructor",false
+"fixture::tests/grammar/invalid/field-first-value-missing.bn","grammar","programs","spec","grammar","fixture::tests/grammar/invalid/field-first-value-missing.bn","migrated","First value in the constructor",false
+"fixture::tests/grammar/invalid/field-first-value-read.bn","grammar","programs","spec","grammar","fixture::tests/grammar/invalid/field-first-value-read.bn","migrated","First value in the constructor",false

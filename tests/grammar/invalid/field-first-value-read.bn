@@ -1,0 +1,25 @@
+CLASS Point
+    PUBLIC x AS INTEGER
+    PUBLIC FUNCTION CONSTRUCTOR(x AS INTEGER)
+        SELF.x = x
+    END FUNCTION
+END CLASS
+
+CLASS Line
+    PUBLIC first AS Point
+    PUBLIC last AS Point OR NULL
+    PUBLIC FUNCTION CONSTRUCTOR(length AS INTEGER)
+        PRINT SELF.first.x
+        SELF.first = NEW Point(0)
+        IF length = 0 THEN
+            SELF.last = NULL
+        ELSE
+            SELF.last = NEW Point(length)
+        END IF
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET line AS Line = NEW Line(3)
+    PRINT line.first.x, line.last IS NULL
+END FUNCTION

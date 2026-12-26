@@ -57,6 +57,11 @@ impl Executor<'_, '_> {
                     .ok_or_else(|| super::super::name_not_found(name, "object member", *span))?;
                 set(values, *destination, taken);
             }
+            Instruction::RunAs {
+                object,
+                class,
+                span,
+            } => self.run_as(value(values, *object, *span)?, class),
             Instruction::EndBinding { symbol, span } => {
                 let frame = self
                     .ownership_frames
@@ -313,9 +318,12 @@ impl Executor<'_, '_> {
                 } else {
                     None
                 };
+                let running = (*operator == bn_ir::BinaryOp::Is)
+                    .then(|| self.as_it_runs(left_value))
+                    .flatten();
                 let result = binary(
                     *operator,
-                    left_value,
+                    running.as_ref().unwrap_or(left_value),
                     right_value,
                     ty,
                     *span,

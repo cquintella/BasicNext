@@ -45,6 +45,7 @@ pub(super) fn instruction_defines(instruction: &crate::Instruction) -> Option<cr
         | crate::Instruction::Beep { .. }
         | crate::Instruction::Release { .. }
         | crate::Instruction::EndBinding { .. }
+        | crate::Instruction::RunAs { .. }
         | crate::Instruction::EnsureClass { .. } => None,
     }
 }
@@ -94,6 +95,7 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
         crate::Instruction::Index { object, index, .. } => vec![*object, *index],
         crate::Instruction::Member { object, .. }
         | crate::Instruction::TakeMember { object, .. }
+        | crate::Instruction::RunAs { object, .. }
         | crate::Instruction::ClearScreen {
             console: object, ..
         }

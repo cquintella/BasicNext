@@ -124,7 +124,7 @@ fn collect_layouts(
             continue;
         }
         let owner = qualified_class_name(prefix, name);
-        let fields = statements
+        let mut fields: Vec<PendingField> = statements
             .iter()
             .filter_map(|statement| {
                 let Statement::Binding {
@@ -148,6 +148,14 @@ fn collect_layouts(
                 })
             })
             .collect();
+        if *kind == DeclarationKind::Class && model.destructor_classes.contains(name) {
+            fields.push(PendingField {
+                name: bn_ir::names::built_field(&owner),
+                ty: Type::Boolean,
+                weak: false,
+                span: *span,
+            });
+        }
         layouts.insert(
             owner.clone(),
             PendingLayout {
@@ -282,6 +290,9 @@ struct Builder<'a> {
     receiver: Option<(SymbolId, Type)>,
     in_destructor: bool,
     derived_fields: Option<String>,
+    /// The class whose constructor this is, while a field waits for its first
+    /// value there.
+    building: Option<builder::construction::Building>,
     // Ownership (proposal `arc-shared-core-0.6.5`), decided here only.
     /// The ARC locals of each open block, in declaration order.
     scopes: Vec<Vec<Owner>>,

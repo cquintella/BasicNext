@@ -108,6 +108,9 @@ impl Builder<'_> {
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
                     self.assign_place(place, result, &target_type, *span)?;
+                    if self.model.completing_targets.contains(&target.id) {
+                        self.complete_fields(*span)?;
+                    }
                 }
             }
             Statement::Print {

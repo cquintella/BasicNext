@@ -544,7 +544,6 @@ crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT32
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT64
 crates/bn_frontend/src/lowering/helpers.rs	prose	HOST.{name} cannot be lowered
 crates/bn_frontend/src/lowering/helpers.rs	prose	type information is missing for IR lowering
-crates/bn_frontend/src/lowering/lowering_callable.rs	prose	destructor has no receiver
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	implicit SUPER call has no receiver
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_CYCLE

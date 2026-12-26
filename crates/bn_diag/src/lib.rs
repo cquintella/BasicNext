@@ -124,6 +124,7 @@ diagnostic_registry! {
     SOURCE_TOO_LARGE { code: "SOURCE_TOO_LARGE", fluent: "source-too-large", severity: Error, schema: PATH_LIMIT },
     TYPE_MISMATCH { code: "TYPE_MISMATCH", fluent: "type-mismatch", severity: Error, schema: TYPE_MISMATCH },
     NUMERIC_OVERFLOW { code: "NUMERIC_OVERFLOW", fluent: "numeric-overflow", severity: Error, schema: OPERATION },
+    FIELD_NOT_INITIALIZED { fluent: "field-not-initialized", severity: Error, schema: DETAIL },
     INVALID_IR { code: "INVALID_IR", fluent: "invalid-ir", severity: Error, schema: DETAIL },
     IR_LOWERING { code: "IR_LOWERING", fluent: "ir-lowering", severity: Error, schema: DETAIL },
     MODULE_NOT_FOUND { code: "MODULE_NOT_FOUND", fluent: "module-not-found", severity: Error, schema: PATH },
