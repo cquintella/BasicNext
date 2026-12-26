@@ -142,3 +142,34 @@ fn a_client_that_goes_away_before_configuration_done_runs_nothing() {
         .any(|message| message["event"] == "output");
     assert!(!ran, "the program ran");
 }
+
+#[test]
+fn a_request_out_of_order_is_refused_and_the_program_runs_once() {
+    let directory = TestDirectory::new("dap-start-order");
+    let program = directory.write("main.bn", PROGRAM);
+    let other = directory.write(
+        "other.bn",
+        "FUNCTION Start() AS VOID\n    PRINT \"other\"\nEND FUNCTION\n",
+    );
+    let mut client = Client::start();
+    client.request("initialize", &json!({"adapterID": "bn"}));
+    client.refused("configurationDone", &json!({}));
+    client.request("launch", &json!({"program": program}));
+    client.refused("launch", &json!({"program": other}));
+    client.request("configurationDone", &json!({}));
+    client.refused("configurationDone", &json!({}));
+    client.refused("launch", &json!({"program": other}));
+
+    let mut printed = String::new();
+    loop {
+        let message = client.events.pop_front();
+        let message = message.unwrap_or_else(|| client.next_message());
+        if message["event"] == "output" {
+            printed.push_str(message["body"]["output"].as_str().expect("a text"));
+        }
+        if message["event"] == "terminated" {
+            break;
+        }
+    }
+    assert_eq!(printed, "first\nsecond\n");
+}

@@ -1590,7 +1590,8 @@
     "bn::test/field_initialization::field_initialization::a_jump_takes_what_it_assigned_with_it",
     "bn::test/input_targets::input_targets::input_reads_into_any_assignment_target",
     "bn::test/input_targets::input_targets::input_without_a_target_is_a_syntax_error",
-    "bn::test/input_targets::input_targets::a_line_or_the_end_of_input_goes_anywhere_a_value_goes"
+    "bn::test/input_targets::input_targets::a_line_or_the_end_of_input_goes_anywhere_a_value_goes",
+    "bn_dap::test/crates/bn_dap/tests/start_order.rs::a_request_out_of_order_is_refused_and_the_program_runs_once"
   ],
   "matrices": [
     {
