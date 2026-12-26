@@ -3988,3 +3988,5 @@
 "fixture::tests/grammar/invalid/is-binding-repeated-name.bn","grammar","programs","spec","grammar","fixture::tests/grammar/invalid/is-binding-repeated-name.bn","migrated","IS T AS name",false
 "bn_dap::test/crates/bn_dap/tests/evaluate.rs::the_name_of_a_tested_value_is_a_local_of_its_branch","crates/bn_dap/tests/evaluate.rs","crate","spec","crates/bn_dap/tests/evaluate.rs","bn_dap::test/crates/bn_dap/tests/evaluate.rs::the_name_of_a_tested_value_is_a_local_of_its_branch","migrated","IS T AS name in a paused frame",false
 "bnr::test/session_commands::the_name_of_a_tested_value_ends_with_its_turn","session_commands","crate","spec","session_commands","bnr::test/session_commands::the_name_of_a_tested_value_ends_with_its_turn","migrated","IS T AS name in a session",false
+"fixture::tests/grammar/valid/is-not.bn","grammar","programs","spec","grammar","fixture::tests/grammar/valid/is-not.bn","migrated","IS NOT",false
+"fixture::tests/grammar/invalid/not-is.bn","grammar","programs","spec","grammar","fixture::tests/grammar/invalid/not-is.bn","migrated","IS NOT",false

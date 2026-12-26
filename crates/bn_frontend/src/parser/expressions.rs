@@ -59,6 +59,12 @@ impl<'a> ExpressionParser<'a> {
                 break;
             }
             let operator = text(self.take());
+            // `x IS NOT T` is `NOT (x IS T)` (0.7.md, "`IS NOT`"), so every rule
+            // of the test and of its negation holds for it.
+            let negated = operator == "IS" && self.keyword("NOT");
+            if negated {
+                self.take();
+            }
             let right = if operator == "IS" && self.type_test_start() {
                 self.type_test()?
             } else {
@@ -74,6 +80,16 @@ impl<'a> ExpressionParser<'a> {
                 },
                 span,
             };
+            if negated {
+                left = Expression {
+                    id: ExprId::fresh(),
+                    kind: ExpressionKind::Unary {
+                        operator: "NOT".into(),
+                        operand: Box::new(left),
+                    },
+                    span,
+                };
+            }
         }
         Ok(left)
     }

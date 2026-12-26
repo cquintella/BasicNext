@@ -95,6 +95,8 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/is-binding-null-test.bn` | Reject (syntax) | `IS NULL` takes no name: only the test of a type does. |
 | `invalid/is-binding-out-of-scope.bn` | Reject (semantic) | The name ends with the branch the test narrows. |
 | `invalid/is-binding-repeated-name.bn` | Reject (semantic) | The name repeats a local in scope. |
+| `valid/is-not.bn` | Accept and run | `x IS NOT T` tests and narrows as `NOT (x IS T)`, also with `AS name`. |
+| `invalid/not-is.bn` | Reject (syntax) | `x NOT IS T`: the two words are `IS NOT`. |
 | `invalid/error-without-initializer.bn` | Reject (semantic) | An `Error` binding has no default value. |
 | `invalid/parameter-assignment.bn` | Reject (semantic) | A parameter is constant (Swift ARC model): no assignment. |
 | `invalid/parameter-increment.bn` | Reject (semantic) | `++` assigns, so it cannot target a parameter. |

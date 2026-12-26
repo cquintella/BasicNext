@@ -364,6 +364,13 @@ fn the_name_of_a_tested_value_is_a_local_of_its_branch() {
     client.launch(&program, false, &[(&program, &[7, 9])]);
     let _ = client.stopped();
     assert_answers(&mut client, &[("found + 1", "42 AS INT32")]);
+    assert_answers(
+        &mut client,
+        &[
+            ("found IS NOT INTEGER", "FALSE AS BOOLEAN"),
+            ("found IS NOT NULL", "TRUE AS BOOLEAN"),
+        ],
+    );
     let message = client.refused(
         "evaluate",
         &json!({"expression": "found IS INTEGER AS other"}),

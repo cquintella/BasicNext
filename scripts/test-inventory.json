@@ -1531,7 +1531,9 @@
     "fixture::tests/grammar/invalid/is-binding-narrows-nothing.bn",
     "fixture::tests/grammar/invalid/is-binding-null-test.bn",
     "fixture::tests/grammar/invalid/is-binding-out-of-scope.bn",
-    "fixture::tests/grammar/invalid/is-binding-repeated-name.bn"
+    "fixture::tests/grammar/invalid/is-binding-repeated-name.bn",
+    "fixture::tests/grammar/valid/is-not.bn",
+    "fixture::tests/grammar/invalid/not-is.bn"
   ],
   "matrices": [
     {

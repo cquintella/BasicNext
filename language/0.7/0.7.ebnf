@@ -231,9 +231,10 @@ expression           = or-expression ;
 or-expression        = xor-expression { "OR" xor-expression } ;
 xor-expression       = and-expression { "XOR" and-expression } ;
 and-expression       = is-expression { "AND" is-expression } ;
-is-expression        = equality-expression [ "IS" is-test ] ;
+is-expression        = equality-expression [ "IS" [ "NOT" ] is-test ] ;
 is-test              = data-type [ "AS" identifier ] | "NULL" | "NA" | "EOF" | "NAN" | "INF"
                        | "-" "INF" ;
+                       (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`". *)
                        (* 0.7.7: "AS" identifier names the tested value where
                           the test narrows; see 0.7.md, "Naming the tested
                           value". A type after "AS" is a cast-suffix. *)

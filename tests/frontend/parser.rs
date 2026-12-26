@@ -40,6 +40,7 @@ fn syntax_error_fixtures_are_rejected_by_the_parser() {
         "tests/grammar/invalid/import-after-declaration.bn",
         "tests/grammar/invalid/import-after-constant.bn",
         "tests/grammar/invalid/is-binding-null-test.bn",
+        "tests/grammar/invalid/not-is.bn",
         "tests/grammar/invalid/module-constant-expression.bn",
         "tests/grammar/invalid/import-host-bare.bn",
         "tests/grammar/invalid/mismatched-end.bn",
