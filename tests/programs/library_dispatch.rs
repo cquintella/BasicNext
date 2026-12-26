@@ -160,3 +160,46 @@ END FUNCTION
         );
     }
 }
+
+/// A program's own function hides no library member and is hidden by none:
+/// an imported member is only reached through its alias (0.7.md, "Modules").
+#[test]
+fn library_dispatch_a_program_function_named_as_a_native_member_is_the_one_called() {
+    let directory = TestDir::new("library-dispatch-same-name").expect("create a test directory");
+    let library = directory.join("modules/bn");
+    fs::create_dir_all(&library).expect("create the library directory");
+    let fixtures = workspace_root().join("libraries/bn_distribution/fixtures");
+    for (from, to) in [
+        ("BNAbiShapes.bn", "BNAbiShapes.bn"),
+        ("abi_shapes.binding", "BNAbiShapes.binding"),
+    ] {
+        fs::copy(fixtures.join(from), library.join(to)).expect("copy the shapes library");
+    }
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+CLASS Counter
+    PRIVATE start AS INT64 = 0
+    PUBLIC FUNCTION CONSTRUCTOR(start AS INT64)
+        SELF.start = start
+    END FUNCTION
+    PUBLIC FUNCTION Doubled() AS INT64
+        RETURN SELF.start + 1000
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET own AS Counter = NEW Counter(21)
+    LET theirs AS S.Counter = NEW S.Counter(21)
+    PRINT own.Doubled(), theirs.Doubled()
+END FUNCTION
+";
+    fs::write(directory.join("main.bn"), program).expect("write the program");
+    for backend in ["bni", "bnc"] {
+        assert_eq!(
+            outcome(&directory, backend),
+            (Some(0), "1021 42\n".to_owned(), String::new()),
+            "{backend}"
+        );
+    }
+}

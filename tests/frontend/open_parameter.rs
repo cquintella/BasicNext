@@ -46,7 +46,8 @@ fn code(parent_argument: &str, body: &str) -> Result<(), &'static str> {
     let declarations = DECLARATIONS.replace("PARENT_ARGUMENT", parent_argument);
     let text = format!("{declarations}\nFUNCTION Start() AS VOID\n{body}\nEND FUNCTION\n");
     let source = SourceFile::new("open-parameter.bn", &text);
-    let program = parse(&lex(&source).expect("lex")).expect("parse");
+    let tokens = lex(&source).map_err(|diagnostic| diagnostic.code)?;
+    let program = parse(&tokens).map_err(|diagnostic| diagnostic.code)?;
     analyze(&program)
         .map(|_| ())
         .map_err(|diagnostic| diagnostic.code)

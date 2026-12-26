@@ -217,6 +217,8 @@ fn native_binding_resolves_from_module_descriptors() {
     assert!(native_binding(&module, "#1.Widget.Missing").is_none());
     assert!(native_binding(&module, "#99.Widget.DoWork").is_none());
     assert!(native_binding(&module, "PlainFunction").is_none());
+    // Without its module, the name is the program's own function.
+    assert!(native_binding(&module, "Widget.DoWork").is_none());
 }
 
 #[test]
