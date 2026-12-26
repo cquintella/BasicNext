@@ -498,3 +498,182 @@ END FUNCTION
         "old1r\nold1r\nold5r\nold6r\nold7 r\nFALSE new2\n",
     );
 }
+
+/// The body changes the source only through a call, wherever the call is.
+#[test]
+fn a_loop_keeps_its_source_when_any_statement_of_its_body_calls() {
+    for call in [
+        "        IF G.Change() = 0 THEN PRINT \"-\"",
+        "        IF x > 0 THEN\n            LET a AS INTEGER = G.Change()\n            PRINT \"-\"\n        END IF",
+        "        WHILE G.Change() > 0\n        END WHILE\n        PRINT \"-\"",
+        "        REPEAT\n            PRINT \"-\"\n        UNTIL G.Change() = 0\n        END REPEAT",
+        "        FOR i = 1 TO 1 + G.Change()\n            PRINT \"-\"\n        END FOR",
+        "        FOR EACH y IN [G.Change()]\n            PRINT \"-\"\n        END FOR",
+        "        LET [a, b] = [G.Change(), 1]\n        PRINT \"-\"",
+        "        LET s AS INTEGER = LEN([G.Change()]) + -G.Change()\n        PRINT \"-\"",
+        "        LET f AS FLOAT = G.Change() AS FLOAT\n        PRINT \"-\"",
+        "        LET made AS Changer = NEW Changer()\n        PRINT \"-\"",
+    ] {
+        program_prints(
+            &format!(
+                "{VALUES}CLASS Changer
+    PUBLIC FUNCTION CONSTRUCTOR()
+        PRINT G.Change()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    FOR EACH x IN G.items
+{call}
+        PRINT x
+    END FOR
+END FUNCTION
+"
+            ),
+            &if call.contains("NEW Changer") {
+                "0\n-\n1\n0\n-\n2\n0\n-\n3\n".to_owned()
+            } else {
+                "-\n1\n-\n2\n-\n3\n".to_owned()
+            },
+        );
+    }
+}
+
+/// The index is evaluated after the object it goes into.
+#[test]
+fn a_store_goes_to_the_object_its_place_named_first() {
+    values_print(
+        "    LET old AS Box = G.box
+    G.box.items[2 + G.Change()] = 33
+    PRINT old.items[2], G.box.items[2]
+    old = G.box
+    G.box.pair.items[1 + G.Change()] = 44
+    PRINT old.pair.items[1], G.box.pair.items[1]
+    old = G.box
+    G.box.items[2 + G.Change()] += 5
+    PRINT old.items[2], G.box.items[2]",
+        "33 3\n44 2\n8 3\n",
+    );
+}
+
+/// 0.7.md, "Evaluation order": the place, then its indices from left to right,
+/// then the value.
+#[test]
+fn a_store_evaluates_its_place_before_the_value() {
+    program_prints(
+        r#"CLASS Node
+    PUBLIC n AS INTEGER = 1
+    PUBLIC items AS INTEGER[2][2] = [[1, 2], [3, 4]]
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Box
+    PUBLIC node AS Node = NEW Node()
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Swap(v AS INTEGER) AS INTEGER
+        SELF.node = NEW Node()
+        RETURN v
+    END FUNCTION
+    PUBLIC FUNCTION Mine() AS VOID
+        LET old AS Node = SELF.node
+        SELF.node.n = SELF.Swap(8)
+        PRINT "self", old.n, SELF.node.n
+    END FUNCTION
+END CLASS
+CLASS G
+    PUBLIC STATIC box AS Box = NEW Box()
+END CLASS
+FUNCTION Say(v AS INTEGER) AS INTEGER
+    PRINT "i", v
+    RETURN v
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET m AS INTEGER[2][2] = [[1, 2], [3, 4]]
+    m[Say(0)][Say(1)] = Say(9)
+    PRINT m[0][1]
+    LET box AS Box = NEW Box()
+    LET old AS Node = box.node
+    box.node.n = box.Swap(7)
+    PRINT "value", old.n, box.node.n
+    old = box.node
+    box.node.items[box.Swap(1)][0] = 5
+    PRINT "index", old.items[1][0], box.node.items[1][0]
+    old = G.box.node
+    G.box.node.n = G.box.Swap(6)
+    PRINT "static", old.n, G.box.node.n
+    old = box.node
+    box.node.n += box.Swap(7)
+    PRINT "compound", old.n, box.node.n
+    box.Mine()
+    PRINT m[Say(1)][Say(0)]
+END FUNCTION
+"#,
+        "i 0\ni 1\ni 9\n9\nvalue 7 1\nindex 5 3\nstatic 6 1\ncompound 8 1\nself 8 1\ni 1\ni 0\n3\n",
+    );
+}
+
+/// A `STATIC` field of a class of another module is the one that module reads.
+#[test]
+fn a_store_reaches_a_static_field_of_an_imported_class() {
+    let folder = TestDir::new("imported-static").expect("a folder");
+    let source = folder.join("main.bn");
+    std::fs::write(folder.join("Lib.bn"), LIB).expect("write the module");
+    std::fs::write(&source, IMPORTER).expect("write the program");
+    let artifact = folder.join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc().arg(&source).arg("-o").arg(&artifact).output();
+    let built = built.expect("run bnc");
+    assert!(built.status.success(), "bnc: {built:?}");
+    let interpreted = bni().arg("run").arg(&source).output().expect("run bni");
+    let compiled = Command::new(&artifact).output().expect("run the program");
+    for (backend, output) in [("bni", interpreted), ("bnc", compiled)] {
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+            "5 b1 5 6\n5 b1 5 6 70\n8 4\n",
+            "{backend}: {output:?}"
+        );
+    }
+}
+
+const LIB: &str = r#"EXPORT CLASS Node
+    PUBLIC n AS INTEGER = 1
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+EXPORT CLASS H
+    PUBLIC STATIC items AS INTEGER[2] = [1, 2]
+    PUBLIC STATIC n AS INTEGER = 0
+    PUBLIC STATIC text AS STRING = "a"
+    PUBLIC STATIC node AS Node = NEW Node()
+    PUBLIC STATIC FUNCTION Show() AS VOID
+        PRINT H.n, H.text, H.items[1], H.node.n
+    END FUNCTION
+END CLASS
+EXPORT CLASS Sub EXTENDS H
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+"#;
+
+const IMPORTER: &str = r#"IMPORT Lib AS L
+CLASS H
+    PUBLIC STATIC n AS INTEGER = 70
+END CLASS
+FUNCTION F(v AS INTEGER) AS INTEGER
+    L.H.n = v
+    RETURN v
+END FUNCTION
+FUNCTION Start() AS VOID
+    L.H.n = 3
+    L.H.n += 1
+    L.H.n++
+    L.H.text = "b" + STR(1)
+    L.H.items[1] = 5
+    L.H.node.n = 6
+    L.H.Show()
+    PRINT L.H.n, L.H.text, L.H.items[1], L.H.node.n, H.n
+    L.H.items[F(1)] = F(8)
+    L.H.n = F(3) + 1
+    PRINT L.H.items[1], L.H.n
+END FUNCTION
+"#;

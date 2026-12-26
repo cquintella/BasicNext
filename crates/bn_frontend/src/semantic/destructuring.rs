@@ -22,7 +22,9 @@ impl Analyzer {
         declaration_kind: DeclarationKind,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        if declaration_kind != DeclarationKind::Function {
+        // A `CONSTRUCTOR` and a `DESTRUCTOR` hold statements too; a class body
+        // has no `SELF`.
+        if declaration_kind != DeclarationKind::Function && !locals.contains_key("SELF") {
             return Err(type_mismatch(
                 bn_catalog::text("frontend", "msg.statement_in_a_function"),
                 bn_catalog::text("frontend", "msg.destructuring_let"),

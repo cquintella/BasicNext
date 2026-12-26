@@ -589,14 +589,7 @@ impl Builder<'_> {
                             };
                         let _ = self.expression(object)?;
                         if user_class_name(&object_type).is_some() {
-                            let class =
-                                if owner.is_empty() || !matches!(object_type, Type::TypeName(_)) {
-                                    static_class_name(&object_type, &self.prefix)
-                                } else if is_user_class_name(&owner) {
-                                    format!("{}{}", self.prefix, owner)
-                                } else {
-                                    owner
-                                };
+                            let class = self.static_class(expression, &object_type);
                             self.ensure_class(&class, expression.span);
                         }
                         Instruction::Constant {
@@ -614,14 +607,7 @@ impl Builder<'_> {
                             span: expression.span,
                         }
                     } else if is_namespace_type(&object_type) {
-                        let class = if owner.is_empty() || !matches!(object_type, Type::TypeName(_))
-                        {
-                            static_class_name(&object_type, &self.prefix)
-                        } else if is_user_class_name(&owner) {
-                            format!("{}{}", self.prefix, owner)
-                        } else {
-                            owner
-                        };
+                        let class = self.static_class(expression, &object_type);
                         self.ensure_class(&class, expression.span);
                         let _ = self.expression(object)?;
                         Instruction::LoadStatic {
@@ -673,7 +659,7 @@ impl Builder<'_> {
         // The place is evaluated once: read and written through it (0.7.md,
         // "Evaluation order").
         let ty = expression_type(self.model, target)?;
-        let place = self.resolve_place(target)?;
+        let place = self.resolve_place(target, false)?;
         let old = self.read_place_as(&place, target)?;
         let one = self.value();
         self.emit(Instruction::Constant {

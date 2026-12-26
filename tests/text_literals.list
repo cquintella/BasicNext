@@ -1375,8 +1375,6 @@ crates/bn_llvm/src/llvm/access_emission.rs	identifier	HOST.Exec.Result
 crates/bn_llvm/src/llvm/alternatives.rs	prose	validated narrowed type
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Random
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Seed
-crates/bn_llvm/src/llvm/analysis.rs	prose	INPUT result stored more than once
-crates/bn_llvm/src/llvm/analysis.rs	prose	INPUT result without a variable owner
 crates/bn_llvm/src/llvm/analysis.rs	prose	an alternative with a STRUCT member
 crates/bn_llvm/src/llvm/analysis.rs	prose	stores of this type
 crates/bn_llvm/src/llvm/analysis_calls.rs	identifier	HOST.Random.Random

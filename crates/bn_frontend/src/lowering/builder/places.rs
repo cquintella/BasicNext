@@ -43,7 +43,7 @@ impl<'e> Through<'e> {
 
 /// `target` without its trailing index suffixes, and those suffixes,
 /// innermost first: each index expression with the suffix it belongs to.
-fn peel_indices(target: &Expression) -> (&Expression, Vec<(&Expression, &Expression)>) {
+pub(super) fn peel_indices(target: &Expression) -> (&Expression, Vec<(&Expression, &Expression)>) {
     let mut suffixes = Vec::new();
     let mut core = target;
     while let ExpressionKind::Index { object, index } = &core.kind {
@@ -80,32 +80,51 @@ impl Builder<'_> {
         }
     }
 
+    /// The values of `index_nodes`, evaluated from left to right.
+    pub(super) fn indices(
+        &mut self,
+        index_nodes: &[(&Expression, &Expression)],
+    ) -> Result<Vec<ValueId>, Diagnostic> {
+        index_nodes
+            .iter()
+            .map(|(index, _)| self.expression(index))
+            .collect()
+    }
+
+    pub(super) fn indices_run_code(&self, index_nodes: &[(&Expression, &Expression)]) -> bool {
+        index_nodes
+            .iter()
+            .any(|(index, _)| self.may_run_code(index))
+    }
+
     pub(super) fn resolve_place<'e>(
         &mut self,
         target: &'e Expression,
+        runs_code: bool,
     ) -> Result<Place<'e>, Diagnostic> {
-        crate::stack::guarded(|| self.resolve_place_unguarded(target))
+        crate::stack::guarded(|| self.resolve_place_unguarded(target, runs_code))
     }
 
     /// Resolves `target` once: a `Through` place when it stores below a
     /// `STRUCT` value that is not a field path of a binding, else the direct
-    /// place.
+    /// place. `runs_code`: code of the program may run before the store.
     fn resolve_place_unguarded<'e>(
         &mut self,
         target: &'e Expression,
+        runs_code: bool,
     ) -> Result<Place<'e>, Diagnostic> {
         let (core, index_nodes) = peel_indices(target);
+        let indices_run = self.indices_run_code(&index_nodes);
+        let runs_code = runs_code || indices_run;
         if let ExpressionKind::Member { object, name } = &core.kind {
             let object_type = expression_type(self.model, object)?;
             if let Some(owner) = record_owner(&object_type, &self.prefix)
                 && self.struct_default_name(&object_type).is_some()
-                && !self.field_path_of_binding(object)?
+                && (!self.field_path_of_binding(object)?
+                    || (runs_code && self.passes_object(object)))
             {
-                let mut parent = self.resolve_place(object)?;
-                if index_nodes
-                    .iter()
-                    .any(|(index, _)| self.may_run_code(index))
-                {
+                let mut parent = self.resolve_place(object, runs_code)?;
+                if indices_run {
                     self.keep_objects(&mut parent);
                 }
                 let mut indices = Vec::with_capacity(index_nodes.len());
@@ -124,7 +143,7 @@ impl Builder<'_> {
             }
         }
         Ok(Place::Direct {
-            place: self.assignment_place(target)?,
+            place: self.assignment_place(target, runs_code)?,
             target,
         })
     }

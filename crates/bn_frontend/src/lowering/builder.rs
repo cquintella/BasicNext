@@ -252,25 +252,40 @@ impl<'a> Builder<'a> {
     }
 
     #[allow(clippy::too_many_lines)] // Keeps binding, record-path, and static stores explicit.
+    /// The class that declares the `STATIC` member `member`, read from the class
+    /// name `object_type`: an ancestor when the member is inherited.
+    pub(super) fn static_class(&self, member: &Expression, object_type: &Type) -> String {
+        let owner = self
+            .model
+            .expression(member.id)
+            .and_then(|resolved| resolved.member_target.as_ref())
+            .and_then(|target| target.owner.as_ref());
+        match (object_type, owner) {
+            (Type::TypeName(_), Some(owner)) if is_user_class_name(owner) => {
+                format!("{}{owner}", self.prefix)
+            }
+            (Type::TypeName(_), Some(owner)) => owner.clone(),
+            _ => static_class_name(object_type, &self.prefix),
+        }
+    }
+
     pub(super) fn assignment_place(
         &mut self,
         expression: &Expression,
+        runs_code: bool,
     ) -> Result<AssignPlace, Diagnostic> {
-        let mut indices = Vec::new();
-        let mut current = expression;
-        while let ExpressionKind::Index { object, index } = &current.kind {
-            indices.push(self.expression(index)?);
-            current = object;
-        }
-        indices.reverse();
+        let (current, index_nodes) = places::peel_indices(expression);
         match &current.kind {
             ExpressionKind::Name { .. } => Ok(AssignPlace::Binding {
                 symbol: self.expression_symbol(current)?,
-                indices,
+                indices: self.indices(&index_nodes)?,
             }),
             ExpressionKind::Member { object, name } => {
                 let mut path = vec![name.clone()];
                 let mut base = object.as_ref();
+                // Code that runs before the store can replace an object on the
+                // way: the place is in the object the target named.
+                let by_object = runs_code && self.passes_object(object);
                 while let ExpressionKind::Member {
                     object: nested,
                     name: nested_name,
@@ -286,24 +301,13 @@ impl<'a> Builder<'a> {
                     && !is_namespace_type(&expression_type(self.model, object)?);
                 if let ExpressionKind::Name { .. } = &base.kind
                     && !below_static
+                    && !by_object
                 {
+                    let indices = self.indices(&index_nodes)?;
                     let object_type = expression_type(self.model, base)?;
                     if is_namespace_type(&object_type) {
-                        let class = self
-                            .model
-                            .expression(current.id)
-                            .and_then(|resolved| resolved.member_target.as_ref())
-                            .and_then(|target| target.owner.clone())
-                            .map_or_else(
-                                || static_class_name(&object_type, &self.prefix),
-                                |owner| {
-                                    if is_user_class_name(&owner) {
-                                        format!("{}{}", self.prefix, owner)
-                                    } else {
-                                        owner
-                                    }
-                                },
-                            );
+                        let class =
+                            self.static_class(current, &expression_type(self.model, object)?);
                         let field = path.last().cloned().unwrap_or_default();
                         return if indices.is_empty() {
                             Ok(AssignPlace::Static { class, field })
@@ -334,31 +338,21 @@ impl<'a> Builder<'a> {
                         })
                     };
                 }
-                if !indices.is_empty() {
+                if !index_nodes.is_empty() {
+                    let mut holder = self.expression(object)?;
+                    if self.indices_run_code(&index_nodes) {
+                        holder = self.keep(holder, object.span);
+                    }
                     return Ok(AssignPlace::MemberIndex {
-                        object: self.expression(object)?,
+                        object: holder,
                         name: name.clone(),
                         owner: self.resolved_member_owner(current),
-                        indices,
+                        indices: self.indices(&index_nodes)?,
                     });
                 }
                 let object_type = expression_type(self.model, object)?;
                 if is_namespace_type(&object_type) {
-                    let class = self
-                        .model
-                        .expression(current.id)
-                        .and_then(|resolved| resolved.member_target.as_ref())
-                        .and_then(|target| target.owner.clone())
-                        .map_or_else(
-                            || static_class_name(&object_type, &self.prefix),
-                            |owner| {
-                                if is_user_class_name(&owner) {
-                                    format!("{}{}", self.prefix, owner)
-                                } else {
-                                    owner
-                                }
-                            },
-                        );
+                    let class = self.static_class(current, &object_type);
                     Ok(AssignPlace::Static {
                         class,
                         field: name.clone(),

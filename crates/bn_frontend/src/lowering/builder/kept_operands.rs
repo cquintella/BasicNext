@@ -17,7 +17,7 @@
 use super::places::Place;
 use super::{
     AssignPlace, Builder, Diagnostic, Expression, ExpressionKind, ExpressionLowering, ForHeader,
-    Instruction, Span, Statement, Type, ValueId, expression_type, static_len,
+    Instruction, Span, Statement, Type, ValueId, expression_type, is_namespace_type, static_len,
 };
 use crate::ast::Block;
 
@@ -193,6 +193,23 @@ impl Builder<'_> {
                 _ => return None,
             }
         }
+    }
+
+    /// Whether the way to `object`, a path of fields below a name, goes through
+    /// another object, which running code can replace.
+    pub(super) fn passes_object(&self, object: &Expression) -> bool {
+        let mut current = object;
+        while let ExpressionKind::Member { object, .. } = &current.kind {
+            // `Module.Class` is a name, not a place.
+            if expression_type(self.model, current).is_ok_and(|ty| is_namespace_type(&ty)) {
+                return false;
+            }
+            if !self.stores_inline(current) {
+                return true;
+            }
+            current = object;
+        }
+        false
     }
 
     /// Whether `place` holds its value inside itself. A name of the host, such

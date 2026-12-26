@@ -103,7 +103,7 @@ impl Builder<'_> {
                     // The place first, then the value (0.7.md, "Evaluation
                     // order"); the write uses that one place.
                     let target_type = expression_type(self.model, target)?;
-                    let mut place = self.resolve_place(target)?;
+                    let mut place = self.resolve_place(target, self.may_run_code(value))?;
                     self.keep_place(&mut place, value);
                     self.check_destructor_assignment(&place, value)?;
                     let result = self.expression(value)?;
@@ -253,7 +253,7 @@ impl Builder<'_> {
         else {
             panic!("the parser writes a compound assignment with a binary value");
         };
-        let mut place = self.resolve_place(target)?;
+        let mut place = self.resolve_place(target, self.may_run_code(right))?;
         self.keep_place(&mut place, right);
         let mut current = self.read_place_as(&place, read)?;
         if self.may_run_code(right) {
@@ -285,7 +285,7 @@ impl Builder<'_> {
         value: ValueId,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        let place = self.resolve_place(target)?;
+        let place = self.resolve_place(target, false)?;
         let target_type = expression_type(self.model, target)?;
         self.assign_place(place, value, &target_type, span)
     }
@@ -296,7 +296,7 @@ impl Builder<'_> {
     /// of another type hands its content to `Release`, which closes a native
     /// handle and does nothing to a primary.
     fn release_statement(&mut self, value: &Expression, span: Span) -> Result<(), Diagnostic> {
-        let AssignPlace::Binding { symbol, indices } = self.assignment_place(value)? else {
+        let AssignPlace::Binding { symbol, indices } = self.assignment_place(value, false)? else {
             return Err(ir_error("RELEASE target is not a binding", span));
         };
         if !indices.is_empty() {

@@ -70,8 +70,12 @@ END CLASS
 /// `bni check` and `bnc` refuse a class `Line` with the constructor `body`:
 /// `code`, at the line of the program that holds `at`.
 fn refused(body: &str, code: &str, at: &str) {
+    let point = POINT.replace(
+        "    PUBLIC x AS INTEGER\n",
+        "    PUBLIC x AS INTEGER\n    PUBLIC name AS STRING = \"\"\n    PUBLIC pair AS INTEGER[2] = [1, 2]\n",
+    );
     let source = format!(
-        "{POINT}
+        "{point}
 CLASS Base
     PUBLIC size AS INTEGER = 1
     PUBLIC FUNCTION Show() AS VOID
@@ -644,5 +648,87 @@ END FUNCTION
         String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
         "base FALSE TRUE\nfields FALSE TRUE\nlast FALSE TRUE\nend TRUE TRUE\nmade TRUE TRUE\n~base FALSE TRUE\n",
         "{output:?}"
+    );
+}
+
+/// Every statement and every expression form that can hold a use.
+#[test]
+fn a_use_inside_any_statement_or_expression_is_refused() {
+    let code = "FIELD_NOT_INITIALIZED";
+    for used in [
+        "LET [a, b] = SELF.first.pair",
+        "INPUT SELF.first.name, SELF.first.name",
+        "INPUT \"name\", SELF.first.name",
+        "STOP SELF.first.x",
+        "FOR EACH n IN SELF.first.pair",
+        "FOR i = 1 TO SELF.first.x",
+        "FOR i = SELF.first.x TO 9",
+        "FOR i = 1 TO 9 STEP SELF.first.x",
+        "WHILE SELF.first.x > 0",
+        "IF SELF.first.x > 0 THEN PRINT 1",
+        "LET n AS FLOAT = SELF.first.x AS FLOAT",
+        "LET n AS INTEGER = LEN(SELF.first.pair)",
+        "LET n AS INTEGER = -SELF.first.x",
+        "LET n AS INTEGER = SELF.first.x++",
+        "LET n AS INTEGER = 1 + SELF.first.x",
+        "LET n AS INTEGER = SELF.first.pair[0]",
+        "LET n AS INTEGER[2] = [1, SELF.first.x]",
+        "LET n AS Point = NEW Point(SELF.first.x)",
+        "LET n AS STRING = STR(SELF.first.x)",
+    ] {
+        let end = if used.starts_with("FOR") {
+            "\n        END FOR"
+        } else if used.starts_with("WHILE") {
+            "\n        END WHILE"
+        } else {
+            ""
+        };
+        refused(&format!("        {used}{end}\n{BOTH}"), code, used);
+    }
+    refused(
+        "        REPEAT\n            PRINT 1\n        UNTIL SELF.first.x = 0\n        END REPEAT",
+        code,
+        "UNTIL",
+    );
+    refused(
+        "        SELF.first = NEW Point(1)\n        WHILE flag\n            CONTINUE WHILE\n        END WHILE\n        PRINT SELF.second.x\n        SELF.second = NEW Point(2)",
+        code,
+        "PRINT SELF.second.x",
+    );
+}
+
+/// `CONTINUE` goes to the test of a `REPEAT`, `EXIT` to the code after it, and
+/// code after a jump has a path of its own.
+#[test]
+fn a_jump_takes_what_it_assigned_with_it() {
+    runs(
+        "CLASS Box
+    PUBLIC text AS STRING OR NULL
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        LET turns AS INTEGER = 0
+        REPEAT
+            turns += 1
+            SELF.text = \"turn\" + STR(turns)
+            IF turns < n THEN CONTINUE REPEAT
+            PRINT \"last\"
+        UNTIL SELF.text IS NULL OR turns >= n
+        END REPEAT
+        LET [first, second] = [turns, 7]
+        PRINT first + second
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET box AS Box = NEW Box(3)
+    IF box.text IS STRING AS text THEN PRINT text
+END FUNCTION
+",
+        "last\n10\nturn3\n",
+        0,
+    );
+    refused(
+        "        SELF.first = NEW Point(1)\n        REPEAT\n            IF flag THEN CONTINUE REPEAT\n            SELF.second = NEW Point(2)\n        UNTIL TRUE\n        END REPEAT",
+        "FIELD_NOT_INITIALIZED",
+        "CONSTRUCTOR(flag",
     );
 }
