@@ -6,10 +6,13 @@
 //! Value equality, the `IS` test and the value-to-type match, over values
 //! built by hand: each pair of kinds and each test word has its own check.
 
+use std::collections::HashMap;
+
+use bn_ir::ModuleId;
 use bn_types::{FloatType, IntegerType, Type, class_model::ClassModel};
 use bn_value::{RecordValue, Value, shared_string};
 
-use super::{equals, is_value, value_matches_type};
+use super::{equals, is_value, is_value_in_module, value_matches_type};
 
 fn int(value: i128) -> Value {
     Value::Integer(value, IntegerType::Int32)
@@ -189,10 +192,11 @@ fn an_object_matches_its_class_its_bases_and_its_interfaces() {
     assert!(is_value(&dog, "Speaker", &classes, None));
     assert!(!is_value(&dog, "Cat", &classes, None));
     let record = Value::Record {
-        record: RecordValue::new("geometry.Point", vec![]),
+        record: RecordValue::new("#1.Point", vec![]),
     };
-    assert!(is_value(&record, "Point", &classes, None));
-    assert!(is_value(&record, "geometry.Point", &classes, None));
+    // `Point` alone is a type of the program, not of module 1.
+    assert!(!is_value(&record, "Point", &classes, None));
+    assert!(is_value(&record, "#1.Point", &classes, None));
     assert!(!is_value(&record, "Circle", &classes, None));
 }
 
@@ -206,9 +210,13 @@ fn host_resources_match_their_canonical_type_names() {
     assert!(is(&Value::File(1), "Files.File"));
     assert!(!is(&Value::File(1), "#1.File"));
     let library = Value::library_handle(shared_string("BNJson"), shared_string("Document"), 1);
-    assert!(is(&library, "Document"));
-    assert!(is(&library, "BNJson.Document"));
-    assert!(!is(&library, "Other"));
+    let modules = HashMap::from([(ModuleId(2), "BNJson".to_owned())]);
+    let holds = |test| is_value_in_module(&library, test, &ClassModel::new(), &modules, None);
+    assert!(holds("#2.Document"));
+    // Types of the program and of another module with the name of the class.
+    assert!(!holds("Document"));
+    assert!(!holds("#3.Document"));
+    assert!(!holds("#2.Other"));
 }
 
 #[test]

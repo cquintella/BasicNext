@@ -304,3 +304,37 @@ fn after_a_fatal_error_only_names_are_answered() {
     let message = client.refused("evaluate", &json!({"expression": "big - 1"}));
     assert!(message.contains("error"), "{message}");
 }
+
+/// A name is the type the module of the paused function gives it.
+#[test]
+fn a_type_test_reads_the_name_in_the_module_of_the_paused_function() {
+    let directory = TestDirectory::new("dap-evaluate");
+    let library = directory.write(
+        "Lib.bn",
+        "EXPORT CLASS Node\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\n\n\
+         EXPORT CLASS Other\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\n\n\
+         EXPORT FUNCTION Look(node AS Node) AS VOID\n    PRINT \"look\"\nEND FUNCTION\n",
+    );
+    let program = directory.write(
+        "main.bn",
+        "IMPORT Lib AS Lib\n\nCLASS Node\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n\
+         END CLASS\n\nFUNCTION Start() AS VOID\n    LET theirs AS Lib.Node = NEW Lib.Node()\n    \
+         LET own AS Node = NEW Node()\n    PRINT \"start\"\n    Lib.Look(theirs)\nEND FUNCTION\n",
+    );
+    let mut client = Client::start();
+    client.launch(&program, false, &[(&program, &[11]), (&library, &[12])]);
+    let _ = client.stopped();
+    assert_answers(
+        &mut client,
+        &[
+            ("own IS Node", "TRUE AS BOOLEAN"),
+            ("theirs IS Node", "FALSE AS BOOLEAN"),
+        ],
+    );
+    // A type only the other module has is not a name here.
+    let message = answer(&mut client, "theirs IS Other");
+    assert!(message.starts_with("NAME_NOT_FOUND"), "{message}");
+    client.request("continue", &json!({"threadId": 1}));
+    let _ = client.stopped();
+    assert_answers(&mut client, &[("node IS Node", "TRUE AS BOOLEAN")]);
+}

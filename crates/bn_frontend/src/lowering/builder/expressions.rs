@@ -648,7 +648,7 @@ impl Builder<'_> {
                             member: Box::new(bn_ir::MemberRef {
                                 field: None,
                                 name: name.clone(),
-                                owner,
+                                owner: self.resolved_member_owner(expression),
                             }),
                         }
                     }
@@ -785,16 +785,11 @@ impl Builder<'_> {
                         resolved.type_name.clone()
                     }
                     // An imported type is tested by identity, whatever the import
-                    // alias: a library handle (`Log.Logger`, a provider module) by
-                    // its own name, a BN class (`Str.Tokenizer`) by
-                    // `#<module>.<Name>`, the identity its objects and the class
-                    // model carry.
+                    // alias: `#<module>.<Name>`, which its objects, its handles
+                    // and the class model carry. A type of the program may have
+                    // the same name.
                     Some(resolved) if let Type::ImportedNamed { module, name } = &resolved.ty => {
-                        if self.model.standard_modules.contains(module) {
-                            name.clone()
-                        } else {
-                            format!("#{}.{name}", module.0)
-                        }
+                        format!("{}{}.{name}", bn_ir::names::MODULE_PREFIX, module.0)
                     }
                     // `POINTER TO Log.Logger` is a pointer whose element is
                     // the imported type. The test keeps `POINTER TO` and uses

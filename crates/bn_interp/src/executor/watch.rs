@@ -147,9 +147,9 @@ impl Executor<'_, '_> {
                 right,
             } => self.watched_operation(*operator, left, right, scope),
             Watch::Is { value, test } => {
-                if !self.is_known_test(test) {
-                    return Err(super::name_not_found(test, "debugger", span));
-                }
+                let test = self
+                    .watched_test(test, scope)
+                    .ok_or_else(|| super::name_not_found(test, "debugger", span))?;
                 let value = self.watched(value, scope)?.value;
                 let test = Value::Type(shared_string(test.as_str()));
                 let ty = Type::Boolean;
@@ -233,13 +233,7 @@ impl Executor<'_, '_> {
         field: &str,
         scope: &WatchScope<'_>,
     ) -> Result<Value, Diagnostic> {
-        let module = scope
-            .function
-            .name
-            .split_once('.')
-            .map(|(module, _)| module)
-            .filter(|module| module.starts_with(bn_ir::names::MODULE_PREFIX));
-        let class = module.map_or_else(|| class.to_owned(), |module| format!("{module}.{class}"));
+        let class = declared_name(class, scope);
         let mut owner = Some(class.as_str());
         while let Some(name) = owner {
             if let Some(value) = self.statics.get(name, field) {
@@ -256,12 +250,11 @@ impl Executor<'_, '_> {
         Err(super::name_not_found(name, "debugger", scope.span))
     }
 
-    /// Whether `test` names something `IS` can answer; a name the program
-    /// does not have is an error, never `FALSE`.
-    fn is_known_test(&self, test: &str) -> bool {
-        let local = |name: &str| name.rsplit('.').next() == Some(test);
-        let classes = &self.module.class_model;
-        bn_types::scalar_test_type(test).is_some()
+    /// The identity `IS` tests for the name `test`, as the module of the
+    /// paused function reads it; none for a name that module does not have,
+    /// which is an error, never `FALSE`.
+    fn watched_test(&self, test: &str, scope: &WatchScope<'_>) -> Option<String> {
+        if bn_types::scalar_test_type(test).is_some()
             || matches!(
                 test,
                 "NULL"
@@ -275,13 +268,26 @@ impl Executor<'_, '_> {
                     | "TIME"
                     | "TIMEZONE"
             )
-            || self.module.field_layouts.keys().any(|name| local(name))
-            || classes
-                .interfaces
-                .values()
-                .flatten()
-                .any(|name| local(name))
+        {
+            return Some(test.to_owned());
+        }
+        let declared = declared_name(test, scope);
+        (self.module.field_layouts.contains_key(&declared)
+            || self.module.interfaces.contains(&declared))
+        .then_some(declared)
     }
+}
+
+/// The identity of a type the module of the paused function calls `name`:
+/// `#<module>.<name>` outside the program's own module.
+fn declared_name(name: &str, scope: &WatchScope<'_>) -> String {
+    scope
+        .function
+        .name
+        .split_once('.')
+        .map(|(module, _)| module)
+        .filter(|module| module.starts_with(bn_ir::names::MODULE_PREFIX))
+        .map_or_else(|| name.to_owned(), |module| format!("{module}.{name}"))
 }
 
 /// The value of a literal; an integer takes the first of `INT32`, `INT64` and

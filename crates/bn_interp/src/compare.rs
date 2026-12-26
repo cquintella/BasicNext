@@ -165,49 +165,23 @@ fn is_opaque_or_object_value(
         Value::TcpStream(_) => test == "HOST.Net.TCPStream",
         Value::TcpListener(_) => test == "HOST.Net.TCPListener",
         Value::UdpSocket(_) => test == "HOST.Net.UDPSocket",
-        // As an object of its class: the qualified or short class name, or any
-        // interface the class implements in `classes`.
-        Value::LibraryHandle { class, .. } => {
-            let (provider, kind) = (&class.provider, &class.kind);
-            if test == kind.as_ref()
-                || test
-                    .strip_prefix(provider.as_ref())
-                    .and_then(|rest| rest.strip_prefix('.'))
-                    == Some(kind.as_ref())
-                || test.rsplit('.').next() == Some(kind.as_ref())
-            {
-                return true;
-            }
-            library_modules
-                .iter()
-                .find_map(|(id, name)| (name == provider.as_ref()).then_some(*id))
-                .is_some_and(|module_id| {
-                    let qualified = format!("#{}.{kind}", module_id.0);
-                    classes.is_upcast(&qualified, test)
-                        || (!test.contains('.')
-                            && classes.is_upcast(&qualified, &format!("#{}.{test}", module_id.0)))
-                })
+        // A declared type is tested by its identity, `Name` in the program
+        // and `#<module>.<Name>` elsewhere: two modules may declare the same
+        // name. A library handle is an object of its class; a `Task` is of
+        // the language and has no module.
+        Value::LibraryHandle { class, .. } if class.provider.is_empty() => {
+            class.kind.as_ref() == test
         }
-        Value::Object { class, .. } => {
-            if class.as_ref() == test
-                || class.rsplit('.').next() == Some(test)
-                || classes.is_upcast(class, test)
-            {
-                return true;
-            }
-            if !test.contains('.')
-                && let Some((prefix, _)) = class.split_once('.')
-                && prefix.starts_with(bn_ir::names::MODULE_PREFIX)
-            {
-                return classes.is_upcast(class, &format!("{prefix}.{test}"));
-            }
-            false
-        }
-        Value::Record { record } => {
-            record.type_name().as_ref() == test
-                || record.type_name().rsplit('.').next() == Some(test)
-                || record.type_name().rsplit('.').next() == test.rsplit('.').next()
-        }
+        Value::LibraryHandle { class, .. } => library_modules
+            .iter()
+            .filter(|(_, name)| name.as_str() == class.provider.as_ref())
+            .any(|(module, _)| {
+                let identity =
+                    format!("{}{}.{}", bn_ir::names::MODULE_PREFIX, module.0, class.kind);
+                classes.is_upcast(&identity, test)
+            }),
+        Value::Object { class, .. } => classes.is_upcast(class, test),
+        Value::Record { record } => record.type_name().as_ref() == test,
         _ => false,
     }
 }
