@@ -1536,7 +1536,11 @@
     "fixture::tests/grammar/invalid/not-is.bn",
     "fixture::tests/grammar/valid/field-first-value.bn",
     "fixture::tests/grammar/invalid/field-first-value-missing.bn",
-    "fixture::tests/grammar/invalid/field-first-value-read.bn"
+    "fixture::tests/grammar/invalid/field-first-value-read.bn",
+    "bn_dap::test/crates/bn_dap/tests/start_order.rs::initialized_comes_once_after_an_accepted_launch",
+    "bn_dap::test/crates/bn_dap/tests/start_order.rs::a_breakpoint_between_launch_and_configuration_done_always_stops",
+    "bn_dap::test/crates/bn_dap/tests/start_order.rs::a_session_that_ends_before_configuration_done_runs_nothing",
+    "bn_dap::test/crates/bn_dap/tests/start_order.rs::a_client_that_goes_away_before_configuration_done_runs_nothing"
   ],
   "matrices": [
     {

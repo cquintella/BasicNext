@@ -160,8 +160,6 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     let sequence = Arc::new(AtomicU64::new(1));
     let breakpoints = Arc::new(Mutex::new(Registry::new()));
     let mut launched = false;
-    let mut configured = false;
-    let mut terminated = false;
     let mut run_in_terminal = false;
     let session: SharedSession = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let event_output = Arc::clone(&output);
@@ -210,6 +208,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
         session: Arc::clone(&session),
         handle: Some(pump),
     };
+    let mut waiting = None;
     let mut execution = None;
     while let Some(message) = read_message(&mut input)? {
         if message.get("type").and_then(Value::as_str) == Some("response") {
@@ -228,7 +227,7 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, capabilities(), None)
             }
             "launch" => match validate_launch(&message) {
-                Ok(prepared) if !launched && !terminated => {
+                Ok(prepared) if !launched => {
                     launched = true;
                     let stop_on_entry = message
                         .get("arguments")
@@ -239,28 +238,16 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                         .as_str()
                         .ok_or("launch requires a program path")?
                         .to_owned();
-                    let state = Arc::clone(&session);
-                    if let Ok(mut state_guard) = state.0.lock() {
-                        state_guard.stop_on_entry = stop_on_entry;
+                    if let Ok(mut state) = session.0.lock() {
+                        state.stop_on_entry = stop_on_entry;
                     }
                     let terminal = if run_in_terminal {
                         open_terminal(&session)
                     } else {
                         None
                     };
-                    match start_program(
-                        prepared,
-                        program,
-                        state,
-                        Arc::clone(&breakpoints),
-                        terminal,
-                    ) {
-                        Ok(handle) => {
-                            execution = Some(handle);
-                            (true, json!({}), None)
-                        }
-                        Err(error) => (false, json!({}), Some(error.to_string())),
-                    }
+                    waiting = Some((prepared, program, terminal));
+                    (true, json!({}), None)
                 }
                 Ok(_) => (
                     false,
@@ -269,15 +256,24 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 ),
                 Err(error) => (false, json!({}), Some(error)),
             },
-            "configurationDone" if launched && !terminated && !configured => {
-                configured = true;
-                (true, json!({}), None)
-            }
-            "configurationDone" => (
-                false,
-                json!({}),
-                Some("configurationDone requires launch".into()),
-            ),
+            "configurationDone" => match waiting.take() {
+                Some((prepared, program, terminal)) => {
+                    let state = Arc::clone(&session);
+                    let registry = Arc::clone(&breakpoints);
+                    match start_program(prepared, program, state, registry, terminal) {
+                        Ok(handle) => {
+                            execution = Some(handle);
+                            (true, json!({}), None)
+                        }
+                        Err(error) => (false, json!({}), Some(error.to_string())),
+                    }
+                }
+                None => (
+                    false,
+                    json!({}),
+                    Some("configurationDone requires launch".into()),
+                ),
+            },
             "continue" => {
                 resume_session(&session, None);
                 (true, json!({"allThreadsContinued": true}), None)
@@ -309,7 +305,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
             },
             "disconnect" | "terminate" => {
                 terminate_session(&session);
-                terminated = true;
+                if waiting.take().is_some() {
+                    // The program never started: nothing else tells its end.
+                    push_event(&session, "terminated");
+                }
                 (true, json!({}), None)
             }
             "setBreakpoints" => {
@@ -358,6 +357,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 "body": body,
             }),
         )?;
+        drop(output_guard);
+        if command == "launch" && success {
+            push_event(&session, "initialized");
+        }
         if command == "disconnect" || command == "terminate" {
             break;
         }
@@ -368,6 +371,15 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
     }
     drop(pump);
     Ok(())
+}
+
+/// Sends the event `name`, which has no body, after what is already queued.
+fn push_event(session: &SharedSession, name: &str) {
+    let (lock, condvar) = &**session;
+    if let Ok(mut state) = lock.lock() {
+        state.events.push(json!({"type": "event", "event": name}));
+        condvar.notify_all();
+    }
 }
 
 /// What the adapter supports, the body of the `initialize` response.
@@ -475,8 +487,9 @@ fn execute_program(
         .map_err(|error| error.message.to_string())
 }
 
-/// Starts the program `launch` prepared on a BN program thread, as `bni run`
-/// uses (same stack and budget, so the debugger reaches the same depth);
+/// Starts, at `configurationDone`, the program `launch` prepared, on a BN
+/// program thread as `bni run` uses (same stack and budget, so the debugger
+/// reaches the same depth);
 /// when it ends, queues the `exited` and `terminated` events.
 fn start_program(
     prepared: Prepared,

@@ -30,6 +30,13 @@ Mandatory DAP features are:
 - continue, pause, step over, step into, and step out;
 - stack frames and inspection of in-scope locals while execution is paused.
 
+The adapter sends `initialized` once, after the answer to the `launch` it
+accepted, and the program starts at `configurationDone` (BDFL decision,
+2026-12-25): the breakpoints and exception filters sent between the two are set
+before its first statement. A client that never sends `configurationDone` never
+runs the program. A session that ends before it runs nothing and sends
+`terminated` without `exited`.
+
 Both services run locally over standard input/output. They must preserve BN
 source spans and use the lexer, parser/AST, semantic analysis, and interpreter
 pipeline; neither service owns a second frontend or interpreter.
@@ -56,7 +63,7 @@ of a `FOR` belongs to the body of the loop.
 ### Threads
 
 A thread of the debugger is one run of the program's code (BDFL decision,
-2026-12-25). `Start` is thread 1, from `launch` to the end of the program. Each
+2026-12-25). `Start` is thread 1, from the start to the end of the program. Each
 `ASYNC` task, task of a library's queue, handler and callback is a thread while
 its function runs, named by the function and the thread's number (`Worker #2`);
 a number is not used again. `threads` lists them, and a `thread` event tells the
